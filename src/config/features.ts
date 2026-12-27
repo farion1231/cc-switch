@@ -23,6 +23,16 @@ export const FEATURE_IDS = [
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
 
+/** 供应商页顶部的连接模式；其余的功能是侧栏里的页面 */
+export const MODE_FEATURE_IDS = [
+  "routing",
+  "stack",
+] as const satisfies readonly FeatureId[];
+
+export function isModeFeature(feature: FeatureId): boolean {
+  return (MODE_FEATURE_IDS as readonly FeatureId[]).includes(feature);
+}
+
 const FEATURE_LABEL_KEY: Record<Exclude<FeatureId, "mcp">, string> = {
   skills: "nav.skills",
   prompts: "nav.prompts",

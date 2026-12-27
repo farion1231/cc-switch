@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "CC Switch’e hoş geldiniz",
     "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
-    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz.",
+    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydeder; önceki ayarlarınız kaybolmaz.",
     "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yaparken yalnızca uç nokta, anahtar ve model değişir; yapılandırma dosyanızdaki diğer ayarlar olduğu gibi kalır, böylece güvenle geçiş yapabilirsiniz."
   },
   "tutorial": {
@@ -112,8 +112,12 @@
       "showOthers": "Diğer uygulamaları göster ({{count}})",
       "allFeatures": "Tümünü seç",
       "providersOnly": "Yalnızca sağlayıcı değiştirme",
-      "apply": "Kaydet ve devam et",
-      "applying": "İçe aktarılıyor…",
+      "providersOnlyLeaves": "“{{action}}” yönlendirmeyi de kapatır; doğrudan bağlantıya dönecek uygulamalar: {{apps}}.",
+      "modesBody": "Bazı uygulamalarda isteklerin nasıl gönderileceğini sayfanın üstünden seçebilirsiniz. Yönlendirme veya Birleştirme gerekmiyorsa işaretini kaldırın. Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz.",
+      "modesCallout": "Öğreticiyi bu adımda atlarsanız daha önce seçtiğiniz uygulamalar ve özellikler korunur.",
+      "providersPending": "Bu uygulamada henüz sağlayıcı yok. Öğreticiyi bitirip kaydettiğinizde CC Switch, uygulamalarınızdaki mevcut yapılandırmayı sağlayıcı kartları olarak içe aktarır. Ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
+      "finishCallout": "Seçtiğiniz uygulamalar, özellikler ve bağlantı modları kaydettiğinizde geçerli olur.",
+      "finish": "Kaydet ve başla",
       "failed": "İlk kurulum kaydedilemedi",
       "featureDesc": {
         "mcp": "Uygulamalarınızdaki mevcut MCP sunucularını içe aktarır, tek yerden yönetir ve uygulamalar arasında eşitler.",
