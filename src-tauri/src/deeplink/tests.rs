@@ -2354,3 +2354,50 @@ fn codex_link_model_catalog_import_precedence_and_validation() {
         );
     }
 }
+
+#[test]
+fn codex_link_reasoning_effort_follows_the_default_model() {
+    let effort = |models: serde_json::Value, model: Option<&str>| {
+        let settings = import_codex_with_config(
+            json!({ "modelCatalog": { "models": models } }),
+            Some("https://api.relay.example/v1"),
+            model,
+        )
+        .unwrap();
+        row_config(&settings)["model_reasoning_effort"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let low_medium = json!({ "model": "a", "reasoningLevels": ["low", "medium"] });
+    let max_by_default = json!({
+        "model": "b",
+        "reasoningLevels": ["low", "high", "max"],
+        "defaultReasoningLevel": "max"
+    });
+
+    assert_eq!(effort(json!([max_by_default]), None), "max");
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "defaultReasoningLevel": "low" }]),
+            None
+        ),
+        "low"
+    );
+    // 档位里没有 high：用声明的最高一档，不能发模型不支持的等级
+    assert_eq!(effort(json!([low_medium]), None), "medium");
+    // 没声明默认等级：沿用 high
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "reasoningLevels": ["low", "high", "max"] }]),
+            None
+        ),
+        "high"
+    );
+    assert_eq!(effort(json!([{ "model": "a" }]), None), "high");
+    // 跟着 URL 选中的默认模型走，不看原来的第一行
+    assert_eq!(
+        effort(json!([low_medium, max_by_default]), Some("b")),
+        "max"
+    );
+}

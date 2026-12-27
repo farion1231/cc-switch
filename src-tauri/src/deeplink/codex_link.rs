@@ -324,6 +324,29 @@ pub(super) fn model_catalog(
     Ok(Some((first, serde_json::json!({ "models": entries }))))
 }
 
+/// 没附带 `config.toml` 时写进行的 `model_reasoning_effort`。它会盖过目录里每个模型自己的默认
+/// 等级，所以要按默认模型（[`model_catalog`] 归一化后的第一行）来：声明了默认等级就用它；没声明时
+/// 沿用 `high`，档位里没有 `high` 就用声明的最高一档。
+pub(super) fn default_reasoning_effort(catalog: Option<&serde_json::Value>) -> &str {
+    let row = catalog.and_then(|catalog| catalog.pointer("/models/0"));
+    if let Some(level) = row
+        .and_then(|row| row.get("defaultReasoningLevel"))
+        .and_then(serde_json::Value::as_str)
+    {
+        return level;
+    }
+    let levels = row
+        .and_then(|row| row.get("reasoningLevels"))
+        .and_then(serde_json::Value::as_array);
+    match levels {
+        Some(levels) if !levels.iter().any(|level| level == "high") => levels
+            .last()
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("high"),
+        _ => "high",
+    }
+}
+
 /// 链接里的 Codex 配置，已按白名单过滤。
 pub(super) struct CodexLinkConfig {
     /// 链接选中的供应商表。

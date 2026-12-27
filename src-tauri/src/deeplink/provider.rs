@@ -918,12 +918,14 @@ fn build_codex_settings(request: &DeepLinkImportRequest) -> Result<serde_json::V
             toml_edit::Value::from(provider_display_name.as_str()).to_string();
         let model_name = toml_edit::Value::from(model_name.as_str()).to_string();
         let endpoint = toml_edit::Value::from(endpoint.as_str()).to_string();
+        let reasoning_effort =
+            codex_link::default_reasoning_effort(catalog.as_ref().map(|(_, catalog)| catalog));
 
         // Build config.toml content
         let config_toml = format!(
             r#"model_provider = "custom"
 model = {model_name}
-model_reasoning_effort = "high"
+model_reasoning_effort = "{reasoning_effort}"
 
 [model_providers.custom]
 name = {provider_display_name}
