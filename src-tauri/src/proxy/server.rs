@@ -21,16 +21,79 @@ use super::{
 };
 use crate::database::Database;
 use axum::{
-    extract::DefaultBodyLimit,
+    body::Body,
+    extract::{DefaultBodyLimit, Request, State},
+    http::StatusCode,
     middleware,
+    response::{IntoResponse, Response},
     routing::{any, get, post},
     Router,
 };
+use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use hyper_util::rt::TokioIo;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
-use tokio::sync::{oneshot, RwLock};
+use std::task::{Context, Poll};
+use tokio::sync::{oneshot, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::task::JoinHandle;
+
+// Stack 流量不计入路由页面统计。用独立的锁跟踪所有代理响应，更新器用写锁
+// 同时判断空闲并阻止新请求，避免检查空闲后、退出清理前恰好进来一条请求。
+static PROXY_REQUESTS: RwLock<()> = RwLock::const_new(());
+
+pub(crate) fn try_pause_proxy_requests() -> Option<RwLockWriteGuard<'static, ()>> {
+    PROXY_REQUESTS.try_write().ok()
+}
+
+struct TrackedProxyBody {
+    body: Body,
+    // 响应结束、断连或取消时，和响应体一起释放读锁。
+    _in_flight: RwLockReadGuard<'static, ()>,
+}
+
+impl HttpBody for TrackedProxyBody {
+    type Data = <Body as HttpBody>::Data;
+    type Error = <Body as HttpBody>::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
+async fn track_proxy_request(
+    State(requests): State<&'static RwLock<()>>,
+    request: Request,
+    next: middleware::Next,
+) -> Response {
+    let Ok(in_flight) = requests.try_read() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "CC Switch is installing an update",
+        )
+            .into_response();
+    };
+
+    let (parts, body) = next.run(request).await.into_parts();
+    Response::from_parts(
+        parts,
+        Body::new(TrackedProxyBody {
+            body,
+            _in_flight: in_flight,
+        }),
+    )
+}
 
 /// 代理服务器状态（共享）
 #[derive(Clone)]
@@ -322,9 +385,6 @@ impl ProxyServer {
 
     fn build_router(&self) -> Router {
         Router::new()
-            // 健康检查
-            .route("/health", get(handlers::health_check))
-            .route("/status", get(handlers::get_status))
             // Claude API (支持带前缀和不带前缀两种格式)
             .route("/v1/messages", post(handlers::handle_messages))
             .route("/claude/v1/messages", post(handlers::handle_messages))
@@ -447,6 +507,13 @@ impl ProxyServer {
             // openai 走 `/v1/...`，供应商和 Gemini CLI 各管各的。
             .route("/agy/v1beta/*path", any(handlers::handle_agy))
             .route("/agy/v1/*path", any(handlers::handle_agy))
+            .route_layer(middleware::from_fn_with_state(
+                &PROXY_REQUESTS,
+                track_proxy_request,
+            ))
+            // 状态查询不通过代理转发，自动安装时仍可查询。
+            .route("/health", get(handlers::health_check))
+            .route("/status", get(handlers::get_status))
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard
@@ -523,6 +590,85 @@ mod tests {
         path_and_query: String,
         authorization: Option<String>,
         body: Value,
+    }
+
+    #[tokio::test]
+    async fn update_waits_until_proxy_stream_finishes() {
+        use bytes::Bytes;
+        use futures::{stream, StreamExt};
+        use std::convert::Infallible;
+        use std::time::Duration;
+        use tokio::sync::Notify;
+
+        static REQUESTS: RwLock<()> = RwLock::const_new(());
+        let finish_stream = Arc::new(Notify::new());
+        let app = Router::new()
+            .route("/v1/models", get(|| async { "models" }))
+            .route(
+                "/v1/responses",
+                post({
+                    let finish_stream = finish_stream.clone();
+                    move || async move {
+                        let first = stream::once(async {
+                            Ok::<_, Infallible>(Bytes::from_static(b"first"))
+                        });
+                        let last = stream::once(async move {
+                            finish_stream.notified().await;
+                            Ok::<_, Infallible>(Bytes::from_static(b"last"))
+                        });
+                        Body::from_stream(first.chain(last))
+                    }
+                }),
+            )
+            .route_layer(middleware::from_fn_with_state(
+                &REQUESTS,
+                track_proxy_request,
+            ));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind test listener");
+        let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let models_url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        let models = client.get(&models_url).send().await.unwrap();
+        assert_eq!(models.content_length(), Some(6));
+        assert_eq!(models.text().await.unwrap(), "models");
+
+        let mut response = client.post(&url).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.chunk().await.unwrap(),
+            Some(Bytes::from_static(b"first"))
+        );
+        assert!(
+            REQUESTS.try_write().is_err(),
+            "reading the first chunk must not release the request guard"
+        );
+
+        finish_stream.notify_one();
+        assert_eq!(response.bytes().await.unwrap(), "last");
+        let update = tokio::time::timeout(Duration::from_secs(5), REQUESTS.write())
+            .await
+            .expect("the finished stream releases its request guard");
+        let rejected = client.post(&url).send().await.unwrap();
+        assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(update);
+
+        // A disconnected client must also release its guard, even if the upstream stream is pending.
+        let response = client.post(&url).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(REQUESTS.try_write().is_err());
+        drop(response);
+        let _update = tokio::time::timeout(Duration::from_secs(5), REQUESTS.write())
+            .await
+            .expect("a disconnected client releases its request guard");
+        server.abort();
     }
 
     /// Windows 上监听 socket 不能被子进程继承：从 CC Switch 拉起的终端、CLI 一旦继承它，

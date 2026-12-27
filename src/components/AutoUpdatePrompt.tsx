@@ -22,7 +22,7 @@ function readDismissed(): string | null {
 
 /**
  * 自动更新在后台下好新版本后，主界面内容区右下角的安装提示。
- * 装不装由用户点：CC Switch 一重启，经本地路由的请求会被切断。
+ * 后台接手安装时隐藏确认；手动安装仍提示重启对本地路由的影响。
  */
 export function AutoUpdatePrompt() {
   const { t } = useTranslation();
@@ -32,7 +32,8 @@ export function AutoUpdatePrompt() {
   const [installing, setInstalling] = useState(false);
 
   const version = readyUpdate?.version;
-  const visible = !!version && dismissedVersion !== version;
+  const visible =
+    !!version && !readyUpdate.automatic && dismissedVersion !== version;
 
   // 显示期间定时重取状态：用户可能在提示挂着时才开路由，「请求会中断」的警告要跟上
   useEffect(() => {
