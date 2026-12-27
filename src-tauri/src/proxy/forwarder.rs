@@ -1692,21 +1692,22 @@ impl RequestForwarder {
         // injection site below). It has to be derived here: `mapped_body` is moved
         // by the format conversion further down.
         //
-        // Only that upstream consumes it, and only when the client neither sent
+        // Only OpenCode and Command Code consume it, and only when the client neither sent
         // `x-opencode-session` nor supplied a session id, so guard the work: the
         // digest serialises the system prompt plus the first user message, which
         // routinely carry files and images and can reach megabytes. The host check
         // uses `base_url` - none of the URL-construction branches below rewrites the
         // authority (the only one that replaces the host wholesale is Copilot's
-        // dynamic endpoint, which points at GitHub, never opencode.ai).
+        // dynamic endpoint, which points at GitHub, never at either gateway).
         let base_url_host = base_url
             .parse::<http::Uri>()
             .ok()
             .and_then(|u| u.authority().map(|a| a.to_string()));
-        let opencode_conversation_fingerprint = if !self.session_client_provided
+        let gateway_conversation_fingerprint = if !self.session_client_provided
             && !headers.contains_key("x-opencode-session")
             && native_session_header(headers).is_none()
-            && is_opencode_upstream(base_url_host.as_deref())
+            && (is_opencode_upstream(base_url_host.as_deref())
+                || is_command_code_upstream(base_url_host.as_deref()))
         {
             conversation_fingerprint(&mapped_body)
         } else {
@@ -2609,25 +2610,31 @@ impl RequestForwarder {
         // 2) Session header: without `x-opencode-session` the gateway answers
         //    400 MissingSessionID. Pass it through when the client already sends
         //    one, otherwise send the most stable identity we have
-        //    (`pick_opencode_session`) - a native client header, the client's
+        //    (`pick_gateway_session`) - a native client header, the client's
         //    session id, the conversation fingerprint, or the generated id.
+        let gateway_session = || {
+            pick_gateway_session(
+                native_session_header(headers),
+                self.session_client_provided
+                    .then_some(self.session_id.as_str()),
+                gateway_conversation_fingerprint.as_deref(),
+                &self.session_id,
+            )
+        };
         if is_opencode_upstream(upstream_host.as_deref())
             && !headers.contains_key("x-opencode-session")
         {
-            let client_id = self
-                .session_client_provided
-                .then_some(self.session_id.as_str());
-            if let Some(session) = pick_opencode_session(
-                native_session_header(headers),
-                client_id,
-                opencode_conversation_fingerprint.as_deref(),
-                &self.session_id,
-            ) {
+            if let Some(session) = gateway_session() {
                 if let Ok(value) = http::HeaderValue::from_str(&session) {
                     auth_headers.push((http::HeaderName::from_static("x-opencode-session"), value));
                 }
             }
         }
+        // Command Code has the same rule under another name, filled in below once
+        // the outbound headers are final.
+        let command_code_session = is_command_code_upstream(upstream_host.as_deref())
+            .then(gateway_session)
+            .flatten();
 
         let should_send_anthropic_headers = adapter.name() == "Claude"
             && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
@@ -2698,6 +2705,9 @@ impl RequestForwarder {
                 crate::proxy::providers::agy::upstream_headers(provider),
             );
         }
+
+        // After the user's own header overrides, so a session id set there wins.
+        fill_command_code_session(&mut ordered_headers, command_code_session);
 
         // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
         if let Some(ref account_id) = codex_oauth_account_id {
