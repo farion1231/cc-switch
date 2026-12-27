@@ -5,6 +5,7 @@ import type { View } from "@/lib/navigation";
  * 可以整项关掉的功能，和后端 `scope::Feature` 的清单一字不差（经
  * tests/config/backendConstants.json 比对）。
  * 关掉的功能入口从界面消失，后端也不再为它读写任何应用的文件；库里的数据原样留着。
+ * 授权中心例外：官方卡要用里面的账号，关掉只隐藏侧栏入口，页面仍能从供应商表单打开。
  * 存在设备级 settings.json 的 `disabledFeatures`（黑名单：没有这个字段＝全部开着）。
  */
 export const FEATURE_IDS = [
@@ -13,6 +14,7 @@ export const FEATURE_IDS = [
   "prompts",
   "plugins",
   "sessions",
+  "auth",
   "usage",
 ] as const;
 
@@ -23,6 +25,7 @@ const FEATURE_LABEL_KEY: Record<Exclude<FeatureId, "mcp">, string> = {
   prompts: "nav.prompts",
   plugins: "nav.plugins",
   sessions: "nav.sessions",
+  auth: "nav.auth",
   usage: "nav.usage",
 };
 
@@ -61,7 +64,7 @@ export function disabledFeaturesAfter(
   return next.length > 0 ? next : undefined;
 }
 
-/** 这个页面属于哪项功能；供应商页、授权中心、应用页、设置不属于任何一项，关不掉。 */
+/** 这个页面属于哪项功能；供应商页、应用页、设置不属于任何一项，关不掉。 */
 export function featureOfView(view: View): FeatureId | null {
   switch (view) {
     case "mcp":
@@ -75,6 +78,8 @@ export function featureOfView(view: View): FeatureId | null {
       return "plugins";
     case "sessions":
       return "sessions";
+    case "auth":
+      return "auth";
     case "usage":
       return "usage";
     default:
@@ -82,11 +87,19 @@ export function featureOfView(view: View): FeatureId | null {
   }
 }
 
-/** 这个页面现在能不能进：它的功能开着，或者它不属于任何功能。 */
-export function isViewAvailable(
+/** 这个页面要不要给入口：它的功能开着，或者它不属于任何功能。 */
+export function isViewListed(
   settings: FeatureSettings | null | undefined,
   view: View,
 ): boolean {
   const feature = featureOfView(view);
   return feature === null || isFeatureEnabled(settings, feature);
+}
+
+/** 这个页面现在能不能进。授权中心关掉后只是没有入口，「前往授权中心」这类跳转仍要能到。 */
+export function isViewAvailable(
+  settings: FeatureSettings | null | undefined,
+  view: View,
+): boolean {
+  return view === "auth" || isViewListed(settings, view);
 }

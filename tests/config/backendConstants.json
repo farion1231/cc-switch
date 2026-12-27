@@ -628,6 +628,7 @@
     "prompts",
     "plugins",
     "sessions",
+    "auth",
     "usage"
   ]
 }
