@@ -2102,6 +2102,7 @@
     "remoteCompactionHint": "開啟後會將目前 model_providers 條目的 name 寫為 OpenAI，讓 Codex 嘗試使用遠端壓縮。",
     "apiUrlLabel": "API 請求位址",
     "contextWindow1M": "1M 上下文視窗",
+    "contextWindow500K": "500K 上下文視窗",
     "autoCompactLimit": "壓縮閾值",
     "upstreamFormatLabel": "上游格式",
     "upstreamFormatAuto": "自動（依模型能力）",

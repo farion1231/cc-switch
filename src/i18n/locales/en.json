@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "Disabled",
     "promptCacheRoutingHint": "Auto: send prompt_cache_key only to known-compatible upstreams. On: for other compatible gateways. Off: avoid 400s from strict gateways that reject unknown fields.",
     "contextWindow1M": "1M Context Window",
+    "contextWindow500K": "500K Context Window",
     "autoCompactLimit": "Auto Compact Limit",
     "defaultModelLabel": "Default Model",
     "defaultModelPlaceholder": "e.g. gpt-6.2-sol",

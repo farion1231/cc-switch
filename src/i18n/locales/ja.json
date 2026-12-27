@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "無効",
     "promptCacheRoutingHint": "自動：互換性が確認済みの上流にだけ prompt_cache_key を送ります。オン：その他の互換ゲートウェイ向け。オフ：未知のフィールドで 400 を返す厳格なゲートウェイを避けます。",
     "contextWindow1M": "1M コンテキストウィンドウ",
+    "contextWindow500K": "500K コンテキストウィンドウ",
     "autoCompactLimit": "自動圧縮しきい値",
     "defaultModelLabel": "デフォルトモデル",
     "defaultModelPlaceholder": "例: gpt-6.2-sol",
