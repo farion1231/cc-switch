@@ -31,13 +31,19 @@ fn sanitize_reasoning_item(item: &Value) -> Value {
         .get("encrypted_content")
         .and_then(Value::as_str)
         .is_some_and(|v| !v.is_empty());
+    // OpenAI-compatible gateways (Volcano, DeepSeek-style Responses) emit an
+    // opaque encrypted_content placeholder alongside real plaintext content;
+    // there `content` is the replay payload and must survive the whitelist.
+    let has_plaintext = item
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| !parts.is_empty());
 
     for field in REPLAYABLE_REASONING_FIELDS {
-        // If encrypted_content is present (official OpenAI), plaintext `content`
-        // is output-only and must be dropped to prevent backend unknown-parameter rejection.
-        // If encrypted_content is absent (DeepSeek Responses), `content` is the
-        // replay payload and must be preserved.
-        if *field == "content" && has_encrypted {
+        // Official OpenAI never emits plaintext `content` on reasoning items,
+        // so on encrypted items without plaintext the `content` slot stays
+        // output-only and is dropped to prevent unknown-parameter rejection.
+        if *field == "content" && has_encrypted && !has_plaintext {
             continue;
         }
         if let Some(value) = item.get(*field) {
@@ -207,6 +213,9 @@ mod tests {
 
     #[test]
     fn replay_drops_backend_only_fields() {
+        // Backend-only fields like `status` must still be dropped, while
+        // non-empty plaintext `content` is preserved alongside
+        // `encrypted_content` for OpenAI-compatible gateways.
         let item = json!({
             "id": "rs_3",
             "type": "reasoning",
@@ -222,7 +231,8 @@ mod tests {
                 "id": "rs_3",
                 "type": "reasoning",
                 "summary": [{"type": "summary_text", "text": "Need a tool."}],
-                "encrypted_content": "opaque"
+                "encrypted_content": "opaque",
+                "content": [{"type": "reasoning_text", "text": "output-only plaintext"}]
             }))
         );
     }
@@ -230,8 +240,9 @@ mod tests {
     #[test]
     fn decode_strips_fields_from_legacy_envelopes() {
         // Envelopes written before the whitelist kept the backend output item
-        // verbatim (e.g. `status`, plaintext `content`); replay must drop
-        // those fields even though encode no longer stores them.
+        // verbatim (e.g. `status`, plaintext `content`); replay must still
+        // drop backend-only fields like `status` while preserving non-empty
+        // plaintext `content`.
         let legacy = json!({
             "id": "rs_4",
             "type": "reasoning",
@@ -248,7 +259,8 @@ mod tests {
             "id": "rs_4",
             "type": "reasoning",
             "summary": [],
-            "encrypted_content": "opaque"
+            "encrypted_content": "opaque",
+            "content": [{"type": "reasoning_text", "text": "legacy"}]
         });
         assert_eq!(
             decode_openai_reasoning_item(&encoded),
@@ -286,5 +298,25 @@ mod tests {
 
         let restored = openai_reasoning_item_from_anthropic_block(&block);
         assert_eq!(restored, Some(item));
+    }
+
+    #[test]
+    fn both_fields_item_preserves_plaintext_content() {
+        // OpenAI-compatible gateways (e.g. Volcano) emit an opaque
+        // encrypted_content placeholder alongside real plaintext content.
+        let item = json!({
+            "id": "rs_volc",
+            "type": "reasoning",
+            "summary": [],
+            "encrypted_content": "uuid-placeholder",
+            "content": [{"type": "reasoning_text", "text": "volcano plaintext"}]
+        });
+        let block = anthropic_block_from_openai_reasoning_item(&item).unwrap();
+        assert_eq!(block["type"], "thinking");
+        assert_eq!(block["thinking"], "volcano plaintext");
+        assert_eq!(
+            openai_reasoning_item_from_anthropic_block(&block),
+            Some(item)
+        );
     }
 }

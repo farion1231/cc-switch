@@ -997,6 +997,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
   },
+  deeprouter: {
+    name: "deeprouter",
+    displayName: "DeepRouter",
+    category: "ai-provider",
+    keywords: ["deeprouter", "deep router", "aggregator"],
+    shape: "tile",
+  },
   fastaitoken: {
     name: "fastaitoken",
     displayName: "FastAIToken",
@@ -1223,6 +1230,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     shape: "tile",
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
     defaultColor: "currentColor",
+  },
+  layso: {
+    name: "layso",
+    displayName: "LAYSO AI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["layso", "laysoai", "layso ai", "aggregator", "gateway"],
   },
   modelgo: {
     name: "modelgo",

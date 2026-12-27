@@ -518,7 +518,7 @@ export function CodebuddyProviderForm({
                           value={modelId}
                           onChange={(event) => setModelId(event.target.value)}
                           disabled={isEdit}
-                          placeholder="deepseek-chat"
+                          placeholder="deepseek-flash"
                           aria-label={t("opencode.modelId")}
                           aria-required
                           {...fieldErrorProps(

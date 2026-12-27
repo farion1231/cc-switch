@@ -81,7 +81,7 @@ v3.20.1 起切换逻辑又简化了一步：第三方 API Key 一律只写进 `c
 保存后看供应商卡片上的徽章：
 
 - **没有徽章**：上游原生支持 OpenAI Responses API，可以直连，不需要本地路由。DeepSeek、Kimi、MiniMax、智谱 GLM、千问AI平台的预设，以及提供 gpt 模型的中转站，都属于这一类。
-- **带 `需要路由` 徽章**：上游格式是 `Chat Completions（需开启路由）`，例如 SiliconFlow、ModelScope。这类供应商必须启用本地路由，让 CC Switch 把 Codex 的 Responses 请求转换成 Chat Completions 请求。
+- **带 `需要路由` 徽章**：上游格式是 `Chat Completions（需转换）`，例如 SiliconFlow、ModelScope。这类供应商必须启用本地路由，让 CC Switch 把 Codex 的 Responses 请求转换成 Chat Completions 请求。
 
 自定义供应商的上游格式在表单底部的 `高级选项` → `上游格式` 里选择。
 
@@ -166,11 +166,11 @@ CC Switch 本地路由
 
 ### 不要用 Codex 账号信息判断计费方
 
-如果你切到 DeepSeek，Codex 里仍然显示官方账号，但模型请求会走 DeepSeek API。计费、限额、错误码和数据策略都应按第三方供应商理解。可以查看设置用量面板里的具体请求信息。
+如果你切到 DeepSeek，Codex 里仍然显示官方账号，但模型请求会走 DeepSeek API。计费、限额、错误码和数据策略都应按第三方供应商理解。可以在左侧栏的「用量统计」里查看具体的请求信息。
 
-### 修改模型映射后要重启 Codex
+### 修改模型列表后要重启 Codex
 
-Codex 的模型目录是启动时读取的。即使 CC Switch 已经生成了新的模型目录，正在运行的 Codex 也不一定会热加载，所以修改模型映射后请重启 Codex。
+Codex 的模型目录是启动时读取的。即使 CC Switch 已经生成了新的模型目录，正在运行的 Codex 也不一定会热加载，所以修改模型列表后请重启 Codex。
 
 ### 关闭开关后，直连切换会删除官方登录
 
@@ -194,7 +194,7 @@ Codex 的模型目录是启动时读取的。即使 CC Switch 已经生成了新
 
 **第三方请求 404、模型列表不对或流式响应异常怎么办？**
 
-如果该供应商是 Chat Completions 协议，请确认供应商表单 `高级选项` 里的 `上游格式` 是 `Chat Completions（需开启路由）`，并且 Codex 页顶部的 `路由` 标签显示为生效中。
+如果该供应商是 Chat Completions 协议，请确认供应商表单 `高级选项` 里的 `上游格式` 是 `Chat Completions（需转换）`，并且 Codex 页顶部的 `路由` 标签显示为生效中。
 
 **路由模式下可以切回 OpenAI Official 吗？**
 

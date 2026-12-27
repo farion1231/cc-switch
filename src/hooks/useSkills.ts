@@ -698,6 +698,40 @@ export function useCheckSkillUpdates() {
   });
 }
 
+export function useCheckSelectedSkillUpdates() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => skillsApi.checkUpdates(ids),
+    onSuccess: (checked, ids) => {
+      const updatesKey = ["skills", "updates"];
+      const checkedRepos = new Set(
+        queryClient
+          .getQueryData<InstalledSkill[]>(["skills", "installed"])
+          ?.filter(({ id }) => ids.includes(id))
+          .map(({ repoOwner, repoName }) => `${repoOwner}/${repoName}`),
+      );
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        updatesKey,
+        (known) => ({
+          updates: [
+            ...(known?.updates ?? []).filter(({ id }) => !ids.includes(id)),
+            ...checked.updates,
+          ],
+          failures: [
+            ...(known?.failures ?? []).filter(
+              ({ owner, name }) => !checkedRepos.has(`${owner}/${name}`),
+            ),
+            ...checked.failures,
+          ],
+        }),
+        {
+          updatedAt: queryClient.getQueryState(updatesKey)?.dataUpdatedAt ?? 0,
+        },
+      );
+    },
+  });
+}
+
 /**
  * 更新单个 Skill
  */
@@ -743,16 +777,12 @@ export function useUpdateSkill() {
 
 /**
  * 搜索 skills.sh 公共目录
- * 使用 300ms staleTime 和 keepPreviousData 实现平滑搜索体验
+ * 同一查询 5 分钟内直接复用缓存，换查询时先保留上一次结果直到新结果返回
  */
-export function useSearchSkillsSh(
-  query: string,
-  limit: number,
-  offset: number,
-) {
+export function useSearchSkillsSh(query: string, limit: number) {
   return useQuery({
-    queryKey: ["skills", "skillssh", query, limit, offset],
-    queryFn: () => skillsApi.searchSkillsSh(query, limit, offset),
+    queryKey: ["skills", "skillssh", query, limit],
+    queryFn: () => skillsApi.searchSkillsSh(query, limit),
     enabled: query.length >= 2,
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,

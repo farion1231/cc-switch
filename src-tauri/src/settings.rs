@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub stepcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            stepcode: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::StepCode => self.stepcode,
         }
     }
 }
@@ -730,6 +734,8 @@ pub struct AppSettings {
     pub kimi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepcode_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
@@ -921,6 +927,7 @@ impl Default for AppSettings {
             mcode_config_dir: None,
             kimi_config_dir: None,
             omp_config_dir: None,
+            stepcode_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
             copilot_config_dir: None,
@@ -986,6 +993,7 @@ impl AppSettings {
             &mut self.mcode_config_dir,
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
+            &mut self.stepcode_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
@@ -1290,11 +1298,41 @@ pub fn get_settings_for_frontend() -> AppSettings {
     settings
 }
 
-pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
+pub fn update_settings(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, false)
+}
+
+/// 设置页的保存和它的回滚用：整份快照可能是切换供应商之前取的，各应用的当前供应商一律保留现值。
+pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, true)
+}
+
+fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
+    target.current_provider_claude = latest.current_provider_claude.clone();
+    target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
+    target.current_provider_codex = latest.current_provider_codex.clone();
+    target.current_provider_gemini = latest.current_provider_gemini.clone();
+    target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_opencode = latest.current_provider_opencode.clone();
+    target.current_provider_openclaw = latest.current_provider_openclaw.clone();
+    target.current_provider_hermes = latest.current_provider_hermes.clone();
+    target.current_provider_agy = latest.current_provider_agy.clone();
+    target.current_provider_copilot = latest.current_provider_copilot.clone();
+    target.current_provider_zcode = latest.current_provider_zcode.clone();
+}
+
+fn update_settings_inner(
+    mut new_settings: AppSettings,
+    from_frontend: bool,
+) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
+    if from_frontend {
+        keep_current_providers(&mut new_settings, &guard);
+    }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;
@@ -1569,6 +1607,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::StepCode => &settings.stepcode_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1670,7 +1709,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => None,
+        | AppType::Qoder
+        | AppType::StepCode => None,
     }
 }
 
@@ -1699,7 +1739,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => {}
+        | AppType::Qoder
+        | AppType::StepCode => {}
     })
 }
 
@@ -1884,6 +1925,7 @@ mod tests {
             mcode_config_dir: Some("/custom/mcode".into()),
             kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
+            stepcode_config_dir: Some("/custom/stepcode".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
@@ -1931,6 +1973,7 @@ mod tests {
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
+            (AppType::StepCode, "stepcode"),
         ] {
             poison();
             assert_eq!(
@@ -2024,6 +2067,7 @@ mod tests {
             "mcodeConfigDir",
             "kimiConfigDir",
             "ompConfigDir",
+            "stepcodeConfigDir",
             "dshConfigDir",
             "agyConfigDir",
             "copilotConfigDir",

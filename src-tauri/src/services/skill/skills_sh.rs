@@ -6,20 +6,14 @@ impl SkillService {
     // ========== skills.sh 搜索 ==========
 
     /// 搜索 skills.sh 公共目录
-    pub async fn search_skills_sh(
-        query: &str,
-        limit: usize,
-        offset: usize,
-    ) -> Result<SkillsShSearchResult> {
+    pub async fn search_skills_sh(query: &str, limit: usize) -> Result<SkillsShSearchResult> {
+        // 上游超过 200 会静默截断，这里统一钳制
+        let limit = limit.clamp(1, 200);
         let client = crate::proxy::http_client::get();
 
         let url = url::Url::parse_with_params(
             "https://skills.sh/api/search",
-            &[
-                ("q", query),
-                ("limit", &limit.to_string()),
-                ("offset", &offset.to_string()),
-            ],
+            &[("q", query), ("limit", &limit.to_string())],
         )?;
 
         let resp = client
@@ -64,7 +58,6 @@ impl SkillService {
 
         Ok(SkillsShSearchResult {
             skills,
-            total_count: resp.count,
             query: resp.query,
         })
     }

@@ -3195,7 +3195,7 @@ fn docs_prints_the_embedded_contract() {
 #[test]
 fn every_scanned_provider_is_reported_when_incomplete() {
     let none = super::sync::incomplete_providers(&HashSet::new());
-    assert_eq!(none.len(), 18);
+    assert_eq!(none.len(), 19);
     assert_eq!(none[0], "codex");
     let all: HashSet<String> = super::super::scanned_providers()
         .map(str::to_string)

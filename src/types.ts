@@ -101,6 +101,8 @@ export function createUsageScript(
 }
 
 // 单个套餐用量数据
+export type RemainingKind = "keyLimit";
+
 export interface UsageData {
   paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
@@ -110,6 +112,7 @@ export interface UsageData {
   total?: number; // 总额度（可选）
   used?: number; // 已用额度（可选）
   remaining?: number; // 剩余额度（可选）
+  remainingKind?: RemainingKind; // remaining 的语义来源；缺省表示账户余额
   unit?: string; // 单位（可选）
 }
 
@@ -586,6 +589,8 @@ export interface Settings {
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
   qoderCnConfigDir?: string;
+  // 覆盖 Step Code 配置根目录（可选）
+  stepcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -938,6 +943,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  stepcode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

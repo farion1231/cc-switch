@@ -30,6 +30,7 @@ mod repo;
 mod skills_sh;
 mod sync;
 mod update;
+mod update_fetch;
 mod zip_install;
 
 // ========== Skills state coordination ==========
@@ -332,7 +333,6 @@ enum PiSkillDeployment {
 struct SkillsShApiResponse {
     pub query: String,
     pub skills: Vec<SkillsShApiSkill>,
-    pub count: usize,
 }
 
 /// skills.sh API 原始技能条目
@@ -351,7 +351,6 @@ struct SkillsShApiSkill {
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShSearchResult {
     pub skills: Vec<SkillsShDiscoverableSkill>,
-    pub total_count: usize,
     pub query: String,
 }
 
@@ -654,6 +653,7 @@ pub struct SkillService {
     credential_epoch: AtomicU64,
     /// 按主机存的访问令牌（#9666），读私有仓库用。读钥匙串会起子进程，经 spawn_blocking 调。
     repo_tokens: Arc<RepoTokenStore>,
+    update_fetch: update_fetch::UpdateFetchState,
 }
 
 /// host / owner / name / branch（branch 是配置值，哨兵 HEAD/空串会归一为解析后的真实分支）
@@ -693,6 +693,7 @@ impl SkillService {
             platform_cache: Mutex::new(HashMap::new()),
             credential_epoch: AtomicU64::new(0),
             repo_tokens: Arc::new(RepoTokenStore::system()),
+            update_fetch: Default::default(),
         }
     }
 
@@ -815,6 +816,9 @@ impl SkillService {
             AppType::Omp => {
                 return Ok(crate::omp_config::get_omp_agent_dir()?.join("skills"));
             }
+            AppType::StepCode => {
+                return Ok(crate::stepcode_config::get_stepcode_skills_dir()?);
+            }
             AppType::Agy => {
                 return Ok(crate::agy_config::customizations_dir().join("skills"));
             }
@@ -846,6 +850,7 @@ impl SkillService {
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
+            AppType::StepCode => crate::stepcode_config::get_stepcode_skills_dir()?,
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
@@ -1204,6 +1209,7 @@ impl SkillService {
                         AppType::WorkBuddy,
                         AppType::Codebuddy,
                         AppType::Qoder,
+                        AppType::StepCode,
                     ] {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
@@ -1313,6 +1319,7 @@ impl SkillService {
                                 | AppType::Omp
                                 | AppType::Copilot
                                 | AppType::Qoder
+                                | AppType::StepCode
                         ) {
                             continue;
                         }
@@ -1539,6 +1546,7 @@ impl SkillService {
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Qoder,
+                AppType::StepCode,
             ] {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
@@ -1671,6 +1679,7 @@ impl SkillService {
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
                 | AppType::Qoder
+                | AppType::StepCode
         ) {
             if !enabled && !skill.apps.is_enabled_for(app) {
                 return Ok(());
@@ -1905,6 +1914,7 @@ impl SkillService {
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Qoder,
+                AppType::StepCode,
             ] {
                 if apps.is_enabled_for(&app) {
                     let projection = (|| -> Result<()> {
@@ -1962,6 +1972,7 @@ impl SkillService {
                         | AppType::Copilot
                         | AppType::WorkBuddy
                         | AppType::Qoder
+                        | AppType::StepCode
                 ) || !apps.is_enabled_for(&app)
                     || Self::skill_exists_in_app(&dir_name, &app)
                 {

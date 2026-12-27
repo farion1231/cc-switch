@@ -85,7 +85,7 @@ pub(crate) struct SyncCursor {
     /// 游标边界前尾部字节的指纹（仅 Claude 路径写入），用于识别文件被
     /// 外部重写；NULL 表示无指纹可校验。
     pub last_tail_fingerprint: Option<i64>,
-    /// Parser context or generation at the byte offset (DSH's unfinished steps,
+    /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
     /// Kimi's usage-parser generation, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
     pub last_synced_at: i64,
@@ -173,6 +173,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
             (
                 "Oh My Pi",
                 crate::services::session_usage_omp::sync_omp_usage,
+            ),
+            (
+                "Step Code",
+                crate::services::session_usage_stepcode::sync_stepcode_usage,
             ),
             ("MCode", |db, _cursors| {
                 crate::services::session_usage_mcode::sync_mcode_usage(db)

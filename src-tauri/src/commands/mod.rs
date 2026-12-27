@@ -37,6 +37,8 @@ mod qoder_auth;
 mod session_manager;
 mod settings;
 pub mod skill;
+mod stepcode;
+mod stepcode_account;
 mod stream_check;
 mod subscription;
 mod sync_support;
@@ -93,6 +95,8 @@ pub use qoder_auth::*;
 pub use session_manager::*;
 pub use settings::*;
 pub use skill::*;
+pub(crate) use stepcode::*;
+pub use stepcode_account::*;
 pub use stream_check::*;
 pub use subscription::*;
 pub use terminal_launch::*;
@@ -135,3 +139,5 @@ pub(crate) use misc::tool_version::local_tool_version;
 // Shared CLI policy for native runtime callers outside the commands module.
 pub(crate) use misc::tool_discovery::{agy_installation_is_runnable, CliLookupError};
 pub(crate) use misc::tool_process::{locate_cli_for_cc_switch_typed, CommandDeadline};
+#[cfg(target_os = "windows")]
+pub(crate) use misc::windows_shell_compatible_path;

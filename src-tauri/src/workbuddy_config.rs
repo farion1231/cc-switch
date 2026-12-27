@@ -30,13 +30,6 @@ use std::{
 impl WorkBuddyEdition {
     pub const ALL: [Self; 2] = [Self::Cn, Self::Global];
 
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Cn => "cn",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "global" | "ai" => Some(Self::Global),

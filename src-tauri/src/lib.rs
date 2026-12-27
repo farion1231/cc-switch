@@ -45,6 +45,8 @@ mod linux_rpm_update;
 mod linux_window_geometry;
 pub mod live;
 #[cfg(target_os = "macos")]
+mod macos_tray_menu;
+#[cfg(target_os = "macos")]
 mod macos_tray_window;
 mod mcode_config;
 mod mcp;
@@ -66,6 +68,7 @@ pub mod qoder_models;
 mod services;
 mod session_manager;
 mod settings;
+pub mod stepcode_config;
 mod store;
 mod sync_utils;
 #[cfg(test)]
@@ -78,6 +81,8 @@ mod tray_panel;
 mod usage_events;
 mod usage_script;
 mod window_fit;
+#[cfg(target_os = "windows")]
+mod windows_launch_guard;
 mod workbuddy_config;
 mod zcode_config;
 
@@ -104,7 +109,7 @@ pub use services::{
         reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
     },
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, McpService, PromptService, ProviderService, SkillService,
+    McpService, PromptService, ProviderService, SkillService,
 };
 /// 会话检索 CLI `cc-switch-sessions` 的入口：传入参数（不含程序名）与输出流，返回退出码
 pub use session_manager::cli::run_sessions_cli;
@@ -480,6 +485,9 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    windows_launch_guard::maybe_relaunch_without_redirection_guard();
+
     // WebKit caches its process-wide renderer settings before creating the first view.
     #[cfg(target_os = "linux")]
     let rendering = linux_rendering::configure_environment();
@@ -1097,6 +1105,13 @@ pub fn run() {
                 Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
                 Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
             }
+            match crate::services::provider::import_stepcode_providers_from_live(&app_state) {
+                Ok(count) if count > 0 => {
+                    log::info!("✓ Synced {count} Step Code provider(s) from native config");
+                }
+                Ok(_) => log::debug!("○ No Step Code provider changes from native config"),
+                Err(e) => log::warn!("✗ Failed to import Step Code providers: {e}"),
+            }
             match crate::services::provider::import_zcode_providers_from_live(&app_state) {
                 Ok(count) if count > 0 => {
                     log::info!("✓ Synced {count} ZCode provider(s) from live config");
@@ -1196,6 +1211,7 @@ pub fn run() {
                     crate::app_config::AppType::Mcode,
                     crate::app_config::AppType::WorkBuddy,
                     crate::app_config::AppType::Codebuddy,
+                    crate::app_config::AppType::StepCode,
                 ] {
                     match crate::services::prompt::PromptService::import_from_file_on_first_launch(
                         &app_state,
@@ -1331,6 +1347,8 @@ pub fn run() {
             }
 
             let _tray = tray_builder.build(app)?;
+            #[cfg(target_os = "macos")]
+            macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
@@ -1409,6 +1427,13 @@ pub fn run() {
                         Err(error) => log::warn!("[CodebuddyAccount] 恢复上次登录前的登出标记失败: {error}"),
                     }
                 });
+            }
+
+            // Step Code 官方账号（Step Plan 云端轮询 OAuth、多账号快照切换与额度）
+            {
+                use crate::services::stepcode_account::StepCodeAccountManager;
+                let manager = StepCodeAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::StepCodeAccountState(Arc::new(manager)));
             }
 
             // Claude Code 官方订阅账号（授权中心加号；每个账号一个 CLAUDE_CONFIG_DIR）
@@ -1655,7 +1680,6 @@ pub fn run() {
                 }
             }
 
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1781,6 +1805,9 @@ pub fn run() {
             commands::get_pi_session_discovery,
             // Oh My Pi native provider and session views
             commands::get_omp_current_state,
+            // Step Code native provider state & default switching
+            commands::get_stepcode_current_state,
+            commands::set_stepcode_default_model,
             // Profile management (项目配置方案)
             commands::list_profiles,
             commands::create_profile,
@@ -2045,6 +2072,10 @@ pub fn run() {
             commands::codebuddy_account_open_login_terminal,
             commands::codebuddy_account_quota,
             commands::codebuddy_account_switch_provider,
+            commands::stepcode_account_live,
+            commands::stepcode_account_import_current,
+            commands::stepcode_account_quota,
+            commands::stepcode_account_switch_provider,
             commands::claude_account_submit_paste,
             commands::get_claude_account_quota,
             commands::get_claude_default_plan,
@@ -2160,9 +2191,20 @@ pub fn run() {
         // macOS ⌘Q、Dock「退出」、注销关机走系统 terminate，不发 ExitRequested、只发
         // RunEvent::Exit，回调一返回进程就结束，只能在这里同步补做退出清理。重启也会走到
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
+        //
+        // Windows 上来源是 WM_ENDSESSION（关机、注销、安装程序经 Restart Manager 要求关闭），
+        // 回调返回后进程不一定结束：Restart Manager 只发消息，等应用自己退出。而 tao 0.34
+        // 这时已把事件循环标成 Destroyed，下一条窗口消息就 panic「cannot move state from
+        // Destroyed」，或者留下没有窗口和托盘的进程（#6150）。所以清理完自己退出。
+        // 各插件的 Exit 钩子（保存窗口状态等）在本回调之前已经跑完。
         if matches!(event, RunEvent::Exit) {
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
+                if cfg!(target_os = "windows") {
+                    remove_tray_icon_before_exit(app_handle);
+                    log::info!("系统要求退出，清理结束，退出应用");
+                    std::process::exit(0);
+                }
             } else {
                 checkpoint_before_restart(app_handle);
             }
@@ -2223,9 +2265,13 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
 /// 切换写入墓碑那一刻算，指回直连、停代理花掉的时间也算在里面，所以不会再叠加 3 秒：最坏
 /// 是两者取大（5 秒）再加写几个文件。只有真写了墓碑、而且是切换后 3 秒内退出才会等。
 /// 超时也不弄坏文件：空值留着（Claude Code 读到等于没设），下次启动接着删。
-const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+///
+/// Windows 只等 4 秒：主线程约 5 秒不处理消息，系统就判定应用无响应，关机时可能直接结束它。
+/// 指回直连排在停代理前面，通常早已做完；赶不上的只是等代理的连接收尾和上面的墓碑清理。
+const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(target_os = "windows") { 4 } else { 8 });
 
-/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机）的退出清理。
+/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机，Windows 的 WM_ENDSESSION）的退出清理。
 ///
 /// 这条路没有 `ExitRequested` 可以 `prevent_exit()` 再异步清理，只能在主线程上等清理做完。
 /// 清理放到异步运行时的线程上跑、主线程限时等：万一里面有步骤要等主线程，超时后照常退出，

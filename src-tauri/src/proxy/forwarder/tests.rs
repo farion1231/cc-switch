@@ -3696,6 +3696,62 @@ mod codex_stack {
         assert_eq!(seen.body["input"], plain["input"]);
     }
 
+    /// Chat / Anthropic / Gemini 转换合成的推理 id（`rs_resp_…`）别家查不到，会报 400 / 404
+    /// （#10613）：发往原生 Responses 第三方前去掉。上游自己签发的 id 原样发。
+    #[tokio::test]
+    async fn native_third_party_strips_converted_reasoning_ids() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["store"] = json!(false);
+        request["input"] = json!([
+            {
+                "type": "reasoning",
+                "id": "rs_resp_deepseek_0",
+                "summary": [{ "type": "summary_text", "text": "kept summary" }],
+                "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
+                "encrypted_content": null
+            },
+            {
+                "type": "function_call",
+                "id": "fc_call_1",
+                "call_id": "call_1",
+                "name": "exec_command",
+                "arguments": "{}"
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_output_1",
+                "call_id": "call_1",
+                "output": "ok"
+            },
+            {
+                "type": "reasoning",
+                "id": "070fee_rs",
+                "summary": [],
+                "content": [{ "type": "reasoning_text", "text": "native reasoning" }]
+            },
+            {
+                "type": "reasoning",
+                "id": "rs_encrypted_1",
+                "summary": [],
+                "encrypted_content": "gAAAA-upstream-state"
+            }
+        ]);
+        let mut expected = request["input"].clone();
+        expected[0].as_object_mut().unwrap().remove("id");
+
+        let seen = send(
+            &forwarder(false),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        assert_eq!(seen.body["input"], expected);
+    }
+
     /// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝
     /// （#10850）：发往第三方前去掉；带工具的普通回合原样转发。
     #[tokio::test]
@@ -3994,6 +4050,8 @@ mod codex_stack {
         request["include"] = json!(["reasoning.encrypted_content", "output.encrypted_content"]);
         request["stream_options"] = json!({ "reasoning_summary_delivery": "sequential_cutoff" });
         request["access_programs"] = json!({ "cyber": "standard" });
+        // 顶层档位是会话起始值；Codex 中途切换的 High 只活在更新条目里（#11005）。
+        request["reasoning"] = json!({ "effort": "medium" });
 
         let seen = send(
             &forwarder(false),
@@ -4025,6 +4083,8 @@ mod codex_stack {
                 { "type": "function_call_output", "call_id": "c1", "output": "done" }
             ])
         );
+        // 更新条目滤掉的同时，最后一条有效 effort 同步进了顶层（#11005）。
+        assert_eq!(seen.body["reasoning"], json!({ "effort": "high" }));
     }
 
     /// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过。
@@ -4609,6 +4669,83 @@ mod codex_stack {
         let upstream = scripted_upstream(vec![both.clone(), both]).await;
         assert!(send(&upstream).await.is_err());
         assert_eq!(upstream.seen.lock().await.len(), 2);
+    }
+
+    /// Claude Code 转 Responses（#10930）：DeepSeek 类网关签发的推理条目带着思考原文，会话中途
+    /// 换到 OpenAI 时报「array too long」，同样去掉推理条目重试一次；历史里没有原文就不重试。
+    #[tokio::test]
+    async fn claude_responses_replay_with_plaintext_reasoning_is_retried_once() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+        let content = json!([{ "type": "reasoning_text", "text": "Need to call lookup." }]);
+        let cases = [
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                    "encrypted_content": "uuid-placeholder", "content": content }),
+                true,
+            ),
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [], "content": content }),
+                true,
+            ),
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                    "encrypted_content": "gAAAA" }),
+                false,
+            ),
+        ];
+        for (item, retried) in cases {
+            let request = json!({
+                "model": "gpt-6.1-sol",
+                "max_tokens": 64,
+                "stream": false,
+                "messages": [
+                    { "role": "user", "content": "hi" },
+                    { "role": "assistant", "content": [
+                        { "type": "thinking", "thinking": "Need to call lookup.",
+                          "signature": encode_openai_reasoning_item(&item).unwrap() },
+                        { "type": "tool_use", "id": "c1", "name": "lookup", "input": {} }
+                    ] },
+                    { "role": "user", "content": [
+                        { "type": "tool_result", "tool_use_id": "c1", "content": "ok" }
+                    ] }
+                ]
+            });
+            let too_long = (
+                400,
+                json!({ "error": { "type": "invalid_request_error", "code": "array_above_max_length",
+                    "message": "Invalid 'input[1].content': array too long. Expected an array with maximum length 0, but got an array with length 1 instead." } }),
+            );
+            let upstream = scripted_upstream(vec![too_long, response_ok()]).await;
+            let mut provider = test_provider_with_type(None);
+            provider.settings_config = json!({ "env": {
+                "ANTHROPIC_BASE_URL": upstream.base_url,
+                "ANTHROPIC_AUTH_TOKEN": "sk-third-party",
+            } });
+            provider.meta = Some(crate::provider::ProviderMeta {
+                api_format: Some("openai_responses".to_string()),
+                ..Default::default()
+            });
+            let result = forwarder(false)
+                .forward_with_retry(
+                    &AppType::Claude,
+                    http::Method::POST,
+                    "/v1/messages",
+                    wire_body(request),
+                    HeaderMap::new(),
+                    Extensions::new(),
+                    &[provider],
+                )
+                .await;
+
+            assert_eq!(result.is_ok(), retried, "{item}");
+            let seen = upstream.seen.lock().await;
+            assert_eq!(seen.len(), if retried { 2 } else { 1 }, "{item}");
+            assert_eq!(seen[0].body["input"][1], item);
+            if retried {
+                assert!(!carries_reasoning(&seen[1]));
+                assert_eq!(seen[1].body["input"][1]["type"], "function_call");
+            }
+        }
     }
 
     /// 其他 400、转换成 Chat 的上游都不触发。

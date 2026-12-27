@@ -19,7 +19,8 @@ export type AppType =
   | "agy"
   | "omp"
   | "copilot"
-  | "codebuddy";
+  | "codebuddy"
+  | "stepcode";
 
 /** Skill 应用启用状态 */
 export interface SkillApps {
@@ -42,6 +43,7 @@ export interface SkillApps {
   workbuddy?: boolean;
   codebuddy?: boolean;
   zcode?: boolean;
+  stepcode?: boolean;
 }
 
 /** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */
@@ -185,7 +187,6 @@ export interface SkillsShDiscoverableSkill {
 /** skills.sh 搜索结果 */
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
-  totalCount: number;
   query: string;
 }
 
@@ -292,8 +293,8 @@ export const skillsApi = {
   },
 
   /** 检查 Skills 更新，附带没读到的仓库 */
-  async checkUpdates(): Promise<SkillUpdateCheckResult> {
-    return await invoke("check_skill_updates");
+  async checkUpdates(ids?: string[]): Promise<SkillUpdateCheckResult> {
+    return await invoke("check_skill_updates", { ids });
   },
 
   /** 立即重新同步：按开关和当前同步方式把 Skill 重新投影到各应用目录 */
@@ -332,9 +333,8 @@ export const skillsApi = {
   async searchSkillsSh(
     query: string,
     limit: number,
-    offset: number,
   ): Promise<SkillsShSearchResult> {
-    return await invoke("search_skills_sh", { query, limit, offset });
+    return await invoke("search_skills_sh", { query, limit });
   },
 
   // ========== 仓库管理 ==========
