@@ -74,6 +74,24 @@ describe("session utils", () => {
     };
     expect(canDeleteSession(zcode)).toBe(false);
     expect(nativeDeleteHintKey(zcode)).toBe("sessionManager.zcodeDeleteHint");
+    // OpenClaw：数据库里的会话只能在 OpenClaw 删，旧版 JSONL 会话仍可在这里删
+    const openclaw = (sourcePath: string) => ({
+      providerId: "openclaw",
+      sessionId: "s",
+      sourcePath,
+    });
+    const stored = openclaw(
+      "openclaw-sqlite:/home/u/.openclaw/agents/main/agent/openclaw-agent.sqlite:s",
+    );
+    expect(canDeleteSession(stored)).toBe(false);
+    expect(nativeDeleteHintKey(stored)).toBe(
+      "sessionManager.openclawDeleteHint",
+    );
+    expect(
+      canDeleteSession(
+        openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
+      ),
+    ).toBe(true);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

@@ -48,6 +48,11 @@ export const PRESET_FAMILIES = {
     nameKey: "providerPreset.family.tencent",
     planOrder: ["tokenPlan", "enterpriseLite", "enterprisePro"],
   },
+  // 同一个网关和 Key，Token Pass 是只包精选开源型号的月订阅
+  vercel: {
+    name: "Vercel AI Gateway",
+    planOrder: ["payg", "tokenPass"],
+  },
   volcengine: {
     name: "Volcengine",
     nameKey: "providerPreset.family.volcengine",
@@ -68,6 +73,7 @@ export const PRESET_PLAN_KEYS = [
   "codingPlan",
   "agentPlan",
   "tokenPlan",
+  "tokenPass",
   "enterpriseLite",
   "enterprisePro",
   "stepPlan",

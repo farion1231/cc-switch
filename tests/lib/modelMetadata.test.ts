@@ -486,4 +486,98 @@ describe("resolveModelMetadata", () => {
     expect(resolve("gpt-4o", "https://api.openai.com/v1")).toBe(128000);
     expect(resolve("o9-big", "https://api.openai.com/v1")).toBe(1050000);
   });
+
+  it("resolves modelinfo.dev metadata with GPT cap for non-OpenAI hosts and prefers active models", () => {
+    const modelInfoDev = {
+      vendors: {},
+      models: [
+        {
+          id: "gpt-6-astra",
+          owned_by: "openai",
+          limits: { context: 1050000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          reasoning: { supported: true, efforts: ["low", "medium", "high"] },
+          info: { status: "active" },
+        },
+        {
+          id: "glm-5",
+          owned_by: "zhipu",
+          limits: { context: 128000, output: 32000 },
+          info: { status: "retired" },
+        },
+        {
+          id: "glm-5",
+          owned_by: "zhipu",
+          limits: { context: 202752, output: 131072 },
+          modalities: { input: ["text"], output: ["text"] },
+          reasoning: { supported: true, efforts: [] },
+          info: { status: "active" },
+        },
+      ],
+    };
+
+    expect(
+      resolveModelMetadata("gpt-6-astra", {
+        baseUrl: "https://relay.example.com/v1",
+        modelInfoDev,
+      }),
+    ).toMatchObject({
+      contextWindow: GPT_CONTEXT_WINDOW_CAP,
+      maxOutputTokens: 128000,
+      reasoning: true,
+      reasoningEfforts: ["low", "medium", "high"],
+      inputModalities: ["text", "image"],
+      outputModalities: ["text"],
+      sources: ["modelinfo-dev"],
+    });
+
+    expect(
+      resolveModelMetadata("gpt-6-astra", {
+        baseUrl: "https://api.openai.com/v1",
+        modelInfoDev,
+      })?.contextWindow,
+    ).toBe(1050000);
+
+    expect(
+      resolveModelMetadata("glm-5", {
+        baseUrl: "https://relay.example.com/v1",
+        modelInfoDev,
+      }),
+    ).toMatchObject({
+      contextWindow: 202752,
+      maxOutputTokens: 131072,
+      sources: ["modelinfo-dev"],
+    });
+  });
+
+  it("maps modelinfo.dev document modality to pdf, drops unsupported modalities, and falls back to limits.input", () => {
+    const modelInfoDev = {
+      vendors: {},
+      models: [
+        {
+          id: "nemotron-3.5-bolt-e4b",
+          owned_by: "nvidia",
+          limits: { context: null, input: 65536, output: 16384 },
+          modalities: {
+            input: ["text", "document", "image", "pdf"],
+            output: ["text", "score", "3d"],
+          },
+          info: { status: "active" },
+        },
+      ],
+    };
+
+    expect(
+      resolveModelMetadata("nemotron-3.5-bolt-e4b", {
+        baseUrl: "https://relay.example.com/v1",
+        modelInfoDev,
+      }),
+    ).toMatchObject({
+      contextWindow: 65536,
+      maxOutputTokens: 16384,
+      inputModalities: ["text", "pdf", "image"],
+      outputModalities: ["text"],
+      sources: ["modelinfo-dev"],
+    });
+  });
 });

@@ -10,9 +10,9 @@ import {
 import { getPiThinkingProfile } from "./piThinkingProfiles";
 
 /**
- * 只给 WorkBuddy 用的预设：这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat
- * Completions 接口。写成 Pi 的形状，和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、
- * Qoder CLI 等也从它派生。
+ * 走 Chat Completions 的客户端（WorkBuddy，以及 ZCode、CodeBuddy 的赞助商）用的预设：
+ * 这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat Completions 接口。写成 Pi 的形状，
+ * 和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、Qoder CLI 等也从它派生。
  *
  * 官网、Key 链接、图标、赞助标记按 `name` 从已有预设取，这里只写 Chat 地址和模型。
  * 地址于 2026-12-07 核对（AICodeMirror、AWS Bedrock 于 2026-12-10 补）：
@@ -48,6 +48,8 @@ const claudeModels = (): PiPresetModel[] => [
 const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
@@ -58,6 +60,7 @@ const qwenCodingPlanModels = (): PiPresetModel[] => [
 ];
 
 const stepFunApiModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
   piModel("stepfun/step-3.5-flash", { id: "step-3.5-flash" }),
 ];
@@ -95,7 +98,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["AIGoCode", "https://api.aigocode.dev/v1"],
   ["AiHubMix", "https://aihubmix.com/v1"],
   ["AllTokens", "https://alltokens.cc/v1"],
-  ["APIKEY.FUN", "https://api.apikey.fan/v1"],
+  ["APIKEY.FUN", "https://ai.api.tm/v1"],
   ["APIONE", "https://api.apione.ai/v1"],
   ["BotCF", "https://botcf.com/v1"],
   ["BuyToken", "https://api.buytoken.work/v1"],
@@ -103,6 +106,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["ClaudeCN", "https://claudecn.top/v1"],
   ["CrazyRouter", "https://cn.crazyrouter.com/v1"],
   ["Cubence", "https://api.cubence.com/v1"],
+  ["DeepRouter", "https://deeprouter.top/v1"],
   ["DMXAPI", "https://www.dmxapi.cn/v1"],
   ["E-FlowCode", "https://e-flowcode.cc/v1"],
   ["GrooRoute Pro", "https://grooroute.pro/v1"],
@@ -216,11 +220,11 @@ const CHAT_PRESETS: ChatPreset[] = [
     ],
   },
   {
-    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/zen/v1/models），
+    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/inference/openai/v1/models），
     // Chat 只有开源和国产模型
     name: "OpenCode Zen",
     providerKey: "cc-switch-opencode-zen",
-    baseUrl: "https://opencode.ai/zen/v1",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
     models: [
       piModel("zai/glm-5.3", { id: "glm-5.3" }),
       piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),
@@ -325,7 +329,12 @@ const CHAT_PRESETS: ChatPreset[] = [
     providerKey: "cc-switch-openai-api",
     baseUrl: "https://api.openai.com/v1",
     models: [
-      piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol", reasoning: false }),
+      // 2026-12-11。WorkBuddy 会对 api.openai.com 去掉思考参数，所以仍关闭思考。
+      piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol", reasoning: false }),
+      piModel("openai/gpt-6.3-astra", {
+        id: "gpt-6.3-astra",
+        reasoning: false,
+      }),
       piModel("openai/gpt-6-luna", { id: "gpt-6-luna", reasoning: false }),
     ],
   },

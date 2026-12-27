@@ -163,6 +163,16 @@ pub async fn get_config_status(
                     .into_owned(),
             })
         }
+        AppType::StepCode => {
+            let config_path = crate::stepcode_config::get_stepcode_models_path()?;
+            let path = crate::stepcode_config::get_stepcode_config_root()?
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus {
+                exists: config_path.exists(),
+                path,
+            })
+        }
     }
 }
 
@@ -188,10 +198,24 @@ pub async fn is_desktop_app_installed(
 }
 
 #[tauri::command]
-pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
+pub async fn get_agy_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_dsh_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
+    tokio::task::spawn_blocking(crate::dsh_config::desktop_status)
+        .await
+        .map_err(|e| format!("检测 DeepSeek Harness 桌面应用失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_opencode_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
+    tokio::task::spawn_blocking(crate::opencode_config::desktop_status)
+        .await
+        .map_err(|e| format!("检测 OpenCode 桌面应用失败: {e}"))
 }
 
 /// 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 `None`。
@@ -253,6 +277,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::StepCode => crate::stepcode_config::get_stepcode_config_root()?,
     };
 
     Ok(dir)

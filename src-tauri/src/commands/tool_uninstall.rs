@@ -29,7 +29,7 @@ pub(super) fn candidates(
         }]);
     }
     let _ = pref;
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     if installs.is_empty() {
         return Err(format!(
             "Cannot identify the installation of {} to uninstall. Check installations and try again.",
@@ -87,6 +87,7 @@ fn plan_and_removals(
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
     if desktop_managed_codex_cli(tool, &inst.real)
         || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&inst.path), &inst.real)
     {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
@@ -169,7 +170,7 @@ pub(super) fn uninstall(
     }
     let _ = pref;
     // Re-derive the plan for the installation the user picked, not whichever is the default now.
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let inst = installs
         .iter()
         .find(|inst| inst.path == confirmed.path)
@@ -236,6 +237,7 @@ fn brew_uninstall_command(tool: &str, real: &str) -> Result<Option<String>, Stri
                 "agy" => &[("/Caskroom/", "antigravity-cli")],
                 "copilot" => &[("/Caskroom/", "copilot-cli")],
                 "codebuddy" => &[("/Cellar/", "codebuddy-code")],
+                "omp" => &[("/Cellar/", "omp")],
                 _ => &[],
             };
             if !owners.contains(&(marker, token)) {
@@ -468,8 +470,43 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
         }
         // Official install.sh (`~/.local/bin`) / install.ps1 (`%LOCALAPPDATA%\omp`) targets.
         "omp" => normalized.ends_with("/.local/bin/omp") || normalized.ends_with("/omp/omp.exe"),
+        // Official install.sh / install.ps1 targets (`~/.stepcode/bin/step[.exe]` or a verified
+        // Step Code binary under `STEP_INSTALL_DIR`).
+        // Remove only the binary so `~/.stepcode/` configs, credentials, and sessions stay intact.
+        "step" => known_step_native_install(inst, std::env::var_os("STEP_INSTALL_DIR").as_deref()),
         _ => false,
     }
+}
+
+fn known_step_native_install(
+    inst: &ToolInstallation,
+    step_install_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    let is_step_name = inst
+        .real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("step") || n.eq_ignore_ascii_case("step.exe"));
+    // Enumeration checks Step Code's help on both preview and confirmation.
+    if !is_step_name || !inst.runnable || inst.version.as_deref().and_then(parse_semver).is_none() {
+        return false;
+    }
+    let norm = inst
+        .real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if norm.ends_with("/.stepcode/bin/step") || norm.ends_with("/.stepcode/bin/step.exe") {
+        return true;
+    }
+    let Some(raw_dir) = step_install_dir.filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let dir_real = std::fs::canonicalize(raw_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
+    let Some(parent) = inst.real.parent() else {
+        return false;
+    };
+    std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) == dir_real
 }
 
 const GROK_PLATFORMS: [&str; 6] = [
@@ -2022,6 +2059,7 @@ mod tests {
             ("opencode", "Cellar", "opencode-v2", "--formula"),
             ("agy", "Caskroom", "antigravity-cli", "--cask"),
             ("codebuddy", "Cellar", "codebuddy-code", "--formula"),
+            ("omp", "Cellar", "omp", "--formula"),
         ] {
             let real = format!("{prefix}/{location}/{token}/1/bin/{tool}");
             let command = brew_uninstall_command(tool, &real).unwrap().unwrap();
@@ -2251,6 +2289,52 @@ mod tests {
     }
 
     #[test]
+    fn rejects_uninstall_of_opencode_desktop_bundled_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+        let sidecar = desktop_dir.join("resources/opencode-cli.exe");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(desktop_dir.join("OpenCode.exe"), b"MZfixture").unwrap();
+        std::fs::write(&sidecar, b"MZfixture").unwrap();
+        let inst = installation(&sidecar);
+        let error = plan_for_install("opencode", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let v26_sidecar = v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(v26_dir.join("opencode-desktop.exe"), b"MZfixture").unwrap();
+        std::fs::write(&v26_sidecar, b"MZfixture").unwrap();
+        let v26_inst = installation(&v26_sidecar);
+        let error = plan_for_install("opencode", &v26_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let mac_bundle = temp.path().join("OpenCode.app");
+        let mac_sidecar = mac_bundle.join("Contents/Resources/opencode-cli");
+        std::fs::create_dir_all(mac_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+        std::fs::write(&mac_sidecar, b"#!/bin/sh\n").unwrap();
+        let mut mac_inst = installation(&mac_sidecar);
+        mac_inst.path = temp
+            .path()
+            .join("usr/local/bin/opencode")
+            .to_string_lossy()
+            .into_owned();
+        let error = plan_for_install("opencode", &mac_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let linux_prefix = temp.path().join("usr");
+        let linux_sidecar = linux_prefix.join("share/opencode/opencode-cli");
+        std::fs::create_dir_all(linux_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(linux_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(linux_prefix.join("bin/opencode"), b"").unwrap();
+        std::fs::write(&linux_sidecar, b"").unwrap();
+        let linux_inst = installation(&linux_sidecar);
+        let error = plan_for_install("opencode", &linux_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
     fn verified_pnpm_and_bun_installs_use_native_manager_uninstall() {
         let temp = tempfile::tempdir().unwrap();
         let pnpm_home = temp.path().join("pnpm");
@@ -2392,5 +2476,211 @@ mod tests {
             "{}",
             pnpm11_plan.command
         );
+    }
+
+    #[test]
+    fn custom_prefix_and_scoop_node_npm_uninstall_pin_exact_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let custom_prefix = temp.path().join("tools/copilot");
+        let custom_bin = if cfg!(windows) {
+            custom_prefix.clone()
+        } else {
+            custom_prefix.join("bin")
+        };
+        let custom_pkg = if cfg!(windows) {
+            custom_prefix.join("node_modules/@github/copilot")
+        } else {
+            custom_prefix.join("lib/node_modules/@github/copilot")
+        };
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        std::fs::create_dir_all(&custom_pkg).unwrap();
+        std::fs::write(
+            custom_pkg.join("package.json"),
+            r#"{"name":"@github/copilot","version":"1.0.123"}"#,
+        )
+        .unwrap();
+        let entry_js = custom_pkg.join("index.js");
+        std::fs::write(&entry_js, "console.log('copilot')").unwrap();
+        let launcher = custom_bin.join(if cfg!(windows) {
+            "copilot.cmd"
+        } else {
+            "copilot"
+        });
+        std::fs::write(
+            &launcher,
+            "@\"%~dp0\\node_modules\\@github\\copilot\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            custom_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let inst = ToolInstallation {
+            real: if cfg!(windows) {
+                launcher.canonicalize().unwrap()
+            } else {
+                entry_js.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&launcher)
+        };
+        let plan = plan_for_install("copilot", &inst).unwrap();
+        assert!(!plan.native);
+        assert!(plan.command.contains("--prefix"), "{}", plan.command);
+        assert!(
+            plan.command.contains(&custom_prefix.display().to_string()),
+            "{}",
+            plan.command
+        );
+        assert!(plan.command.contains("@github/copilot"), "{}", plan.command);
+
+        // Scoop-managed Node npm install must also uninstall via --prefix.
+        let scoop_prefix = temp.path().join("scoop/apps/nodejs24/current");
+        let scoop_bin = scoop_prefix.join("bin");
+        let scoop_pkg = if cfg!(windows) {
+            scoop_bin.join("node_modules/@deepseek-ai/dsh")
+        } else {
+            scoop_prefix.join("lib/node_modules/@deepseek-ai/dsh")
+        };
+        std::fs::create_dir_all(&scoop_bin).unwrap();
+        std::fs::create_dir_all(&scoop_pkg).unwrap();
+        std::fs::write(
+            scoop_pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0"}"#,
+        )
+        .unwrap();
+        let scoop_entry = scoop_pkg.join("cli.js");
+        std::fs::write(&scoop_entry, "console.log('dsh')").unwrap();
+        let scoop_launcher = scoop_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(
+            &scoop_launcher,
+            "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scoop_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let scoop_inst = ToolInstallation {
+            real: if cfg!(windows) {
+                scoop_launcher.canonicalize().unwrap()
+            } else {
+                scoop_entry.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&scoop_launcher)
+        };
+        let scoop_plan = plan_for_install("dsh", &scoop_inst).unwrap();
+        assert!(
+            scoop_plan.command.contains("--prefix"),
+            "{}",
+            scoop_plan.command
+        );
+        assert!(
+            scoop_plan.command.contains("@deepseek-ai/dsh"),
+            "{}",
+            scoop_plan.command
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn step_native_uninstall_default_and_custom_dir_removes_only_binary() {
+        struct SavedEnv(Option<std::ffi::OsString>);
+        impl Drop for SavedEnv {
+            fn drop(&mut self) {
+                if let Some(v) = &self.0 {
+                    std::env::set_var("STEP_INSTALL_DIR", v);
+                } else {
+                    std::env::remove_var("STEP_INSTALL_DIR");
+                }
+            }
+        }
+        let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
+        std::env::remove_var("STEP_INSTALL_DIR");
+
+        let (name, magic): (&str, &[u8]) = if cfg!(target_os = "windows") {
+            ("step.exe", b"MZ\x90\x00")
+        } else {
+            ("step", b"\x7fELF")
+        };
+        let reject = |i: &ToolInstallation| {
+            assert!(!known_native_install("step", i) && plan_for_install("step", i).is_err());
+        };
+        let uninstall_only = |bin: &Path, i: &ToolInstallation| {
+            assert!(known_native_install("step", i));
+            let (plan, rem) = plan_and_removals("step", i).unwrap();
+            let p = PathBuf::from(&i.path);
+            let exp = if p == i.real {
+                vec![p]
+            } else {
+                vec![p, i.real.clone()]
+            };
+            assert!(plan.native && rem == exp);
+            remove_native_files(i, &rem).unwrap();
+            assert!(!bin.exists());
+        };
+        let with_ver = |p: &Path, v: &str| ToolInstallation {
+            runnable: true,
+            version: Some(v.into()),
+            ..installation(p)
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(".stepcode/bin");
+        let agent = tmp.path().join(".stepcode/agent");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(agent.join("sessions")).unwrap();
+
+        // 1. Default `~/.stepcode/bin/step[.exe]` removes only binary and preserves user data.
+        let binary = bin.join(name);
+        std::fs::write(&binary, magic).unwrap();
+        let kept = [
+            "models.json",
+            "auth.json",
+            "settings.json",
+            "sessions/s1.jsonl",
+        ];
+        let kept = kept.map(|f| agent.join(f));
+        kept.iter().for_each(|p| std::fs::write(p, "{}\n").unwrap());
+        reject(&installation(&binary));
+        reject(&with_ver(&binary, "unrelated tool"));
+        uninstall_only(&binary, &with_ver(&binary, "0.4.2"));
+        assert!(kept.iter().all(|p| p.exists()));
+
+        // Foreign `step` outside `~/.stepcode/bin` and shell wrapper inside are rejected.
+        let foreign = tmp.path().join("usr/local/bin").join(name);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, magic).unwrap();
+        reject(&installation(&foreign));
+        std::fs::write(&binary, "#!/bin/sh\necho wrapper\n").unwrap();
+        reject(&installation(&binary));
+
+        // 2. Custom `STEP_INSTALL_DIR`: requires positive verification and removes only the binary.
+        let cdir = tmp.path().join("custom-step-bin");
+        std::fs::create_dir_all(&cdir).unwrap();
+        let (cbin, sibling) = (cdir.join(name), cdir.join("other-tool"));
+        std::fs::write(&cbin, magic).unwrap();
+        std::fs::write(&sibling, b"keep-me").unwrap();
+
+        let dir_os = Some(cdir.as_os_str());
+        let verified = with_ver(&cbin, "0.4.2");
+        assert!(!known_step_native_install(&installation(&cbin), dir_os));
+        assert!(!known_step_native_install(
+            &with_ver(&cbin, "Smallstep CLI/0.27.4"),
+            dir_os
+        ));
+        assert!(known_step_native_install(&verified, dir_os));
+        assert!(!known_step_native_install(&verified, None));
+
+        std::env::set_var("STEP_INSTALL_DIR", &cdir);
+        uninstall_only(&cbin, &verified);
+        assert!(sibling.exists() && kept[0].exists());
+
+        std::fs::write(&cbin, "#!/bin/sh\necho 0.4.2\n").unwrap();
+        reject(&with_ver(&cbin, "0.4.2"));
     }
 }

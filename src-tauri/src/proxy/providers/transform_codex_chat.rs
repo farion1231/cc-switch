@@ -4,6 +4,7 @@
 //! Responses API, while the selected upstream provider only exposes an
 //! OpenAI-compatible Chat Completions endpoint.
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_chat_common::{
     append_reasoning_content, chat_thinking_part_text, copy_tool_call_extra_content,
     extract_reasoning_field_text, extract_reasoning_summary_text, response_function_call_item,
@@ -90,6 +91,9 @@ struct PendingCodexTool {
     preferred_chat_name: String,
     payload: PendingToolPayload,
 }
+
+/// Codex 的默认工具命名空间（codex-rs `DEFAULT_FUNCTION_NAMESPACE`）。
+const CODEX_DEFAULT_TOOL_NAMESPACE: &str = "functions";
 
 fn normalize_tool_namespace(namespace: Option<&str>) -> Option<String> {
     namespace
@@ -263,9 +267,13 @@ fn collect_response_tool(
                 };
 
                 for child in children {
-                    if child.get("type").and_then(|v| v.as_str()) != Some("function") {
-                        continue;
-                    }
+                    // Responses Lite 把顶层工具都装进 `functions`，Code Mode 的 `exec` 和
+                    // `apply_patch` 是其中的 custom 子项（#7565）。
+                    let is_custom = match child.get("type").and_then(|v| v.as_str()) {
+                        Some("function") => false,
+                        Some("custom") => true,
+                        _ => continue,
+                    };
                     let Some(name) = responses_tool_name(child) else {
                         continue;
                     };
@@ -277,10 +285,20 @@ fn collect_response_tool(
                     out.push(PendingCodexTool {
                         namespace: ns,
                         name,
-                        spec_kind: CodexToolKind::Namespace,
+                        spec_kind: if is_custom {
+                            CodexToolKind::Custom
+                        } else {
+                            CodexToolKind::Namespace
+                        },
                         preferred_chat_name,
-                        payload: PendingToolPayload::Function {
-                            tool: child.clone(),
+                        payload: if is_custom {
+                            PendingToolPayload::Custom {
+                                tool: child.clone(),
+                            }
+                        } else {
+                            PendingToolPayload::Function {
+                                tool: child.clone(),
+                            }
                         },
                     });
                 }
@@ -300,8 +318,31 @@ impl CodexToolContext {
         self.compaction_request
     }
 
+    pub(crate) fn mark_compaction_request(&mut self) {
+        self.compaction_request = true;
+    }
+
+    /// 模型有时不带前缀，直接喊 `functions` 里的工具名（如 `exec`），也要认出来：custom 工具
+    /// 还原成 `function_call`，Codex 会报致命错误。
+    ///
+    /// 还有别的工具也以这个名字结尾时不认：流式里工具名可能分片到达，`mcp__server__exec` 的后半截
+    /// 会被当成 Code Mode 的 `exec`，把 MCP 的参数拿去执行。
     pub(crate) fn lookup_chat_name(&self, chat_name: &str) -> Option<&CodexToolSpec> {
-        self.chat_name_to_spec.get(chat_name)
+        self.chat_name_to_spec.get(chat_name).or_else(|| {
+            let mut same_ending = self
+                .chat_name_to_spec
+                .keys()
+                .filter(|declared| declared.ends_with(chat_name));
+            if same_ending.nth(1).is_some() {
+                return None;
+            }
+            let identity = (
+                Some(CODEX_DEFAULT_TOOL_NAMESPACE.to_string()),
+                chat_name.to_string(),
+            );
+            self.chat_name_to_spec
+                .get(self.identity_to_chat_name.get(&identity)?)
+        })
     }
 
     pub(crate) fn is_custom_tool_chat_name(&self, chat_name: &str) -> bool {
@@ -321,6 +362,19 @@ impl CodexToolContext {
                 .identity_to_chat_name
                 .get(&(normalized_ns.clone(), trimmed_name.to_string()))
             {
+                return chat_name.clone();
+            }
+            // Codex 把不带命名空间和 `functions` 当成同一个工具：官方返回的历史不带，这一轮的
+            // 声明可能带，反过来也有。
+            let alternate_ns = match normalized_ns.as_deref() {
+                None => Some(Some(CODEX_DEFAULT_TOOL_NAMESPACE.to_string())),
+                Some(CODEX_DEFAULT_TOOL_NAMESPACE) => Some(None),
+                Some(_) => None,
+            };
+            if let Some(chat_name) = alternate_ns.and_then(|ns| {
+                self.identity_to_chat_name
+                    .get(&(ns, trimmed_name.to_string()))
+            }) {
                 return chat_name.clone();
             }
         }
@@ -443,10 +497,11 @@ pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolCo
 /// reject it with HTTP 422 (`extra_forbidden`). Callers pass `false` for those
 /// upstreams so the field never reaches them.
 pub fn responses_to_chat_completions_with_reasoning(
-    body: Value,
+    mut body: Value,
     reasoning_config: Option<&CodexChatReasoningConfig>,
     preserve_reasoning_content: bool,
 ) -> Result<Value, ProxyError> {
+    sync_codex_configuration_update_effort(&mut body);
     let mut result = json!({});
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
@@ -795,7 +850,7 @@ fn zen_effort_rank(effort: &str) -> Option<u8> {
 /// - 其余中途 system（夹在工具调用循环里，如图片缩放提示）仍拼进首条：原位插 user
 ///   会把一次工具循环拆成两个回合，影响 DeepSeek / Kimi 等的推理连续性。
 ///
-/// Codex 的命令状态快照例外，见 `place_command_sessions_snapshot`。
+/// Codex 的命令状态快照（#10394）与时间提示（#10649）例外，见 `place_in_place_developer_notice`。
 fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     // 每条消息之后第一条非 system 消息是否为 user。
     let mut followed_by_user = vec![false; messages.len()];
@@ -817,7 +872,7 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !text.trim().is_empty() && !place_command_sessions_snapshot(&mut rest, text) {
+            if !text.trim().is_empty() && !place_in_place_developer_notice(&mut rest, text) {
                 if seen_non_system && followed_by_user {
                     rest.push(json!({"role": "user", "content": text}));
                 } else {
@@ -841,28 +896,56 @@ fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     out
 }
 
+fn is_whole_xml_tag_block(text: &str, open: &str, close: &str, tag_end: &str) -> bool {
+    text.trim()
+        .strip_prefix(open)
+        .and_then(|rest| rest.strip_suffix(close))
+        .is_some_and(|body| !body.contains(tag_end))
+}
+
 /// 整段文字是否恰好是一个 Codex 命令状态快照。
 ///
 /// Codex 0.174.0 起，后台命令的状态每变一次（开始运行、结束）就在历史末尾追加一条
 /// developer 消息 `<command_sessions>…</command_sessions>`，多数夹在工具循环里。它只有
 /// 会话编号和固定的状态文字，不是指令，降成工具结果或 user 不影响优先级。要求整段匹配：
 /// 和权限等指令合在一条消息里时不能跟着降级。
-pub(super) fn is_command_sessions_snapshot(text: &str) -> bool {
-    text.trim()
-        .strip_prefix("<command_sessions>")
-        .and_then(|rest| rest.strip_suffix("</command_sessions>"))
-        .is_some_and(|body| !body.contains("command_sessions>"))
+fn is_command_sessions_snapshot(text: &str) -> bool {
+    is_whole_xml_tag_block(
+        text,
+        "<command_sessions>",
+        "</command_sessions>",
+        "command_sessions>",
+    )
 }
 
-/// 把命令状态快照留在它出现的位置，返回是否已放好；拼进首条 system 会让上游前缀缓存
-/// 从头断开，长会话里一条后台命令就要整段重算两次（#10394）。
+/// 整段文字是否恰好是一条 Codex 时间提示（`<current_time_reminder>…</current_time_reminder>`）。
+///
+/// Codex persistent 模式会周期性追加只含时间戳的 developer 消息。拼进首条 system 会
+/// 改动已发过的前缀，上游前缀缓存从第一条消息断开（#10649）。要求整段匹配：
+/// 和其他指令合在一条消息里时不能跟着降级。
+fn is_current_time_reminder(text: &str) -> bool {
+    is_whole_xml_tag_block(
+        text,
+        "<current_time_reminder>",
+        "</current_time_reminder>",
+        "current_time_reminder>",
+    )
+}
+
+/// 整段文字是否恰好是应留在历史原位的 Codex developer 提示（命令状态快照 #10394 或时间提示 #10649）。
+pub(super) fn is_in_place_developer_notice(text: &str) -> bool {
+    is_command_sessions_snapshot(text) || is_current_time_reminder(text)
+}
+
+/// 把命令状态快照（#10394）或时间提示（#10649）留在它出现的位置，返回是否已放好；
+/// 拼进首条 system 会让上游前缀缓存从头断开。
 ///
 /// 前一条是工具结果时接在它末尾：两者在同一次请求里首次发出，已发过的前缀不变，也不会
 /// 把工具循环拆成两个回合。否则原位作为 user 消息。只看前一条、不看后一条，之后追加
 /// 什么都不会让它换位置。前面没有对话，或紧跟在还没有结果的工具调用后面（插消息会隔开
 /// 调用与结果）时不处理。
-fn place_command_sessions_snapshot(messages: &mut Vec<Value>, text: &str) -> bool {
-    if !is_command_sessions_snapshot(text) {
+fn place_in_place_developer_notice(messages: &mut Vec<Value>, text: &str) -> bool {
+    if !is_in_place_developer_notice(text) {
         return false;
     }
     let Some(previous) = messages.last_mut() else {
@@ -2327,7 +2410,8 @@ fn responses_custom_tool_call_to_chat_tool_call(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let chat_name = tool_context.chat_name_for_response_function(name, None);
+    let namespace = item.get("namespace").and_then(|v| v.as_str());
+    let chat_name = tool_context.chat_name_for_response_function(name, namespace);
     let input = item.get("input").cloned().unwrap_or_else(|| json!(""));
 
     json!({
@@ -2384,7 +2468,8 @@ fn responses_tool_choice_to_chat(tool_choice: &Value, tool_context: &CodexToolCo
         }
         Value::Object(obj) if obj.get("type").and_then(|v| v.as_str()) == Some("custom") => {
             let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let chat_name = tool_context.chat_name_for_response_function(name, None);
+            let namespace = obj.get("namespace").and_then(|v| v.as_str());
+            let chat_name = tool_context.chat_name_for_response_function(name, namespace);
             json!({
                 "type": "function",
                 "function": {
@@ -2782,7 +2867,13 @@ pub(crate) fn response_tool_call_item_from_chat_name(
             response_tool_search_call_item(call_id, status, arguments, reasoning)
         }
         Some(spec) if spec.kind == CodexToolKind::Custom => response_custom_tool_call_item(
-            item_id, status, call_id, &spec.name, arguments, reasoning,
+            item_id,
+            status,
+            call_id,
+            &spec.name,
+            spec.namespace.as_deref(),
+            arguments,
+            reasoning,
         ),
         Some(spec) => response_function_call_item_with_namespace(
             item_id,
@@ -2822,6 +2913,7 @@ fn response_custom_tool_call_item(
     status: &str,
     call_id: &str,
     name: &str,
+    namespace: Option<&str>,
     arguments: &str,
     reasoning: Option<&str>,
 ) -> Value {
@@ -2834,6 +2926,9 @@ fn response_custom_tool_call_item(
         "name": name,
         "input": input
     });
+    if let Some(namespace) = namespace {
+        item["namespace"] = json!(namespace);
+    }
     super::codex_chat_common::attach_optional_reasoning_content_field(&mut item, reasoning);
     item
 }
@@ -3031,7 +3126,11 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
         });
     };
 
-    let source = value.get("error").unwrap_or(value);
+    let unwrapped = value
+        .as_array()
+        .and_then(|arr| arr.first())
+        .unwrap_or(value);
+    let source = unwrapped.get("error").unwrap_or(unwrapped);
 
     let message = source
         .get("message")
@@ -3048,6 +3147,7 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
 
     let error_type = source
         .get("type")
+        .or_else(|| source.get("status"))
         .and_then(|v| v.as_str())
         .map(ToString::to_string)
         .unwrap_or_else(|| "upstream_error".to_string());

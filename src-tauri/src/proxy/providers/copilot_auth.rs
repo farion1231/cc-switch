@@ -421,9 +421,6 @@ fn extract_copilot_reasoning_effort(
 /// Copilot 认证错误
 #[derive(Debug, thiserror::Error)]
 pub enum CopilotAuthError {
-    #[error("设备码流程未启动")]
-    DeviceFlowNotStarted,
-
     #[error("等待用户授权中")]
     AuthorizationPending,
 
@@ -1382,16 +1379,6 @@ impl CopilotAuthManager {
     pub async fn fetch_model_options(&self) -> Result<CopilotModelOptions, CopilotAuthError> {
         match self.resolve_default_account_id().await {
             Some(id) => self.fetch_model_options_for_account(&id).await,
-            None => Err(CopilotAuthError::GitHubTokenInvalid),
-        }
-    }
-
-    pub async fn get_model_vendor(
-        &self,
-        model_id: &str,
-    ) -> Result<Option<String>, CopilotAuthError> {
-        match self.resolve_default_account_id().await {
-            Some(id) => self.get_model_vendor_for_account(&id, model_id).await,
             None => Err(CopilotAuthError::GitHubTokenInvalid),
         }
     }

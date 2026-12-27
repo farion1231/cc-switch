@@ -1715,6 +1715,28 @@ fn mcp_edit(text: &str, id: &str, spec: Option<&Value>) -> Result<String, AppErr
     }
 }
 
+/// DeepSeek Harness 桌面应用的本机安装状态（仅本机检测，不联网）。
+pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
+    #[cfg(any(target_os = "macos", windows))]
+    let detected = crate::desktop_app::detect("DeepSeek Harness", "DeepSeek Harness");
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let detected = desktop_appimage(
+        &std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| get_home_dir().join(".local/share")),
+    );
+    crate::desktop_app::DesktopAppStatus::from_detected(detected)
+}
+
+/// Linux 桌面版只有 AppImage，放在哪由用户定；它每次启动都把 `deepseek-harness/launch`
+/// 链接指向自己。AppImage 没有版本文件可读，版本留空。
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+fn desktop_appimage(data_home: &Path) -> Option<crate::desktop_app::DetectedApp> {
+    let image = fs::canonicalize(data_home.join("deepseek-harness/launch")).ok()?;
+    image.is_file().then_some((image, None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3170,5 +3192,24 @@ mod tests {
         assert_eq!(document["refs"]["DEEPSEEK_API_KEY"], Yaml::from("sk-test"));
         assert!(!document["records"]["deepseek-account-platform/device"].is_null());
         assert_eq!(remove_account_grant().unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_desktop_follows_the_appimage_launch_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launch = tmp.path().join("deepseek-harness/launch");
+        fs::create_dir_all(launch.parent().unwrap()).unwrap();
+        assert_eq!(desktop_appimage(tmp.path()), None);
+
+        let image = tmp.path().join("deepseek-harness.AppImage");
+        std::os::unix::fs::symlink(&image, &launch).unwrap();
+        // AppImage 已被删掉，只剩链接
+        assert_eq!(desktop_appimage(tmp.path()), None);
+        fs::write(&image, "").unwrap();
+        assert_eq!(
+            desktop_appimage(tmp.path()),
+            Some((fs::canonicalize(&image).unwrap(), None))
+        );
     }
 }

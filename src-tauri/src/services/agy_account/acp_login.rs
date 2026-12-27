@@ -176,18 +176,24 @@ fn bin_fingerprint(bin: &Path) -> Option<(Option<SystemTime>, u64)> {
     Some((meta.modified().ok(), meta.len()))
 }
 
-async fn probe_help_flag(
+#[derive(Debug)]
+pub(crate) enum HelpProbeError {
+    Io(std::io::Error),
+    Timeout,
+}
+
+async fn probe_help_flag_detailed(
     bin: &Path,
     cache: &LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>>,
     help_args: &[&str],
     expected_flag: &str,
-) -> bool {
+) -> Result<bool, HelpProbeError> {
     let fingerprint = bin_fingerprint(bin);
     if let Some((modified, len)) = fingerprint {
         let cache = cache.lock_recover();
         if let Some(&(cached_mod, cached_len, supported)) = cache.get(bin) {
             if cached_mod == modified && cached_len == len {
-                return supported;
+                return Ok(supported);
             }
         }
     }
@@ -202,9 +208,7 @@ async fn probe_help_flag(
     isolate_windows_background_exe(&mut command, bin);
 
     let mut wrapped = wrap_acp_command(command);
-    let Ok(child) = wrapped.spawn() else {
-        return false;
-    };
+    let child = wrapped.spawn().map_err(HelpProbeError::Io)?;
 
     let mut guard = ChildTreeGuard(Some(child));
     let outcome = tokio::time::timeout(HELP_TIMEOUT, async {
@@ -246,19 +250,23 @@ async fn probe_help_flag(
                     .lock_recover()
                     .insert(bin.to_path_buf(), (modified, len, supported));
             }
-            supported
+            Ok(supported)
         }
-        _ => {
+        Ok(Err(error)) => {
             guard.kill_and_wait().await;
-            false
+            Err(HelpProbeError::Io(error))
+        }
+        Err(_) => {
+            guard.kill_and_wait().await;
+            Err(HelpProbeError::Timeout)
         }
     }
 }
 
-/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，兼容 Unified Google Session），
-/// 并按二进制修改时间与大小在当前进程内缓存确定性的探测结果。
-pub async fn supports_cli_login(bin: &Path) -> bool {
-    probe_help_flag(
+/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，同时支持 Unified Google Session），
+/// 区分「确认不支持（旧版 CLI）」与「启动/超时失败」，并按二进制修改时间与大小缓存确定性结果。
+pub(crate) async fn probe_cli_login(bin: &Path) -> Result<bool, HelpProbeError> {
+    probe_help_flag_detailed(
         bin,
         &CLI_LOGIN_SUPPORT_CACHE,
         &["login", "--help"],
@@ -267,10 +275,20 @@ pub async fn supports_cli_login(bin: &Path) -> bool {
     .await
 }
 
+/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，兼容 Unified Google Session），
+/// 并按二进制修改时间与大小在当前进程内缓存确定性的探测结果。
+pub async fn supports_cli_login(bin: &Path) -> bool {
+    matches!(probe_cli_login(bin).await, Ok(true))
+}
+
 /// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
 /// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
 pub async fn supports_acp_login(bin: &Path) -> bool {
-    probe_help_flag(bin, &ACP_LOGIN_SUPPORT_CACHE, &["acp", "--help"], "--login").await
+    matches!(
+        probe_help_flag_detailed(bin, &ACP_LOGIN_SUPPORT_CACHE, &["acp", "--help"], "--login")
+            .await,
+        Ok(true)
+    )
 }
 
 /// 解析可用的应用内 OAuth 登录模式：优先 `agy login --no-browser`（支持 Unified Google Session

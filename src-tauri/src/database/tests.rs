@@ -826,6 +826,30 @@ fn json_migration_imports_provider_data() {
 }
 
 #[test]
+fn schema_model_pricing_seeds_gpt_63_astra() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+    let price: (String, String, String, String) = conn
+        .query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = 'gpt-6.3-astra'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query GPT-6.3 Astra price");
+    assert_eq!(
+        price,
+        (
+            "8".to_string(),
+            "40".to_string(),
+            "0.40".to_string(),
+            "10".to_string()
+        )
+    );
+}
+
+#[test]
 fn schema_model_pricing_is_seeded_on_init() {
     let db = Database::memory().expect("create memory db");
 
@@ -1267,6 +1291,32 @@ fn model_pricing_seed_includes_claude_sonnet_5_5_and_haiku_5_5() {
 }
 
 #[test]
+fn model_pricing_seed_includes_claude_5_6_and_mistral_5() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+
+    for (model_id, expected) in [
+        ("claude-opus-5-6", ["4", "20", "0.20", "5"]),
+        ("claude-sonnet-5-6", ["2", "10", "0.10", "2.50"]),
+        ("mistral-5-flash", ["0.21", "0.60", "0.025", "0"]),
+        ("mistral-5-0-flash", ["0.21", "0.60", "0.025", "0"]),
+        ("mistral-5-nano", ["0.105", "0.30", "0.0125", "0"]),
+        ("mistral-5-0-nano", ["0.105", "0.30", "0.0125", "0"]),
+    ] {
+        let price: [String; 4] = conn
+            .query_row(
+                "SELECT input_cost_per_million, output_cost_per_million,
+                        cache_read_cost_per_million, cache_creation_cost_per_million
+                 FROM model_pricing WHERE model_id = ?1",
+                [model_id],
+                |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+            )
+            .unwrap_or_else(|e| panic!("query {model_id} price: {e}"));
+        assert_eq!(price, expected, "{model_id}");
+    }
+}
+
+#[test]
 fn model_pricing_refresh_finishes_old_repair_chains_and_preserves_custom_prices() {
     let db = Database::memory().expect("create memory db");
     {
@@ -1648,6 +1698,32 @@ fn model_pricing_seed_includes_gemini_4_carbon() {
 }
 
 #[test]
+fn model_pricing_seed_includes_gemini_helium() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+
+    let price: (String, String, String, String) = conn
+        .query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = 'gemini-helium'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query Gemini Helium price");
+
+    assert_eq!(
+        price,
+        (
+            "1.50".to_string(),
+            "7.50".to_string(),
+            "0.075".to_string(),
+            "0".to_string(),
+        )
+    );
+}
+
+#[test]
 fn model_pricing_seed_includes_gemini_3_8_flash() {
     let db = Database::memory().expect("create memory db");
     let conn = db.conn.lock().expect("lock conn");
@@ -1782,31 +1858,73 @@ fn ensure_incremental_auto_vacuum_rebuilds_existing_file_db() {
     );
 }
 
-#[test]
-fn incremental_vacuum_reclaims_entire_freelist() {
+fn vacuum_fixture() -> (NamedTempFile, Mutex<Connection>) {
     let temp = NamedTempFile::new().expect("create temp db file");
     let conn = Connection::open(temp.path()).expect("open temp db");
-    conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
-        .expect("set incremental auto_vacuum");
+    conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
+        .expect("set page size and incremental auto_vacuum");
+    Database::configure_connection(&conn).expect("enable WAL");
     conn.execute_batch(
         "CREATE TABLE bulk (payload BLOB);
-         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2400)
          INSERT INTO bulk SELECT zeroblob(4096) FROM n;
-         DELETE FROM bulk;",
+         DELETE FROM bulk WHERE rowid > 1000;",
     )
-    .expect("fill and clear table");
+    .expect("leave both free pages and live rows");
+    assert!(freelist_count(&conn) > 2 * VACUUM_BATCH_PAGES);
+    (temp, Mutex::new(conn))
+}
 
-    let freelist = |conn: &Connection| -> i64 {
-        conn.query_row("PRAGMA freelist_count;", [], |row| row.get(0))
-            .expect("read freelist_count")
-    };
-    assert!(
-        freelist(&conn) > 100,
-        "deleting rows should leave free pages"
-    );
+fn freelist_count(conn: &Connection) -> u32 {
+    conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))
+        .unwrap()
+}
 
-    Database::incremental_vacuum_on_conn(&conn).expect("incremental vacuum");
-    assert_eq!(freelist(&conn), 0, "all free pages should be reclaimed");
+#[test]
+fn incremental_vacuum_reclaims_entire_freelist() {
+    let (temp, shared) = vacuum_fixture();
+    let observer = Connection::open(temp.path()).unwrap();
+    let initial = freelist_count(&observer);
+    let mut previous = initial;
+
+    Database::incremental_vacuum_in_batches(&shared, || {
+        let conn = shared
+            .try_lock()
+            .expect("yield the connection between batches");
+        let remaining = freelist_count(&conn);
+        assert_eq!(previous - remaining, VACUUM_BATCH_PAGES);
+        assert_eq!(
+            freelist_count(&observer),
+            remaining,
+            "batch must be committed"
+        );
+        previous = remaining;
+    })
+    .unwrap();
+
+    assert!(previous < initial, "expected at least one handoff");
+    assert_eq!(freelist_count(&observer), 0);
+    let kept: u32 = observer
+        .query_row("SELECT count(*) FROM bulk", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 1000);
+}
+
+#[test]
+fn incremental_vacuum_limits_each_pass_and_resumes_after_reopen() {
+    let (temp, shared) = vacuum_fixture();
+    Database::incremental_vacuum_in_batches(&shared, || {
+        let conn = shared.try_lock().expect("allow writes between batches");
+        conn.execute("DELETE FROM bulk", []).unwrap();
+    })
+    .unwrap();
+    drop(shared);
+
+    let reopened = Connection::open(temp.path()).unwrap();
+    assert!(freelist_count(&reopened) > 0, "do not chase new deletions");
+    let shared = Mutex::new(reopened);
+    Database::incremental_vacuum_in_batches(&shared, || {}).unwrap();
+    assert_eq!(freelist_count(&shared.lock().unwrap()), 0);
 }
 
 /// v22 已随 v4.0.19 发布：从它升级必须补上 `mcp_servers.enabled_omp`，否则读 MCP 列表报

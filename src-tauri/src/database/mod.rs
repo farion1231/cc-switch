@@ -13,14 +13,24 @@
 //! database/
 //! ├── mod.rs        - Database 结构体 + 初始化
 //! ├── schema.rs     - 表结构定义 + Schema 迁移
-//! ├── backup.rs     - SQL 导入导出 + 快照备份
+//! ├── backup.rs     - SQL 导入导出 + 快照备份入口（子模块位于 backup/）
 //! ├── migration.rs  - JSON → SQLite 数据迁移
+//! ├── read_cache.rs - 只读查询缓存
+//! ├── tests.rs      - 数据库单元测试
 //! └── dao/          - 数据访问对象
-//!     ├── providers.rs
+//!     ├── custom_icons.rs
+//!     ├── failover.rs
 //!     ├── mcp.rs
+//!     ├── profiles.rs
 //!     ├── prompts.rs
+//!     ├── providers.rs
+//!     ├── providers_seed.rs
+//!     ├── proxy.rs
+//!     ├── settings.rs
 //!     ├── skills.rs
-//!     └── settings.rs
+//!     ├── stream_check.rs
+//!     ├── universal_providers.rs
+//!     └── usage_rollup.rs
 //! ```
 
 pub(crate) mod backup;
@@ -58,7 +68,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// 当前 Schema 版本号
 /// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
-pub(crate) const SCHEMA_VERSION: i32 = 31;
+pub(crate) const SCHEMA_VERSION: i32 = 32;
+
+// 默认 4 KiB 页大小下，每批最多回收 2 MiB。
+const VACUUM_BATCH_PAGES: u32 = 512;
 
 /// 安全地序列化 JSON，避免 unwrap panic
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
@@ -131,6 +144,7 @@ impl RecoverPoisoned for Option<crate::services::usage_stats::LogCountCache> {
 pub struct Database {
     pub(crate) conn: Arc<Mutex<Connection>>,
     pub(crate) read_cache: Arc<read_cache::ProxyReadCache>,
+    // 不看启用：只是按应用个数定数组长度
     pub(crate) route_revisions: Arc<[AtomicU64; AppType::ALL.len()]>,
     /// 请求日志总数缓存，见 `services::usage_stats::LogCountCache`
     pub(crate) log_count_cache: Arc<Mutex<Option<crate::services::usage_stats::LogCountCache>>>,
@@ -374,20 +388,33 @@ impl Database {
             .map_err(|e| AppError::Database(format!("读取 auto_vacuum 失败: {e}")))
     }
 
-    /// 回收全部空闲页。`PRAGMA incremental_vacuum` 每释放一页产出一行结果，
-    /// 必须把结果读完才会回收完；`execute_batch` 只 step 一次，只能回收 1 页。
-    pub(crate) fn incremental_vacuum_on_conn(conn: &Connection) -> Result<(), AppError> {
-        let mut stmt = conn
-            .prepare("PRAGMA incremental_vacuum;")
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        while rows
-            .next()
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?
-            .is_some()
-        {}
+    /// 每批独立提交并释放连接锁，前台查询不必等待整个空闲页列表清空。
+    /// 用启动本轮时的空闲页数确定批数上限，避免并发删除让维护一直跑下去。
+    /// 如果中途退出，下次启动按剩余空闲页继续。
+    fn incremental_vacuum_in_batches(
+        connection: &Mutex<Connection>,
+        mut between_batches: impl FnMut(),
+    ) -> Result<(), AppError> {
+        let pages: u32 =
+            lock_recovering(connection)?
+                .query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let sql = format!("PRAGMA incremental_vacuum({VACUUM_BATCH_PAGES})");
+        for batch in 0..pages.div_ceil(VACUUM_BATCH_PAGES) {
+            if batch > 0 {
+                between_batches();
+            }
+            let conn = lock_recovering(connection)?;
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            // 每释放一页产出一行；execute_batch 只 step 一次，只能回收 1 页。
+            let mut reclaimed = 0;
+            while rows.next()?.is_some() {
+                reclaimed += 1;
+            }
+            if reclaimed < VACUUM_BATCH_PAGES {
+                break;
+            }
+        }
         Ok(())
     }
 

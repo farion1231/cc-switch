@@ -896,6 +896,90 @@ describe("buildAdditiveSections", () => {
     expect(item(sections, "relay").menuItems).toBeUndefined();
   });
 
+  it("offers only usable Step Code defaults and lets a single model repair a stale reference", () => {
+    const actions = additiveActions();
+    const reserved = "STEP-3.5-FLASH:high";
+    const sectionsFor = (model: string, ids: string[]) =>
+      buildAdditiveSections({
+        app: "stepcode",
+        t,
+        providers: [relay],
+        isInConfig: () => true,
+        defaultModel: { providerId: relay.id, model },
+        defaultModelOptions: () => ids.map((id) => ({ id })),
+        stepcodeReservedModelIds: [reserved],
+        actions,
+      });
+    const repair = setDefaultItem(
+      sectionsFor("model-a", ["model-b"]),
+      relay.id,
+    );
+    expect(repair.submenu).toBeUndefined();
+    repair.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(relay, "model-b");
+    expect(
+      item(sectionsFor("model-b", ["model-b", reserved]), relay.id).menuItems,
+    ).toBeUndefined();
+    expect(
+      item(sectionsFor("model-b", [reserved]), relay.id).menuItems,
+    ).toBeUndefined();
+    const choose = setDefaultItem(
+      sectionsFor("model-b", [reserved, "model-b", "model-c"]),
+      relay.id,
+    );
+    expect(choose.submenu?.options.map((m) => m.key)).toEqual([
+      "model-b",
+      "model-c",
+    ]);
+  });
+
+  it("shows the Step Code official card like other apps' official and default cards", () => {
+    const official = provider("step-official", {
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "stepcode_oauth",
+          accountId: "1@step_plan",
+        },
+      },
+    });
+    const actions = { ...additiveActions(), switchAccount: vi.fn() };
+    const sectionsFor = (providerId: string, model: string) =>
+      buildAdditiveSections({
+        app: "stepcode",
+        t,
+        providers: [official, relay],
+        isInConfig: () => true,
+        defaultModel: { providerId, model },
+        stepcodeAccounts: {
+          status: "ready",
+          currentAccountId: "1@step_plan",
+          accounts: [{ id: "1@step_plan", requiresReauth: false }],
+        },
+        actions,
+      });
+
+    // 默认卡：和第三方卡一样标出默认模型，菜单里不再有「设为默认」
+    const current = sectionsFor("step", "step-5");
+    expect(item(current, official.id).chips?.map((chip) => chip.key)).toEqual([
+      "official",
+      "defaultModel",
+    ]);
+    expect(item(current, official.id).menuItems).toBeUndefined();
+
+    // 登录着但不是默认：「移除」不可用，「设为默认」收在菜单里
+    const other = sectionsFor(relay.id, "m-1");
+    expect(item(other, official.id).chips?.map((chip) => chip.key)).toEqual([
+      "official",
+    ]);
+    expect(button(other, official.id, "remove").disabledReason).toBe(
+      "stepcode.official.removeHint",
+    );
+    setDefaultItem(other, official.id).onSelect();
+    expect(actions.switchAccount).toHaveBeenCalledWith(official);
+  });
+
   it("lets OpenCode set the top-level default model without blocking removal", () => {
     const multi = provider("multi");
     const actions = additiveActions();

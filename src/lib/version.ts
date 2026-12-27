@@ -29,7 +29,9 @@ interface ParsedVersion {
 function parseVersion(v: string): ParsedVersion | null {
   const m = v
     .trim()
-    .match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?/);
+    .match(
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?/,
+    );
   if (!m) return null;
   return {
     core: [Number(m[1]), Number(m[2]), Number(m[3])],

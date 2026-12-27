@@ -197,11 +197,21 @@ export function InstallCommandsDialog({
     : PLATFORM_LABELS[platform];
 
   const selectedEnvironment = isWsl ? "wsl" : platform;
-  const requiresManualUpdate =
-    environment?.manual_update_only &&
-    environment.env_type === selectedEnvironment;
-  const manualUpdate =
-    manualUpdateRequested && tool === initialTool && requiresManualUpdate;
+  const matchesDetectedEnvironment =
+    Boolean(environment) && environment?.env_type === selectedEnvironment;
+  const manualUpdate = Boolean(
+    manualUpdateRequested && tool === initialTool && matchesDetectedEnvironment,
+  );
+  const dialogReport = isDesktopInstallApp(tool)
+    ? undefined
+    : installationReports?.[tool];
+  const requiresManualUpdate = Boolean(
+    manualUpdate ||
+      (matchesDetectedEnvironment &&
+        (environment?.manual_update_only ||
+          dialogReport?.unmanaged ||
+          isPrereleaseVersion(environment?.version))),
+  );
   const prereleaseUpdate = Boolean(
     manualUpdate &&
       tool === "opencode" &&

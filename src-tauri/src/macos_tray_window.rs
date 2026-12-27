@@ -10,10 +10,33 @@ use objc2::{
     MainThreadMarker,
 };
 use objc2_app_kit::{
-    NSWindow, NSWindowDidExitFullScreenNotification, NSWindowWillCloseNotification,
+    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSWindow,
+    NSWindowDidExitFullScreenNotification, NSWindowWillCloseNotification, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use tauri::{Manager, WebviewWindow, Window};
+
+/// Capture the foreground app before the tray takes focus. Never target ourselves.
+pub(crate) fn frontmost_other_app() -> Option<Retained<NSRunningApplication>> {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .filter(|app| *app != NSRunningApplication::currentApplication())
+}
+
+pub(crate) fn return_focus(native: &NSApplication, target: &NSRunningApplication) -> bool {
+    if target.isTerminated() || target.isHidden() {
+        return false;
+    }
+    let options = if objc2::available!(macos = 14.0) {
+        native.yieldActivationToApplication(target);
+        NSApplicationActivationOptions::empty()
+    } else {
+        // On macOS 12–13 the tray can still be active when we hand focus back.
+        #[allow(deprecated)]
+        NSApplicationActivationOptions::ActivateIgnoringOtherApps
+    };
+    target.activateWithOptions(options)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {

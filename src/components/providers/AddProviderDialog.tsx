@@ -155,7 +155,7 @@ export function AddProviderDialog({
     unknown
   > | null>(null);
   const [claudeBaseLoaded, setClaudeBaseLoaded] = useState(false);
-  // Codex、Gemini CLI、Grok Build：表单把预设投影到当前配置文件上显示，投影结果就是保存时
+  // Codex、Gemini CLI、Grok Build、Antigravity：表单把预设投影到当前配置文件上显示，投影结果就是保存时
   // 三方比较的底（投影进行中或失败时为 null，保存只存供应商）。投影成它的草稿一起留着，
   // 后端按草稿分开预设带的字段和从 live 带进来的字段。
   const [draftEditorBaseState, setDraftEditorBaseState] = useState<{

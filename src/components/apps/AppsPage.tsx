@@ -40,19 +40,27 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
+  EyeOff,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
+import { APP_IDS } from "@/config/appSpecs";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type {
+  DesktopAppStatus,
   InstallMethod,
   ToolInstallation,
   ToolInstallationReport,
 } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  DEFAULT_VISIBLE_APPS,
+  isAppManaged,
+  orderAppIds,
+  resolveVisibleApps,
+} from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
@@ -123,7 +131,7 @@ import {
   type ToolName,
 } from "./useToolManagement";
 
-// WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
+// WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
@@ -198,8 +206,9 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 }
 
 /**
- * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 在侧栏显示的开关 + 「⋯」菜单（卸载）。
- * 隐藏一个应用只影响界面（侧栏、MCP / Skills 的列、提示词和会话的下拉），配置照常同步。
+ * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 启用开关 + 「⋯」菜单（卸载）。
+ * 停用一个应用：它从界面和托盘消失，后端也不再读写它的客户端文件（`settingsApi.setAppManaged`）。
+ * 应用页头菜单里的「在侧栏隐藏」是另一回事：只影响界面，配置照常同步。
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
@@ -207,6 +216,7 @@ export function AppsPage() {
     {},
   );
   const [desktopInstalling, setDesktopInstalling] = useState(false);
+  const queryClient = useQueryClient();
   const { settings, updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
     loadMetadata: false,
@@ -366,6 +376,24 @@ export function AppsPage() {
     queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: dshDesktopStatus,
+    isPending: isDshDesktopStatusPending,
+    refetch: refetchDshDesktopStatus,
+  } = useQuery({
+    queryKey: ["dsh-desktop-status"],
+    queryFn: () => settingsApi.getDshDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -449,17 +477,63 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  const visibleApps: VisibleApps = {
+  // 侧栏里实际显示的：启用着、也没隐藏的
+  const shownApps = resolveVisibleApps(settings);
+  const shownCount = Object.values(shownApps).filter(Boolean).length;
+  // 盘上的「在侧栏隐藏」，和启用无关
+  const sidebarVisible: VisibleApps = {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
+  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
 
-  const setVisible = (app: AppId, visible: boolean) => {
-    if (!settings) return;
+  const setManaged = async (app: AppId, managed: boolean) => {
+    if (!settings || togglingApp) return;
     // 至少留一个应用在侧栏
-    if (!visible && visibleCount <= 1) return;
-    const next = { ...visibleApps, [app]: visible };
+    if (!managed && shownApps[app] && shownCount <= 1) return;
+    const name = APP_DISPLAY_NAME[app];
+    const previous = settings.managedApps;
+    const current = previous ?? [...APP_IDS];
+    // 先改界面，失败再改回去；名单以后端返回为准（刷新设置查询）
+    updateSettings({
+      managedApps: managed
+        ? [...current, app]
+        : current.filter((id) => id !== app),
+    });
+    setTogglingApp(app);
+    try {
+      const result = await settingsApi.setAppManaged(app, managed);
+      // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
+      // 会话列表只扫启用的应用，名单变了也要重扫
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+        queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+      ]);
+      if (!result.changed) return;
+      if (managed) {
+        toast.success(t("appsPage.appEnabled", { name }));
+      } else {
+        toast.success(t("appsPage.appDisabled", { name }), {
+          description: result.exitedRouteMode
+            ? t("appsPage.appDisabledRouteDesc")
+            : t("appsPage.appDisabledDesc"),
+        });
+      }
+    } catch (error) {
+      updateSettings({ managedApps: previous });
+      toast.error(t("settings.saveFailedGeneric"), {
+        description: extractErrorMessage(error) || undefined,
+      });
+    } finally {
+      setTogglingApp(null);
+    }
+  };
+
+  const showInSidebar = (app: AppId) => {
+    if (!settings) return;
+    const next = { ...sidebarVisible, [app]: true };
     const previous = settings.visibleApps;
     updateSettings({ visibleApps: next });
     void autoSaveSettings({ visibleApps: next }).catch(() =>
@@ -467,15 +541,37 @@ export function AppsPage() {
     );
   };
 
-  const visibilitySwitch = (app: AppId) => (
-    <Switch
-      size="sm"
-      checked={visibleApps[app]}
-      disabled={!settings || (visibleApps[app] && visibleCount <= 1)}
-      onCheckedChange={(checked) => setVisible(app, checked)}
-      aria-label={t("appsPage.showInSidebar", { name: APP_DISPLAY_NAME[app] })}
-    />
-  );
+  const visibilitySwitch = (app: AppId) => {
+    const managed = isAppManaged(settings, app);
+    const name = APP_DISPLAY_NAME[app];
+    return (
+      <span className="flex items-center gap-1">
+        {managed && !sidebarVisible[app] && (
+          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
+          <button
+            type="button"
+            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            title={t("appsPage.hiddenInSidebar")}
+            aria-label={t("appsPage.showInSidebar", { name })}
+            onClick={() => showInSidebar(app)}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <Switch
+          size="sm"
+          checked={managed}
+          disabled={
+            !settings ||
+            togglingApp !== null ||
+            (managed && shownApps[app] && shownCount <= 1)
+          }
+          onCheckedChange={(checked) => void setManaged(app, checked)}
+          aria-label={t("appsPage.enableApp", { name })}
+        />
+      </span>
+    );
+  };
 
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
   // 检查完再一次性更新，免得「全部升级」闪没又出现、数字逐个跳。
@@ -534,9 +630,21 @@ export function AppsPage() {
     </Button>
   );
 
-  const agyDesktopSubRow = (
+  const renderCompanionDesktopSubRow = ({
+    app,
+    title,
+    helpKey,
+    status,
+    isPending,
+  }: {
+    app: "agy" | "dsh" | "opencode";
+    title: string;
+    helpKey: string;
+    status: DesktopAppStatus | undefined;
+    isPending: boolean;
+  }) => (
     <div
-      data-agy-desktop-subrow
+      data-desktop-subrow={app}
       className={cn(
         APP_ROW_GRID,
         "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
@@ -544,22 +652,22 @@ export function AppsPage() {
     >
       <div className="flex min-w-0 items-center gap-4">
         <AppGlyph
-          app="agy"
+          app={app}
           size={20}
           badge="desktop"
           badgeClassName="bg-surface"
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
-            <span className="truncate">Antigravity Desktop</span>
+            <span className="truncate">{title}</span>
           </div>
-          {agyDesktopStatus?.installPath && (
+          {status?.installPath && (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
               <span
                 className="min-w-0 truncate font-mono"
-                title={agyDesktopStatus.installPath}
+                title={status.installPath}
               >
-                {agyDesktopStatus.installPath}
+                {status.installPath}
               </span>
             </div>
           )}
@@ -567,14 +675,14 @@ export function AppsPage() {
       </div>
       <div className="text-end">
         <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-          {isAgyDesktopStatusPending ? (
+          {isPending ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-          ) : agyDesktopStatus?.supported === false ? (
+          ) : status?.supported === false ? (
             t("appsPage.desktopUnsupported")
-          ) : agyDesktopStatus?.installed ? (
-            agyDesktopStatus.version ? (
+          ) : status?.installed ? (
+            status.version ? (
               <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                {agyDesktopStatus.version}
+                {status.version}
               </span>
             ) : (
               t("appsPage.desktopConnected")
@@ -582,8 +690,8 @@ export function AppsPage() {
           ) : (
             t("appsPage.notDetected")
           )}
-          <HelpTip title="Antigravity Desktop" align="end">
-            {t("appsPage.agyDesktopHelp")}
+          <HelpTip title={title} align="end">
+            {t(helpKey)}
           </HelpTip>
         </span>
       </div>
@@ -592,6 +700,30 @@ export function AppsPage() {
       <div />
     </div>
   );
+
+  const agyDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "agy",
+    title: "Antigravity Desktop",
+    helpKey: "appsPage.agyDesktopHelp",
+    status: agyDesktopStatus,
+    isPending: isAgyDesktopStatusPending,
+  });
+
+  const dshDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "dsh",
+    title: "DeepSeek Harness Desktop",
+    helpKey: "appsPage.dshDesktopHelp",
+    status: dshDesktopStatus,
+    isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+  });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
   const notConnectedLabel = (section: RowSection["key"]) =>
@@ -719,7 +851,14 @@ export function AppsPage() {
             : row.tool === "agy" &&
                 (section !== "installed" || agyDesktopStatus?.installed)
               ? agyDesktopSubRow
-              : undefined
+              : row.tool === "dsh" &&
+                  (section !== "installed" || dshDesktopStatus?.installed)
+                ? dshDesktopSubRow
+                : row.tool === "opencode" &&
+                    (section !== "installed" ||
+                      opencodeDesktopStatus?.installed)
+                  ? opencodeDesktopSubRow
+                  : undefined
         }
       />
     );
@@ -780,6 +919,8 @@ export function AppsPage() {
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
+                  refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
                 ])
               }
             >
@@ -958,11 +1099,15 @@ export function AppsPage() {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
+              pendingToolVersionRequests: tools.pendingToolVersionRequests,
             });
-            if (app === "agy" && cliInstalled !== true) {
-              return cliInstalled === null
-                ? false
-                : Boolean(agyDesktopStatus?.installed);
+            // 桌面版装在本机，说明不了 WSL 里装没装
+            if (
+              cliInstalled === false &&
+              tools.toolVersionByName.get(app)?.env_type !== "wsl"
+            ) {
+              if (app === "agy") return Boolean(agyDesktopStatus?.installed);
+              if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
             }
             return cliInstalled === true;
           }}
@@ -1181,6 +1326,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1238,6 +1384,10 @@ function ToolRow({
       (install) =>
         install.real_path && install.real_path === policy?.selected_real_path,
     );
+  const desktopSourceLabel =
+    tool === "opencode" || tool === "dsh"
+      ? `${toolDisplayName(tool)} Desktop`
+      : t("appsPage.desktopInstallation");
   const cliSourceLabel = (install: ToolInstallation) =>
     getToolInstallSourceLabel(install.source) ??
     t("appsPage.installSourceUnknown");
@@ -1245,9 +1395,7 @@ function ToolRow({
     install.source === "official"
       ? "Official"
       : install.source === "desktop"
-        ? tool === "opencode"
-          ? "OpenCode Desktop"
-          : t("appsPage.desktopInstallation")
+        ? desktopSourceLabel
         : getToolInstallSourceLabel(install.source);
   const cliCopies = rows.filter(
     (install) => install.source !== "official" && install.source !== "desktop",
@@ -1287,12 +1435,14 @@ function ToolRow({
   const nodeGap = isOutdated
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
-  const manualUpdate = Boolean(info?.manual_update_only);
-  const broken = Boolean(info?.installed_but_broken) && !desktopManaged;
+  // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
+  const broken =
+    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = isToolPresent(info, nativeReport);
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1320,6 +1470,8 @@ function ToolRow({
       !selectedCopy.is_path_default &&
       rows.length > 1,
   );
+  const manualUpdate =
+    !selectedIsNonDefault && Boolean(info?.manual_update_only);
   const primaryUpdatePlan =
     !usesWsl && !usingBundled && primaryDetail
       ? availableInstallationUpdate(primaryDetail)
@@ -1333,8 +1485,7 @@ function ToolRow({
           : null
         : selectedIsNonDefault
           ? null
-          : (isOutdated || (manualUpdate && hasNewVersion)) &&
-              info?.latest_version
+          : hasNewVersion && info?.latest_version
             ? info.latest_version
             : null;
   const primaryNodeGap =
@@ -1350,10 +1501,22 @@ function ToolRow({
     broken ||
     (!usesWsl &&
       Boolean(primaryInstall && !primaryInstall.runnable && !desktopManaged));
+  const primaryUnmanaged = selectedIsNonDefault
+    ? Boolean(primaryDetail && !primaryDetail.plan)
+    : Boolean(nativeReport?.unmanaged) && !primaryUpdatePlan;
   const showManualUpdate =
-    manualUpdate &&
     installed &&
-    (hasNewVersion || (tool === "opencode" && !info?.latest_version));
+    !desktopManaged &&
+    !primaryNodeGap &&
+    ((manualUpdate &&
+      (Boolean(displayLatestVersion) ||
+        (tool === "opencode" && !info?.latest_version))) ||
+      (primaryUnmanaged && Boolean(displayLatestVersion)));
+  // 离线报告不会钉版本，npm 预发布副本在那里一律算 unmanaged；查到钉死版本的计划就照常升级
+  const reportUnmanaged =
+    !selectedIsNonDefault &&
+    Boolean(nativeReport?.unmanaged) &&
+    !primaryUpdatePlan;
   const action:
     | Exclude<ToolLifecycleAction, "uninstall">
     | "manual-update"
@@ -1361,12 +1524,13 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionError ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
       : showManualUpdate
         ? "manual-update"
-        : (selectedIsNonDefault ? false : Boolean(nativeReport?.unmanaged))
+        : reportUnmanaged
           ? null
           : !installed
             ? "install"
@@ -1376,9 +1540,7 @@ function ToolRow({
   const sourceLabel = desktop
     ? "Official"
     : desktopManaged
-      ? tool === "opencode"
-        ? "OpenCode Desktop"
-        : t("appsPage.desktopInstallation")
+      ? desktopSourceLabel
       : defaultInstall
         ? getToolInstallSourceLabel(defaultInstall.source)
         : undefined;
@@ -1575,7 +1737,7 @@ function ToolRow({
     >
       <Loader2 className="h-4 w-4 animate-spin text-fg-3" />
     </span>
-  ) : desktopManaged && !selectedCopy ? (
+  ) : desktopManaged && !selectedCopy && !broken ? (
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
     </div>
@@ -1602,6 +1764,10 @@ function ToolRow({
         </div>
       )}
     </div>
+  ) : detectionError ? (
+    <span className="text-caption text-warning-text">
+      {t("appsPage.detectionFailed")}
+    </span>
   ) : installed ? (
     <span className="text-caption text-fg-2">
       {t("appsPage.detectedInstalled")}
@@ -1692,9 +1858,10 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading && !desktopManaged && !info?.version && info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const loadingDetails = expanded && installationUpdates.isFetching;
@@ -1704,6 +1871,14 @@ function ToolRow({
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
   const otherInstalls = Math.max(0, rows.length - 1);
+  // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
+  const otherUpdatable = checkIndependentUpdates
+    ? rows.filter(
+        ({ path }) =>
+          path !== shownPath &&
+          availableInstallationUpdate(detailsByPath.get(path)),
+      ).length
+    : 0;
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1759,7 +1934,12 @@ function ToolRow({
           aria-controls={expanded ? installationPanelId : undefined}
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
         >
-          {t("appsPage.otherInstalls", { count: otherInstalls })}
+          {otherUpdatable > 0
+            ? t("appsPage.otherInstallsUpdatable", {
+                count: otherInstalls,
+                updatable: otherUpdatable,
+              })
+            : t("appsPage.otherInstalls", { count: otherInstalls })}
           <ChevronDown
             className={cn(
               "h-3 w-3 transition-transform",
@@ -1778,6 +1958,10 @@ function ToolRow({
         </span>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : null;
 
   const installationGroups = [
@@ -1871,6 +2055,11 @@ function ToolRow({
                     : undefined;
                   const copyVersion =
                     install.version ?? detail?.package_version;
+                  const copyHasUpdate = Boolean(
+                    independent &&
+                      detail?.latest_version &&
+                      isUpdateAvailable(copyVersion, detail.latest_version),
+                  );
                   const isPreferred =
                     owner === tool &&
                     explicitSelection &&
@@ -1961,6 +2150,18 @@ function ToolRow({
                               {t("settings.toolUpdate")}
                             </Button>
                           )}
+                          {!updatePlan &&
+                            copyHasUpdate &&
+                            !detail?.update_blocked_by_node && (
+                              <Button
+                                size="compact"
+                                variant="quiet"
+                                disabled={tools.busyTools.has(owner)}
+                                onClick={() => onInstall(true)}
+                              >
+                                {t("appsPage.manualUpdateGuide")}
+                              </Button>
+                            )}
                           {policy?.supported && disabled && (
                             <Button
                               size="compact"
@@ -2017,7 +2218,7 @@ function ToolRow({
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
-      badge={tool === "agy" ? "terminal" : undefined}
+      badge={tool === "agy" || tool === "dsh" ? "terminal" : undefined}
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>
@@ -2028,7 +2229,18 @@ function ToolRow({
       meta={rowMeta}
       version={version}
       action={
-        repairPlan && !actionButton ? (
+        detectionError && !isBusy && !isVersionLoading ? (
+          <HoverTip content={t("common.retry")}>
+            <Button
+              variant="neutral"
+              size="icon-compact"
+              onClick={() => void tools.retryToolDetection(tool)}
+              aria-label={t("common.retry")}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </HoverTip>
+        ) : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"

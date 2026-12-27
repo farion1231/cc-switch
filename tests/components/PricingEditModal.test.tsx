@@ -57,6 +57,28 @@ const PRICE_FIELDS = [
 ] as const;
 
 describe("PricingEditModal", () => {
+  it("keeps manual editing available and waits for a catalog before showing import", () => {
+    const { rerender } = render(
+      <PricingEditModal open model={model} onClose={() => {}} isNew />,
+    );
+    expect(screen.getByLabelText("模型 ID")).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /导入/ }),
+    ).not.toBeInTheDocument();
+    rerender(
+      <PricingEditModal
+        open
+        model={model}
+        onClose={() => {}}
+        isNew
+        source="modelinfo.dev"
+      />,
+    );
+    expect(
+      screen.getByText("从 modelinfo.dev 导入", { selector: "button" }),
+    ).toBeEnabled();
+  });
+
   it("all price inputs have step=0.0001", () => {
     render(<PricingEditModal open model={model} onClose={() => {}} />);
 

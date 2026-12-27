@@ -1,0 +1,33 @@
+{
+  "version": "4.0.59",
+  "items": [
+    {
+      "type": "new",
+      "zh": "DeepSeek 费用按峰谷时段计算，其他供应商可手动打开",
+      "zh-TW": "DeepSeek 費用按峰谷時段計算，其他供應商可手動開啟",
+      "en": "DeepSeek costs follow peak and off-peak hours; turn it on yourself for other providers",
+      "ja": "DeepSeek をピーク料金で計算。他のプロバイダーは手動でオンに"
+    },
+    {
+      "type": "new",
+      "zh": "阶跃套餐已下线 step-5-preview，旧卡片请改成 step-5",
+      "zh-TW": "階躍方案已下線 step-5-preview，舊卡片請改成 step-5",
+      "en": "StepFun's Step Plan retired step-5-preview: switch existing cards to step-5 yourself",
+      "ja": "Step Plan の step-5-preview が終了。既存カードは step-5 へ変更"
+    },
+    {
+      "type": "new",
+      "zh": "预设换上 GLM-5.4、Step 5、Qwen4 Max 等新模型",
+      "zh-TW": "預設換上 GLM-5.4、Step 5、Qwen4 Max 等新模型",
+      "en": "Presets move to GLM-5.4, Step 5, Qwen4 Max and other new models",
+      "ja": "プリセットを GLM-5.4、Step 5、Qwen4 Max などの新モデルに更新"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 经部分中转压缩上下文一直失败",
+      "zh-TW": "修復 Codex 經部分中轉壓縮上下文一直失敗",
+      "en": "Fixed Codex context compaction failing through some relays",
+      "ja": "一部の中継サービスで Codex のコンテキスト圧縮が失敗する問題を修正"
+    }
+  ]
+}
