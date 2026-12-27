@@ -307,6 +307,7 @@ impl McpService {
                 mcp::stepcode::sync_and_commit(
                     &server.id,
                     server.apps.stepcode.then_some(&server.server),
+                    previous.as_ref().map(|saved| &saved.server),
                     save_with_qoder,
                 )
             } else {
@@ -427,7 +428,7 @@ impl McpService {
             };
             let delete_with_stepcode = || {
                 if server.apps.stepcode {
-                    mcp::stepcode::sync_and_commit(id, None, delete_with_qoder)
+                    mcp::stepcode::sync_and_commit(id, None, None, delete_with_qoder)
                 } else {
                     delete_with_qoder()
                 }
@@ -512,7 +513,7 @@ impl McpService {
                 } else if app == AppType::Qoder {
                     mcp::qoder::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::StepCode {
-                    mcp::stepcode::sync_and_commit(server_id, spec, commit)?;
+                    mcp::stepcode::sync_and_commit(server_id, spec, None, commit)?;
                 } else if app == AppType::Omp {
                     mcp::omp::sync_and_commit(
                         server_id,

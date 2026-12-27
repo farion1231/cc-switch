@@ -205,10 +205,14 @@ pub(super) fn json_server_to_stepcode_toml_table(
 }
 
 /// 合并到已有 `[mcp_servers.<id>]` 表：清理旧传输键、写入新传输键、保留原生键（含 `enabled = false` 等）。
+///
+/// `previous` 是编辑前的定义：原生键只有在 CC Switch 里改过或删过才跟着改，
+/// 其余保留文件里的值，批量同步（`previous` 为 `None`）只补缺的键。
 fn upsert_mcp_server_table(
     doc: &mut toml_edit::DocumentMut,
     id: &str,
     table: toml_edit::Table,
+    previous: Option<&toml_edit::Table>,
 ) -> Result<(), AppError> {
     let promote = |item: &mut toml_edit::Item| {
         if let Some(inline) = item.as_inline_table().cloned() {
@@ -223,32 +227,38 @@ fn upsert_mcp_server_table(
         promote(entry);
         let existing = entry.as_table_mut().ok_or_else(invalid_mcp)?;
         if let Some(next) = table.get("url").and_then(toml_edit::Item::as_str) {
-            let previous = existing.get("url").and_then(toml_edit::Item::as_str);
-            let retains_auth = HTTP_AUTH_KEYS
-                .iter()
-                .any(|key| !MANAGED_KEYS.contains(key) && existing.contains_key(key));
-            let supplies_auth = HTTP_AUTH_KEYS.iter().any(|key| table.contains_key(key));
-            let same_origin = previous.is_some_and(|previous| {
-                previous == next
-                    || reqwest::Url::parse(previous)
+            let current = existing.get("url").and_then(toml_edit::Item::as_str);
+            let same_origin = current.is_some_and(|current| {
+                current == next
+                    || reqwest::Url::parse(current)
                         .ok()
                         .zip(reqwest::Url::parse(next).ok())
                         .is_some_and(|(a, b)| a.origin() == b.origin())
             });
-            if !same_origin && (retains_auth || previous.is_some() && supplies_auth) {
-                return Err(AppError::McpValidation(
-                    "Changing this Step Code MCP server's origin could reuse its credentials. Add a separate server for the new origin.".into(),
-                ));
+            // 换了域名：旧域名的认证字段不能带到新域名，只写这次保存的定义里有的。
+            if !same_origin {
+                for key in HTTP_AUTH_KEYS {
+                    existing.remove(key);
+                }
             }
         }
         existing.set_implicit(false);
         for key in MANAGED_KEYS {
             existing.remove(key);
         }
+        if let Some(previous) = previous {
+            for (key, _) in previous {
+                if !table.contains_key(key) {
+                    existing.remove(key);
+                }
+            }
+        }
         for (key, item) in table {
-            let k = key.as_str();
-            if k != "enabled" && (MANAGED_KEYS.contains(&k) || !existing.contains_key(k)) {
-                existing.insert(k, item);
+            let edited = previous.is_some_and(|previous| {
+                previous.get(&key).map(ToString::to_string) != Some(item.to_string())
+            });
+            if edited || !existing.contains_key(&key) {
+                existing.insert(&key, item);
             }
         }
         return Ok(());
@@ -257,7 +267,12 @@ fn upsert_mcp_server_table(
     Ok(())
 }
 
-fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
+fn sync_file_locked(
+    config_path: &Path,
+    id: &str,
+    spec: Option<&Value>,
+    previous: Option<&Value>,
+) -> Result<(), AppError> {
     let toml_table = spec.map(json_server_to_stepcode_toml_table).transpose()?;
     let existing = read_limited_utf8(config_path)?;
     if toml_table.is_none() && existing.is_none() {
@@ -271,7 +286,9 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
     };
 
     if let Some(table) = toml_table {
-        upsert_mcp_server_table(&mut doc, id, table)?;
+        // 编辑前的定义可能是 Step Code 不支持的传输（如 sse），那样就没有写过，无需对比。
+        let previous = previous.and_then(|spec| json_server_to_stepcode_toml_table(spec).ok());
+        upsert_mcp_server_table(&mut doc, id, table, previous.as_ref())?;
     } else if doc
         .get_mut("mcp_servers")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -289,13 +306,15 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
 
 /// 从 Step Code `config.toml` 中移除单个 MCP 服务器（文件不存在时直接跳过）。
 pub fn remove_server_from_stepcode(id: &str) -> Result<(), AppError> {
-    sync_and_commit(id, None, || Ok(()))
+    sync_and_commit(id, None, None, || Ok(()))
 }
 
 /// 与数据库提交原子绑定：写入 `config.toml` 并在 DB 提交失败或 panic 时回滚文件。
+/// 编辑已有服务器时 `previous` 传编辑前的定义，见 [`upsert_mcp_server_table`]。
 pub(crate) fn sync_and_commit<T>(
     id: &str,
     spec: Option<&Value>,
+    previous: Option<&Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     if let Some(spec) = spec {
@@ -310,7 +329,7 @@ pub(crate) fn sync_and_commit<T>(
     let _file_lock = acquire_config_lock(&config_path)?;
     crate::mcode_config::write_and_commit(
         &config_path,
-        || sync_file_locked(&config_path, id, spec),
+        || sync_file_locked(&config_path, id, spec, previous),
         commit,
     )
 }
@@ -323,7 +342,7 @@ pub(crate) fn sync_if_initialized(id: &str, spec: Option<&Value>) -> Result<(), 
     }
     let config_path = get_stepcode_config_path()?;
     let _file_lock = acquire_config_lock(&config_path)?;
-    sync_file_locked(&config_path, id, spec)
+    sync_file_locked(&config_path, id, spec, None)
 }
 
 /// 规范化传输定义，复用 `pi::transport_spec` 并补充 `streamable_http` / `http_headers` 规范化。
@@ -483,7 +502,7 @@ mod tests {
             .unwrap();
     }
     fn sync_res(id: &str, spec: Value) -> Result<(), AppError> {
-        sync_and_commit(id, Some(&spec), || Ok(()))
+        sync_and_commit(id, Some(&spec), None, || Ok(()))
     }
     fn read_text(p: &Path) -> String {
         fs::read_to_string(p).unwrap()
@@ -578,7 +597,7 @@ mod tests {
         let orig = b"# keep comment\ndefaultProvider = \"deepseek\"\n\n[mcp_servers.managed]\ncommand = \"node\"\n";
         fs::write(&path, orig).unwrap();
         let lock = path.with_extension("toml.lock");
-        assert!(sync_and_commit("managed", None, || {
+        assert!(sync_and_commit("managed", None, None, || {
             assert!(lock.is_dir());
             Err::<(), _>(AppError::Database("commit failed".into()))
         })
@@ -627,11 +646,7 @@ mod tests {
         check_native(&read_tbl(&path, "docs"));
 
         let http = json!({"type": "http", "url": "https://docs.example.com/mcp", "headers": {"X-Api-Key": "k1"}});
-        let before = read_text(&path);
-        assert!(sync_res("docs", http.clone()).is_err());
-        assert_eq!(read_text(&path), before);
-
-        let mut native = before.replace(
+        let native = read_text(&path).replace(
             "command = \"npx\"",
             "url = \"https://docs.example.com/old\"",
         );
@@ -643,11 +658,6 @@ mod tests {
         let gone = ["command", "args", "cwd", "env"];
         assert!(gone.iter().all(|k| !d.contains_key(*k)));
         check_native(&d);
-
-        native = read_text(&path);
-        let other = json!({"url": "https://other.example.com/mcp"});
-        assert!(sync_res("docs", other).is_err());
-        assert_eq!(read_text(&path), native);
 
         let back = json!({"type": "stdio", "command": "uvx", "args": ["docs-mcp"]});
         sync_res("docs", back).unwrap();
@@ -768,5 +778,78 @@ url = "https://example.com/sse"
         let (_, state) = mem_state();
         let i = import_sc(&state).unwrap_err().to_string();
         assert!(!i.contains(secret) && i.contains("line "), "{i}");
+    }
+
+    fn upsert_docs(state: &AppState, spec: Value) {
+        McpService::upsert_server(state, new_mcp_server("docs", spec, true, false)).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn changing_origin_saves_and_drops_credentials_of_the_old_origin() {
+        let (_a, path) = setup();
+        let (db, state) = mem_state();
+        upsert_docs(
+            &state,
+            json!({"type": "http", "url": "http://localhost:3000/mcp", "headers": {"Authorization": "Bearer a"}}),
+        );
+        let native = read_text(&path).replace(
+            "[mcp_servers.docs]\n",
+            "[mcp_servers.docs]\nbearer_token_env_var = \"OLD_TOKEN\"\nenabled_tools = [\"read\"]\n",
+        );
+        fs::write(&path, native).unwrap();
+
+        upsert_docs(
+            &state,
+            json!({"type": "http", "url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer b"}}),
+        );
+        let d = read_tbl(&path, "docs");
+        assert_eq!(d["url"].as_str(), Some("https://mcp.example.com/mcp"));
+        assert_eq!(
+            d["http_headers"]["Authorization"].as_str(),
+            Some("Bearer b")
+        );
+        assert!(!d.contains_key("bearer_token_env_var"));
+        assert_eq!(d["enabled_tools"][0].as_str(), Some("read"));
+        let saved = &db.get_all_mcp_servers().unwrap()["docs"].server;
+        assert_eq!(saved["url"], "https://mcp.example.com/mcp");
+    }
+
+    #[test]
+    #[serial]
+    fn edited_native_fields_reach_the_file_and_untouched_ones_keep_native_values() {
+        let (_a, path) = setup();
+        let (_, state) = mem_state();
+        let spec = |extra: Value| {
+            let mut spec = json!({"type": "http", "url": "https://mcp.example.com/mcp", "enabled_tools": ["read"]});
+            spec.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            spec
+        };
+        upsert_docs(
+            &state,
+            spec(json!({"bearer_token_env_var": "OLD_TOKEN", "disabled_tools": ["a"]})),
+        );
+        // 用户在 Step Code 里手改 enabled_tools、手加 tool_timeout_sec
+        let native =
+            read_text(&path).replace("[\"read\"]", "[\"read\", \"list\"]\ntool_timeout_sec = 30");
+        fs::write(&path, native).unwrap();
+
+        // 改 bearer_token_env_var、删 disabled_tools、新增 tool_timeout_sec，不动 enabled_tools
+        upsert_docs(
+            &state,
+            spec(json!({"bearer_token_env_var": "NEW_TOKEN", "tool_timeout_sec": 90})),
+        );
+        let check = || {
+            let d = read_tbl(&path, "docs");
+            assert_eq!(d["bearer_token_env_var"].as_str(), Some("NEW_TOKEN"));
+            assert!(!d.contains_key("disabled_tools"));
+            assert_eq!(d["enabled_tools"].as_array().unwrap().len(), 2);
+            assert_eq!(d["tool_timeout_sec"].as_integer(), Some(90));
+        };
+        check();
+        McpService::sync_enabled_for_app(&state, &AppType::StepCode).unwrap();
+        check();
     }
 }
