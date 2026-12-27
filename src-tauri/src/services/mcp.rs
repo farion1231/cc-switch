@@ -738,6 +738,27 @@ impl McpService {
         Self::project_servers_to_app(&servers, app)
     }
 
+    /// 应用重新启用、或 MCP 功能重新打开时调：先认领这个应用里已有的，再按库里的开关写一遍。
+    ///
+    /// 不管它的那段时间没有导入过，库里的「没勾」只说明没见过，不是用户关掉的；直接投影会把
+    /// 应用里原有的同名条目删掉，以后每次切换供应商也会再删一次。所以库里和应用里都有的先勾上
+    /// 这个应用。应用里独有的不导入：它可能是停用期间在库里删掉的，MCP 页会提示可以导入。
+    ///
+    /// `commits_with_db` 的应用投影时本来就不删没勾的条目，不用认领。读不出应用现有的条目就
+    /// 不投影，免得误删。
+    pub fn resume_for_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
+        if !commits_with_db(app) {
+            let known = state
+                .db
+                .get_mcp_server_rows()?
+                .readable
+                .into_keys()
+                .collect();
+            Self::import_selected_from_app(state, app, Some(&known))?;
+        }
+        Self::sync_enabled_for_app(state, app)
+    }
+
     /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持；停用的应用不在内）
     pub fn live_sync_apps() -> Vec<AppType> {
         Feature::Mcp
