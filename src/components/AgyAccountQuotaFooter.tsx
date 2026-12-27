@@ -66,7 +66,21 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
               defaultValue:
                 "agy 只能查当前登着的号的额度，这里显示的是切走前最后一次查到的。切到这个号后再刷新。",
             }),
+            { duration: 5000 },
           );
+        } else {
+          // 网关在用时同样只读回快照（和授权中心那一行同一句）
+          void result.then(({ data }) => {
+            if (data?.gatewayInUse) {
+              toast.info(
+                t("authCenter.agy.quotaRefreshGatewayInUse", {
+                  defaultValue:
+                    "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
+                }),
+                { duration: 5000 },
+              );
+            }
+          });
         }
         return result;
       }}

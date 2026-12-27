@@ -21,7 +21,7 @@ interface BillingMultiplierFieldProps {
 }
 
 /**
- * 供应商费用倍率（Claude / Codex / Grok Build / Gemini 表单共用）。
+ * 供应商费用倍率（Claude Code / Claude Desktop / Codex / Grok Build / Gemini / Antigravity 表单共用）。
  *
  * 只作用于经本地路由的请求，和 User-Agent、请求覆盖放在同一组；
  * 「只在路由下生效」写在「?」里，Gemini 表单没有分组提示也能看到。

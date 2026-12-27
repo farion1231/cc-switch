@@ -98,16 +98,19 @@ export function BackupListSection({
   const handleRestore = async () => {
     if (!confirmFilename) return;
     try {
-      const safetyId = await restore(confirmFilename);
+      const { backupId: safetyId, warning } = await restore(confirmFilename);
       setConfirmFilename(null);
-      toast.success(
+      const safetyDetail = safetyId
+        ? `${t("settings.backupManager.safetyBackupId", { defaultValue: "Safety Backup ID" })}: ${safetyId}`
+        : undefined;
+      const notify = warning ? toast.warning : toast.success;
+      notify(
         t("settings.backupManager.restoreSuccess", {
           defaultValue: "Restore successful! Safety backup created",
         }),
         {
-          description: safetyId
-            ? `${t("settings.backupManager.safetyBackupId", { defaultValue: "Safety Backup ID" })}: ${safetyId}`
-            : undefined,
+          description:
+            [safetyDetail, warning].filter(Boolean).join("\n") || undefined,
           duration: 6000,
           closeButton: true,
         },

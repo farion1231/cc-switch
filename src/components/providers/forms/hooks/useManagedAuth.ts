@@ -3,7 +3,11 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
-import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
+import {
+  AGY_LOGIN_FAILED_ERROR_PREFIX,
+  AGY_LOGIN_VERIFICATION_REQUIRED_ERROR,
+  CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR,
+} from "@/lib/api/auth";
 import type { CodexLoginMethod, ManagedLoginMethod } from "@/lib/api/auth";
 import { appIdForAuthTarget } from "@/lib/authBinding";
 import { deliverLoginLink, readAuthOpenBrowser } from "@/lib/authLoginLink";
@@ -11,7 +15,6 @@ import { copyText } from "@/lib/clipboard";
 import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
-  invalidateAgyQuotaCaches,
   invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   syncAgyLoginOnWindowFocus,
@@ -29,6 +32,7 @@ type LoginRequest = {
   targetAccountId?: string;
   generation: number;
   loginMethod?: ManagedLoginMethod;
+  domain?: string;
 };
 
 export interface CompletedManagedLogin {
@@ -69,6 +73,7 @@ export function useManagedAuth(
   const flowGenerationRef = useRef(0);
   const activeDeviceCodeRef = useRef<string | null>(null);
   const retryTargetAccountIdRef = useRef<string | undefined>(undefined);
+  const retryDomainRef = useRef<string | undefined>(undefined);
   const flowTransitionRef = useRef<Promise<void>>(Promise.resolve());
   const onLoginCompleteRef = useRef(options?.onLoginComplete);
   onLoginCompleteRef.current = options?.onLoginComplete;
@@ -99,7 +104,8 @@ export function useManagedAuth(
         ? false
         : authProvider === "xai_oauth" ||
             authProvider === "codebuddy_oauth" ||
-            authProvider === "agy_oauth"
+            authProvider === "agy_oauth" ||
+            authProvider === "stepcode_oauth"
           ? 15_000
           : authProvider === "workbuddy_account"
             ? 5_000
@@ -134,7 +140,8 @@ export function useManagedAuth(
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
           authProvider !== "codebuddy_oauth" &&
-          authProvider !== "claude_official") ||
+          authProvider !== "claude_official" &&
+          authProvider !== "stepcode_oauth") ||
         !deviceCode
       )
         return true;
@@ -191,15 +198,25 @@ export function useManagedAuth(
   }, [cancelBackendFlow, stopPolling]);
 
   const startLoginMutation = useMutation({
-    mutationFn: ({ targetAccountId, loginMethod: method }: LoginRequest) =>
-      method
+    mutationFn: ({
+      targetAccountId,
+      loginMethod: method,
+      domain,
+    }: LoginRequest) => {
+      const effectiveDomain = domain ?? githubDomain;
+      return method
         ? authApi.authStartLogin(
             authProvider,
-            githubDomain,
+            effectiveDomain,
             targetAccountId,
             method,
           )
-        : authApi.authStartLogin(authProvider, githubDomain, targetAccountId),
+        : authApi.authStartLogin(
+            authProvider,
+            effectiveDomain,
+            targetAccountId,
+          );
+    },
     onSuccess: async (response, request) => {
       if (request.generation !== flowGenerationRef.current) {
         void cancelBackendFlow(response.device_code);
@@ -261,7 +278,7 @@ export function useManagedAuth(
           const newAccount = await authApi.authPollForAccount(
             authProvider,
             response.device_code,
-            githubDomain,
+            request.domain ?? githubDomain,
           );
           if (request.generation !== flowGenerationRef.current) return;
           if (newAccount) {
@@ -278,23 +295,15 @@ export function useManagedAuth(
             const created = !previousIds.has(newAccount.id);
             setLastCompletedLogin({ account: newAccount, created });
             setPollingState("success");
-            const refreshedStatus = await refetchStatus();
-            await queryClient.invalidateQueries({ queryKey });
             if (authProvider === "agy_oauth") {
-              await invalidateAgyLoginCaches(queryClient);
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
+            } else {
+              await queryClient.invalidateQueries({ queryKey });
             }
             await invalidateAppProviders();
             if (completionGeneration !== flowGenerationRef.current) return;
-            if (authProvider === "agy_oauth") {
-              const nextStatus =
-                refreshedStatus.data ??
-                queryClient.getQueryData<ManagedAuthStatus>(queryKey);
-              await invalidateAgyQuotaCaches(
-                queryClient,
-                nextStatus?.default_account_id ?? null,
-              );
-              if (completionGeneration !== flowGenerationRef.current) return;
-            }
             onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
             setDeviceCode(null);
@@ -302,9 +311,14 @@ export function useManagedAuth(
         } catch (e) {
           if (request.generation !== flowGenerationRef.current) return;
           const errorMessage = e instanceof Error ? e.message : String(e);
+          // agy 的报错原文里可能正好有 pending，不能当成「还在等授权」
+          const agyFailed = errorMessage.startsWith(
+            AGY_LOGIN_FAILED_ERROR_PREFIX,
+          );
           if (
-            !errorMessage.includes("pending") &&
-            !errorMessage.includes("slow_down")
+            agyFailed ||
+            (!errorMessage.includes("pending") &&
+              !errorMessage.includes("slow_down"))
           ) {
             stopPolling();
             activeDeviceCodeRef.current = null;
@@ -317,7 +331,15 @@ export function useManagedAuth(
                 ? t("codexOauth.duplicateAccount", {
                     defaultValue: "该 ChatGPT 账号已添加，请直接使用现有账号。",
                   })
-                : errorMessage,
+                : errorMessage === AGY_LOGIN_VERIFICATION_REQUIRED_ERROR
+                  ? t("authCenter.agy.loginVerificationRequired")
+                  : agyFailed
+                    ? t("authCenter.agy.loginFailedDetail", {
+                        detail: errorMessage.slice(
+                          AGY_LOGIN_FAILED_ERROR_PREFIX.length,
+                        ),
+                      })
+                    : errorMessage,
             );
           }
         } finally {
@@ -455,12 +477,13 @@ export function useManagedAuth(
   });
 
   const beginLogin = useCallback(
-    (targetAccountId?: string) => {
+    (targetAccountId?: string, domain?: string) => {
       const previousDeviceCode = activeDeviceCodeRef.current;
       activeDeviceCodeRef.current = null;
       const generation = flowGenerationRef.current + 1;
       flowGenerationRef.current = generation;
       retryTargetAccountIdRef.current = targetAccountId;
+      retryDomainRef.current = domain;
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
@@ -477,6 +500,7 @@ export function useManagedAuth(
           targetAccountId,
           generation,
           loginMethod: method,
+          domain,
         });
       });
     },
@@ -492,14 +516,14 @@ export function useManagedAuth(
   const startAuth = useCallback(() => beginLogin(), [beginLogin]);
 
   const reauthAccount = useCallback(
-    (accountId: string) => {
-      beginLogin(accountId);
+    (accountId: string, domain?: string) => {
+      beginLogin(accountId, domain);
     },
     [beginLogin],
   );
 
   const retryAuth = useCallback(
-    () => beginLogin(retryTargetAccountIdRef.current),
+    () => beginLogin(retryTargetAccountIdRef.current, retryDomainRef.current),
     [beginLogin],
   );
 
@@ -509,6 +533,7 @@ export function useManagedAuth(
     const previousDeviceCode = activeDeviceCodeRef.current;
     activeDeviceCodeRef.current = null;
     retryTargetAccountIdRef.current = undefined;
+    retryDomainRef.current = undefined;
     stopPolling();
     setPollingState("idle");
     setDeviceCode(null);

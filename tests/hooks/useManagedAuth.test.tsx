@@ -4,6 +4,7 @@ import {
   focusManager,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
@@ -459,6 +460,35 @@ describe("useManagedAuth", () => {
     expect(result.current.error).toBe(
       "该 ChatGPT 账号已添加，请直接使用现有账号。",
     );
+  });
+
+  it.each([
+    [
+      "agy_login_verification_required",
+      "authCenter.agy.loginVerificationRequired",
+    ],
+    [
+      "agy_login_failed:request still pending",
+      "authCenter.agy.loginFailedDetail",
+    ],
+  ])("shows why agy refused the login (%s)", async (error, shown) => {
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "agy-flow",
+      user_code: "",
+      verification_uri: "https://accounts.google.com/o/oauth2/auth",
+      expires_in: 900,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockRejectedValue(new Error(error));
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.pollingState).toBe("error"));
+    expect(result.current.error).toBe(shown);
+    unmount();
   });
 
   it("cancels the active Codex device flow in the backend", async () => {
@@ -1119,6 +1149,75 @@ describe("useManagedAuth", () => {
     );
   });
 
+  it("finishes agy_oauth login polling without waiting on slow quota refetch and invalidates once", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    let quotaFetchCount = 0;
+    const quotaObserver = renderHook(
+      () =>
+        useQuery({
+          queryKey: ["agy_oauth", "quota", "acct-slow"],
+          queryFn: () => {
+            quotaFetchCount += 1;
+            return new Promise(() => {});
+          },
+          enabled: true,
+          staleTime: Infinity,
+          initialData: { success: true },
+        }),
+      { wrapper: createWrapper(queryClient) },
+    );
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: false,
+        default_account_id: null,
+        accounts: [],
+      })
+      .mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "acct-slow",
+        accounts: [{ id: "acct-slow", login: "slow@example.com" }],
+      });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-slow-quota",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount.mockResolvedValueOnce({
+      id: "acct-slow",
+      login: "slow@example.com",
+    });
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+    await waitFor(() =>
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-slow", login: "slow@example.com" },
+        created: true,
+      }),
+    );
+    await waitFor(() => expect(result.current.pollingState).toBe("idle"));
+    await waitFor(() => expect(quotaFetchCount).toBe(1));
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "acct-slow"])
+        ?.isInvalidated,
+    ).toBe(true);
+    quotaObserver.unmount();
+  });
+
   it("invalidates agy_oauth status when cancelling an in-progress login to surface restored account", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
@@ -1309,5 +1408,86 @@ describe("useManagedAuth", () => {
         refetchType: "all",
       }),
     );
+  });
+
+  it("ignores stale completion callback and state reset when another CodeBuddy login starts during status refresh", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    let resolveDelayedStatus!: (value: unknown) => void;
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        authenticated: false,
+        default_account_id: null,
+        accounts: [],
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDelayedStatus = resolve;
+          }),
+      );
+    apiMocks.authStartLogin
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        device_code: "flow-1",
+        user_code: "",
+        verification_uri: "",
+        browser_opened: true,
+        expires_in: 600,
+        interval: 2,
+      })
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        device_code: "flow-2",
+        user_code: "",
+        verification_uri: "",
+        browser_opened: true,
+        expires_in: 600,
+        interval: 2,
+      });
+    apiMocks.authPollForAccount
+      .mockResolvedValueOnce({ id: "acct-1", login: "first@example.com" })
+      .mockImplementation(() => new Promise(() => {}));
+
+    const onLoginComplete = vi.fn();
+    const { result, unmount } = renderHook(
+      () =>
+        useManagedAuth("codebuddy_oauth", undefined, undefined, {
+          onLoginComplete,
+        }),
+      { wrapper: createWrapper(queryClient) },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.pollingState).toBe("success"));
+    expect(resolveDelayedStatus).toBeDefined();
+
+    // 第一次登录的状态刷新尚未完成时发起第二次登录
+    act(() => result.current.addAccount());
+    await waitFor(() => {
+      expect(result.current.pollingState).toBe("polling");
+      expect(result.current.deviceCode?.device_code).toBe("flow-2");
+    });
+
+    // 第一次登录的刷新最终完成：不能回调 onLoginComplete，也不能把新流程设成 idle 或清空 deviceCode
+    await act(async () => {
+      resolveDelayedStatus({
+        provider: "codebuddy_oauth",
+        authenticated: true,
+        default_account_id: "acct-1",
+        accounts: [{ id: "acct-1", login: "first@example.com" }],
+      });
+    });
+
+    expect(onLoginComplete).not.toHaveBeenCalled();
+    expect(result.current.pollingState).toBe("polling");
+    expect(result.current.deviceCode?.device_code).toBe("flow-2");
+    unmount();
   });
 });

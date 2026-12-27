@@ -26,6 +26,7 @@ use super::{
     failure_detail, is_name_segment, resolve_cli_path, run_cli, run_json, str_field,
     validate_plugin_id, wsl_root_for_app, CliOutput, PluginActionOutcome, PluginApp, PluginEntry,
     LIST_TIMEOUT, NETWORK_TIMEOUT, PLUGIN_IN_USE, TOGGLE_TIMEOUT, UPDATE_NEEDS_REINSTALL,
+    UPDATE_UNSUPPORTED_SOURCE,
 };
 
 const OFFICIAL_MARKETPLACE: &str = "antigravity-plugins-official";
@@ -413,11 +414,9 @@ fn update_plugin_with(
         return Err(UPDATE_NEEDS_REINSTALL.to_string());
     }
     let Some(target) = update_target(&entry) else {
-        // 本地 / 导入插件没有远端市场来源，无需更新。
-        return Ok(PluginActionOutcome {
-            changed: false,
-            ..Default::default()
-        });
+        // GitHub 地址 / 本地目录装的或从其它工具导入的插件，`agy plugin list` 不给原安装地址，
+        // 查不了上游版本；不能报「已是最新」，让用户从原安装来源更新。
+        return Err(UPDATE_UNSUPPORTED_SOURCE.to_string());
     };
     let before_version = entry.version;
     if let Some(local) = before_version.as_deref() {
@@ -755,6 +754,28 @@ mod tests {
             "should skip install when already up to date"
         );
         assert!(!outcome.changed);
+    }
+
+    #[test]
+    fn update_refuses_plugins_without_a_marketplace_source() {
+        // GitHub 地址装的插件：`agy plugin list` 只给 `source: "antigravity"`，查不了上游版本。
+        let installed = vec![PluginEntry {
+            id: "ponytail".into(),
+            name: "ponytail".into(),
+            marketplace: String::new(),
+            version: Some("5.3.3".into()),
+            installed: true,
+            enabled: true,
+            ..Default::default()
+        }];
+        let err = update_plugin_with(
+            "ponytail",
+            || Ok(installed.clone()),
+            |_, _| panic!("no marketplace to query"),
+            |_| panic!("must not reinstall"),
+        )
+        .unwrap_err();
+        assert_eq!(err, UPDATE_UNSUPPORTED_SOURCE);
     }
 
     #[test]

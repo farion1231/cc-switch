@@ -30,7 +30,7 @@ impl Database {
 
     /// 获取全局代理配置（统一字段）
     ///
-    /// 从 claude 行读取（三行镜像一致）
+    /// 从 claude 行读取（五行镜像一致）
     pub async fn get_global_proxy_config(&self) -> Result<GlobalProxyConfig, AppError> {
         self.run_blocking(move |db| db.get_global_proxy_config_sync())
             .await
@@ -72,7 +72,7 @@ impl Database {
         }
     }
 
-    /// 更新全局代理配置（镜像写三行）
+    /// 更新全局代理配置（镜像写五行）
     pub async fn update_global_proxy_config(
         &self,
         config: GlobalProxyConfig,
@@ -355,7 +355,7 @@ impl Database {
         Ok(())
     }
 
-    /// 初始化 proxy_config 表的三行数据
+    /// 初始化 proxy_config 表的五行数据（claude/codex/gemini/grokbuild/agy）
     ///
     /// 使用与 schema.rs seed 相同的 per-app 默认值
     fn init_proxy_config_rows(&self) -> Result<(), AppError> {

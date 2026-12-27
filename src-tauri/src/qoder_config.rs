@@ -17,21 +17,6 @@ static CN_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
 impl QoderEdition {
     pub const ALL: [QoderEdition; 2] = [QoderEdition::Global, QoderEdition::Cn];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            QoderEdition::Global => "global",
-            QoderEdition::Cn => "cn",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "global" => Some(QoderEdition::Global),
-            "cn" => Some(QoderEdition::Cn),
-            _ => None,
-        }
-    }
 }
 
 /// 设备上选中的版本；没选过时按界面语言（中文用国内版），与前端 `qoderEdition` 一致。

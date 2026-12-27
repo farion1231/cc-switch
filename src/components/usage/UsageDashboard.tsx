@@ -50,7 +50,7 @@ import {
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { resolveVisibleApps } from "@/config/appConfig";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
@@ -571,7 +571,7 @@ export function UsageDashboard({
   const { data: settings } = useSettingsQuery();
   const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const filterApps = useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
+    const visible = resolveVisibleApps(settings);
     const rank = new Map(orderedApps.map((app, index) => [app, index]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
@@ -589,7 +589,7 @@ export function UsageDashboard({
     })
       .sort((a, b) => a.position - b.position)
       .map(({ app }) => app);
-  }, [settings?.visibleApps, orderedApps, appType]);
+  }, [settings, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     `${appType}:${filterApps.join(",")}`,

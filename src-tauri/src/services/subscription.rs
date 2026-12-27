@@ -1,7 +1,8 @@
 //! 官方订阅额度查询服务
 //!
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
-//! 第一层：仅读取凭据，不实现登录/刷新。
+//! 除读取凭据外，还支持刷新过期的 Gemini OAuth 令牌（`refresh_gemini_token`）
+//! 及触发 Claude Code CLI 刷新令牌（`refresh_via_cli`）。
 
 use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,10 @@ pub struct SubscriptionQuota {
 /// 查到这种账号时写进 `credential_message`，卡片和托盘按它显示本地化的说明；
 /// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
 pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
+
+/// 本机没有 `agy`，查不了 Antigravity 额度（只装了桌面版时常见）。写进 `not_found` 的
+/// `credential_message`，授权中心按它提示去装 CLI，和「查询期间登录变了」区分开。
+pub const AGY_CLI_MISSING: &str = "agy_cli_missing";
 
 impl SubscriptionQuota {
     pub(crate) fn gemini_cli_discontinued() -> Self {
@@ -875,16 +880,27 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
         }
     };
 
-    // 检查 token 是否可能过期（距上次刷新 > 8 天）
-    if let Some(ref last_refresh) = auth.last_refresh {
-        if is_codex_token_stale(last_refresh) {
-            return (
-                Some(access_token),
-                tokens.account_id,
-                CredentialStatus::Expired,
-                Some("Codex token may be stale (>8 days since last refresh)".to_string()),
-            );
-        }
+    // 和 Codex 判断要不要刷新一致：access token 的 JWT 带 `exp` 就按它算，读不出 `exp`
+    // 才退回「距上次刷新超过 8 天」。Codex 在 token 没到期时不刷新，`last_refresh` 超过
+    // 8 天而 token 照样能用很常见，只看 8 天会把在用的登录当成过期（#10509）。
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let stale = match codex_access_token_exp(&access_token) {
+        Some(exp) => exp <= now_secs,
+        None => auth
+            .last_refresh
+            .as_deref()
+            .is_some_and(|last_refresh| is_codex_token_stale(last_refresh, now_secs)),
+    };
+    if stale {
+        return (
+            Some(access_token),
+            tokens.account_id,
+            CredentialStatus::Expired,
+            Some("Codex token may be stale (expired, or >8 days since last refresh)".to_string()),
+        );
     }
 
     (
@@ -895,19 +911,23 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
     )
 }
 
-/// 判断 Codex token 是否可能过期（Codex CLI 在 >8 天时自动刷新）
-fn is_codex_token_stale(last_refresh: &str) -> bool {
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+/// access token（JWT）里的 `exp`（Unix 秒）。不是 JWT 或没有 `exp` 时为 `None`。
+fn codex_access_token_exp(access_token: &str) -> Option<i64> {
+    use base64::Engine as _;
+    let payload = access_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
 
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(last_refresh) {
-        let age_secs = now_secs.saturating_sub(dt.timestamp() as u64);
-        age_secs > 8 * 24 * 3600
-    } else {
-        false
-    }
+/// 读不出 `exp` 时的退路：距上次刷新超过 8 天算可能过期（Codex 同样的规则）。
+fn is_codex_token_stale(last_refresh: &str, now_secs: i64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(last_refresh)
+        .is_ok_and(|dt| now_secs.saturating_sub(dt.timestamp()) > 8 * 24 * 3600)
 }
 
 // ── Codex API 查询 ──────────────────────────────────────
@@ -916,7 +936,29 @@ fn is_codex_token_stale(last_refresh: &str) -> bool {
 struct CodexRateLimitWindow {
     used_percent: Option<f64>,
     limit_window_seconds: Option<i64>,
+    /// 距重置还有多少秒，上游按自己的时钟算
+    reset_after_seconds: Option<i64>,
     reset_at: Option<i64>,
+}
+
+/// 用量为 0 时，窗口至少走过这么久才算已经开始计时
+const CODEX_WINDOW_STARTED_MIN_SECS: i64 = 60;
+
+impl CodexRateLimitWindow {
+    /// 窗口的重置时间；还没开始计时的窗口返回 None。
+    ///
+    /// 没开始的窗口，上游给的 `reset_at` 是「查询时刻 + 窗口时长」，每查一次就往后推，
+    /// 不能拿来倒计时。但 `used_percent` 是整数，刚用一点也报 0，这时 `reset_at` 是固定的，
+    /// 剩余秒数会比窗口时长短。用上游的剩余秒数比，不受本机时钟偏差影响；缺字段时按没开始算。
+    fn resets_at(&self) -> Option<String> {
+        if self.used_percent == Some(0.0) {
+            let (window, after) = self.limit_window_seconds.zip(self.reset_after_seconds)?;
+            if after <= 0 || window - after < CODEX_WINDOW_STARTED_MIN_SECS {
+                return None;
+            }
+        }
+        self.reset_at.and_then(unix_ts_to_iso)
+    }
 }
 
 #[derive(Deserialize)]
@@ -1096,30 +1138,59 @@ pub(crate) async fn query_codex_quota(
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
+    query_codex_quota_with_auth_status(access_token, account_id, tool_label, expired_message)
+        .await
+        .map(|(quota, _)| quota)
+}
+
+/// 与 [`query_codex_quota`] 相同，但额外返回上游是否返回 HTTP 401（仅 401 为 true，403 为 false）。
+pub(crate) async fn query_codex_quota_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool_label: &str,
+    expired_message: &str,
+) -> Result<(SubscriptionQuota, bool), String> {
     use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
 
     let usage = async {
         let start_revision = begin_quota_refresh();
-        let quota =
-            query_codex_usage(access_token, account_id, tool_label, expired_message).await?;
+        let (quota, unauthorized) = query_codex_usage_with_auth_status(
+            access_token,
+            account_id,
+            tool_label,
+            expired_message,
+        )
+        .await?;
         observe_quota(access_token, account_id, &quota, start_revision);
-        Ok::<_, String>(quota)
+        Ok::<_, String>((quota, unauthorized))
     };
-    let (quota, reset_credits) =
+    let (usage_res, reset_credits) =
         tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
-    let mut quota = quota?;
+    let (mut quota, unauthorized) = usage_res?;
     if quota.success {
         quota.reset_credits = reset_credits;
     }
-    Ok(quota)
+    Ok((quota, unauthorized))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn query_codex_usage(
     access_token: &str,
     account_id: Option<&str>,
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
+    query_codex_usage_with_auth_status(access_token, account_id, tool_label, expired_message)
+        .await
+        .map(|(quota, _)| quota)
+}
+
+async fn query_codex_usage_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool_label: &str,
+    expired_message: &str,
+) -> Result<(SubscriptionQuota, bool), String> {
     let client = crate::proxy::http_client::get();
 
     let mut req = client
@@ -1140,19 +1211,25 @@ pub(crate) async fn query_codex_usage(
     let status = resp.status();
 
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(SubscriptionQuota::error(
-            tool_label,
-            CredentialStatus::Expired,
-            format!("{expired_message} (HTTP {status})"),
+        return Ok((
+            SubscriptionQuota::error(
+                tool_label,
+                CredentialStatus::Expired,
+                format!("{expired_message} (HTTP {status})"),
+            ),
+            status == reqwest::StatusCode::UNAUTHORIZED,
         ));
     }
 
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Ok(SubscriptionQuota::error(
-            tool_label,
-            CredentialStatus::Valid,
-            format!("API error (HTTP {status}): {body}"),
+        return Ok((
+            SubscriptionQuota::error(
+                tool_label,
+                CredentialStatus::Valid,
+                format!("API error (HTTP {status}): {body}"),
+            ),
+            false,
         ));
     }
 
@@ -1163,10 +1240,13 @@ pub(crate) async fn query_codex_usage(
     let body: CodexUsageResponse = match serde_json::from_slice(&raw) {
         Ok(v) => v,
         Err(e) => {
-            return Ok(SubscriptionQuota::error(
-                tool_label,
-                CredentialStatus::Valid,
-                format!("Failed to parse API response: {e}"),
+            return Ok((
+                SubscriptionQuota::error(
+                    tool_label,
+                    CredentialStatus::Valid,
+                    format!("Failed to parse API response: {e}"),
+                ),
+                false,
             ));
         }
     };
@@ -1185,14 +1265,7 @@ pub(crate) async fn query_codex_usage(
                         .map(window_seconds_to_tier_name)
                         .unwrap_or_else(|| "unknown".to_string()),
                     utilization: used,
-                    // 已用额度为 0 时，上游可能返回当前时间加窗口时长；
-                    // 隐藏该占位时间，避免产生虚假的倒计时。
-                    // 使用原始用量，保留非零用量取整后仍剩余 100% 的倒计时。
-                    resets_at: if used == 0.0 {
-                        None
-                    } else {
-                        window.reset_at.and_then(unix_ts_to_iso)
-                    },
+                    resets_at: window.resets_at(),
                     used_value_usd: None,
                     pace_window: Default::default(),
                     max_value_usd: None,
@@ -1201,19 +1274,22 @@ pub(crate) async fn query_codex_usage(
         }
     }
 
-    Ok(SubscriptionQuota {
-        tool: tool_label.to_string(),
-        credential_status: CredentialStatus::Valid,
-        credential_message: None,
-        success: true,
-        tiers,
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: body.credits.as_ref().and_then(parse_codex_credits_balance),
-        plan_name: body.plan_type.as_deref().and_then(codex_plan_label),
-        error: None,
-        queried_at: Some(now_millis()),
-    })
+    Ok((
+        SubscriptionQuota {
+            tool: tool_label.to_string(),
+            credential_status: CredentialStatus::Valid,
+            credential_message: None,
+            success: true,
+            tiers,
+            extra_usage: None,
+            reset_credits: None,
+            credits_balance: body.credits.as_ref().and_then(parse_codex_credits_balance),
+            plan_name: body.plan_type.as_deref().and_then(codex_plan_label),
+            error: None,
+            queried_at: Some(now_millis()),
+        },
+        false,
+    ))
 }
 
 // ── Gemini 凭据读取 ──────────────────────────────────────
@@ -2267,6 +2343,51 @@ mod tests {
         assert!(matches!(status, CredentialStatus::Expired));
     }
 
+    fn codex_auth_json(access_token: &str, last_refresh: &str) -> String {
+        serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": access_token, "account_id": "ws" },
+            "last_refresh": last_refresh,
+        })
+        .to_string()
+    }
+
+    fn jwt_with_exp(exp: i64) -> String {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "{}.{}.sig",
+            engine.encode(r#"{"alg":"none"}"#),
+            engine.encode(serde_json::json!({ "exp": exp }).to_string())
+        )
+    }
+
+    #[test]
+    fn codex_token_staleness_follows_jwt_exp_before_last_refresh() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let long_ago = "2020-01-01T00:00:00Z";
+        let just_now = chrono::Utc::now().to_rfc3339();
+
+        // 超过 8 天没刷新，但 token 还没到期：照常可用（#10509）。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now + 3600), long_ago));
+        assert!(matches!(status, CredentialStatus::Valid));
+
+        // 刚刷新过，但 token 已经到期：算过期。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now - 60), &just_now));
+        assert!(matches!(status, CredentialStatus::Expired));
+
+        // 读不出 exp：退回 8 天规则。
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", long_ago));
+        assert!(matches!(status, CredentialStatus::Expired));
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", &just_now));
+        assert!(matches!(status, CredentialStatus::Valid));
+    }
+
     #[test]
     fn codex_reset_credits_count_only_unexpired_available() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-10-04T00:00:00Z")
@@ -2310,6 +2431,38 @@ mod tests {
         .unwrap();
         assert!(quota.reset_credits.is_none());
         assert!(quota.credits_balance.is_none());
+    }
+
+    #[test]
+    fn codex_unused_window_shows_reset_only_once_started() {
+        const RESET_AT: i64 = 1_798_937_374;
+        let resets_at = |used: f64, window: i64, after: Option<i64>| {
+            let window: CodexRateLimitWindow = serde_json::from_value(serde_json::json!({
+                "used_percent": used,
+                "limit_window_seconds": window,
+                "reset_after_seconds": after,
+                "reset_at": RESET_AT,
+            }))
+            .unwrap();
+            window.resets_at()
+        };
+        let reset = unix_ts_to_iso(RESET_AT);
+        assert!(reset.is_some());
+
+        for window in [18_000, 604_800, 2_592_000] {
+            // 没开始：剩余时间就是整个窗口（容许几秒误差）
+            assert_eq!(resets_at(0.0, window, Some(window)), None);
+            assert_eq!(resets_at(0.0, window, Some(window - 59)), None);
+            // 已开始，用量不足 1% 报成 0
+            assert_eq!(resets_at(0.0, window, Some(window - 60)), reset);
+            assert_eq!(resets_at(0.0, window, Some(1)), reset);
+            // 上一轮已过期，或上游没给剩余秒数
+            assert_eq!(resets_at(0.0, window, Some(0)), None);
+            assert_eq!(resets_at(0.0, window, None), None);
+            // 有用量时照常显示
+            assert_eq!(resets_at(1.0, window, Some(window)), reset);
+            assert_eq!(resets_at(1.0, window, None), reset);
+        }
     }
 
     #[test]

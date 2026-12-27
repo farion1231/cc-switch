@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,9 +41,16 @@ import {
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
 import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
+import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
-import { ModelDropdown } from "./shared";
+import {
+  FieldError,
+  fieldErrorProps,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
 import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
@@ -234,16 +248,17 @@ export function agyModelRowIssue(row: AgyModelRow): AgyModelIssue | null {
     : null;
 }
 
-/** 草稿里第一行有问题的模型，提交前拦下。 */
-export function agyGatewayIssue(
-  draft: AgyGatewayDraft,
-): { model: string; issue: AgyModelIssue } | null {
-  for (const row of draft.models) {
-    if (!row.id.trim()) continue;
-    const issue = agyModelRowIssue(row);
-    if (issue) return { model: row.id.trim(), issue };
-  }
-  return null;
+/** 上下文 / 输出上限有问题的模型行（空行保存时会去掉，不算），提交前拦下。 */
+export const agyRowsWithIssue = (draft: AgyGatewayDraft): AgyModelRow[] =>
+  draft.models.filter((row) => row.id.trim() && agyModelRowIssue(row));
+
+/** 一行的上下文输入框 id */
+export const agyContextField = (row: AgyModelRow) => `${row.rowId}-context`;
+
+export interface AgyGatewayFieldsActions {
+  /** 展开一行模型的选项：上下文 / 输出上限有问题时先让用户看到 */
+  expandModel: (rowId: string) => void;
+  expandAdvanced: () => void;
 }
 
 function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
@@ -299,6 +314,14 @@ interface AgyGatewayFieldsProps {
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
   baseUrl: string;
+  /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
+  billingMultiplier?: string;
+  onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
+  actionsRef?: Ref<AgyGatewayFieldsActions>;
+  errorFor?: (field: string) => string | undefined;
 }
 
 /**
@@ -310,30 +333,65 @@ export function AgyGatewayFields({
   onChange,
   apiKey,
   baseUrl,
+  billingMultiplier = "",
+  onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
+  actionsRef,
+  errorFor,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  // 倍率、请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
   const hasAdvancedValue =
-    Object.keys(value.headers).length > 0 || value.caCertPath.trim() !== "";
+    Object.keys(value.headers).length > 0 ||
+    value.caCertPath.trim() !== "" ||
+    billingMultiplier.trim() !== "" ||
+    peakPricing !== undefined;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
   }, [hasAdvancedValue]);
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandModel: (rowId) => setExpanded((prev) => new Set(prev).add(rowId)),
+      expandAdvanced: () => setAdvancedExpanded(true),
+    }),
+    [],
+  );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
-  const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
+  // 只有 genai 可以省略地址，OpenAI 兼容网关不能回退到 Google。
+  const modelBaseUrl =
+    baseUrl.trim() ||
+    (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
+
+  // 切换网关、账号或协议时只清候选列表，保留已配置的行。旧请求即使晚到也不能
+  // 打开选择框、弹错或结束新请求的加载状态（同 ZCodeFormFields）。
+  const modelFetchGeneration = useRef(0);
+  useEffect(() => {
+    setFetchedModels((prev) => (prev.length ? [] : prev));
+    setIsFetching(false);
+    return () => {
+      modelFetchGeneration.current += 1;
+    };
+  }, [apiKey, modelBaseUrl, value.wireProtocol]);
 
   const handleFetch = useCallback(() => {
-    if (!apiKey.trim()) {
-      showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
+    if (!apiKey.trim() || !modelBaseUrl) {
+      showFetchModelsError(null, t, {
+        hasApiKey: !!apiKey.trim(),
+        hasBaseUrl: !!modelBaseUrl,
+      });
       return;
     }
+    const generation = ++modelFetchGeneration.current;
     setIsFetching(true);
     fetchModelsForConfig(
-      metadataBaseUrl,
+      modelBaseUrl,
       apiKey,
       false,
       undefined,
@@ -343,24 +401,25 @@ export function AgyGatewayFields({
         : undefined,
     )
       .then((models) => {
+        if (generation !== modelFetchGeneration.current) return;
         setFetchedModels(models);
+        // 拉到了就在选择弹窗里列出来，和其他用弹窗的表单一样不再弹成功提示
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
-        } else {
-          toast.success(
-            t("providerForm.fetchModelsSuccess", { count: models.length }),
-          );
         }
       })
       .catch((err) => {
+        if (generation !== modelFetchGeneration.current) return;
         console.warn("[ModelFetch] Failed:", err);
         showFetchModelsError(err, t);
       })
-      .finally(() => setIsFetching(false));
-  }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
+      .finally(() => {
+        if (generation === modelFetchGeneration.current) setIsFetching(false);
+      });
+  }, [apiKey, modelBaseUrl, value.wireProtocol, t]);
 
   const fillModelMetadata = useModelMetadataFill({
-    baseUrl: metadataBaseUrl,
+    baseUrl: modelBaseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
   });
@@ -420,6 +479,9 @@ export function AgyGatewayFields({
       return next;
     });
 
+  // 和 agyModelIds 保存时一致，跳过空行后第一项才是默认模型。
+  const defaultRow = value.models.find((row) => row.id.trim());
+
   // 弹窗里勾选的增删：新勾的追加到末尾，取消勾选的移除
   const applyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
     const kept = value.models.filter((row) => !remove.includes(row.id.trim()));
@@ -466,21 +528,21 @@ export function AgyGatewayFields({
       </div>
 
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-0.5">
             <FormLabel>{t("provider.form.agy.models")}</FormLabel>
             <HelpTip title={t("provider.form.agy.models")}>
               {t("provider.form.agy.modelsHelp")}
             </HelpTip>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <FetchedModelPicker
               models={fetchedModels}
               configuredModelIds={agyModelIds(value)}
               onApply={applyFetchedModels}
               onFetch={handleFetch}
               isFetching={isFetching}
-              metadataSource={{ baseUrl: metadataBaseUrl }}
+              metadataSource={{ baseUrl: modelBaseUrl }}
             />
             <Button
               type="button"
@@ -501,7 +563,9 @@ export function AgyGatewayFields({
           </p>
         ) : (
           <div className="space-y-2">
-            {value.models.map((row, index) => {
+            {value.models.map((row) => {
+              const isDefault = row === defaultRow;
+              const idError = errorFor?.(row.rowId);
               const isExpanded = expanded.has(row.rowId);
               const issue = agyModelRowIssue(row);
               return (
@@ -526,6 +590,11 @@ export function AgyGatewayFields({
                       </Button>
                     </HoverTip>
                     <Input
+                      id={row.rowId}
+                      aria-describedby={
+                        isDefault ? `${row.rowId}-default` : undefined
+                      }
+                      {...fieldErrorProps(row.rowId, idError)}
                       value={row.id}
                       onChange={(event) =>
                         updateRow(row.rowId, { id: event.target.value })
@@ -537,7 +606,7 @@ export function AgyGatewayFields({
                       placeholder="gemini-3.8-flash"
                       aria-label={t("provider.form.agy.models")}
                       autoComplete="off"
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     {fetchedModels.length > 0 && (
                       <ModelDropdown
@@ -548,33 +617,37 @@ export function AgyGatewayFields({
                         }}
                       />
                     )}
-                    {index === 0 ? (
-                      <span className="w-16 shrink-0 text-center text-xs font-medium text-fg-2">
-                        {t("provider.form.agy.defaultModel")}
-                      </span>
-                    ) : (
-                      <HoverTip
-                        content={t("provider.form.agy.setDefaultModel")}
-                      >
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="w-16 shrink-0"
-                          aria-label={t("provider.form.agy.setDefaultModel")}
-                          onClick={() =>
-                            setRows([
-                              row,
-                              ...value.models.filter(
-                                (other) => other.rowId !== row.rowId,
-                              ),
-                            ])
-                          }
+                    <div className="flex w-20 shrink-0 justify-center">
+                      {isDefault ? (
+                        <span
+                          id={`${row.rowId}-default`}
+                          className="rounded-control bg-action-soft px-1.5 py-0.5 text-center text-caption font-medium leading-[14px] text-action-text"
                         >
-                          <ArrowUp className="h-4 w-4" />
-                        </Button>
-                      </HoverTip>
-                    )}
+                          {t("provider.form.agy.defaultModel")}
+                        </span>
+                      ) : row.id.trim() ? (
+                        <HoverTip
+                          content={t("provider.form.agy.setDefaultModel")}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t("provider.form.agy.setDefaultModel")}
+                            onClick={() =>
+                              setRows([
+                                row,
+                                ...value.models.filter(
+                                  (other) => other.rowId !== row.rowId,
+                                ),
+                              ])
+                            }
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                        </HoverTip>
+                      ) : null}
+                    </div>
                     <HoverTip content={t("common.delete")}>
                       <Button
                         type="button"
@@ -594,17 +667,26 @@ export function AgyGatewayFields({
                     </HoverTip>
                   </div>
 
+                  <FieldError
+                    field={row.rowId}
+                    message={idError}
+                    className="ml-9 [overflow-wrap:anywhere]"
+                  />
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
                         <span>{t("provider.form.agy.displayName")}</span>
                         <span className="flex items-center gap-0.5">
-                          {t("provider.form.agy.contextWindow")}
-                          <HelpTip title={t("provider.form.agy.contextWindow")}>
+                          {t("providerForm.tokenLimits.contextWindow")}
+                          <HelpTip
+                            title={t("providerForm.tokenLimits.contextWindow")}
+                          >
                             {t("provider.form.agy.limitsHelp")}
                           </HelpTip>
                         </span>
-                        <span>{t("provider.form.agy.maxOutputTokens")}</span>
+                        <span>
+                          {t("providerForm.tokenLimits.maxOutputTokens")}
+                        </span>
                         <span className="flex items-center gap-0.5">
                           {t("provider.form.agy.effortVariants")}
                           <HelpTip
@@ -626,37 +708,31 @@ export function AgyGatewayFields({
                           aria-label={t("provider.form.agy.displayName")}
                           autoComplete="off"
                         />
-                        <Input
-                          value={row.maxTokens ?? ""}
-                          onChange={(event) =>
-                            updateRow(row.rowId, {
-                              maxTokens: event.target.value,
-                            })
+                        <TokenLimitInput
+                          id={agyContextField(row)}
+                          ariaLabel={t(
+                            "providerForm.tokenLimits.contextWindow",
+                          )}
+                          kind="context"
+                          value={row.maxTokens}
+                          onChange={(maxTokens) =>
+                            updateRow(row.rowId, { maxTokens })
                           }
-                          inputMode="numeric"
-                          placeholder="1048576"
-                          aria-label={t("provider.form.agy.contextWindow")}
-                          autoComplete="off"
                         />
-                        <Input
-                          value={row.maxOutputTokens ?? ""}
-                          onChange={(event) =>
-                            updateRow(row.rowId, {
-                              maxOutputTokens: event.target.value,
-                            })
+                        <TokenLimitInput
+                          kind="output"
+                          value={row.maxOutputTokens}
+                          onChange={(maxOutputTokens) =>
+                            updateRow(row.rowId, { maxOutputTokens })
                           }
-                          inputMode="numeric"
-                          placeholder="65536"
-                          aria-label={t("provider.form.agy.maxOutputTokens")}
-                          autoComplete="off"
                         />
                         <ReasoningLevelsPicker
                           options={effortLevels}
                           levels={row.effortVariants}
                           defaultLevel={row.defaultEffort}
-                          // 默认档位只对默认模型（第一行）有用
+                          // 默认档位只对默认模型有用
                           onDefaultLevelChange={
-                            index === 0
+                            isDefault
                               ? (level) =>
                                   updateRow(row.rowId, {
                                     defaultEffort: isEffortLevel(level)
@@ -738,6 +814,21 @@ export function AgyGatewayFields({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
+          {onPeakPricingChange && (
+            <PeakPricingField
+              id="agy-peak-pricing"
+              value={peakPricing}
+              baseUrl={baseUrl}
+              onChange={onPeakPricingChange}
+            />
+          )}
+          {onBillingMultiplierChange && (
+            <BillingMultiplierField
+              id="agy-billing-multiplier"
+              value={billingMultiplier}
+              onChange={onBillingMultiplierChange}
+            />
+          )}
           <RequestHeadersEditor
             headers={value.headers}
             onHeadersChange={(headers) => commit({ ...value, headers })}

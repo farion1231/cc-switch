@@ -31,11 +31,12 @@ export function ProviderEmptyState({
     appId === "kimi" ||
     appId === "qoder" ||
     appId === "omp" ||
+    appId === "stepcode" ||
     appId === "workbuddy" ||
     appId === "codebuddy"
       ? appId
       : null;
-  // Antigravity 没有切换，这句「切换只替换关键字段」对它不成立
+  // 「切换只替换关键字段」只对切换式应用成立（能力表的 editorView）
   const showKeyFieldsHint = appHas(appId, "editorView");
 
   return (

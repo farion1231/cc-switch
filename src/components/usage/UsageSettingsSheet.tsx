@@ -78,7 +78,7 @@ function RowHeader({
   trailing,
 }: {
   title: string;
-  help: { title: string; body: string };
+  help: { title: string; body: ReactNode };
   trailing?: ReactNode;
 }) {
   return (
@@ -104,7 +104,7 @@ function SettingsRow({
   children,
 }: {
   title: string;
-  help: { title: string; body: string };
+  help: { title: string; body: ReactNode };
   trailing?: ReactNode;
   children?: ReactNode;
 }) {
@@ -134,6 +134,48 @@ function LoggingStatus() {
   );
 }
 
+/** 会话日志扫描说明卡正文：定义 + 扫描频率 + 覆盖应用范围（全部用 span，兼容 HelpTip 内部的 sr-only span） */
+function ScanHelpBody({
+  summary,
+  cadenceTitle,
+  cadenceBackground,
+  cadenceForeground,
+  supportedLabel,
+  supportedApps,
+  unsupportedLabel,
+  unsupportedApps,
+}: {
+  summary: string;
+  cadenceTitle: string;
+  cadenceBackground: string;
+  cadenceForeground: string;
+  supportedLabel: string;
+  supportedApps: string;
+  unsupportedLabel: string;
+  unsupportedApps: string;
+}) {
+  return (
+    <>
+      <span className="block">{summary}</span>
+      <span className="mt-1.5 flex flex-col gap-0.5 border-t border-border/60 pt-1.5 text-fg-2">
+        <span className="block font-medium text-fg-1">{cadenceTitle}</span>
+        <span className="block">{cadenceBackground}</span>
+        <span className="block">{cadenceForeground}</span>
+      </span>
+      <span className="mt-1.5 flex flex-col gap-1 border-t border-border/60 pt-1.5 text-fg-2">
+        <span className="block">
+          <span className="font-medium text-fg-1">{supportedLabel}</span>
+          {supportedApps}
+        </span>
+        <span className="block">
+          <span className="font-medium text-fg-1">{unsupportedLabel}</span>
+          {unsupportedApps}
+        </span>
+      </span>
+    </>
+  );
+}
+
 /**
  * 用量页唯一的设置入口：数据来源（会话日志扫描与间隔、路由请求日志、Codex 用量维护）、
  * 显示（币种、侧栏「今日」、趋势图样式）、定价（打开定价对话框）。
@@ -157,13 +199,26 @@ export function UsageSettingsSheet({
   onOpenPricing,
 }: UsageSettingsSheetProps) {
   const { t, i18n } = useTranslation();
+  const lang = getResolvedLang(i18n);
   const coveredApps = joinNames(
     KNOWN_APP_TYPES.map((app) => APP_DISPLAY_NAME[app]),
-    getResolvedLang(i18n),
+    lang,
   );
-  const cadence = sessionAutoSyncEnabled
-    ? t("usage.sources.cadenceOn")
-    : t("usage.sources.cadenceOff");
+  const unsupportedApps = joinNames(
+    [APP_DISPLAY_NAME.hermes, APP_DISPLAY_NAME.openclaw],
+    lang,
+  );
+  const coverageSummary = t("usage.sources.coverageSummary", {
+    total: KNOWN_APP_TYPES.length,
+  });
+
+  const scanSubtitle = sessionAutoSyncEnabled
+    ? syncedLabel
+      ? `${coverageSummary} · ${syncedLabel}`
+      : coverageSummary
+    : syncedLabel
+      ? `${t("usage.sources.cadenceOff")} · ${syncedLabel}`
+      : t("usage.sources.cadenceOff");
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -185,7 +240,20 @@ export function UsageSettingsSheet({
                 title={t("usage.sources.scanTitle")}
                 help={{
                   title: t("usage.sources.scanHelpTitle"),
-                  body: t("usage.sources.scanHelp"),
+                  body: (
+                    <ScanHelpBody
+                      summary={t("usage.sources.scanHelp")}
+                      cadenceTitle={t("usage.sources.cadenceTitle")}
+                      cadenceBackground={t("usage.sources.cadenceBackground")}
+                      cadenceForeground={t("usage.sources.cadenceForeground")}
+                      supportedLabel={t("usage.sources.supportedLabel", {
+                        total: KNOWN_APP_TYPES.length,
+                      })}
+                      supportedApps={coveredApps}
+                      unsupportedLabel={t("usage.sources.unsupportedLabel")}
+                      unsupportedApps={unsupportedApps}
+                    />
+                  ),
                 }}
                 trailing={
                   <Switch
@@ -197,19 +265,7 @@ export function UsageSettingsSheet({
                   />
                 }
               >
-                {/* 说明直接写在卡片里，不再套一层灰底：暗色下灰底比卡片暗、比页面亮，成了第三种底色 */}
-                <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption text-fg-2">
-                  <li>
-                    {t("usage.sources.coverage", {
-                      total: KNOWN_APP_TYPES.length,
-                      apps: coveredApps,
-                    })}
-                  </li>
-                  <li>
-                    {syncedLabel ? `${cadence} · ${syncedLabel}` : cadence}
-                  </li>
-                  <li>{t("usage.sources.unsupported")}</li>
-                </ul>
+                <p className="m-0 text-caption text-fg-2">{scanSubtitle}</p>
                 <div className="flex items-center justify-between gap-3">
                   {sessionAutoSyncEnabled ? (
                     <Select
