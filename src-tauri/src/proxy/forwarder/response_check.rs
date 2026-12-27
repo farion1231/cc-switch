@@ -365,19 +365,23 @@ impl RequestForwarder {
         let mut stream = Box::pin(response.bytes_stream());
         let mut replay_chunks: Vec<Bytes> = Vec::new();
         let mut sse = crate::proxy::sse::SseBuffer::new();
+        // This is a priming *deadline*, not a per-chunk idle timeout. A gateway that
+        // keeps emitting lifecycle events without producing output must not reset
+        // the first-byte budget indefinitely.
+        let deadline = (!self.streaming_first_byte_timeout.is_zero())
+            .then(|| tokio::time::Instant::now() + self.streaming_first_byte_timeout);
 
         loop {
-            let next = if self.streaming_first_byte_timeout.is_zero() {
-                stream.next().await
-            } else {
-                tokio::time::timeout(self.streaming_first_byte_timeout, stream.next())
+            let next = match deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, stream.next())
                     .await
                     .map_err(|_| {
                         ProxyError::Timeout(format!(
                             "Responses stream produced no semantic output within {}s",
                             self.streaming_first_byte_timeout.as_secs()
                         ))
-                    })?
+                    })?,
+                None => stream.next().await,
             };
 
             let Some(chunk) = next else {
