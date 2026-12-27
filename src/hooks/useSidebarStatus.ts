@@ -3,15 +3,13 @@ import { useQueries } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api";
 import * as authApi from "@/lib/api/auth";
 import type { ManagedAuthProvider } from "@/lib/api/auth";
-import { useProxyStatusQuery } from "@/lib/query/proxy";
-import { proxyApi } from "@/lib/api/proxy";
+import { useAppModes, useProxyStatusQuery } from "@/lib/query/proxy";
 import { useSettingsQuery } from "@/lib/query";
 import { useUsageSummary } from "@/lib/query/usage";
 import { resolveAuthSections } from "@/components/settings/auth/authSectionOrder";
 import { parseFiniteNumber } from "@/components/usage/format";
 import type { UsageRangeSelection } from "@/types/usage";
 import type { AppMode } from "@/types/proxy";
-import { ROUTE_MODE_APP_IDS, appHas } from "@/config/appSpecs";
 
 export interface AppNavStatus {
   mode: AppMode;
@@ -54,13 +52,7 @@ export function useSidebarStatus({
     settings?.hiddenAuthSections,
   ]);
   // 和应用页的模式行同一份数据（["providers", app, "mode"]），进出模式时一起刷新
-  const modeQueries = useQueries({
-    queries: ROUTE_MODE_APP_IDS.map((app) => ({
-      queryKey: ["providers", app, "mode"],
-      queryFn: () => proxyApi.getAppMode(app),
-      staleTime: 30_000,
-    })),
-  });
+  const modes = useAppModes();
   const { data: cachedTodaySummary } = useUsageSummary(TODAY, undefined, {
     enabled: usage,
     refetchInterval: 60_000,
@@ -78,26 +70,16 @@ export function useSidebarStatus({
   });
 
   const serviceRunning = proxyStatus?.running ?? false;
-  const modes = ROUTE_MODE_APP_IDS.map(
-    (_, index) => modeQueries[index]?.data?.mode,
-  );
-  const modeKey = modes.join(",");
-
   const appStatus = useMemo(() => {
     return (app: AppId): AppNavStatus => {
-      if (!appHas(app, "routeMode")) {
-        return { mode: "direct", alert: false };
-      }
-      const mode = modes[ROUTE_MODE_APP_IDS.indexOf(app)] ?? "direct";
+      const mode = modes[app] ?? "direct";
       return {
         mode,
         alert:
           mode !== "direct" && proxyStatus !== undefined && !serviceRunning,
       };
     };
-    // modes 是每次渲染新建的数组，用 modeKey 判断变化
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [proxyStatus, serviceRunning, modeKey]);
+  }, [proxyStatus, serviceRunning, modes]);
 
   const todayCost = parseFiniteNumber(todaySummary?.totalCost) ?? 0;
   // 和用量页「真实消耗 Tokens」同口径

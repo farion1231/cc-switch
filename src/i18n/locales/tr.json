@@ -104,7 +104,7 @@
       "appsBody": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir. Sağda sağlayıcılarını görmek için birini seçin. Kullandıklarınızı işaretleyin: Diğerleri görünmez ve CC Switch onların yapılandırmasını okumaz veya yazmaz.",
       "appsCallout": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
       "featuresTitle": "Açılacak özellikler",
-      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Kenar çubuğundan kalkar ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
+      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Girişi gizlenir ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
       "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",
       "detected": "Bulundu",
       "detecting": "Yüklü uygulamalar aranıyor…",
@@ -122,7 +122,9 @@
         "plugins": "Her uygulamanın resmi eklentilerini yükler, açar veya kapatır.",
         "sessions": "Uygulamalarınızın geçmiş oturumlarına göz atar, arar ve devam ettirir.",
         "auth": "Resmî hesaplarda oturum açar ve onları yönetir. Yalnızca API anahtarı kullanıyorsanız gerekmez.",
-        "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar."
+        "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar.",
+        "routing": "İstekleri bu bilgisayar üzerinden gönderir; yük devretme ve biçim dönüştürme sunar. Bazı sağlayıcılar için gereklidir.",
+        "stack": "Birden çok sağlayıcının modellerini istemcinin model listesinde toplar. Yönlendirme gerektirir."
       }
     }
   },
@@ -1224,7 +1226,7 @@
     },
     "features": {
       "title": "Özellikler",
-      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi kenar çubuğundan kaybolur ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Hesaplar için yalnızca giriş gizlenir, oturum açılmış hesaplar çalışmaya devam eder. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
+      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi gizlenir ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Hesaplar için yalnızca giriş gizlenir, oturum açılmış hesaplar çalışmaya devam eder. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
       "turnedOn": "{{name}} açıldı",
       "turnedOff": "{{name}} kapatıldı",
       "offDesc": {
@@ -1234,8 +1236,13 @@
         "plugins": "Yalnızca giriş gizlenir. Uygulamalarınızda yüklü eklentiler etkilenmez.",
         "sessions": "CC Switch uygulamalarınızın oturum kayıtlarını artık okumaz. Oturum dosyaları etkilenmez.",
         "auth": "Yalnızca giriş gizlenir. Oturum açılmış hesaplar çalışmaya devam eder. Bir ChatGPT, xAI veya GitHub Copilot hesabında tekrar oturum açılması gerektiğinde giriş yeniden görünür.",
-        "usage": "CC Switch artık oturum günlüklerinden kullanım içe aktarmaz. Yönlendirme üzerinden geçen istekler kaydedilmeye devam eder."
-      }
+        "usage": "CC Switch artık oturum günlüklerinden kullanım içe aktarmaz. Yönlendirme üzerinden geçen istekler kaydedilmeye devam eder.",
+        "routing": "Yerel yönlendirme ayarları ve bağlantı modu seçimi gizlendi. Yönlendirme hedefleri, yedek sıraları ve birleştirme listeleri korunur.",
+        "stack": "Sağlayıcı sayfalarında Birleştirme artık görünmez. Birleştirme listeleri korunur; yeniden açtığınızda kaldığınız yerden devam edersiniz."
+      },
+      "willLeaveRoute": "Kapatırsanız doğrudan bağlantıya dönecek uygulamalar: {{apps}}.",
+      "leftRoute": "Doğrudan bağlantıya dönen uygulamalar: {{apps}}.",
+      "stackNeedsRouting": "Önce Yönlendirme'yi açın."
     }
   },
   "apps": {
@@ -4107,7 +4114,9 @@
       "routeAndUse": "Yönlendirmeyi başlatın ve kullanın",
       "agyStackNoteMembers": "{{names}} toplam {{count}} model ekler; bunlar Antigravity model seçicisinde ccs- ön ekiyle görünür.",
       "agyStackNoteOtherProtocol": "{{names}} varsayılandan farklı bir protokol kullandığı için modelleri yayımlanmaz; listede kalırlar.",
-      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin."
+      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin.",
+      "needsRouteFeatureOff": "Yönlendirme şu anda kapalı. Devam ederseniz önce açılır.",
+      "turnOnRouteAndUse": "Yönlendirmeyi açın ve kullanın"
     },
     "help": {
       "title": "Bağlantı modları nasıl farklılık gösterir?",

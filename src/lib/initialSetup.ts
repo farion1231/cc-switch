@@ -3,7 +3,7 @@ import { isAppManaged } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   FEATURE_IDS,
-  isFeatureEnabled,
+  isFeatureSwitchedOn,
   type FeatureId,
 } from "@/config/features";
 import type { Settings } from "@/types";
@@ -22,7 +22,8 @@ function changesFrom(settings: ScopeSettings, choices: SetupChoices) {
   );
   const features = FEATURE_IDS.filter(
     (id) =>
-      isFeatureEnabled(settings, id) === choices.disabledFeatures.includes(id),
+      isFeatureSwitchedOn(settings, id) ===
+      choices.disabledFeatures.includes(id),
   );
   return {
     appsOn: apps.filter((app) => choices.apps.includes(app)),
@@ -37,7 +38,7 @@ export function currentChoices(settings: ScopeSettings): SetupChoices {
   return {
     apps: APP_IDS.filter((app) => isAppManaged(settings, app)),
     disabledFeatures: FEATURE_IDS.filter(
-      (id) => !isFeatureEnabled(settings, id),
+      (id) => !isFeatureSwitchedOn(settings, id),
     ),
   };
 }

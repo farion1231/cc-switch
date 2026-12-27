@@ -82,7 +82,7 @@ interface TourStep {
   bodyKeys: string[];
   /** 辅助提示条（放在浅底圆角框里，区分主操作说明和补充提示） */
   calloutKey?: string;
-  /** 连接模式步骤的结构化说明项 */
+  /** 连接模式步骤的结构化说明项；功能关着的那种不列 */
   modeItems?: ModeGuideItem[];
   /**
    * 按顺序找，第一组在界面上的就圈它（比如有供应商时圈卡片，还没有时圈空列表）。
@@ -220,6 +220,7 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: "tutorial.modes.title",
     bodyKeys: ["tutorial.modes.body"],
     modeItems: MODE_GUIDE_ITEMS,
+    features: ["routing"],
     // 只有 Claude Code / Codex / Gemini CLI / Grok Build / Antigravity / Claude Desktop 有这组切换；
     // 其他应用没有时，卡片居中并用提示条说明去哪里找
     targets: [{ groups: [["mode-tabs"]] }],
@@ -734,11 +735,25 @@ export function OnboardingTour({
           candidate.features.some((feature) =>
             isFeatureEnabled({ disabledFeatures: shownDisabled }, feature),
           ),
-      ).map((candidate) =>
-        hasSetup && candidate.choice
-          ? { ...candidate, ...candidate.choice }
-          : candidate,
-      ),
+      ).map((candidate) => {
+        if (hasSetup && candidate.choice) {
+          return { ...candidate, ...candidate.choice };
+        }
+        // 聚合关着：标题和说明都不提它
+        if (
+          candidate.modeItems &&
+          !isFeatureEnabled({ disabledFeatures: shownDisabled }, "stack")
+        ) {
+          return {
+            ...candidate,
+            titleKey: "mode.tabsLabel",
+            modeItems: candidate.modeItems.filter(
+              (item) => item.mode !== "stack",
+            ),
+          };
+        }
+        return candidate;
+      }),
     [shownDisabled, hasSetup],
   );
   // 有没保存的选择时，要选的步骤之后去不了
@@ -1080,7 +1095,11 @@ export function OnboardingTour({
         tabIndex={-1}
         className={cn(
           "fixed flex max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg focus:outline-none",
-          choice ? "w-[440px]" : "w-[360px]",
+          choice === "features"
+            ? "w-[580px]"
+            : choice
+              ? "w-[440px]"
+              : "w-[360px]",
           // 只是看不见：焦点和读屏照常
           waitingForPage && "opacity-0",
         )}

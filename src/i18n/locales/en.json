@@ -104,7 +104,7 @@
       "appsBody": "This sidebar list shows the apps CC Switch manages. Select one to see its providers on the right. Check the ones you use: the rest stay hidden, and CC Switch doesn't read or write their config.",
       "appsCallout": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on every app and feature.",
       "featuresTitle": "Features to turn on",
-      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: it disappears from the sidebar, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
+      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: its entry is hidden, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
       "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",
       "detected": "Detected",
       "detecting": "Looking for installed apps…",
@@ -122,7 +122,9 @@
         "plugins": "Installs and turns on or off each app's official plugins.",
         "sessions": "Browses, searches and resumes past sessions of your apps.",
         "auth": "Signs in to and manages official accounts. Not needed if you only use API keys.",
-        "usage": "Counts token usage and cost from session logs."
+        "usage": "Counts token usage and cost from session logs.",
+        "routing": "Sends requests through this computer, with failover and format conversion. Some providers need it.",
+        "stack": "Puts models from several providers in the client's model list. Needs Routing."
       }
     }
   },
@@ -1224,7 +1226,7 @@
     },
     "features": {
       "title": "Features",
-      "help": "Turn off the features you don't use: the entry disappears from the sidebar, and CC Switch stops reading or writing any app's files for it. For Accounts, only the entry is hidden and signed-in accounts keep working. Your data is kept, and you can turn it back on at any time.",
+      "help": "Turn off the features you don't use: the entry is hidden, and CC Switch stops reading or writing any app's files for it. For Accounts, only the entry is hidden and signed-in accounts keep working. Your data is kept, and you can turn it back on at any time.",
       "turnedOn": "{{name}} turned on",
       "turnedOff": "{{name}} turned off",
       "offDesc": {
@@ -1234,8 +1236,13 @@
         "plugins": "This only hides the entry. Plugins installed in your apps are not affected.",
         "sessions": "CC Switch no longer reads your apps' session records. The session files are not affected.",
         "auth": "This only hides the entry. Signed-in accounts keep working. The entry comes back when a ChatGPT, xAI or GitHub Copilot account needs to sign in again.",
-        "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded."
-      }
+        "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded.",
+        "routing": "The Local routing settings and the connection mode tabs are hidden. Routing targets, failover queues and aggregation lists are kept.",
+        "stack": "Provider pages no longer show Aggregation. The aggregation lists are kept for when you turn it back on."
+      },
+      "willLeaveRoute": "Turning this off returns {{apps}} to direct.",
+      "leftRoute": "Back to direct: {{apps}}.",
+      "stackNeedsRouting": "Turn on Routing first."
     }
   },
   "apps": {
@@ -4175,7 +4182,9 @@
       "routeAndUse": "Start routing and use it",
       "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
       "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
-      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model.",
+      "needsRouteFeatureOff": "Routing is turned off. Continuing turns it on first.",
+      "turnOnRouteAndUse": "Turn on routing and use it"
     },
     "help": {
       "title": "How the connection modes differ",

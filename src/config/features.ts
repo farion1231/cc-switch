@@ -1,11 +1,12 @@
 import type { Settings } from "@/types";
-import type { View } from "@/lib/navigation";
+import type { SettingsSection, View } from "@/lib/navigation";
 
 /**
  * 可以整项关掉的功能，和后端 `scope::Feature` 的清单一字不差（经
  * tests/config/backendConstants.json 比对）。
  * 关掉的功能入口从界面消失，后端也不再为它读写任何应用的文件；库里的数据原样留着。
  * 授权中心例外：官方卡要用里面的账号，关掉只隐藏侧栏入口，页面仍能从供应商表单打开。
+ * 路由和聚合关掉时，正在用的应用先退回直连；聚合离不开路由，路由关着它就关着。
  * 存在设备级 settings.json 的 `disabledFeatures`（黑名单：没有这个字段＝全部开着）。
  */
 export const FEATURE_IDS = [
@@ -16,6 +17,8 @@ export const FEATURE_IDS = [
   "sessions",
   "auth",
   "usage",
+  "routing",
+  "stack",
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -27,9 +30,11 @@ const FEATURE_LABEL_KEY: Record<Exclude<FeatureId, "mcp">, string> = {
   sessions: "nav.sessions",
   auth: "nav.auth",
   usage: "nav.usage",
+  routing: "mode.names.route",
+  stack: "mode.names.stack",
 };
 
-/** 功能的名字，和侧栏上的叫法一致（MCP 是专名，不翻译）。 */
+/** 功能的名字，和侧栏、供应商页上的叫法一致（MCP 是专名，不翻译）。 */
 export function featureLabel(
   t: (key: string) => string,
   feature: FeatureId,
@@ -39,12 +44,23 @@ export function featureLabel(
 
 type FeatureSettings = Pick<Settings, "disabledFeatures">;
 
-/** 这项功能是否开着，和后端 `Feature::enabled` 一致。 */
-export function isFeatureEnabled(
+/** 这项功能自己的开关，不看依赖的功能。 */
+export function isFeatureSwitchedOn(
   settings: FeatureSettings | null | undefined,
   feature: FeatureId,
 ): boolean {
   return !(settings?.disabledFeatures?.includes(feature) ?? false);
+}
+
+/** 这项功能是否开着，和后端 `Feature::enabled` 一致：聚合还要路由也开着。 */
+export function isFeatureEnabled(
+  settings: FeatureSettings | null | undefined,
+  feature: FeatureId,
+): boolean {
+  return (
+    isFeatureSwitchedOn(settings, feature) &&
+    (feature !== "stack" || isFeatureSwitchedOn(settings, "routing"))
+  );
 }
 
 /** 打开或关掉一项功能之后的名单（乐观更新用，和后端一样按固定顺序、空了就去掉字段）。 */
@@ -64,7 +80,7 @@ export function disabledFeaturesAfter(
   return next.length > 0 ? next : undefined;
 }
 
-/** 这个页面属于哪项功能；供应商页、应用页、设置不属于任何一项，关不掉。 */
+/** 这个页面属于哪项功能；供应商页、应用页、设置不属于任何一项，关不掉（路由和聚合只是供应商页的一部分）。 */
 export function featureOfView(view: View): FeatureId | null {
   switch (view) {
     case "mcp":
@@ -102,4 +118,12 @@ export function isViewAvailable(
   view: View,
 ): boolean {
   return view === "auth" || isViewListed(settings, view);
+}
+
+/** 设置里的这一节要不要显示：路由关着时没有「本地路由」。 */
+export function isSettingsSectionListed(
+  settings: FeatureSettings | null | undefined,
+  section: SettingsSection,
+): boolean {
+  return section !== "routing" || isFeatureEnabled(settings, "routing");
 }

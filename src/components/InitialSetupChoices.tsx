@@ -7,11 +7,12 @@ import { isAppManaged, orderAppIds } from "@/config/appConfig";
 import {
   FEATURE_IDS,
   featureLabel,
-  isFeatureEnabled,
+  isFeatureSwitchedOn,
   type FeatureId,
 } from "@/config/features";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { AppId } from "@/lib/api";
+import { appsLeavingMode, useAppModes } from "@/lib/query/proxy";
 import { cn } from "@/lib/utils";
 import type { Settings } from "@/types";
 
@@ -80,7 +81,7 @@ export function useInitialSetupDraft(
   const apps = picked ?? defaultApps;
   const disabledFeatures =
     pickedDisabled ??
-    FEATURE_IDS.filter((id) => !isFeatureEnabled(settings, id));
+    FEATURE_IDS.filter((id) => !isFeatureSwitchedOn(settings, id));
 
   return {
     apps,
@@ -115,6 +116,8 @@ interface ChoiceRowProps {
   onChange: (checked: boolean) => void;
   children: React.ReactNode;
   description?: string;
+  /** 关掉会马上影响正在用的应用：写明影响谁 */
+  warning?: string;
 }
 
 function ChoiceRow({
@@ -123,13 +126,12 @@ function ChoiceRow({
   onChange,
   children,
   description,
+  warning,
 }: ChoiceRowProps) {
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-start gap-2.5 px-3 hover:bg-muted/60",
-        // 带说明的行高一倍，收紧些：七项在默认窗口里不用滚动
-        description ? "py-1" : "py-1.5",
+        "flex cursor-pointer items-start gap-2.5 px-3 py-1.5 hover:bg-muted/60",
         disabled && "cursor-default opacity-60",
       )}
     >
@@ -139,16 +141,23 @@ function ChoiceRow({
         onCheckedChange={onChange}
         className="mt-0.5"
       />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5 text-body text-fg-1">
-          {children}
-        </span>
-        {description && (
-          <span className="block text-caption leading-normal text-fg-2">
-            {description}
-          </span>
+      <span
+        className={cn(
+          "flex min-w-0 items-center gap-1.5 text-body text-fg-1",
+          // 名字和说明并排：九项功能在默认窗口里不用滚动
+          description ? "w-28 shrink-0" : "flex-1",
         )}
+      >
+        {children}
       </span>
+      {description && (
+        <span className="min-w-0 flex-1 pt-px text-caption leading-normal text-fg-2">
+          {description}
+          {warning && (
+            <span className="block text-warning-text">{warning}</span>
+          )}
+        </span>
+      )}
     </label>
   );
 }
@@ -226,6 +235,22 @@ export function InitialFeatureChoices({
   disabled,
 }: InitialSetupChoicesProps) {
   const { t } = useTranslation();
+  const modes = useAppModes();
+  const isOff = (feature: FeatureId) =>
+    draft.disabledFeatures.includes(feature);
+  // 聚合离不开路由：路由没勾时它跟着关，自己的勾选留着，路由勾回来就恢复
+  const lockedOff = (feature: FeatureId) =>
+    feature === "stack" && isOff("routing");
+  // 不管勾没勾都写着：点一下多出一行的话，卡片会在鼠标底下挪动
+  const warningOf = (feature: FeatureId) => {
+    const leaving = appsLeavingMode(modes, feature);
+    if (leaving.length === 0) return undefined;
+    return t("settings.features.willLeaveRoute", {
+      apps: leaving
+        .map((app) => APP_DISPLAY_NAME[app])
+        .join(t("mcpPage.listSeparator")),
+    });
+  };
   const allOn = draft.disabledFeatures.length === 0;
   const providersOnly =
     draft.disabledFeatures.join() === PROVIDERS_ONLY_DISABLED.join();
@@ -254,10 +279,11 @@ export function InitialFeatureChoices({
         {FEATURE_IDS.map((feature) => (
           <ChoiceRow
             key={feature}
-            checked={!draft.disabledFeatures.includes(feature)}
-            disabled={disabled}
+            checked={!isOff(feature) && !lockedOff(feature)}
+            disabled={disabled || lockedOff(feature)}
             onChange={(checked) => draft.setFeatureChecked(feature, checked)}
             description={t(`tutorial.setup.featureDesc.${feature}`)}
+            warning={warningOf(feature)}
           >
             {featureLabel(t, feature)}
           </ChoiceRow>

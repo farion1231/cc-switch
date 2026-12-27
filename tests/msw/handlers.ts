@@ -3,7 +3,7 @@ import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   disabledFeaturesAfter,
-  isFeatureEnabled,
+  isFeatureSwitchedOn,
   type FeatureId,
 } from "@/config/features";
 import type { Provider, Settings } from "@/types";
@@ -346,7 +346,8 @@ export const handlers = [
       enabled: boolean;
     }>(request);
     const current = getSettings();
-    if (isFeatureEnabled(current, feature) === enabled) return success(false);
+    if (isFeatureSwitchedOn(current, feature) === enabled)
+      return success(false);
     setSettings({
       disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
     });

@@ -629,6 +629,8 @@
     "plugins",
     "sessions",
     "auth",
-    "usage"
+    "usage",
+    "routing",
+    "stack"
   ]
 }

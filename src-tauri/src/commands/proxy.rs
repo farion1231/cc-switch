@@ -34,6 +34,9 @@ fn require_mode_app(app_type: &str) -> Result<crate::app_config::AppType, String
 pub async fn start_proxy_server(
     state: tauri::State<'_, AppState>,
 ) -> Result<ProxyServerInfo, String> {
+    crate::scope::Feature::Routing
+        .require()
+        .map_err(|error| error.to_string())?;
     state.proxy_service.start().await
 }
 

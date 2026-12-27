@@ -106,6 +106,22 @@ describe("Sidebar app ordering", () => {
     expect(renderedIds).toEqual(expectedOrder);
   });
 
+  it("drops the local routing page from the settings list while routing is off", () => {
+    const labels = () =>
+      screen.getAllByRole("button").map((button) => button.textContent);
+    const first = renderSidebar({}, undefined, undefined, "settings");
+    expect(labels()).toContain("settings.sections.routing");
+    first.unmount();
+    renderSidebar(
+      { disabledFeatures: ["routing"] },
+      undefined,
+      undefined,
+      "settings",
+    );
+    expect(labels()).not.toContain("settings.sections.routing");
+    expect(labels()).toContain("settings.sections.general");
+  });
+
   it("falls back to appOrder when installation status has not been cached yet", () => {
     const appOrder = ["gemini", "codex", "claude"];
     renderSidebar({ appOrder });

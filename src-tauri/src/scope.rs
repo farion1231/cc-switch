@@ -11,12 +11,13 @@
 //! 只读数据库、路径安全检查），在 `AppType::all()` / `AppType::ALL` 的同一行或上一行写一条
 //! `// 不看启用：<原因>`，否则本模块的测试 `app_loops_go_through_enabled_apps` 会拦下。
 //!
-//! 功能（[`Feature`]）是另一个维度：MCP、Skills、提示词、插件、会话、授权中心、用量统计可以关掉，
+//! 功能（[`Feature`]）是另一个维度：MCP、Skills、提示词、插件、会话、授权中心、用量统计、路由、聚合可以关掉，
 //! 存在 `settings.json` 的 `disabledFeatures`（黑名单，没有＝全部开着）。关掉的功能入口从界面
 //! 消失，后端不为它读写任何应用的文件，库里的数据原样留着。属于某项功能的门控一律用
 //! [`Feature::enabled_for`] / [`Feature::apps`] / [`Feature::require_for`]：功能关着时它们把每个
 //! 应用都当成停用的，于是「应用停用」已有的行为（标志照记、文件不动）原样适用。
-//! 授权中心例外，关掉只隐藏入口（见 [`Feature::Auth`]）。
+//! 授权中心例外，关掉只隐藏入口（见 [`Feature::Auth`]）；路由和聚合关掉时，正在用的应用先退回
+//! 直连（见 [`Feature::Routing`]）。
 
 use crate::app_config::AppType;
 use crate::error::AppError;
@@ -48,10 +49,17 @@ pub enum Feature {
     Auth,
     /// 用量统计页和会话日志里的用量导入。路由的请求记账不受影响，重新打开时数据不断档。
     Usage,
+    /// 本地路由。关掉时正在用路由或聚合的应用都退回直连、路由服务停掉
+    /// （[`turn_off_feature`](crate::mode::controller::turn_off_feature)）；关着时进不了这两种模式，
+    /// 服务也起不来。路由目标、故障转移队列和设置都留着。
+    Routing,
+    /// 聚合模式。请求也要经过路由服务，所以路由关着时它一定是关着的；自己的开关另外记，路由重新
+    /// 打开后照旧。
+    Stack,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 7] = [
+    pub const ALL: [Feature; 9] = [
         Feature::Mcp,
         Feature::Skills,
         Feature::Prompts,
@@ -59,6 +67,8 @@ impl Feature {
         Feature::Sessions,
         Feature::Auth,
         Feature::Usage,
+        Feature::Routing,
+        Feature::Stack,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -70,6 +80,8 @@ impl Feature {
             Feature::Sessions => "sessions",
             Feature::Auth => "auth",
             Feature::Usage => "usage",
+            Feature::Routing => "routing",
+            Feature::Stack => "stack",
         }
     }
 
@@ -83,11 +95,18 @@ impl Feature {
             Feature::Sessions => ("会话", "Sessions"),
             Feature::Auth => ("授权中心", "Accounts"),
             Feature::Usage => ("用量统计", "Usage"),
+            Feature::Routing => ("路由", "Routing"),
+            Feature::Stack => ("聚合", "Aggregation"),
         }
     }
 
-    /// 这项功能是否开着。
+    /// 这项功能是否开着。聚合离不开路由：路由关着，它就关着。
     pub fn enabled(self) -> bool {
+        self.switched_on() && (self != Feature::Stack || Feature::Routing.switched_on())
+    }
+
+    /// 它自己的开关，不看依赖的功能。
+    fn switched_on(self) -> bool {
         #[cfg(test)]
         if let Some(disabled) = TEST_DISABLED_FEATURES.with(|cell| cell.borrow().clone()) {
             return !disabled.contains(&self);
@@ -111,7 +130,13 @@ impl Feature {
         if self.enabled() {
             return Ok(());
         }
-        let (zh, en) = self.names();
+        // 聚合自己开着、是路由关着：说要打开的那一项
+        let off = if self.switched_on() {
+            Feature::Routing
+        } else {
+            self
+        };
+        let (zh, en) = off.names();
         Err(AppError::localized(
             "features.not_enabled",
             format!("「{zh}」功能已关闭，请先在「设置 → 通用」里打开"),
@@ -324,7 +349,22 @@ mod tests {
         for feature in Feature::ALL {
             assert_eq!(feature.as_str().parse::<Feature>().unwrap(), feature);
         }
-        assert!("routing".parse::<Feature>().is_err());
+        assert!("someday".parse::<Feature>().is_err());
+    }
+
+    #[test]
+    fn aggregation_is_off_while_routing_is_off() {
+        assert!(Feature::Stack.enabled());
+        {
+            let _features = disable_features_for_test(&[Feature::Routing]);
+            assert!(!Feature::Stack.enabled());
+            // 要打开的是路由，不是聚合
+            let error = Feature::Stack.require().unwrap_err().to_string();
+            assert!(error.contains("路由"), "{error}");
+        }
+        let _features = disable_features_for_test(&[Feature::Stack]);
+        assert!(Feature::Routing.enabled());
+        assert!(!Feature::Stack.enabled());
     }
 
     #[test]
