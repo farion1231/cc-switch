@@ -16,7 +16,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -25,7 +25,9 @@ use crate::sync_utils::MutexExt;
 
 use super::index_lock;
 use super::schema;
-use super::search::{self, Access, IndexError, IndexStatus, ProcessLease, SessionIndex};
+use super::search::{
+    self, Access, IndexError, IndexStatus, ProcessLease, SessionIndex, INDEX_LIFETIME,
+};
 
 /// `index_state` 里 GUI 心跳的 key
 pub(super) const HEARTBEAT_KEY: &str = "app_heartbeat_at";
@@ -230,6 +232,29 @@ enum Beat {
     Newer,
 }
 
+/// 不等待地共享持有索引的生命周期锁；初始化、修复或删除索引文件的一方正独占它时返回 `None`。
+/// 心跳连接打开期间都要持有它：Windows 上还开着的句柄会让删除损坏的库文件失败。
+fn try_share_lifetime(lifetime: &RwLock<()>) -> Option<RwLockReadGuard<'_, ()>> {
+    match lifetime.try_read() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// [`write_heartbeat_in`]，期间共享持有生命周期锁；索引文件正被独占就跳过这一次
+fn write_heartbeat_shared(
+    lifetime: &RwLock<()>,
+    stopped: &Mutex<bool>,
+    path: &Path,
+    now: i64,
+) -> Beat {
+    let Some(_lifetime) = try_share_lifetime(lifetime) else {
+        return Beat::Skipped;
+    };
+    write_heartbeat_in(stopped, path, now)
+}
+
 /// 用单独的连接写一次心跳：不建文件、`busy_timeout` 0、不取租约，被占用就跳过，从不等待。
 /// `stopped` 为 true（已正常退出）时不写。
 fn write_heartbeat_in(stopped: &Mutex<bool>, path: &Path, now: i64) -> Beat {
@@ -294,12 +319,20 @@ fn open_heartbeat_connection(path: &Path) -> rusqlite::Result<Option<Connection>
 }
 
 /// 正常退出时删除心跳，让 CLI 不用等它过期；之后不再写。被占用时在 [`REMOVE_BUDGET`] 内按短
-/// 间隔重试（连接本身仍不等锁）。返回是否确认已删除（本来就没有也算）。
-fn remove_heartbeat_in(stopped: &Mutex<bool>, path: &Path) -> bool {
+/// 间隔重试（连接本身仍不等锁；索引文件正被独占也算被占用）。返回是否确认已删除（本来就没有也算）。
+fn remove_heartbeat_in(lifetime: &RwLock<()>, stopped: &Mutex<bool>, path: &Path) -> bool {
     let mut stopped = stopped.lock_recover();
     *stopped = true;
     let deadline = Instant::now() + REMOVE_BUDGET;
     loop {
+        let Some(shared) = try_share_lifetime(lifetime) else {
+            if Instant::now() < deadline {
+                std::thread::sleep(REMOVE_RETRY_INTERVAL);
+                continue;
+            }
+            log::warn!("退出时会话索引正被占用，没有删除 CC Switch 心跳，它将在 30 秒后过期");
+            return false;
+        };
         let removed = open_heartbeat_connection(path).and_then(|conn| {
             let Some(conn) = conn else { return Ok(()) };
             // 格式版本更高的库不改动；我们也没往里写过心跳
@@ -313,6 +346,7 @@ fn remove_heartbeat_in(stopped: &Mutex<bool>, path: &Path) -> bool {
                     .map(|_| ())
             })
         });
+        drop(shared);
         match removed {
             Ok(()) => return true,
             Err(error) if index_lock::is_busy(&error) && Instant::now() < deadline => {
@@ -390,14 +424,15 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
 /// GUI 写一次心跳；库还没建好时先建库再写
 fn app_beat() {
     let path = search::index_path();
-    match write_heartbeat_in(&HEARTBEAT_STOPPED, &path, now_ms()) {
+    let write = || write_heartbeat_shared(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &path, now_ms());
+    match write() {
         Beat::Written | Beat::Skipped => {}
         Beat::NeedsInit => {
             if let Err(error) = search::prepare_index() {
                 log::warn!("建立会话索引以写入 CC Switch 心跳失败: {error}");
                 return;
             }
-            let _ = write_heartbeat_in(&HEARTBEAT_STOPPED, &path, now_ms());
+            let _ = write();
         }
         Beat::Newer => {
             if !NEWER_LOGGED.swap(true, Ordering::SeqCst) {
@@ -412,7 +447,7 @@ pub fn stop_app_heartbeat() {
     if !is_app() {
         return;
     }
-    if remove_heartbeat_in(&HEARTBEAT_STOPPED, &search::index_path()) {
+    if remove_heartbeat_in(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &search::index_path()) {
         log::info!("已删除 CC Switch 心跳");
     }
 }
@@ -713,6 +748,38 @@ mod tests {
     }
 
     #[test]
+    fn heartbeat_keeps_out_while_the_index_files_are_held_exclusively() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = index_in(&dir);
+        populated_index(&path);
+        let stopped = Mutex::new(false);
+        let lifetime = RwLock::new(());
+
+        let exclusive = lifetime.write().unwrap();
+        assert_eq!(
+            write_heartbeat_shared(&lifetime, &stopped, &path, 1),
+            Beat::Skipped
+        );
+        assert_eq!(read_heartbeat(&path).unwrap(), None);
+        drop(exclusive);
+        assert_eq!(
+            write_heartbeat_shared(&lifetime, &stopped, &path, 2),
+            Beat::Written
+        );
+
+        // 退出时一直被独占：到时放弃，心跳留着等它过期
+        let exclusive = lifetime.write().unwrap();
+        assert!(!remove_heartbeat_in(&lifetime, &stopped, &path));
+        assert_eq!(read_heartbeat(&path).unwrap(), Some(2));
+        drop(exclusive);
+        assert!(remove_heartbeat_in(&lifetime, &stopped, &path));
+        assert_eq!(read_heartbeat(&path).unwrap(), None);
+    }
+
+    #[test]
     fn heartbeat_needs_an_initialized_index_and_skips_newer_formats() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
@@ -766,7 +833,7 @@ mod tests {
         assert_eq!(write_heartbeat_in(&stopped, &path, now), Beat::Written);
         assert_eq!(read_heartbeat(&path).unwrap(), Some(now));
 
-        assert!(remove_heartbeat_in(&stopped, &path));
+        assert!(remove_heartbeat_in(&RwLock::new(()), &stopped, &path));
         assert_eq!(read_heartbeat(&path).unwrap(), None);
         // 其余内容不动
         let (_, _, counts, _) = snapshot(&path);
@@ -781,7 +848,11 @@ mod tests {
 
         // 没有库时删除也算成功，且不创建文件
         let empty = tempfile::tempdir().unwrap();
-        assert!(remove_heartbeat_in(&Mutex::new(false), &index_in(&empty)));
+        assert!(remove_heartbeat_in(
+            &RwLock::new(()),
+            &Mutex::new(false),
+            &index_in(&empty)
+        ));
         assert!(!index_in(&empty).exists());
     }
 }
