@@ -1,0 +1,1503 @@
+//! Grok Build 2.0（agent-host）会话存储：`~/.grok/agent-host{,-daemon}/sessions/<id>/`。
+//!
+//! 与 1.x 的 `sessions/<enc-cwd>/<id>/{summary.json,chat_history.jsonl}` 并存：
+//! - 元数据来自 `<会话目录>/meta.json`（空会话以空 blob hash 标记，归档会话按 Kimi 等来源的
+//!   惯例不列出，Grok 自己也不显示空会话）
+//! - 正文来自 `<会话目录>/session.sqlite`：`ItemTable` 的 `agentHost:sessionManifest`
+//!   给出根 blob hash，根 blob（protobuf，field 1 为有序消息 blob hash 列表）指向
+//!   `cursorDiskKV` 里 `agentKv:blob:<sha256>` 的 JSON 消息记录
+//! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
+//!
+//! 只读访问：WAL 数据库无 `-shm` 时只读打开会 `SQLITE_CANTOPEN` / `SQLITE_READONLY`，
+//! 此时按 agy 的方式回退 `immutable=1`；存在非空 `-wal` 时拒绝回退，避免读到未 checkpoint 的旧状态。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use prost::Message as _;
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::session_manager::model::{ContentRef, SessionBlock, ToolStatus};
+use crate::session_manager::{SessionMessage, SessionMeta};
+
+use super::blocks::{
+    assign_turn_ids, large_text_block, thinking_block, tool_call_block, tool_result_block,
+    ToolSource,
+};
+use super::utils::{
+    extract_text, parse_timestamp_to_ms, truncate_summary, ScanStatus, TITLE_MAX_CHARS,
+};
+
+const HOST_SOURCE_PREFIX: &str = "grokbuild-sqlite:";
+/// 2.0 存储根目录名：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
+const HOST_STORAGE_ROOTS: [&str; 2] = ["agent-host", "agent-host-daemon"];
+/// 空 blob 的 SHA-256：空会话的 `latestRootBlobIdHex`，Grok 自己的列表同样不显示。
+const EMPTY_BLOB_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const MANIFEST_KEY: &str = "agentHost:sessionManifest";
+const BLOB_KEY_PREFIX: &str = "agentKv:blob:";
+const SUBAGENT_CHILD_PREFIX: &str = "agentHostDaemon:subagentChild:";
+
+const USER_QUERY_OPEN: &str = "<user_query>";
+const USER_QUERY_CLOSE: &str = "</user_query>";
+/// 2.0 用户消息里的注入包装前缀：不含 `<user_query>` 时整条按注入内容保留、默认隐藏。
+const INJECTED_USER_PREFIXES: [&str; 6] = [
+    "<user_info>",
+    "<system_reminder>",
+    "<system-reminder>",
+    "<attached_files>",
+    "<agent_skills>",
+    "[Previous conversation summary]",
+];
+
+/// 只解码需要的 field 1；其余字段按未知字段跳过，降低对 Grok 版本的耦合。
+#[derive(Clone, PartialEq, prost::Message)]
+struct ConversationRoot {
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    message_blobs: Vec<Vec<u8>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostMeta {
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    created_at_ms: Option<Value>,
+    #[serde(default, rename = "createdAt")]
+    created_at: Option<Value>,
+    #[serde(default)]
+    updated_at_ms: Option<Value>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    is_archived: Option<bool>,
+    #[serde(default)]
+    workspace_paths: Vec<String>,
+    #[serde(default)]
+    latest_root_blob_id_hex: Option<String>,
+}
+
+/// 2.0 会话根目录（`<grok config>/agent-host{,-daemon}/sessions`）。
+/// 与 1.x 的 `session_roots()` 分开，避免 1.x 用量收集器扫到 2.0 目录。
+fn host_session_roots() -> Vec<PathBuf> {
+    let config_dir = crate::grok_config::get_grok_config_dir();
+    HOST_STORAGE_ROOTS
+        .iter()
+        .map(|name| config_dir.join(name).join("sessions"))
+        .collect()
+}
+
+pub(crate) fn is_host_source(source: &str) -> bool {
+    source.starts_with(HOST_SOURCE_PREFIX)
+}
+
+/// 拆 `grokbuild-sqlite:<db_path>#<session_id>`；`#` 分隔，路径可含冒号/空格/中文。
+fn parse_host_source(source: &str) -> Option<(PathBuf, String)> {
+    let rest = source.strip_prefix(HOST_SOURCE_PREFIX)?;
+    let (db_path, session_id) = rest.rsplit_once('#')?;
+    (!db_path.is_empty() && !session_id.is_empty())
+        .then(|| (PathBuf::from(db_path), session_id.to_string()))
+}
+
+pub(crate) fn host_source(db: &Path, session_id: &str) -> String {
+    format!("{HOST_SOURCE_PREFIX}{}#{session_id}", db.display())
+}
+
+/// 校验 2.0 会话源：必须是 `session.sqlite`，目录名等于会话 ID，`sessions` 目录位于
+/// 某个 2.0 存储根内（规范化后比较，解析符号链接）。
+pub(crate) fn validate_host_source(source: &str) -> Result<(PathBuf, String), String> {
+    let (db, session_id) = parse_host_source(source)
+        .ok_or_else(|| format!("Invalid Grok Build 2.0 session source: {source}"))?;
+    let db = crate::session_manager::canonicalize_existing_path(&db, "session database")?;
+    let invalid = |what: &str, path: &Path| -> String {
+        format!("Unexpected Grok Build 2.0 {what}: {}", path.display())
+    };
+    if db.file_name().and_then(|name| name.to_str()) != Some("session.sqlite") {
+        return Err(invalid("session database", &db));
+    }
+    let session_dir = db
+        .parent()
+        .ok_or_else(|| invalid("session database", &db))?;
+    if session_dir.file_name().and_then(|name| name.to_str()) != Some(session_id.as_str()) {
+        return Err(format!(
+            "Grok Build 2.0 session directory does not match session ID: {}",
+            session_dir.display()
+        ));
+    }
+    let sessions_dir = session_dir
+        .parent()
+        .ok_or_else(|| invalid("session database", &db))?;
+    if sessions_dir.file_name().and_then(|name| name.to_str()) != Some("sessions") {
+        return Err(invalid("session location", sessions_dir));
+    }
+    let mut saw_existing_root = false;
+    for root in host_session_roots() {
+        if !root.exists() {
+            continue;
+        }
+        saw_existing_root = true;
+        if root.canonicalize().ok().as_deref() == Some(sessions_dir) {
+            return Ok((db, session_id));
+        }
+    }
+    if !saw_existing_root {
+        return Err("Grok Build 2.0 session root not found".to_string());
+    }
+    Err(format!(
+        "Grok Build 2.0 session source is outside the session roots: {}",
+        db.display()
+    ))
+}
+
+// ─── SQLite 打开 ──────────────────────────────────────────────────────────
+
+fn wal_sibling_path(path: &Path) -> PathBuf {
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    PathBuf::from(wal)
+}
+
+fn has_nonempty_wal(path: &Path) -> bool {
+    let wal_nonempty = |db: &Path| match fs::metadata(wal_sibling_path(db)) {
+        Ok(meta) => meta.len() > 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    };
+    wal_nonempty(path)
+        || path
+            .canonicalize()
+            .ok()
+            .filter(|canonical| canonical != path)
+            .is_some_and(|canonical| wal_nonempty(&canonical))
+}
+
+fn probe_host_db(conn: Connection) -> rusqlite::Result<Connection> {
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    conn.prepare("SELECT 1 FROM sqlite_master LIMIT 1")?;
+    Ok(conn)
+}
+
+/// 只读打开 2.0 会话数据库；无 `-shm` 的 WAL 库在只读打开失败且不存在非空 `-wal`
+/// 时回退 `immutable=1`（模仿 `providers/agy.rs` 的 `open_db`）。
+pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    match Connection::open_with_flags(path, flags).and_then(probe_host_db) {
+        Ok(conn) => return Ok(conn),
+        // 不同 SQLite 构建下分别报 CANTOPEN / READONLY：确认没有非空 `-wal`
+        //（无未 checkpoint 数据）才允许 immutable 回退
+        Err(rusqlite::Error::SqliteFailure(err, _))
+            if matches!(
+                err.code,
+                rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::ReadOnly
+            ) => {}
+        Err(error) => return Err(format!("无法打开 Grok Build 2.0 会话数据库: {error}")),
+    }
+    if has_nonempty_wal(path) {
+        return Err("Grok Build 2.0 会话正在写入，请稍后重试".to_string());
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(path)
+    };
+    let mut uri = url::Url::from_file_path(&abs).map_err(|_| "会话数据库路径无效".to_string())?;
+    uri.set_query(Some("immutable=1"));
+    Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
+        .and_then(probe_host_db)
+        .map_err(|error| format!("无法打开 Grok Build 2.0 会话数据库: {error}"))
+}
+
+// ─── 列表扫描 ─────────────────────────────────────────────────────────────
+
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    let mut sessions = Vec::new();
+    for root in host_session_roots() {
+        let hidden = hidden_subagent_ids(&root);
+        scan_root(&root, &hidden, &mut sessions, status);
+    }
+    sessions
+}
+
+fn scan_root(
+    root: &Path,
+    hidden: &HashSet<String>,
+    sessions: &mut Vec<SessionMeta>,
+    status: &mut ScanStatus,
+) {
+    for entry in status.entries(root) {
+        // `file_type()` 不跟随符号链接：symlink 目录直接跳过
+        if !entry.file_type().map(|ty| ty.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(dir_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !hidden.contains(dir_name) {
+            if let Some(meta) = parse_session_dir(&path, dir_name, status) {
+                sessions.push(meta);
+            }
+        }
+    }
+}
+
+fn parse_session_dir(dir: &Path, dir_name: &str, status: &mut ScanStatus) -> Option<SessionMeta> {
+    let meta_path = dir.join("meta.json");
+    status.metadata(&meta_path)?;
+    let text = status.record(fs::read_to_string(&meta_path))?;
+    let meta: HostMeta = match serde_json::from_str(&text) {
+        Ok(meta) => meta,
+        Err(error) => {
+            status.incomplete = true;
+            log::debug!(
+                "Grok Build 2.0 会话元数据解析失败 {}: {error}",
+                meta_path.display()
+            );
+            return None;
+        }
+    };
+    let session_id = meta
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(dir_name);
+    if session_id != dir_name {
+        log::debug!(
+            "Grok Build 2.0 会话目录名与元数据不一致，跳过: {} != {}",
+            dir_name,
+            session_id
+        );
+        return None;
+    }
+    // 归档会话与空会话不列出（与 Kimi、MiniMax Code 的归档隐藏口径一致）
+    if meta.is_archived == Some(true)
+        || meta.latest_root_blob_id_hex.as_deref().map(str::trim) == Some(EMPTY_BLOB_SHA256)
+    {
+        return None;
+    }
+    let db_path = dir.join("session.sqlite");
+    status.metadata(&db_path)?;
+
+    let title = meta
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            fs::read_to_string(dir.join("grok-manual-title"))
+                .ok()
+                .map(|text| text.trim().to_string())
+                .filter(|title| !title.is_empty())
+        })
+        .map(|title| truncate_summary(&title, TITLE_MAX_CHARS));
+    let project_dir = meta
+        .workspace_paths
+        .iter()
+        .map(|path| path.trim())
+        .find(|path| !path.is_empty())
+        .map(str::to_string);
+    let created_at = meta
+        .created_at_ms
+        .as_ref()
+        .or(meta.created_at.as_ref())
+        .and_then(parse_timestamp_to_ms);
+    let updated_at = meta.updated_at_ms.as_ref().and_then(parse_timestamp_to_ms);
+    let mark_active = fs::read_to_string(dir.join("grok-last-active-at"))
+        .ok()
+        .and_then(|text| parse_timestamp_to_ms(&Value::String(text.trim().to_string())));
+    let file_modified = fs::metadata(&meta_path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64);
+    let last_active_at = updated_at
+        .into_iter()
+        .chain(mark_active)
+        .max()
+        .or(file_modified)
+        .or(created_at);
+
+    Some(SessionMeta {
+        provider_id: "grokbuild".to_string(),
+        session_id: session_id.to_string(),
+        title,
+        summary: None,
+        project_dir,
+        created_at,
+        last_active_at,
+        source_path: Some(host_source(&db_path, session_id)),
+        resume_command: Some(format!("grok --resume {session_id}")),
+    })
+}
+
+/// 子代理会话也有独立的 `sessions/<child-id>/` 目录：从同级 `data.sqlite` 的
+/// `agentHostDaemon:subagentChild:<parent>:<call>` 键收集，读取失败时用
+/// `projects/*/agent-transcripts/*/subagents/<child>.jsonl` 文件名兜底。
+fn hidden_subagent_ids(sessions_root: &Path) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let Some(storage) = sessions_root.parent() else {
+        return ids;
+    };
+    let data = storage.join("data.sqlite");
+    if data.is_file() {
+        match open_host_db(&data) {
+            Ok(conn) => {
+                let query = format!(
+                    "SELECT value FROM ItemTable WHERE key LIKE '{SUBAGENT_CHILD_PREFIX}%'"
+                );
+                let rows = conn
+                    .prepare(&query)
+                    .and_then(|mut stmt| {
+                        stmt.query_map([], |row| row.get::<_, SqlValue>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                    })
+                    .unwrap_or_default();
+                ids.extend(rows.into_iter().filter_map(|value| {
+                    let text = sql_value_text(value)?;
+                    match serde_json::from_str::<Value>(text.trim()).ok()? {
+                        Value::String(id) if !id.is_empty() => Some(id),
+                        _ => None,
+                    }
+                }));
+            }
+            Err(error) => {
+                log::debug!("读取 Grok Build 2.0 子代理注册表失败，改用 transcript 兜底: {error}");
+            }
+        }
+    }
+    collect_subagent_transcripts(&storage.join("projects"), &mut ids, 0);
+    ids
+}
+
+fn collect_subagent_transcripts(dir: &Path, ids: &mut HashSet<String>, depth: usize) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().map(|ty| ty.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        if path.file_name().and_then(|name| name.to_str()) != Some("subagents") {
+            collect_subagent_transcripts(&path, ids, depth + 1);
+            continue;
+        }
+        if let Ok(files) = fs::read_dir(&path) {
+            ids.extend(files.flatten().filter_map(|file| {
+                let path = file.path();
+                (path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
+                    .then(|| path.file_stem().and_then(|stem| stem.to_str()))
+                    .flatten()
+                    .filter(|stem| !stem.is_empty())
+                    .map(str::to_string)
+            }));
+        }
+    }
+}
+
+// ─── 正文解析 ─────────────────────────────────────────────────────────────
+
+pub(crate) fn load_messages(source: &str) -> Result<Vec<SessionMessage>, String> {
+    let (db, _) = validate_host_source(source)?;
+    let conn = open_host_db(&db)?;
+    load_messages_from_conn(&conn)
+}
+
+fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, String> {
+    let Some(manifest) = read_manifest(conn)? else {
+        return Ok(Vec::new());
+    };
+    let Some(root_hex) = manifest_root_hex(&manifest) else {
+        return Ok(Vec::new());
+    };
+    if root_hex == EMPTY_BLOB_SHA256 {
+        return Ok(Vec::new());
+    }
+    if !is_valid_blob_hex(&root_hex) {
+        return Err(format!("Invalid Grok Build 2.0 root blob id: {root_hex}"));
+    }
+    let root_bytes = read_blob(conn, &root_hex)?
+        .ok_or_else(|| "Grok Build 2.0 会话根 blob 不存在".to_string())?;
+    let root = ConversationRoot::decode(root_bytes.as_slice())
+        .map_err(|error| format!("Failed to parse Grok Build 2.0 session root blob: {error}"))?;
+
+    let mut messages = Vec::new();
+    for hash in root
+        .message_blobs
+        .into_iter()
+        .filter(|hash| hash.len() == 32)
+    {
+        let hex = hex_encode(&hash);
+        let Some(bytes) = read_blob(conn, &hex)? else {
+            log::debug!("Grok Build 2.0 会话缺少消息 blob: {hex}");
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            log::debug!("Grok Build 2.0 消息 blob 不是有效 JSON: {hex}");
+            continue;
+        };
+        messages.extend(message_from_blob(&value, &hex));
+    }
+    assign_turn_ids(&mut messages);
+    Ok(messages)
+}
+
+fn manifest_root_hex(manifest: &Value) -> Option<String> {
+    manifest
+        .get("latestRootBlobIdHex")
+        .and_then(Value::as_str)
+        .map(|hex| hex.trim().to_ascii_lowercase())
+        .filter(|hex| !hex.is_empty())
+}
+
+fn sql_value_text(value: SqlValue) -> Option<String> {
+    match value {
+        SqlValue::Text(text) => Some(text),
+        SqlValue::Blob(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        _ => None,
+    }
+}
+
+fn query_cell(conn: &Connection, table: &str, key: &str) -> Result<Option<SqlValue>, String> {
+    // `table` 只来自本模块的固定常量
+    let value: Option<SqlValue> = conn
+        .query_row(
+            &format!("SELECT value FROM {table} WHERE key = ?1"),
+            [key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("Failed to read Grok Build 2.0 session database: {error}"))?;
+    Ok(value)
+}
+
+fn read_manifest(conn: &Connection) -> Result<Option<Value>, String> {
+    let Some(text) = query_cell(conn, "ItemTable", MANIFEST_KEY)?.and_then(sql_value_text) else {
+        return Ok(None);
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| format!("Failed to parse Grok Build 2.0 session manifest: {error}"))
+}
+
+fn read_blob(conn: &Connection, hex: &str) -> Result<Option<Vec<u8>>, String> {
+    let key = format!("{BLOB_KEY_PREFIX}{hex}");
+    Ok(
+        query_cell(conn, "cursorDiskKV", &key)?.and_then(|value| match value {
+            SqlValue::Text(text) => Some(text.into_bytes()),
+            SqlValue::Blob(bytes) => Some(bytes),
+            _ => None,
+        }),
+    )
+}
+
+fn is_valid_blob_hex(hex: &str) -> bool {
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `ContentRef::Sqlite` 的 blob key 校验：仅接受 `agentKv:blob:<64 位小写 hex>`。
+pub(crate) fn valid_blob_key(key: &str) -> bool {
+    key.strip_prefix(BLOB_KEY_PREFIX)
+        .is_some_and(is_valid_blob_hex)
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn blob_ref(blob_hex: &str, pointer: impl Into<String>) -> ContentRef {
+    ContentRef::Sqlite {
+        table: "cursorDiskKV".to_string(),
+        id: format!("{BLOB_KEY_PREFIX}{blob_hex}"),
+        column: "value".to_string(),
+        pointer: pointer.into(),
+    }
+}
+
+fn build_message(
+    role: &str,
+    id: Option<String>,
+    blocks: Vec<SessionBlock>,
+    injected: bool,
+) -> Option<SessionMessage> {
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut message = SessionMessage::from_blocks(role, None, blocks);
+    message.id = id;
+    message.injected = injected;
+    Some(message)
+}
+
+fn message_from_blob(value: &Value, blob_hex: &str) -> Option<SessionMessage> {
+    let role = value.get("role").and_then(Value::as_str)?;
+    let id = value.get("id").and_then(Value::as_str).map(str::to_string);
+    let content = value.get("content");
+    match role {
+        "system" => system_message(content, id, blob_hex),
+        "user" => user_message(content, id, blob_hex),
+        "assistant" => assistant_message(content, id, blob_hex),
+        "tool" => tool_message(content, id, blob_hex),
+        _ => None,
+    }
+}
+
+fn joined_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|part| match part {
+                Value::String(text) => Some(text.as_str()),
+                Value::Object(map)
+                    if matches!(map.get("type").and_then(Value::as_str), None | Some("text")) =>
+                {
+                    map.get("text").and_then(Value::as_str)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(value) => extract_text(value),
+        None => String::new(),
+    }
+}
+
+fn system_message(
+    content: Option<&Value>,
+    id: Option<String>,
+    blob_hex: &str,
+) -> Option<SessionMessage> {
+    let text = joined_text(content);
+    if text.trim().is_empty() {
+        return None;
+    }
+    let block = large_text_block(text, || Some(blob_ref(blob_hex, "/content")));
+    build_message("system", id, vec![block], true)
+}
+
+/// 用户真正的输入：`<user_query>…</user_query>` 取最后一段（与 WorkBuddy 规则一致）；
+/// 没有 query 且整段是注入包装时整条标注入；其余按普通用户文本。
+fn extract_user_query(text: &str) -> Option<String> {
+    let start = text.rfind(USER_QUERY_OPEN)?;
+    let rest = &text[start + USER_QUERY_OPEN.len()..];
+    let end = rest.find(USER_QUERY_CLOSE).unwrap_or(rest.len());
+    Some(rest[..end].trim().to_string())
+}
+
+fn user_message(
+    content: Option<&Value>,
+    id: Option<String>,
+    blob_hex: &str,
+) -> Option<SessionMessage> {
+    let text = joined_text(content);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(query) = extract_user_query(trimmed) {
+        if query.is_empty() {
+            return None;
+        }
+        return build_message("user", id, vec![SessionBlock::text(query)], false);
+    }
+    if INJECTED_USER_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    {
+        let block = large_text_block(trimmed.to_string(), || Some(blob_ref(blob_hex, "/content")));
+        return build_message("user", id, vec![block], true);
+    }
+    build_message("user", id, vec![SessionBlock::text(trimmed)], false)
+}
+
+fn assistant_message(
+    content: Option<&Value>,
+    id: Option<String>,
+    blob_hex: &str,
+) -> Option<SessionMessage> {
+    let mut blocks = Vec::new();
+    match content {
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            blocks.push(SessionBlock::text(text.as_str()));
+        }
+        Some(Value::Array(parts)) => {
+            for (index, part) in parts.iter().enumerate() {
+                match part.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        if let Some(text) = part
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.trim().is_empty())
+                        {
+                            blocks.push(SessionBlock::text(text));
+                        }
+                    }
+                    Some("reasoning") => {
+                        let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
+                        if !text.trim().is_empty() {
+                            blocks.push(thinking_block(text, None, None, || {
+                                Some(blob_ref(blob_hex, format!("/content/{index}/text")))
+                            }));
+                        }
+                    }
+                    Some("tool-call") => {
+                        let call_id = part
+                            .get("toolCallId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let name = part
+                            .get("toolName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown");
+                        let args = part.get("args").cloned().unwrap_or(Value::Null);
+                        blocks.push(tool_call_block(
+                            ToolSource::GrokHost,
+                            call_id,
+                            name,
+                            &args,
+                            || Some(blob_ref(blob_hex, format!("/content/{index}/args"))),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    build_message("assistant", id, blocks, false)
+}
+
+fn tool_message(
+    content: Option<&Value>,
+    id: Option<String>,
+    blob_hex: &str,
+) -> Option<SessionMessage> {
+    let Some(Value::Array(parts)) = content else {
+        return None;
+    };
+    let blocks: Vec<SessionBlock> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| part.get("type").and_then(Value::as_str) == Some("tool-result"))
+        .map(|(index, part)| {
+            let call_id = part
+                .get("toolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let text = match part.get("result") {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(other) => other.to_string(),
+            };
+            let (status, exit_code) = result_status(&text);
+            let mut block = tool_result_block(call_id, status, &text, || {
+                Some(blob_ref(blob_hex, format!("/content/{index}/result")))
+            });
+            if let SessionBlock::ToolResult {
+                exit_code: code, ..
+            } = &mut block
+            {
+                *code = exit_code;
+            }
+            block
+        })
+        .collect();
+    build_message("tool", id, blocks, false)
+}
+
+/// 结果首行的 `exit: <N>`（可跟空格与截断说明）。没有该前缀返回 `None`。
+fn parse_exit_code(text: &str) -> Option<i32> {
+    let rest = text
+        .lines()
+        .next()?
+        .trim()
+        .strip_prefix("exit:")?
+        .trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    if let Some(next) = rest[end..].chars().next() {
+        if !next.is_whitespace() {
+            return None;
+        }
+    }
+    rest[..end].parse::<i32>().ok()
+}
+
+/// 退出码 0 → 成功、非 0 → 失败；没有 exit 前缀时：有内容按成功、空输出按未知。
+fn result_status(text: &str) -> (ToolStatus, Option<i32>) {
+    match parse_exit_code(text) {
+        Some(0) => (ToolStatus::Success, Some(0)),
+        Some(code) => (ToolStatus::Error, Some(code)),
+        None if text.trim().is_empty() => (ToolStatus::Unknown, None),
+        None => (ToolStatus::Success, None),
+    }
+}
+
+// ─── 删除 ─────────────────────────────────────────────────────────────────
+
+pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, String> {
+    let (db, ref_session_id) = validate_host_source(source)?;
+    if ref_session_id != session_id {
+        return Err(format!(
+            "Grok Build 2.0 session ID mismatch: expected {session_id}, found {ref_session_id}"
+        ));
+    }
+    let session_dir = db
+        .parent()
+        .ok_or_else(|| format!("Invalid Grok Build 2.0 session database: {}", db.display()))?;
+    let meta_path = session_dir.join("meta.json");
+    if meta_path.is_file() {
+        let raw = fs::read_to_string(&meta_path)
+            .map_err(|error| format!("Failed to read Grok Build 2.0 session metadata: {error}"))?;
+        let meta: HostMeta = serde_json::from_str(&raw)
+            .map_err(|error| format!("Failed to parse Grok Build 2.0 session metadata: {error}"))?;
+        if let Some(recorded) = meta.session_id.as_deref().filter(|id| !id.is_empty()) {
+            if recorded != session_id {
+                return Err(format!(
+                    "Grok Build 2.0 session ID mismatch: expected {session_id}, found {recorded}"
+                ));
+            }
+        }
+    }
+    if active_sessions_contains(session_dir, session_id) {
+        return Err("该会话正在 Grok Build 中运行，请先在 Grok Build 中关闭后再删除".to_string());
+    }
+    fs::remove_dir_all(session_dir).map_err(|error| {
+        format!(
+            "Failed to delete Grok Build 2.0 session directory {}: {error}",
+            session_dir.display()
+        )
+    })?;
+    Ok(true)
+}
+
+fn active_sessions_contains(session_dir: &Path, session_id: &str) -> bool {
+    let config_path = crate::grok_config::get_grok_config_dir().join("active_sessions.json");
+    let storage_path = session_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|storage| storage.join("active_sessions.json"));
+    storage_path
+        .into_iter()
+        .chain(std::iter::once(config_path))
+        .any(|path| path.is_file() && active_sessions_file_contains(&path, session_id))
+}
+
+fn active_sessions_file_contains(path: &Path, session_id: &str) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    entries.iter().any(|entry| match entry {
+        Value::String(id) => id == session_id,
+        Value::Object(map) => map
+            .get("session_id")
+            .or_else(|| map.get("sessionId"))
+            .and_then(Value::as_str)
+            .is_some_and(|id| id == session_id),
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// 写入一个 2.0 会话目录：meta.json + session.sqlite（manifest、消息 blob、protobuf root）。
+    /// `storage` 例如 `<home>/.grok/agent-host`。返回 `session.sqlite` 的路径。
+    pub(crate) fn write_host_session(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        message_blobs: &[Value],
+    ) -> PathBuf {
+        let dir = storage.join("sessions").join(session_id);
+        fs::create_dir_all(&dir).expect("create host session dir");
+        fs::write(
+            dir.join("meta.json"),
+            serde_json::to_string(meta).expect("serialize meta"),
+        )
+        .expect("write meta.json");
+        let db_path = dir.join("session.sqlite");
+        let conn = Connection::open(&db_path).expect("open fixture db");
+        conn.execute_batch(
+            "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+             CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .expect("create tables");
+        let mut digests = Vec::new();
+        for blob in message_blobs {
+            let bytes = serde_json::to_vec(blob).expect("serialize blob");
+            let digest = Sha256::digest(&bytes).to_vec();
+            let key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&digest));
+            conn.execute(
+                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, bytes],
+            )
+            .expect("insert message blob");
+            digests.push(digest);
+        }
+        let root = ConversationRoot {
+            message_blobs: digests,
+        }
+        .encode_to_vec();
+        let root_key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&Sha256::digest(&root)));
+        conn.execute(
+            "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+            rusqlite::params![root_key, root],
+        )
+        .expect("insert root blob");
+        let manifest = serde_json::json!({
+            "sessionId": session_id,
+            "origin": "host-native",
+            "createdAtMs": 1_790_000_000_000i64,
+            "latestRootBlobIdHex": root_key
+                .strip_prefix(BLOB_KEY_PREFIX)
+                .expect("blob key prefix"),
+            "manifestVersion": 1,
+        });
+        conn.execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+            rusqlite::params![MANIFEST_KEY, manifest.to_string()],
+        )
+        .expect("insert manifest");
+        db_path
+    }
+
+    pub(crate) fn meta(
+        session_id: &str,
+        title: Option<&str>,
+        workspace: &str,
+        created_at_ms: i64,
+        updated_at_ms: Option<i64>,
+        is_archived: bool,
+    ) -> Value {
+        let mut meta = serde_json::json!({
+            "schemaVersion": 1,
+            "sessionId": session_id,
+            "origin": "host-native",
+            "createdAtMs": created_at_ms,
+            "isArchived": is_archived,
+            "workspacePaths": [workspace],
+        });
+        if let Some(title) = title {
+            meta["title"] = Value::String(title.to_string());
+        }
+        if let Some(updated) = updated_at_ms {
+            meta["updatedAtMs"] = Value::from(updated);
+        }
+        meta
+    }
+
+    pub(crate) fn simple_meta(session_id: &str) -> Value {
+        meta(session_id, None, "/work", 1, None, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn user_text(role: &str, text: &str) -> Value {
+        json!({ "role": role, "content": text })
+    }
+
+    fn host_storage() -> Option<(crate::test_support::TestHome, PathBuf)> {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return None;
+        }
+        let home = crate::test_support::TestHome::new();
+        let storage = crate::grok_config::get_grok_config_dir().join("agent-host");
+        Some((home, storage))
+    }
+
+    fn default_session(storage: &Path, session_id: &str) -> PathBuf {
+        test_support::write_host_session(
+            storage,
+            session_id,
+            &test_support::simple_meta(session_id),
+            &[user_text("user", "<user_query>hi</user_query>")],
+        )
+    }
+
+    #[test]
+    fn extract_user_query_takes_last_query() {
+        assert_eq!(
+            extract_user_query("<user_info>x</user_info>\n<user_query>\nhello\n</user_query>"),
+            Some("hello".to_string())
+        );
+        assert_eq!(
+            extract_user_query("<user_query>first</user_query>\n<user_query> second </user_query>"),
+            Some("second".to_string())
+        );
+        assert_eq!(
+            extract_user_query("<user_query>unclosed"),
+            Some("unclosed".to_string())
+        );
+        assert_eq!(extract_user_query("plain question"), None);
+    }
+
+    #[test]
+    fn exit_prefix_drives_status_and_exit_code() {
+        assert_eq!(parse_exit_code("exit: 0\nok"), Some(0));
+        assert_eq!(parse_exit_code("exit: 1 [truncated: x]"), Some(1));
+        assert_eq!(parse_exit_code("exit: 128\n"), Some(128));
+        assert_eq!(parse_exit_code("exit:abc"), None);
+        assert_eq!(parse_exit_code("exit:0x"), None);
+        assert_eq!(parse_exit_code("workspace result"), None);
+        assert_eq!(result_status("exit: 0\nok"), (ToolStatus::Success, Some(0)));
+        assert_eq!(result_status("exit: 2\nerr"), (ToolStatus::Error, Some(2)));
+        assert_eq!(
+            result_status("workspace result"),
+            (ToolStatus::Success, None)
+        );
+        assert_eq!(result_status("  "), (ToolStatus::Unknown, None));
+    }
+
+    #[test]
+    fn valid_blob_key_requires_sha256_hex() {
+        assert!(valid_blob_key(&format!(
+            "{BLOB_KEY_PREFIX}{}",
+            "a".repeat(64)
+        )));
+        assert!(!valid_blob_key(&format!(
+            "{BLOB_KEY_PREFIX}{}",
+            "A".repeat(64)
+        )));
+        assert!(!valid_blob_key(&format!(
+            "{BLOB_KEY_PREFIX}{}",
+            "a".repeat(63)
+        )));
+        assert!(!valid_blob_key("agentHost:sessionManifest"));
+    }
+
+    #[test]
+    fn parses_host_source_reference() {
+        assert_eq!(
+            parse_host_source("grokbuild-sqlite:/tmp/a b/session.sqlite#sess-1"),
+            Some((
+                PathBuf::from("/tmp/a b/session.sqlite"),
+                "sess-1".to_string()
+            ))
+        );
+        assert_eq!(parse_host_source("grokbuild-sqlite:#sess"), None);
+        assert_eq!(
+            parse_host_source("grokbuild-sqlite:/tmp/session.sqlite#"),
+            None
+        );
+        assert_eq!(parse_host_source("sqlite:/tmp/session.sqlite#sess"), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn scans_meta_with_manual_title_and_active_mark() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = test_support::write_host_session(
+            &storage,
+            "s-scan",
+            &test_support::meta("s-scan", None, "/work/proj", 1_790_000_000_000, None, false),
+            &[user_text("user", "<user_query>hi</user_query>")],
+        );
+        let dir = db.parent().unwrap();
+        fs::write(dir.join("grok-manual-title"), "Manual title\n").unwrap();
+        fs::write(
+            dir.join("grok-last-active-at"),
+            "2026-09-01T10:00:00.000000+00:00",
+        )
+        .unwrap();
+
+        let mut status = ScanStatus::default();
+        let sessions = scan_sessions_with_status(&mut status);
+        assert!(!status.incomplete);
+        let session = sessions.iter().find(|s| s.session_id == "s-scan").unwrap();
+        assert_eq!(session.title.as_deref(), Some("Manual title"));
+        assert_eq!(session.project_dir.as_deref(), Some("/work/proj"));
+        assert_eq!(session.created_at, Some(1_790_000_000_000));
+        assert_eq!(
+            session.last_active_at,
+            Some(parse_timestamp_to_ms(&json!("2026-09-01T10:00:00.000000+00:00")).unwrap())
+        );
+        assert_eq!(
+            session.resume_command.as_deref(),
+            Some("grok --resume s-scan")
+        );
+        assert_eq!(
+            session.source_path.as_deref(),
+            Some(host_source(&db, "s-scan").as_str())
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn skips_archived_empty_and_subagent_sessions_across_both_roots() {
+        let Some((_home, _storage)) = host_storage() else {
+            return;
+        };
+        let config = crate::grok_config::get_grok_config_dir();
+        let cli = config.join("agent-host");
+        let daemon = config.join("agent-host-daemon");
+
+        test_support::write_host_session(
+            &cli,
+            "main-session",
+            &test_support::meta(
+                "main-session",
+                Some("Main"),
+                "/work",
+                1_790_000_000_000,
+                Some(1_790_000_001_000),
+                false,
+            ),
+            &[user_text("user", "<user_query>hi</user_query>")],
+        );
+        test_support::write_host_session(
+            &cli,
+            "archived-session",
+            &test_support::meta("archived-session", Some("Archived"), "/work", 2, None, true),
+            &[user_text("user", "<user_query>hi</user_query>")],
+        );
+        // 空会话：空 root hash
+        let empty_dir = cli.join("sessions/empty-session");
+        fs::create_dir_all(&empty_dir).unwrap();
+        let mut empty_meta = test_support::simple_meta("empty-session");
+        empty_meta["latestRootBlobIdHex"] = Value::String(EMPTY_BLOB_SHA256.to_string());
+        fs::write(empty_dir.join("meta.json"), empty_meta.to_string()).unwrap();
+        fs::write(empty_dir.join("session.sqlite"), b"unused").unwrap();
+
+        // 子代理：registry 记录 + transcript 兜底各一个
+        default_session(&cli, "child-registry");
+        default_session(&cli, "child-transcript");
+        let registry = Connection::open(cli.join("data.sqlite")).unwrap();
+        registry
+            .execute_batch(
+                "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+            )
+            .unwrap();
+        registry
+            .execute(
+                "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+                rusqlite::params![
+                    "agentHostDaemon:subagentChild:parent:call_1",
+                    "\"child-registry\""
+                ],
+            )
+            .unwrap();
+        drop(registry);
+        let transcripts = cli.join("projects/p/agent-transcripts/parent/subagents");
+        fs::create_dir_all(&transcripts).unwrap();
+        fs::write(transcripts.join("child-transcript.jsonl"), "{}\n").unwrap();
+
+        default_session(&daemon, "daemon-session");
+
+        let mut status = ScanStatus::default();
+        let mut ids: Vec<_> = scan_sessions_with_status(&mut status)
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect();
+        ids.sort();
+        assert!(!status.incomplete);
+        assert_eq!(ids, ["daemon-session", "main-session"]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn meta_parse_failure_marks_scan_incomplete_but_missing_meta_is_skipped_quietly() {
+        let _home = crate::test_support::TestHome::new();
+        let root = crate::grok_config::get_grok_config_dir()
+            .join("agent-host")
+            .join("sessions");
+        let bad = root.join("broken");
+        fs::create_dir_all(&bad).unwrap();
+        fs::write(bad.join("meta.json"), "not json").unwrap();
+        // 没有 meta.json 的目录（例如只留下缓存）直接忽略，不算扫描不完整
+        fs::create_dir_all(root.join("no-meta")).unwrap();
+
+        let mut status = ScanStatus::default();
+        let sessions = scan_sessions_with_status(&mut status);
+        assert!(sessions.is_empty());
+        assert!(status.incomplete);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn loads_messages_maps_blocks_and_turn_ids() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let long_result = (1..=30)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let db = test_support::write_host_session(
+            &storage,
+            "s-load",
+            &test_support::meta("s-load", Some("Load"), "/work", 1, None, false),
+            &[
+                user_text("system", "You are Grok."),
+                user_text(
+                    "user",
+                    "<user_info>x</user_info>\n<user_query>\nhello grok\n</user_query>",
+                ),
+                json!({
+                    "role": "assistant",
+                    "id": "msg-1",
+                    "content": [
+                        { "type": "reasoning", "text": "Think first" },
+                        { "type": "text", "text": "Running it." },
+                        { "type": "tool-call", "toolCallId": "call_1", "toolName": "Shell", "args": { "command": "ls -la", "working_directory": "/work" } }
+                    ]
+                }),
+                json!({
+                    "role": "tool",
+                    "id": "msg-2",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "call_1", "toolName": "Shell", "result": "exit: 0\nok", "experimental_content": [{ "type": "text", "text": "exit: 0\nok" }] }
+                    ]
+                }),
+                user_text("assistant", "Done"),
+            ],
+        );
+        let source = host_source(&db, "s-load");
+        let messages = load_messages(&source).unwrap();
+        let roles: Vec<_> = messages.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant"]);
+        assert!(messages[0].injected);
+        assert_eq!(messages[0].content, "You are Grok.");
+        assert_eq!(messages[1].content, "hello grok");
+        assert!(!messages[1].injected);
+        assert_eq!(messages[1].turn_id.as_deref(), Some("t1"));
+        assert_eq!(messages[2].id.as_deref(), Some("msg-1"));
+        assert_eq!(messages[2].turn_id.as_deref(), Some("t1"));
+        assert_eq!(
+            messages[2].blocks,
+            vec![
+                thinking_block("Think first", None, None, || None),
+                SessionBlock::text("Running it."),
+                tool_call_block(
+                    ToolSource::GrokHost,
+                    "call_1",
+                    "Shell",
+                    &json!({ "command": "ls -la", "working_directory": "/work" }),
+                    || None,
+                ),
+            ]
+        );
+        assert!(matches!(
+            &messages[3].blocks[0],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Success, exit_code: Some(0), .. }
+                if call_id == "call_1"
+        ));
+        assert_eq!(messages[4].turn_id.as_deref(), Some("t1"));
+        assert_eq!(messages[4].content, "Done");
+
+        // 长结果与思考/参数超出预览时生成 Sqlite 全文引用
+        let long_args = json!({ "command": format!("echo {}", "x".repeat(600)) });
+        let long_thought = "y".repeat(500);
+        let db = test_support::write_host_session(
+            &storage,
+            "s-long",
+            &test_support::simple_meta("s-long"),
+            &[
+                user_text("user", "<user_query>run</user_query>"),
+                json!({
+                    "role": "assistant",
+                    "content": [
+                        { "type": "reasoning", "text": long_thought },
+                        { "type": "tool-call", "toolCallId": "c1", "toolName": "Shell", "args": long_args }
+                    ]
+                }),
+                json!({
+                    "role": "tool",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "c1", "toolName": "Shell", "result": long_result }
+                    ]
+                }),
+            ],
+        );
+        let source = host_source(&db, "s-long");
+        let messages = load_messages(&source).unwrap();
+        let mut refs = Vec::new();
+        for block in messages.iter().flat_map(|m| &m.blocks) {
+            match block {
+                SessionBlock::Thinking {
+                    full: Some(full), ..
+                }
+                | SessionBlock::ToolCall {
+                    input_full: Some(full),
+                    ..
+                } => refs.push(full.clone()),
+                SessionBlock::ToolResult {
+                    truncated: true,
+                    full: Some(full),
+                    ..
+                } => refs.push(full.clone()),
+                _ => {}
+            }
+        }
+        assert_eq!(refs.len(), 3);
+        let validated =
+            crate::session_manager::content::validate_source("grokbuild", &source).unwrap();
+        let resolved: Vec<String> = refs
+            .iter()
+            .map(|content_ref| {
+                crate::session_manager::content::resolve_content_ref(&validated, content_ref)
+                    .unwrap()
+            })
+            .collect();
+        assert!(resolved.iter().any(|text| text == &long_result));
+        assert!(resolved.iter().any(|text| text.contains(&long_thought)));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn user_message_variants_mark_injected_and_unwrap_queries() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = test_support::write_host_session(
+            &storage,
+            "s-user",
+            &test_support::simple_meta("s-user"),
+            &[
+                json!({
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "<system_reminder>\nkeep in mind\n</system_reminder>" },
+                        { "type": "text", "text": "<user_query>\nreal question\n</user_query>" }
+                    ]
+                }),
+                user_text(
+                    "user",
+                    "<system_reminder>\nsession reopened\n</system_reminder>",
+                ),
+                user_text("user", "[Previous conversation summary]: earlier"),
+                user_text("user", "<user_query>\n</user_query>"),
+                user_text("user", "plain greeting"),
+                json!({
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "<user_query>first</user_query>" },
+                        { "type": "text", "text": "<user_query>second</user_query>" }
+                    ]
+                }),
+            ],
+        );
+        let source = host_source(&db, "s-user");
+        let messages = load_messages(&source).unwrap();
+        let summary: Vec<(&str, &str, bool)> = messages
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str(), m.injected))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("user", "real question", false),
+                (
+                    "user",
+                    "<system_reminder>\nsession reopened\n</system_reminder>",
+                    true
+                ),
+                ("user", "[Previous conversation summary]: earlier", true),
+                ("user", "plain greeting", false),
+                ("user", "second", false),
+            ]
+        );
+        let turn_ids: Vec<_> = messages.iter().map(|m| m.turn_id.as_deref()).collect();
+        assert_eq!(
+            turn_ids,
+            [Some("t1"), Some("t1"), Some("t1"), Some("t2"), Some("t3")]
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn validates_host_source_and_rejects_outside_or_mismatched_paths() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = default_session(&storage, "s-valid");
+        let source = host_source(&db, "s-valid");
+        assert_eq!(validate_host_source(&source).unwrap().1, "s-valid");
+
+        let outside = tempdir().unwrap();
+        let outside_dir = outside.path().join("sessions/evil");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::write(outside_dir.join("session.sqlite"), b"").unwrap();
+        let outside_source = host_source(&outside_dir.join("session.sqlite"), "evil");
+        assert!(validate_host_source(&outside_source)
+            .unwrap_err()
+            .contains("outside"));
+
+        assert!(
+            validate_host_source(&host_source(&db.with_file_name("other.sqlite"), "s-valid"))
+                .is_err()
+        );
+        assert!(validate_host_source(&host_source(&db, "someone-else")).is_err());
+        assert!(validate_host_source("grokbuild-sqlite:/tmp/session.sqlite").is_err());
+
+        #[cfg(unix)]
+        {
+            let link_dir = storage.join("sessions/link-session");
+            let target = outside.path().join("target-session");
+            fs::create_dir_all(&target).unwrap();
+            fs::write(target.join("session.sqlite"), b"").unwrap();
+            std::os::unix::fs::symlink(&target, &link_dir).unwrap();
+            let linked = host_source(&link_dir.join("session.sqlite"), "link-session");
+            assert!(validate_host_source(&linked).is_err());
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_removes_session_directory_and_refuses_active_or_mismatched() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = default_session(&storage, "s-del");
+        let sibling = default_session(&storage, "s-keep");
+        let source = host_source(&db, "s-del");
+        let session_dir = db.parent().unwrap().to_path_buf();
+
+        assert!(delete_session("wrong-id", &source).is_err());
+        assert!(session_dir.exists());
+
+        fs::write(
+            storage.join("active_sessions.json"),
+            json!([{ "session_id": "s-del", "pid": 1 }]).to_string(),
+        )
+        .unwrap();
+        assert!(delete_session("s-del", &source).is_err());
+        assert!(session_dir.exists());
+
+        fs::write(storage.join("active_sessions.json"), "[]").unwrap();
+        assert!(delete_session("s-del", &source).unwrap());
+        assert!(!session_dir.exists());
+        assert!(sibling.parent().unwrap().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    #[cfg(unix)]
+    fn opens_wal_database_via_immutable_fallback_only_without_wal_data() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = test_support::write_host_session(
+            &storage,
+            "s-wal",
+            &test_support::simple_meta("s-wal"),
+            &[user_text("user", "<user_query>wal</user_query>")],
+        );
+        {
+            let conn = Connection::open(&db).unwrap();
+            let _: String = conn
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        let session_dir = db.parent().unwrap().to_path_buf();
+        let _restore = RestorePerms(session_dir.clone());
+        fs::set_permissions(&session_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        if dir_is_enforced_ro(&session_dir) {
+            let source = host_source(&db, "s-wal");
+            let messages = load_messages(&source).expect("immutable fallback reads session");
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].content, "wal");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    #[cfg(unix)]
+    fn refuses_nonempty_wal_without_shm() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = default_session(&storage, "s-live");
+        let conn = Connection::open(&db).unwrap();
+        let _: String = conn
+            .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch("PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        conn.execute(
+            "UPDATE ItemTable SET value = ?1 WHERE key = ?2",
+            rusqlite::params![
+                json!({
+                    "sessionId": "s-live",
+                    "latestRootBlobIdHex": EMPTY_BLOB_SHA256,
+                })
+                .to_string(),
+                MANIFEST_KEY
+            ],
+        )
+        .unwrap();
+        let wal = wal_sibling_path(&db);
+        assert!(fs::metadata(&wal).unwrap().len() > 0);
+
+        // 复制 db + 非空 -wal（不带 -shm）到只读目录：只读打开失败，且不得用 immutable 忽略 WAL
+        let crash = tempdir().unwrap();
+        let crash_db = crash.path().join("session.sqlite");
+        fs::copy(&db, &crash_db).unwrap();
+        fs::copy(&wal, wal_sibling_path(&crash_db)).unwrap();
+        let _restore = RestorePerms(crash.path().to_path_buf());
+        fs::set_permissions(crash.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        drop(conn);
+        if dir_is_enforced_ro(crash.path()) {
+            assert!(open_host_db(&crash_db).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    fn dir_is_enforced_ro(dir: &Path) -> bool {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(".perm_probe"))
+            .is_err()
+    }
+
+    #[cfg(unix)]
+    struct RestorePerms(PathBuf);
+    #[cfg(unix)]
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+}

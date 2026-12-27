@@ -39,7 +39,12 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
   gemini: ["~/.gemini/tmp/<project>/chats"],
-  grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
+  grokbuild: [
+    "~/.grok/sessions",
+    "~/.grok/archived_sessions",
+    "~/.grok/agent-host/sessions",
+    "~/.grok/agent-host-daemon/sessions",
+  ],
   opencode: ["~/.local/share/opencode"],
   openclaw: [
     "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
