@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
@@ -40,6 +40,53 @@ wire_api = "responses"
 `;
 
 describe("Codex config.toml editor", () => {
+  it.each([true, false, undefined])(
+    "preserves discovery metadata (%s) when editing a Codex provider",
+    async (codexApiKeyModelDiscovery) => {
+      const submit = vi.fn();
+      const { container } = render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ProviderForm
+            appId="codex"
+            providerId="relay"
+            initialData={{
+              name: "Relay",
+              settingsConfig: {
+                auth: { OPENAI_API_KEY: "test" },
+                config: CONFIG,
+              },
+              meta: {
+                isPartner: true,
+                ...(codexApiKeyModelDiscovery === undefined
+                  ? {}
+                  : { codexApiKeyModelDiscovery }),
+              },
+            }}
+            submitLabel="save-provider"
+            onSubmit={submit}
+            onCancel={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      const save = await screen.findByRole("button", { name: "save-provider" });
+      fireEvent.change(container.querySelector('input[name="name"]')!, {
+        target: { value: "Edited Relay" },
+      });
+      fireEvent.click(save);
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const saved = submit.mock.calls[0][0];
+      expect(saved.name).toBe("Edited Relay");
+      expect(saved.meta.isPartner).toBe(true);
+      expect(saved.meta.codexApiKeyModelDiscovery).toBe(
+        codexApiKeyModelDiscovery,
+      );
+      if (codexApiKeyModelDiscovery === undefined) {
+        expect(saved.meta).not.toHaveProperty("codexApiKeyModelDiscovery");
+      }
+    },
+  );
+
   it("blocks saving right away when the TOML is broken", async () => {
     const submit = vi.fn();
     render(

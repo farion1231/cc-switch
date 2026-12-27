@@ -919,6 +919,271 @@ fn codex_link_config_whitelist_override_and_projection() {
     );
 }
 
+fn codex_discovery_link(config: &str, format: &str) -> DeepLinkImportRequest {
+    let payload = match format {
+        "toml" => config.to_string(),
+        _ => json!({"config": config}).to_string(),
+    };
+    let mut url = url::Url::parse(&provider_link("codex", None)).unwrap();
+    url.query_pairs_mut()
+        .append_pair("configFormat", format)
+        .append_pair("config", &BASE64_STANDARD.encode(payload));
+    parse_deeplink_url(url.as_str()).unwrap()
+}
+
+#[test]
+fn codex_link_discovery_only_accepts_an_explicit_boolean_in_features() {
+    for format in ["json", "toml"] {
+        for (config, requested) in [
+            (
+                "[features]\napi_key_model_discovery = true\njs_repl = false",
+                true,
+            ),
+            ("features = { api_key_model_discovery = true }", true),
+            ("[features]\napi_key_model_discovery = false", false),
+            ("[features]\njs_repl = true", false),
+            ("api_key_model_discovery = true", false),
+            (
+                "[model_providers.relay.features]\napi_key_model_discovery = true",
+                false,
+            ),
+        ] {
+            let request = codex_discovery_link(config, format);
+            let preview = parse_and_merge_config(&request).unwrap();
+            let wire = serde_json::to_value(&preview).unwrap();
+            assert_eq!(
+                wire["codexApiKeyModelDiscovery"].as_bool(),
+                requested.then_some(true)
+            );
+            // IPC 送回的预览标记不可信，实际导入必须重新从 config 认出请求。
+            let returned: DeepLinkImportRequest = serde_json::from_value(wire).unwrap();
+            assert!(!returned.codex_api_key_model_discovery);
+            let merged = parse_and_merge_config(&returned).unwrap();
+            let row = build_provider_from_request(&AppType::Codex, &merged).unwrap();
+            assert!(row_config(&row.settings_config).get("features").is_none());
+            assert_eq!(
+                row.meta.and_then(|m| m.codex_api_key_model_discovery),
+                requested.then_some(true)
+            );
+        }
+        for invalid in ["\"true\"", "1", "[]", "{ enabled = true }"] {
+            let text = format!("[features]\napi_key_model_discovery = {invalid}");
+            let request = codex_discovery_link(&text, format);
+            let error = parse_and_merge_config(&request).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("features.api_key_model_discovery"));
+            assert!(build_provider_from_request(&AppType::Codex, &request).is_err());
+        }
+    }
+}
+
+#[test]
+fn codex_link_discovery_cannot_be_injected_through_url_or_wrapper_metadata() {
+    let url = format!(
+        "{}&codexApiKeyModelDiscovery=true",
+        provider_link("codex", None)
+    );
+    let mut request = parse_deeplink_url(&url).unwrap();
+    assert!(!request.codex_api_key_model_discovery);
+    for (input, expected) in [
+        (json!({"features":{"api_key_model_discovery":true}}), true),
+        (
+            json!({"auth":{}, "features":{"api_key_model_discovery":true}}),
+            false,
+        ),
+        (
+            json!({"config":"[features]\njs_repl = true", "meta":{"codexApiKeyModelDiscovery":true}}),
+            false,
+        ),
+    ] {
+        request.config = Some(BASE64_STANDARD.encode(input.to_string()));
+        request.codex_api_key_model_discovery = true;
+        assert_eq!(
+            parse_and_merge_config(&request)
+                .unwrap()
+                .codex_api_key_model_discovery,
+            expected
+        );
+    }
+}
+
+const DISCOVERY: &str =
+    "[features]\napi_key_model_discovery = true\njs_repl = false\nunknown_flag = true\n";
+
+fn codex_live_fixture(
+    original: &str,
+) -> (crate::test_support::TestHome, AppState, std::path::PathBuf) {
+    let home = crate::test_support::TestHome::new();
+    let path = crate::codex_config::get_codex_config_path();
+    assert!(path.starts_with(home.path()));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, original).unwrap();
+    (
+        home,
+        AppState::new(Arc::new(Database::memory().unwrap())),
+        path,
+    )
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_link_discovery_waits_for_activation_and_preserves_js_repl() {
+    use crate::services::ProviderService;
+
+    let original = "[features]\njs_repl = true # keep\nother_flag = false\n";
+    let (_home, state, path) = codex_live_fixture(original);
+    let id = super::import_provider_from_deeplink(&state, codex_discovery_link(DISCOVERY, "json"))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    let saved = state
+        .db
+        .get_provider_by_id(&id, &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.meta.and_then(|m| m.codex_api_key_model_discovery),
+        Some(true)
+    );
+
+    ProviderService::switch(&state, AppType::Codex, &id).unwrap();
+    let live = std::fs::read_to_string(&path).unwrap();
+    let doc: toml_edit::DocumentMut = live.parse().unwrap();
+    assert_eq!(
+        doc["features"]["api_key_model_discovery"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(doc["features"]["js_repl"].as_bool(), Some(true));
+    assert_eq!(doc["features"]["other_flag"].as_bool(), Some(false));
+    assert!(doc["features"].get("unknown_flag").is_none());
+    assert!(live.contains("js_repl = true # keep"));
+    ProviderService::switch(&state, AppType::Codex, &id).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), live);
+
+    // 用户后来删除了开关，普通同步不能把它偷偷补回来。
+    std::fs::write(&path, original).unwrap();
+    ProviderService::sync_current_provider_for_app(&state, AppType::Codex).unwrap();
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("api_key_model_discovery"));
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_link_discovery_seeds_only_a_missing_key_on_immediate_activation() {
+    for (initial, config, expected) in [
+        ("", DISCOVERY, Some(true)),
+        ("features = { js_repl = true }", DISCOVERY, Some(true)),
+        (
+            "[features]\napi_key_model_discovery = true",
+            DISCOVERY,
+            Some(true),
+        ),
+        (
+            "[features]\napi_key_model_discovery = false # keep",
+            DISCOVERY,
+            Some(false),
+        ),
+        (
+            "[features]\njs_repl = true",
+            "[features]\napi_key_model_discovery = false",
+            None,
+        ),
+        (
+            "[features]\njs_repl = true",
+            "[features]\njs_repl = false",
+            None,
+        ),
+    ] {
+        let (_home, state, path) = codex_live_fixture(initial);
+        let mut request = codex_discovery_link(config, "toml");
+        request.enabled = Some(true);
+        super::import_provider_from_deeplink(&state, request).unwrap();
+        let live = std::fs::read_to_string(path).unwrap();
+        let doc: toml_edit::DocumentMut = live.parse().unwrap();
+        let features = doc["features"].as_table_like().unwrap();
+        assert_eq!(
+            features
+                .get("api_key_model_discovery")
+                .and_then(toml_edit::Item::as_bool),
+            expected
+        );
+        assert_eq!(
+            features.get("js_repl").and_then(toml_edit::Item::as_bool),
+            initial.contains("js_repl").then_some(true)
+        );
+        assert!(!features.contains_key("unknown_flag"));
+        if initial.contains("# keep") {
+            assert!(live.contains("false # keep"));
+        }
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_link_discovery_rejects_broken_live_features_without_publishing() {
+    for original in ["features = false\n", "[features\n"] {
+        let (_home, state, path) = codex_live_fixture(original);
+        let mut request = codex_discovery_link(DISCOVERY, "json");
+        request.enabled = Some(false);
+        let id = super::import_provider_from_deeplink(&state, request).unwrap();
+        assert!(crate::services::ProviderService::switch(&state, AppType::Codex, &id).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+        assert!(!crate::codex_config::get_codex_auth_path().exists());
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_link_discovery_preserves_a_concurrent_opt_out() {
+    use crate::mode::operation::failpoint;
+
+    let (_home, state, path) = codex_live_fixture("[features]\njs_repl = true\n");
+    let id = super::import_provider_from_deeplink(&state, codex_discovery_link(DISCOVERY, "json"))
+        .unwrap();
+    let changed = path.clone();
+    let mut fired = false;
+    failpoint::on_before_publish(Some(Box::new(move |_, file| {
+        if file == changed && !fired {
+            fired = true;
+            std::fs::write(
+                file,
+                "[features]\njs_repl = true\napi_key_model_discovery = false # user edit\n",
+            )
+            .unwrap();
+        }
+    })));
+    let result = crate::services::ProviderService::switch(&state, AppType::Codex, &id);
+    failpoint::on_before_publish(None);
+    result.unwrap();
+    let live = std::fs::read_to_string(path).unwrap();
+    assert!(live.contains("api_key_model_discovery = false # user edit"));
+    assert!(live.contains("js_repl = true"));
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_link_discovery_does_not_activate_the_first_direct_card_in_proxy_mode() {
+    use crate::live::engine::DeviceStore;
+    use crate::mode::{current, state as mode};
+
+    let original = "[features]\njs_repl = true\n";
+    let (_home, state, path) = codex_live_fixture(original);
+    mode::update(&DeviceStore::for_device(), |live| {
+        live.apps.entry("codex".into()).or_default().mode = Some(mode::Mode::Proxy);
+    })
+    .unwrap();
+    let mut request = codex_discovery_link(DISCOVERY, "json");
+    request.enabled = Some(true);
+    let id = super::import_provider_from_deeplink(&state, request).unwrap();
+    assert!(current::mode_state(&AppType::Codex).routes_to(&id));
+    assert_eq!(
+        current::provider_for(&state.db, &AppType::Codex, current::Purpose::Direct).unwrap(),
+        None
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
 #[test]
 fn codex_link_config_rejects_untrusted_sources_and_cross_origin_catalog() {
     // 跨源 model_catalog_url 会把鉴权发往确认框未展示的域名

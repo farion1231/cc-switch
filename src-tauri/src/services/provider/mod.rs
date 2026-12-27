@@ -6682,7 +6682,7 @@ impl ProviderService {
             &app_type,
             crate::mode::current::Purpose::Direct,
         )?;
-        if current.is_some() {
+        if current.is_some() || crate::mode::current::is_proxy(&app_type) {
             state.db.save_provider(&app_type, &provider)?;
             return Ok(ProviderMutationResult::UNCHANGED);
         }

@@ -3,7 +3,8 @@
 //! 链接是不可信输入。导入的行在切换时由投影写进 `~/.codex/config.toml`，降级后旧版还会
 //! 把行里的 config 整份写进去，所以这里按白名单收：选路表里和连接有关的键，加上投影会写的
 //! 顶层关键字段、独有字段和嵌套的模型名。用户自己的全局设置（`[features]`、`[tools]`、
-//! MCP、sandbox、notify 等）不收，切换本来也不写它们。
+//! MCP、sandbox、notify 等）不复制到行里的 config。
+//! `features.api_key_model_discovery = true` 只记成启用请求，直连激活时补缺，不复制整个表。
 //!
 //! 让 Codex 从本机取凭据或执行命令的键直接拒绝，不能悄悄换成另一种鉴权方式；`env_key`
 //! 丢掉，Key 用链接自己给的。
@@ -72,6 +73,8 @@ pub(super) struct CodexLinkConfig {
     nested: Vec<(&'static [&'static str], Value)>,
     /// 选中的表用 `env_key` 取 Key。
     pub declares_env_key: bool,
+    /// 单独保存为 metadata，不写入供应商行的全局 features 表。
+    pub api_key_model_discovery: Option<bool>,
 }
 
 impl CodexLinkConfig {
@@ -79,6 +82,19 @@ impl CodexLinkConfig {
         let doc = text
             .parse::<DocumentMut>()
             .map_err(|e| AppError::InvalidInput(format!("Invalid Codex config.toml: {e}")))?;
+
+        let api_key_model_discovery = doc
+            .get("features")
+            .and_then(Item::as_table_like)
+            .and_then(|features| features.get("api_key_model_discovery"))
+            .map(|value| {
+                value.as_bool().ok_or_else(|| {
+                    AppError::InvalidInput(
+                        "Codex features.api_key_model_discovery must be a boolean".into(),
+                    )
+                })
+            })
+            .transpose()?;
 
         let mut declares_env_key = false;
         let table = match selected_table(&doc) {
@@ -126,6 +142,7 @@ impl CodexLinkConfig {
             top,
             nested,
             declares_env_key,
+            api_key_model_discovery,
         })
     }
 

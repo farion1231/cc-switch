@@ -61,7 +61,11 @@ export function parseDeepLinkConfigPreview(
       };
     }
 
-    const parsed = JSON.parse(decoded) as Record<string, unknown>;
+    const parsed = (
+      request.app === "codex" && format === "toml"
+        ? parseToml(decoded)
+        : JSON.parse(decoded)
+    ) as Record<string, unknown>;
     if (request.app === "claude") {
       return {
         type: "claude",
@@ -69,11 +73,17 @@ export function parseDeepLinkConfigPreview(
       };
     }
     if (request.app === "codex") {
-      const config = typeof parsed.config === "string" ? parsed.config : "";
+      if (!isRecord(parsed)) return null;
+      // 同 deeplink/codex_link.rs 的 config_text：有 auth/config 时只预览包装中的 TOML。
+      const wrapped = "auth" in parsed || "config" in parsed;
+      const config = wrapped ? parsed.config : stringifyToml(parsed);
       return {
         type: "codex",
         auth: (parsed.auth as Record<string, string>) || {},
-        tomlConfig: config ? sanitizeTomlForPreview(config) : "",
+        tomlConfig:
+          typeof config === "string" && config
+            ? sanitizeTomlForPreview(config)
+            : "",
       };
     }
     if (request.app === "agy") {
