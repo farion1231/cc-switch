@@ -2201,7 +2201,7 @@ function App() {
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
-          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          // 教程要圈的元素都在供应商页上：打开时先回到这一页
           closeProviderPanels();
           setCurrentView("providers");
         }}

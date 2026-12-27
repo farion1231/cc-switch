@@ -102,8 +102,8 @@ describe("FirstRunNoticeDialog", () => {
       ),
     );
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
-    // 首次启动不切页面：设置是异步读到的，那时切会把用户刚点开的页面拽回去
-    expect(onBeforeOpen).not.toHaveBeenCalled();
+    // 启动时可能停在上次的页面（比如设置）：弹出时先回到供应商页，只切这一次
+    expect(onBeforeOpen).toHaveBeenCalledTimes(1);
     expect(onNavigatePage).not.toHaveBeenCalled();
 
     // 第一步没有「上一步」，「跳过」统一放在小窗右上角
@@ -127,6 +127,7 @@ describe("FirstRunNoticeDialog", () => {
       "auth",
       "providers",
     ]);
+    expect(onBeforeOpen).toHaveBeenCalledTimes(1);
 
     // 最后一步没有「下一步」和「跳过」，按钮换成「保存并开始使用」
     expect(
@@ -258,6 +259,8 @@ describe("FirstRunNoticeDialog", () => {
     const onBeforeOpen = vi.fn();
     render(withClient(<FirstRunNoticeDialog onBeforeOpen={onBeforeOpen} />));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // 教程不弹就不动页面
+    expect(onBeforeOpen).not.toHaveBeenCalled();
 
     act(() => startOnboardingTour());
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
