@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ToolInstallationOverview } from "@/lib/api/settings";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   candidate,
@@ -242,7 +243,7 @@ it("does not start a follow-up scan when a background OpenCode response arrives 
 });
 
 it("retries only the restored tool after its installation scans fail", async () => {
-  const initial = deferred<never[]>();
+  const initial = deferred<ReturnType<typeof report>[]>();
   mocks.listToolInstallations.mockReturnValueOnce(initial.promise);
   mocks.getToolInstallationReports.mockReturnValueOnce(initial.promise);
   const view = await renderApps();
@@ -266,7 +267,8 @@ it("retries only the restored tool after its installation scans fail", async () 
       screen.getByRole("button", { name: "appsPage.moreActions" }),
     ).toHaveFocus(),
   );
-  initial.resolve([]);
+  const [requested] = mocks.getToolInstallationReports.mock.calls[0];
+  initial.resolve(requested.map((name: string) => report(name)));
   await initial.promise;
   second.unmount();
   mocks.listToolInstallations.mockClear();
@@ -419,12 +421,20 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  "keeps the installation path when the detailed probe fails (overview arrives last: %s)",
-  async (overviewLast) => {
+it.each([
+  [false, "rejected"],
+  [true, "rejected"],
+  [false, "omitted"],
+  [true, "omitted"],
+  [false, "desktop"],
+  [true, "desktop"],
+] as const)(
+  "handles incomplete detail scans (overview last: %s, result: %s)",
+  async (overviewLast, result) => {
+    const desktop = result === "desktop";
     localStorage.setItem(
       key,
-      JSON.stringify(APP_IDS.filter((id) => id !== "codex")),
+      JSON.stringify(APP_IDS.filter((id) => id !== "codex" && id !== "claude")),
     );
     const install = {
       path: "/test/bin/codex",
@@ -432,19 +442,18 @@ it.each([false, true])(
       is_path_default: true,
     };
     const details = deferred<ReturnType<typeof report>[]>();
-    const overview =
-      deferred<{ tool: string; installs: (typeof install)[] }[]>();
+    const overview = deferred<ToolInstallationOverview[]>();
     mocks.listToolInstallations
       .mockResolvedValueOnce([])
       .mockReturnValueOnce(overview.promise);
     mocks.getToolInstallationReports
-      .mockResolvedValueOnce([report("codex")])
+      .mockResolvedValueOnce([report("codex"), report("claude")])
       .mockReturnValueOnce(details.promise);
     const { useToolManagement } = await import(
       "@/components/apps/useToolManagement"
     );
     let tools!: ReturnType<typeof useToolManagement>;
-    mountApps(function TestTools() {
+    const view = mountApps(function TestTools() {
       tools = useToolManagement();
       return <></>;
     });
@@ -455,13 +464,28 @@ it.each([false, true])(
     });
     const deliverOverview = () =>
       act(async () =>
-        overview.resolve([{ tool: "codex", installs: [install] }]),
+        overview.resolve([
+          { tool: "codex", installs: [install], desktop_installed: desktop },
+        ]),
       );
     if (!overviewLast) await deliverOverview();
-    await act(async () => details.reject(new Error("details unavailable")));
+    await act(async () => {
+      if (result !== "rejected") details.resolve([report("claude")]);
+      else details.reject(new Error("details unavailable"));
+    });
     if (overviewLast) await deliverOverview();
     await act(async () => refresh);
-    expect(tools.installReports?.codex?.installs[0]).toMatchObject(install);
+    if (desktop) expect(tools.installReports?.codex).toBeUndefined();
+    else
+      expect(tools.installReports?.codex?.installs[0]).toMatchObject(install);
+    if (result !== "rejected") {
+      view.unmount();
+      mocks.getToolInstallationReports.mockClear();
+      await renderApps();
+      expect(mocks.getToolInstallationReports.mock.calls).toEqual(
+        desktop ? [] : [[["codex"]]],
+      );
+    }
   },
 );
 

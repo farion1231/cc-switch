@@ -549,7 +549,12 @@ function commitInstallReports(
     // 独立排序且仅在提交时登记，避免迟到扫描覆盖新报告或失败请求阻断有效旧报告。
     if (requestId > (appliedToolInstallationRequests.get(report.tool) ?? 0)) {
       appliedToolInstallationRequests.set(report.tool, requestId);
-      next[report.tool as ToolName] = normalizeOverviewReport(report);
+      // macOS Codex Desktop omits CLI details and uses a separate probe.
+      if ("desktop_installed" in report && report.desktop_installed) {
+        delete next[report.tool as ToolName];
+      } else {
+        next[report.tool as ToolName] = normalizeOverviewReport(report);
+      }
       changed = true;
     }
   }
@@ -1230,7 +1235,9 @@ export function useToolManagement(
       const missing = names.filter(
         (name) =>
           options?.force ||
-          (!loadedDetails.has(name) && !inflightInstallationDetails.has(name)),
+          (!loadedDetails.has(name) &&
+            !inflightInstallationDetails.has(name) &&
+            !toolManagementState.overviews?.[name]?.desktop_installed),
       );
       if (
         missing.length &&
@@ -1240,6 +1247,13 @@ export function useToolManagement(
         let details!: Promise<void>;
         details = settingsApi
           .getToolInstallationReports(missing)
+          .catch((error) => {
+            console.error(
+              "[useToolManagement] getToolInstallationReports failed",
+              error,
+            );
+            return [];
+          })
           .then((reports) => {
             const current = missing.filter(
               (name) =>
@@ -1252,17 +1266,13 @@ export function useToolManagement(
               ),
               requestId,
             );
-            for (const name of current) loadedDetails.add(name);
-          })
-          .catch((error) => {
-            console.error(
-              "[useToolManagement] getToolInstallationReports failed",
-              error,
-            );
-            for (const name of missing) {
-              if (inflightInstallationDetails.get(name) !== details) continue;
+            // A successful batch can omit failed probes. Keep those tools retryable.
+            for (const name of current) {
+              if (reports.some((report) => report.tool === name)) {
+                loadedDetails.add(name);
+                continue;
+              }
               inflightInstallationDetails.delete(name);
-              if (!isAfterRestore(name, requestId)) continue;
               loadedDetails.delete(name);
               const overview = toolManagementState.overviews?.[name];
               const overviewRequest = appliedToolOverviewRequests.get(name);
