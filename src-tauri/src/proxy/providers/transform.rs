@@ -1,6 +1,6 @@
 //! 格式转换模块
 //!
-//! 实现 Anthropic ↔ OpenAI 格式转换，用于 OpenRouter 支持
+//! 实现通用的 Anthropic ↔ OpenAI Chat Completions 格式转换，供 `openai_chat` 供应商使用
 //! 参考: anthropic-proxy-rs
 
 use super::codex_chat_common::chat_thinking_part_text;
@@ -2369,6 +2369,8 @@ mod tests {
             // #9122: GPT-6.1 Sol / Terra accept max (OpenAI model pages, Codex catalog).
             "gpt-6.1-sol",
             "GPT-6.1-Terra",
+            // 2026-12-11：gpt-6.3-astra 的 effort 含 max。
+            "gpt-6.3-astra",
         ] {
             let body = json!({
                 "model": model,

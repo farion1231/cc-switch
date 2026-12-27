@@ -184,10 +184,10 @@ describe("HermesFormFields", () => {
       document.getElementById(detailsButton.getAttribute("aria-controls")!),
     ).toBeInTheDocument();
 
-    const contextLength = screen.getByLabelText("上下文长度");
+    const contextLength = screen.getByLabelText("上下文窗口");
     expect(contextLength).toHaveAttribute("type", "text");
     expect(contextLength).toHaveAttribute("inputmode", "numeric");
-    expect(screen.getByText("上下文长度")).toHaveClass(
+    expect(screen.getByText("上下文窗口")).toHaveClass(
       "text-xs",
       "font-normal",
       "text-fg-2",

@@ -193,11 +193,12 @@ const FAMILY_FIELDS: Record<string, PresetFamilyFields> = {
   "StepFun en": { planKey: "stepPlan" },
 };
 
-// 复用 Pi 预设的端点与模型元数据，再加上 workbuddyChatPresets 里只给 WorkBuddy 的。只取 OpenAI Chat Completions 协议的预设和上面登记的，其余跳过；
-// 依赖 Pi 供应商级兼容开关的预设 WorkBuddy 表达不了，也跳过。
-// 模型不带 `name`：WorkBuddy 菜单把自定义模型显示成 `name:id`，写入时用厂商标签补上名字，
-// 显示成「Kimi:kimi-k3.1-pro」，而不是「Kimi K3.1 Pro:kimi-k3.1-pro」把同一个模型说两遍。
-export const workbuddyProviderPresets: WorkBuddyProviderPreset[] = [
+/**
+ * 能走 OpenAI Chat Completions 的预设：复用 Pi 预设的端点与模型元数据，再加上 workbuddyChatPresets
+ * 里的。只取 Chat Completions 协议的预设和上面登记的，其余跳过；依赖 Pi 供应商级兼容开关的也跳过，
+ * 用它的几个客户端都表达不了。WorkBuddy 全部收，ZCode 和 CodeBuddy 只取其中的赞助商。
+ */
+export const chatCompletionsPresets: PiProviderPreset[] = [
   ...piProviderPresets,
   ...workbuddyChatPresets,
 ].flatMap((preset) => {
@@ -209,31 +210,31 @@ export const workbuddyProviderPresets: WorkBuddyProviderPreset[] = [
   )
     return [];
   if (config.models.length === 0) return [];
-  return [
-    {
-      ...preset,
-      ...FAMILY_FIELDS[preset.name],
-      settingsConfig: {
-        vendor: preset.name,
-        url: chatCompletionsUrl(config.baseUrl),
-        apiKey: "",
-        models: config.models.map((model) => ({
-          id: model.id,
-          ...(model.contextWindow
-            ? { maxInputTokens: model.contextWindow }
-            : {}),
-          ...(model.maxTokens ? { maxOutputTokens: model.maxTokens } : {}),
-          supportsToolCall: true,
-          supportsImages: model.input?.includes("image") ?? false,
-          supportsReasoning: Boolean(model.reasoning),
-          ...(model.reasoning
-            ? workbuddyThinkingFields(model.thinkingLevelMap)
-            : {}),
-        })),
-      },
-    },
-  ];
+  return [{ ...preset, ...FAMILY_FIELDS[preset.name] }];
 });
+
+// 模型不带 `name`：WorkBuddy 菜单把自定义模型显示成 `name:id`，写入时用厂商标签补上名字，
+// 显示成「Kimi:kimi-k3.1-pro」，而不是「Kimi K3.1 Pro:kimi-k3.1-pro」把同一个模型说两遍。
+export const workbuddyProviderPresets: WorkBuddyProviderPreset[] =
+  chatCompletionsPresets.map((preset) => ({
+    ...preset,
+    settingsConfig: {
+      vendor: preset.name,
+      url: chatCompletionsUrl(preset.settingsConfig.baseUrl),
+      apiKey: "",
+      models: preset.settingsConfig.models.map((model) => ({
+        id: model.id,
+        ...(model.contextWindow ? { maxInputTokens: model.contextWindow } : {}),
+        ...(model.maxTokens ? { maxOutputTokens: model.maxTokens } : {}),
+        supportsToolCall: true,
+        supportsImages: model.input?.includes("image") ?? false,
+        supportsReasoning: Boolean(model.reasoning),
+        ...(model.reasoning
+          ? workbuddyThinkingFields(model.thinkingLevelMap)
+          : {}),
+      })),
+    },
+  }));
 
 export { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "./workbuddyOfficialMeta";
 

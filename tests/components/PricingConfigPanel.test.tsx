@@ -42,8 +42,11 @@ const ROWS: ModelPricing[] = [
   pricing("gpt-5", "GPT-5"),
 ];
 
+const syncConfig = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/query/usage", () => ({
   useModelPricing: () => ({ data: ROWS, isLoading: false, error: null }),
+  usePricingSyncConfig: () => ({ data: syncConfig() }),
   useDeleteModelPricing: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -59,7 +62,9 @@ vi.mock("@/components/usage/ModelsDevAutoSyncPanel", () => ({
 }));
 
 vi.mock("@/components/usage/ModelsDevPickerDialog", () => ({
-  ModelsDevPickerDialog: () => null,
+  ModelsDevPickerDialog: ({ source }: { source: string }) => (
+    <div data-testid="pricing-picker">{source}</div>
+  ),
 }));
 
 vi.mock("@/components/usage/PricingEditModal", () => ({
@@ -120,6 +125,31 @@ describe("filterPricingByPrefix", () => {
       "gpt-5-mini",
     ]);
   });
+});
+
+it("waits for the selected catalog before allowing a manual import", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<PricingConfigPanel />);
+  expect(
+    screen.queryByRole("button", { name: /usage.importFromModelsDev/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "usage.addPricing" }),
+  ).toBeEnabled();
+  syncConfig.mockReturnValue({ config: { source: "modelinfo.dev" } });
+  try {
+    rerender(<PricingConfigPanel />);
+    await user.click(
+      screen.getByRole("button", {
+        name: "usage.importFromModelsDev:modelinfo.dev",
+      }),
+    );
+    expect(screen.getByTestId("pricing-picker")).toHaveTextContent(
+      "modelinfo.dev",
+    );
+  } finally {
+    syncConfig.mockReset();
+  }
 });
 
 describe("PricingConfigPanel search", () => {

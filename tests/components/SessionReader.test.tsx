@@ -756,6 +756,96 @@ describe("SessionReader", () => {
     expect(markdown).not.toContain("先看 Cargo.toml 里的 [dependencies]");
   });
 
+  it.each([
+    {
+      view: "全部",
+      has: ["- ⏺ Bash(cargo build", "**Claude Code**", "再解释一下原因"],
+      not: [],
+    },
+    {
+      view: "对话",
+      has: ["**Claude Code**", "再解释一下原因", "因为缺了依赖"],
+      not: ["- ⏺"],
+    },
+    {
+      // 没有改动的轮整轮不出，和界面一致
+      view: "改动",
+      has: ["- ⏺ Update(Cargo.toml) — +1 −0"],
+      not: ["Bash(", "**Claude Code**", "再解释一下原因"],
+    },
+  ])("复制和导出跟随当前视图：$view", async ({ view, has, not }) => {
+    const exportMarkdown = vi
+      .spyOn(sessionsApi, "exportMarkdown")
+      .mockResolvedValue(null);
+    renderReader("claude", [
+      ...fixtures.claude,
+      msg("user", [text("再解释一下原因")], { turnId: "t-extra" }),
+      msg("assistant", [text("因为缺了依赖")], { turnId: "t-extra" }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出为 Markdown 文件" }),
+    );
+    await waitFor(() => expect(exportMarkdown).toHaveBeenCalledTimes(1));
+    await userEvent.click(
+      screen.getByRole("button", { name: "claude 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+
+    const content = exportMarkdown.mock.calls[0][1];
+    expect(onCopy.mock.calls[0][0]).toBe(content);
+    expect(content).toContain("cargo build 一直报 tokio_util 找不到");
+    has.forEach((part) => expect(content).toContain(part));
+    not.forEach((part) => expect(content).not.toContain(part));
+  });
+
+  it("对话视图导出保留章节小标题", async () => {
+    renderReader("claude", [
+      msg("user", [text("重构支付模块")], { turnId: "t1" }),
+      msg(
+        "assistant",
+        [
+          call("ch1", "mcp", {
+            rawName: "mcp__ccd_session__mark_chapter",
+            server: "ccd_session",
+            title: "梳理现状",
+          }),
+          call("c1"),
+        ],
+        { turnId: "t1" },
+      ),
+      msg("tool", [result("ch1"), result("c1")], { turnId: "t1" }),
+      msg("assistant", [text("改完了")], { turnId: "t1" }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "对话" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "claude 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+    const [markdown] = onCopy.mock.calls[0] as [string, string];
+    expect(markdown).toMatch(
+      /重构支付模块\n\n### 梳理现状\n\n\*\*Claude Code\*\*/,
+    );
+    expect(markdown).not.toContain("cmd c1");
+  });
+
+  it("当前视图没有内容时不能导出", () => {
+    renderReader("claude", [
+      msg("user", [text("你好")], { turnId: "t1" }),
+      msg("assistant", [text("你好，有什么可以帮你")], { turnId: "t1" }),
+    ]);
+    const exportButton = screen.getByRole("button", {
+      name: "导出为 Markdown 文件",
+    });
+    expect(exportButton).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "改动" }));
+    expect(exportButton).toBeDisabled();
+  });
+
   it("复制这一轮", () => {
     renderReader("claude", fixtures.claude);
     fireEvent.click(screen.getAllByRole("button", { name: "复制这一轮" })[0]);

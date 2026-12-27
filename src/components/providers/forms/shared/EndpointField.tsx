@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Zap } from "lucide-react";
 import { REQUIRED_LABEL } from "../BasicFormFields";
+import { FieldError, fieldErrorProps } from "./FieldError";
 
 interface EndpointFieldProps {
   id: string;
@@ -12,6 +13,8 @@ interface EndpointFieldProps {
   onChange: (value: string) => void;
   placeholder: string;
   hint?: string;
+  /** 输入框下方的红字 */
+  error?: string;
   required?: boolean;
   /** 填写说明放进字段名后的「?」，不占页面；和 `hint` 二选一。 */
   help?: string;
@@ -27,6 +30,7 @@ export function EndpointField({
   onChange,
   placeholder,
   hint,
+  error,
   required = true,
   help,
   showManageButton = true,
@@ -72,7 +76,9 @@ export function EndpointField({
         placeholder={placeholder}
         autoComplete="off"
         aria-required={required}
+        {...fieldErrorProps(id, error)}
       />
+      <FieldError field={id} message={error} />
       {hint ? (
         <p className="text-caption text-fg-2">{hint.replace(/^💡\s*/u, "")}</p>
       ) : null}

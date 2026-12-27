@@ -71,8 +71,6 @@ describe("window activity", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(native.onFocusChanged).toHaveBeenCalledTimes(1);
     expect(focusManager.isFocused()).toBe(true);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(document.documentElement.dataset.statusHeartbeat).toBe("true");
     native.listener?.({ payload: false });
     await vi.advanceTimersByTimeAsync(0);
     expect(focusManager.isFocused()).toBe(true);
@@ -80,10 +78,7 @@ describe("window activity", () => {
     expect(vi.getTimerCount()).toBe(0);
     native.listener?.({ payload: true });
     expect(focusManager.isFocused()).toBe(true);
-    expect(vi.getTimerCount()).toBe(1);
-    // Duplicate DOM/native focus notifications do not restart the timer.
-    window.dispatchEvent(new Event("focus"));
-    expect(vi.getTimerCount()).toBe(1);
+    expect(document.documentElement.dataset.windowActive).toBe("true");
   });
 
   it("keeps a visible browser window refreshing after blur", () => {
