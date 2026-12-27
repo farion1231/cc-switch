@@ -331,7 +331,7 @@ async fn get_pricing_model_source_internal(
     db.get_pricing_model_source(app_type).await
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub async fn get_pricing_model_source_test_hook(
     state: &AppState,
     app_type: &AppType,
@@ -356,7 +356,7 @@ async fn set_pricing_model_source_internal(
     db.set_pricing_model_source(app_type, value).await
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub async fn set_pricing_model_source_test_hook(
     state: &AppState,
     app_type: &AppType,
