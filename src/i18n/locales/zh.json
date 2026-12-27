@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "关闭",
     "promptCacheRoutingHint": "自动：只对确认兼容的上游发送 prompt_cache_key。开启：用于其他兼容网关。关闭：避免严格网关因未知字段返回 400。",
     "contextWindow1M": "1M 上下文窗口",
+    "contextWindow500K": "500K 上下文窗口",
     "autoCompactLimit": "压缩阈值",
     "defaultModelLabel": "默认模型",
     "defaultModelPlaceholder": "例如: gpt-6.2-sol",

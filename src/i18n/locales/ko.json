@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "비활성화됨",
     "promptCacheRoutingHint": "자동: 호환성이 확인된 업스트림에만 prompt_cache_key를 보냅니다. 활성화: 다른 호환 게이트웨이에 사용할 수 있습니다. 비활성화: 알 수 없는 필드를 거부하는 엄격한 게이트웨이의 400 오류를 방지합니다.",
     "contextWindow1M": "1M 컨텍스트 창",
+    "contextWindow500K": "500K 컨텍스트 창",
     "autoCompactLimit": "자동 압축 임계값",
     "defaultModelLabel": "기본 모델",
     "defaultModelPlaceholder": "예를 들어 gpt-6.2-sol",

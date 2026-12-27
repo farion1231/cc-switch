@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "Deaktiviert",
     "promptCacheRoutingHint": "Auto: prompt_cache_key nur an bekannt kompatible Upstreams senden. Ein: für andere kompatible Gateways. Aus: vermeidet 400-Fehler bei strengen Gateways, die unbekannte Felder ablehnen.",
     "contextWindow1M": "1M-Kontextfenster",
+    "contextWindow500K": "500K-Kontextfenster",
     "autoCompactLimit": "Limit für automatische Komprimierung",
     "defaultModelLabel": "Standardmodell",
     "defaultModelPlaceholder": "z. B. gpt-6.2-sol",

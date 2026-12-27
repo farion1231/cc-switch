@@ -2056,6 +2056,7 @@
     "promptCacheRoutingDisabled": "Devre dışı",
     "promptCacheRoutingHint": "Otomatik: prompt_cache_key'i yalnızca bilinen uyumlu yukarı akışlara gönder. Açık: diğer uyumlu ağ geçitleri için. Kapalı: Bilinmeyen alanları reddeden katı ağ geçitlerinden 400'lerden kaçının.",
     "contextWindow1M": "1 Milyon Bağlam Penceresi",
+    "contextWindow500K": "500 Bin Bağlam Penceresi",
     "autoCompactLimit": "Otomatik Sıkıştırma Limiti",
     "defaultModelLabel": "Varsayılan Model",
     "defaultModelPlaceholder": "örneğin gpt-6.2-sol",

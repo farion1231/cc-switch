@@ -2124,6 +2124,7 @@
     "promptCacheRoutingDisabled": "Отключено",
     "promptCacheRoutingHint": "Авто: отправлять prompt_cache_key только заведомо совместимым upstream. Вкл.: для других совместимых шлюзов. Выкл.: избежать ошибок 400 от строгих шлюзов, отклоняющих неизвестные поля.",
     "contextWindow1M": "Окно контекста 1M",
+    "contextWindow500K": "Окно контекста 500K",
     "autoCompactLimit": "Предел авто-сжатия",
     "defaultModelLabel": "Модель по умолчанию",
     "defaultModelPlaceholder": "например, gpt-6.2-sol",
