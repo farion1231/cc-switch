@@ -86,8 +86,8 @@ pub struct AppManagedChange {
 /// 停用：应用从界面和托盘消失，后端不再读写它的客户端文件（见 [`crate::scope`]）；库里的数据
 /// 和客户端文件原样留着。在路由模式的先切回直连，否则客户端会一直指着本地地址。
 ///
-/// 启用：把客户端里已有的供应商导进来（和启动时一样），再把库里的 MCP、Skills、提示词投影
-/// 过去，补上停用期间错过的同步。都是尽力而为，失败只记日志。
+/// 启用：把客户端里已有的供应商导进来（和启动时一样），再把库里的 MCP、Skills 投影过去，
+/// 补上停用期间错过的同步；提示词以应用里的文件为准。都是尽力而为，失败只记日志。
 #[tauri::command]
 pub async fn set_app_managed(
     handle: tauri::AppHandle,
@@ -139,7 +139,7 @@ pub async fn set_app_managed(
             let task_state = state.inner().clone();
             let task_app = app_type.clone();
             let projected = tauri::async_runtime::spawn_blocking(move || {
-                project_skills_and_prompts(&task_state, &task_app)
+                resume_skills_and_prompts(&task_state, &task_app)
             })
             .await;
             if let Err(error) = projected {
@@ -291,17 +291,15 @@ fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
     }
 }
 
-/// 应用刚启用：把库里开着的 Skills、提示词写过去，补上停用期间错过的同步。客户端里已有、
-/// 库里没记录的提示词文件先存成一条备份。
-fn project_skills_and_prompts(state: &crate::store::AppState, app: &AppType) {
+/// 应用刚启用：把库里开着的 Skills 写过去，补上停用期间错过的同步。提示词以应用里的文件
+/// 为准，停用期间手改的内容不会被盖掉（见 `PromptService::resume_for_app`）。
+fn resume_skills_and_prompts(state: &crate::store::AppState, app: &AppType) {
     let name = app.as_str();
     if let Err(err) = crate::services::SkillService::sync_to_app(&state.db, app) {
         log::warn!("启用 {name}：写入 Skills 失败: {err:#}");
     }
-    if let Err(err) =
-        crate::services::PromptService::sync_to_live_preserving_existing(state, app.clone())
-    {
-        log::warn!("启用 {name}：写入提示词失败: {err}");
+    if let Err(err) = crate::services::PromptService::resume_for_app(state, app.clone()) {
+        log::warn!("启用 {name}：恢复提示词失败: {err}");
     }
 }
 

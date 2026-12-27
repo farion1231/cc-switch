@@ -281,7 +281,7 @@ impl PromptService {
     pub fn sync_to_live(state: &AppState, app: AppType) -> Result<(), AppError> {
         // Pi derives activation from its native AGENTS.md; its persisted prompt
         // rows are intentionally disabled and must not drive generic projection.
-        // 停用的应用（`crate::scope`）不写提示词文件，重新启用时再投影。
+        // 停用的应用（`crate::scope`）不写提示词文件，重新启用时走 `resume_for_app`。
         if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
             || !Feature::Prompts.enabled_for(&app)
         {
@@ -347,6 +347,20 @@ impl PromptService {
             }
         }
 
+        Self::sync_to_live(state, app)
+    }
+
+    /// 应用重新启用时调。文件还在就以它为准：停用期间手改的内容读回启用的那条，不拿库里的
+    /// 旧内容盖它（和重新打开提示词功能一致）；文件不在才按库里启用的那条写一份。
+    pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
+            return Ok(());
+        }
+        if prompt_file_path(&app)?.exists() {
+            return Self::get_prompts(state, app).map(|_| ());
+        }
         Self::sync_to_live(state, app)
     }
 
@@ -824,6 +838,40 @@ mod tests {
         let listed = PromptService::get_prompts(&state, AppType::Claude).unwrap();
         assert_eq!(listed["active"].content, "edited by hand");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn resuming_an_app_keeps_a_hand_edited_file_and_only_creates_a_missing_one() {
+        use super::{prompt_file_path, PromptService};
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let _home = crate::test_support::TempUserHome::new();
+        for app in [AppType::Claude, AppType::StepCode] {
+            let state = AppState::new(Arc::new(Database::memory().unwrap()));
+            state
+                .db
+                .save_prompt(&app, &prompt("active", "saved", true))
+                .unwrap();
+            let path = prompt_file_path(&app).unwrap();
+            assert!(!path.exists());
+
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved", "{app:?}");
+
+            std::fs::write(&path, "edited by hand").unwrap();
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "edited by hand",
+                "{app:?}"
+            );
+            // 读回启用的那条，也不另存备份
+            let stored = state.db.get_prompts(&app).unwrap();
+            assert_eq!(stored.len(), 1, "{app:?}");
+            assert_eq!(stored["active"].content, "edited by hand", "{app:?}");
+        }
     }
 
     #[test]
