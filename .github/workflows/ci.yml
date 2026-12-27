@@ -82,7 +82,6 @@ jobs:
               - "src-tauri/src/hermes_config.rs"
               - "src-tauri/src/sync_utils.rs"
               - "src-tauri/src/session_manager/**"
-              - "src-tauri/src/lib.rs"
               - "src-tauri/Cargo.toml"
               - "src-tauri/Cargo.lock"
               - "src-tauri/build.rs"
@@ -529,7 +528,7 @@ jobs:
         with:
           distribution: Ubuntu-24.04
           wsl-version: 2
-          additional-packages: python3
+          # Hermes 用例要的 python3 镜像自带；写进 additional-packages 会先跑一遍 apt-get update，白等十几秒
 
       # 使用 /var/tmp 而非 /tmp（与 wsl2-nightly.yml 对齐，避免 distro 重启清空 /tmp）。
       # 直接定位 nextest 已编好的 cc_switch_lib-*.exe，不再调用 cargo test --lib --no-run，
