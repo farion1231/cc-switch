@@ -298,6 +298,8 @@ interface Viewport {
 const SPOT_PADDING = 6;
 /** 卡片和圈之间的距离 */
 const CARD_GAP = 14;
+/** 切页面的步骤最多等这么久再显示卡片；页面上一直没有要圈的东西时，居中显示 */
+const PAGE_SETTLE_MS = 400;
 /** 卡片离窗口边缘至少留这么多 */
 const VIEWPORT_MARGIN = 12;
 const CLIPPING_OVERFLOW = new Set(["auto", "scroll", "hidden", "clip"]);
@@ -784,8 +786,8 @@ export function OnboardingTour({
     primaryRef.current?.focus();
   }, [open, step]);
 
-  // 换步骤或懒加载页面挂载出锚点后，把要圈的元素滚进视野
-  useEffect(() => {
+  // 换步骤或懒加载页面挂载出锚点后，把要圈的元素滚进视野（赶在下面量位置之前）
+  useLayoutEffect(() => {
     if (!open) return;
     const first = step.targets
       .flatMap((tItem) => tItem.groups.flat())
@@ -808,8 +810,9 @@ export function OnboardingTour({
     }
   }, [open, index, target.match]);
 
-  // 打开期间每帧同步亮框、窗口尺寸与卡片尺寸：侧栏收起展开、窗口缩放、懒加载晚到都能跟上
-  useEffect(() => {
+  // 打开期间每帧同步亮框、窗口尺寸与卡片尺寸：侧栏收起展开、窗口缩放、懒加载晚到都能跟上。
+  // 第一次在绘制前量好，新的一步直接出现在该在的位置
+  useLayoutEffect(() => {
     if (!open) return;
     let frame = 0;
     let last: MeasuredTarget | undefined;
@@ -848,6 +851,19 @@ export function OnboardingTour({
     tick();
     return () => cancelAnimationFrame(frame);
   }, [open, step]);
+
+  // 要切页面的步骤，新页面挂载出锚点之前卡片没处放：先不显示，免得在中间闪一下再跳过去
+  const [settledStepId, setSettledStepId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || !step.page) return;
+    const timer = setTimeout(() => setSettledStepId(step.id), PAGE_SETTLE_MS);
+    return () => {
+      clearTimeout(timer);
+      setSettledStepId(null);
+    };
+  }, [open, step]);
+  const waitingForPage =
+    step.page !== undefined && target.match < 0 && settledStepId !== step.id;
 
   const goTo = (next: number) => {
     // 从应用那一步往下走（按钮、方向键、进度点）都算选好了应用
@@ -1042,6 +1058,7 @@ export function OnboardingTour({
         />
       ))}
 
+      {/* 位置不加过渡：宽高是瞬间变的，只让位置慢慢滑会看着像抖动 */}
       <div
         ref={cardRef}
         role="dialog"
@@ -1050,8 +1067,10 @@ export function OnboardingTour({
         aria-describedby={descId}
         tabIndex={-1}
         className={cn(
-          "fixed flex max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none",
+          "fixed flex max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg focus:outline-none",
           choice ? "w-[440px]" : "w-[360px]",
+          // 只是看不见：焦点和读屏照常
+          waitingForPage && "opacity-0",
         )}
         style={{ top: cardPos.top, left: cardPos.left }}
       >

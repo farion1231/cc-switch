@@ -779,6 +779,51 @@ describe("OnboardingTour", () => {
     expect(screen.getByRole("dialog").style.left).toBe(left);
   });
 
+  it("puts each step straight in place instead of sliding the card there", async () => {
+    addAnchor("add-provider", {
+      top: 10,
+      left: 600,
+      right: 700,
+      bottom: 40,
+      width: 100,
+      height: 30,
+    });
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    const card = screen.getByRole("dialog");
+    // 宽高是瞬间变的，位置带过渡就会看着像抖动
+    expect(card.className).not.toMatch(/transition/);
+    goTo("add");
+    const { top, left } = card.style;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect([card.style.top, card.style.left]).toEqual([top, left]);
+  });
+
+  it("keeps the card out of sight until the page of the step is there", async () => {
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("appsPage");
+    const card = screen.getByRole("dialog");
+    expect(card).toHaveClass("opacity-0");
+
+    addAnchor("apps-row", {
+      top: 100,
+      left: 220,
+      right: 800,
+      bottom: 160,
+      width: 580,
+      height: 60,
+    });
+    await waitFor(() => expect(spotlights()).toHaveLength(1));
+    expect(card).not.toHaveClass("opacity-0");
+  });
+
+  it("shows the card anyway when the page never offers anything to point at", async () => {
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("usage");
+    const card = screen.getByRole("dialog");
+    expect(card).toHaveClass("opacity-0");
+    await waitFor(() => expect(card).not.toHaveClass("opacity-0"));
+  });
+
   it("snaps centered card coordinates to whole pixels on odd viewports", () => {
     const prevWidth = window.innerWidth;
     const prevHeight = window.innerHeight;
