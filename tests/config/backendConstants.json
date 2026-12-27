@@ -82,6 +82,14 @@
     "https://api.openkodo.dev/v1": "openkodo",
     "https://openkodo.ai": null,
     "https://relay.example.com/api.openkodo.ai/v1": null,
+    "https://api.stepfun.com/step_plan": "stepfun",
+    "https://api.stepfun.com/step_plan/v1": "stepfun",
+    "https://api.stepfun.ai/step_plan": "stepfun",
+    "https://api.stepfun.ai/step_plan/v1": "stepfun",
+    "HTTPS://API.STEPFUN.AI/STEP_PLAN/v1": "stepfun",
+    "https://api.stepfun.com/v1": null,
+    "https://api.stepfun.ai/v1": null,
+    "https://api.stepfun.com.evil.example/step_plan/v1": null,
     "https://api.openai.com/v1": null,
     "https://api.kimi.com:443/coding/v1": "kimi",
     "https://opencode.ai./zen/go": "opencode_go",
@@ -184,7 +192,8 @@
     "workbuddy": null,
     "codebuddy": null,
     "zcode": null,
-    "qoder": null
+    "qoder": null,
+    "stepcode": null
   },
   "userAgentValid": {
     "": true,
@@ -228,7 +237,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -260,7 +270,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -292,7 +303,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -324,7 +336,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -356,7 +369,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -391,7 +405,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -426,7 +441,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -458,7 +474,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -491,7 +508,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     }
   ],
@@ -517,7 +535,8 @@
         "workbuddy",
         "codebuddy",
         "zcode",
-        "qoder"
+        "qoder",
+        "stepcode"
       ]
     },
     {
@@ -539,6 +558,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "stepcode",
         "grokbuild",
         "opencode",
         "openclaw",
@@ -560,6 +580,7 @@
         "codex",
         "zcode",
         "qoder",
+        "stepcode",
         "gemini",
         "grokbuild",
         "opencode",
@@ -593,6 +614,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "stepcode",
         "claude-desktop",
         "codex",
         "gemini",

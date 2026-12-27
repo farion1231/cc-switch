@@ -112,6 +112,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   "claude-desktop": "https://claude.com/download",
   zcode: "https://zcode.z.ai/#all-downloads",
+  step: "https://github.com/stepfun-ai/Step-Code",
   qoder: "https://qoder.com/",
   qodercn: "https://qoder.com.cn/",
   copilot:
@@ -129,6 +130,9 @@ const opencodeV2Channels: InstallChannel[] = [
 ];
 
 const channels: Record<InstallApp, PlatformChannels> = {
+  step: {
+    windows: [packageChannel("step", "powershell", "PowerShell")],
+  },
   qoder: {
     all: [
       packageChannel("qoder", "npm", "npm"),

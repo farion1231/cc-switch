@@ -258,6 +258,28 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // 三个 Gemini 4 型号 Gemini-4 分组都有，且带 gemini 端点类型；Hydrogen 覆盖的分组最多
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.layso.ai",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-4-hydrogen",
+      },
+    },
+    baseURL: "https://api.layso.ai",
+    model: "gemini-4-hydrogen",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    description: "LAYSO AI",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:

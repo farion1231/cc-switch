@@ -29,6 +29,7 @@ export interface CodingPlanProviderEntry {
     | "ollama_cloud"
     | "mimo"
     | "openkodo"
+    | "stepfun"
     | "qwen_token_plan";
   /** UsageScriptModal 下拉显示用 */
   label: string;
@@ -120,6 +121,12 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
   {
+    // 阶跃星辰 Step Plan（国内 api.stepfun.com/step_plan，海外 api.stepfun.ai/step_plan）。
+    id: "stepfun",
+    label: "StepFun Step Plan",
+    pattern: urlHostPattern(String.raw`api\.stepfun\.(?:com|ai)`, "/step_plan"),
+  },
+  {
     // 千问AI平台 Token Plan（阿里云百炼个人订阅）。套餐 Key（sk-sp-）只授权推理，
     // 个人版额度需单独授权。预选但不默认启用，不用推理 Key 查询。
     // 只认国内站：qianwenaiapi 无地域段；aliyuncs 只认北京地域（ap-southeast-1
@@ -195,6 +202,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

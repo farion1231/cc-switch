@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Универсальный менеджер для Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode и Qoder CLI
+### Универсальный менеджер для Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI и Step Code
 
 **Переключайте API-провайдеров в один клик и управляйте MCP, Skills и промптами в одном месте — больше никакой ручной правки конфигов JSON / TOML / YAML.**
 
@@ -87,6 +87,11 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 <tr>
 <td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL"><img src="assets/partners/logos/fenno-banner.png" alt="Fenno.ai" width="150"></a></td>
 <td>Благодарим Fenno.ai за спонсорство этого проекта! Fenno.ai — стабильный и эффективный провайдер API-ретрансляции, сейчас сфокусированный на ретрансляции Codex. Он совместим с протоколами OpenAI и Anthropic и гибко используется из Codex, Claude Code, OpenCode и других популярных инструментов для программирования. Он надёжно поддерживает корпоративные нагрузки в сотни миллиардов токенов в день, с корпоративными (B2B) расчётами и выпиской счетов для отечественных и зарубежных юрлиц. Fenno.ai предлагает эксклюзивный бонус пользователям CC Switch: подпишитесь по <a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL">этой ссылке</a> на пробный тариф за $1,99 с кредитами на $50 (действует 7 дней) и получайте до 20% реферальных вознаграждений — приглашайте больше, зарабатывайте больше!</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Благодарим LAYSO AI за спонсорство этого проекта! LAYSO AI — стабильный и выгодный поставщик AI API, поддерживающий более 100 популярных ИИ-моделей, включая Claude Code, Codex, Gemini, DeepSeek, Kimi и GLM. GPT доступны с множителем от 0,025x, китайские модели — от 25% официальной цены, а контекст GPT не тарифицируется дополнительно вдвое. Также доступны выделенные линии для компаний, умная маршрутизация и выставление счетов. Для пользователей CC Switch действует эксклюзивное предложение: зарегистрируйтесь по <a href="https://www.layso.ai/?aff=ccswitch">этой ссылке</a> и при оплате первого пополнения введите промокод <strong>"ccswitch"</strong> — новые пользователи получат скидку 10%!</td>
 </tr>
 
 <tr>
@@ -236,7 +241,7 @@ TeamoRouter также предлагает корпоративные функ�
 
 **CC Switch** собирает всё это в одном десктопном приложении: выберите пресет, введите ключ и переключайтесь в один клик. При переключении заменяются только параметры подключения — адрес, ключ и модель, — поэтому плагины, хуки, MCP и добавленные вами комментарии остаются на месте.
 
-- **Одно приложение — девятнадцать инструментов** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode и Qoder CLI
+- **Одно приложение — двадцать инструментов** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI и Step Code
 - **Больше никакой ручной правки** — более 90 пресетов провайдеров, включая AWS Bedrock, NVIDIA NIM и community-ретрансляторы
 - **Напрямую, маршрутизация или агрегация — на ваш выбор** — «Напрямую» подключает инструмент прямо к провайдеру; «Маршрутизация» пересылает запросы через ваш компьютер, преобразуя форматы API и автоматически переключаясь на резерв, так что можно использовать GPT в Claude Code и Claude в Codex; «Агрегация» собирает модели нескольких провайдеров в один список моделей в Claude Code, Claude Desktop, Codex или Antigravity, и каждый запрос уходит провайдеру выбранной вами модели
 - **Единые MCP, навыки и промпты** — добавьте MCP-серверы и навыки один раз, затем выберите, в какие инструменты их синхронизировать; промпты ведутся отдельно для каждого инструмента
@@ -364,6 +369,7 @@ paru -S cc-switch-bin
 | CodeBuddy CLI | Сосуществование | – | – | Добавление | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Переключение**: одновременно активен только один провайдер; **Сосуществование**: несколько провайдеров одновременно записываются в собственный конфиг инструмента, а выбираете вы уже внутри инструмента. Карточки GitHub Copilot CLI со своими моделями (BYOK) сосуществуют, а карточка официального входа умеет только открывать терминал: она не записывает конфиг инструмента, а открытый из неё терминал запускает инструмент с параметрами этой карточки.
 - **Локальная маршрутизация**: CC Switch пересылает запросы на вашем компьютере и преобразует форматы API; см. [Локальная маршрутизация и резервное переключение](#локальная-маршрутизация-и-резервное-переключение) ниже. У Claude Desktop тоже есть режимы «Напрямую» и «Маршрутизация», он идёт через ту же локальную маршрутизацию, но без резервного переключения; провайдеры с «Сопоставлением моделей» (модели не Claude) работают только в режиме маршрутизации.
@@ -434,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>Какие ИИ-инструменты поддерживает CC Switch?</strong></summary>
 
-CC Switch поддерживает девятнадцать инструментов: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. Для каждого инструмента есть свои пресеты провайдеров и управление конфигурацией; что именно поддерживает каждый, см. в разделе [Поддерживаемые функции по инструментам](#поддерживаемые-функции-по-инструментам).
+CC Switch поддерживает двадцать инструментов: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Для каждого инструмента есть свои пресеты провайдеров и управление конфигурацией; что именно поддерживает каждый, см. в разделе [Поддерживаемые функции по инструментам](#поддерживаемые-функции-по-инструментам).
 
 </details>
 

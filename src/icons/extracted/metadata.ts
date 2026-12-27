@@ -1231,6 +1231,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
     defaultColor: "currentColor",
   },
+  layso: {
+    name: "layso",
+    displayName: "LAYSO AI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["layso", "laysoai", "layso ai", "aggregator", "gateway"],
+  },
   modelgo: {
     name: "modelgo",
     displayName: "ModelGo",

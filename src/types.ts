@@ -589,6 +589,8 @@ export interface Settings {
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
   qoderCnConfigDir?: string;
+  // 覆盖 Step Code 配置根目录（可选）
+  stepcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -933,6 +935,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  stepcode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

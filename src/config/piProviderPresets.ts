@@ -567,6 +567,32 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    providerKey: "cc-switch-layso-ai",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "LAYSO AI",
+      baseUrl: "https://api.layso.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+        piModel("openai/gpt-6.3-astra", { id: "gpt-6.3-astra" }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek-v4.1-flash",
+          thinkingProfile: "deepseekV4",
+        }),
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     providerKey: "cc-switch-modelgo",
     websiteUrl: "https://modelgo.ai",

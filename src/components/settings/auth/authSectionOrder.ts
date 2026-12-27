@@ -79,6 +79,12 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
     iconName: "qoder",
     apps: ["qoder"],
   },
+  {
+    target: "stepcode_oauth",
+    name: "Step Code",
+    iconName: "stepfun",
+    apps: ["stepcode"],
+  },
 ];
 
 const KNOWN_AUTH_TARGETS = new Set<string>(
