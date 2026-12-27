@@ -282,6 +282,36 @@ pub async fn complete_initial_setup(
     Ok(true)
 }
 
+/// 正在用 CC Switch 管着的应用：在路由模式、有当前供应商，或者（累加式）添加过供应商。
+/// 教程默认勾选用：装在探测不到的地方（WSL、自定义路径）的也不能让用户一路点下去就停用了。
+#[tauri::command]
+pub async fn get_apps_in_use(
+    state: tauri::State<'_, crate::store::AppState>,
+) -> Result<Vec<String>, AppError> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || apps_in_use(&db))
+        .await
+        .map_err(|e| AppError::Message(e.to_string()))?
+}
+
+fn apps_in_use(db: &crate::database::Database) -> Result<Vec<String>, AppError> {
+    use crate::mode::current::{is_proxy, provider_for, Purpose};
+
+    let mut ids = Vec::new();
+    for app in crate::scope::enabled_apps() {
+        // 官方卡是启动时给每个应用都放的，不算用过
+        let in_use = if app.spec().additive {
+            db.has_non_official_seed_provider(&app)?
+        } else {
+            is_proxy(&app) || provider_for(db, &app, Purpose::InUse)?.is_some()
+        };
+        if in_use {
+            ids.push(app.as_str().to_string());
+        }
+    }
+    Ok(ids)
+}
+
 /// 应用刚启用：把客户端里已有的供应商导进数据库（只读客户端文件）。
 fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
     use crate::services::provider;
@@ -1364,6 +1394,35 @@ command = "own"
         SkillService::uninstall(&state.db, "local:foo").unwrap();
         assert!(notes.exists(), "卸载后");
         assert!(!home.path().join(".cc-switch/skills/foo").exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn apps_in_use_leave_out_the_official_seeds() {
+        let home = TestHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state.db.init_default_official_providers().unwrap();
+        assert!(super::apps_in_use(&state.db).unwrap().is_empty());
+
+        // 官方卡被设为当前＝在用；累加式应用看有没有添加过供应商
+        crate::settings::set_current_provider(&AppType::Codex, Some("codex-official")).unwrap();
+        state
+            .db
+            .save_provider(
+                &AppType::OpenCode,
+                &crate::provider::Provider::with_id(
+                    "mine".into(),
+                    "Mine".into(),
+                    serde_json::json!({}),
+                    None,
+                ),
+            )
+            .unwrap();
+        assert_eq!(
+            super::apps_in_use(&state.db).unwrap(),
+            ["codex", "opencode"]
+        );
+        drop(home);
     }
 
     #[test]

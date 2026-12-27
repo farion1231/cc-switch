@@ -1531,6 +1531,7 @@ pub fn run() {
             commands::set_app_managed,
             commands::set_feature_enabled,
             commands::complete_initial_setup,
+            commands::get_apps_in_use,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
             commands::get_codex_session_compression,

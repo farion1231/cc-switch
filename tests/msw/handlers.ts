@@ -356,6 +356,7 @@ export const handlers = [
 
   // 不是全新安装：前端改走 set_app_managed / set_feature_enabled
   http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/get_apps_in_use`, () => success([])),
 
   http.post(`${TAURI_ENDPOINT}/set_app_managed`, async ({ request }) => {
     const { app, managed } = await withJson<{ app: string; managed: boolean }>(

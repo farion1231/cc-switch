@@ -93,6 +93,11 @@ export const settingsApi = {
     return await invoke("complete_initial_setup", { apps, disabledFeatures });
   },
 
+  /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */
+  async getAppsInUse(): Promise<AppId[]> {
+    return await invoke("get_apps_in_use");
+  },
+
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
   async hasCodexUnifyHistoryBackup(): Promise<boolean> {
     return await invoke("has_codex_unify_history_backup");
