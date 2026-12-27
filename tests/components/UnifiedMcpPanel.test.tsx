@@ -3,12 +3,21 @@ import {
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
+import { APP_IDS_WITH } from "@/config/appSpecs";
+import { useMcpConnectivity } from "@/hooks/useMcpConnectivity";
 import { settingsApi } from "@/lib/api";
 import type { McpApps, McpServer, McpServerSpec } from "@/types";
 import { server } from "../msw/server";
@@ -25,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   isLoading: false,
   isError: false,
   toggle: vi.fn(),
+  pendingToggle: false,
   bulkToggle: vi.fn(),
   deleteServer: vi.fn(),
   importServers: vi.fn(),
@@ -61,7 +71,11 @@ vi.mock("@/hooks/useMcp", () => ({
     isFetching: false,
     refetch: mocks.scan,
   }),
-  useToggleMcpApp: () => ({ mutateAsync: mocks.toggle, isPending: false }),
+  useToggleMcpApp: () => ({
+    mutateAsync: mocks.toggle,
+    isPending: mocks.pendingToggle,
+    variables: { serverId: "alpha", app: "claude", enabled: true },
+  }),
   useBulkToggleMcpApp: () => ({
     mutateAsync: mocks.bulkToggle,
     isPending: false,
@@ -86,7 +100,7 @@ vi.mock("@/components/mcp/useVisibleAppIds", () => ({
 }));
 
 vi.mock("@/hooks/useMcpConnectivity", () => ({
-  useMcpConnectivity: () => mocks.connectivity,
+  useMcpConnectivity: vi.fn(() => mocks.connectivity),
 }));
 
 vi.mock("@/components/mcp/McpFormModal", () => ({
@@ -160,6 +174,7 @@ const rowNames = () =>
 
 describe("UnifiedMcpPanel", () => {
   beforeEach(() => {
+    sessionStorage.clear();
     mocks.discovery = { servers: [], failedApps: [] };
     mocks.discoveryError = false;
     mocks.scan.mockReset().mockResolvedValue({ data: mocks.discovery });
@@ -172,6 +187,7 @@ describe("UnifiedMcpPanel", () => {
     mocks.connectivity.canCheck = true;
     mocks.connectivity.checkAll.mockReset();
     mocks.connectivity.checkServer.mockReset();
+    mocks.pendingToggle = false;
     mocks.toggle.mockReset().mockResolvedValue(true);
     mocks.bulkToggle.mockReset().mockImplementation(async ({ serverIds }) => ({
       succeeded: serverIds,
@@ -310,6 +326,43 @@ describe("UnifiedMcpPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("only allows automatic checks after opting in for this session", async () => {
+    mocks.serversMap = {
+      alpha: makeServer("alpha", { apps: { claude: true } }),
+    };
+    const openSetting = async () => {
+      await userEvent.click(
+        screen.getByRole("button", { name: "mcpPage.moreActions" }),
+      );
+      return screen.findByRole("menuitemcheckbox", {
+        name: /mcpPage.autoCheck/,
+      });
+    };
+    const expectAutoCheck = (autoCheck: boolean) =>
+      expect(useMcpConnectivity).toHaveBeenLastCalledWith(mocks.serversMap, {
+        autoCheck,
+      });
+
+    const initial = renderPanel();
+    expectAutoCheck(false);
+    const checkbox = await openSetting();
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveTextContent("mcpPage.autoCheckHint");
+    await userEvent.click(checkbox);
+    expectAutoCheck(true);
+    initial.unmount();
+
+    const reloaded = renderPanel();
+    expectAutoCheck(true);
+    const optedIn = await openSetting();
+    expect(optedIn).toBeChecked();
+    await userEvent.click(optedIn);
+    expectAutoCheck(false);
+    reloaded.unmount();
+    renderPanel();
+    expectAutoCheck(false);
+  });
+
   it("disables the page check while a check runs or nothing is enabled", () => {
     mocks.serversMap = {
       alpha: makeServer("alpha", { apps: { claude: true } }),
@@ -345,6 +398,181 @@ describe("UnifiedMcpPanel", () => {
     ).toHaveLength(3);
   });
 
+  it("keeps name and action columns outside the horizontal scroll viewport", () => {
+    mocks.serversMap = { alpha: makeServer("alpha") };
+    mocks.visibleApps = [...APP_IDS_WITH.mcp];
+    renderPanel();
+
+    const matrix = screen.getByTestId("mcp-matrix");
+    expect(matrix).toHaveClass("overflow-hidden");
+
+    const verticalScroll = matrix.firstElementChild as HTMLElement;
+    expect(verticalScroll).toHaveClass("overflow-y-auto", "overflow-x-hidden");
+
+    const appsViewport = screen.getByTestId("mcp-apps-viewport");
+    expect(appsViewport).toHaveClass("overflow-x-clip");
+    expect(appsViewport.style.flex).toBe(
+      `0 1 ${APP_IDS_WITH.mcp.length * 36}px`,
+    );
+
+    const headerRow = appsViewport.parentElement as HTMLElement;
+    const headerName = headerRow.firstElementChild as HTMLElement;
+    expect(headerName.style.flex).toBe("1 0 256px");
+
+    const row = within(
+      screen.getByRole("list", { name: "mcpPage.listLabel" }),
+    ).getByRole("listitem");
+    const rowName = row.firstElementChild as HTMLElement;
+    const rowAppsViewport = within(row).getByTestId("mcp-row-apps-viewport");
+    const rowActions = row.lastElementChild as HTMLElement;
+    expect(rowName.style.flex).toBe("1 0 256px");
+    expect(rowAppsViewport).toHaveClass(
+      "no-scrollbar",
+      "overflow-x-auto",
+      "overflow-y-hidden",
+    );
+    expect(rowActions).toHaveClass("w-20", "shrink-0");
+    expect(
+      within(rowActions).getByRole("button", { name: "mcpPage.editAria" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rowActions).getByRole("button", { name: "mcpPage.rowMoreAria" }),
+    ).toBeInTheDocument();
+  });
+
+  function mockOverflow() {
+    const viewportWidth = 300;
+    class MockResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        Object.defineProperty(target, "clientWidth", {
+          configurable: true,
+          get: () => viewportWidth,
+        });
+        this.callback([], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+  }
+
+  it("ignores echoed scroll events and focus from a portalled column menu", async () => {
+    mockOverflow();
+    try {
+      mocks.serversMap = {
+        alpha: makeServer("alpha"),
+        beta: makeServer("beta"),
+      };
+      mocks.visibleApps = [...APP_IDS_WITH.mcp];
+      renderPanel();
+      const viewport = screen.getByTestId("mcp-apps-viewport");
+      const scrollbar = screen.getByTestId("mcp-apps-scrollbar");
+      const [first, second] = screen.getAllByTestId("mcp-row-apps-viewport");
+      Object.defineProperties(scrollbar, {
+        clientWidth: { value: 300 },
+        scrollWidth: { value: 612 },
+      });
+      scrollbar.scrollLeft = 200;
+      fireEvent.scroll(scrollbar);
+      expect(first.scrollLeft).toBe(200);
+      expect(second.scrollLeft).toBe(200);
+      const read = vi.fn(() => 200);
+      Object.defineProperty(second, "scrollLeft", {
+        configurable: true,
+        get: read,
+      });
+      fireEvent.scroll(first);
+      expect(read).not.toHaveBeenCalled();
+      Reflect.deleteProperty(second, "scrollLeft");
+
+      vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(280, 0, 300, 44),
+      );
+      const columns = within(viewport).getAllByRole("button", {
+        name: /appMatrix.columnAria/,
+      });
+      await userEvent.click(columns[6]);
+      const action = screen.getByRole("button", {
+        name: "appMatrix.pop.enableRest",
+      });
+      vi.spyOn(action, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(20, 48, 120, 32),
+      );
+      fireEvent.focusIn(action);
+      expect(scrollbar.scrollLeft).toBe(200);
+      expect(first.scrollLeft).toBe(200);
+
+      vi.spyOn(columns[0], "getBoundingClientRect").mockReturnValue(
+        new DOMRect(80, 0, 34, 40),
+      );
+      fireEvent.focusIn(columns[0]);
+      expect(scrollbar.scrollLeft).toBe(0);
+      expect(second.scrollLeft).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows a scoped horizontal scrollbar, syncs row native scroll, and supports middle-button header drag", () => {
+    mockOverflow();
+    try {
+      mocks.serversMap = { alpha: makeServer("alpha") };
+      mocks.visibleApps = [...APP_IDS_WITH.mcp];
+      const { unmount } = renderPanel();
+
+      const matrix = screen.getByTestId("mcp-matrix");
+      const headerViewport = screen.getByTestId("mcp-apps-viewport");
+      const rowViewport = screen.getByTestId("mcp-row-apps-viewport");
+      const scrollbar = screen.getByTestId("mcp-apps-scrollbar");
+      const barRow = scrollbar.parentElement as HTMLElement;
+      expect((barRow.firstElementChild as HTMLElement).style.flex).toBe(
+        "1 0 256px",
+      );
+      expect(barRow.lastElementChild).toHaveClass("w-20", "shrink-0");
+      expect((scrollbar.firstElementChild as HTMLElement).style.width).toBe(
+        `${APP_IDS_WITH.mcp.length * 36}px`,
+      );
+
+      scrollbar.scrollLeft = 120;
+      fireEvent.scroll(scrollbar);
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
+        "120px",
+      );
+      expect(rowViewport.scrollLeft).toBe(120);
+
+      rowViewport.scrollLeft = 180;
+      fireEvent.scroll(rowViewport);
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
+        "180px",
+      );
+      expect(scrollbar.scrollLeft).toBe(180);
+
+      fireEvent.mouseDown(headerViewport, { button: 1, clientX: 200 });
+      fireEvent.mouseMove(window, { clientX: 250 });
+      fireEvent.mouseUp(window, { button: 1 });
+      expect(matrix.style.getPropertyValue("--matrix-apps-scroll-x")).toBe(
+        "230px",
+      );
+      expect(scrollbar.scrollLeft).toBe(230);
+      expect(rowViewport.scrollLeft).toBe(230);
+
+      unmount();
+
+      mocks.visibleApps = ["claude", "codex", "gemini"];
+      renderPanel();
+      expect(
+        screen.queryByTestId("mcp-apps-scrollbar"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("highlights a column for its cells but shows the app name only when hovering the header", async () => {
     const user = userEvent.setup();
     mocks.serversMap = { alpha: makeServer("alpha") };
@@ -369,7 +597,9 @@ describe("UnifiedMcpPanel", () => {
     expect(screen.queryByTestId("matrix-column-name")).not.toBeInTheDocument();
 
     await user.hover(columns[1]);
-    expect(screen.getByTestId("matrix-column-name")).toHaveTextContent("Codex");
+    const name = screen.getByTestId("matrix-column-name");
+    expect(name).toHaveTextContent("Codex");
+    expect(screen.getByTestId("mcp-apps-viewport")).not.toContainElement(name);
     await user.unhover(columns[1]);
     expect(screen.queryByTestId("matrix-column-name")).not.toBeInTheDocument();
 
@@ -515,6 +745,20 @@ describe("UnifiedMcpPanel", () => {
       });
     },
   );
+
+  it("shows a pending enablement only in the matrix, not in connectivity", () => {
+    mocks.serversMap = { alpha: makeServer("alpha") };
+    mocks.pendingToggle = true;
+    renderPanel();
+
+    expect(
+      screen.getByRole("button", { name: "appMatrix.cell.on" }),
+    ).toBeInTheDocument();
+    expect(useMcpConnectivity).toHaveBeenLastCalledWith(
+      { alpha: makeServer("alpha") },
+      { autoCheck: false },
+    );
+  });
 
   it("marks a failed write with a warning and retries the wanted state", async () => {
     mocks.serversMap = { serena: makeServer("serena") };

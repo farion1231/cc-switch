@@ -16,6 +16,7 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { Notice, NoticeSlot } from "@/components/ui/notice";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -50,6 +51,7 @@ import { cn } from "@/lib/utils";
 import McpFormModal from "./McpFormModal";
 import { McpDiscoveryImportDialog } from "./McpDiscoveryImportDialog";
 import {
+  MatrixAppsScrollbar,
   MatrixCell,
   MatrixColumnHeader,
   MatrixColumnHighlight,
@@ -58,6 +60,7 @@ import {
   ompDiscoveryColumnNote,
   resolveBulkScope,
   showUndoToast,
+  useAppMatrixScroll,
 } from "./AppMatrix";
 import { DisclosureButton, V7ConfirmDialog, V7Dialog } from "./formBits";
 import { summaryOf } from "./mcpDraft";
@@ -151,6 +154,22 @@ interface WriteFailure {
 
 const failKey = (id: string, app: AppIdWith<"mcp">) => `${id}\u0000${app}`;
 
+// 名称列保底宽度（含 ps-4 左侧内边距）
+const NAME_COLUMN_MIN_WIDTH = 256;
+const NAME_COLUMN_STYLE: React.CSSProperties = {
+  flex: `1 0 ${NAME_COLUMN_MIN_WIDTH}px`,
+};
+
+const AUTO_CHECK_KEY = "cc-switch:mcp-auto-check:v1";
+
+function readAutoCheck() {
+  try {
+    return sessionStorage.getItem(AUTO_CHECK_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 interface UnifiedMcpPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
 }
@@ -207,7 +226,19 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   );
   const showDiscoveryFailure =
     discovery.isError || discoveryFailedApps.length > 0;
-  const connectivity = useMcpConnectivity(isError ? undefined : serversMap);
+  const [autoCheck, setAutoCheck] = useState(readAutoCheck);
+  const connectivity = useMcpConnectivity(isError ? undefined : serversMap, {
+    autoCheck,
+  });
+  const changeAutoCheck = (enabled: boolean) => {
+    setAutoCheck(enabled);
+    try {
+      if (enabled) sessionStorage.setItem(AUTO_CHECK_KEY, "true");
+      else sessionStorage.removeItem(AUTO_CHECK_KEY);
+    } catch {
+      // Without session storage the choice applies only to this mount.
+    }
+  };
   const toggleAppMutation = useToggleMcpApp();
   const bulkToggleAppMutation = useBulkToggleMcpApp();
   const deleteServerMutation = useDeleteMcpServer();
@@ -265,10 +296,21 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     setWritePending(false);
   };
 
+  // Keep optimistic toggles in the matrix. Connectivity probes can run commands.
+  const pendingToggle = toggleAppMutation.isPending
+    ? toggleAppMutation.variables
+    : undefined;
   const serverEntries = useMemo((): Array<[string, McpServer]> => {
     if (!serversMap) return [];
-    return Object.entries(serversMap);
-  }, [serversMap]);
+    if (!pendingToggle) return Object.entries(serversMap);
+    const { serverId, app, enabled } = pendingToggle;
+    const server = serversMap[serverId];
+    if (!server) return Object.entries(serversMap);
+    return Object.entries({
+      ...serversMap,
+      [serverId]: { ...server, apps: { ...server.apps, [app]: enabled } },
+    });
+  }, [serversMap, pendingToggle]);
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
   const filteredServerEntries = useMemo(() => {
@@ -653,6 +695,10 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
   const hasServers = serverEntries.length > 0;
   const showList = !isLoading && !isError && hasServers;
+  const matrixScroll = useAppMatrixScroll({
+    active: showList,
+    appCount: appIds.length,
+  });
 
   return (
     <>
@@ -728,6 +774,20 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                 >
                   {t("mcpPage.copyAll")}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={autoCheck}
+                  onCheckedChange={changeAutoCheck}
+                  disabled={controlsDisabled}
+                  className="max-w-[320px] items-start"
+                >
+                  <span className="flex flex-col gap-1">
+                    <span>{t("mcpPage.autoCheck")}</span>
+                    <span className="text-caption text-fg-2">
+                      {t("mcpPage.autoCheckHint")}
+                    </span>
+                  </span>
+                </DropdownMenuCheckboxItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -923,46 +983,66 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </div>
           ) : (
             <div
+              ref={matrixScroll.matrixRef}
               data-testid="mcp-matrix"
-              className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+              onWheel={matrixScroll.handleMatrixWheel}
+              className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface"
             >
               <MatrixColumnHighlight>
-                <div className="min-w-[560px]">
-                  <div className="sticky top-0 z-10 flex h-11 items-center border-b border-border bg-subtle pe-2 ps-4">
-                    <span className="min-w-0 flex-1 text-caption font-semibold text-fg-2">
-                      {t("mcpPage.columnName")}
+                {/* 应用列多、窗口窄时仅中间应用列横向滚动，底部横向滚动条也只落在应用列区域下方 */}
+                <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-stable">
+                  <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle">
+                    <span
+                      style={NAME_COLUMN_STYLE}
+                      className="flex min-w-0 items-center self-stretch pe-3 ps-4 text-caption font-semibold text-fg-2"
+                    >
+                      <span className="min-w-0 truncate">
+                        {t("mcpPage.columnName")}
+                      </span>
                     </span>
-                    <div className="flex shrink-0">
-                      {appIds.map((app) => {
-                        const enabledCount = serverEntries.filter(
-                          ([, server]) => server.apps[app],
-                        ).length;
-                        const scopeEnabled = scope.rows.filter(
-                          ([, server]) => server.apps[app],
-                        ).length;
-                        const scopeFailed = scope.rows.filter(
-                          ([id]) => fails[failKey(id, app)],
-                        ).length;
-                        return (
-                          <MatrixColumnHeader
-                            key={app}
-                            app={app}
-                            enabledCount={enabledCount}
-                            totalCount={serverEntries.length}
-                            scopeTotal={scope.rows.length}
-                            scopeEnabled={scopeEnabled}
-                            scopeFailed={scopeFailed}
-                            scopeKind={scope.kind}
-                            noun={noun}
-                            disabled={controlsDisabled}
-                            {...ompDiscoveryColumnNote(app, t)}
-                            onEnableRest={() => void handleBulk(app, true)}
-                            onDisableAll={() => void handleBulk(app, false)}
-                          />
-                        );
-                      })}
+                    <div
+                      ref={matrixScroll.appsViewportRef}
+                      data-testid="mcp-apps-viewport"
+                      style={matrixScroll.appsViewportStyle}
+                      onMouseDown={matrixScroll.handleHeaderAppsMouseDown}
+                      onFocusCapture={matrixScroll.handleHeaderAppsFocusCapture}
+                      className="flex h-full min-w-0 items-center overflow-x-clip"
+                    >
+                      <div
+                        style={matrixScroll.headerAppsTrackStyle}
+                        className="flex shrink-0"
+                      >
+                        {appIds.map((app) => {
+                          const enabledCount = serverEntries.filter(
+                            ([, server]) => server.apps[app],
+                          ).length;
+                          const scopeEnabled = scope.rows.filter(
+                            ([, server]) => server.apps[app],
+                          ).length;
+                          const scopeFailed = scope.rows.filter(
+                            ([id]) => fails[failKey(id, app)],
+                          ).length;
+                          return (
+                            <MatrixColumnHeader
+                              key={app}
+                              app={app}
+                              enabledCount={enabledCount}
+                              totalCount={serverEntries.length}
+                              scopeTotal={scope.rows.length}
+                              scopeEnabled={scopeEnabled}
+                              scopeFailed={scopeFailed}
+                              scopeKind={scope.kind}
+                              noun={noun}
+                              disabled={controlsDisabled}
+                              {...ompDiscoveryColumnNote(app, t)}
+                              onEnableRest={() => void handleBulk(app, true)}
+                              onDisableAll={() => void handleBulk(app, false)}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
-                    <span aria-hidden="true" className="w-16 shrink-0" />
+                    <span aria-hidden="true" className="w-20 shrink-0" />
                   </div>
 
                   {filteredServerEntries.length === 0 ? (
@@ -1012,11 +1092,14 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                             key={id}
                             onClick={() => openEdit(id)}
                             className={cn(
-                              "flex h-14 cursor-pointer items-center pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+                              "flex h-14 cursor-pointer items-center transition-colors duration-150 hover:bg-subtle",
                               index > 0 && "border-t border-border",
                             )}
                           >
-                            <div className="flex min-w-0 flex-1 flex-col pe-3">
+                            <div
+                              style={NAME_COLUMN_STYLE}
+                              className="flex min-w-0 flex-col pe-3 ps-4"
+                            >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   role="img"
@@ -1094,34 +1177,50 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                 )}
                               </div>
                             </div>
-                            <div className="flex shrink-0">
-                              {appIds.map((app) => {
-                                const failure = fails[failKey(id, app)];
-                                const on = Boolean(server.apps[app]);
-                                const state = failure
-                                  ? "fail"
-                                  : on
-                                    ? "on"
-                                    : "off";
-                                return (
-                                  <MatrixCell
-                                    key={app}
-                                    app={app}
-                                    state={state}
-                                    disabled={controlsDisabled}
-                                    label={t(`appMatrix.cell.${state}`, {
-                                      name: id,
-                                      app: APP_DISPLAY_NAME[app],
-                                    })}
-                                    onClick={() =>
-                                      handleCellClick(id, server, app)
-                                    }
-                                  />
-                                );
-                              })}
+                            <div
+                              ref={(el) =>
+                                matrixScroll.setRowAppsViewport(id, el)
+                              }
+                              data-testid="mcp-row-apps-viewport"
+                              data-matrix-scroll-native="true"
+                              style={matrixScroll.appsViewportStyle}
+                              onScroll={(event) =>
+                                matrixScroll.syncAppsScrollLeft(
+                                  event.currentTarget.scrollLeft,
+                                  event.currentTarget,
+                                )
+                              }
+                              className="no-scrollbar flex h-full min-w-0 items-center overflow-x-auto overflow-y-hidden"
+                            >
+                              <div className="flex shrink-0">
+                                {appIds.map((app) => {
+                                  const failure = fails[failKey(id, app)];
+                                  const on = Boolean(server.apps[app]);
+                                  const state = failure
+                                    ? "fail"
+                                    : on
+                                      ? "on"
+                                      : "off";
+                                  return (
+                                    <MatrixCell
+                                      key={app}
+                                      app={app}
+                                      state={state}
+                                      disabled={controlsDisabled}
+                                      label={t(`appMatrix.cell.${state}`, {
+                                        name: id,
+                                        app: APP_DISPLAY_NAME[app],
+                                      })}
+                                      onClick={() =>
+                                        handleCellClick(id, server, app)
+                                      }
+                                    />
+                                  );
+                                })}
+                              </div>
                             </div>
                             <div
-                              className="flex w-16 shrink-0 justify-end gap-1"
+                              className="flex w-20 shrink-0 items-center justify-end gap-1 pe-2"
                               onClick={(event) => event.stopPropagation()}
                             >
                               <HoverTip content={t("common.edit")}>
@@ -1219,6 +1318,17 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                     </ul>
                   )}
                 </div>
+                {matrixScroll.hasAppsOverflow && (
+                  <MatrixAppsScrollbar
+                    scrollRef={matrixScroll.appsHScrollRef}
+                    testId="mcp-apps-scrollbar"
+                    leftStyle={NAME_COLUMN_STYLE}
+                    appsViewportStyle={matrixScroll.appsViewportStyle}
+                    appsTotalWidth={matrixScroll.appsTotalWidth}
+                    rightClassName="w-20"
+                    onScroll={matrixScroll.syncAppsScrollLeft}
+                  />
+                )}
               </MatrixColumnHighlight>
             </div>
           )}

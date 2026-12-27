@@ -72,6 +72,7 @@ import { copyText } from "@/lib/clipboard";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
 import {
+  MatrixAppsScrollbar,
   MatrixCell,
   MatrixColumnHeader,
   MatrixColumnHighlight,
@@ -80,6 +81,7 @@ import {
   ompDiscoveryColumnNote,
   resolveBulkScope,
   showUndoToast,
+  useAppMatrixScroll,
 } from "@/components/mcp/AppMatrix";
 import { V7ConfirmDialog } from "@/components/mcp/formBits";
 import { useVisibleAppIds } from "@/components/mcp/useVisibleAppIds";
@@ -101,11 +103,11 @@ import { APP_IDS_WITH } from "@/config/appSpecs";
 
 const BACKUP_DIR = "~/.cc-switch/skill-backups";
 
-// 表格最小宽度 = 勾选框 + 名称栏保底 + 每个应用一列（MatrixCell 的 w-9）+ 行尾「⋯」（w-10）+ 左右内边距
-const NAME_MIN_WIDTH = 240;
-const APP_COLUMN_WIDTH = 36;
-const matrixMinWidth = (appCount: number) =>
-  8 + 24 + 8 + NAME_MIN_WIDTH + appCount * APP_COLUMN_WIDTH + 40 + 8;
+// 左侧选择框 + 名称列保底宽度（ps-2 8px + w-6 24px + ms-2 8px + 名称区 240px）
+const SKILLS_NAME_COLUMN_MIN_WIDTH = 280;
+const SKILLS_NAME_COLUMN_STYLE: React.CSSProperties = {
+  flex: `1 0 ${SKILLS_NAME_COLUMN_MIN_WIDTH}px`,
+};
 
 type SkillsView = "installed" | "repos" | "skillssh";
 type StatusFilter = "all" | "updates" | "none" | `app:${AppId}`;
@@ -1240,6 +1242,13 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   );
 
   // ─── 渲染：已安装段 ─────────────────────────────────────────────────
+  const showInstalledMatrix =
+    view === "installed" && !isLoading && !isError && nInstalled > 0;
+  const matrixScroll = useAppMatrixScroll({
+    active: showInstalledMatrix,
+    appCount: appIds.length,
+  });
+
   const statusLabel = (value: StatusFilter) => {
     if (value === "updates") return t("skillsPage.filter.updates");
     if (value === "none") return t("skillsPage.filter.none");
@@ -1317,14 +1326,19 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       filteredSkills.length > 0 && nVisibleSelected === filteredSkills.length;
     return (
       <div
+        ref={matrixScroll.matrixRef}
         data-testid="skills-matrix"
-        className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
+        onWheel={matrixScroll.handleMatrixWheel}
+        className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-border bg-surface"
       >
         <MatrixColumnHighlight>
-          {/* 应用列多、窗口窄时整张表横向滚动；名称一栏钉在左边，不跟着被挤掉 */}
-          <div style={{ minWidth: matrixMinWidth(appIds.length) }}>
-            <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle pe-2">
-              <div className="sticky left-0 z-10 flex min-w-0 flex-1 items-center self-stretch bg-subtle ps-2">
+          {/* 应用列多、窗口窄时仅中间应用列横向滚动，底部横向滚动条也只落在应用列区域下方 */}
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scroll-stable">
+            <div className="sticky top-0 z-20 flex h-11 items-center border-b border-border bg-subtle">
+              <div
+                style={SKILLS_NAME_COLUMN_STYLE}
+                className="flex min-w-0 items-center self-stretch ps-2"
+              >
                 <span className="flex w-6 shrink-0 justify-center">
                   <Checkbox
                     aria-label={t("skillsPage.selectAllAria")}
@@ -1353,61 +1367,73 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                   {t("mcpPage.columnName")}
                 </span>
               </div>
-              <div className="flex shrink-0">
-                {appIds.map((app) => {
-                  const isPi = app === "pi";
-                  const onInScope = scope.rows.filter(
-                    (skill) => skill.apps[app],
-                  ).length;
-                  const appFilter: StatusFilter = `app:${app}`;
-                  return (
-                    <MatrixColumnHeader
-                      key={app}
-                      app={app}
-                      enabledCount={
-                        installedSkills.filter((skill) => skill.apps[app])
-                          .length
-                      }
-                      totalCount={nInstalled}
-                      scopeTotal={scope.rows.length}
-                      scopeEnabled={onInScope}
-                      scopeFailed={
-                        scope.rows.filter(
-                          (skill) => fails[failKey(skill.id, app)],
-                        ).length
-                      }
-                      scopeKind={scope.kind}
-                      noun={noun}
-                      disabled={controlsDisabled}
-                      title={isPi ? t("skillsPage.piColumnTitle") : undefined}
-                      help={
-                        isPi
-                          ? {
-                              title: t("skillsPage.piHelpTitle"),
-                              body: t("skillsPage.piHelp"),
-                            }
-                          : undefined
-                      }
-                      {...ompDiscoveryColumnNote(app, t)}
-                      extraAction={{
-                        label:
-                          statusFilter === appFilter
-                            ? t("skillsPage.pop.showAll")
-                            : t("skillsPage.pop.onlyApp", {
-                                app: APP_DISPLAY_NAME[app],
-                              }),
-                        onClick: () =>
-                          setStatusFilter(
-                            statusFilter === appFilter ? "all" : appFilter,
-                          ),
-                      }}
-                      onEnableRest={() => handleColumnBulk(app, true)}
-                      onDisableAll={() => handleColumnBulk(app, false)}
-                    />
-                  );
-                })}
+              <div
+                ref={matrixScroll.appsViewportRef}
+                data-testid="skills-apps-viewport"
+                style={matrixScroll.appsViewportStyle}
+                onMouseDown={matrixScroll.handleHeaderAppsMouseDown}
+                onFocusCapture={matrixScroll.handleHeaderAppsFocusCapture}
+                className="flex h-full min-w-0 items-center overflow-x-clip"
+              >
+                <div
+                  style={matrixScroll.headerAppsTrackStyle}
+                  className="flex shrink-0"
+                >
+                  {appIds.map((app) => {
+                    const isPi = app === "pi";
+                    const onInScope = scope.rows.filter(
+                      (skill) => skill.apps[app],
+                    ).length;
+                    const appFilter: StatusFilter = `app:${app}`;
+                    return (
+                      <MatrixColumnHeader
+                        key={app}
+                        app={app}
+                        enabledCount={
+                          installedSkills.filter((skill) => skill.apps[app])
+                            .length
+                        }
+                        totalCount={nInstalled}
+                        scopeTotal={scope.rows.length}
+                        scopeEnabled={onInScope}
+                        scopeFailed={
+                          scope.rows.filter(
+                            (skill) => fails[failKey(skill.id, app)],
+                          ).length
+                        }
+                        scopeKind={scope.kind}
+                        noun={noun}
+                        disabled={controlsDisabled}
+                        title={isPi ? t("skillsPage.piColumnTitle") : undefined}
+                        help={
+                          isPi
+                            ? {
+                                title: t("skillsPage.piHelpTitle"),
+                                body: t("skillsPage.piHelp"),
+                              }
+                            : undefined
+                        }
+                        {...ompDiscoveryColumnNote(app, t)}
+                        extraAction={{
+                          label:
+                            statusFilter === appFilter
+                              ? t("skillsPage.pop.showAll")
+                              : t("skillsPage.pop.onlyApp", {
+                                  app: APP_DISPLAY_NAME[app],
+                                }),
+                          onClick: () =>
+                            setStatusFilter(
+                              statusFilter === appFilter ? "all" : appFilter,
+                            ),
+                        }}
+                        onEnableRest={() => handleColumnBulk(app, true)}
+                        onDisableAll={() => handleColumnBulk(app, false)}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-              <span aria-hidden="true" className="w-10 shrink-0" />
+              <span aria-hidden="true" className="w-12 shrink-0" />
             </div>
 
             {filteredSkills.length === 0 ? (
@@ -1469,6 +1495,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     skill={skill}
                     first={index === 0}
                     appIds={appIds}
+                    appsViewportStyle={matrixScroll.appsViewportStyle}
+                    setRowAppsViewport={matrixScroll.setRowAppsViewport}
+                    onRowAppsScroll={matrixScroll.syncAppsScrollLeft}
                     checked={selected.has(skill.id)}
                     hasUpdate={Boolean(updatesMap[skill.id])}
                     missing={missingIdSet.has(skill.id)}
@@ -1516,6 +1545,17 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               </ul>
             )}
           </div>
+          {matrixScroll.hasAppsOverflow && (
+            <MatrixAppsScrollbar
+              scrollRef={matrixScroll.appsHScrollRef}
+              testId="skills-apps-scrollbar"
+              leftStyle={SKILLS_NAME_COLUMN_STYLE}
+              appsViewportStyle={matrixScroll.appsViewportStyle}
+              appsTotalWidth={matrixScroll.appsTotalWidth}
+              rightClassName="w-12"
+              onScroll={matrixScroll.syncAppsScrollLeft}
+            />
+          )}
         </MatrixColumnHighlight>
       </div>
     );
@@ -2060,6 +2100,9 @@ interface InstalledRowProps {
   skill: InstalledSkill;
   first: boolean;
   appIds: AppId[];
+  appsViewportStyle: React.CSSProperties;
+  setRowAppsViewport: (id: string, el: HTMLDivElement | null) => void;
+  onRowAppsScroll: (scrollLeft: number, source: HTMLElement) => void;
   checked: boolean;
   hasUpdate: boolean;
   isUpdating: boolean;
@@ -2086,6 +2129,9 @@ function InstalledRow({
   skill,
   first,
   appIds,
+  appsViewportStyle,
+  setRowAppsViewport,
+  onRowAppsScroll,
   checked,
   hasUpdate,
   missing,
@@ -2117,7 +2163,7 @@ function InstalledRow({
       id={`sk-row-${skill.id}`}
       tabIndex={-1}
       className={cn(
-        "group relative flex h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
+        "relative flex h-14 items-center outline-none transition-colors duration-150 hover:bg-subtle",
         !first && "border-t border-border",
         // 黄色垫在内容下面的一层，靠它的透明度闪
         highlighted &&
@@ -2129,14 +2175,9 @@ function InstalledRow({
         }
       }}
     >
-      {/* 横向滚动时这一块钉在左边，自带底色盖住滚过去的应用列；
-          底色会挡住行上的闪烁层，所以这里自己再垫一层同步闪 */}
       <div
-        className={cn(
-          "sticky left-0 z-[1] flex min-w-0 flex-1 items-center self-stretch bg-surface ps-2 transition-colors duration-150 group-hover:bg-subtle",
-          highlighted &&
-            "isolate before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-warning-soft before:opacity-0 before:content-[''] before:animate-row-flash motion-reduce:before:animate-row-fade",
-        )}
+        style={SKILLS_NAME_COLUMN_STYLE}
+        className="flex min-w-0 items-center ps-2"
       >
         <span className="flex w-6 shrink-0 justify-center">
           <input
@@ -2233,28 +2274,39 @@ function InstalledRow({
           )}
         </div>
       </div>
-      <div className="flex shrink-0">
-        {appIds.map((app) => {
-          const fail = fails[failKey(skill.id, app)];
-          const on = Boolean(skill.apps[app]);
-          const state = fail ? "fail" : on ? "on" : "off";
-          return (
-            <MatrixCell
-              key={app}
-              app={app}
-              state={state}
-              disabled={disabled}
-              label={t(`appMatrix.cell.${state}`, {
-                name: skill.name,
-                app: APP_DISPLAY_NAME[app],
-              })}
-              onClick={() => onCell(app)}
-            />
-          );
-        })}
+      <div
+        ref={(el) => setRowAppsViewport(skill.id, el)}
+        data-testid="skills-row-apps-viewport"
+        data-matrix-scroll-native="true"
+        style={appsViewportStyle}
+        onScroll={(event) =>
+          onRowAppsScroll(event.currentTarget.scrollLeft, event.currentTarget)
+        }
+        className="no-scrollbar flex h-full min-w-0 items-center overflow-x-auto overflow-y-hidden"
+      >
+        <div className="flex shrink-0">
+          {appIds.map((app) => {
+            const fail = fails[failKey(skill.id, app)];
+            const on = Boolean(skill.apps[app]);
+            const state = fail ? "fail" : on ? "on" : "off";
+            return (
+              <MatrixCell
+                key={app}
+                app={app}
+                state={state}
+                disabled={disabled}
+                label={t(`appMatrix.cell.${state}`, {
+                  name: skill.name,
+                  app: APP_DISPLAY_NAME[app],
+                })}
+                onClick={() => onCell(app)}
+              />
+            );
+          })}
+        </div>
       </div>
       {/* 行尾「⋯」：更新已经是第一行的「可更新」徽标，这里放打开文档、打开目录和单个卸载 */}
-      <div className="flex w-10 shrink-0 justify-end">
+      <div className="flex w-12 shrink-0 items-center justify-end pe-2">
         <DropdownMenu>
           <HoverTip content={t("common.more")}>
             <DropdownMenuTrigger asChild>

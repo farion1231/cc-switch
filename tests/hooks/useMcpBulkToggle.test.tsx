@@ -127,6 +127,8 @@ describe("MCP management mutation hooks", () => {
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false } },
     });
+    const saved = { alpha: { apps: { claude: false } } };
+    queryClient.setQueryData(["mcp", "all"], saved);
     const invalidateSpy = vi
       .spyOn(queryClient, "invalidateQueries")
       .mockImplementation(() => invalidationPending);
@@ -145,6 +147,9 @@ describe("MCP management mutation hooks", () => {
 
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(1));
     expect(result.current.isPending).toBe(true);
+
+    // The connectivity hook must not see an enablement before the refetch.
+    expect(queryClient.getQueryData(["mcp", "all"])).toEqual(saved);
 
     releaseInvalidation?.();
     await act(async () => {
