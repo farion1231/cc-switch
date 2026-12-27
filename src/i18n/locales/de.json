@@ -4587,6 +4587,8 @@
     "piColumnTitle": "Pi liest auch ~/.agents/skills, daher sind nicht ausgewählte Skills in diesem Pfad weiterhin direkt verfügbar",
     "piHelpTitle": "Wie Pi als aktiviert zählt",
     "piHelp": "Pi liest auch ~/.agents/skills, daher sind nicht ausgewählte Skills in diesem Pfad weiterhin direkt verfügbar.",
+    "stepcodeHelpTitle": "Welche Skills Step Code tatsächlich lädt",
+    "stepcodeHelp": "Step Code liest auch ~/.claude/skills und ~/.agents/skills, daher bleiben Skills in diesen Ordnern verfügbar, auch wenn sie hier nicht ausgewählt sind. Damit sie nicht geladen werden, fügen Sie am Anfang von ~/.stepcode/config.toml diese Zeile ein: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Nur in {{app}} aktivierte anzeigen",
       "showAll": "Alle Skills anzeigen"
@@ -5303,6 +5305,7 @@
       "reservedStepKey": "„step“ ist für den integrierten Anbieter von Step Code reserviert. Verwenden Sie einen anderen Anbieterschlüssel.",
       "unavailableDefaultModel": "Step Code verwendet für diese Modell-ID das integrierte Konto. Wählen Sie ein anderes Standardmodell.",
       "renameProvider": "Step-Code-Anbieterschlüssel können nicht umbenannt werden.",
+      "sseUnsupported": "Step Code unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP).",
       "providerMissing": "Dieser Step-Code-Anbieter ist nicht mehr gespeichert."
     },
     "official": {

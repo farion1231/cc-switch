@@ -4587,6 +4587,8 @@
     "piColumnTitle": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます",
     "piHelpTitle": "Pi の有効の判定",
     "piHelp": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます。",
+    "stepcodeHelpTitle": "Step Code が実際に読み込むスキル",
+    "stepcodeHelp": "Step Code は ~/.claude/skills と ~/.agents/skills も読み込むため、ここで未選択でも、この 2 つのフォルダーにあるスキルはそのまま利用できます。読み込ませたくない場合は、~/.stepcode/config.toml の先頭に次の行を追加してください：skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "{{app}} で有効なものだけ表示",
       "showAll": "すべての Skill を表示"
@@ -5303,6 +5305,7 @@
       "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
       "unavailableDefaultModel": "このモデル ID では Step Code の組み込みアカウントが使われます。別のデフォルトモデルを選択してください。",
       "renameProvider": "Step Code プロバイダキーは変更できません。",
+      "sseUnsupported": "Step Code は SSE 接続の MCP サーバーに対応していません。HTTP（Streamable HTTP）を使用してください。",
       "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
     },
     "official": {

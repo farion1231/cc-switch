@@ -4587,6 +4587,8 @@
     "piColumnTitle": "Pi 會讀取 ~/.agents/skills，因此未勾選但存在於該路徑的 skills 仍可直接使用",
     "piHelpTitle": "Pi 怎麼算啟用",
     "piHelp": "Pi 會讀取 ~/.agents/skills，因此未勾選但存在於該路徑的 skills 仍可直接使用。",
+    "stepcodeHelpTitle": "Step Code 實際會載入哪些技能",
+    "stepcodeHelp": "Step Code 還會讀取 ~/.claude/skills 和 ~/.agents/skills，所以這裡沒勾選、但在這兩個目錄裡的技能仍然可用。不想載入它們，可以在 ~/.stepcode/config.toml 頂部加一行：skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]。",
     "pop": {
       "onlyApp": "只看在 {{app}} 啟用的",
       "showAll": "顯示全部 Skill"
@@ -5303,6 +5305,7 @@
       "reservedStepKey": "「step」為 Step Code 內建供應商保留識別碼，請改用其他供應商識別碼。",
       "unavailableDefaultModel": "此模型 ID 會讓 Step Code 使用內建帳號。請選擇其他預設模型。",
       "renameProvider": "Step Code 供應商識別碼不能重新命名。",
+      "sseUnsupported": "Step Code 不支援 SSE 連線方式的 MCP 伺服器，請改用 HTTP（Streamable HTTP）。",
       "providerMissing": "此 Step Code 供應商已不在儲存的清單中。"
     },
     "official": {

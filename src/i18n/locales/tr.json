@@ -4519,6 +4519,8 @@
     "piColumnTitle": "Pi ayrıca ~/.agents/skills konumunu da okur; bu nedenle işaretlenmemiş olsa bile bu yoldaki beceriler doğrudan kullanılabilir",
     "piHelpTitle": "Pi nasıl etkin olarak sayılır?",
     "piHelp": "Pi ayrıca ~/.agents/skills konumunu da okur; bu nedenle işaretlenmemiş olsa bile bu yoldaki beceriler doğrudan kullanılabilir.",
+    "stepcodeHelpTitle": "Step Code'un gerçekte yüklediği beceriler",
+    "stepcodeHelp": "Step Code ayrıca ~/.claude/skills ve ~/.agents/skills konumlarını da okur; bu nedenle burada işaretlenmemiş olsa bile bu klasörlerdeki beceriler kullanılabilir. Yüklenmelerini istemiyorsanız ~/.stepcode/config.toml dosyasının en üstüne şu satırı ekleyin: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Yalnızca {{app}}'de etkin olanları göster",
       "showAll": "Tüm Becerileri Göster"
@@ -5303,6 +5305,7 @@
       "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
       "unavailableDefaultModel": "Step Code bu model kimliği için yerleşik hesabı kullanır. Varsayılan model olarak başka bir model seçin.",
       "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
+      "sseUnsupported": "Step Code, SSE MCP sunucularını desteklemez. Bunun yerine HTTP (Streamable HTTP) kullanın.",
       "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
     },
     "official": {

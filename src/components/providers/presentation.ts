@@ -844,7 +844,8 @@ export interface StepcodeAccountsState {
 /**
  * Step Code 官方 Step Plan 卡：不写进 models.json，绑定授权中心里的一个 Step Code 账号。
  * 绑定的号就是 Step Code 当前登录且 defaultProvider === "step" 时为默认状态；
- * 点击主操作或「设为默认」切换 Step Code 登录并将 built-in `step` 设为默认。
+ * 当前登录的卡「移除」不可用（不替 Step Code 登出），「设为默认」和其他应用一样收在「更多」菜单里；
+ * 点击「启用」或「设为默认」切换 Step Code 登录并将 built-in `step` 设为默认。
  */
 function stepcodeOfficialItem(
   t: TFunction,
@@ -870,6 +871,15 @@ function stepcodeOfficialItem(
   const isDefault = isCurrentAccount && defaultModel?.providerId === "step";
 
   if (isDefault) {
+    if (defaultModel?.model) {
+      chips.push({
+        key: "defaultModel",
+        label: t("providerCard.chip.defaultModel", {
+          model: defaultModel.model,
+        }),
+        tone: "outline",
+      });
+    }
     return {
       added: true,
       item: {
@@ -905,9 +915,17 @@ function stepcodeOfficialItem(
           chips,
           buttons: [
             {
+              key: "remove",
+              label: t("providerCard.action.remove"),
+              onClick: () => {},
+              disabledReason: t("stepcode.official.removeHint"),
+            },
+          ],
+          menuItems: [
+            {
               key: "setDefault",
               label: t("providerCard.action.setDefault"),
-              onClick: () => switchAccount?.(p),
+              onSelect: () => switchAccount?.(p),
               disabledReason,
             },
           ],

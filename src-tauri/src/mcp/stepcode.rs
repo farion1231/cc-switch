@@ -81,9 +81,13 @@ fn normalized_stepcode_transport(spec: &Value) -> Result<&'static str, AppError>
         "stdio" if has("command") => Ok("stdio"),
         "stdio" => Err(err("stdio 类型的 MCP 服务器缺少 command 字段")),
         "http" | "streamable-http" | "streamable_http" if has("url") => Ok("http"),
-        "http" | "streamable-http" | "streamable_http" => Err(err("http 类型的 MCP 服务器缺少 url 字段")),
-        "sse" => Err(err("Step Code does not support legacy 'sse' MCP transport; use 'stdio' or Streamable 'http' instead")),
-        other => Err(AppError::McpValidation(format!("Step Code does not support MCP transport '{other}'; use 'stdio' or 'http'"))),
+        "http" | "streamable-http" | "streamable_http" => {
+            Err(err("http 类型的 MCP 服务器缺少 url 字段"))
+        }
+        "sse" => Err(err("stepcode.errors.sseUnsupported")),
+        other => Err(AppError::McpValidation(format!(
+            "Step Code does not support MCP transport '{other}'; use 'stdio' or 'http'"
+        ))),
     }
 }
 
@@ -565,7 +569,9 @@ mod tests {
 
         let sse = json!({"type": "sse", "url": "https://legacy.example.com/sse"});
         let err = sync_res("legacy", sse).unwrap_err();
-        assert!(matches!(err, AppError::McpValidation(ref m) if m.contains("sse")));
+        assert!(
+            matches!(err, AppError::McpValidation(ref m) if m == "stepcode.errors.sseUnsupported")
+        );
         assert!(!missing.exists());
 
         let (db, state) = mem_state();

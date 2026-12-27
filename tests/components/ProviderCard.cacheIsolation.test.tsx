@@ -185,8 +185,8 @@ it("isolates unbound Step Code official cards and disables setDefault when expir
       switchAccount: vi.fn(),
     },
   });
-  const setDefaultBtn = sections[0]?.items[0]?.presentation.buttons.find(
-    (btn) => btn.key === "setDefault",
+  const setDefaultItem = sections[0]?.items[0]?.presentation.menuItems?.find(
+    (entry) => entry.key === "setDefault",
   );
-  expect(setDefaultBtn?.disabledReason).toBe("stepcode.official.expired");
+  expect(setDefaultItem?.disabledReason).toBe("stepcode.official.expired");
 });

@@ -4587,6 +4587,8 @@
     "piColumnTitle": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available",
     "piHelpTitle": "How Pi counts as enabled",
     "piHelp": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available.",
+    "stepcodeHelpTitle": "Which skills Step Code actually loads",
+    "stepcodeHelp": "Step Code also reads ~/.claude/skills and ~/.agents/skills, so skills in those folders stay available even when unchecked here. To stop loading them, add this line at the top of ~/.stepcode/config.toml: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Show only ones enabled in {{app}}",
       "showAll": "Show all Skills"
@@ -5303,6 +5305,7 @@
       "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
       "unavailableDefaultModel": "Step Code uses its built-in account for this model ID. Choose a different default model.",
       "renameProvider": "Step Code provider keys cannot be renamed.",
+      "sseUnsupported": "Step Code does not support SSE MCP servers. Use HTTP (Streamable HTTP) instead.",
       "providerMissing": "This Step Code provider is no longer saved."
     },
     "official": {

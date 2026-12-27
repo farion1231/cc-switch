@@ -60,6 +60,17 @@ describe("error utilities", () => {
     ).toBe('mcp.error.piNameConflict{"id":"dev_tools","other":"dev-tools"}');
   });
 
+  it("localizes the SSE rejection from Step Code", () => {
+    const t = vi.fn((key: string) => key);
+
+    expect(
+      translateMcpBackendError(
+        "MCP 校验失败: stepcode.errors.sseUnsupported",
+        t,
+      ),
+    ).toBe("stepcode.errors.sseUnsupported");
+  });
+
   it("explains Kimi removals refused because Kimi Code still uses the model", () => {
     const t = vi.fn((key: string) => key);
 
