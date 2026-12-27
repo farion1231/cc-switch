@@ -39,6 +39,7 @@ vi.mock("@/hooks/useSidebarStatus", () => ({
 const renderSidebar = (
   settings: Partial<Settings>,
   visibleApps: VisibleApps = DEFAULT_VISIBLE_APPS,
+  previewDisabledFeatures?: string[],
 ) => {
   const client = createTestQueryClient();
   client.setQueryDefaults(["settings"], { staleTime: Infinity });
@@ -49,6 +50,7 @@ const renderSidebar = (
         activeApp="claude"
         view="providers"
         visibleApps={visibleApps}
+        previewDisabledFeatures={previewDisabledFeatures}
         settingsSection="general"
         onSelectApp={vi.fn()}
         onSelectPage={vi.fn()}
@@ -144,5 +146,13 @@ describe("Sidebar app ordering", () => {
       "claude",
       ...baseOrder.filter((id) => id !== "claude"),
     ]);
+  });
+
+  it("follows the unsaved feature choices of the first-run tour", () => {
+    renderSidebar({}, DEFAULT_VISIBLE_APPS, ["mcp"]);
+    expect(screen.queryByRole("button", { name: "MCP" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "nav.skills" }),
+    ).toBeInTheDocument();
   });
 });

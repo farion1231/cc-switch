@@ -20,7 +20,6 @@ import {
   Route,
   Server,
   Settings,
-  SlidersHorizontal,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -94,6 +93,14 @@ interface TourStep {
   missingCalloutKey?: string;
   /** 这一步讲的功能；全都被关掉（设置 → 通用）时跳过这一步 */
   features?: FeatureId[];
+  /** 全新安装时，这一步顺便让用户选（见 TourSetup）；用这里的文案和圈法 */
+  choice?: {
+    kind: "apps" | "features";
+    titleKey: string;
+    bodyKeys: string[];
+    calloutKey: string;
+    targets: TourTarget[];
+  };
 }
 
 const MODE_GUIDE_ITEMS: ModeGuideItem[] = [
@@ -135,6 +142,53 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: "tutorial.apps.title",
     bodyKeys: ["tutorial.apps.body"],
     targets: [{ groups: [["apps"], ["nav-apps"]] }],
+    choice: {
+      kind: "apps",
+      titleKey: "tutorial.setup.appsTitle",
+      bodyKeys: ["tutorial.setup.appsBody"],
+      calloutKey: "tutorial.setup.appsCallout",
+      targets: [{ groups: [["apps"], ["nav-apps"]] }],
+    },
+  },
+  {
+    id: "shared",
+    icon: Server,
+    titleKey: "tutorial.shared.title",
+    bodyKeys: ["tutorial.shared.body"],
+    features: ["mcp", "skills", "plugins", "prompts", "sessions"],
+    targets: [
+      {
+        groups: [
+          [
+            "nav-mcp",
+            "nav-skills",
+            "nav-plugins",
+            "nav-prompts",
+            "nav-sessions",
+          ],
+        ],
+      },
+    ],
+    choice: {
+      kind: "features",
+      titleKey: "tutorial.setup.featuresTitle",
+      bodyKeys: ["tutorial.setup.featuresBody"],
+      calloutKey: "tutorial.setup.featuresCallout",
+      targets: [
+        {
+          groups: [
+            [
+              "nav-mcp",
+              "nav-skills",
+              "nav-plugins",
+              "nav-prompts",
+              "nav-sessions",
+            ],
+            ["nav-usage"],
+          ],
+        },
+      ],
+    },
   },
   {
     id: "providers",
@@ -169,26 +223,6 @@ export const TOUR_STEPS: TourStep[] = [
     // 其他应用没有时，卡片居中并用提示条说明去哪里找
     targets: [{ groups: [["mode-tabs"]] }],
     missingCalloutKey: "tutorial.modes.unavailable",
-  },
-  {
-    id: "shared",
-    icon: Server,
-    titleKey: "tutorial.shared.title",
-    bodyKeys: ["tutorial.shared.body"],
-    features: ["mcp", "skills", "plugins", "prompts", "sessions"],
-    targets: [
-      {
-        groups: [
-          [
-            "nav-mcp",
-            "nav-skills",
-            "nav-plugins",
-            "nav-prompts",
-            "nav-sessions",
-          ],
-        ],
-      },
-    ],
   },
   {
     id: "appsPage",
@@ -229,25 +263,22 @@ export const TOUR_STEPS: TourStep[] = [
 ];
 
 /**
- * 全新安装时插在「欢迎」后面的一步：选管哪些应用、开哪些功能。选完之前后端一个应用都不管，
- * 所以这一步之后的步骤要等选完才能去（进度点、方向键都过不去）；选完由宿主撤掉 `setup`，
- * 教程接着停在原来的位置，也就是下一步。
+ * 全新安装时，「应用」和「共用功能」两步带上勾选：先选管哪些应用，再选开哪些功能。
+ * 选完之前后端一个应用都不管，所以功能那一步之后的步骤要等保存了才能去（进度点、方向键
+ * 都过不去）；保存后宿主撤掉 `setup`，这两步变回普通的介绍。
  */
-const SETUP_STEP: TourStep = {
-  id: "setup",
-  icon: SlidersHorizontal,
-  titleKey: "tutorial.setup.title",
-  bodyKeys: ["tutorial.setup.body"],
-  calloutKey: "tutorial.setup.callout",
-  targets: [],
-};
-
 export interface TourSetup {
-  /** 选择界面 */
-  content: ReactNode;
-  /** 主按钮可不可以点（比如一个应用都没勾） */
-  canApply: boolean;
-  /** 主按钮：保存选择并导入。抛错时停在这一步 */
+  /** 应用那一步的选择界面 */
+  appsContent: ReactNode;
+  /** 功能那一步的选择界面 */
+  featuresContent: ReactNode;
+  /** 应用选好了没有（至少勾了一个），没有就不能往下走 */
+  canConfirmApps: boolean;
+  /** 离开应用那一步往下走过：可以在两步之间来回 */
+  appsConfirmed: boolean;
+  /** 从应用那一步往下走 */
+  onConfirmApps: () => void;
+  /** 功能那一步的主按钮：保存选择并导入。抛错时停在这一步 */
   onApply: () => Promise<void>;
 }
 
@@ -366,6 +397,8 @@ interface MeasuredTarget {
   /** 圈的是 targets 里的第几组；-1 表示一组都不在界面上 */
   match: number;
   rects: Rect[];
+  /** 哪一步量出来的：刚换步骤的第一次渲染，手里还是上一步的结果 */
+  stepId?: string;
 }
 
 const NO_TARGET: MeasuredTarget = { match: -1, rects: [] };
@@ -639,7 +672,7 @@ interface OnboardingTourProps {
   onNavigatePage?: (page: TourPage) => void;
   /** 关掉的功能不讲：对应的步骤跳过 */
   disabledFeatures?: AppSettings["disabledFeatures"];
-  /** 全新安装时的「初始设置」一步，插在欢迎之后 */
+  /** 全新安装时要用户做的选择，带在「应用」和「共用功能」两步里 */
   setup?: TourSetup;
 }
 
@@ -659,39 +692,63 @@ export function OnboardingTour({
   const titleId = useId();
   const descId = useId();
   const maskId = useId();
-  const [index, setIndex] = useState(0);
+  // 按 id 记停在哪一步：功能全关掉时「共用功能」一步会消失，记序号就会多跳一步
+  const [stepId, setStepId] = useState(TOUR_STEPS[0].id);
   const [target, setTarget] = useState<MeasuredTarget>(NO_TARGET);
   const [viewport, setViewport] = useState<Viewport>(readViewport);
   const [cardSize, setCardSize] = useState({ width: 360, height: 220 });
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const visitedSubPageRef = useRef(false);
+  const pinnedRef = useRef<{ key: string; box: Rect } | null>(null);
   const onNavigatePageRef = useRef(onNavigatePage);
   onNavigatePageRef.current = onNavigatePage;
 
   // 关掉时回到第一步、清掉亮框：重新打开时第一帧不会带着上次最后一步的圈
   useEffect(() => {
     if (open) return;
-    setIndex(0);
+    setStepId(TOUR_STEPS[0].id);
     setTarget(NO_TARGET);
   }, [open]);
 
   const hasSetup = setup !== undefined;
-  const steps = useMemo(() => {
-    const shown = TOUR_STEPS.filter(
-      (candidate) =>
-        !candidate.features ||
-        candidate.features.some((feature) =>
-          isFeatureEnabled({ disabledFeatures }, feature),
-        ),
-    );
-    return hasSetup ? [shown[0], SETUP_STEP, ...shown.slice(1)] : shown;
-  }, [disabledFeatures, hasSetup]);
-  // 还没选完时，初始设置之后的步骤去不了
-  const lastReachable = hasSetup ? steps.indexOf(SETUP_STEP) : steps.length - 1;
+  const steps = useMemo(
+    () =>
+      TOUR_STEPS.filter(
+        (candidate) =>
+          (hasSetup && candidate.choice) ||
+          !candidate.features ||
+          candidate.features.some((feature) =>
+            isFeatureEnabled({ disabledFeatures }, feature),
+          ),
+      ).map((candidate) =>
+        hasSetup && candidate.choice
+          ? { ...candidate, ...candidate.choice }
+          : candidate,
+      ),
+    [disabledFeatures, hasSetup],
+  );
+  // 还没选完时，要选的步骤之后去不了
+  const lastReachable = setup
+    ? steps.findIndex(
+        (candidate) =>
+          candidate.choice?.kind ===
+          (setup.appsConfirmed && setup.canConfirmApps ? "features" : "apps"),
+      )
+    : steps.length - 1;
   const [applying, setApplying] = useState(false);
-  // 教程开着时功能开关变了、步骤变少：停在最后一步，不越界
-  const step = steps[Math.min(index, steps.length - 1)];
+  // 停着的那一步消失了（教程开着时功能开关变了）：停在同一个位置，也就是它的下一步
+  const lastIndexRef = useRef(0);
+  const foundIndex = steps.findIndex((candidate) => candidate.id === stepId);
+  const index = Math.min(
+    foundIndex >= 0 ? foundIndex : lastIndexRef.current,
+    lastReachable,
+  );
+  useEffect(() => {
+    lastIndexRef.current = index;
+  }, [index]);
+  const step = steps[index];
+  const choice = hasSetup ? step.choice?.kind : undefined;
   const matchedTarget = target.match >= 0 ? step.targets[target.match] : null;
   const bodyKeys = matchedTarget?.bodyKeys ?? step.bodyKeys;
   const calloutKey = matchedTarget
@@ -701,7 +758,6 @@ export function OnboardingTour({
     : (step.missingCalloutKey ?? step.calloutKey);
   const isFirst = index === 0;
   const isLast = index === steps.length - 1;
-  const isSetup = step === SETUP_STEP;
   const Icon = step.icon;
 
   // 走到「应用 / 用量统计 / 授权中心」步骤时自动切换页面；离开或关掉教程时回到供应商页
@@ -776,7 +832,7 @@ export function OnboardingTour({
         !sameRects(next.rects, last.rects)
       ) {
         last = next;
-        setTarget(next);
+        setTarget({ ...next, stepId: step.id });
       }
 
       const card = cardRef.current;
@@ -793,12 +849,22 @@ export function OnboardingTour({
     return () => cancelAnimationFrame(frame);
   }, [open, step]);
 
+  const goTo = (next: number) => {
+    // 从应用那一步往下走（按钮、方向键、进度点）都算选好了应用
+    if (choice === "apps" && next > index) {
+      if (!setup?.canConfirmApps) return;
+      setup.onConfirmApps();
+    }
+    setStepId(steps[clamp(next, 0, steps.length - 1)].id);
+  };
+
   const applySetup = async () => {
-    if (!setup || applying || !setup.canApply) return;
+    if (!setup || applying) return;
+    const following = steps[index + 1].id;
     setApplying(true);
     try {
-      // 成功后宿主撤掉 setup：这一步从列表里拿掉，同一个位置就是下一步
       await setup.onApply();
+      setStepId(following);
     } catch {
       // 宿主自己提示；停在这一步可以改了再试
     } finally {
@@ -807,26 +873,24 @@ export function OnboardingTour({
   };
 
   const goNext = () => {
-    if (isSetup) void applySetup();
+    if (choice === "features") void applySetup();
     else if (isLast) onClose();
-    else setIndex((i) => Math.min(i + 1, lastReachable));
+    else goTo(index + 1);
   };
-  const goBack = () => setIndex((i) => Math.max(0, i - 1));
+  const goBack = () => goTo(index - 1);
 
-  const keyStateRef = useRef({
+  const keyState = {
     isFirst,
     isLast,
     onClose,
-    atLastReachable: index >= lastReachable,
-    applying,
-  });
-  keyStateRef.current = {
-    isFirst,
-    isLast,
-    onClose,
-    atLastReachable: index >= lastReachable,
+    goTo,
+    index,
+    // 功能那一步要点按钮才保存，方向键不替用户按
+    canGoForward: choice === "apps" || index < lastReachable,
     applying,
   };
+  const keyStateRef = useRef(keyState);
+  keyStateRef.current = keyState;
 
   useEffect(() => {
     if (!open) return;
@@ -835,7 +899,9 @@ export function OnboardingTour({
         isFirst: firstStep,
         isLast: lastStep,
         onClose: closeTour,
-        atLastReachable,
+        goTo: goToStep,
+        index: at,
+        canGoForward,
         applying: applyingSetup,
       } = keyStateRef.current;
       // 正在保存初始设置：先别让人关掉或翻页，免得「跳过＝全部启用」和刚选的撞在一起
@@ -865,11 +931,11 @@ export function OnboardingTour({
         event.preventDefault();
         event.stopPropagation();
         if (lastStep) closeTour();
-        else if (!atLastReachable) setIndex((i) => i + 1);
+        else if (canGoForward) goToStep(at + 1);
       } else if (event.key === "ArrowLeft" && !firstStep) {
         event.preventDefault();
         event.stopPropagation();
-        setIndex((i) => Math.max(0, i - 1));
+        goToStep(at - 1);
       } else if (event.key === "Tab") {
         // 焦点只在卡片里的按钮间打转，不会跑到压暗的界面上
         const buttons = Array.from(
@@ -878,15 +944,15 @@ export function OnboardingTour({
           ) ?? [],
         );
         if (buttons.length === 0) return;
-        const at = buttons.indexOf(document.activeElement as HTMLElement);
+        const focused = buttons.indexOf(document.activeElement as HTMLElement);
         const next =
-          at === -1
+          focused === -1
             ? event.shiftKey
               ? buttons.length - 1
               : 0
             : event.shiftKey
-              ? (at <= 0 ? buttons.length : at) - 1
-              : (at + 1) % buttons.length;
+              ? (focused <= 0 ? buttons.length : focused) - 1
+              : (focused + 1) % buttons.length;
         event.preventDefault();
         event.stopPropagation();
         buttons[next].focus();
@@ -901,7 +967,19 @@ export function OnboardingTour({
 
   const spots = target.rects;
   const anchorBox = unionRect(spots);
-  const cardPos = placeCard(anchorBox, cardSize, viewport);
+  // 勾选时侧栏跟着增减，圈的范围会变：卡片按刚走到这一步时的范围放，不在鼠标底下挪动
+  const pinKey = `${step.id}:${viewport.width}x${viewport.height}`;
+  if (
+    choice &&
+    anchorBox &&
+    target.stepId === step.id &&
+    pinnedRef.current?.key !== pinKey
+  ) {
+    pinnedRef.current = { key: pinKey, box: anchorBox };
+  }
+  const pinnedBox =
+    choice && pinnedRef.current?.key === pinKey ? pinnedRef.current.box : null;
+  const cardPos = placeCard(pinnedBox ?? anchorBox, cardSize, viewport);
   const caret = cardPos.caret ? caretStyle(cardPos.caret) : null;
 
   return createPortal(
@@ -973,7 +1051,7 @@ export function OnboardingTour({
         tabIndex={-1}
         className={cn(
           "fixed flex max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none",
-          isSetup ? "w-[440px]" : "w-[360px]",
+          choice ? "w-[440px]" : "w-[360px]",
         )}
         style={{ top: cardPos.top, left: cardPos.left }}
       >
@@ -1059,7 +1137,8 @@ export function OnboardingTour({
             </div>
           )}
 
-          {isSetup && setup?.content}
+          {choice === "apps" && setup?.appsContent}
+          {choice === "features" && setup?.featuresContent}
 
           {calloutKey && (
             <div className="rounded-panel border border-border bg-muted/70 px-3 py-2 text-caption leading-relaxed text-fg-2">
@@ -1082,7 +1161,7 @@ export function OnboardingTour({
                 key={s.id}
                 type="button"
                 disabled={i > lastReachable}
-                onClick={() => setIndex(i)}
+                onClick={() => goTo(i)}
                 aria-label={t("tutorial.progress", {
                   current: i + 1,
                   total: steps.length,
@@ -1119,9 +1198,11 @@ export function OnboardingTour({
               variant="solid"
               size="compact"
               onClick={goNext}
-              disabled={isSetup && (applying || !setup?.canApply)}
+              disabled={
+                applying || (choice === "apps" && !setup?.canConfirmApps)
+              }
             >
-              {isSetup
+              {choice === "features"
                 ? t(
                     applying
                       ? "tutorial.setup.applying"

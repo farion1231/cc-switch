@@ -100,11 +100,12 @@
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
     },
     "setup": {
-      "title": "Uygulamaları ve özellikleri seçin",
-      "body": "CC Switch yalnızca işaretlediğiniz uygulamaların yapılandırmasını okur ve yazar. Bu bilgisayarda bulunan uygulamalar zaten işaretli; ihtiyacınız olmayan özellikleri kapatabilirsiniz.",
-      "callout": "Bunu daha sonra Uygulamalar sayfasından ve Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
       "appsTitle": "Yönetilecek uygulamalar",
+      "appsBody": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir. Sağda sağlayıcılarını görmek için birini seçin. Kullandıklarınızı işaretleyin: Diğerleri görünmez ve CC Switch onların yapılandırmasını okumaz veya yazmaz.",
+      "appsCallout": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
       "featuresTitle": "Açılacak özellikler",
+      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Kenar çubuğundan kalkar ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz.",
+      "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",
       "detected": "Bulundu",
       "detecting": "Yüklü uygulamalar aranıyor…",
       "noneDetected": "Yüklü uygulama bulunamadı, bu yüzden hepsi işaretlendi. Yalnızca kullandıklarınızı bırakın.",
