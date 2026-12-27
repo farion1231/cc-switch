@@ -5,8 +5,8 @@ import { toast } from "@/lib/toast";
 import { usageKeys } from "@/lib/query/usage";
 import { subscriptionApi } from "@/lib/api/subscription";
 import type { AppId } from "@/lib/api/types";
-import type { UsageData } from "@/types";
-import { qwenError } from "@/components/quota/QwenPlanDetails";
+import type { QuotaTier } from "@/types/subscription";
+import { qwenError, qwenTiers } from "@/lib/qwenPlan";
 
 // The flow ID cancels only this dialog's login. The credentials never cross IPC.
 export function useQwenPlan(
@@ -19,7 +19,7 @@ export function useQwenPlan(
   const cache = useQueryClient();
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<UsageData[]>();
+  const [preview, setPreview] = useState<QuotaTier[]>();
   const [error, setError] = useState("");
   const pending = useRef<string | undefined>(undefined);
   const draft = useRef<string | undefined>(undefined);
@@ -70,14 +70,15 @@ export function useQwenPlan(
       }
       const result = await subscriptionApi.qwenPlanUsage(app, providerId);
       if (generation.current !== current) return;
-      if (!result.success || !result.data?.length)
+      const tiers = qwenTiers(result.data ?? []);
+      if (!result.success || !tiers.length)
         throw result.error || "qwenInvalidResponse";
       if (saved) {
         await cache.cancelQueries({ queryKey });
         if (generation.current !== current) return;
         cache.setQueryData(queryKey, result);
       }
-      setPreview(result.data);
+      setPreview(tiers);
       toast.success(t("usageScript.testSuccess"));
     } catch (cause) {
       if (generation.current !== current) return;

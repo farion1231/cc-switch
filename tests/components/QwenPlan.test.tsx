@@ -45,6 +45,7 @@ beforeAll(async () => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -79,16 +80,21 @@ function usage(used = 91.2345): UsageData {
   };
 }
 
-function card(item: UsageData, quotaDisplay = "left", enabled = true) {
+function card(
+  item: UsageData | UsageData[],
+  quotaDisplay = "left",
+  enabled = true,
+  quotaPaceDisplay = "all",
+) {
   const client = createTestQueryClient();
   client.setQueryDefaults(["settings"], { staleTime: Infinity });
-  client.setQueryData(["settings"], { quotaDisplay });
+  client.setQueryData(["settings"], { quotaDisplay, quotaPaceDisplay });
   client.setQueryDefaults(usageKeys.script(provider.id, "claude"), {
     staleTime: Infinity,
   });
   client.setQueryData(usageKeys.script(provider.id, "claude"), {
     success: true,
-    data: [item],
+    data: Array.isArray(item) ? item : [item],
   });
   return render(
     <I18nextProvider i18n={i18n}>
@@ -211,53 +217,68 @@ describe("Native Qwen Token Plan", () => {
   );
 
   it.each([
-    ["left", "剩余 8.8%", 8.7655],
-    ["used", "已用 91.2%", 91.2345],
+    ["left", "每月剩余 4.7%"],
+    ["used", "每月已用 95.3%"],
   ] as const)(
-    "shows only the %s percentage and local reset on the card",
-    (mode, label, percent) => {
-      const { container } = card(usage(), mode);
-      expect(screen.getByText(label)).toBeInTheDocument();
-      expect(container.textContent).not.toMatch(/Credits|≈|估算|极快|偏快/);
-      const meter = screen.getByRole("meter", {
-        name: zh.subscription.monthly,
-      });
-      expect(meter).toHaveAttribute("aria-valuetext", label);
-      expect(Number(meter.getAttribute("aria-valuenow"))).toBeCloseTo(
-        percent,
-        4,
+    "uses the shared %s quota column, countdown and hover details",
+    (mode, label) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2030-02-08T05:23:45Z"));
+      const item = usage(95.2822);
+      const { container } = card(item, mode);
+      const column = screen.getByTitle(new RegExp(zh.quota.clickToRefresh));
+      expect(column.tagName).toBe("BUTTON");
+      expect(column).toHaveTextContent(label);
+      expect(column).toHaveTextContent("6d20h");
+      expect(column.title).toContain(
+        new Date(item.extra!).toLocaleString("zh", { hour12: false }),
       );
-      expect(container.querySelector("time")).toHaveAttribute(
-        "datetime",
-        "2030-02-15T01:23:45.000Z",
-      );
+      expect(column.title).toContain("时间进度");
+      expect(column.title).toContain("刚刚更新");
+      expect(container.querySelectorAll("[data-quota-row]")).toHaveLength(1);
+      expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+      expect(container.innerHTML).not.toMatch(/Credits|≈|估算/);
     },
   );
 
-  it("refreshes the native card without a second inline quota column", async () => {
+  it("honors the global pace setting without hiding the reset", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-02-08T05:23:45Z"));
+    card(usage(), "left", true, "off");
+    const column = screen.getByTitle(new RegExp(zh.quota.clickToRefresh));
+    expect(column).toHaveTextContent("6d20h");
+    expect(column.title).not.toContain("时间进度");
+    expect(column).not.toHaveTextContent(/极快|偏快/);
+  });
+
+  it("refreshes once by clicking the inline percentage", async () => {
     const query = vi.spyOn(usageApi, "query").mockResolvedValue({
       success: true,
       data: [usage(50)],
     });
     const { container } = card(usage());
     expect(container.textContent?.match(/8\.8%/g)).toHaveLength(1);
-    await userEvent.click(
-      screen.getByRole("button", { name: zh.subscription.refresh }),
-    );
-    await screen.findByText("剩余 50%");
+    await userEvent.click(screen.getByText("8.8%"));
+    await screen.findByText("50%");
     expect(container.textContent).not.toMatch(/Credits|≈/);
     expect(query).toHaveBeenCalledWith(provider.id, "claude");
     expect(query).toHaveBeenCalledTimes(1);
   });
 
-  it.each([undefined, "invalid", "0", '{"qwenPlanCredits":8000}'])(
+  it.each([
+    undefined,
+    "invalid",
+    "0",
+    "2030-99-99T01:23:45Z",
+    '{"planLabel":"Credits 8000","resetsAt":"2030-02-15T01:23:45Z"}',
+  ])(
     "omits an unavailable or unrecognized reset (%s) without leaking metadata",
     (extra) => {
       const { container } = card({ ...usage(), extra });
-      expect(screen.getByText("剩余 8.8%")).toBeInTheDocument();
-      expect(screen.getByRole("meter")).toBeInTheDocument();
-      expect(container.querySelector("time")).toBeNull();
-      expect(container.textContent).not.toMatch(/Credits|8000|≈|Invalid Date/);
+      const column = screen.getByTitle(new RegExp(zh.quota.clickToRefresh));
+      expect(column).toHaveTextContent("每月剩余 8.8%");
+      expect(column.title).not.toContain(zh.usageScript.resetDate);
+      expect(container.innerHTML).not.toMatch(/Credits|8000|≈|Invalid Date/);
     },
   );
 
@@ -270,13 +291,31 @@ describe("Native Qwen Token Plan", () => {
     "keeps near-limit and exact percentages distinct (%s)",
     (used, label) => {
       card(usage(used));
-      expect(screen.getByText(label)).toBeInTheDocument();
-      expect(screen.getByRole("meter")).toHaveAttribute(
-        "aria-valuetext",
-        label,
-      );
+      expect(
+        screen.getByTitle(new RegExp(zh.quota.clickToRefresh)),
+      ).toHaveTextContent(label);
     },
   );
+
+  it("uses the native two-row layout for three windows and ignores unrelated balances", () => {
+    const { container } = card([
+      { ...usage(10.1), planName: "five_hour" },
+      { ...usage(45.2), planName: "weekly_limit" },
+      usage(95.3),
+      { ...usage(), unit: "Credits", remaining: 12345 },
+    ]);
+    expect(container.querySelectorAll("[data-quota-row]")).toHaveLength(2);
+    const column = screen.getByTitle(new RegExp(zh.quota.clickToRefresh));
+    expect(column).toHaveTextContent("89.9%");
+    expect(column).toHaveTextContent("54.8%");
+    expect(column).toHaveTextContent("4.7%");
+    expect(column.outerHTML).not.toMatch(/Credits|12345/);
+  });
+
+  it.each([NaN, Infinity, -1, 101])("rejects invalid usage %s", (used) => {
+    card(usage(used));
+    expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
+  });
 
   it("does not fall back to a stale balance from a different provider", () => {
     const { container } = card({
@@ -285,12 +324,13 @@ describe("Native Qwen Token Plan", () => {
       remaining: 12345,
     });
     expect(container.textContent).not.toMatch(/Credits|12345/);
-    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+    expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
   });
 
   it("does not render a cached plan after the script has been disabled", () => {
-    card(usage(), "left", false);
-    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+    const { container } = card(usage(), "left", false);
+    expect(container.querySelector("[data-quota-row]")).toBeNull();
+    expect(container.textContent).not.toContain("8.8%");
   });
 
   it("signs in only on click and saves no account secrets or inference key", async () => {

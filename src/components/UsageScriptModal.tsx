@@ -16,7 +16,7 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useQwenPlan } from "@/hooks/useQwenPlan";
-import { QwenPlanDetails } from "@/components/quota/QwenPlanDetails";
+import { TokenPlanQuota } from "@/components/UsageFooter";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import {
   extractCodexBaseUrl,
@@ -1636,7 +1636,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                         {qwen.error}
                       </p>
                     )}
-                    {qwen.preview && <QwenPlanDetails data={qwen.preview} />}
+                    {qwen.preview && (
+                      <TokenPlanQuota tiers={qwen.preview} isQwen />
+                    )}
                   </>
                 )}
                 <button

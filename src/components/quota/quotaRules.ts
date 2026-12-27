@@ -404,6 +404,14 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
 };
 const UNKNOWN_WINDOW = 9;
 
+// Keep a small non-zero balance distinguishable from exhaustion, and vice versa.
+function formatFractionalPercent(percent: number) {
+  const rounded = Number(percent.toFixed(1));
+  if (percent > 0 && rounded === 0) return "<0.1";
+  if (percent < 100 && rounded === 100) return ">99.9";
+  return rounded;
+}
+
 /**
  * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
  * `display` 为 used 时数值和额度条都按已用写，颜色、挑哪几档仍按剩余
@@ -417,40 +425,43 @@ export function tierLine(
     display = "left",
     compact = false,
     paceDisabled = false,
+    fractional = false,
   }: {
     short?: string;
     display?: QuotaDisplay;
     compact?: boolean;
     paceDisabled?: boolean;
+    fractional?: boolean;
   } = {},
 ): QuotaLine {
-  const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
+  const remaining = Math.max(0, 100 - (tier.utilization ?? 0));
+  const left = fractional ? remaining : Math.round(remaining);
   const used = display === "used";
-  const shown = used ? 100 - left : left;
+  const percent = used ? (fractional ? tier.utilization : 100 - left) : left;
+  const shown = fractional ? formatFractionalPercent(percent) : percent;
+  const exhausted = !fractional && left <= 0;
   const params = labelParams(label);
   return {
     key: tier.name,
     tierName: tier.name,
     paceWindow: tier.paceWindow,
     left,
-    bar: shown,
+    bar: percent,
     display,
     ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
-    emphasis: left <= 0 ? undefined : `${shown}%`,
-    text:
-      left <= 0
-        ? t("quota.tierUsedUp", params)
-        : compact
-          ? t("quota.tierShort", { label, value: shown })
-          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
-              ...params,
-              value: shown,
-            }),
-    value:
-      left <= 0
-        ? t("quota.usedUp")
-        : t(used ? "quota.used" : "quota.left", { value: shown }),
+    emphasis: exhausted ? undefined : `${shown}%`,
+    text: exhausted
+      ? t("quota.tierUsedUp", params)
+      : compact
+        ? t("quota.tierShort", { label, value: shown })
+        : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+            ...params,
+            value: shown,
+          }),
+    value: exhausted
+      ? t("quota.usedUp")
+      : t(used ? "quota.used" : "quota.left", { value: shown }),
     label,
     resetsAt: tier.resetsAt,
     short:
