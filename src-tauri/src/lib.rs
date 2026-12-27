@@ -1487,6 +1487,8 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
+                // macOS 桌面小组件：开着时后台定时查额度、写快照。
+                crate::services::widget_snapshot::start_background_refresh(app_handle.clone());
                 // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
                 // 后台把旧版本建的链接修复为真实目录。
                 {
@@ -1693,6 +1695,7 @@ pub fn run() {
             commands::save_settings,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
+            commands::is_macos_widget_available,
             commands::get_codex_session_compression,
             commands::set_codex_session_compression,
             commands::get_codex_sessions_disk_usage,
