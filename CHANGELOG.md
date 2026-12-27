@@ -5,6 +5,54 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.64] - 2026-12-27
+
+Apps and shared features can be turned off: CC Switch then neither shows them nor touches client files for them. Step Code joins as the 20th app. Managed ChatGPT accounts keep their access token across restarts and stay on their own workspace. An upgrade that cannot back up the database stops and asks, and syncing no longer deletes an app's own Skill that shares a name with a managed one.
+
+**Stats**: 47 commits | 341 files changed | +24049 insertions | -2174 deletions
+
+### Added
+
+- **Turn Off Apps** (#11055, refs #10655; 61868129c, 1e0b2aea6, f512ded92, fc1db2db1): The switch on the Apps page now disables an app instead of hiding it. Its client files are no longer read or written, its session usage is not imported, and an app in route mode returns to direct first. Database rows and MCP / Skills flags are kept. The choice is the device-level `managedApps` list; once a list exists, apps added in later versions start disabled. "Hide from sidebar" stays as a display-only option.
+- **Turn Off Features** (#11055; e09654c6c, 704b6ef43, 6e89f6310, ed90c6391): Settings > General > Features covers MCP, Skills, Prompts, Plugins, Sessions, Accounts, Usage, Routing and Aggregation, stored as `disabledFeatures`. Turning MCP or Skills back on writes them again from the database; prompt files win over the stored text. Turning Routing or Aggregation off returns the apps using it to direct.
+- **Choices in the Tutorial** (#11055; 200e2d12e, ed9ba3326, 6002ea0e3, 9e3c0cdf3, 3ee13f8ff): Fresh installs choose apps and features before anything is imported. Existing users see the tour once more. Apps that are detected, routed, have a current provider or have added providers start checked, and everything is saved on the last step.
+- **Step Code** (#10279, fixes #10265; 26cc203eb): StepFun's `step` CLI is an additive app. Providers go to `~/.stepcode/models.json`, the default provider and model to `config.toml`. Step Plan accounts can sign in, show their quota and be switched. MCP, Skills, prompts, sessions, usage import, deep links, the tray and tool install / update are covered.
+- **Step Code Install Options** (#11051; 819948434): The install button is offered when no Step Code CLI is present, next to links to the desktop download page and the build-from-source guide.
+- **Codex 500K Context Window** (#11054, refs #6962; ac35fdabc): A 500K checkbox next to 1M writes `model_context_window = 500000` with a 450000 auto-compact limit. A custom limit that fits the new window is kept when switching.
+- **Codex Model Lists in Deep Links** (#10990, fixes #8522; fa97fce7d): Provider links can carry `modelCatalog.models`. Entries are validated and listed in the import confirmation.
+- **Command Code Preset for DeepSeek Harness** (refs #11043; 26adc9b8c): Sends `prompt_cache_key` through `promptCacheKeyMode`. Not tested with a real key.
+
+### Changed
+
+- **Pre-Migration Backups** (#8859; 17b30dcf4): An existing database, including one without a version number, is backed up before any schema write. If the backup fails, a dialog offers Retry, Upgrade Without Backup and Exit.
+- **Managed ChatGPT Tokens** (#10410, fixes #10059, refs #10701, #10409; 02362c868): Access tokens are stored locally and reused after a restart, refreshes run one account at a time, tokens Codex already refreshed are adopted, and an upstream 401 drops the token and retries once.
+- **Symlinked Skills in Antigravity** (refs #10949; d1278dbf6): An explicit "Symlink only" is honored. Auto and copy-only still copy, and the agy version is not checked.
+- **Antigravity Sign-In Errors** (refs #11036; 6182d5519): A non-zero exit shows agy's last error line after redaction, with a dedicated message for account verification.
+- **Command Code Session Ids** (refs #11043; 6cf5cd01e, a7dd9b940): Routing adds `commandcode-session-id` when the outbound headers hold no recognized one. The WorkBuddy preset is removed because that client cannot send one; saved providers are kept.
+- **Build Size** (b12abb081): The main crate is built with `opt-level = "z"` and unused plugin commands are stripped. The macOS arm64 binary goes from 52.7 to 40.5 MB; other platforms were not measured.
+- **Release and CI Security** (#8134, #10660; ff162c8c5, 8e58c0257): Signing secrets reach the signing step as environment variables, the remaining third-party actions are pinned to commits, and the CI token is read-only by default.
+- **Cleanup and Tests** (#11032; c940f09cb, 42f9e7cc3, ccb3eba1c, 2f72d496b, 605d1fcbe, a70e03dc9): Removed unused UI helpers, backend code, permissions and 46 icons, and covered streamed `tool_search_call` completion events.
+
+### Fixed
+
+- **An App's Own Skills Deleted** (f34d55b77): Syncing and uninstalling removed any directory named like a managed Skill in apps the Skill was not selected for. Only links into the managed copy and directories with the same content are removed now.
+- **ChatGPT Accounts on the Wrong Workspace** (refs #11023; 679410883): A refresh that answers for another workspace is rejected instead of rewriting the stored one. Signing in to the original workspace again repairs an affected account in place.
+- **Codex Quota Windows at 0%** (refs #11049; 2db68c25c): `reset_at` is kept once at least a minute of the window has passed.
+- **Codex Daemon in WSL** (refs #7700; 8e730f4de): On Windows, the pid in `daemon.pid` is looked up inside the distro with `ps`, so the restart button is offered. Not yet verified on a Windows machine.
+- **Provider List Blocked After Startup** (#11040, fixes #11039; 6738a51ed): Incremental vacuum runs in 512-page batches and releases the connection between them.
+- **Failover Never Triggered** (#10670, refs #9558; 4a56cace0): When Claude goes through the Responses conversion, the first-byte timeout is one deadline instead of restarting on every lifecycle event.
+- **Project Snapshots and Turned-Off Features** (0b3053eeb): Switching projects no longer overwrites the saved MCP, Skill and prompt selections of features that are off.
+- **Grok Build 2.0 Usage** (#10971, fixes #10332; a21d44c23): Turns in `~/.grok/agent-host{,-daemon}/sessions/*/usage.json` are imported without double counting.
+- **ZCode Reasoning Effort** (#11033; 11321e515): Read from `model_usage.variant`; existing detail rows are backfilled once.
+- **Leftover Windows Installers** (refs #11053; 213427cc5): `CC Switch-<version>-updater-*` folders in `%TEMP%` are removed a minute after startup, except versions newer than the running one. Not yet verified on a Windows machine.
+
+### Upgrade Notes
+
+- Schema v31 → v32 adds the Step Code columns. Older versions cannot open the upgraded database.
+- The tutorial opens once more. Apps left unchecked are turned off, and those in route mode return to direct. Skipping it on the first step keeps everything on.
+- A running Codex session linked to a managed ChatGPT account may fail once with 401 during this upgrade.
+- With the Skills sync method "Symlink only", Antigravity needs agy 1.6.1 or later (1.6.2 on Windows).
+
 ## [4.0.63] - 2026-12-26
 
 Mid-session reasoning effort changes in Codex reach third-party upstreams and usage records. After an in-app update on Windows, CC Switch leaves the installer's RedirectionGuard policy so CLIs behind junctions are detected. Saving settings no longer restores an old current provider. Codex compactions that still name an aggregated model are rerouted after leaving aggregation mode for routing, and reasoning ids made up during conversion are dropped before native Responses upstreams. Skill update checks skip unchanged repositories and can be limited to the selection. CodeBuddy account switches clear stale site caches, the Kimi For Coding presets use the 1M window, and the Apps page tells detection failures apart from missing installs.
