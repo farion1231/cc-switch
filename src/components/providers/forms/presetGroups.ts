@@ -111,7 +111,7 @@ function fieldsMatch(
     );
 }
 
-export function presetMatches(
+function presetMatches(
   entry: PresetEntry,
   query: string,
   t: Translate,
@@ -420,17 +420,6 @@ function sortByName<T>(
 /** 排序权重见 `PRESET_SORT_WEIGHTS`；分段在排序之后，所以权重在各自分类里生效 */
 function presetSortWeight(preset: AnyPreset): number {
   return PRESET_SORT_WEIGHTS[preset.name] ?? 0;
-}
-
-export function sortPresetsByName(
-  entries: PresetEntry[],
-  t: Translate,
-): PresetEntry[] {
-  return sortByName(
-    entries,
-    (entry) => presetDisplayName(entry.preset, t),
-    (entry) => presetSortWeight(entry.preset),
-  );
 }
 
 export function sortPresetRowsByName<T extends { row: PresetRowItem }>(

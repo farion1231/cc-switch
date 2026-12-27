@@ -164,14 +164,6 @@ export function workbuddyCreditsLine(
   };
 }
 
-/** 是否有尚未到期的定时积分（有才需要定时刷新倒计时、警告态与过期过滤）。 */
-export function hasPendingCreditExpiry(
-  expiries: readonly WorkBuddyCreditExpiry[] | null | undefined,
-  now = Date.now(),
-): boolean {
-  return hasPendingCreditExpiries(expiries, now);
-}
-
 /** WorkBuddy 账号最早到期的积分，见 {@link creditExpiryLine}。 */
 export function workbuddyExpiryLine(
   t: TFunction,
