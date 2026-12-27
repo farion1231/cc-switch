@@ -593,11 +593,11 @@ impl Database {
             log::warn!("Periodic rollup_and_prune failed: {e}");
         }
         // Also reclaim pages left by deletions before the last shutdown.
-        {
-            let conn = lock_conn!(self.conn);
-            if let Err(e) = Self::incremental_vacuum_on_conn(&conn) {
-                log::warn!("Periodic incremental vacuum failed: {e}");
-            }
+        if let Err(e) = Self::incremental_vacuum_in_batches(&self.conn, || {
+            // Give queued foreground work a chance to acquire the connection.
+            std::thread::sleep(Duration::from_millis(1));
+        }) {
+            log::warn!("Periodic incremental vacuum failed: {e}");
         }
         self.shrink_memory();
 
