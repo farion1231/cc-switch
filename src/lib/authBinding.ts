@@ -13,6 +13,7 @@ export const OFFICIAL_AUTH_TARGET_BY_APP: Partial<
   copilot: "github_copilot",
   workbuddy: "workbuddy_account",
   codebuddy: "codebuddy_oauth",
+  stepcode: "stepcode_oauth",
   kimi: "kimi_oauth",
   dsh: "dsh_account",
 };
@@ -25,6 +26,7 @@ const APP_ID_BY_AUTH_TARGET: Record<AuthCenterTarget, AppId> = {
   github_copilot: "copilot",
   workbuddy_account: "workbuddy",
   codebuddy_oauth: "codebuddy",
+  stepcode_oauth: "stepcode",
   kimi_oauth: "kimi",
   dsh_account: "dsh",
   qoder_oauth: "qoder",

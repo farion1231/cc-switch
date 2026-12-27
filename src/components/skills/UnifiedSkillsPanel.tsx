@@ -1386,7 +1386,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                               title: t("skillsPage.piHelpTitle"),
                               body: t("skillsPage.piHelp"),
                             }
-                          : undefined
+                          : app === "stepcode"
+                            ? {
+                                title: t("skillsPage.stepcodeHelpTitle"),
+                                body: t("skillsPage.stepcodeHelp"),
+                              }
+                            : undefined
                       }
                       {...ompDiscoveryColumnNote(app, t)}
                       extraAction={{
