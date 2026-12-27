@@ -4963,6 +4963,8 @@
       "pasteLabel": "Autorisierungscode oder Callback-URL",
       "pasteSubmit": "Absenden",
       "pasteSubmitted": "Gesendet, Anmeldung wird abgeschlossen…",
+      "loginVerificationRequired": "Google verlangt zuerst eine Bestätigung dieses Kontos, erneutes Versuchen hilft nicht. Melde dich damit in der Antigravity-Desktop-App an oder führe agy login in einem Terminal aus und öffne den angezeigten Link. Klicke nach der Bestätigung hier auf „Aktuelles Konto importieren“.",
+      "loginFailedDetail": "agy meldet: {{detail}}",
       "pendingNoteDesktop": "Keine agy-CLI gefunden – zur Desktop-Anmeldung gewechselt: Melde dich in der Antigravity-Desktop-App mit dem Konto an, das hinzugefügt werden soll (die aktuelle Anmeldung bleibt erhalten). Es wird hier automatisch übernommen. Dieselbe Anmeldung zählt nicht als neues Konto; melde dich vorher in der Desktop-App ab.",
       "reopenTerminal": "Terminal erneut öffnen",
       "openDesktop": "Antigravity öffnen",

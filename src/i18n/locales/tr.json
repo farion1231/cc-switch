@@ -4895,6 +4895,8 @@
       "pasteLabel": "Yetkilendirme kodu veya geri çağırma URL'si",
       "pasteSubmit": "Gönder",
       "pasteSubmitted": "Gönderildi, oturum açma tamamlanıyor…",
+      "loginVerificationRequired": "Google önce bu hesabın doğrulanmasını istiyor, yeniden denemek işe yaramaz. Antigravity masaüstü uygulamasında bu hesapla oturum açın ya da terminalde agy login çalıştırıp verdiği bağlantıyı açın. Doğrulama bitince buraya dönüp \"Geçerli hesabı içe aktar\" düğmesine tıklayın.",
+      "loginFailedDetail": "agy hatası: {{detail}}",
       "pendingNoteDesktop": "agy CLI bulunamadı — masaüstü uygulaması girişine geçildi: eklenecek hesapla Antigravity masaüstü uygulamasında oturum açın (mevcut oturum etkilenmez). Tamamlandığında buraya otomatik eklenir. Aynı hesapla yeniden oturum açmak yeni hesap sayılmaz; önce masaüstü uygulamasında çıkış yapın.",
       "reopenTerminal": "Terminali yeniden aç",
       "openDesktop": "Antigravity'yi aç",

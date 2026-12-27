@@ -4963,6 +4963,8 @@
       "pasteLabel": "授权代码或回调地址",
       "pasteSubmit": "提交",
       "pasteSubmitted": "已提交，正在完成登录…",
+      "loginVerificationRequired": "Google 要求先验证这个账号，重试也登不上。请在 Antigravity 桌面端登录它，或在终端运行 agy login 并打开它给出的链接，按提示完成验证，再回来点「收录当前账号」。",
+      "loginFailedDetail": "agy 报错：{{detail}}",
       "pendingNoteDesktop": "未检测到 agy CLI，已改用桌面端登录：请在 Antigravity 桌面端登录要添加的账号（当前登录不受影响），完成后这里会自动收录。同一个号重登不算新号，先在桌面端退出再登录。",
       "reopenTerminal": "重新打开终端",
       "openDesktop": "打开 Antigravity",

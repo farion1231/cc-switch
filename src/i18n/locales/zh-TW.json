@@ -4963,6 +4963,8 @@
       "pasteLabel": "授權代碼或回呼網址",
       "pasteSubmit": "送出",
       "pasteSubmitted": "已送出，正在完成登入…",
+      "loginVerificationRequired": "Google 要求先驗證這個帳號，重試也無法登入。請在 Antigravity 桌面端登入它，或在終端機執行 agy login 並開啟它給出的連結，依提示完成驗證，再回來點「收錄目前帳號」。",
+      "loginFailedDetail": "agy 回報錯誤：{{detail}}",
       "pendingNoteDesktop": "未偵測到 agy CLI，已改用桌面端登入：請在 Antigravity 桌面端登入要新增的帳號（目前登入不受影響），完成後這裡會自動收錄。同一個帳號重登不算新帳號，先在桌面端登出再登入。",
       "reopenTerminal": "重新開啟終端機",
       "openDesktop": "開啟 Antigravity",

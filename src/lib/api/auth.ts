@@ -28,6 +28,10 @@ export type AuthCenterTarget =
 
 export const CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR =
   "codex_oauth_duplicate_account";
+/** agy 登录失败的错误码，与后端 `agy_account/acp_login.rs` 的常量一致；后一个后面跟脱敏过的 agy 报错 */
+export const AGY_LOGIN_VERIFICATION_REQUIRED_ERROR =
+  "agy_login_verification_required";
+export const AGY_LOGIN_FAILED_ERROR_PREFIX = "agy_login_failed:";
 
 export interface ManagedAuthAccount {
   id: string;

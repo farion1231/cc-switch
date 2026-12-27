@@ -4963,6 +4963,8 @@
       "pasteLabel": "認証コードまたはコールバック URL",
       "pasteSubmit": "送信",
       "pasteSubmitted": "送信しました。ログインを完了しています…",
+      "loginVerificationRequired": "Google がこのアカウントの確認を求めているため、再試行してもログインできません。Antigravity デスクトップアプリでこのアカウントにログインするか、ターミナルで agy login を実行して表示されたリンクを開き、確認を済ませてから、ここで「現在のアカウントを取り込む」をクリックしてください。",
+      "loginFailedDetail": "agy のエラー：{{detail}}",
       "pendingNoteDesktop": "agy CLI が見つからないため、デスクトップアプリでのログインに切り替えました：追加したいアカウントで Antigravity デスクトップアプリにログインしてください（現在のログインには影響しません）。完了すると自動的に取り込まれます。同じアカウントでの再ログインは新しいアカウントとして扱われません。先にデスクトップアプリでログアウトしてください。",
       "reopenTerminal": "ターミナルを再度開く",
       "openDesktop": "Antigravity を開く",

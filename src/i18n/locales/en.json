@@ -4963,6 +4963,8 @@
       "pasteLabel": "Authorization code or callback URL",
       "pasteSubmit": "Submit",
       "pasteSubmitted": "Submitted, completing sign-in…",
+      "loginVerificationRequired": "Google wants this account verified first, so retrying won't help. Sign in with it in the Antigravity desktop app, or run agy login in a terminal and open the link it prints. Once verified, come back and click \"Import current account\".",
+      "loginFailedDetail": "agy reported: {{detail}}",
       "pendingNoteDesktop": "No agy CLI detected — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
       "reopenTerminal": "Reopen terminal",
       "openDesktop": "Open Antigravity",
