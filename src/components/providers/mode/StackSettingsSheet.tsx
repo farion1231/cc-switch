@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import type { Settings } from "@/types";
 import type { ProxyStackSubagentModel } from "@/types/proxy";
@@ -96,6 +99,15 @@ export function StackSettingsSheet({
     autoReviewModel !== undefined && autoReviewSelected === undefined;
   const autoReviewLabel = t("mode.stackSettings.autoReviewModel");
 
+  const copyModelId = async (id: string) => {
+    try {
+      await copyText(id);
+      toast.success(t("mode.stackSettings.modelIdCopied"));
+    } catch {
+      toast.error(t("prompts.copyFailed"));
+    }
+  };
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent width={420} closeLabel={t("common.close")}>
@@ -164,6 +176,33 @@ export function StackSettingsSheet({
               </p>
             )}
           </div>
+          {models.length > 0 && (
+            <details className="border-t border-border pt-3">
+              <summary className="cursor-pointer text-caption font-semibold text-fg-2">
+                {t("mode.stackSettings.modelIds")}
+              </summary>
+              <ul className="mt-2 space-y-2">
+                {models.map(({ id, displayName }) => (
+                  <li key={id} className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1 text-caption">
+                      <div className="break-words text-fg-2">{displayName}</div>
+                      <code className="select-text break-all">{id}</code>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      size="icon-compact"
+                      className="shrink-0"
+                      aria-label={`${t("common.copy")} ${id}`}
+                      onClick={() => void copyModelId(id)}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </SheetBody>
       </SheetContent>
     </Sheet>

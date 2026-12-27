@@ -6,11 +6,16 @@ import { http, HttpResponse } from "msw";
 import type { Settings } from "@/types";
 import type { ProxyStackSubagentModel } from "@/types/proxy";
 import { StackSettingsSheet } from "@/components/providers/mode/StackSettingsSheet";
+import { copyText } from "@/lib/clipboard";
 import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const TAURI_ENDPOINT = "http://tauri.local";
+
+vi.mock("@/lib/clipboard", () => ({
+  copyText: vi.fn().mockResolvedValue(undefined),
+}));
 
 const MODELS: ProxyStackSubagentModel[] = [
   {
@@ -84,6 +89,21 @@ beforeEach(() => {
 });
 
 describe("StackSettingsSheet", () => {
+  it("copies published IDs without changing the selected sub-agent or reviewer", async () => {
+    const user = userEvent.setup();
+    renderSheet({ codexStackSubagentModel: "ccs-kimi/kimi-k3" });
+    await user.click(await screen.findByText("mode.stackSettings.modelIds"));
+
+    for (const { id } of MODELS) {
+      expect(screen.getByText(id)).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: `common.copy ${id}` }),
+      );
+      expect(copyText).toHaveBeenLastCalledWith(id);
+    }
+    expect(saved).toEqual([]);
+  });
+
   it("saves an official sub-agent and effort without adding it to reviewers", async () => {
     const user = userEvent.setup();
     renderSheet({}, { routeOfficial: true });
