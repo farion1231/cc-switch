@@ -1357,7 +1357,7 @@ describe("AppsPage installation channels", () => {
     copilot: [7, 7, 7],
     qoder: [6, 6, qoderWindowsCount],
     qodercn: [5, 5, qoderWindowsCount],
-    step: [1, 1, 1],
+    step: [3, 2, 3],
     workbuddy: [0, 0, 0],
     "claude-desktop": [1, 0, 1],
     zcode: [1, 1, 1],
@@ -1517,6 +1517,7 @@ describe("AppsPage installation channels", () => {
                         "ChatGPT Desktop",
                         "Antigravity Desktop",
                         "DeepSeek Harness Desktop",
+                        "Step Code Desktop",
                       ].includes(channel.name)
                     ? "installDownloadPage"
                     : "installDownload";

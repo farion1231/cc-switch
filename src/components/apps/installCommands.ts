@@ -129,9 +129,27 @@ const opencodeV2Channels: InstallChannel[] = [
   command("mise ≥ 2026.10.9", "mise use -g opencode"),
 ];
 
+const stepDesktop = guide(
+  "Step Code Desktop",
+  "https://platform.stepfun.com/step-code",
+  {
+    destination: "download",
+  },
+);
+
 const channels: Record<InstallApp, PlatformChannels> = {
   step: {
-    windows: [packageChannel("step", "powershell", "PowerShell")],
+    macos: [stepDesktop],
+    windows: [packageChannel("step", "powershell", "PowerShell"), stepDesktop],
+    all: [
+      guide(
+        "From source",
+        "https://github.com/stepfun-ai/Step-Code#build-from-source",
+        {
+          labelKey: "runFromSource",
+        },
+      ),
+    ],
   },
   qoder: {
     all: [

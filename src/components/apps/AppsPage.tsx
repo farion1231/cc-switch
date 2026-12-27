@@ -1530,7 +1530,7 @@ function ToolRow({
       ? null
       : showManualUpdate
         ? "manual-update"
-        : reportUnmanaged
+        : reportUnmanaged && (tool !== "step" || installed)
           ? null
           : !installed
             ? "install"
