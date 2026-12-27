@@ -70,6 +70,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
 pub(crate) const SCHEMA_VERSION: i32 = 31;
 
+// 默认 4 KiB 页大小下，每批最多回收 2 MiB。
+const VACUUM_BATCH_PAGES: u32 = 512;
+
 /// 安全地序列化 JSON，避免 unwrap panic
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
     serde_json::to_string(value)
@@ -384,20 +387,33 @@ impl Database {
             .map_err(|e| AppError::Database(format!("读取 auto_vacuum 失败: {e}")))
     }
 
-    /// 回收全部空闲页。`PRAGMA incremental_vacuum` 每释放一页产出一行结果，
-    /// 必须把结果读完才会回收完；`execute_batch` 只 step 一次，只能回收 1 页。
-    pub(crate) fn incremental_vacuum_on_conn(conn: &Connection) -> Result<(), AppError> {
-        let mut stmt = conn
-            .prepare("PRAGMA incremental_vacuum;")
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?;
-        while rows
-            .next()
-            .map_err(|e| AppError::Database(format!("执行 incremental_vacuum 失败: {e}")))?
-            .is_some()
-        {}
+    /// 每批独立提交并释放连接锁，前台查询不必等待整个空闲页列表清空。
+    /// 用启动本轮时的空闲页数确定批数上限，避免并发删除让维护一直跑下去。
+    /// 如果中途退出，下次启动按剩余空闲页继续。
+    fn incremental_vacuum_in_batches(
+        connection: &Mutex<Connection>,
+        mut between_batches: impl FnMut(),
+    ) -> Result<(), AppError> {
+        let pages: u32 =
+            lock_recovering(connection)?
+                .query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let sql = format!("PRAGMA incremental_vacuum({VACUUM_BATCH_PAGES})");
+        for batch in 0..pages.div_ceil(VACUUM_BATCH_PAGES) {
+            if batch > 0 {
+                between_batches();
+            }
+            let conn = lock_recovering(connection)?;
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            // 每释放一页产出一行；execute_batch 只 step 一次，只能回收 1 页。
+            let mut reclaimed = 0;
+            while rows.next()?.is_some() {
+                reclaimed += 1;
+            }
+            if reclaimed < VACUUM_BATCH_PAGES {
+                break;
+            }
+        }
         Ok(())
     }
 

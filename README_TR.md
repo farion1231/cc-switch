@@ -90,6 +90,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için LAYSO AI'a teşekkürler! LAYSO AI; Claude Code, Codex, Gemini, DeepSeek, Kimi ve GLM dahil 100'den fazla popüler yapay zeka modelini destekleyen, yüksek kararlılığa sahip ve uygun maliyetli bir yapay zeka API sağlayıcısıdır. GPT 0,025x çarpandan, Çin modelleri resmi fiyatın %25'inden başlar; GPT bağlamı için ek 2 kat ücretlendirme yoktur. Kurumsal özel hat, akıllı yönlendirme ve fatura hizmeti de sunulur. LAYSO AI, CC Switch kullanıcılarına özel bir avantaj sağlar: <a href="https://www.layso.ai/?aff=ccswitch">Bu bağlantı</a> üzerinden kaydolan yeni kullanıcılar, ilk yüklemelerinin ödemesinde <strong>"ccswitch"</strong> promosyon kodunu girerek %10 indirim kazanır!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için ModelGo'ya teşekkürler! ModelGo, tek noktadan hizmet veren bir yapay zeka model toplama platformudur. Tek bir API anahtarıyla Claude, GPT, Gemini, DeepSeek ve diğer popüler modellerin yanı sıra görsel, ses ve video modellerine de erişirsiniz. OpenAI ve Anthropic protokolleriyle uyumludur; Claude Code, Codex ve Cursor gibi araçlara sorunsuz bağlanır. %99,99 hizmet erişilebilirliği ve 7/24 teknik destek sunar. Her çağrının ücreti tek tek görüntülenebilir; görsel bir gösterge paneli ile bütçe ve harcama limiti yönetimi de vardır. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">Bu bağlantı</a> üzerinden kaydolun, en yeni DeepSeek V4.1 Flash'ı (1214 sürümü) %50 indirimle kullanın ve ilk yüklemenizde 25 $'a varan bonus kazanın!</td>
 </tr>
@@ -97,11 +102,6 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 <tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için GrooRoute Pro'ya teşekkürler! GrooRoute Pro; OpenAI, Claude, DeepSeek ve diğer ana akım modellere erişim sunan, güvenilir ve akıcı bir yapay zeka API aktarma platformudur. Yurt dışı sunucularda çalışır, kendi fiyat çarpanı kademenizi seçmenize olanak tanır ve kullandıkça öde ile abonelik planlarını birlikte sunar; böylece size en uygun şekilde kullanabilirsiniz — kararlı rotalar ve hızlı yanıtlar her türlü yapay zeka yeteneğini çağırmayı kolaylaştırır. CC Switch kullanıcılarına özel avantaj: <a href="https://grooroute.pro/sign-up?aff=qqm9">bu bağlantıdan</a> kayıt olarak ¥5 ücretsiz deneme kredisi kazanın!</td>
 </tr>
 
 <tr>
@@ -417,7 +417,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 
 - **Kullanım panosu** — Yerel yönlendirme olmadan çalışır: varsayılan olarak her aracın yerel oturum günlüklerini otomatik tarar ve istekleri, token'ları, önbellek isabet oranını, çıktı hızını ve harcamayı sağlayıcı ve model bazında; trend grafikleri, tüm yılı kapsayan ısı haritası ve istek başına günlüklerle izler
 - **Kotalar ve bakiyeler** — Sağlayıcı kartları ve tepsi, kalanı ve sıfırlanma geri sayımını gösterir, ör. "5h 94% left": resmi abonelik kotaları (Claude, ChatGPT, Gemini, SuperGrok), Coding Plan 5 saatlik / haftalık / aylık kotaları (Kimi, Zhipu GLM, MiniMax, Volcengine Ark vb.) ve hesap bakiyeleri (DeepSeek, OpenRouter, SiliconFlow vb.); bazıları önce sağlayıcı kartındaki "Kullanım sorgusunu yapılandırma" ile açılmalıdır, diğer sağlayıcılar için özel bir kullanım betiği yazabilirsiniz. ChatGPT abonelikleri ayrıca kalan limit sıfırlamalarını ve Codex Credits bakiyesini gösterir
-- **Özel fiyatlandırma** — Model başına fiyat belirleyin veya models.dev'den içe aktarın
+- **Özel fiyatlandırma** — Model başına fiyat belirleyin veya models.dev veya modelinfo.dev'den içe aktarın
 
 ### Oturum Yöneticisi ve Çalışma Alanı
 
@@ -473,7 +473,7 @@ Claude Code etkilenmez: birleştirilmiş modellerdeki değişiklikler hemen geç
 <details>
 <summary><strong>Sağlayıcı değiştirmek eklentilerimi, hook'larımı veya diğer ayarlarımı değiştirir mi?</strong></summary>
 
-Hayır. Claude Code, Codex, Gemini CLI, Grok Build veya Antigravity için sağlayıcı değiştirdiğinizde CC Switch yapılandırma dosyasında yalnızca **anahtar alanları** değiştirir: uç nokta, anahtar, model adı ve API protokolü (ayrıca Codex için akıl yürütme düzeyi ve Gemini CLI için kimlik doğrulama yöntemi) ile sağlayıcıya ait birkaç uyumluluk seçeneği (ör. Claude Code'un "Artifact Aracını Devre Dışı Bırak" seçeneği ve bağlam penceresi). Eklentiler, hook'lar, izinler, MCP, kendi eklediğiniz ortam değişkenleri, yorumlar ve biçimlendirme olduğu gibi kalır ve her sağlayıcı için geçerlidir.
+Hayır. Claude Code, Codex, Gemini CLI, Grok Build veya Antigravity için sağlayıcı değiştirdiğinizde CC Switch yapılandırma dosyasında yalnızca **anahtar alanları** değiştirir: uç nokta, anahtar, model adı ve API protokolü (ayrıca Codex için akıl yürütme düzeyi ve Gemini CLI için kimlik doğrulama yöntemi) ile sağlayıcıya ait birkaç uyumluluk seçeneği (ör. Claude Code'un bağlam penceresi). Eklentiler, hook'lar, izinler, MCP, kendi eklediğiniz ortam değişkenleri, yorumlar ve biçimlendirme olduğu gibi kalır ve her sağlayıcı için geçerlidir.
 
 Bu ortak ayarları aracın kendisinde veya yapılandırma dosyasını elle düzenleyerek değiştirebilirsiniz. CC Switch'te de herhangi bir sağlayıcıyı düzenleyebilirsiniz: düzenleyici "bu sağlayıcıya geçtikten sonra yapılandırma dosyasının nasıl görüneceğini" gösterir. Kaydettiğinizde anahtar alanlar o sağlayıcıda saklanır, diğer tüm değişiklikler ise yapılandırma dosyasına yazılır ve her sağlayıcı için geçerli olur.
 

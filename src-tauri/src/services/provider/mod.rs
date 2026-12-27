@@ -104,7 +104,18 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
     if !codex_direct::is_official(provider) {
         return Ok(false);
     }
-    live::sync_live_for_provider_respecting_mode(state, &AppType::Codex, provider, None)?;
+    if crate::mode::current::is_proxy(&AppType::Codex) {
+        live::sync_live_for_provider_respecting_mode(state, &AppType::Codex, provider, None)?;
+    } else {
+        codex_direct::write_direct(
+            state.db.as_ref(),
+            &state.codex_oauth_manager,
+            crate::mode::state::op::APPLY,
+            codex_direct::Owner::Current(provider),
+            Some(provider),
+            crate::mode::state::PendingTarget::default(),
+        )?;
+    }
     Ok(true)
 }
 
@@ -6744,6 +6755,7 @@ impl ProviderService {
                 };
                 codex_editor::view(
                     state,
+                    provider_id,
                     settings_config,
                     category,
                     meta.or(stored_meta.as_ref()),
@@ -6895,7 +6907,7 @@ impl ProviderService {
             )?;
         }
         let mut provider = provider;
-        let plan = codex_editor::plan_save(
+        let mut plan = codex_editor::plan_save(
             existing.as_ref().map(|row| &row.settings_config),
             &provider.settings_config,
             &editor.base,
@@ -6917,6 +6929,11 @@ impl ProviderService {
 
         let mode = crate::mode::current::mode_state(&app_type);
         let key_fields = kind.writes_key_fields(state, &app_type, &mode, &provider.id)?;
+        if !key_fields {
+            // 打开编辑器之后切走了：live 里的模型字段归现在那家，这张卡上删掉的不能删到它头上。
+            plan.edits
+                .drop_paths(crate::live::project::codex::model_field_paths());
+        }
 
         state.db.save_provider(&app_type, &provider)?;
         let mut resync_changed = false;
@@ -7512,7 +7529,7 @@ impl ProviderService {
                 state.db.as_ref(),
                 &state.codex_oauth_manager,
                 crate::mode::state::op::APPLY,
-                existing.map_or(codex_direct::Owner::None, codex_direct::Owner::Provider),
+                existing.map_or(codex_direct::Owner::None, codex_direct::Owner::Current),
                 Some(provider),
                 crate::mode::state::PendingTarget::default(),
             )

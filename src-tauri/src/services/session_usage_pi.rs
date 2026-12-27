@@ -11,7 +11,8 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::CostCalculator;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    estimated_latency_ms, metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult,
+    estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
+    update_sync_state_on_conn, SessionSyncResult,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::find_model_pricing;
@@ -157,6 +158,7 @@ struct PiUsageRecord {
     cache_write_tokens: u32,
     costs: PiCosts,
     latency_ms: i64,
+    first_token_ms: Option<i64>,
     status_code: i64,
     error_message: Option<String>,
     created_at: i64,
@@ -1220,6 +1222,12 @@ fn parse_usage_record(
         0
     };
 
+    // Oh My Pi reports `ttft` as fractional milliseconds from request start.
+    let first_token_ms = carrier
+        .and_then(|value| value.get("ttft"))
+        .and_then(Value::as_f64)
+        .and_then(|ms| estimated_first_token_ms(0, ms.round() as i64, latency_ms));
+
     Some(PiUsageRecord {
         request_id: identity.request_id,
         semantic_id: identity.semantic_id,
@@ -1237,6 +1245,7 @@ fn parse_usage_record(
         cache_write_tokens,
         costs,
         latency_ms,
+        first_token_ms,
         status_code,
         error_message,
         created_at,
@@ -1629,7 +1638,7 @@ fn insert_pi_record(
                 cache_write_cost.to_string(),
                 total_cost.to_string(),
                 record.latency_ms,
-                Option::<i64>::None,
+                record.first_token_ms,
                 record.status_code,
                 record.error_message,
                 record.session_id,

@@ -1,6 +1,7 @@
 import type { ProviderCategory, ZCodeProviderConfig } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
+import { chatCompletionsPresets } from "./workbuddyProviderPresets";
 
 /**
  * ZCode provider "kind" options (~/.zcode/v2/provider_config.json).
@@ -14,6 +15,7 @@ export const zcodeProviderKinds = [
 
 export interface ZCodeProviderPreset extends PresetFamilyFields {
   name: string;
+  nameKey?: string;
   websiteUrl: string;
   apiKeyUrl?: string;
   settingsConfig: ZCodeProviderConfig;
@@ -30,7 +32,7 @@ export interface ZCodeProviderPreset extends PresetFamilyFields {
 }
 
 /**
- * Official ZCode provider presets.
+ * Hand-written ZCode provider presets.
  *
  * cc-switch stores each provider in the ZCodeProviderConfig shape
  * { name, kind, options:{baseURL,apiKey}, enabled, source, models } and the
@@ -39,9 +41,12 @@ export interface ZCodeProviderPreset extends PresetFamilyFields {
  * (resources/config/provider/zcode-builtin.json), the rule references that
  * templateId and inherits its endpoint + builtin models. So `kind` and
  * `baseURL` must match a real template, and `models` must list model IDs the
- * vendor actually serves — all values below mirror the ZCode 3.14 catalog.
+ * vendor actually serves — the vendor values below mirror the ZCode 3.14 catalog.
+ *
+ * Sponsors that serve Chat Completions don't need an entry here, see
+ * `chatSponsorPresets`; write one only to offer other models or another protocol.
  */
-export const zcodeProviderPresets: ZCodeProviderPreset[] = [
+const handWrittenPresets: ZCodeProviderPreset[] = [
   // ===== Z.AI / BigModel (智谱) — Anthropic-compatible coding endpoints =====
   {
     name: "Z.ai API Key",
@@ -335,6 +340,78 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
     },
   },
   {
+    // https://deeprouter.top (Chat Completions, base URL ends in /v1). Every GPT
+    // group serves both models (deeprouter.top/api/pricing, 2026-12-25).
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "DeepRouter",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.3-astra": {
+          name: "GPT-6.3 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // OpenModel has no Chat Completions route, so this one uses Responses
+    // (checked with an invalid key, 2026-12-25).
+    name: "OpenModel",
+    websiteUrl: "https://www.openmodel.ai",
+    apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
+    settingsConfig: {
+      name: "OpenModel",
+      kind: "openai",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.openmodel.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "openmodel",
+    icon: "openmodel",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     // https://openkodo.ai/docs/api (Chat Completions, base URL ends in /v1).
     // Only models every plan includes; limits from api.openkodo.ai/api/public/models.
     name: "OpenKodo",
@@ -414,38 +491,75 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       },
     },
   },
+];
 
-  // ===== Custom template =====
-  {
+// Written as a custom API endpoint, like the hand-written sponsors above. Limits are
+// explicit for the same reason: without them ZCode asks for 128000 output tokens.
+const chatSponsorPresets: ZCodeProviderPreset[] = chatCompletionsPresets
+  .filter(
+    ({ name, isPartner }) =>
+      isPartner && !handWrittenPresets.some((preset) => preset.name === name),
+  )
+  .map(
+    ({ settingsConfig: source, providerKey: _providerKey, ...identity }) => ({
+      ...identity,
+      settingsConfig: {
+        name: identity.name,
+        kind: "openai-compatible",
+        enabled: true,
+        source: "custom",
+        options: { baseURL: source.baseUrl, apiKey: "" },
+        models: Object.fromEntries(
+          source.models.map((model) => [
+            model.id,
+            {
+              name: model.name,
+              limit: { context: model.contextWindow, output: model.maxTokens },
+            },
+          ]),
+        ),
+      },
+      templateValues: {
+        apiKey: { label: "API Key", placeholder: "", editorValue: "" },
+      },
+    }),
+  );
+
+const customTemplate: ZCodeProviderPreset = {
+  name: "Custom OpenAI-Compatible",
+  websiteUrl: "",
+  settingsConfig: {
     name: "Custom OpenAI-Compatible",
-    websiteUrl: "",
-    settingsConfig: {
-      name: "Custom OpenAI-Compatible",
-      kind: "openai-compatible",
-      enabled: true,
-      source: "custom",
-      options: {
-        baseURL: "",
-        apiKey: "",
-      },
-      models: {},
+    kind: "openai-compatible",
+    enabled: true,
+    source: "custom",
+    options: {
+      baseURL: "",
+      apiKey: "",
     },
-    category: "custom",
-    icon: "zcode",
-    iconColor: "#7C3AED",
-    isCustomTemplate: true,
-    templateValues: {
-      baseURL: {
-        label: "Base URL",
-        placeholder: "https://api.example.com/v1",
-        defaultValue: "",
-        editorValue: "",
-      },
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
+    models: {},
+  },
+  category: "custom",
+  icon: "zcode",
+  iconColor: "#7C3AED",
+  isCustomTemplate: true,
+  templateValues: {
+    baseURL: {
+      label: "Base URL",
+      placeholder: "https://api.example.com/v1",
+      defaultValue: "",
+      editorValue: "",
+    },
+    apiKey: {
+      label: "API Key",
+      placeholder: "",
+      editorValue: "",
     },
   },
+};
+
+export const zcodeProviderPresets: ZCodeProviderPreset[] = [
+  ...handWrittenPresets,
+  ...chatSponsorPresets,
+  customTemplate,
 ];

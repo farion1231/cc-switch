@@ -221,7 +221,7 @@ export function ClaudeStackModelsField({
                   placeholder={
                     modelBase ||
                     t("providerForm.modelDisplayNamePlaceholder", {
-                      defaultValue: "例如 DeepSeek V4 Pro",
+                      defaultValue: "例如 DeepSeek V4.1 Flash",
                     })
                   }
                   aria-label={t("providerForm.modelDisplayNameLabel", {
@@ -236,7 +236,7 @@ export function ClaudeStackModelsField({
                       updateRow(row.rowId, { model: event.target.value })
                     }
                     placeholder={t("providerForm.stackModelPlaceholder", {
-                      defaultValue: "例如 deepseek-v4-pro",
+                      defaultValue: "例如 deepseek-flash",
                     })}
                     aria-label={t("providerForm.requestModelLabel", {
                       defaultValue: "实际请求模型",

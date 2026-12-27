@@ -65,7 +65,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
   ),
 }));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
-  QoderAuthSection: () => <div data-testid="qoder" />,
+  QoderAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="qoder" data-help-side={helpSide} />
+  ),
 }));
 
 let resizeCallbacks: Array<() => void> = [];
@@ -319,8 +321,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      // Qoder 的账号区没有帮助气泡，不接 helpSide
-      ["qoder", undefined],
+      ["qoder", "top"],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹

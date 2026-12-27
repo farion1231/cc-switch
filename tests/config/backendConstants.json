@@ -57,6 +57,7 @@
     "https://ark.cn-beijing.volces.com/api/v3": null,
     "https://opencode.ai/zen/go/v1": "opencode_go",
     "https://opencode.ai/inference/go/anthropic": "opencode_go",
+    "https://opencode.ai/inference/go/openai/v1": "opencode_go",
     "https://opencode.ai/zen/v1": null,
     "https://api.commandcode.ai/provider": "command_code",
     "https://api.commandcode.ai/provider/v1": "command_code",

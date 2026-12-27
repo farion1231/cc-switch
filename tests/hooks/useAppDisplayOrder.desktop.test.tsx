@@ -28,6 +28,7 @@ vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
   const state = {
     hiddenApps: api.hidden,
     toolVersionsCache: null,
+    pendingToolVersionRequests: new Map<string, number>(),
     installReports: Object.fromEntries(
       original.TOOL_NAMES.map((tool) => [
         tool,

@@ -162,7 +162,7 @@ pub async fn save_settings(
         crate::copilot_config::save_vscode_settings(
             &previous_copilot_vscode,
             &next_copilot_vscode,
-            || crate::settings::update_settings(merged),
+            || crate::settings::update_settings_from_frontend(merged),
         )
     })
     .await
@@ -206,7 +206,7 @@ pub async fn save_settings(
             rollback.codex_stack_subagent_reasoning_effort =
                 existing.codex_stack_subagent_reasoning_effort.clone();
             rollback.codex_stack_auto_review_model = existing.codex_stack_auto_review_model.clone();
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚 Codex 聚合设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -222,7 +222,7 @@ pub async fn save_settings(
             let mut rollback = crate::settings::get_settings();
             rollback.codex_proxy_without_official_login =
                 existing.codex_proxy_without_official_login;
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚「暂停使用官方登录」设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -241,7 +241,7 @@ pub async fn save_settings(
             let mut rollback = crate::settings::get_settings();
             rollback.preserve_codex_official_auth_on_switch =
                 existing.preserve_codex_official_auth_on_switch;
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚「非接管切换时保留官方登录」设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -262,7 +262,7 @@ pub async fn save_settings(
             crate::services::provider::reapply_current_codex_official_live(state.inner())
         {
             log::warn!("统一 Codex 会话历史开关变更后重写 live 配置失败，回滚设置: {err}");
-            if let Err(rollback_err) = crate::settings::update_settings(existing) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(existing) {
                 log::error!("回滚统一会话开关设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -603,6 +603,45 @@ mod tests {
         CodexThirdPartyHistoryProviderBucketMigration, LocalMigrations, S3SyncSettings,
         WebDavSyncSettings,
     };
+
+    #[test]
+    #[serial_test::serial]
+    fn frontend_save_keeps_latest_current_provider_of_every_app() {
+        use crate::app_config::AppType;
+        use crate::settings;
+
+        let _home = crate::test_support::TestHome::new();
+        let set_all = |id: Option<&str>| {
+            for app in AppType::all() {
+                settings::set_current_provider(&app, id).unwrap();
+            }
+        };
+        set_all(Some("old"));
+        // 没有当前供应商概念的应用写不进去，不用查。
+        let apps: Vec<AppType> = AppType::all()
+            .filter(|app| settings::get_current_provider(app).is_some())
+            .collect();
+        assert!(apps.contains(&AppType::Claude) && apps.contains(&AppType::Agy));
+        let mut stale = settings::get_settings_for_frontend();
+        stale.language = Some("en".into());
+
+        for target in [Some("new"), None] {
+            let merged = merge_settings_for_save(stale.clone(), &settings::get_settings());
+            // 切换也可能发生在命令合并快照之后、实际落盘之前。
+            set_all(target);
+            settings::update_settings_from_frontend(merged).unwrap();
+            settings::reload_settings().unwrap();
+            for app in &apps {
+                assert_eq!(
+                    settings::get_current_provider(app).as_deref(),
+                    target,
+                    "{}",
+                    app.as_str()
+                );
+            }
+            assert_eq!(settings::get_settings().language.as_deref(), Some("en"));
+        }
+    }
 
     #[test]
     fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {

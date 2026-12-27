@@ -560,14 +560,34 @@ enum Role {
     Other,
 }
 
-/// `…/codex [-c 键=值 …] app-server …` 是 app-server；`app-server daemon …`、`app-server proxy`
+/// `…/codex [全局选项 …] app-server …` 是 app-server；`app-server daemon …`、`app-server proxy`
 /// 是管理守护进程的子命令，不读模型目录。命令行是 `ps` 用空格拼起来的，分不出路径里的空格，
 /// 所以先找可执行文件名 `codex`，再看它后面的参数。
 fn app_server_role(command: &str) -> Option<Role> {
     let mut words = after_codex_executable(command)?.split_whitespace();
     let subcommand = loop {
         match words.next()? {
-            "-c" | "--config" => {
+            // `--` 之后是交互 prompt，不再是子命令。
+            "--" => return None,
+            "-c"
+            | "--config"
+            | "--enable"
+            | "--disable"
+            | "-p"
+            | "--profile"
+            | "-C"
+            | "--cd"
+            | "-m"
+            | "--model"
+            | "-s"
+            | "--sandbox"
+            | "-a"
+            | "--ask-for-approval"
+            | "--add-dir"
+            | "--remote"
+            | "--remote-auth-token-env"
+            | "--local-provider"
+            | "--env" => {
                 words.next()?;
             }
             flag if flag.starts_with('-') => {}
@@ -832,6 +852,32 @@ mod tests {
             classify(&table, Some(62347), "/Users/me/.codex/plugins/", now).daemon,
             None
         );
+    }
+
+    #[test]
+    fn recognizes_app_server_after_global_value_flag() {
+        for command in [
+            "/usr/bin/codex --enable apps app-server --stdio",
+            "/usr/bin/codex --disable apps app-server --stdio",
+            "/usr/bin/codex -p work app-server --stdio",
+            "/usr/bin/codex --profile work app-server --stdio",
+            "/usr/bin/codex -C /tmp app-server --stdio",
+            "/usr/bin/codex --enable=apps app-server --stdio",
+        ] {
+            assert!(app_server_role(command).is_some(), "{command}");
+        }
+        assert_eq!(
+            app_server_role("/usr/bin/codex app-server --managed-daemon"),
+            Some(Role::Daemon)
+        );
+        // 参数值本身叫 app-server，或者 `--` 之后是 prompt：都不是子命令。
+        for command in [
+            "/usr/bin/codex --enable app-server",
+            "/usr/bin/codex --disable app-server",
+            "/usr/bin/codex -- app-server",
+        ] {
+            assert_eq!(app_server_role(command), None, "{command}");
+        }
     }
 
     #[test]

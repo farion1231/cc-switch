@@ -2603,3 +2603,108 @@ fn non_stream_synthesized_id_not_leaked_to_gemini_via_shadow_replay() {
         "functionResponse.id must also be omitted for synthesized ids"
     );
 }
+
+#[test]
+fn shadow_positional_replay_does_not_replace_unrelated_text_turn() {
+    let store = GeminiShadowStore::with_limits(8, 4);
+    store.record_assistant_turn(
+        "prov",
+        "sess",
+        json!({
+            "parts": [{ "text": "Unrelated side response", "thoughtSignature": "sig-side" }]
+        }),
+        vec![],
+    );
+
+    let input = json!({
+        "messages": [
+            { "role": "user", "content": "Start the task" },
+            {
+                "role": "assistant",
+                "content": [{ "type": "text", "text": "Main answer" }]
+            }
+        ]
+    });
+
+    let result =
+        anthropic_to_gemini_with_shadow(input, Some(&store), Some("prov"), Some("sess")).unwrap();
+
+    assert_eq!(
+        result["contents"][1]["parts"],
+        json!([{ "text": "Main answer" }]),
+        "positional fallback must not replace client text with an unrelated shadow response"
+    );
+}
+
+#[test]
+fn shadow_positional_replay_keeps_later_matching_text_aligned() {
+    let store = GeminiShadowStore::with_limits(8, 4);
+    store.record_assistant_turn(
+        "prov",
+        "sess",
+        json!({
+            "parts": [{ "text": "Side answer", "thoughtSignature": "sig-side" }]
+        }),
+        vec![],
+    );
+    store.record_assistant_turn(
+        "prov",
+        "sess",
+        json!({
+            "parts": [{ "text": "Main answer", "thoughtSignature": "sig-main" }]
+        }),
+        vec![],
+    );
+
+    let input = json!({
+        "messages": [
+            { "role": "user", "content": "Question" },
+            {
+                "role": "assistant",
+                "content": [{ "type": "text", "text": "Inserted local note" }]
+            },
+            { "role": "user", "content": "Follow-up" },
+            { "role": "assistant", "content": "Main answer" }
+        ]
+    });
+
+    let result =
+        anthropic_to_gemini_with_shadow(input, Some(&store), Some("prov"), Some("sess")).unwrap();
+
+    assert_eq!(
+        result["contents"][1]["parts"],
+        json!([{ "text": "Inserted local note" }])
+    );
+    assert_eq!(
+        result["contents"][3]["parts"],
+        json!([{ "text": "Main answer", "thoughtSignature": "sig-main" }])
+    );
+}
+
+#[test]
+fn shadow_positional_replay_recovers_signature_for_matching_text() {
+    let store = GeminiShadowStore::with_limits(8, 4);
+    store.record_assistant_turn(
+        "prov",
+        "sess",
+        json!({
+            "parts": [{ "text": "Same answer", "thoughtSignature": "sig-text" }]
+        }),
+        vec![],
+    );
+
+    let input = json!({
+        "messages": [
+            { "role": "user", "content": "Question" },
+            { "role": "assistant", "content": "Same answer" }
+        ]
+    });
+
+    let result =
+        anthropic_to_gemini_with_shadow(input, Some(&store), Some("prov"), Some("sess")).unwrap();
+
+    assert_eq!(
+        result["contents"][1]["parts"],
+        json!([{ "text": "Same answer", "thoughtSignature": "sig-text" }])
+    );
+}

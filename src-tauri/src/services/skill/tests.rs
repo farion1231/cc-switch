@@ -2,6 +2,8 @@ use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
 
+mod update_fetch;
+
 #[test]
 fn skill_state_lock_allows_snapshots_but_excludes_writers() {
     let first_reader = skill_state_read_guard();
@@ -4819,7 +4821,7 @@ async fn check_updates_report_lists_unreadable_repos() {
     db.save_skill(&installed).expect("seed installed skill");
 
     let report = SkillService::new()
-        .check_updates_report(&db)
+        .check_updates_report(&db, None)
         .await
         .expect("check updates report");
 

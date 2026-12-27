@@ -14,8 +14,8 @@ fn probe_local_version(
         #[cfg(target_os = "windows")]
         {
             // Probe the PATH-default entry (what `tool` resolves to in a
-            // terminal) first, and only fall back to the directory scan when it
-            // is genuinely absent (NotFound). Two goals:
+            // terminal) first. If lookup fails, try the directory scan and
+            // preserve the lookup error if no candidate is found. Two goals:
             // 1. Keep the displayed "current version" aligned with the version
             //    the user actually runs — a stale shim in a hardcoded fallback
             //    dir (e.g. an old `%APPDATA%\npm`) must not override a newer
@@ -27,6 +27,10 @@ fn probe_local_version(
             //    it never `cmd /C tool` into a protocol handler.
             match probe_path_default_version(tool) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
+                ShellProbe::Failed(error) => match scan_cli_version(tool) {
+                    ShellProbe::NotFound(_) => ShellProbe::Failed(error),
+                    found => found,
+                },
                 found => found,
             }
         }
@@ -175,6 +179,7 @@ pub(super) async fn get_single_tool_version_impl(
         // WSL 的 shell 参数非法、执行失败等其它原因仍照常上报。
         ShellProbe::NotFound(e) if e.ends_with(NOT_INSTALLED) => (None, None, false),
         ShellProbe::NotFound(e) => (None, Some(e), false),
+        ShellProbe::Failed(e) => (None, Some(e), false),
     };
 
     // Match the version check to the installed copy, not just the tool name.
@@ -201,6 +206,7 @@ pub(super) async fn get_single_tool_version_impl(
                     &tool,
                     &launcher,
                     &real,
+                    nvm_windows_active_version_dir().as_deref(),
                     &build_tool_search_paths(&tool),
                 ) {
                     let real = std::fs::canonicalize(&target).ok()?;
@@ -1197,8 +1203,12 @@ async fn fetch_claude_native_latest_version(
 /// 与「刷新 / 全部升级」按钮会一直等；探测拿不到就退到下一来源或显示未知即可。
 pub(super) const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Antigravity CLI 的 installer 和自升级共用的发布清单地址：`manifests/<平台>.json`。
+pub(super) const AGY_UPDATER_BASE_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
+
 /// Helper function to fetch latest version from GitHub releases
-/// Antigravity CLI 的 installer 和自升级共用的发布清单：`manifests/<平台>.json` 的 `version`。
+/// Antigravity CLI 的发布清单：`manifests/<平台>.json` 的 `version`。
 async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
@@ -1211,9 +1221,7 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         "aarch64" => "arm64",
         _ => return None,
     };
-    let url = format!(
-        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json"
-    );
+    let url = format!("{AGY_UPDATER_BASE_URL}/manifests/{os}_{arch}.json");
     let resp = client
         .get(&url)
         .timeout(LATEST_PROBE_TIMEOUT)
@@ -1612,7 +1620,7 @@ pub(super) fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> S
     format!("failed to launch {}: {err}", tool_path.display())
 }
 
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
+/// CLI 版本探测结果，跨平台统一各 probe（`try_get_version` /
 /// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
 /// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
 ///
@@ -1626,6 +1634,8 @@ pub(super) enum ShellProbe {
     FoundButFailed(String),
     /// 没找到该命令（携带描述性消息，供 UI 展示）
     NotFound(String),
+    /// 路径无法访问等探测错误；不能据此断言已安装或未安装。
+    Failed(String),
 }
 
 /// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
@@ -2324,10 +2334,12 @@ mod tests {
         let same_name_dir = root.path().join("same-name-dir");
         std::fs::create_dir_all(same_name_dir.join("kimi")).unwrap();
 
-        let broken_detail = |paths: &[PathBuf]| match scan_cli_version_in("kimi", paths) {
+        let scan = |dirs: &[PathBuf]| scan_cli_version_in("kimi", &ToolSearchPaths::shared(dirs));
+        let broken_detail = |paths: &[PathBuf]| match scan(paths) {
             ShellProbe::FoundButFailed(detail) => detail,
             ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
             ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
+            ShellProbe::Failed(e) => panic!("expected broken, got probe failure: {e}"),
         };
 
         assert!(broken_detail(std::slice::from_ref(&silent)).contains("printed nothing"));
@@ -2337,12 +2349,14 @@ mod tests {
             broken_detail(std::slice::from_ref(&not_executable)).starts_with("failed to launch")
         );
         assert_eq!(broken_detail(&[silent.clone(), loud_failure]), "boom");
+        // A failed manager path must not hide a working copy later in the search.
+        let inaccessible = PathBuf::from("inaccessible\0directory");
         assert!(matches!(
-            scan_cli_version_in("kimi", &[silent, working]),
+            scan(&[inaccessible, silent, working]),
             ShellProbe::Found(v) if v == "1.2.3"
         ));
         assert!(matches!(
-            scan_cli_version_in("kimi", &[empty, same_name_dir]),
+            scan(&[empty, same_name_dir]),
             ShellProbe::NotFound(_)
         ));
     }

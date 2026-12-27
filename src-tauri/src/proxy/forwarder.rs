@@ -2255,14 +2255,27 @@ impl RequestForwarder {
                         provider.id
                     );
                 }
-            } else if super::providers::codex_compaction::prepare_native_third_party_request(
-                &mut request_body,
-            ) {
-                privacy_dirty = true;
-                log::debug!(
-                    "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
-                    provider.id
+            } else {
+                if super::providers::codex_compaction::prepare_native_third_party_request(
+                    &mut request_body,
+                ) {
+                    privacy_dirty = true;
+                    log::debug!(
+                        "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
+
+                // 只去掉编号，内容没变，不用再过一遍隐私过滤。
+                let stripped = super::providers::codex_compaction::strip_converted_reasoning_ids(
+                    &mut request_body,
                 );
+                if stripped > 0 {
+                    log::debug!(
+                        "[Codex] Dropped {stripped} converted reasoning id(s) for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
             }
 
             // Kimi 会在工具调用后再吐一条空助手消息，下一轮又拒收这段历史；DeepSeek 同样

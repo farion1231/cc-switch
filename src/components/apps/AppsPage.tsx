@@ -1206,6 +1206,7 @@ export function AppsPage() {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
+              pendingToolVersionRequests: tools.pendingToolVersionRequests,
             });
             // 桌面版装在本机，说明不了 WSL 里装没装
             if (
@@ -1432,6 +1433,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1545,8 +1547,9 @@ function ToolRow({
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = isToolPresent(info, nativeReport);
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1628,6 +1631,7 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionError ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
@@ -1867,6 +1871,10 @@ function ToolRow({
         </div>
       )}
     </div>
+  ) : detectionError ? (
+    <span className="text-caption text-warning-text">
+      {t("appsPage.detectionFailed")}
+    </span>
   ) : installed ? (
     <span className="text-caption text-fg-2">
       {t("appsPage.detectedInstalled")}
@@ -1957,12 +1965,10 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading &&
-    (!desktopManaged || broken) &&
-    !info?.version &&
-    info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const loadingDetails = expanded && installationUpdates.isFetching;
@@ -1970,7 +1976,13 @@ function ToolRow({
     ? undefined
     : usingBundled && desktop
       ? desktop.path
-      : (primaryInstall?.path ?? desktop?.path);
+      : (primaryInstall?.path ??
+        desktop?.path ??
+        (isVersionLoading && !reportedInstalls
+          ? tools.overviews?.[tool]?.installs.find(
+              (copy) => copy.is_path_default,
+            )?.path
+          : undefined));
   const otherInstalls = Math.max(0, rows.length - 1);
   // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
   const otherUpdatable = checkIndependentUpdates
@@ -2059,6 +2071,10 @@ function ToolRow({
         </span>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : null;
 
   const installationGroups = [
@@ -2326,7 +2342,18 @@ function ToolRow({
       meta={rowMeta}
       version={version}
       action={
-        repairPlan && !actionButton ? (
+        detectionError && !isBusy && !isVersionLoading ? (
+          <HoverTip content={t("common.retry")}>
+            <Button
+              variant="neutral"
+              size="icon-compact"
+              onClick={() => void tools.retryToolDetection(tool)}
+              aria-label={t("common.retry")}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </HoverTip>
+        ) : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"

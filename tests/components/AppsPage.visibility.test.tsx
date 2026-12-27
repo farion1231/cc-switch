@@ -465,37 +465,49 @@ it.each([false, true])(
   },
 );
 
-it("omits conflicts for apps hidden while a diagnosis is in progress", async () => {
-  localStorage.setItem(
-    key,
-    JSON.stringify(APP_IDS.filter((id) => id !== "codex" && id !== "claude")),
-  );
-  const result = deferred<ReturnType<typeof report>[]>();
-  mocks.probeToolInstallations.mockReturnValueOnce(result.promise);
-  const { useToolManagement } = await import(
-    "@/components/apps/useToolManagement"
-  );
-  let tools!: ReturnType<typeof useToolManagement>;
-  mountApps(function TestTools() {
-    tools = useToolManagement();
-    return <></>;
-  });
-  let diagnosis!: Promise<void>;
-  act(() => {
-    diagnosis = tools.handleDiagnoseAll();
-  });
-  expect(mocks.probeToolInstallations).toHaveBeenCalledOnce();
-  await act(async () => {
-    tools.saveHiddenApps(new Set(APP_IDS.filter((id) => id !== "claude")));
-    result.resolve([report("codex", { is_conflict: true }), report("claude")]);
-    await diagnosis;
-  });
-  expect(mocks.info).toHaveBeenCalledWith(
-    "settings.toolDiagnoseNoConflict",
-    expect.anything(),
-  );
-  expect(mocks.warning).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  "excludes apps hidden during diagnosis (batch failure: %s)",
+  async (failed) => {
+    localStorage.setItem(
+      key,
+      JSON.stringify(APP_IDS.filter((id) => id !== "codex" && id !== "claude")),
+    );
+    const result = deferred<ReturnType<typeof report>[]>();
+    mocks.probeToolInstallations.mockReturnValueOnce(result.promise);
+    const { useToolManagement } = await import(
+      "@/components/apps/useToolManagement"
+    );
+    let tools!: ReturnType<typeof useToolManagement>;
+    mountApps(function TestTools() {
+      tools = useToolManagement();
+      return <></>;
+    });
+    let diagnosis!: Promise<void>;
+    act(() => {
+      diagnosis = tools.handleDiagnoseAll();
+    });
+    expect(mocks.probeToolInstallations).toHaveBeenCalledOnce();
+    await act(async () => {
+      tools.saveHiddenApps(new Set(APP_IDS.filter((id) => id !== "claude")));
+      if (failed) result.reject(new Error("batch failed"));
+      else
+        result.resolve([
+          report("codex", { is_conflict: true }),
+          report("claude"),
+        ]);
+      await diagnosis;
+    });
+    if (failed)
+      expect(mocks.probeToolInstallations.mock.calls.slice(1)).toEqual([
+        [["claude"]],
+      ]);
+    expect(mocks.info).toHaveBeenCalledWith(
+      "settings.toolDiagnoseNoConflict",
+      expect.anything(),
+    );
+    expect(mocks.warning).not.toHaveBeenCalled();
+  },
+);
 
 it("does not show an all-clear when an unscanned app becomes visible", async () => {
   localStorage.setItem(

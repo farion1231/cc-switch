@@ -154,7 +154,7 @@ describe("CodexFormFields sub-agent concurrency limit", () => {
 
 const rowModels = () =>
   screen
-    .getAllByPlaceholderText("例如: deepseek-v4-flash")
+    .getAllByPlaceholderText("例如: deepseek-flash")
     .map((input) => (input as HTMLInputElement).value);
 
 describe("CodexFormFields direct layout", () => {
