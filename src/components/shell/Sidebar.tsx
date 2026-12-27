@@ -58,6 +58,8 @@ interface SidebarProps {
   activeApp: AppId;
   view: View;
   visibleApps: VisibleApps;
+  /** 首次运行还在选功能：按还没保存的勾选显示；不传就按设置里的 */
+  previewDisabledFeatures?: string[];
   settingsSection: SettingsSection;
   onSelectApp: (app: AppId) => void;
   onSelectPage: (page: GlobalPage | "settings") => void;
@@ -215,6 +217,7 @@ function MainDirectory({
   activeApp,
   view,
   visibleApps,
+  previewDisabledFeatures,
   onSelectApp,
   onSelectPage,
   appsUpdateAvailable = false,
@@ -296,7 +299,12 @@ function MainDirectory({
   ];
   // 关掉的功能（设置 → 通用）不出现在侧栏
   const globals = allGlobals.filter((item) =>
-    isViewAvailable(settings, item.page),
+    isViewAvailable(
+      previewDisabledFeatures
+        ? { disabledFeatures: previewDisabledFeatures }
+        : settings,
+      item.page,
+    ),
   );
 
   const isGlobalSelected = (page: GlobalPage) =>

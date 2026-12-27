@@ -22,6 +22,8 @@ export interface InitialSetupDraft {
   installed: Partial<Record<AppId, boolean>>;
   /** 探测有结果了（或等够了）；之前没探到的应用还不知道装没装 */
   detectionDone: boolean;
+  /** 有东西可以给侧栏预览了：探到了应用，或者用户已经动过勾选 */
+  ready: boolean;
   setAppChecked: (app: AppId, checked: boolean) => void;
   setFeatureChecked: (feature: FeatureId, checked: boolean) => void;
   setAllFeatures: (enabled: boolean) => void;
@@ -63,6 +65,7 @@ export function useInitialSetupDraft(
     allApps,
     installed: installedStatus,
     detectionDone,
+    ready: picked !== null || defaultApps.length > 0,
     setAppChecked: (app, checked) =>
       setPicked(
         allApps.filter((candidate) =>
@@ -127,14 +130,15 @@ interface InitialSetupChoicesProps {
   disabled?: boolean;
 }
 
+const PANEL_CLASS = "rounded-panel border border-border py-1";
+const LINK_CLASS =
+  "text-action-text hover:underline disabled:text-fg-3 disabled:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
 /**
- * 教程里「初始设置」一步的正文：上面选管哪些应用，下面选开哪些功能。
+ * 教程「应用」一步的勾选：管哪些应用。
  * 没检测到的应用收在折叠里，展开后可以手动勾。
  */
-export function InitialSetupChoices({
-  draft,
-  disabled,
-}: InitialSetupChoicesProps) {
+export function InitialAppChoices({ draft }: InitialSetupChoicesProps) {
   const { t } = useTranslation();
   const [showOthers, setShowOthers] = useState(false);
   const detected = draft.allApps.filter((app) => draft.installed[app] === true);
@@ -144,14 +148,11 @@ export function InitialSetupChoices({
     ? others
     : others.filter((app) => draft.apps.includes(app));
   const hiddenCount = others.length - shownOthers.length;
-  const allFeaturesOn = draft.disabledFeatures.length === 0;
-  const allFeaturesOff = draft.disabledFeatures.length === FEATURE_IDS.length;
 
   const appRow = (app: AppId, tag?: string) => (
     <ChoiceRow
       key={app}
       checked={draft.apps.includes(app)}
-      disabled={disabled}
       onChange={(checked) => draft.setAppChecked(app, checked)}
     >
       <AppGlyph app={app} size={14} badgeClassName="bg-surface" />
@@ -161,76 +162,78 @@ export function InitialSetupChoices({
   );
 
   return (
-    <div className="space-y-3" data-testid="initial-setup">
-      <section>
-        <h3 className="m-0 mb-1 text-caption font-semibold text-fg-1">
-          {t("tutorial.setup.appsTitle")}
-        </h3>
-        <div className="max-h-40 overflow-y-auto rounded-panel border border-border py-1">
-          {detected.map((app) => appRow(app, t("tutorial.setup.detected")))}
-          {!draft.detectionDone && (
-            <p className="m-0 px-3 py-1.5 text-caption text-fg-3">
-              {t("tutorial.setup.detecting")}
-            </p>
+    <div className={cn(PANEL_CLASS, "max-h-64 overflow-y-auto")}>
+      {detected.map((app) => appRow(app, t("tutorial.setup.detected")))}
+      {!draft.detectionDone && (
+        <p className="m-0 px-3 py-1.5 text-caption text-fg-3">
+          {t("tutorial.setup.detecting")}
+        </p>
+      )}
+      {draft.detectionDone && detected.length === 0 && (
+        <p className="m-0 px-3 py-1.5 text-caption text-fg-2">
+          {t("tutorial.setup.noneDetected")}
+        </p>
+      )}
+      {shownOthers.map((app) => appRow(app))}
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowOthers(true)}
+          className={cn(
+            LINK_CLASS,
+            "flex w-full items-center gap-1 px-3 py-1.5 text-start text-caption",
           )}
-          {draft.detectionDone && detected.length === 0 && (
-            <p className="m-0 px-3 py-1.5 text-caption text-fg-2">
-              {t("tutorial.setup.noneDetected")}
-            </p>
-          )}
-          {shownOthers.map((app) => appRow(app))}
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => setShowOthers(true)}
-              className="flex w-full items-center gap-1 px-3 py-1.5 text-start text-caption text-action-text hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              {t("tutorial.setup.showOthers", { count: hiddenCount })}
-            </button>
-          )}
-        </div>
-      </section>
+        >
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          {t("tutorial.setup.showOthers", { count: hiddenCount })}
+        </button>
+      )}
+    </div>
+  );
+}
 
-      <section>
-        <div className="mb-1 flex items-baseline justify-between gap-2">
-          <h3 className="m-0 text-caption font-semibold text-fg-1">
-            {t("tutorial.setup.featuresTitle")}
-          </h3>
-          <span className="flex shrink-0 gap-2 text-caption">
-            <button
-              type="button"
-              disabled={disabled || allFeaturesOn}
-              onClick={() => draft.setAllFeatures(true)}
-              className="text-action-text hover:underline disabled:text-fg-3 disabled:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {t("tutorial.setup.allFeatures")}
-            </button>
-            <button
-              type="button"
-              disabled={disabled || allFeaturesOff}
-              onClick={() => draft.setAllFeatures(false)}
-              className="text-action-text hover:underline disabled:text-fg-3 disabled:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {t("tutorial.setup.providersOnly")}
-            </button>
-          </span>
-        </div>
-        <div className="rounded-panel border border-border py-1">
-          {FEATURE_IDS.map((feature) => (
-            <ChoiceRow
-              key={feature}
-              checked={!draft.disabledFeatures.includes(feature)}
-              disabled={disabled}
-              onChange={(checked) => draft.setFeatureChecked(feature, checked)}
-              description={t(`tutorial.setup.featureDesc.${feature}`)}
-            >
-              {featureLabel(t, feature)}
-            </ChoiceRow>
-          ))}
-        </div>
-      </section>
+/** 教程「共用功能」一步的勾选：开哪些功能。 */
+export function InitialFeatureChoices({
+  draft,
+  disabled,
+}: InitialSetupChoicesProps) {
+  const { t } = useTranslation();
+  const allOn = draft.disabledFeatures.length === 0;
+  const allOff = draft.disabledFeatures.length === FEATURE_IDS.length;
+
+  return (
+    <div>
+      <div className="mb-1 flex justify-end gap-3 text-caption">
+        <button
+          type="button"
+          disabled={disabled || allOn}
+          onClick={() => draft.setAllFeatures(true)}
+          className={LINK_CLASS}
+        >
+          {t("tutorial.setup.allFeatures")}
+        </button>
+        <button
+          type="button"
+          disabled={disabled || allOff}
+          onClick={() => draft.setAllFeatures(false)}
+          className={LINK_CLASS}
+        >
+          {t("tutorial.setup.providersOnly")}
+        </button>
+      </div>
+      <div className={PANEL_CLASS}>
+        {FEATURE_IDS.map((feature) => (
+          <ChoiceRow
+            key={feature}
+            checked={!draft.disabledFeatures.includes(feature)}
+            disabled={disabled}
+            onChange={(checked) => draft.setFeatureChecked(feature, checked)}
+            description={t(`tutorial.setup.featureDesc.${feature}`)}
+          >
+            {featureLabel(t, feature)}
+          </ChoiceRow>
+        ))}
+      </div>
     </div>
   );
 }

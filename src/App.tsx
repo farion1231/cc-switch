@@ -118,7 +118,10 @@ import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
-import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import {
+  FirstRunNoticeDialog,
+  type SetupPreview,
+} from "@/components/FirstRunNoticeDialog";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -328,6 +331,16 @@ function App() {
         managedApps: settingsData?.managedApps,
       }),
     [settingsData?.visibleApps, settingsData?.managedApps],
+  );
+
+  // 首次运行在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
+  const [setupPreview, setSetupPreview] = useState<SetupPreview | null>(null);
+  const sidebarApps = useMemo<VisibleApps>(
+    () =>
+      setupPreview
+        ? resolveVisibleApps({ managedApps: setupPreview.apps })
+        : visibleApps,
+    [setupPreview, visibleApps],
   );
 
   const getFirstVisibleApp = (): AppId => {
@@ -2019,7 +2032,8 @@ function App() {
         <Sidebar
           activeApp={activeApp}
           view={currentView}
-          visibleApps={visibleApps}
+          visibleApps={sidebarApps}
+          previewDisabledFeatures={setupPreview?.disabledFeatures}
           settingsSection={settingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
@@ -2183,6 +2197,7 @@ function App() {
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
+        onSetupPreview={setSetupPreview}
       />
       <NewLayoutDialog />
       <WhatsNewNotice />
