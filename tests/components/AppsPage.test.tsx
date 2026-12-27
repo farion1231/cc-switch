@@ -183,31 +183,41 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   });
 
   it("offers a first Step Code install without an anchored update command", async () => {
-    missing.add("step");
-    const versions = mocks.getToolVersions.getMockImplementation()!;
-    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
-      ((await versions(tools)) as ToolVersions).map((info) =>
-        info.name === "step" ? { ...info, env_type: "macos" } : info,
-      ),
-    );
-    mocks.getToolInstallationReports.mockImplementation(
-      async (tools: string[]) =>
-        tools.map((tool) =>
-          report(
-            tool,
-            tool === "step"
-              ? { unmanaged: true, command: "", anchored: false }
-              : {},
-          ),
+    // 弹窗按浏览器标识认平台，不固定的话在 Linux、Windows 上测不到 macOS 的渠道
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      missing.add("step");
+      const versions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await versions(tools)) as ToolVersions).map((info) =>
+          info.name === "step" ? { ...info, env_type: "macos" } : info,
         ),
-    );
-    await renderApps();
-    fireEvent.click(
-      card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
-    );
-    expect(
-      await screen.findByRole("button", { name: "settings.toolInstall curl" }),
-    ).toBeEnabled();
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "step"
+                ? { unmanaged: true, command: "", anchored: false }
+                : {},
+            ),
+          ),
+      );
+      await renderApps();
+      fireEvent.click(
+        card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "settings.toolInstall curl",
+        }),
+      ).toBeEnabled();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("groups apps into installed and not installed sections", async () => {
