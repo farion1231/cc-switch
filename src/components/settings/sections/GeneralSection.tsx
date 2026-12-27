@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
 import type { SettingsFormState } from "@/hooks/useSettings";
@@ -12,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { isLinux, isMac } from "@/lib/platform";
 import {
   setDensity,
@@ -37,6 +39,64 @@ interface GeneralSectionProps {
   settings: SettingsFormState;
   onAutoSave: (updates: Partial<SettingsFormState>) => Promise<boolean>;
   onOpenApps: () => void;
+}
+
+const MIN_AUTO_LIGHTWEIGHT_MINUTES = 1;
+const MAX_AUTO_LIGHTWEIGHT_MINUTES = 24 * 60;
+
+/**
+ * 自动进入轻量模式的等待分钟数：输入框失焦或回车时提交，
+ * 空值 / 非法输入恢复为当前值，超出范围自动收进 1–1440。
+ */
+function AutoLightweightMinutesInput({
+  value,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number;
+  ariaLabel: string;
+  onCommit: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = Number.parseInt(draft, 10);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(
+      MAX_AUTO_LIGHTWEIGHT_MINUTES,
+      Math.max(MIN_AUTO_LIGHTWEIGHT_MINUTES, parsed),
+    );
+    setDraft(String(clamped));
+    if (clamped !== value) onCommit(clamped);
+  };
+
+  return (
+    <Input
+      type="number"
+      min={MIN_AUTO_LIGHTWEIGHT_MINUTES}
+      max={MAX_AUTO_LIGHTWEIGHT_MINUTES}
+      step={1}
+      value={draft}
+      aria-label={ariaLabel}
+      className="h-8 w-[96px] text-right"
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          setDraft(String(value));
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
 }
 
 export function GeneralSection({
@@ -307,6 +367,40 @@ export function GeneralSection({
               void onAutoSave({ minimizeToTrayOnClose: value })
             }
           />
+          <SettingsSwitchRow
+            label={t("settings.general.autoLightweightMode")}
+            help={{
+              title: t("settings.general.autoLightweightMode"),
+              body: t("settings.general.autoLightweightModeHelp"),
+            }}
+            checked={!!settings.autoLightweightMode}
+            onCheckedChange={(value) =>
+              void onAutoSave({ autoLightweightMode: value })
+            }
+          />
+          {settings.autoLightweightMode && (
+            <SettingsRow
+              label={t("settings.general.autoLightweightMinutes")}
+              help={{
+                title: t("settings.general.autoLightweightMinutes"),
+                body: t("settings.general.autoLightweightMinutesHelp"),
+              }}
+              control={
+                <div className="flex items-center gap-2">
+                  <AutoLightweightMinutesInput
+                    value={settings.autoLightweightMinutes ?? 10}
+                    ariaLabel={t("settings.general.autoLightweightMinutes")}
+                    onCommit={(minutes) =>
+                      void onAutoSave({ autoLightweightMinutes: minutes })
+                    }
+                  />
+                  <span className="text-caption text-fg-2">
+                    {t("settings.general.autoLightweightMinutesUnit")}
+                  </span>
+                </div>
+              }
+            />
+          )}
           <SettingsSwitchRow
             label={t("settings.confirmDesktopRestart")}
             help={{

@@ -570,6 +570,12 @@ pub fn run() {
             if window.label() == tray_panel::PANEL_LABEL {
                 return;
             }
+            // 主窗口重新获得焦点：取消尚未到期的自动轻量模式。
+            if window.label() == "main" {
+                if let tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Destroyed = event {
+                    crate::lightweight::disarm_auto_lightweight_timer();
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 log::info!("收到窗口关闭请求: label={}", window.label());
                 // 数据库版本过新的恢复模式下没有托盘可唤回，关闭即退出，避免应用隐身后台
@@ -1632,6 +1638,7 @@ pub fn run() {
                     let _ = window.set_skip_taskbar(true);
                     #[cfg(target_os = "macos")]
                     tray::apply_tray_policy(app.handle(), false);
+                    crate::lightweight::arm_auto_lightweight_timer(app.handle());
                     log::info!("静默启动模式：主窗口已隐藏");
                 } else {
                     // 正常启动模式：显示窗口

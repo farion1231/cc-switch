@@ -471,6 +471,11 @@
       "trayStyleMenu": "菜单",
       "trayStyleHelp": "点托盘图标时弹出什么（Windows 上左键始终打开主界面，右键弹出所选样式）。面板：各应用在用的供应商、额度和用量，可以搜索、切换。菜单：系统原生菜单。切换后立即生效。",
       "minimizeToTrayHelp": "打开时，点关闭按钮只隐藏窗口，CC Switch 留在系统托盘里继续运行（轻量模式在托盘菜单里）；关闭时点关闭按钮直接退出。",
+      "autoLightweightMode": "自动进入轻量模式",
+      "autoLightweightModeHelp": "开启后，主窗口关闭或隐藏到托盘后开始计时，到时自动进入轻量模式以释放内存（与 Clash Verge Rev 的同名功能一致）。再次打开主界面会退出轻量模式。",
+      "autoLightweightMinutes": "等待时间",
+      "autoLightweightMinutesHelp": "主窗口隐藏后等待多少分钟自动进入轻量模式（1–1440 分钟，默认 10 分钟）。",
+      "autoLightweightMinutesUnit": "分钟",
       "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。",
       "confirmDesktopRestartHelp": "关闭后，点击提示中的「重启应用」将跳过确认框并直接重启正在运行的桌面应用。"
     },

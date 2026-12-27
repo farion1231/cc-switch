@@ -554,6 +554,12 @@ pub struct AppSettings {
     /// 只经 [`set_lightweight_mode`] 写，前端全量保存不透传。
     #[serde(default)]
     pub lightweight_mode: bool,
+    /// 自动进入轻量模式：主窗口隐藏到托盘后开始计时，到时间自动进入轻量模式。
+    #[serde(default)]
+    pub auto_lightweight_mode: bool,
+    /// 自动进入轻量模式前的等待时间（分钟，1–1440，默认 10）。
+    #[serde(default = "default_auto_lightweight_minutes")]
+    pub auto_lightweight_minutes: u32,
     /// 是否在主页面启用本地代理功能（默认关闭）
     #[serde(default)]
     pub enable_local_proxy: bool,
@@ -856,6 +862,22 @@ fn default_session_content_search_enabled() -> bool {
     false
 }
 
+/// 自动进入轻量模式的最小等待时间（分钟）。
+pub const MIN_AUTO_LIGHTWEIGHT_MINUTES: u32 = 1;
+/// 自动进入轻量模式的最大等待时间（分钟，24 小时）。
+pub const MAX_AUTO_LIGHTWEIGHT_MINUTES: u32 = 24 * 60;
+/// 自动进入轻量模式的默认等待时间（分钟）。
+pub const DEFAULT_AUTO_LIGHTWEIGHT_MINUTES: u32 = 10;
+
+fn default_auto_lightweight_minutes() -> u32 {
+    DEFAULT_AUTO_LIGHTWEIGHT_MINUTES
+}
+
+/// 把等待时间收进允许范围；只用于运行时兜底，正常保存时已在 normalize_paths 里归一。
+pub fn clamp_auto_lightweight_minutes(minutes: u32) -> u32 {
+    minutes.clamp(MIN_AUTO_LIGHTWEIGHT_MINUTES, MAX_AUTO_LIGHTWEIGHT_MINUTES)
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -868,6 +890,8 @@ impl Default for AppSettings {
             launch_on_startup: false,
             silent_startup: false,
             lightweight_mode: false,
+            auto_lightweight_mode: false,
+            auto_lightweight_minutes: DEFAULT_AUTO_LIGHTWEIGHT_MINUTES,
             enable_local_proxy: false,
             enable_stack_mode: false,
             proxy_confirmed: None,
@@ -1009,6 +1033,9 @@ impl AppSettings {
             .map(|s| s.trim())
             .filter(|s| LANGUAGES.contains(s))
             .map(|s| s.to_string());
+
+        self.auto_lightweight_minutes =
+            clamp_auto_lightweight_minutes(self.auto_lightweight_minutes);
 
         self.quota_display = self
             .quota_display
@@ -2489,6 +2516,40 @@ mod tests {
         );
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "no temp or backup files left behind");
+    }
+
+    #[test]
+    fn auto_lightweight_settings_default_and_clamp_minutes() {
+        let defaults = AppSettings::default();
+        assert!(!defaults.auto_lightweight_mode);
+        assert_eq!(
+            defaults.auto_lightweight_minutes,
+            DEFAULT_AUTO_LIGHTWEIGHT_MINUTES
+        );
+
+        // 旧 settings.json 没有这两个键时按默认值读取。
+        let (mut legacy, _) = parse_settings_lenient("{}");
+        assert!(!legacy.auto_lightweight_mode);
+        assert_eq!(
+            legacy.auto_lightweight_minutes,
+            DEFAULT_AUTO_LIGHTWEIGHT_MINUTES
+        );
+
+        legacy.auto_lightweight_mode = true;
+        for (raw, expected) in [
+            (0, MIN_AUTO_LIGHTWEIGHT_MINUTES),
+            (1, 1),
+            (10, 10),
+            (30, 30),
+            (
+                MAX_AUTO_LIGHTWEIGHT_MINUTES + 1,
+                MAX_AUTO_LIGHTWEIGHT_MINUTES,
+            ),
+        ] {
+            legacy.auto_lightweight_minutes = raw;
+            legacy.normalize_paths();
+            assert_eq!(legacy.auto_lightweight_minutes, expected);
+        }
     }
 
     #[test]

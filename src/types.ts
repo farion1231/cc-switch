@@ -458,6 +458,10 @@ export interface Settings {
   launchOnStartup?: boolean;
   // 静默启动（程序启动时不显示主窗口）
   silentStartup?: boolean;
+  // 主窗口关闭或隐藏到托盘后，经过指定时间自动进入轻量模式
+  autoLightweightMode?: boolean;
+  // 自动进入轻量模式的等待时间（分钟，1–1440，默认 10）
+  autoLightweightMinutes?: number;
   // 是否启用主页面本地代理功能（默认关闭）
   enableLocalProxy?: boolean;
   // 旧版字段：是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，适用于支持 Stack 的应用（claude、claude-desktop、codex、agy）；现已由 SwitchModePanel 内的应用级模式页签取代

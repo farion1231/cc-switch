@@ -127,6 +127,8 @@ pub async fn save_settings(
             != existing.codex_stack_subagent_reasoning_effort
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
     let tray_style_changed = merged.native_tray_menu != existing.native_tray_menu;
+    let auto_lightweight_changed = merged.auto_lightweight_mode != existing.auto_lightweight_mode
+        || merged.auto_lightweight_minutes != existing.auto_lightweight_minutes;
     let visible_apps_changed = merged.visible_apps.clone().unwrap_or_default()
         != existing.visible_apps.clone().unwrap_or_default();
     let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
@@ -167,6 +169,11 @@ pub async fn save_settings(
     })
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
+
+    // 「自动进入轻量模式」：关闭时立刻取消倒计时；开启且主窗口当前隐藏时重新计时。
+    if auto_lightweight_changed {
+        crate::lightweight::sync_auto_lightweight_timer(&app);
+    }
 
     // Qoder / WorkBuddy 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
     if qoder_edition_changed || qoder_dir_changed {

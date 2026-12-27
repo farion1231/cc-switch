@@ -3906,17 +3906,20 @@ pub(crate) fn hide_main_to_tray(window: &tauri::Window) -> bool {
     let _ = window.set_skip_taskbar(true);
     #[cfg(target_os = "macos")]
     apply_tray_policy(window.app_handle(), false);
+    crate::lightweight::arm_auto_lightweight_timer(window.app_handle());
     log::info!("关闭请求已处理：最小化到托盘");
     true
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn reveal_main_window(window: &tauri::WebviewWindow, _source: &'static str) {
+    crate::lightweight::disarm_auto_lightweight_timer();
     crate::macos_tray_window::show(window);
 }
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn reveal_main_window(window: &tauri::WebviewWindow, _source: &'static str) {
+    crate::lightweight::disarm_auto_lightweight_timer();
     // 从托盘或静默启动唤回时，同时恢复 Windows 任务栏图标。
     #[cfg(target_os = "windows")]
     let _ = window.set_skip_taskbar(false);

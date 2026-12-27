@@ -39,6 +39,8 @@ export function normalizeSettings(
     useAppWindowControls: data.useAppWindowControls ?? false,
     enableClaudePluginIntegration: data.enableClaudePluginIntegration ?? false,
     silentStartup: data.silentStartup ?? false,
+    autoLightweightMode: data.autoLightweightMode ?? false,
+    autoLightweightMinutes: data.autoLightweightMinutes ?? 10,
     skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
     preserveCodexOfficialAuthOnSwitch:
       data.preserveCodexOfficialAuthOnSwitch ?? false,

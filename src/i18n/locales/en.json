@@ -471,6 +471,11 @@
       "trayStyleMenu": "Menu",
       "trayStyleHelp": "What opens when you click the tray icon (on Windows, left-click always opens the main window and right-click opens the selected style). Panel: each app's in-use provider, quota and usage, with search and switching. Menu: the system's native menu. Takes effect right away.",
       "minimizeToTrayHelp": "When on, the close button only hides the window and CC Switch keeps running in the system tray (lightweight mode is in the tray menu). When off, the close button quits.",
+      "autoLightweightMode": "Auto lightweight mode",
+      "autoLightweightModeHelp": "When on, a countdown starts after the main window is closed or hidden to the tray, and CC Switch enters lightweight mode to free memory when it expires (same as Clash Verge Rev). Opening the main window again exits lightweight mode.",
+      "autoLightweightMinutes": "Wait time",
+      "autoLightweightMinutesHelp": "Minutes to wait after the main window is hidden before entering lightweight mode (1–1440, default 10).",
+      "autoLightweightMinutesUnit": "min",
       "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used.",
       "confirmDesktopRestartHelp": "When disabled, clicking \"Restart app\" in notifications skips the confirmation dialog and restarts running desktop apps immediately."
     },
