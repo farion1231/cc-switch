@@ -104,7 +104,7 @@
       "appsBody": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir. Sağda sağlayıcılarını görmek için birini seçin. Kullandıklarınızı işaretleyin: Diğerleri görünmez ve CC Switch onların yapılandırmasını okumaz veya yazmaz.",
       "appsCallout": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
       "featuresTitle": "Açılacak özellikler",
-      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Kenar çubuğundan kalkar ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz.",
+      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Kenar çubuğundan kalkar ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
       "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",
       "detected": "Bulundu",
       "detecting": "Yüklü uygulamalar aranıyor…",
@@ -121,6 +121,7 @@
         "prompts": "Her uygulamanın istem dosyasını (CLAUDE.md veya AGENTS.md gibi) yönetir.",
         "plugins": "Her uygulamanın resmi eklentilerini yükler, açar veya kapatır.",
         "sessions": "Uygulamalarınızın geçmiş oturumlarına göz atar, arar ve devam ettirir.",
+        "auth": "Resmî hesaplarda oturum açar ve onları yönetir. Yalnızca API anahtarı kullanıyorsanız gerekmez.",
         "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar."
       }
     }
@@ -1223,7 +1224,7 @@
     },
     "features": {
       "title": "Özellikler",
-      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi kenar çubuğundan kaybolur ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
+      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi kenar çubuğundan kaybolur ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Hesaplar için yalnızca giriş gizlenir, oturum açılmış hesaplar çalışmaya devam eder. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
       "turnedOn": "{{name}} açıldı",
       "turnedOff": "{{name}} kapatıldı",
       "offDesc": {
@@ -1232,6 +1233,7 @@
         "prompts": "CC Switch uygulamalarınızın istem dosyalarını artık okumaz ve yazmaz. İçerikleri olduğu gibi kalır.",
         "plugins": "Yalnızca giriş gizlenir. Uygulamalarınızda yüklü eklentiler etkilenmez.",
         "sessions": "CC Switch uygulamalarınızın oturum kayıtlarını artık okumaz. Oturum dosyaları etkilenmez.",
+        "auth": "Yalnızca giriş gizlenir. Oturum açılmış hesaplar çalışmaya devam eder. Bir ChatGPT, xAI veya GitHub Copilot hesabında tekrar oturum açılması gerektiğinde giriş yeniden görünür.",
         "usage": "CC Switch artık oturum günlüklerinden kullanım içe aktarmaz. Yönlendirme üzerinden geçen istekler kaydedilmeye devam eder."
       }
     }

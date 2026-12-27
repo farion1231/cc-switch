@@ -32,7 +32,7 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
-import { isFeatureEnabled, isViewAvailable } from "@/config/features";
+import { isFeatureEnabled, isViewListed } from "@/config/features";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -297,14 +297,17 @@ function MainDirectory({
       trailingLabel: todayText,
     },
   ];
-  // 关掉的功能（设置 → 通用）不出现在侧栏
-  const globals = allGlobals.filter((item) =>
-    isViewAvailable(
-      previewDisabledFeatures
-        ? { disabledFeatures: previewDisabledFeatures }
-        : settings,
-      item.page,
-    ),
+  // 关掉的功能（设置 → 通用）不出现在侧栏。授权中心关着时，有账号要重新登录、或者正从别处
+  // 跳到了这一页，入口仍然出现
+  const globals = allGlobals.filter(
+    (item) =>
+      isViewListed(
+        previewDisabledFeatures
+          ? { disabledFeatures: previewDisabledFeatures }
+          : settings,
+        item.page,
+      ) ||
+      (item.page === "auth" && (authNeedsAttention || view === "auth")),
   );
 
   const isGlobalSelected = (page: GlobalPage) =>

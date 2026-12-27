@@ -432,6 +432,22 @@ describe("OnboardingTour", () => {
     expect(onNavigatePage).toHaveBeenCalledWith("auth");
   });
 
+  it("skips the auth center step when it is turned off", () => {
+    const onNavigatePage = vi.fn();
+    render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onNavigatePage={onNavigatePage}
+        disabledFeatures={["auth"]}
+      />,
+    );
+    const dots = screen.getByRole("group").querySelectorAll("button");
+    expect(dots).toHaveLength(TOUR_STEPS.length - 1);
+    for (let i = 1; i < dots.length; i++) next();
+    expect(onNavigatePage).not.toHaveBeenCalledWith("auth");
+  });
+
   it("jumps directly to a step when clicking progress dots", () => {
     render(<OnboardingTour open onClose={vi.fn()} />);
     const dots = screen.getByRole("group").querySelectorAll("button");
@@ -946,7 +962,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     );
   });
 
-  it("continues with providers when every feature is turned off", async () => {
+  it("continues with providers when only switching providers is kept", async () => {
     mocks.completeInitialSetup.mockImplementation(async (_apps, disabled) => {
       mocks.settings = { ...mocks.settings, disabledFeatures: disabled };
       return true;
@@ -955,9 +971,15 @@ describe("FirstRunNoticeDialog initial setup", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "tutorial.setup.providersOnly" }),
     );
+    // 官方账号也是供应商，授权中心留着
+    expect(app(/^nav\.auth/)).toBeChecked();
     fireEvent.click(applyButton());
     // 「共用功能」一步没了，接着的是供应商，不能多跳过一步
     await screen.findByText("tutorial.providers.title");
+    expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
+      ["claude", "codex"],
+      ["mcp", "skills", "prompts", "plugins", "sessions", "usage"],
+    );
   });
 
   it("requires at least one app", async () => {

@@ -5,6 +5,7 @@ import {
   featureOfView,
   isFeatureEnabled,
   isViewAvailable,
+  isViewListed,
 } from "@/config/features";
 
 describe("feature switches", () => {
@@ -49,11 +50,19 @@ describe("feature switches", () => {
     );
 
     const allOff = { disabledFeatures: [...FEATURE_IDS] };
-    for (const view of ["providers", "auth", "apps", "settings"] as const) {
+    for (const view of ["providers", "apps", "settings"] as const) {
       expect(featureOfView(view)).toBeNull();
+      expect(isViewListed(allOff, view)).toBe(true);
       expect(isViewAvailable(allOff, view)).toBe(true);
     }
+    expect(isViewListed(allOff, "skillsDiscovery")).toBe(false);
     expect(isViewAvailable(allOff, "skillsDiscovery")).toBe(false);
     expect(isViewAvailable({ disabledFeatures: ["mcp"] }, "skills")).toBe(true);
+  });
+
+  it("only hides the entry of the auth center, so links to it keep working", () => {
+    const off = { disabledFeatures: ["auth"] };
+    expect(isViewListed(off, "auth")).toBe(false);
+    expect(isViewAvailable(off, "auth")).toBe(true);
   });
 });

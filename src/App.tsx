@@ -149,7 +149,11 @@ import {
   resolveFeatureApp,
   resolveVisibleApps,
 } from "@/config/appConfig";
-import { isFeatureEnabled, isViewAvailable } from "@/config/features";
+import {
+  isFeatureEnabled,
+  isViewAvailable,
+  isViewListed,
+} from "@/config/features";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -1061,9 +1065,9 @@ function App() {
   };
 
   const exitSettings = () => {
-    // 进设置前所在的页面，可能刚在设置里被关掉
+    // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
     const back = settingsReturnViewRef.current;
-    setCurrentView(isViewAvailable(settingsData, back) ? back : "providers");
+    setCurrentView(isViewListed(settingsData, back) ? back : "providers");
   };
 
   const selectApp = (app: AppId) => {

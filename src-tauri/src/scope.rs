@@ -11,11 +11,12 @@
 //! 只读数据库、路径安全检查），在 `AppType::all()` / `AppType::ALL` 的同一行或上一行写一条
 //! `// 不看启用：<原因>`，否则本模块的测试 `app_loops_go_through_enabled_apps` 会拦下。
 //!
-//! 功能（[`Feature`]）是另一个维度：MCP、Skills、提示词、插件、会话、用量统计可以整项关掉，
+//! 功能（[`Feature`]）是另一个维度：MCP、Skills、提示词、插件、会话、授权中心、用量统计可以关掉，
 //! 存在 `settings.json` 的 `disabledFeatures`（黑名单，没有＝全部开着）。关掉的功能入口从界面
 //! 消失，后端不为它读写任何应用的文件，库里的数据原样留着。属于某项功能的门控一律用
 //! [`Feature::enabled_for`] / [`Feature::apps`] / [`Feature::require_for`]：功能关着时它们把每个
 //! 应用都当成停用的，于是「应用停用」已有的行为（标志照记、文件不动）原样适用。
+//! 授权中心例外，关掉只隐藏入口（见 [`Feature::Auth`]）。
 
 use crate::app_config::AppType;
 use crate::error::AppError;
@@ -42,17 +43,21 @@ pub enum Feature {
     Plugins,
     /// 会话列表和正文索引。
     Sessions,
+    /// 授权中心。只有界面：官方卡、额度和路由都要用里面的账号，所以关掉只隐藏侧栏入口，后端
+    /// 不拿它做任何门控。
+    Auth,
     /// 用量统计页和会话日志里的用量导入。路由的请求记账不受影响，重新打开时数据不断档。
     Usage,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 6] = [
+    pub const ALL: [Feature; 7] = [
         Feature::Mcp,
         Feature::Skills,
         Feature::Prompts,
         Feature::Plugins,
         Feature::Sessions,
+        Feature::Auth,
         Feature::Usage,
     ];
 
@@ -63,6 +68,7 @@ impl Feature {
             Feature::Prompts => "prompts",
             Feature::Plugins => "plugins",
             Feature::Sessions => "sessions",
+            Feature::Auth => "auth",
             Feature::Usage => "usage",
         }
     }
@@ -75,6 +81,7 @@ impl Feature {
             Feature::Prompts => ("提示词", "Prompts"),
             Feature::Plugins => ("插件", "Plugins"),
             Feature::Sessions => ("会话", "Sessions"),
+            Feature::Auth => ("授权中心", "Accounts"),
             Feature::Usage => ("用量统计", "Usage"),
         }
     }

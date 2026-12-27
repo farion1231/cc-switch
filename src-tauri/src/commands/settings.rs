@@ -216,8 +216,9 @@ pub async fn set_feature_enabled(
                 log::warn!("打开提示词功能：导入任务失败: {error}");
             }
         }
-        // 插件没有后台；会话列表下次打开时现扫；用量由后台定时同步和用量页自己补上
-        Feature::Plugins | Feature::Sessions | Feature::Usage => {}
+        // 插件和授权中心关着时只隐藏入口；会话列表下次打开时现扫；用量由后台定时同步和用量页
+        // 自己补上
+        Feature::Plugins | Feature::Sessions | Feature::Auth | Feature::Usage => {}
     }
     Ok(changed)
 }

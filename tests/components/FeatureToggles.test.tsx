@@ -62,6 +62,7 @@ describe("FeatureToggles", () => {
       "nav.prompts",
       "nav.plugins",
       "nav.sessions",
+      "nav.auth",
       "nav.usage",
     ]);
     expect(screen.getByRole("switch", { name: "MCP" })).toBeChecked();

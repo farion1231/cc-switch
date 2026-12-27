@@ -104,7 +104,7 @@
       "appsBody": "This sidebar list shows the apps CC Switch manages. Select one to see its providers on the right. Check the ones you use: the rest stay hidden, and CC Switch doesn't read or write their config.",
       "appsCallout": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on every app and feature.",
       "featuresTitle": "Features to turn on",
-      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: it disappears from the sidebar, and CC Switch stops reading and writing app files for it.",
+      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: it disappears from the sidebar, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
       "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",
       "detected": "Detected",
       "detecting": "Looking for installed apps…",
@@ -121,6 +121,7 @@
         "prompts": "Manages each app's prompt file (such as CLAUDE.md or AGENTS.md).",
         "plugins": "Installs and turns on or off each app's official plugins.",
         "sessions": "Browses, searches and resumes past sessions of your apps.",
+        "auth": "Signs in to and manages official accounts. Not needed if you only use API keys.",
         "usage": "Counts token usage and cost from session logs."
       }
     }
@@ -1223,7 +1224,7 @@
     },
     "features": {
       "title": "Features",
-      "help": "Turn off the features you don't use: the entry disappears from the sidebar, and CC Switch stops reading or writing any app's files for it. Your data is kept, and you can turn it back on at any time.",
+      "help": "Turn off the features you don't use: the entry disappears from the sidebar, and CC Switch stops reading or writing any app's files for it. For Accounts, only the entry is hidden and signed-in accounts keep working. Your data is kept, and you can turn it back on at any time.",
       "turnedOn": "{{name}} turned on",
       "turnedOff": "{{name}} turned off",
       "offDesc": {
@@ -1232,6 +1233,7 @@
         "prompts": "CC Switch no longer reads or writes your apps' prompt files. Their content stays as it is.",
         "plugins": "This only hides the entry. Plugins installed in your apps are not affected.",
         "sessions": "CC Switch no longer reads your apps' session records. The session files are not affected.",
+        "auth": "This only hides the entry. Signed-in accounts keep working. The entry comes back when a ChatGPT, xAI or GitHub Copilot account needs to sign in again.",
         "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded."
       }
     }

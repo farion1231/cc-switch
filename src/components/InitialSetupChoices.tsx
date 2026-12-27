@@ -13,6 +13,9 @@ import type { Settings } from "@/types";
 /** 探测迟迟没结果（比如 WSL 里的命令）时不再等，没探到的一律当作没装 */
 const DETECT_TIMEOUT_MS = 8000;
 
+/** 「只切换供应商」关掉的功能。授权中心留着：官方账号也是供应商，要在那里登录。 */
+const PROVIDERS_ONLY_DISABLED = FEATURE_IDS.filter((id) => id !== "auth");
+
 export interface InitialSetupDraft {
   /** 勾上的应用，按默认顺序 */
   apps: AppId[];
@@ -26,7 +29,8 @@ export interface InitialSetupDraft {
   ready: boolean;
   setAppChecked: (app: AppId, checked: boolean) => void;
   setFeatureChecked: (feature: FeatureId, checked: boolean) => void;
-  setAllFeatures: (enabled: boolean) => void;
+  enableAllFeatures: () => void;
+  keepProvidersOnly: () => void;
 }
 
 /**
@@ -78,8 +82,8 @@ export function useInitialSetupDraft(
           candidate === feature ? !checked : current.includes(candidate),
         ),
       ),
-    setAllFeatures: (enabled) =>
-      setDisabledFeatures(enabled ? [] : [...FEATURE_IDS]),
+    enableAllFeatures: () => setDisabledFeatures([]),
+    keepProvidersOnly: () => setDisabledFeatures(PROVIDERS_ONLY_DISABLED),
   };
 }
 
@@ -101,7 +105,9 @@ function ChoiceRow({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-start gap-2.5 px-3 py-1.5 hover:bg-muted/60",
+        "flex cursor-pointer items-start gap-2.5 px-3 hover:bg-muted/60",
+        // 带说明的行高一倍，收紧些：七项在默认窗口里不用滚动
+        description ? "py-1" : "py-1.5",
         disabled && "cursor-default opacity-60",
       )}
     >
@@ -116,7 +122,7 @@ function ChoiceRow({
           {children}
         </span>
         {description && (
-          <span className="block text-caption leading-relaxed text-fg-2">
+          <span className="block text-caption leading-normal text-fg-2">
             {description}
           </span>
         )}
@@ -199,7 +205,8 @@ export function InitialFeatureChoices({
 }: InitialSetupChoicesProps) {
   const { t } = useTranslation();
   const allOn = draft.disabledFeatures.length === 0;
-  const allOff = draft.disabledFeatures.length === FEATURE_IDS.length;
+  const providersOnly =
+    draft.disabledFeatures.join() === PROVIDERS_ONLY_DISABLED.join();
 
   return (
     <div>
@@ -207,15 +214,15 @@ export function InitialFeatureChoices({
         <button
           type="button"
           disabled={disabled || allOn}
-          onClick={() => draft.setAllFeatures(true)}
+          onClick={draft.enableAllFeatures}
           className={LINK_CLASS}
         >
           {t("tutorial.setup.allFeatures")}
         </button>
         <button
           type="button"
-          disabled={disabled || allOff}
-          onClick={() => draft.setAllFeatures(false)}
+          disabled={disabled || providersOnly}
+          onClick={draft.keepProvidersOnly}
           className={LINK_CLASS}
         >
           {t("tutorial.setup.providersOnly")}
