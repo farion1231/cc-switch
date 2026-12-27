@@ -268,7 +268,7 @@ describe("AppsPage install commands", () => {
         expect(
           dialog.queryByRole("button", { name: "Qoder CLI CN" }),
         ).toBeNull();
-        await user.click(dialog.getByRole("button", { name: "Qoder" }));
+        await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
         expect(
           dialog.getByText("appsPage.installAlreadyInstalled"),
         ).toBeVisible();
@@ -863,7 +863,7 @@ describe("AppsPage install commands", () => {
         const user = userEvent.setup();
         await openInstallCommands(user);
         const dialog = within(screen.getByRole("dialog"));
-        await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
+        await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
         expect(
           dialog.getByRole("button", { name: "settings.toolInstall npm" }),
         ).toBeEnabled();
@@ -891,7 +891,7 @@ describe("AppsPage install commands", () => {
     const user = userEvent.setup();
     await openInstallCommands(user);
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
+    await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
     await waitFor(() =>
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall npm" }),
@@ -1097,7 +1097,7 @@ describe("AppsPage install commands", () => {
         await user.clear(search);
         await user.type(search, "GitHub Copilot CLI");
         await user.click(
-          appList.getByRole("button", { name: "GitHub Copilot" }),
+          appList.getByRole("button", { name: "GitHub Copilot CLI" }),
         );
         expect(
           dialog.queryByText("brew install --cask copilot-cli") !== null,
@@ -1852,7 +1852,7 @@ describe("AppsPage install commands", () => {
 
       const dialog = within(screen.getByRole("dialog"));
       expect(
-        dialog.getByRole("heading", { name: "GitHub Copilot" }),
+        dialog.getByRole("heading", { name: "GitHub Copilot CLI" }),
       ).toBeVisible();
       expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
       expect(

@@ -1270,6 +1270,24 @@ describe("AppsPage visibility column", () => {
       "getOpencodeDesktopStatus",
     ],
   ] as const)("%s components", (tool, name, status, lookup) => {
+    it("keeps a failed CLI scan retryable alongside an installed Desktop", async () => {
+      missing.add(tool);
+      mocks[status].installed = true;
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool, installs: [], error: "Cannot inspect CLI path" },
+      ]);
+      await renderApps();
+      const row = card(name);
+      await userEvent.click(row.getByRole("button", { name }));
+      expect(row.getByText("appsPage.detectionFailed")).toBeVisible();
+      expect(row.queryByText("common.notInstalled")).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolInstall" }),
+      ).toBeNull();
+      await userEvent.click(row.getByRole("button", { name: "common.retry" }));
+      expect(mocks.listToolInstallations).toHaveBeenLastCalledWith([tool]);
+    });
+
     it("shows the Desktop version and keeps CLI installation inside the shared row", async () => {
       missing.clear();
       missing.add(tool);

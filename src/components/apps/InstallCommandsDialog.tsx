@@ -56,11 +56,9 @@ const isTerminalInstallMethod = (
 const matchesInstallApp = (left: InstallApp, right: InstallApp) =>
   left === right || (isQoderApp(left) && isQoderApp(right));
 const installAppName = (app: InstallApp) =>
-  isQoderApp(app)
-    ? APP_DISPLAY_NAME.qoder
-    : isDesktopInstallApp(app)
-      ? APP_DISPLAY_NAME[app]
-      : toolDisplayName(app);
+  isDesktopInstallApp(app) || isQoderApp(app) || app === "agy"
+    ? APP_DISPLAY_NAME[installAppId(app)]
+    : toolDisplayName(app);
 const INSTALL_APPS: InstallApp[] = [
   ...TOOL_NAMES,
   "workbuddy",
@@ -115,7 +113,7 @@ export function InstallCommandsDialog({
   const displayAppName = (app: InstallApp) =>
     app === "workbuddy"
       ? workbuddyAppName(downloadEdition)
-      : installAppName(app).replace(/ CLI$/, "");
+      : installAppName(app);
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
   const detailsScrollRef = useRef<HTMLDivElement | null>(null);

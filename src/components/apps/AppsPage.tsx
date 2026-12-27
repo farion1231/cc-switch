@@ -1405,36 +1405,48 @@ function ToolRow({
       ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
       : null;
 
-  const actionButton = action ? (
-    <Button
-      variant="neutral"
-      size="compact"
-      onClick={
-        action === "install" || action === "manual-update"
-          ? (event) =>
-              onInstall(action === "manual-update", event.currentTarget)
-          : action === "update" && primaryUpdatePlan
-            ? () =>
-                tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
-            : () => void tools.handleRunToolAction([tool], action)
-      }
-      disabled={isVersionLoading || isBusy}
-      aria-busy={isBusy}
-    >
-      {isBusy && busyAction !== "uninstall" ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : action === "install" ? (
-        <Download className="h-3.5 w-3.5" />
-      ) : (
-        <ArrowUpCircle className="h-3.5 w-3.5" />
-      )}
-      {action === "install"
-        ? t("settings.toolInstall")
-        : action === "manual-update"
-          ? t("appsPage.manualUpdateGuide")
-          : t("settings.toolUpdate")}
-    </Button>
-  ) : null;
+  const actionButton =
+    detectionError && !isBusy && !isVersionLoading ? (
+      <HoverTip content={t("common.retry")}>
+        <Button
+          variant="neutral"
+          size="icon-compact"
+          onClick={() => void tools.retryToolDetection(tool)}
+          aria-label={t("common.retry")}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </Button>
+      </HoverTip>
+    ) : action ? (
+      <Button
+        variant="neutral"
+        size="compact"
+        onClick={
+          action === "install" || action === "manual-update"
+            ? (event) =>
+                onInstall(action === "manual-update", event.currentTarget)
+            : action === "update" && primaryUpdatePlan
+              ? () =>
+                  tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
+              : () => void tools.handleRunToolAction([tool], action)
+        }
+        disabled={isVersionLoading || isBusy}
+        aria-busy={isBusy}
+      >
+        {isBusy && busyAction !== "uninstall" ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : action === "install" ? (
+          <Download className="h-3.5 w-3.5" />
+        ) : (
+          <ArrowUpCircle className="h-3.5 w-3.5" />
+        )}
+        {action === "install"
+          ? t("settings.toolInstall")
+          : action === "manual-update"
+            ? t("appsPage.manualUpdateGuide")
+            : t("settings.toolUpdate")}
+      </Button>
+    ) : null;
 
   const selectedChannel = usingBundled
     ? "Official"
@@ -2175,6 +2187,7 @@ function ToolRow({
           !usesWsl &&
           !isVersionLoading &&
           !isBusy &&
+          !detectionError &&
           reportedInstalls && (
             <div className="flex items-center gap-2 py-2 text-caption">
               <span>CLI</span>
@@ -2268,18 +2281,7 @@ function ToolRow({
         )
       }
       action={
-        showDesktopSummary ? null : detectionError && !isBusy && !isVersionLoading ? (
-          <HoverTip content={t("common.retry")}>
-            <Button
-              variant="neutral"
-              size="icon-compact"
-              onClick={() => void tools.retryToolDetection(tool)}
-              aria-label={t("common.retry")}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </Button>
-          </HoverTip>
-        ) : repairPlan && !actionButton ? (
+        showDesktopSummary ? null : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"
