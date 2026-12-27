@@ -89,7 +89,7 @@ const AUTH_CARD_RENDERERS: Record<
     <CodebuddyAccountSection helpSide={helpSide} />
   ),
   stepcode_oauth: (helpSide) => <StepcodeAccountSection helpSide={helpSide} />,
-  qoder_oauth: () => <QoderAuthSection />,
+  qoder_oauth: (helpSide) => <QoderAuthSection helpSide={helpSide} />,
 };
 
 function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {

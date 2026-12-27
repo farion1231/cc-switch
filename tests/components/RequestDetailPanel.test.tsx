@@ -56,6 +56,26 @@ const renderWith = (request: RequestLog) => {
 };
 
 describe("RequestDetailPanel", () => {
+  it("shows the stream error without presenting absent usage as free", () => {
+    renderWith(
+      log({
+        appType: "agy",
+        requestId: "agy:s:1",
+        statusCode: 429,
+        errorMessage: "HTTP 200 / SSE 429",
+        inputTokens: 0,
+        freshInputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: "0",
+      }),
+    );
+    expect(screen.getByText("HTTP 200 / SSE 429")).toBeInTheDocument();
+    expect(screen.getAllByText("common.unknown")).toHaveLength(2);
+    expect(screen.queryByText("usage.freshInput")).not.toBeInTheDocument();
+  });
+
   it("copies the full request ID even when the row truncates it", async () => {
     const longId =
       "resp_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -99,6 +119,25 @@ describe("RequestDetailPanel", () => {
       "usage.longContextRate",
     );
     expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
+  });
+
+  it("shows Ultrafast with the rate it was priced at", () => {
+    renderWith(
+      log({
+        appType: "codex",
+        costMultiplier: "2.4",
+        pricingTier: "ultrafast_x3,long_context",
+      }),
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling;
+    expect(value("usage.ultrafastMode")).toHaveTextContent("×3");
+    expect(value("usage.costMultiplier")).toHaveTextContent(/^×0\.8$/);
+    expect(value("usage.longContext")).toBeInTheDocument();
+    expect(screen.queryByText("usage.fastMode")).toBeNull();
+    expect(
+      screen.getByRole("img", { name: "usage.ultrafastMode" }),
+    ).toBeInTheDocument();
   });
 
   it("shows Fast alone without a multiplier row when the provider adds none", () => {
@@ -169,29 +208,30 @@ describe("RequestDetailPanel", () => {
     expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
   });
 
-  it.each(["codex_session", "kimi_session"])(
-    "shows the estimated first token for %s",
-    (dataSource) => {
-      renderWith(
-        log({
-          dataSource,
-          firstTokenMs: 3_300,
-          outputTokens: 1_800,
-          latencyMs: 20_000,
-        }),
-      );
+  it.each([
+    // 1800 / (20 − 3.3) s
+    ["codex_session", 108],
+    // 首字口径没核实过的来源仍按整段耗时：1800 / 20 s
+    ["kimi_session", 90],
+  ])("shows the estimated first token for %s", (dataSource, speed) => {
+    renderWith(
+      log({
+        dataSource,
+        firstTokenMs: 3_300,
+        outputTokens: 1_800,
+        latencyMs: 20_000,
+      }),
+    );
 
-      expect(
-        screen.getByText("usage.detail.firstTokenEstimated"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("3.3s")).toBeInTheDocument();
-      // 速度仍按整段耗时估
-      expect(
-        screen.getByText("usage.speedEstimatedValue:90"),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
-    },
-  );
+    expect(
+      screen.getByText("usage.detail.firstTokenEstimated"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3.3s")).toBeInTheDocument();
+    expect(
+      screen.getByText(`usage.speedEstimatedValue:${speed}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
+  });
 
   it("shows Kimi's actual model and first token while keeping the short-output speed threshold", () => {
     renderWith(

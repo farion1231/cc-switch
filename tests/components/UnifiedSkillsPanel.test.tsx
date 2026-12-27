@@ -28,6 +28,7 @@ const m = vi.hoisted(() => ({
   deleteBackup: vi.fn(),
   restoreBackup: vi.fn(),
   checkUpdates: vi.fn(),
+  checkSelectedUpdates: vi.fn(),
   updateSkill: vi.fn(),
   resync: vi.fn(),
   refetchBackups: vi.fn(),
@@ -118,6 +119,10 @@ vi.mock("@/hooks/useSkills", () => ({
     refetch: m.checkUpdates,
     isFetching: m.checking,
     dataUpdatedAt: 0,
+  }),
+  useCheckSelectedSkillUpdates: () => ({
+    mutateAsync: m.checkSelectedUpdates,
+    isPending: false,
   }),
   useUpdateSkill: () => ({
     mutateAsync: m.updateSkill,
@@ -228,6 +233,9 @@ describe("UnifiedSkillsPanel", () => {
     m.checkUpdates
       .mockReset()
       .mockResolvedValue({ data: { updates: [], failures: [] } });
+    m.checkSelectedUpdates
+      .mockReset()
+      .mockResolvedValue({ updates: [], failures: [] });
     m.installFromZip.mockReset();
     m.resync.mockReset().mockResolvedValue([]);
     m.updateSkill
@@ -961,6 +969,95 @@ describe("UnifiedSkillsPanel", () => {
     );
     await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(1));
     expect(m.updateSkill).toHaveBeenCalledWith("a");
+  });
+
+  describe("updating the selected Skills", () => {
+    const updateSelected = async (pickIndexes: number[]) => {
+      const picks = screen.getAllByRole("checkbox", {
+        name: "skillsPage.selectAria",
+      });
+      for (const pickIndex of pickIndexes) {
+        await userEvent.click(picks[pickIndex]);
+      }
+      const selectionBar = screen.getByText("skillsPage.bulk.selected")
+        .parentElement as HTMLElement;
+      await userEvent.click(
+        within(selectionBar).getByRole("button", { name: "skills.update" }),
+      );
+    };
+
+    beforeEach(() => {
+      m.installed = [
+        makeSkill({ id: "a", name: "A" }),
+        makeSkill({ id: "b", name: "B" }),
+      ];
+    });
+
+    it("checks Skills that have no known update, then updates the outdated ones", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [{ id: "b", name: "B", remoteHash: "y" }],
+        failures: [],
+      });
+      renderPanel();
+
+      await updateSelected([0, 1]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(2));
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["b"]);
+      expect(m.updateSkill.mock.calls).toEqual([["a"], ["b"]]);
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it("updates without another check when every selected Skill has a known update", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledWith("a"));
+      expect(m.checkSelectedUpdates).not.toHaveBeenCalled();
+    });
+
+    it("says there are no updates only after checking", async () => {
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastInfo).toHaveBeenCalledWith(
+          "skillsPage.toast.noUpdatesInSelection",
+          expect.anything(),
+        ),
+      );
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["a"]);
+      expect(m.updateSkill).not.toHaveBeenCalled();
+    });
+
+    it("warns instead of saying there are no updates when the repository could not be read", async () => {
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [],
+        failures: [
+          {
+            owner: "owner",
+            name: "repo",
+            branch: "main",
+            error: "network down",
+          },
+        ],
+      });
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastWarning).toHaveBeenCalledWith(
+          "skills.updatesIncomplete",
+          expect.anything(),
+        ),
+      );
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
   });
 
   it("does not call everything up to date when a repository could not be read", async () => {

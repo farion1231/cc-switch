@@ -344,7 +344,7 @@
   "dsh": {
     "npm": {
       "platforms": ["macos", "linux", "windows"],
-      "command": "npm install -g @deepseek-ai/dsh@latest --engine-strict"
+      "command": "npm install -g @deepseek-ai/dsh@latest --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
     },
     "pnpm": {
       "platforms": ["macos", "linux", "windows"],

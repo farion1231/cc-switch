@@ -129,13 +129,20 @@ export function UniversalProviderFormModal({
     [],
   );
 
+  // 各档留空时的实际取值（占位与预览共用），与后端 to_claude_provider 一致：
+  // 跟主模型走，主模型也没填才用本档默认
+  const claudeMain = models.claude?.model?.trim();
+  const haikuFallback = claudeMain || "claude-haiku-5-5";
+  const sonnetFallback = claudeMain || "claude-sonnet-5-5";
+  const opusFallback = claudeMain || "claude-opus-5-5";
+
   // 计算 Claude 配置 JSON 预览
   const claudeConfigJson = useMemo(() => {
     if (!claudeEnabled) return null;
-    const model = models.claude?.model || "claude-sonnet-4-20250514";
-    const haiku = models.claude?.haikuModel || "claude-haiku-4-20250514";
-    const sonnet = models.claude?.sonnetModel || "claude-sonnet-4-20250514";
-    const opus = models.claude?.opusModel || "claude-sonnet-4-20250514";
+    const model = claudeMain || "claude-sonnet-5-5";
+    const haiku = models.claude?.haikuModel?.trim() || haikuFallback;
+    const sonnet = models.claude?.sonnetModel?.trim() || sonnetFallback;
+    const opus = models.claude?.opusModel?.trim() || opusFallback;
     return {
       env: {
         ANTHROPIC_BASE_URL: baseUrl,
@@ -146,17 +153,29 @@ export function UniversalProviderFormModal({
         ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
       },
     };
-  }, [claudeEnabled, baseUrl, apiKey, models.claude]);
+  }, [
+    claudeEnabled,
+    baseUrl,
+    apiKey,
+    models.claude,
+    claudeMain,
+    haikuFallback,
+    sonnetFallback,
+    opusFallback,
+  ]);
 
   // 计算 Codex 配置 JSON 预览
   const codexConfigJson = useMemo(() => {
     if (!codexEnabled) return null;
-    const model = models.codex?.model || "gpt-5.6-sol";
-    const reasoningEffort = models.codex?.reasoningEffort || "high";
-    // 确保 base_url 以 /v1 结尾（Codex 使用 OpenAI 兼容 API）
-    const codexBaseUrl = baseUrl.endsWith("/v1")
-      ? baseUrl
-      : `${baseUrl.replace(/\/+$/, "")}/v1`;
+    const model = models.codex?.model?.trim() || "gpt-6.2-sol";
+    const reasoningEffort = models.codex?.reasoningEffort?.trim() || "high";
+    // 与后端 to_codex_provider 一致：只有纯域名才补 /v1，带自定义路径的原样保留
+    const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+    const originOnly = !trimmedBaseUrl.replace(/^.*?:\/\//, "").includes("/");
+    const codexBaseUrl =
+      originOnly && !trimmedBaseUrl.endsWith("/v1")
+        ? `${trimmedBaseUrl}/v1`
+        : trimmedBaseUrl;
     const configToml = `model_provider = "custom"
 model = "${model}"
 model_reasoning_effort = "${reasoningEffort}"
@@ -177,7 +196,7 @@ requires_openai_auth = true`;
   // 计算 Gemini 配置 JSON 预览
   const geminiConfigJson = useMemo(() => {
     if (!geminiEnabled) return null;
-    const model = models.gemini?.model || "gemini-2.5-pro";
+    const model = models.gemini?.model?.trim() || "gemini-4-hydrogen";
     return {
       env: {
         GOOGLE_GEMINI_BASE_URL: baseUrl,
@@ -541,7 +560,7 @@ requires_openai_auth = true`;
                     onChange={(e) =>
                       updateModel("claude", "model", e.target.value)
                     }
-                    placeholder="claude-sonnet-4-20250514"
+                    placeholder="claude-sonnet-5-5"
                   />
                 </div>
                 <div className="space-y-1">
@@ -551,7 +570,7 @@ requires_openai_auth = true`;
                     onChange={(e) =>
                       updateModel("claude", "haikuModel", e.target.value)
                     }
-                    placeholder="claude-haiku-4-20250514"
+                    placeholder={haikuFallback}
                   />
                 </div>
                 <div className="space-y-1">
@@ -561,7 +580,7 @@ requires_openai_auth = true`;
                     onChange={(e) =>
                       updateModel("claude", "sonnetModel", e.target.value)
                     }
-                    placeholder="claude-sonnet-4-20250514"
+                    placeholder={sonnetFallback}
                   />
                 </div>
                 <div className="space-y-1">
@@ -571,7 +590,7 @@ requires_openai_auth = true`;
                     onChange={(e) =>
                       updateModel("claude", "opusModel", e.target.value)
                     }
-                    placeholder="claude-sonnet-4-20250514"
+                    placeholder={opusFallback}
                   />
                 </div>
               </div>
@@ -595,7 +614,7 @@ requires_openai_auth = true`;
                     onChange={(e) =>
                       updateModel("codex", "model", e.target.value)
                     }
-                    placeholder="gpt-5.6-sol"
+                    placeholder="gpt-6.2-sol"
                   />
                 </div>
                 <div className="space-y-1">
@@ -628,7 +647,7 @@ requires_openai_auth = true`;
                   onChange={(e) =>
                     updateModel("gemini", "model", e.target.value)
                   }
-                  placeholder="gemini-2.5-pro"
+                  placeholder="gemini-4-hydrogen"
                 />
               </div>
             </div>

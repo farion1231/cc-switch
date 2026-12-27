@@ -401,7 +401,7 @@ export function OpenClawFormFields({
                           handleModelChange(index, "id", value)
                         }
                         placeholder={t("openclaw.modelIdPlaceholder", {
-                          defaultValue: "claude-3-sonnet",
+                          defaultValue: "claude-sonnet-5-5",
                         })}
                         aria-label={t("openclaw.modelId", {
                           defaultValue: "模型 ID",

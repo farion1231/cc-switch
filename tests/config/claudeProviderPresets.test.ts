@@ -5,35 +5,36 @@ import { GPT_CONTEXT_WINDOW_CAP } from "@/lib/modelMetadata";
 import type { Provider } from "@/types";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 
-describe("Kimi For Coding Provider Preset", () => {
-  const kimiForCoding = providerPresets.find(
-    (p) => p.name === "Kimi For Coding",
-  );
+describe.each(["Kimi For Coding", "Kimi For Coding Global"])(
+  "%s Provider Preset",
+  (name) => {
+    const kimiForCoding = providerPresets.find((p) => p.name === name);
 
-  it("should include Kimi For Coding preset", () => {
-    expect(kimiForCoding).toBeDefined();
-  });
-
-  // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
-  // preset must route the endpoint's own alias for the context envs to bite
-  it("should route the kimi-for-coding model id on every tier", () => {
-    const env = (kimiForCoding!.settingsConfig as any).env;
-    expect(env).toMatchObject({
-      ANTHROPIC_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
+    it("should be included", () => {
+      expect(kimiForCoding).toBeDefined();
     });
-  });
 
-  // 预设直接钉值，不再暴露表单输入框；要调整的用户直接改 JSON 编辑框
-  it("should pin the 256K context envs without exposing form fields", () => {
-    const env = (kimiForCoding!.settingsConfig as any).env;
-    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("262144");
-    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("262144");
-    expect(kimiForCoding!.templateValues).toBeUndefined();
-  });
-});
+    // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
+    // preset must route the endpoint's own alias for the context envs to bite
+    it("should route kimi-for-coding with the 1M marker on every tier", () => {
+      const env = (kimiForCoding!.settingsConfig as any).env;
+      expect(env).toMatchObject({
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+      });
+    });
+
+    // 预设直接钉值，不再暴露表单输入框；要调整的用户直接改 JSON 编辑框
+    it("should pin the 1M context envs without exposing form fields", () => {
+      const env = (kimiForCoding!.settingsConfig as any).env;
+      expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("1048576");
+      expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1048576");
+      expect(kimiForCoding!.templateValues).toBeUndefined();
+    });
+  },
+);
 
 describe("Codex Provider Preset", () => {
   const codex = providerPresets.find((p) => p.name === "Codex");
@@ -58,23 +59,22 @@ describe("Codex Provider Preset", () => {
 describe("OpenCode Go Provider Preset", () => {
   const openCodeGo = providerPresets.find((p) => p.name === "OpenCode Go");
 
-  it("should use the Go Anthropic compatibility endpoint with x-api-key auth", () => {
+  it("should use the documented Go Anthropic endpoint with AUTH_TOKEN", () => {
     expect(openCodeGo).toBeDefined();
 
     const env = (openCodeGo!.settingsConfig as any).env;
     expect(env).toMatchObject({
-      ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go",
-      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+      ANTHROPIC_AUTH_TOKEN: "",
       ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash[1m]",
     });
-    // /messages 只认 x-api-key，Bearer 被网关静默忽略——勿换回 AUTH_TOKEN
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
     // 原生 anthropic 直连的预设不写 apiFormat（缺省即免路由）
     expect(openCodeGo!.apiFormat).toBeUndefined();
-    expect(openCodeGo!.apiKeyField).toBe("ANTHROPIC_API_KEY");
+    expect(openCodeGo!.apiKeyField).toBeUndefined();
   });
 
   it("should not require local routing in Claude Code", () => {
@@ -96,15 +96,17 @@ describe("OpenCode Go Provider Preset", () => {
 describe("OpenCode Zen Provider Preset", () => {
   const openCodeZen = providerPresets.find((p) => p.name === "OpenCode Zen");
 
-  it("should connect Claude models to Zen /messages directly with x-api-key auth", () => {
+  it("should connect Claude models to Zen directly with AUTH_TOKEN", () => {
     expect(openCodeZen).toBeDefined();
     expect(openCodeZen!.family).toBe("opencode");
 
     const env = (openCodeZen!.settingsConfig as any).env;
-    expect(env.ANTHROPIC_BASE_URL).toBe("https://opencode.ai/zen");
-    // 和 Go 同一套网关：/messages 只认 x-api-key
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(openCodeZen!.apiKeyField).toBe("ANTHROPIC_API_KEY");
+    expect(env.ANTHROPIC_BASE_URL).toBe(
+      "https://opencode.ai/inference/anthropic",
+    );
+    expect(env).toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(openCodeZen!.apiKeyField).toBeUndefined();
     expect(openCodeZen!.apiFormat).toBeUndefined();
     // 免费模型外部调用会被 403，默认模型不能是 *-free / big-pickle
     for (const key of [

@@ -212,10 +212,11 @@ pub async fn discover_repo_skills(
 pub async fn check_skill_updates(
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
+    ids: Option<Vec<String>>,
 ) -> Result<SkillUpdateCheckResult, String> {
     service
         .0
-        .check_updates_report(&app_state.db)
+        .check_updates_report(&app_state.db, ids.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -289,12 +290,8 @@ pub async fn open_skill_dir(handle: AppHandle, directory: String) -> Result<bool
 
 /// 搜索 skills.sh 公共目录
 #[tauri::command]
-pub async fn search_skills_sh(
-    query: String,
-    limit: usize,
-    offset: usize,
-) -> Result<SkillsShSearchResult, String> {
-    SkillService::search_skills_sh(&query, limit, offset)
+pub async fn search_skills_sh(query: String, limit: usize) -> Result<SkillsShSearchResult, String> {
+    SkillService::search_skills_sh(&query, limit)
         .await
         .map_err(|e| e.to_string())
 }

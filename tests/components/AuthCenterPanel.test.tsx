@@ -65,7 +65,9 @@ vi.mock("@/components/providers/DshAccount", () => ({
   ),
 }));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
-  QoderAuthSection: () => <div data-testid="qoder" />,
+  QoderAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="qoder" data-help-side={helpSide} />
+  ),
 }));
 vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
   StepcodeAccountSection: ({ helpSide }: { helpSide?: string }) => (
@@ -328,8 +330,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      // Qoder 的账号区没有帮助气泡，不接 helpSide
-      ["qoder", undefined],
+      ["qoder", "bottom"],
       ["stepcode", "top"],
     ]);
 

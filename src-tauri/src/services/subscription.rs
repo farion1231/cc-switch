@@ -95,6 +95,10 @@ pub struct SubscriptionQuota {
 /// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
 pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
 
+/// 本机没有 `agy`，查不了 Antigravity 额度（只装了桌面版时常见）。写进 `not_found` 的
+/// `credential_message`，授权中心按它提示去装 CLI，和「查询期间登录变了」区分开。
+pub const AGY_CLI_MISSING: &str = "agy_cli_missing";
+
 impl SubscriptionQuota {
     pub(crate) fn gemini_cli_discontinued() -> Self {
         let mut quota = Self::error(
