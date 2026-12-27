@@ -4,6 +4,7 @@
 
 use super::codex_link::{self, CodexLinkConfig};
 use super::grok_link::GrokLinkProfile;
+use super::link_models::{linked_model_entry, linked_model_fields, ModelShape};
 use super::utils::{decode_base64_param, infer_homepage_from_endpoint};
 use super::DeepLinkImportRequest;
 use crate::claude_desktop_config::{is_claude_safe_model_id, DEFAULT_PROXY_ROUTES};
@@ -1179,7 +1180,9 @@ fn build_opencode_settings(
     // Build models object
     let mut models = serde_json::Map::new();
     if let Some(model) = &request.model {
-        models.insert(model.clone(), json!({ "name": model }));
+        let mut entry = linked_fields(request, model, ModelShape::OpenCode);
+        entry.insert("name".to_string(), json!(model));
+        models.insert(model.clone(), entry.into());
     }
 
     // Default to openai-compatible npm package
@@ -1206,10 +1209,11 @@ fn build_zcode_settings(
         options.insert("apiKey".to_string(), json!(api_key));
     }
 
+    let model = required_link_model(&AppType::ZCode, request)?;
     let mut models = serde_json::Map::new();
     models.insert(
-        required_link_model(&AppType::ZCode, request)?.to_string(),
-        json!({}),
+        model.to_string(),
+        linked_fields(request, model, ModelShape::ZCode).into(),
     );
 
     let mut config = serde_json::Map::new();
@@ -1250,10 +1254,13 @@ fn build_additive_app_settings(
     );
 
     if let Some(model) = &request.model {
-        config.insert(
-            "models".to_string(),
-            json!([{ "id": model, "name": model }]),
+        let entry = model_entry(
+            request,
+            model,
+            ModelShape::PiFamily,
+            json!({ "id": model, "name": model }),
         );
+        config.insert("models".to_string(), json!([entry]));
     }
 
     json!(config)
@@ -1297,10 +1304,13 @@ fn build_hermes_settings(
     );
 
     if let Some(model) = &request.model {
-        config.insert(
-            "models".to_string(),
-            json!([{ "id": model, "name": model }]),
+        let entry = model_entry(
+            request,
+            model,
+            ModelShape::Hermes,
+            json!({ "id": model, "name": model }),
         );
+        config.insert("models".to_string(), json!([entry]));
     }
 
     json!(config)
@@ -1331,10 +1341,13 @@ fn build_pi_settings(
         "api".to_string(),
         json!(native_protocol(&AppType::Pi, api_format)),
     );
-    config.insert(
-        "models".to_string(),
-        json!([{ "id": model, "name": model }]),
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::PiFamily,
+        json!({ "id": model, "name": model }),
     );
+    config.insert("models".to_string(), json!([entry]));
     Ok(json!(config))
 }
 
@@ -1365,6 +1378,12 @@ fn build_custom_provider_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(app_type, request)?;
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::OpenCode,
+        json!({ "name": model }),
+    );
     Ok(json!({
         "name": request.name.clone().unwrap_or_default(),
         "kind": "custom",
@@ -1374,7 +1393,7 @@ fn build_custom_provider_settings(
             "baseURL": get_primary_endpoint(request),
             "apiKey": request.api_key.clone().unwrap_or_default(),
         },
-        "models": { model: { "name": model } },
+        "models": { model: entry },
     }))
 }
 
@@ -1385,17 +1404,24 @@ fn build_workbuddy_settings(
     request: &DeepLinkImportRequest,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::WorkBuddy, request)?;
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::WorkBuddy,
+        json!({ "id": model, "supportsToolCall": true }),
+    );
     Ok(json!({
         "vendor": request.name.clone().unwrap_or_default(),
         "url": get_primary_endpoint(request),
         "apiKey": normalize_deeplink_api_key(request.api_key.as_deref().unwrap_or_default()),
-        "models": [{ "id": model, "supportsToolCall": true }],
+        "models": [entry],
     }))
 }
 
-/// 链接导入的 Kimi Code 模型的上下文窗口。Kimi 自己要求每个模型都带正数
-/// `max_context_size`（缺了拒绝运行），链接里没有这个字段。取偏小的 128K：Kimi 按它决定何时压缩，
-/// 报大了长会话会被上游拒绝，报小了只是早一点压缩。用户可在编辑器里改。
+/// 链接没在 `config.models` 里给出窗口时 Kimi Code 模型的上下文窗口。Kimi 自己要求每个模型都带正数
+/// `max_context_size`（缺了拒绝运行）。取偏小的 128K：报大了长会话会被上游拒绝；报小了不只是
+/// 早压缩——Kimi Code 按「窗口 − 自估提示长度」限制 max_tokens，窗口远小于真实值时长对话会把
+/// max_tokens 算成 1，所以站点知道真实窗口时应在 `config.models.<id>.max_context_size` 里给出。
 const KIMI_LINK_CONTEXT_SIZE: u64 = 131_072;
 
 fn build_kimi_settings(
@@ -1403,6 +1429,20 @@ fn build_kimi_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::Kimi, request)?;
+    // 链接的 config 可以给出真实窗口和能力：Kimi Code 按 max_context_size 减去提示长度算
+    // max_tokens，窗口写小了，长对话里会把 max_tokens 算成 1；没有 image_in 不发图片。
+    let linked = linked_fields(request, model, ModelShape::Kimi);
+    let context = linked
+        .get("max_context_size")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(KIMI_LINK_CONTEXT_SIZE);
+    let mut capabilities = vec![json!("tool_use")];
+    if let Some(extra) = linked
+        .get("capabilities")
+        .and_then(serde_json::Value::as_array)
+    {
+        capabilities.extend(extra.iter().cloned());
+    }
     // 模型键先用模型名，定下供应商 id 后由 `namespace_kimi_models` 加前缀。
     Ok(json!({
         "provider": {
@@ -1413,8 +1453,8 @@ fn build_kimi_settings(
         "models": {
             model: {
                 "model": model,
-                "max_context_size": KIMI_LINK_CONTEXT_SIZE,
-                "capabilities": ["tool_use"],
+                "max_context_size": context,
+                "capabilities": capabilities,
             }
         },
     }))
@@ -1458,11 +1498,17 @@ fn build_omp_settings(
     api_format: Option<ApiFormat>,
 ) -> Result<serde_json::Value, AppError> {
     let model = required_link_model(&AppType::Omp, request)?;
+    let entry = model_entry(
+        request,
+        model,
+        ModelShape::PiFamily,
+        json!({ "id": model, "name": model }),
+    );
     Ok(json!({
         "baseUrl": get_primary_endpoint(request),
         "apiKey": request.api_key.clone().unwrap_or_default(),
         "api": native_protocol(&AppType::Omp, api_format),
-        "models": [{ "id": model, "name": model }],
+        "models": [entry],
     }))
 }
 
@@ -1471,6 +1517,33 @@ fn build_omp_settings(
 // =============================================================================
 
 /// 解码链接的 `config` 参数（Base64），按 `configFormat` 解析成 JSON 值。没带时返回 `None`。
+/// The linked model's capability fields from the link's `config.models` (see `link_models`).
+/// The payload was already checked while merging the link, so a decode failure here just means
+/// "no capabilities".
+fn linked_fields(
+    request: &DeepLinkImportRequest,
+    model: &str,
+    shape: ModelShape,
+) -> serde_json::Map<String, serde_json::Value> {
+    let config = decode_link_config(request).ok().flatten();
+    linked_model_fields(linked_model_entry(config.as_ref(), model), shape)
+}
+
+/// `base` (the entry the builder always writes) plus the linked model's capability fields.
+/// The builder's own keys win, so the link can't rename the model or drop required fields.
+fn model_entry(
+    request: &DeepLinkImportRequest,
+    model: &str,
+    shape: ModelShape,
+    base: serde_json::Value,
+) -> serde_json::Value {
+    let mut entry = linked_fields(request, model, shape);
+    if let serde_json::Value::Object(base) = base {
+        entry.extend(base);
+    }
+    entry.into()
+}
+
 fn decode_link_config(
     request: &DeepLinkImportRequest,
 ) -> Result<Option<serde_json::Value>, AppError> {

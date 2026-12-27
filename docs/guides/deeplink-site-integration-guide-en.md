@@ -135,6 +135,27 @@ Write the endpoint following the convention of the chosen format: for the Anthro
 
 `configUrl` (remote config) is not implemented yet. Links that carry this parameter are rejected outright.
 
+### Model capabilities: config.models
+
+Several clients treat a model without capability metadata as text-only and without reasoning (Kimi Code only sends images to a model with `image_in`; OpenCode replaces images for a model without `modalities.input: image`; OpenClaw / Pi default `input` to text). Kimi Code also needs the real window: it caps `max_tokens` at "window − its own prompt estimate", so with the 128K default a long conversation with a 1M-context model ends up sending `max_tokens: 1`.
+
+Describe the linked `model` under `config.models` (keyed by model id, or a list of `{ "id": … }`), using the app's own field names:
+
+| `app` | Fields taken from `config.models.<model>` |
+|------|------|
+| `kimi` | `max_context_size`; `capabilities` (`image_in`, `video_in`, `thinking`, `always_thinking`; `tool_use` is always written) |
+| `opencode`, `mcode`, `dsh` | `limit.context` / `limit.output`, `modalities.input` containing `image`, `reasoning: true`, `attachment: true` (OpenCode) |
+| `zcode` | same as OpenCode; `reasoning: true` or `{ "enabled": true }` |
+| `openclaw`, `pi`, `omp` | `input` containing `image`, `reasoning: true`, `contextWindow`, `maxTokens` |
+| `hermes` | `context_length`, `supports_vision: true` |
+| `workbuddy` | `maxInputTokens`, `maxOutputTokens`, `supportsImages: true`, `supportsReasoning: true` |
+
+```json
+{ "models": { "kimi-k2": { "max_context_size": 262144, "capabilities": ["image_in", "thinking"] } } }
+```
+
+Token counts must be positive whole numbers. Values only ever turn support on: `false` or a text-only input list writes nothing, so a link never switches off what the client detects by itself. Other keys in the entry, and entries for other models, are ignored. Links without `config.models` import exactly as before.
+
 ### Adding your own icon: iconUrl
 
 If CC Switch has no built-in icon for your brand, give an image URL with `iconUrl`. As soon as the confirmation dialog opens, CC Switch downloads the image and shows it at the top. After import it becomes the card icon, with nothing more for the user to click.
