@@ -466,8 +466,7 @@ fn process_args(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<St
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::{LocalFree, UNICODE_STRING};
-    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
 
     let mut size = 0;
     unsafe {
@@ -500,8 +499,16 @@ fn process_args(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<St
     if text.Buffer.is_null() || text.Length == 0 {
         return None;
     }
-    let mut command_line =
-        unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) }.to_vec();
+    let command_line =
+        unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) };
+    parse_command_line(command_line)
+}
+
+fn parse_command_line(command_line: &[u16]) -> Option<Vec<String>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    let mut command_line = command_line.to_vec();
     command_line.push(0);
 
     let mut count = 0;
@@ -524,6 +531,7 @@ struct ProcessMatcher {
     executables: Vec<Vec<u16>>,
     install_roots: Vec<Vec<u16>>,
     extra_process_names: &'static [&'static str],
+    codex_data_dirs: Option<Vec<Vec<u16>>>,
     buffer: Vec<u16>,
 }
 
@@ -541,6 +549,62 @@ fn push_unique_wide_path(list: &mut Vec<Vec<u16>>, path: &Path, trailing_sep: bo
     if let Ok(canonical) = std::fs::canonicalize(path) {
         push(&canonical);
     }
+}
+
+// Chromium helpers can spell out the default profile even when the main process
+// has no switch. MSIX can redirect the same profile into the package's cache.
+fn default_codex_data_dirs(target: &Target) -> Vec<Vec<u16>> {
+    let mut roots = Vec::new();
+    if let Some(roaming) = dirs::data_dir() {
+        roots.push(roaming.join("Codex"));
+    }
+    if let Some((family, _)) = target.app_id.as_deref().and_then(|id| id.split_once('!')) {
+        if let Some(local) = dirs::data_local_dir() {
+            roots.push(
+                local
+                    .join("Packages")
+                    .join(family)
+                    .join("LocalCache/Roaming/Codex"),
+            );
+        }
+    }
+    roots
+        .into_iter()
+        .flat_map(|root| {
+            [
+                wide_normalized(&root),
+                wide_normalized(&root.join("web/Codex")),
+            ]
+        })
+        .collect()
+}
+
+fn matches_codex_profile(args: &[String], defaults: &[Vec<u16>]) -> bool {
+    let mut args = args.iter().skip(1);
+    let mut helper = false;
+    let mut explicit_profile = false;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let mut parts = arg.splitn(2, '=');
+        let name = parts.next().unwrap_or_default();
+        if name.eq_ignore_ascii_case("--type") {
+            helper = true;
+        } else if name.eq_ignore_ascii_case("--user-data-dir") {
+            let Some(dir) = parts.next().or_else(|| args.next().map(String::as_str)) else {
+                return false;
+            };
+            let path = wide_normalized(Path::new(dir.trim_end_matches(['/', '\\'])));
+            if !defaults.iter().any(|default| ordinal_eq(default, &path)) {
+                return false;
+            }
+            explicit_profile = true;
+        }
+    }
+    // Helpers without a profile cannot be attributed to a particular instance.
+    // Leave them to exit with their parent instead of targeting them separately.
+    !helper || explicit_profile
 }
 
 impl ProcessMatcher {
@@ -571,6 +635,7 @@ impl ProcessMatcher {
             executables,
             install_roots,
             extra_process_names: target.extra_process_names,
+            codex_data_dirs: matches!(app, AppType::Codex).then(|| default_codex_data_dirs(target)),
             buffer: vec![0; 512],
         })
     }
@@ -594,7 +659,7 @@ impl ProcessMatcher {
             if ok != 0 {
                 let image = &self.buffer[..len as usize];
                 return self.image_slice_matches(image)
-                    && !process_args(handle).is_some_and(|args| args_run_node_script(&args));
+                    && self.args_match(process_args(handle).as_deref());
             }
             let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             if err == ERROR_INSUFFICIENT_BUFFER && self.buffer.len() < 32_768 {
@@ -603,6 +668,18 @@ impl ProcessMatcher {
             }
             return false;
         }
+    }
+
+    fn args_match(&self, args: Option<&[String]>) -> bool {
+        let Some(args) = args else {
+            // An unreadable command line could belong to a separate Codex profile.
+            return self.codex_data_dirs.is_none();
+        };
+        !args_run_node_script(args)
+            && self
+                .codex_data_dirs
+                .as_ref()
+                .is_none_or(|dirs| matches_codex_profile(args, dirs))
     }
 
     fn image_slice_matches(&self, image: &[u16]) -> bool {
@@ -911,6 +988,99 @@ mod tests {
             OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, std::process::id()).unwrap();
         let expected: Vec<String> = std::env::args().collect();
         assert_eq!(process_args(handle.0), Some(expected));
+    }
+
+    fn matches_command_line(matcher: &ProcessMatcher, command: &str) -> bool {
+        let args = parse_command_line(&command.encode_utf16().collect::<Vec<_>>()).unwrap();
+        matcher.args_match(Some(&args))
+    }
+
+    #[test]
+    fn codex_matcher_excludes_independent_profiles_including_helpers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, dir) = package(tmp.path(), CODEX_FULL_NAME, "app/ChatGPT.exe");
+        let target = AppxPackage::parse(CODEX_FULL_NAME, dir)
+            .unwrap()
+            .target()
+            .unwrap();
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        for command in [
+            r#""C:\Program Files\Codex\ChatGPT.exe" --user-data-dir=D:\profile2"#,
+            r#"ChatGPT.exe --user-data-dir "D:\Other Account\数据""#,
+            r#"ChatGPT.exe --type=renderer --user-data-dir="D:\Other Account""#,
+            r#"ChatGPT.exe "--user-data-dir=D:\Other Account" --type=gpu-process"#,
+            r#"ChatGPT.exe --type=utility"#,
+            r#"ChatGPT.exe --USER-DATA-DIR "D:\Other Account""#,
+            r#"ChatGPT.exe --user-data-dir="#,
+            r#"ChatGPT.exe --user-data-dir"#,
+        ] {
+            assert!(!matches_command_line(&matcher, command), "{command}");
+        }
+        assert!(!matcher.args_match(None));
+
+        let local = dirs::data_local_dir().unwrap();
+        let default =
+            local.join(r"Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Roaming\Codex\web\Codex");
+        let command = format!(
+            r#"ChatGPT.exe --type=renderer --user-data-dir="{}""#,
+            default.display()
+        );
+        assert!(matches_command_line(&matcher, &command));
+        assert!(!matches_command_line(
+            &matcher,
+            &command.replace("2p2nqsd0c76g0", "other")
+        ));
+        assert!(!matches_command_line(
+            &matcher,
+            &format!(r#"{command} --user-data-dir=D:\other"#)
+        ));
+    }
+
+    #[test]
+    fn codex_matcher_accepts_default_profile_but_not_node_scripts() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Codex.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        assert!(matches_command_line(&matcher, "Codex.exe"));
+        assert!(matches_command_line(&matcher, "Codex.exe --hidden"));
+        assert!(matches_command_line(
+            &matcher,
+            r"Codex.exe -- --user-data-dir=D:\other"
+        ));
+        assert!(matches_command_line(
+            &matcher,
+            r#"Codex.exe --label="--user-data-dir=D:\other""#
+        ));
+        assert!(!matches_command_line(
+            &matcher,
+            r#"Codex.exe "C:\My App\worker.js""#
+        ));
+
+        let roaming = dirs::data_dir().unwrap().display().to_string();
+        for command in [
+            format!(r#"Codex.exe --user-data-dir "{roaming}\Codex""#),
+            format!(
+                r#"Codex.exe --type=crashpad-handler --user-data-dir="{roaming}/CODEX/web/Codex/""#
+            ),
+        ] {
+            assert!(matches_command_line(&matcher, &command), "{command}");
+        }
+        let custom = format!(r#"Codex.exe --user-data-dir="{roaming}\Codex\other""#);
+        assert!(!matches_command_line(&matcher, &custom));
+    }
+
+    #[test]
+    fn other_desktop_apps_still_allow_user_data_dirs_and_exclude_node_scripts() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Antigravity.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Agy).unwrap();
+        assert!(matches_command_line(
+            &matcher,
+            r#"Antigravity.exe --type=renderer --user-data-dir="D:\Other Account""#
+        ));
+        assert!(matcher.args_match(None));
+        assert!(!matches_command_line(
+            &matcher,
+            "Antigravity.exe --expose-internals"
+        ));
     }
 
     #[test]
