@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
     "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
-    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
+    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, speichert CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“, sodass keine Konfiguration verloren geht.",
     "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Beim Wechseln ändert CC Switch nur Endpunkt, Schlüssel und Modell – Ihre übrigen Einstellungen in der Konfigurationsdatei bleiben erhalten. Sie können also bedenkenlos hin- und herwechseln."
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Apps & Seitenleiste verwalten",
-      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Mit den Schaltern rechts steuern Sie die Sichtbarkeit in der Seitenleiste; installierte Zeilen lassen sich per Ziehen neu anordnen.",
+      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Mit den Schaltern rechts aktivieren oder deaktivieren Sie Apps: Eine deaktivierte App verschwindet aus Seitenleiste und Tray, und CC Switch liest und schreibt ihre Konfiguration nicht mehr. Installierte Zeilen lassen sich per Ziehen neu anordnen.",
       "callout": "Oben rechts prüfen Sie auf Tool-Updates, diagnostizieren Installationskonflikte oder kopieren manuelle Installations- und Deinstallationsbefehle."
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "Konten & Abonnements",
       "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
       "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    },
+    "setup": {
+      "appsTitle": "Zu verwaltende Apps",
+      "appsBody": "Diese Liste in der Seitenleiste zeigt die von CC Switch verwalteten Apps. Wählen Sie eine aus, um rechts ihre Anbieter zu sehen. Haken Sie die an, die Sie nutzen: Die übrigen bleiben ausgeblendet, und CC Switch liest und schreibt ihre Konfiguration nicht.",
+      "appsCallout": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden alle Apps und Funktionen eingeschaltet.",
+      "featuresTitle": "Einzuschaltende Funktionen",
+      "featuresBody": "Diese Einträge weiter unten in der Seitenleiste sind Funktionen, die sich Ihre Apps teilen. Schalten Sie aus, was Sie nicht brauchen: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
+      "featuresCallout": "Sie können das jederzeit unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die gerade gewählten Apps erhalten und alle Funktionen werden eingeschaltet.",
+      "installed": "Installiert",
+      "detecting": "Suche nach installierten Apps…",
+      "noneDetected": "Keine installierten Apps gefunden, daher sind alle angehakt. Behalten Sie nur die, die Sie nutzen.",
+      "showOthers": "Weitere Apps anzeigen ({{count}})",
+      "allFeatures": "Alle auswählen",
+      "providersOnly": "Nur Anbieter wechseln",
+      "providersOnlyLeaves": "„{{action}}“ schaltet auch das Routing aus. Apps, die es nutzen, kehren zu Direkt zurück.",
+      "modesBody": "Bei manchen Apps legen Sie oben auf der Seite fest, wie Anfragen gesendet werden. Entfernen Sie das Häkchen bei Routing oder Aggregation, wenn Sie es nicht brauchen. Sie können das jederzeit unter „Optionen → Allgemein“ ändern.",
+      "modesCallout": "Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die bereits gewählten Apps und Funktionen erhalten.",
+      "providersPending": "Diese App hat noch keine Anbieter. Wenn Sie die Einführung abschließen und speichern, importiert CC Switch die vorhandene Konfiguration Ihrer Apps als Anbieterkarten. Klicken Sie dann rechts auf einer Karte auf „Wechseln“ oder „Hinzufügen“.",
+      "finishCallout": "Die gewählten Apps, Funktionen und Verbindungsmodi gelten erst, wenn Sie speichern.",
+      "finish": "Speichern und loslegen",
+      "failed": "Ersteinrichtung konnte nicht gespeichert werden",
+      "featureDesc": {
+        "mcp": "Importiert die MCP-Server, die Ihre Apps bereits haben, und verwaltet und synchronisiert sie über alle Apps.",
+        "skills": "Installiert und verwaltet Skills und synchronisiert sie in den Skills-Ordner jeder App.",
+        "prompts": "Verwaltet die Prompt-Datei jeder App (etwa CLAUDE.md oder AGENTS.md).",
+        "plugins": "Installiert die offiziellen Plugins jeder App und schaltet sie ein oder aus.",
+        "sessions": "Durchsucht vergangene Sitzungen Ihrer Apps und setzt sie fort.",
+        "auth": "Meldet offizielle Konten an und verwaltet sie. Nicht nötig, wenn Sie nur API-Schlüssel nutzen.",
+        "usage": "Zählt Token-Verbrauch und Kosten aus den Sitzungsprotokollen.",
+        "routing": "Leitet Anfragen über diesen Computer, mit Failover und Formatumwandlung. Manche Anbieter brauchen es.",
+        "stack": "Nimmt Modelle mehrerer Anbieter in die Modellliste des Clients auf. Benötigt Routing."
+      }
     }
   },
   "apiKeyInput": {
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "Aus",
       "quotaPaceDisplayHelp": "Legt fest, wo Tempo-Abzeichen und Zeitmarkierungen auf Kontingentbalken angezeigt werden.",
       "sidebarAndHeader": "Seitenleiste und Kopfzeile",
-      "visibleApps": "In der Seitenleiste angezeigte Apps",
+      "visibleApps": "Aktivierte Apps",
       "goToApps": "Apps öffnen",
       "updates": "Neue Versionen Ihrer Apps",
       "checkToolUpdates": "Beim Start nach neuen Versionen Ihrer Apps suchen",
@@ -1195,6 +1227,26 @@
         "invalidResponse": "Der Dienst hat ungültige Daten zurückgegeben",
         "unavailable": "Der Dienst konnte keine Daten liefern"
       }
+    },
+    "features": {
+      "title": "Funktionen",
+      "help": "Funktionen, die Sie nicht brauchen, können Sie ausschalten: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine Dateien Ihrer Apps mehr. Bei „Konten“ wird nur der Eintrag ausgeblendet, angemeldete Konten funktionieren weiter. Ihre Daten bleiben erhalten, und Sie können die Funktion jederzeit wieder einschalten.",
+      "turnedOn": "{{name}} eingeschaltet",
+      "turnedOff": "{{name}} ausgeschaltet",
+      "offDesc": {
+        "mcp": "Bereits in Ihre Apps geschriebene MCP-Server bleiben unverändert. Nach dem Wiedereinschalten werden sie gemäß Ihrer Auswahl neu geschrieben.",
+        "skills": "Bereits in Ihren Apps installierte Skills bleiben unverändert. Nach dem Wiedereinschalten werden sie neu synchronisiert.",
+        "prompts": "CC Switch liest und schreibt die Prompt-Dateien Ihrer Apps nicht mehr. Ihr Inhalt bleibt unverändert.",
+        "plugins": "Es wird nur der Eintrag ausgeblendet. In Ihren Apps installierte Plugins sind nicht betroffen.",
+        "sessions": "CC Switch liest die Sitzungsaufzeichnungen Ihrer Apps nicht mehr. Die Sitzungsdateien sind nicht betroffen.",
+        "auth": "Es wird nur der Eintrag ausgeblendet. Angemeldete Konten funktionieren weiter. Der Eintrag erscheint wieder, wenn sich ein ChatGPT-, xAI- oder GitHub-Copilot-Konto erneut anmelden muss.",
+        "usage": "CC Switch importiert keine Nutzung mehr aus Sitzungsprotokollen. Anfragen über das Routing werden weiterhin erfasst.",
+        "routing": "Die Einstellungen für „Lokales Routing“ und die Auswahl des Verbindungsmodus sind ausgeblendet. Routing-Ziele, Failover-Warteschlangen und Aggregationslisten bleiben erhalten.",
+        "stack": "Die Anbieterseiten zeigen „Aggregation“ nicht mehr an. Die Aggregationslisten bleiben erhalten und stehen nach dem Einschalten wieder bereit."
+      },
+      "willLeaveRoute": "Beim Ausschalten kehren Apps, die diese Funktion nutzen, zu Direkt zurück.",
+      "leftRoute": "Zurück zu Direkt: {{apps}}.",
+      "stackNeedsRouting": "Schalten Sie zuerst Routing ein."
     }
   },
   "apps": {
@@ -2127,6 +2179,7 @@
     "promptCacheRoutingDisabled": "Deaktiviert",
     "promptCacheRoutingHint": "Auto: prompt_cache_key nur an bekannt kompatible Upstreams senden. Ein: für andere kompatible Gateways. Aus: vermeidet 400-Fehler bei strengen Gateways, die unbekannte Felder ablehnen.",
     "contextWindow1M": "1M-Kontextfenster",
+    "contextWindow500K": "500K-Kontextfenster",
     "autoCompactLimit": "Limit für automatische Komprimierung",
     "defaultModelLabel": "Standardmodell",
     "defaultModelPlaceholder": "z. B. gpt-6.2-sol",
@@ -3882,7 +3935,7 @@
     "prompts": "Prompts",
     "sessions": "Sitzungen",
     "apps": "Apps",
-    "appsTitle": "Apps: installieren, aktualisieren, festlegen, welche in der Seitenleiste erscheinen",
+    "appsTitle": "Apps: installieren, aktualisieren, festlegen, welche aktiviert sind",
     "appsHasUpdate": "Apps · Updates verfügbar",
     "settings": "Optionen",
     "settingsHasUpdate": "Einstellungen · Eine neue Version von CC Switch ist verfügbar",
@@ -3896,10 +3949,16 @@
   },
   "appsPage": {
     "showInSidebar": "{{name}} in der Seitenleiste anzeigen",
+    "enableApp": "{{name}} aktivieren",
+    "hiddenInSidebar": "In der Seitenleiste ausgeblendet. Klicken, um sie wieder anzuzeigen",
+    "appEnabled": "{{name}} aktiviert",
+    "appDisabled": "{{name}} deaktiviert",
+    "appDisabledDesc": "CC Switch liest und schreibt ihre Konfiguration nicht mehr. Vorhandene Daten und Konfigurationsdateien bleiben unverändert.",
+    "appDisabledRouteDesc": "Sie wurde zuerst von Routing auf Direkt zurückgestellt. CC Switch liest und schreibt ihre Konfiguration nicht mehr. Vorhandene Daten und Konfigurationsdateien bleiben unverändert.",
     "lastChecked": "Zuletzt geprüft {{time}}",
     "neverChecked": "Noch nicht auf Updates geprüft",
     "helpTitle": "Apps",
-    "helpBody": "Installieren und aktualisieren Sie hier Kommandozeilen-Apps und wählen Sie, welche in der Seitenleiste erscheinen.",
+    "helpBody": "Installieren und aktualisieren Sie hier Kommandozeilen-Apps und wählen Sie, welche aktiviert sind.",
     "checking": "Wird geprüft …",
     "checkUpdates": "Nach Updates suchen",
     "moreActions": "Weitere Aktionen",
@@ -3938,8 +3997,8 @@
     "sectionNotInstalled": "Nicht installiert · {{count}}",
     "dragHandle": "Ziehen, um {{name}} neu anzuordnen",
     "columnVersion": "Version",
-    "columnVisible": "Anzeigen",
-    "visibleHelp": "Wenn ausgeschaltet, erscheint die App nicht mehr in der Seitenleiste, im Tray-Menü, in den App-Spalten von MCP / Skills oder in den App-Auswahlen bei Prompts und Sitzungen. Sie wird nur ausgeblendet: Ihre Anbieter, MCP-Server und anderen Einstellungen bleiben erhalten, und ihre eigenen Konfigurationsdateien bleiben unberührt.",
+    "columnVisible": "Aktiv",
+    "visibleHelp": "Wenn ausgeschaltet, verwaltet CC Switch die App nicht mehr: Sie erscheint nicht mehr in der Seitenleiste, im Tray-Menü, in den App-Spalten von MCP / Skills oder in den App-Auswahlen bei Prompts und Sitzungen, und CC Switch liest und schreibt ihre Konfigurationsdateien nicht mehr und importiert ihre Sitzungsnutzung nicht mehr. Ihre Anbieter, MCP-Server und anderen Daten bleiben erhalten, und ihre eigenen Konfigurationsdateien bleiben, wie sie sind; nach dem Einschalten wird die Synchronisierung fortgesetzt. Eine App im Routing-Modus wird zuerst auf Direkt zurückgestellt.",
     "desktopHelp": "Unter „Installieren“ finden Sie die verfügbaren Installationsmethoden für Claude Desktop. CC Switch verbindet sich über die Konfigurationsdatei mit der App.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
@@ -4130,7 +4189,9 @@
       "routeAndUse": "Routing starten und verwenden",
       "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
       "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
-      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell.",
+      "needsRouteFeatureOff": "Routing ist ausgeschaltet. Wenn Sie fortfahren, wird es zuerst eingeschaltet.",
+      "turnOnRouteAndUse": "Routing einschalten und verwenden"
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",

@@ -40,10 +40,12 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
+  EyeOff,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
+import { APP_IDS } from "@/config/appSpecs";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type {
@@ -53,7 +55,12 @@ import type {
   ToolInstallationReport,
 } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  DEFAULT_VISIBLE_APPS,
+  isAppManaged,
+  orderAppIds,
+  resolveVisibleApps,
+} from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
@@ -199,8 +206,9 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 }
 
 /**
- * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 在侧栏显示的开关 + 「⋯」菜单（卸载）。
- * 隐藏一个应用只影响界面（侧栏、MCP / Skills 的列、提示词和会话的下拉），配置照常同步。
+ * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 启用开关 + 「⋯」菜单（卸载）。
+ * 停用一个应用：它从界面和托盘消失，后端也不再读写它的客户端文件（`settingsApi.setAppManaged`）。
+ * 应用页头菜单里的「在侧栏隐藏」是另一回事：只影响界面，配置照常同步。
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
@@ -208,6 +216,7 @@ export function AppsPage() {
     {},
   );
   const [desktopInstalling, setDesktopInstalling] = useState(false);
+  const queryClient = useQueryClient();
   const { settings, updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
     loadMetadata: false,
@@ -468,17 +477,63 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  const visibleApps: VisibleApps = {
+  // 侧栏里实际显示的：启用着、也没隐藏的
+  const shownApps = resolveVisibleApps(settings);
+  const shownCount = Object.values(shownApps).filter(Boolean).length;
+  // 盘上的「在侧栏隐藏」，和启用无关
+  const sidebarVisible: VisibleApps = {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
+  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
 
-  const setVisible = (app: AppId, visible: boolean) => {
-    if (!settings) return;
+  const setManaged = async (app: AppId, managed: boolean) => {
+    if (!settings || togglingApp) return;
     // 至少留一个应用在侧栏
-    if (!visible && visibleCount <= 1) return;
-    const next = { ...visibleApps, [app]: visible };
+    if (!managed && shownApps[app] && shownCount <= 1) return;
+    const name = APP_DISPLAY_NAME[app];
+    const previous = settings.managedApps;
+    const current = previous ?? [...APP_IDS];
+    // 先改界面，失败再改回去；名单以后端返回为准（刷新设置查询）
+    updateSettings({
+      managedApps: managed
+        ? [...current, app]
+        : current.filter((id) => id !== app),
+    });
+    setTogglingApp(app);
+    try {
+      const result = await settingsApi.setAppManaged(app, managed);
+      // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
+      // 会话列表只扫启用的应用，名单变了也要重扫
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+        queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+      ]);
+      if (!result.changed) return;
+      if (managed) {
+        toast.success(t("appsPage.appEnabled", { name }));
+      } else {
+        toast.success(t("appsPage.appDisabled", { name }), {
+          description: result.exitedRouteMode
+            ? t("appsPage.appDisabledRouteDesc")
+            : t("appsPage.appDisabledDesc"),
+        });
+      }
+    } catch (error) {
+      updateSettings({ managedApps: previous });
+      toast.error(t("settings.saveFailedGeneric"), {
+        description: extractErrorMessage(error) || undefined,
+      });
+    } finally {
+      setTogglingApp(null);
+    }
+  };
+
+  const showInSidebar = (app: AppId) => {
+    if (!settings) return;
+    const next = { ...sidebarVisible, [app]: true };
     const previous = settings.visibleApps;
     updateSettings({ visibleApps: next });
     void autoSaveSettings({ visibleApps: next }).catch(() =>
@@ -486,15 +541,37 @@ export function AppsPage() {
     );
   };
 
-  const visibilitySwitch = (app: AppId) => (
-    <Switch
-      size="sm"
-      checked={visibleApps[app]}
-      disabled={!settings || (visibleApps[app] && visibleCount <= 1)}
-      onCheckedChange={(checked) => setVisible(app, checked)}
-      aria-label={t("appsPage.showInSidebar", { name: APP_DISPLAY_NAME[app] })}
-    />
-  );
+  const visibilitySwitch = (app: AppId) => {
+    const managed = isAppManaged(settings, app);
+    const name = APP_DISPLAY_NAME[app];
+    return (
+      <span className="flex items-center gap-1">
+        {managed && !sidebarVisible[app] && (
+          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
+          <button
+            type="button"
+            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            title={t("appsPage.hiddenInSidebar")}
+            aria-label={t("appsPage.showInSidebar", { name })}
+            onClick={() => showInSidebar(app)}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <Switch
+          size="sm"
+          checked={managed}
+          disabled={
+            !settings ||
+            togglingApp !== null ||
+            (managed && shownApps[app] && shownCount <= 1)
+          }
+          onCheckedChange={(checked) => void setManaged(app, checked)}
+          aria-label={t("appsPage.enableApp", { name })}
+        />
+      </span>
+    );
+  };
 
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
   // 检查完再一次性更新，免得「全部升级」闪没又出现、数字逐个跳。

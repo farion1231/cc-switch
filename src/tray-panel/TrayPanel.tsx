@@ -891,7 +891,10 @@ export function TrayPanel() {
     [nativePlacement, coordinateScale],
   );
   const [state, setState] = useState<TrayPanelState | null>(null);
-  const [tab, setTab] = useState<Tab>(readTab);
+  const [storedTab, setTab] = useState<Tab>(readTab);
+  // 用量统计功能关着（设置 → 通用）：没有「用量」页，标签条也不用显示
+  const usageTabOn = state?.usageEnabled !== false;
+  const tab: Tab = usageTabOn ? storedTab : "config";
   const [openApp, setOpenApp] = useState<string | null>(null);
   /** 子面板是从另一个应用换过来的（不是刚展开）：内容做一次很短的淡入 */
   const [swapped, setSwapped] = useState(false);
@@ -1430,7 +1433,10 @@ export function TrayPanel() {
           </button>
         </div>
 
-        <div data-other-item className="shrink-0 px-3 pb-2">
+        <div
+          data-other-item
+          className={cn("shrink-0 px-3 pb-2", !usageTabOn && "hidden")}
+        >
           <div
             role="tablist"
             className="flex rounded-lg bg-black/[0.06] p-0.5 dark:bg-white/[0.08]"

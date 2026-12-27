@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
     "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
-    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyBackup": "If you already had these tools configured, CC Switch automatically saves your existing setup as a provider named “default” so none of your configuration is lost.",
     "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Manage apps & sidebar",
-      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "body": "Detect, install, and update supported CLI tools here. The switches on the right turn apps on or off: an app that is off leaves the sidebar and tray, and CC Switch stops reading and writing its config. Drag installed rows to reorder them.",
       "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "Accounts & subscriptions",
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    },
+    "setup": {
+      "appsTitle": "Apps to manage",
+      "appsBody": "This sidebar list shows the apps CC Switch manages. Select one to see its providers on the right. Check the ones you use: the rest stay hidden, and CC Switch doesn't read or write their config.",
+      "appsCallout": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on every app and feature.",
+      "featuresTitle": "Features to turn on",
+      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: its entry is hidden, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
+      "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",
+      "installed": "Installed",
+      "detecting": "Looking for installed apps…",
+      "noneDetected": "No installed apps were found, so all are checked. Keep only the ones you use.",
+      "showOthers": "Show other apps ({{count}})",
+      "allFeatures": "Select all",
+      "providersOnly": "Switching providers only",
+      "providersOnlyLeaves": "“{{action}}” also turns routing off, which returns the apps using it to direct.",
+      "modesBody": "Some apps let you switch how requests are sent at the top of the page. Uncheck Routing or Aggregation if you don't need them. You can change this anytime in Settings → General.",
+      "modesCallout": "Skipping the tutorial at this step keeps the apps and features you already chose.",
+      "providersPending": "This app has no providers yet. When you finish the tutorial and save, CC Switch imports the setup your apps already have as provider cards. Then click Switch or Add on the right of a card to use it.",
+      "finishCallout": "The apps, features and connection modes you chose take effect once you save.",
+      "finish": "Save and get started",
+      "failed": "Failed to save the initial setup",
+      "featureDesc": {
+        "mcp": "Imports the MCP servers your apps already have, then manages and syncs them across apps.",
+        "skills": "Installs and manages Skills and syncs them to each app's skills folder.",
+        "prompts": "Manages each app's prompt file (such as CLAUDE.md or AGENTS.md).",
+        "plugins": "Installs and turns on or off each app's official plugins.",
+        "sessions": "Browses, searches and resumes past sessions of your apps.",
+        "auth": "Signs in to and manages official accounts. Not needed if you only use API keys.",
+        "usage": "Counts token usage and cost from session logs.",
+        "routing": "Sends requests through this computer, with failover and format conversion. Some providers need it.",
+        "stack": "Puts models from several providers in the client's model list. Needs Routing."
+      }
     }
   },
   "apiKeyInput": {
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "Off",
       "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars.",
       "sidebarAndHeader": "Sidebar and header",
-      "visibleApps": "Apps shown in the sidebar",
+      "visibleApps": "Enabled apps",
       "goToApps": "Open Apps",
       "updates": "New versions of your apps",
       "checkToolUpdates": "Check for new versions of your apps at launch",
@@ -1195,6 +1227,26 @@
         "invalidResponse": "Service returned invalid data",
         "unavailable": "Service could not provide data"
       }
+    },
+    "features": {
+      "title": "Features",
+      "help": "Turn off the features you don't use: the entry is hidden, and CC Switch stops reading or writing any app's files for it. For Accounts, only the entry is hidden and signed-in accounts keep working. Your data is kept, and you can turn it back on at any time.",
+      "turnedOn": "{{name}} turned on",
+      "turnedOff": "{{name}} turned off",
+      "offDesc": {
+        "mcp": "MCP servers already written to your apps stay as they are. Turning it back on writes them again from your selections.",
+        "skills": "Skills already installed in your apps stay as they are. Turning it back on syncs them again.",
+        "prompts": "CC Switch no longer reads or writes your apps' prompt files. Their content stays as it is.",
+        "plugins": "This only hides the entry. Plugins installed in your apps are not affected.",
+        "sessions": "CC Switch no longer reads your apps' session records. The session files are not affected.",
+        "auth": "This only hides the entry. Signed-in accounts keep working. The entry comes back when a ChatGPT, xAI or GitHub Copilot account needs to sign in again.",
+        "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded.",
+        "routing": "The Local routing settings and the connection mode tabs are hidden. Routing targets, failover queues and aggregation lists are kept.",
+        "stack": "Provider pages no longer show Aggregation. The aggregation lists are kept for when you turn it back on."
+      },
+      "willLeaveRoute": "Turning this off returns the apps using it to direct.",
+      "leftRoute": "Back to direct: {{apps}}.",
+      "stackNeedsRouting": "Turn on Routing first."
     }
   },
   "apps": {
@@ -2127,6 +2179,7 @@
     "promptCacheRoutingDisabled": "Disabled",
     "promptCacheRoutingHint": "Auto: send prompt_cache_key only to known-compatible upstreams. On: for other compatible gateways. Off: avoid 400s from strict gateways that reject unknown fields.",
     "contextWindow1M": "1M Context Window",
+    "contextWindow500K": "500K Context Window",
     "autoCompactLimit": "Auto Compact Limit",
     "defaultModelLabel": "Default Model",
     "defaultModelPlaceholder": "e.g. gpt-6.2-sol",
@@ -3882,7 +3935,7 @@
     "prompts": "Prompts",
     "sessions": "Sessions",
     "apps": "Apps",
-    "appsTitle": "Apps: install, upgrade, choose which show in the sidebar",
+    "appsTitle": "Apps: install, upgrade, choose which are enabled",
     "appsHasUpdate": "Apps · updates available",
     "settings": "Settings",
     "settingsHasUpdate": "Settings · a new CC Switch version is available",
@@ -3896,10 +3949,16 @@
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
+    "enableApp": "Enable {{name}}",
+    "hiddenInSidebar": "Hidden from the sidebar. Click to show it again",
+    "appEnabled": "{{name}} enabled",
+    "appDisabled": "{{name}} disabled",
+    "appDisabledDesc": "CC Switch no longer reads or writes its config. Existing data and config files are kept as they are.",
+    "appDisabledRouteDesc": "It was switched from Routing back to Direct first. CC Switch no longer reads or writes its config. Existing data and config files are kept as they are.",
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Not checked for updates yet",
     "helpTitle": "Apps",
-    "helpBody": "Install and upgrade command-line apps here, and choose which ones show in the sidebar.",
+    "helpBody": "Install and upgrade command-line apps here, and choose which ones are enabled.",
     "checking": "Checking…",
     "checkUpdates": "Check for updates",
     "moreActions": "More actions",
@@ -3938,8 +3997,8 @@
     "sectionNotInstalled": "Not installed · {{count}}",
     "dragHandle": "Drag to reorder {{name}}",
     "columnVersion": "Version",
-    "columnVisible": "Show",
-    "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
+    "columnVisible": "Enabled",
+    "visibleHelp": "When off, CC Switch stops managing the app: it no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions, and CC Switch stops reading and writing its config files and importing its session usage. Its providers, MCP servers and other data stay, and its own config files are left as they are; turn it back on to resume syncing. An app in Routing mode is switched back to Direct first.",
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
@@ -4130,7 +4189,9 @@
       "routeAndUse": "Start routing and use it",
       "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
       "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
-      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model.",
+      "needsRouteFeatureOff": "Routing is turned off. Continuing turns it on first.",
+      "turnOnRouteAndUse": "Turn on routing and use it"
     },
     "help": {
       "title": "How the connection modes differ",

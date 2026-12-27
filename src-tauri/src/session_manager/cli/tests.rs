@@ -3201,4 +3201,11 @@ fn every_scanned_provider_is_reported_when_incomplete() {
         .map(str::to_string)
         .collect();
     assert!(super::sync::incomplete_providers(&all).is_empty());
+
+    // 停用的应用有意不扫，不报成扫描不完整
+    let _scope = crate::scope::enable_only_for_test(&[crate::app_config::AppType::Codex]);
+    assert_eq!(
+        super::sync::incomplete_providers(&HashSet::new()),
+        ["codex"]
+    );
 }

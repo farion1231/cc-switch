@@ -998,6 +998,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<Option<LiveSyncOutcome>, AppError> {
+    if !crate::scope::app_enabled(app_type) {
+        return Ok(None);
+    }
     let _switch_guard = crate::mode::controller::lock_settled_blocking(state, app_type)?;
     let current_id = match crate::mode::current::provider_for(
         &state.db,
@@ -1025,6 +1028,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
 /// id would hide a managed node the profile may already carry. It only fails while some profile
 /// is actually waiting, so it can't break every later sync.
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
+    if !crate::scope::app_enabled(&AppType::Dsh) {
+        return Ok(());
+    }
     let provider_rows = state.db.get_provider_rows(&AppType::Dsh)?;
     let server_rows = state.db.get_mcp_server_rows()?;
     let dsh_server_ids = state.db.mcp_server_ids_enabled_for(&AppType::Dsh)?;
@@ -1076,7 +1082,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Sync providers based on mode
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if matches!(
             app_type,
             AppType::Pi
@@ -1114,7 +1120,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Skill sync
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if let Err(e) = crate::services::skill::SkillService::sync_to_app(&state.db, &app_type) {
             log::warn!("同步 Skill 到 {app_type:?} 失败: {e}");
             failures.push(format!("skill/{}: {e}", app_type.as_str()));
@@ -1509,6 +1515,21 @@ pub fn should_import_default_config_on_startup(
     }
 
     Ok(!state.db.has_any_provider_for_app(app_type)?)
+}
+
+/// 应用刚启用时要不要从 live 导入 `default`：还没有当前供应商就导。
+///
+/// 比启动时宽：没选的应用在首启时也会播种官方卡，「已经有供应商」不代表导入过。已经有当前
+/// 供应商的（停用前就在用，包括用官方卡的）不导，免得多出一张卡、还把当前那家换掉。用户自己
+/// 加过供应商的由 [`import_default_config`] 跳过。
+pub(crate) fn should_import_default_config_on_enable(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<bool, AppError> {
+    use crate::mode::current::{provider_for, Purpose};
+
+    Ok(imports_default_config(app_type)
+        && provider_for(&state.db, app_type, Purpose::Direct)?.is_none())
 }
 
 /// Remove an OpenCode provider from the live configuration

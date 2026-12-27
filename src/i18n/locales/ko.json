@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "CC Switch에 오신 것을 환영합니다",
     "bodyDefault": "CC Switch를 사용하면 Claude Code, Codex, Gemini CLI 등 AI 코딩 도구의 공급자를 클릭 한 번으로 전환하고 MCP, 스킬, 플러그인, 세션을 한곳에서 관리할 수 있습니다.",
-    "bodyBackup": "이러한 도구를 이미 설정해 두셨다면 CC Switch가 기존 구성을 ‘default’라는 공급자로 자동 저장해 두었으므로 기존 설정을 잃을 걱정 없이 안심하고 사용해 보세요.",
+    "bodyBackup": "이러한 도구를 이미 설정해 두셨다면 CC Switch가 기존 구성을 ‘default’라는 공급자로 자동 저장하므로 기존 설정을 잃을 걱정 없이 안심하고 사용해 보세요.",
     "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때는 엔드포인트, 키, 모델만 바뀌고 설정 파일의 나머지 설정은 그대로 유지되므로 자유롭게 오갈 수 있습니다."
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "앱 및 사이드바 관리",
-      "body": "지원되는 CLI 도구의 감지, 설치, 업데이트를 한곳에서 관리합니다. 오른쪽 스위치로 사이드바 표시 여부를 켜고 끌 수 있으며, 설치된 항목은 드래그해 순서를 바꿀 수 있습니다.",
+      "body": "지원되는 CLI 도구의 감지, 설치, 업데이트를 한곳에서 관리합니다. 오른쪽 스위치로 앱을 켜고 끌 수 있습니다. 끈 앱은 사이드바와 트레이에서 사라지고 CC Switch가 해당 앱의 설정을 읽거나 쓰지 않습니다. 설치된 항목은 드래그해 순서를 바꿀 수 있습니다.",
       "callout": "오른쪽 위에서 도구 업데이트를 확인할 수 있습니다. ‘⋯’ 메뉴에서는 설치 충돌을 진단하거나 수동 설치 및 제거 명령을 확인할 수 있습니다."
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "인증 센터",
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek 등 구독 계정의 로그인 상태와 할당량을 한곳에서 관리합니다.",
       "callout": "‘로그인 시 브라우저 자동 열기’를 끄면 로그인 링크를 복사해 다른 브라우저 프로필에서 로그인할 수 있습니다. 상단의 ‘모두 새로 고침’을 누르면 각 계정의 할당량을 한 번에 조회할 수 있습니다."
+    },
+    "setup": {
+      "appsTitle": "관리할 앱",
+      "appsBody": "사이드바의 이 목록은 CC Switch가 관리하는 앱입니다. 앱을 선택하면 오른쪽에 해당 앱의 공급자가 표시됩니다. 사용할 앱을 체크하세요. 체크하지 않은 앱은 표시되지 않으며, CC Switch가 그 설정을 읽거나 쓰지도 않습니다.",
+      "appsCallout": "나중에 ‘앱’ 페이지에서 언제든 바꿀 수 있습니다. 이 단계에서 튜토리얼을 건너뛰면 모든 앱과 기능이 켜집니다.",
+      "featuresTitle": "켤 기능",
+      "featuresBody": "사이드바 아래쪽의 이 항목들은 여러 앱이 함께 쓰는 기능입니다. 필요 없는 기능은 끌 수 있습니다. 끄면 항목이 사라지고, CC Switch가 그 기능을 위해 앱 파일을 읽거나 쓰지 않습니다(인증 센터는 항목만 숨깁니다).",
+      "featuresCallout": "나중에 ‘설정 → 일반’에서 언제든 바꿀 수 있습니다. 이 단계에서 튜토리얼을 건너뛰면 방금 고른 앱은 유지되고 모든 기능이 켜집니다.",
+      "installed": "설치됨",
+      "detecting": "설치된 앱을 찾는 중…",
+      "noneDetected": "설치된 앱을 찾지 못해 모두 체크했습니다. 사용하는 앱만 남겨 두세요.",
+      "showOthers": "다른 앱 표시 ({{count}})",
+      "allFeatures": "모두 선택",
+      "providersOnly": "공급자 전환만",
+      "providersOnlyLeaves": "‘{{action}}’을 고르면 라우팅도 꺼지며, 라우팅을 사용 중인 앱은 직접 연결로 돌아갑니다.",
+      "modesBody": "일부 앱에서는 페이지 상단에서 요청 처리 방식을 바꿀 수 있습니다. 라우팅이나 통합을 쓰지 않으면 선택을 해제하세요. 나중에 ‘설정 → 일반’에서 언제든 바꿀 수 있습니다.",
+      "modesCallout": "이 단계에서 튜토리얼을 건너뛰면 앞에서 고른 앱과 기능은 유지됩니다.",
+      "providersPending": "이 앱에는 아직 공급자가 없습니다. 튜토리얼을 마치고 저장하면 CC Switch가 각 앱의 기존 설정을 공급자 카드로 가져옵니다. 그다음 카드 오른쪽의 ‘전환’ 또는 ‘추가’를 눌러 사용하세요.",
+      "finishCallout": "앞에서 고른 앱, 기능, 연결 모드는 저장해야 적용됩니다.",
+      "finish": "저장하고 시작하기",
+      "failed": "초기 설정을 저장하지 못했습니다",
+      "featureDesc": {
+        "mcp": "각 앱에 있는 MCP 서버를 가져와 한곳에서 관리하고 동기화합니다.",
+        "skills": "Skills를 설치·관리하고 각 앱의 스킬 폴더에 동기화합니다.",
+        "prompts": "각 앱의 프롬프트 파일(CLAUDE.md, AGENTS.md 등)을 관리합니다.",
+        "plugins": "각 앱의 공식 플러그인을 설치하고 켜거나 끕니다.",
+        "sessions": "각 앱의 지난 세션을 보고, 검색하고, 이어서 진행합니다.",
+        "auth": "공식 계정에 로그인하고 관리합니다. API 키만 쓴다면 꺼도 됩니다.",
+        "usage": "세션 로그에서 토큰 사용량과 비용을 집계합니다.",
+        "routing": "요청을 이 컴퓨터를 거쳐 보내며 장애 조치와 형식 변환을 지원합니다. 일부 공급자에는 꼭 필요합니다.",
+        "stack": "여러 공급자의 모델을 클라이언트 모델 목록에 함께 넣습니다. 라우팅이 필요합니다."
+      }
     }
   },
   "apiKeyInput": {
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "끄기",
       "quotaPaceDisplayHelp": "주기 대비 소비 속도 배지(여유/적정/빠름/과속)와 진행 막대의 시간 기준선을 표시할 위치를 선택합니다.",
       "sidebarAndHeader": "사이드바 및 헤더",
-      "visibleApps": "사이드바에 표시되는 앱",
+      "visibleApps": "사용할 앱",
       "goToApps": "‘앱’ 페이지 열기",
       "updates": "앱의 새 버전",
       "checkToolUpdates": "시작 시 앱의 새 버전 확인",
@@ -1195,6 +1227,26 @@
         "invalidResponse": "서비스가 잘못된 데이터를 반환했습니다",
         "unavailable": "서비스에서 데이터를 제공할 수 없습니다"
       }
+    },
+    "features": {
+      "title": "기능",
+      "help": "쓰지 않는 기능은 끌 수 있습니다. 항목이 사라지고, CC Switch가 그 기능을 위해 각 앱의 파일을 읽거나 쓰지 않습니다. 인증 센터는 항목만 숨기며, 로그인된 계정은 그대로 쓸 수 있습니다. 데이터는 그대로 남으며 언제든지 다시 켤 수 있습니다.",
+      "turnedOn": "{{name}} 켬",
+      "turnedOff": "{{name}} 끔",
+      "offDesc": {
+        "mcp": "각 앱에 이미 기록된 MCP는 그대로 유지됩니다. 다시 켜면 선택에 따라 다시 기록합니다.",
+        "skills": "각 앱에 이미 설치된 Skills는 그대로 유지됩니다. 다시 켜면 다시 동기화합니다.",
+        "prompts": "CC Switch가 각 앱의 프롬프트 파일을 더 이상 읽거나 쓰지 않습니다. 파일 내용은 그대로 유지됩니다.",
+        "plugins": "항목만 숨깁니다. 각 앱에 설치된 플러그인에는 영향이 없습니다.",
+        "sessions": "CC Switch가 각 앱의 세션 기록을 더 이상 읽지 않습니다. 세션 파일에는 영향이 없습니다.",
+        "auth": "항목만 숨깁니다. 로그인된 계정은 그대로 쓸 수 있습니다. ChatGPT, xAI 또는 GitHub Copilot 계정에 다시 로그인해야 하면 항목이 다시 나타납니다.",
+        "usage": "CC Switch가 세션 로그에서 사용량을 더 이상 가져오지 않습니다. 라우팅을 거치는 요청은 계속 기록됩니다.",
+        "routing": "로컬 라우팅 설정과 연결 모드 전환을 숨겼습니다. 라우팅 대상, 장애 조치 대기열, 통합 목록은 그대로 남아 있습니다.",
+        "stack": "공급자 페이지에 통합이 더 이상 표시되지 않습니다. 통합 목록은 남아 있어 다시 켜면 이어서 쓸 수 있습니다."
+      },
+      "willLeaveRoute": "끄면 이 기능을 사용 중인 앱은 직접 연결로 돌아갑니다.",
+      "leftRoute": "직접 연결로 돌아온 앱: {{apps}}.",
+      "stackNeedsRouting": "먼저 라우팅을 켜세요."
     }
   },
   "apps": {
@@ -2127,6 +2179,7 @@
     "promptCacheRoutingDisabled": "비활성화됨",
     "promptCacheRoutingHint": "자동: 호환성이 확인된 업스트림에만 prompt_cache_key를 보냅니다. 활성화: 다른 호환 게이트웨이에 사용할 수 있습니다. 비활성화: 알 수 없는 필드를 거부하는 엄격한 게이트웨이의 400 오류를 방지합니다.",
     "contextWindow1M": "1M 컨텍스트 창",
+    "contextWindow500K": "500K 컨텍스트 창",
     "autoCompactLimit": "자동 압축 임계값",
     "defaultModelLabel": "기본 모델",
     "defaultModelPlaceholder": "예를 들어 gpt-6.2-sol",
@@ -3882,7 +3935,7 @@
     "prompts": "프롬프트",
     "sessions": "세션",
     "apps": "앱",
-    "appsTitle": "앱: 설치, 업그레이드, 사이드바에서 표시할 항목 선택",
+    "appsTitle": "앱: 설치, 업그레이드, 사용할 앱 선택",
     "appsHasUpdate": "앱 · 업데이트 사용 가능",
     "settings": "설정",
     "settingsHasUpdate": "설정 · 새로운 CC Switch 버전을 사용할 수 있습니다",
@@ -3896,10 +3949,16 @@
   },
   "appsPage": {
     "showInSidebar": "사이드바에 {{name}} 표시",
+    "enableApp": "{{name}} 사용",
+    "hiddenInSidebar": "사이드바에서 숨겨져 있습니다. 클릭하면 다시 표시됩니다",
+    "appEnabled": "{{name}} 사용함",
+    "appDisabled": "{{name}} 사용 안 함",
+    "appDisabledDesc": "CC Switch가 해당 앱의 설정을 더 이상 읽거나 쓰지 않습니다. 기존 데이터와 설정 파일은 그대로 유지됩니다.",
+    "appDisabledRouteDesc": "먼저 라우팅에서 직접 연결로 되돌렸습니다. CC Switch가 해당 앱의 설정을 더 이상 읽거나 쓰지 않습니다. 기존 데이터와 설정 파일은 그대로 유지됩니다.",
     "lastChecked": "마지막 확인 {{time}}",
     "neverChecked": "아직 업데이트를 확인하지 않았습니다.",
     "helpTitle": "앱",
-    "helpBody": "여기에서 명령줄 앱을 설치 및 업그레이드하고 사이드바에 표시할 앱을 선택하세요.",
+    "helpBody": "여기에서 명령줄 앱을 설치 및 업그레이드하고 사용할 앱을 선택하세요.",
     "checking": "확인 중…",
     "checkUpdates": "업데이트 확인",
     "moreActions": "추가 작업",
@@ -3938,8 +3997,8 @@
     "sectionNotInstalled": "설치되지 않음 · {{count}}",
     "dragHandle": "드래그하여 {{name}} 순서 변경",
     "columnVersion": "버전",
-    "columnVisible": "표시",
-    "visibleHelp": "끄면 앱이 사이드바, 트레이 메뉴, MCP / 스킬의 앱 열, 프롬프트 및 세션의 앱 선택기에 표시되지 않습니다. 화면에서만 숨겨지며, 공급자와 MCP 서버 등의 설정 및 앱 자체 설정 파일은 변경되지 않습니다.",
+    "columnVisible": "사용",
+    "visibleHelp": "끄면 CC Switch가 이 앱을 더 이상 관리하지 않습니다. 앱이 사이드바, 트레이 메뉴, MCP / 스킬의 앱 열, 프롬프트 및 세션의 앱 선택기에 표시되지 않으며, CC Switch가 해당 앱의 설정 파일을 읽거나 쓰지 않고 세션 사용량도 가져오지 않습니다. 공급자와 MCP 서버 등의 데이터는 그대로 남고 앱 자체 설정 파일도 변경되지 않습니다. 다시 켜면 동기화가 재개됩니다. 라우팅 모드인 앱은 먼저 직접 연결로 되돌립니다.",
     "desktopHelp": "설치를 눌러 Claude Desktop에서 사용할 수 있는 설치 방법을 확인하세요. CC Switch는 설정 파일을 통해 연결합니다.",
     "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
@@ -4130,7 +4189,9 @@
       "routeAndUse": "라우팅을 시작하고 사용",
       "agyStackNoteMembers": "{{names}}의 모델 {{count}}개가 ccs- 접두사로 Antigravity 모델 선택기에 표시됩니다.",
       "agyStackNoteOtherProtocol": "다음 공급자는 기본 공급자와 프로토콜이 달라 통합 목록에는 남지만 모델은 Antigravity 모델 선택기에 표시되지 않습니다: {{names}}.",
-      "agyLeaveStackNote": "ccs-로 시작하는 모델은 Antigravity 모델 선택기에서 사라집니다. 통합 목록은 그대로 유지되며, 통합 모드로 돌아가면 모델이 다시 표시됩니다. 이 중 하나를 사용 중이라면 일반 모델로 전환하세요."
+      "agyLeaveStackNote": "ccs-로 시작하는 모델은 Antigravity 모델 선택기에서 사라집니다. 통합 목록은 그대로 유지되며, 통합 모드로 돌아가면 모델이 다시 표시됩니다. 이 중 하나를 사용 중이라면 일반 모델로 전환하세요.",
+      "needsRouteFeatureOff": "라우팅 기능이 꺼져 있습니다. 계속하면 먼저 켭니다.",
+      "turnOnRouteAndUse": "라우팅을 켜고 사용"
     },
     "help": {
       "title": "연결 모드의 차이점",

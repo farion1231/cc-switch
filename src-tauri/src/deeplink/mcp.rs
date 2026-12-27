@@ -204,6 +204,7 @@ pub fn import_mcp_from_deeplink(
             request.resource
         )));
     }
+    crate::scope::Feature::Mcp.require()?;
 
     // Extract and validate apps parameter
     let apps_str = request

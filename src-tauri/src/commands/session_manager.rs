@@ -24,11 +24,12 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
 /// 读上次完整扫描保存的会话列表（spec「设计 3」），只供会话页冷启动时占位显示，
 /// 真实列表仍以 [`list_sessions`] 为准。不扫描、不写入、不看正文开关；库文件或元数据表
 /// 不存在时返回空列表，格式版本更高等读取失败时报错（前端按「没有占位列表」处理）。
+/// 停用的应用不返回，和真实列表一致。
 #[tauri::command]
 pub async fn list_persisted_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         session_manager::meta::read_sessions(&session_manager::meta::MetaFilter::default())
-            .map(|list| list.sessions)
+            .map(|list| session_manager::without_disabled(list.sessions))
             .map_err(|e| e.to_string())
     })
     .await

@@ -570,8 +570,11 @@ impl SkillService {
         Ok(())
     }
 
-    /// 同步所有已启用的 Skills 到指定应用
+    /// 同步所有已启用的 Skills 到指定应用。应用停用着（[`crate::scope`]）就什么都不做。
     pub fn sync_to_app(db: &Arc<Database>, app: &AppType) -> Result<()> {
+        if !Feature::Skills.enabled_for(app) {
+            return Ok(());
+        }
         let _state_guard = skill_state_read_guard();
         Self::sync_to_app_unlocked(db, app).map(|_| ())
     }
@@ -591,7 +594,8 @@ impl SkillService {
     /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp 不由这里同步，不在结果里）。
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
         let _state_guard = skill_state_read_guard();
-        AppType::all()
+        Feature::Skills
+            .apps()
             .filter(Self::is_sync_managed_app)
             .map(|app| {
                 let (error, failed_skills) = match Self::sync_to_app_unlocked(db, &app) {
@@ -693,6 +697,9 @@ impl SkillService {
     /// 原因见 `app_requires_copy_sync`。
     /// 指向外部目录的链接（用户自己建的）会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
     pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        if !Feature::Skills.enabled_for(&AppType::Agy) {
+            return Ok(0);
+        }
         let _state_guard = skill_state_write_guard();
         let skills = db.get_all_installed_skills()?;
         let agy_dirs: Vec<String> = skills

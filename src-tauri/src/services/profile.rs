@@ -21,6 +21,7 @@ use crate::app_config::AppType;
 use crate::database::Profile;
 use crate::error::AppError;
 use crate::prompt::Prompt;
+use crate::scope::Feature;
 use crate::services::{McpService, PromptService, ProviderService, SkillService};
 use crate::store::AppState;
 
@@ -402,7 +403,12 @@ impl ProfileService {
             }
 
             // 2. MCP diff（最小 toggle：仅动目标态≠当前态的条目；None = 该侧未拍过，不动）
-            if let Some(Some(target_ids)) = payload.mcp.get(app) {
+            // 关掉的功能整段跳过：它的状态冻结着，切项目不去动
+            if let Some(Some(target_ids)) = payload
+                .mcp
+                .get(app)
+                .filter(|_| Feature::Mcp.enabled_for(app))
+            {
                 let servers = state.db.get_mcp_server_rows()?.into_readable("切换配置");
                 let current: Vec<(String, bool)> = servers
                     .values()
@@ -422,7 +428,11 @@ impl ProfileService {
             }
 
             // 3. Skills diff（SkillService 返回 anyhow::Result，收进 warning）
-            if let Some(Some(target_ids)) = payload.skills.get(app) {
+            if let Some(Some(target_ids)) = payload
+                .skills
+                .get(app)
+                .filter(|_| Feature::Skills.enabled_for(app))
+            {
                 let skills = state.db.get_all_installed_skills()?;
                 let current: Vec<(String, bool)> = skills
                     .values()
@@ -445,7 +455,11 @@ impl ProfileService {
 
             // 4. Prompt（None = 不动；NO_ACTIVE_PROMPT = 停用当前启用项；
             //    已激活则幂等跳过，避免无谓的文件写与备份）
-            if let Some(Some(target_prompt)) = payload.prompts.get(app) {
+            if let Some(Some(target_prompt)) = payload
+                .prompts
+                .get(app)
+                .filter(|_| Feature::Prompts.enabled_for(app))
+            {
                 let prompts = state.db.get_prompts(app)?;
                 match prompts.get(target_prompt) {
                     None if target_prompt == NO_ACTIVE_PROMPT => {

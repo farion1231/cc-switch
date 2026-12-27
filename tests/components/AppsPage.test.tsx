@@ -1162,11 +1162,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   });
 });
 describe("AppsPage visibility column", () => {
-  it("renders the sidebar visibility switches small with the action color", async () => {
+  it("renders the enable switches small with the action color", async () => {
     vi.resetModules();
     await renderApps();
     const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(switches.length).toBeGreaterThan(0);
     for (const element of switches) {
@@ -1209,22 +1209,125 @@ describe("AppsPage visibility column", () => {
     ]);
   });
 
-  it("hides CodeBuddy from the sidebar with its own switch", async () => {
+  it("disables CodeBuddy through the backend, not by saving the whole settings", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
     await renderApps();
     const toggle = card("CodeBuddy CLI").getByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false, kimi: true }),
+    // 名单归后端管：停用前要先退出路由，整份保存带的名单会被忽略
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    const optimistic = mocks.updateSettings.mock.calls[0][0].managedApps;
+    expect(optimistic).not.toContain("codebuddy");
+    expect(optimistic).toContain("kimi");
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({ description: "appsPage.appDisabledDesc" }),
+      ),
+    );
+  });
+
+  it("says so when disabling took the app out of route mode first", async () => {
+    vi.resetModules();
+    mocks.success.mockClear();
+    mocks.setAppManaged.mockResolvedValueOnce({
+      changed: true,
+      exitedRouteMode: true,
     });
-    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false }),
+    await renderApps();
+    fireEvent.click(
+      card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({
+          description: "appsPage.appDisabledRouteDesc",
+        }),
+      ),
+    );
+  });
+
+  it("puts the switch back and reports the reason when the backend refuses", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.error.mockClear();
+    mocks.setAppManaged.mockRejectedValueOnce(new Error("refused"));
+    await renderApps();
+    fireEvent.click(
+      card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      }),
+    );
+    await waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      managedApps: undefined,
     });
+  });
+
+  it("shows a disabled app as off and enables it again", async () => {
+    vi.resetModules();
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
+    mocks.settings = { managedApps: ["claude", "codex"] };
+    const { QueryClient } = await import("@tanstack/react-query");
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      await renderApps();
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true);
+      await waitFor(() =>
+        expect(mocks.success).toHaveBeenCalledWith("appsPage.appEnabled"),
+      );
+      // 会话列表只扫启用的应用：名单变了，缓存着的列表要重扫
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["sessions"] });
+    } finally {
+      invalidate.mockRestore();
+      mocks.settings = {};
+    }
+  });
+
+  it("marks an enabled app that is hidden from the sidebar and can show it again", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { visibleApps: { codebuddy: false } };
+    try {
+      await renderApps();
+      const row = card("CodeBuddy CLI");
+      // 只是从侧栏隐藏：仍然启用着，配置照常同步
+      expect(
+        row.getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      expect(
+        card("Codex").queryByRole("button", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).toBeNull();
+      fireEvent.click(
+        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
+      );
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codebuddy: true, kimi: true }),
+      });
+    } finally {
+      mocks.settings = {};
+    }
   });
 
   it("keeps CodeBuddy on when it is the last visible app", async () => {
@@ -1258,12 +1361,13 @@ describe("AppsPage visibility column", () => {
     try {
       await renderApps();
       const toggle = card("CodeBuddy CLI").getByRole("switch", {
-        name: /appsPage\.showInSidebar/,
+        name: /appsPage\.enableApp/,
       });
       expect(toggle).toBeChecked();
       expect(toggle).toBeDisabled();
       fireEvent.click(toggle);
       expect(mocks.updateSettings).not.toHaveBeenCalled();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
     } finally {
       mocks.settings = {};
     }
@@ -1307,7 +1411,7 @@ describe("AppsPage visibility column", () => {
     ).toBeNull();
 
     const agyRow = card("Antigravity CLI");
-    // 整行只有一个侧栏显示开关，控制 visibleApps.agy
+    // 整行只有一个启用开关，CLI 和桌面版一起启用 / 停用
     const switches = agyRow.getAllByRole("switch");
     expect(switches).toHaveLength(1);
     // CLI 未安装仍保留安装入口，下方挂载 Antigravity Desktop 本机探测结果
@@ -1338,11 +1442,7 @@ describe("AppsPage visibility column", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ agy: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("agy", false);
   });
 
   it("groups Antigravity under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
@@ -1446,11 +1546,7 @@ describe("AppsPage visibility column", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ dsh: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("dsh", false);
   });
 
   it("groups DeepSeek Harness under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {

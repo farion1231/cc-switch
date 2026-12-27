@@ -191,6 +191,15 @@ describe("authSectionOrder helpers", () => {
     );
   });
 
+  it("drops sections whose apps are all disabled, even with a saved order", () => {
+    const { orderedEligible, visibleSections } = resolveAuthSections({
+      managedApps: ["kimi"],
+      authSectionOrder: ["qoder_oauth", "kimi_oauth", "claude_official"],
+    });
+    expect(orderedEligible.map((s) => s.target)).toEqual(["kimi_oauth"]);
+    expect(visibleSections).toEqual(orderedEligible);
+  });
+
   it("resolves orderedEligible and visibleSections consistently", () => {
     const { orderedEligible, visibleSections } = resolveAuthSections({
       visibleApps: onlyVisibleApps("claude", "codex"),

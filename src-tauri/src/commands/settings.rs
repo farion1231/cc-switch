@@ -1,3 +1,4 @@
+use crate::app_config::AppType;
 use crate::error::AppError;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
@@ -63,13 +64,263 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 启用名单只经 set_app_managed 改（停用前要先退出路由）；全量保存带的是前端缓存里的旧值。
+    incoming.managed_apps = existing.managed_apps.clone();
+    // 功能开关同理，只经 set_feature_enabled 改（重新打开时要补一次同步）。
+    incoming.disabled_features = existing.disabled_features.clone();
     incoming
+}
+
+/// [`set_app_managed`] 做了什么，界面据此提示。
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppManagedChange {
+    /// 名单有没有变（本来就是这个状态时为 false）
+    pub changed: bool,
+    /// 停用前把这个应用从路由模式切回了直连
+    pub exited_route_mode: bool,
+}
+
+/// 启用或停用一个应用（应用页的开关）。
+///
+/// 停用：应用从界面和托盘消失，后端不再读写它的客户端文件（见 [`crate::scope`]）；库里的数据
+/// 和客户端文件原样留着。在路由模式的先切回直连，否则客户端会一直指着本地地址。
+///
+/// 启用：把客户端里已有的供应商导进来，再把库里的 MCP、Skills 投影过去，补上停用期间错过的
+/// 同步（应用里已有的同名 MCP 先认领，不会被删）；提示词以应用里的文件为准。都是尽力而为，
+/// 失败只记日志。
+#[tauri::command]
+pub async fn set_app_managed(
+    handle: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    app: String,
+    managed: bool,
+) -> Result<AppManagedChange, AppError> {
+    let app_type = <AppType as std::str::FromStr>::from_str(&app)?;
+    let mut change = AppManagedChange::default();
+
+    if !managed {
+        if !crate::scope::app_enabled(&app_type) {
+            return Ok(change);
+        }
+        // 先确认停得掉（至少留一个应用），再动客户端文件。
+        crate::settings::get_settings().managed_apps_after(&app_type, false)?;
+        if app_type.spec().route_mode && crate::mode::current::is_proxy(&app_type) {
+            crate::mode::controller::exit(&state, &app_type)
+                .await
+                .map_err(AppError::Message)?;
+            change.exited_route_mode = true;
+        }
+        change.changed = crate::settings::set_app_managed(&app_type, false)?;
+    } else {
+        change.changed = crate::settings::set_app_managed(&app_type, true)?;
+        if change.changed {
+            // 导入、写文件都可能等库锁或切换锁，放到阻塞线程池里跑（同 `run_db_task`）。
+            let task_state = state.inner().clone();
+            let task_app = app_type.clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                import_existing_for_app(&task_state, &task_app)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("启用 {app}：导入任务失败: {error}");
+            }
+            {
+                // 逐条写 MCP 是「读 → 改 → 写回」，和切换供应商、重新同步用同一把锁（`resync_mcp_to_apps`）。
+                let _guard = state
+                    .proxy_service
+                    .lock_switch_for_app(app_type.as_str())
+                    .await;
+                if let Err(err) = crate::services::McpService::resume_for_app(&state, &app_type) {
+                    log::warn!("启用 {app}：写入 MCP 失败: {err}");
+                }
+            }
+            let task_state = state.inner().clone();
+            let task_app = app_type.clone();
+            let projected = tauri::async_runtime::spawn_blocking(move || {
+                resume_skills_and_prompts(&task_state, &task_app)
+            })
+            .await;
+            if let Err(error) = projected {
+                log::warn!("启用 {app}：写入任务失败: {error}");
+            }
+            if app_type == AppType::Codex {
+                // 停用期间后台检查不重写模型目录，这时 Codex 可能升级过
+                crate::services::provider::codex_official_models::recheck_bundled();
+            }
+        }
+    }
+
+    if change.changed {
+        crate::tray::refresh_tray_menu(&handle);
+    }
+    Ok(change)
+}
+
+/// 打开或关掉一项功能（见 [`crate::scope::Feature`]）。返回名单有没有变。
+///
+/// 关掉只改设置：入口从界面消失，后端不再为它读写文件，已经写进各应用的内容原样留着。路由和聚合
+/// 例外：正在用的应用要先退回直连，有一个退不出来就报错、开关不变。
+/// 重新打开时补上关着那段时间错过的：库里还空着就先导入；MCP、Skills 再按库里的开关写一遍
+/// （提示词不写，见下）。
+#[tauri::command]
+pub async fn set_feature_enabled(
+    handle: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    feature: String,
+    enabled: bool,
+) -> Result<bool, AppError> {
+    use crate::scope::Feature;
+
+    let feature = <Feature as std::str::FromStr>::from_str(&feature)?;
+    if matches!(feature, Feature::Routing | Feature::Stack) {
+        let changed = if enabled {
+            // 不自动进路由：要用时用户自己去供应商页切
+            crate::settings::set_feature_enabled(feature, true)
+        } else {
+            crate::mode::controller::turn_off_feature(state.inner(), feature).await
+        };
+        crate::tray::refresh_tray_menu(&handle);
+        return changed;
+    }
+    let changed = crate::settings::set_feature_enabled(feature, enabled)?;
+    if !changed || !enabled {
+        return Ok(changed);
+    }
+    match feature {
+        Feature::Mcp => {
+            let task_state = state.inner().clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::McpService::import_when_empty(&task_state)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("打开 MCP 功能：导入任务失败: {error}");
+            }
+            // 和「立即重新同步」一样逐应用拿切换锁再写
+            for app in crate::services::McpService::live_sync_apps() {
+                let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+                if let Err(err) = crate::services::McpService::resume_for_app(&state, &app) {
+                    log::warn!("打开 MCP 功能：写入 {} 失败: {err}", app.as_str());
+                }
+            }
+        }
+        Feature::Skills => {
+            let db = state.db.clone();
+            let synced = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::SkillService::resync_all_apps(&db)
+            })
+            .await;
+            if let Err(error) = synced {
+                log::warn!("打开 Skills 功能：同步任务失败: {error}");
+            }
+        }
+        Feature::Prompts => {
+            // 不重写文件：启用的那条提示词以应用里的文件为准（`PromptService::get_prompts`
+            // 每次读列表都把文件里的改动回填进来），关着时手改的内容和开着时手改的一样读回来
+            let task_state = state.inner().clone();
+            let imported = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::PromptService::import_when_empty(&task_state)
+            })
+            .await;
+            if let Err(error) = imported {
+                log::warn!("打开提示词功能：导入任务失败: {error}");
+            }
+        }
+        // 插件和授权中心关着时只隐藏入口；会话列表下次打开时现扫；用量由后台定时同步和用量页
+        // 自己补上
+        Feature::Plugins
+        | Feature::Sessions
+        | Feature::Auth
+        | Feature::Usage
+        | Feature::Routing
+        | Feature::Stack => {}
+    }
+    Ok(changed)
+}
+
+/// 首启的初始设置：写下要管的应用（`None`＝全部，跳过教程时就是这样）和关掉的功能，再按
+/// 这个范围跑启动时推迟的导入（`run_startup_imports`）。
+///
+/// 只在全新安装时可用，其他时候什么都不做，返回 false：老用户在教程里选、存过之后又改，都走 `set_app_managed` / `set_feature_enabled`，
+/// 它们会处理路由模式、补同步这些这里用不到的情况。
+#[tauri::command]
+pub async fn complete_initial_setup(
+    handle: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    apps: Option<Vec<String>>,
+    disabled_features: Vec<String>,
+) -> Result<bool, AppError> {
+    use std::str::FromStr;
+
+    if !crate::scope::initial_setup_pending() {
+        return Ok(false);
+    }
+    let apps = apps
+        .map(|ids| {
+            ids.iter()
+                .map(|id| AppType::from_str(id))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let disabled = disabled_features
+        .iter()
+        .map(|id| crate::scope::Feature::from_str(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::settings::apply_initial_setup(apps.as_deref(), &disabled)?;
+    // 并发的第二次调用（比如点了下一步又马上关教程）只写设置，导入只跑一次
+    if !crate::scope::finish_initial_setup() {
+        return Ok(false);
+    }
+    let task_state = state.inner().clone();
+    if let Err(error) =
+        tauri::async_runtime::spawn_blocking(move || crate::run_startup_imports(&task_state)).await
+    {
+        log::warn!("初始设置：导入任务失败: {error}");
+    }
+    crate::tray::refresh_tray_menu(&handle);
+    Ok(true)
+}
+
+/// 应用刚启用：把客户端里已有的供应商导进数据库（只读客户端文件）。
+fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
+    use crate::services::provider;
+
+    let name = app.as_str();
+    if provider::should_import_default_config_on_enable(state, app).unwrap_or(false) {
+        if let Err(err) = provider::import_default_config(state, app.clone()) {
+            log::debug!("启用 {name}：没有可导入的现有配置: {err}");
+        }
+    }
+    if let Some(Err(err)) = provider::import_additive_providers_from_live(state, app) {
+        log::warn!("启用 {name}：导入已有供应商失败: {err}");
+    }
+    if *app == AppType::Dsh {
+        if let Err(err) = provider::initialize_dsh_profiles(state) {
+            log::warn!("启用 {name}：初始化 profile 失败: {err}");
+        }
+    }
+}
+
+/// 应用刚启用：把库里开着的 Skills 写过去，补上停用期间错过的同步。提示词以应用里的文件
+/// 为准，停用期间手改的内容不会被盖掉（见 `PromptService::resume_for_app`）。
+fn resume_skills_and_prompts(state: &crate::store::AppState, app: &AppType) {
+    let name = app.as_str();
+    if let Err(err) = crate::services::SkillService::sync_to_app(&state.db, app) {
+        log::warn!("启用 {name}：写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) = crate::services::PromptService::resume_for_app(state, app.clone()) {
+        log::warn!("启用 {name}：恢复提示词失败: {err}");
+    }
 }
 
 /// 尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
 fn reproject_qoder_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
-        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+    // Skills、提示词的同步自己看功能开关和应用启用；MCP 这里直接调的是应用自己的写入，要先问一句
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::Qoder) {
+        if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
+            log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) =
         crate::services::SkillService::sync_to_app(&state.db, &crate::app_config::AppType::Qoder)
@@ -85,8 +336,10 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
 
 /// 尽力而为：切换 WorkBuddy 版本后把已开启的 MCP、Skills、提示词重新写进选中版本的目录。
 fn reproject_workbuddy_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
-        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    if crate::scope::Feature::Mcp.enabled_for(&AppType::WorkBuddy) {
+        if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+            log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+        }
     }
     if let Err(err) = crate::services::SkillService::sync_to_app(
         &state.db,
@@ -278,6 +531,10 @@ pub async fn save_settings(
             // 用户要等到这一刻再重启 Codex，旧会话才会解锁。
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
+                // Codex 停用着就不动它的会话；重新启用后，下次启动会补迁
+                if !crate::scope::app_enabled(&AppType::Codex) {
+                    return;
+                }
                 let finished = match crate::codex_history_migration::maybe_migrate_codex_official_history_to_unified_bucket() {
                     Ok(outcome) => {
                         if let Some(reason) = outcome.skipped_reason {
@@ -809,6 +1066,64 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    #[serial_test::serial]
+    fn frontend_save_keeps_app_and_feature_changes_made_after_the_merge() {
+        use crate::app_config::AppType;
+        use crate::settings;
+
+        let _home = crate::test_support::TestHome::new();
+        let merged = merge_settings_for_save(
+            settings::get_settings_for_frontend(),
+            &settings::get_settings(),
+        );
+        // 合并快照之后、落盘之前停用了 Codex、关掉了 MCP
+        assert!(settings::set_app_managed(&AppType::Codex, false).unwrap());
+        assert!(settings::set_feature_enabled(crate::scope::Feature::Mcp, false).unwrap());
+        settings::update_settings_from_frontend(merged).unwrap();
+        assert!(!settings::get_settings().manages(&AppType::Codex));
+        assert!(settings::get_settings().manages(&AppType::Claude));
+        assert!(settings::feature_disabled(crate::scope::Feature::Mcp));
+    }
+
+    #[test]
+    fn full_save_cannot_change_the_disabled_features_list() {
+        let existing = AppSettings {
+            disabled_features: Some(vec!["mcp".into()]),
+            ..AppSettings::default()
+        };
+        // 前端缓存里是旧名单：整份保存不改它，只有 set_feature_enabled 能改。
+        for stale in [None, Some(vec!["skills".to_string()])] {
+            let incoming = AppSettings {
+                disabled_features: stale,
+                ..AppSettings::default()
+            };
+            assert_eq!(
+                merge_settings_for_save(incoming, &existing).disabled_features,
+                existing.disabled_features
+            );
+        }
+    }
+
+    #[test]
+    fn full_save_cannot_change_the_managed_apps_list() {
+        let existing = AppSettings {
+            managed_apps: Some(vec!["claude".into(), "codex".into()]),
+            ..AppSettings::default()
+        };
+        // 前端缓存里是旧名单（或没有名单）：整份保存不改它，只有 set_app_managed 能改。
+        for stale in [None, Some(vec!["claude".to_string()])] {
+            let incoming = AppSettings {
+                managed_apps: stale,
+                ..AppSettings::default()
+            };
+            assert_eq!(
+                merge_settings_for_save(incoming, &existing).managed_apps,
+                existing.managed_apps
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -883,4 +1198,185 @@ pub async fn set_log_config(
         config.level
     );
     Ok(true)
+}
+
+#[cfg(test)]
+mod enable_later_tests {
+    use std::sync::Arc;
+
+    use super::{import_existing_for_app, resume_skills_and_prompts};
+    use crate::app_config::AppType;
+    use crate::database::Database;
+    use crate::scope::Feature;
+    use crate::services::McpService;
+    use crate::store::AppState;
+    use crate::test_support::TestHome;
+
+    /// 全新安装时只选了 Claude Code，别的应用里也已经有用户自己的配置。
+    fn only_claude_chosen(home: &TestHome) -> AppState {
+        for (path, text) in [
+            (
+                ".claude.json",
+                r#"{"mcpServers":{"shared":{"type":"stdio","command":"npx"}}}"#,
+            ),
+            (
+                ".claude/settings.json",
+                r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"key-a"}}"#,
+            ),
+            (".codex/auth.json", r#"{"OPENAI_API_KEY":"key-codex"}"#),
+            (
+                ".codex/config.toml",
+                r#"model_provider = "relay"
+
+[model_providers.relay]
+name = "relay"
+base_url = "https://relay.example/v1"
+wire_api = "responses"
+
+[mcp_servers.shared]
+command = "npx"
+
+[mcp_servers.own]
+command = "own"
+"#,
+            ),
+            (".gemini/.env", "GEMINI_API_KEY=key-gemini\n"),
+            (
+                ".gemini/settings.json",
+                r#"{"mcpServers":{"shared":{"command":"npx"},"own":{"command":"own"}}}"#,
+            ),
+            (
+                ".grok/config.toml",
+                "[mcp_servers.shared]\ncommand = \"npx\"\n\n[mcp_servers.own]\ncommand = \"own\"\n",
+            ),
+            (
+                ".config/opencode/opencode.json",
+                r#"{"mcp":{"shared":{"type":"local","command":["npx"]},"own":{"type":"local","command":["own"]}}}"#,
+            ),
+            (
+                ".hermes/config.yaml",
+                "mcp_servers:\n  shared:\n    command: npx\n  own:\n    command: own\n",
+            ),
+        ] {
+            let file = home.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        crate::settings::apply_initial_setup(Some(&[AppType::Claude]), &[]).unwrap();
+        crate::run_startup_imports(&state);
+        state
+    }
+
+    /// `set_app_managed(app, true)` 里碰数据库和客户端文件的那几步。
+    fn enable(state: &AppState, app: &AppType) {
+        assert!(crate::settings::set_app_managed(app, true).unwrap());
+        import_existing_for_app(state, app);
+        McpService::resume_for_app(state, app).unwrap();
+        resume_skills_and_prompts(state, app);
+    }
+
+    fn mcp_ids(home: &TestHome, path: &str) -> (bool, bool) {
+        let text = std::fs::read_to_string(home.path().join(path)).unwrap();
+        (text.contains("shared"), text.contains("own"))
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn enabling_an_app_later_keeps_its_own_mcp_servers() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+
+        for (app, path) in [
+            (AppType::Codex, ".codex/config.toml"),
+            (AppType::Gemini, ".gemini/settings.json"),
+            (AppType::GrokBuild, ".grok/config.toml"),
+            (AppType::OpenCode, ".config/opencode/opencode.json"),
+            (AppType::Hermes, ".hermes/config.yaml"),
+        ] {
+            let name = app.as_str();
+            enable(&state, &app);
+            assert_eq!(mcp_ids(&home, path), (true, true), "{name}");
+            // 以后切换供应商还会再投影一次，同样不能删
+            McpService::sync_enabled_for_app(&state, &app).unwrap();
+            assert_eq!(mcp_ids(&home, path), (true, true), "{name}");
+
+            let servers = McpService::get_all_servers(&state).unwrap();
+            assert!(servers["shared"].apps.is_enabled_for(&app), "{name}");
+            // 应用里独有的留给 MCP 页提示导入
+            assert!(!servers.contains_key("own"), "{name}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn turning_mcp_back_on_keeps_servers_of_apps_enabled_meanwhile() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+
+        crate::settings::set_feature_enabled(Feature::Mcp, false).unwrap();
+        enable(&state, &AppType::Codex);
+        let shared = &McpService::get_all_servers(&state).unwrap()["shared"];
+        assert!(!shared.apps.codex, "MCP 关着时不认领");
+
+        crate::settings::set_feature_enabled(Feature::Mcp, true).unwrap();
+        for app in McpService::live_sync_apps() {
+            McpService::resume_for_app(&state, &app).unwrap();
+        }
+        assert_eq!(mcp_ids(&home, ".codex/config.toml"), (true, true));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn enabling_an_app_later_imports_its_provider_despite_the_official_seed() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+        let ids = |app: &AppType| {
+            let mut ids: Vec<_> = state
+                .db
+                .get_all_providers(app)
+                .unwrap()
+                .into_keys()
+                .collect();
+            ids.sort();
+            ids
+        };
+
+        for (app, seed, key) in [
+            (AppType::Codex, "codex-official", "key-codex"),
+            (AppType::Gemini, "gemini-official", "key-gemini"),
+        ] {
+            assert_eq!(ids(&app), [seed]);
+            enable(&state, &app);
+            assert_eq!(ids(&app).len(), 2);
+            let imported = state.db.get_provider_by_id("default", &app).unwrap();
+            assert!(imported.unwrap().settings_config.to_string().contains(key));
+            assert_eq!(
+                crate::settings::get_current_provider(&app).as_deref(),
+                Some("default")
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn re_enabling_an_app_on_its_official_card_imports_nothing() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+        let app = AppType::Codex;
+        // 停用前用的就是官方卡
+        state
+            .db
+            .set_current_provider(&app, "codex-official")
+            .unwrap();
+        crate::settings::set_current_provider(&app, Some("codex-official")).unwrap();
+
+        enable(&state, &app);
+
+        assert_eq!(state.db.get_all_providers(&app).unwrap().len(), 1);
+        assert_eq!(
+            crate::settings::get_current_provider(&app).as_deref(),
+            Some("codex-official")
+        );
+    }
 }

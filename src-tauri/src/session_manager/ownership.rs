@@ -414,6 +414,11 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
         if app_beat() == Beat::Newer {
             continue;
         }
+        // 会话功能关着、或一个应用都没启用（含全新安装等用户选应用）时没有要同步的；
+        // 不记 `last_sync`，打开后下一次心跳就补上
+        if crate::scope::Feature::Sessions.apps().next().is_none() {
+            continue;
+        }
         let now = Instant::now();
         let due = background_sync_due(started, last_sync, now);
         if due {

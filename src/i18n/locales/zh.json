@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "欢迎使用 CC Switch",
     "bodyDefault": "CC Switch 可以帮你在 Claude Code、Codex、Gemini CLI 等 AI 编程工具的多个供应商之间一键切换，并统一管理 MCP、Skills、插件与历史会话。",
-    "bodyBackup": "如果你之前已经配置过这些工具，CC Switch 已自动把现有设置保存为名为 “default” 的供应商，可以放心试用，原有配置不会丢失。",
+    "bodyBackup": "如果你之前已经配置过这些工具，CC Switch 会自动把现有设置保存为名为 “default” 的供应商，可以放心试用，原有配置不会丢失。",
     "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时可切回官方配置。切换时 CC Switch 只改地址、Key、模型这几项，你在配置文件里的其他设置都会保留，可以放心来回切。"
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "管理应用与侧栏",
-      "body": "这里集中管理各 CLI 工具的检测、安装与升级；右侧开关可控制哪些应用显示在侧栏，已安装的应用还能拖动行首调整顺序。",
+      "body": "这里集中管理各 CLI 工具的检测、安装与升级；右侧开关决定是否启用这个应用：停用后它不再出现在侧栏和托盘里，CC Switch 也不再读写它的配置。已安装的应用还能拖动行首调整顺序。",
       "callout": "右上角可一键检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。"
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "授权中心",
       "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等订阅账号的登录状态与额度查询。",
       "callout": "可关闭「自动打开浏览器」改为复制链接多账号登录；右上角「全部刷新」会一并更新当前所有账号的额度。"
+    },
+    "setup": {
+      "appsTitle": "管理哪些应用",
+      "appsBody": "侧栏这一列是 CC Switch 管理的应用，点选后右侧显示它的供应商。勾上你要用的：没勾的不会出现，CC Switch 也不读写它的配置。",
+      "appsCallout": "之后可以在「应用」页随时改。在这一步跳过教程会启用全部应用和功能。",
+      "featuresTitle": "开启哪些功能",
+      "featuresBody": "侧栏下方这些是各应用共用的功能。用不到的可以关掉：入口会隐藏，CC Switch 也不再为它读写各应用的文件（授权中心只隐藏入口）。",
+      "featuresCallout": "之后可以在「设置 → 通用」里随时改。在这一步跳过教程会保留刚选的应用，并打开全部功能。",
+      "installed": "已安装",
+      "detecting": "正在检测本机安装的应用…",
+      "noneDetected": "没有检测到已安装的应用，已全部勾上，可以只留下你要用的。",
+      "showOthers": "显示其他应用（{{count}}）",
+      "allFeatures": "全选",
+      "providersOnly": "只切换供应商",
+      "providersOnlyLeaves": "选「{{action}}」会一起关掉路由，正在使用路由的应用会退回直连。",
+      "modesBody": "部分应用可以在顶部切换请求方式。用不到路由或聚合就取消勾选，之后可以在「设置 → 通用」里随时改。",
+      "modesCallout": "在这一步跳过教程会保留前面选的应用和功能。",
+      "providersPending": "这个应用还没有供应商。走完教程保存后，CC Switch 会把各应用现有的配置导入成供应商卡片，点卡片右侧的「切换」或「添加」即可使用。",
+      "finishCallout": "前面选的应用、功能和连接模式，保存后才生效。",
+      "finish": "保存并开始使用",
+      "failed": "保存初始设置失败",
+      "featureDesc": {
+        "mcp": "导入各应用里已有的 MCP 服务器，统一管理并同步到各应用。",
+        "skills": "安装和管理 Skills，同步到各应用的技能目录。",
+        "prompts": "管理各应用的提示词文件（如 CLAUDE.md、AGENTS.md）。",
+        "plugins": "安装、启停各应用的官方插件。",
+        "sessions": "浏览、搜索并恢复各应用的历史会话。",
+        "auth": "登录和管理官方账号；只用 API Key 可以关掉。",
+        "usage": "从会话日志统计 Token 用量和费用。",
+        "routing": "请求经本机转发，支持故障转移和格式转换；部分供应商必须用它。",
+        "stack": "把多家供应商的模型一起放进客户端的模型列表，需要路由。"
+      }
     }
   },
   "apiKeyInput": {
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "关闭",
       "quotaPaceDisplayHelp": "控制按周期时间推算的消耗快慢标签（宽裕/正常/偏快/极快）和进度条时间基准线显示在哪些地方。",
       "sidebarAndHeader": "侧栏与页头",
-      "visibleApps": "在侧栏显示哪些应用",
+      "visibleApps": "启用哪些应用",
       "goToApps": "前往「应用」",
       "updates": "各应用的新版本",
       "checkToolUpdates": "启动时检查各应用的新版本",
@@ -1195,6 +1227,26 @@
         "invalidResponse": "服务返回无效数据",
         "unavailable": "服务无法提供数据"
       }
+    },
+    "features": {
+      "title": "功能",
+      "help": "用不到的功能可以关掉：它的入口会隐藏，CC Switch 也不再为它读写各应用的文件（授权中心只隐藏入口，已登录的账号照常使用）。数据都留着，随时可以重新打开。",
+      "turnedOn": "已打开「{{name}}」",
+      "turnedOff": "已关闭「{{name}}」",
+      "offDesc": {
+        "mcp": "已经写进各应用的 MCP 保持原样；重新打开后按勾选重新写入。",
+        "skills": "已经装进各应用的 Skills 保持原样；重新打开后重新同步。",
+        "prompts": "CC Switch 不再读写各应用的提示词文件，文件内容保持原样。",
+        "plugins": "只是隐藏入口，各应用里已装的插件不受影响。",
+        "sessions": "CC Switch 不再读取各应用的会话记录，会话文件不受影响。",
+        "auth": "只是隐藏入口，已登录的账号照常使用。ChatGPT、xAI 或 GitHub Copilot 账号需要重新登录时，入口会重新出现。",
+        "usage": "CC Switch 不再从会话日志导入用量；经路由的请求照常记账。",
+        "routing": "「本地路由」设置和连接模式切换已隐藏；路由目标、故障转移队列和聚合名单都留着。",
+        "stack": "供应商页不再显示「聚合」；聚合名单留着，重新打开后可以接着用。"
+      },
+      "willLeaveRoute": "关掉后，正在使用这项功能的应用会退回直连。",
+      "leftRoute": "{{apps}} 已退回直连。",
+      "stackNeedsRouting": "需要先打开「路由」。"
     }
   },
   "apps": {
@@ -2127,6 +2179,7 @@
     "promptCacheRoutingDisabled": "关闭",
     "promptCacheRoutingHint": "自动：只对确认兼容的上游发送 prompt_cache_key。开启：用于其他兼容网关。关闭：避免严格网关因未知字段返回 400。",
     "contextWindow1M": "1M 上下文窗口",
+    "contextWindow500K": "500K 上下文窗口",
     "autoCompactLimit": "压缩阈值",
     "defaultModelLabel": "默认模型",
     "defaultModelPlaceholder": "例如: gpt-6.2-sol",
@@ -3882,7 +3935,7 @@
     "prompts": "提示词",
     "sessions": "会话",
     "apps": "应用",
-    "appsTitle": "应用：安装、升级、在侧栏显示哪些",
+    "appsTitle": "应用：安装、升级、启用哪些",
     "appsHasUpdate": "应用 · 有可用更新",
     "settings": "设置",
     "settingsHasUpdate": "设置 · CC Switch 有新版本",
@@ -3896,10 +3949,16 @@
   },
   "appsPage": {
     "showInSidebar": "在侧栏显示 {{name}}",
+    "enableApp": "启用 {{name}}",
+    "hiddenInSidebar": "已从侧栏隐藏，点击重新显示",
+    "appEnabled": "已启用 {{name}}",
+    "appDisabled": "已停用 {{name}}",
+    "appDisabledDesc": "CC Switch 不再读写它的配置；已有的数据和配置文件都原样保留。",
+    "appDisabledRouteDesc": "已先把它从路由切回直连。CC Switch 不再读写它的配置；已有的数据和配置文件都原样保留。",
     "lastChecked": "上次检查 {{time}}",
     "neverChecked": "还没检查过更新",
     "helpTitle": "应用",
-    "helpBody": "在这里安装、升级命令行应用，并选择在侧栏显示哪些。",
+    "helpBody": "在这里安装、升级命令行应用，并选择启用哪些。",
     "checking": "检查中…",
     "checkUpdates": "检查更新",
     "moreActions": "更多操作",
@@ -3938,8 +3997,8 @@
     "sectionNotInstalled": "未安装 · {{count}}",
     "dragHandle": "拖动调整 {{name}} 的顺序",
     "columnVersion": "版本",
-    "columnVisible": "显示",
-    "visibleHelp": "关掉后，这个应用不再出现在侧栏、托盘菜单、MCP / Skills 的应用列，以及提示词和会话的应用下拉里。只是不显示：它的供应商、MCP 等配置都还在，它自己的配置文件也不会被改动。",
+    "columnVisible": "启用",
+    "visibleHelp": "关掉后，CC Switch 不再管这个应用：它不再出现在侧栏、托盘菜单、MCP / Skills 的应用列，以及提示词和会话的应用下拉里，CC Switch 也不再读写它的配置文件、不再导入它的会话用量。已有的供应商、MCP 等数据都留着，它自己的配置文件保持原样；重新打开后恢复同步。在路由模式的应用会先切回直连。",
     "desktopHelp": "点击“安装”查看 Claude Desktop 的可用安装方式。CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
@@ -4130,7 +4189,9 @@
       "routeAndUse": "开始路由并使用它",
       "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 个模型，会以 ccs- 前缀出现在 Antigravity 的模型选择器里。",
       "agyStackNoteOtherProtocol": "{{names}} 和默认的那家协议不同，模型暂不发布，留在名单里。",
-      "agyLeaveStackNote": "以 ccs- 开头的聚合模型会从 Antigravity 的模型选择器里消失；聚合名单不会删，切回聚合模式就回来。正在用其中某个的话，要换回普通模型。"
+      "agyLeaveStackNote": "以 ccs- 开头的聚合模型会从 Antigravity 的模型选择器里消失；聚合名单不会删，切回聚合模式就回来。正在用其中某个的话，要换回普通模型。",
+      "needsRouteFeatureOff": "「路由」功能现在关着，继续会先打开它。",
+      "turnOnRouteAndUse": "打开路由并使用"
     },
     "help": {
       "title": "连接模式的区别",

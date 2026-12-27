@@ -236,6 +236,16 @@ mod switching {
         assert!(switch_account(&state, &manager, "alice").unwrap());
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert_eq!(current_provider(), alice.id);
+
+        // Antigravity 停用着：切号被拒绝，它的登录和当前卡都不动
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        assert!(switch_account(&state, &manager, "bob").is_err());
+        assert!(crate::services::provider::agy_direct::switch_with_login(
+            &state, &manager, &bob.id
+        )
+        .is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
     }
 
     #[test]
