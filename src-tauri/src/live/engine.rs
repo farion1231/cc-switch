@@ -9,6 +9,7 @@
 //! Claude Code 这类外部进程不参与这把锁，「重读比对」和 rename 之间仍有一个极小的
 //! 窗口，外部写入恰好落在里面时仍会被覆盖。
 
+use crate::sync_utils::MutexExt;
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -33,7 +34,7 @@ pub struct DeviceStore {
 
 impl DeviceStore {
     pub fn for_device() -> Self {
-        Self::at(crate::config::get_home_dir().join(".cc-switch"))
+        Self::at(crate::config::get_default_app_config_dir())
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Self {
@@ -108,7 +109,6 @@ pub struct Planned {
     pub file: LiveFile,
     /// 写前内容的 hash，`None` 表示文件不存在。
     pub pre: Option<String>,
-    pre_bytes: Option<Vec<u8>>,
     /// 写后内容的 hash；`None` 表示删掉这个文件。
     pub planned: Option<String>,
     bytes: Option<Vec<u8>>,
@@ -117,10 +117,6 @@ pub struct Planned {
 impl Planned {
     pub fn is_noop(&self) -> bool {
         self.pre == self.planned
-    }
-
-    pub fn pre_bytes(&self) -> Option<&[u8]> {
-        self.pre_bytes.as_deref()
     }
 }
 
@@ -139,7 +135,6 @@ pub(crate) fn plan_from(
     Ok(Planned {
         file: file.clone(),
         pre: digest(pre_bytes.as_deref()),
-        pre_bytes,
         planned: digest(bytes.as_deref()),
         bytes,
     })
@@ -203,7 +198,7 @@ fn lock_table() -> &'static (Mutex<HashSet<String>>, Condvar) {
 
 pub fn lock_app(app: &str) -> AppWriteGuard {
     let (held, released) = lock_table();
-    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = held.lock_recover();
     while held.contains(app) {
         held = released.wait(held).unwrap_or_else(|e| e.into_inner());
     }
@@ -216,9 +211,7 @@ pub fn lock_app(app: &str) -> AppWriteGuard {
 impl Drop for AppWriteGuard {
     fn drop(&mut self) {
         let (held, released) = lock_table();
-        held.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.app);
+        held.lock_recover().remove(&self.app);
         released.notify_all();
     }
 }

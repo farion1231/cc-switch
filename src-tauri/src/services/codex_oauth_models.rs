@@ -14,26 +14,44 @@ pub(crate) const CODEX_OAUTH_MODELS_URL: &str = "https://chatgpt.com/backend-api
 const CODEX_OAUTH_FETCH_TIMEOUT_SECS: u64 = 15;
 const ERROR_BODY_MAX_CHARS: usize = 512;
 
-pub async fn fetch_models_with_token(
+pub(crate) enum CodexOAuthModelsError {
+    Unauthorized(String),
+    Other(String),
+}
+
+impl CodexOAuthModelsError {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Unauthorized(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+pub(crate) async fn fetch_models_with_token_checked(
     token: &str,
     account_id: &str,
-) -> Result<Vec<FetchedModel>, String> {
+) -> Result<Vec<FetchedModel>, CodexOAuthModelsError> {
     let client = crate::proxy::http_client::get();
     let response = build_models_request(&client, token, account_id)
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Request failed: {e}")))?;
 
     let status = response.status();
     if !status.is_success() {
         let body = truncate_body(response.text().await.unwrap_or_default());
-        return Err(format!("HTTP {status}: {body}"));
+        let msg = format!("HTTP {status}: {body}");
+        return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+            CodexOAuthModelsError::Unauthorized(msg)
+        } else {
+            CodexOAuthModelsError::Other(msg)
+        });
     }
 
     let value: Value = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse response: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Failed to parse response: {e}")))?;
 
     Ok(parse_models(value))
 }
@@ -143,7 +161,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn codex_oauth_model_discovery_uses_gpt6_compatible_identity() {
+    fn codex_oauth_model_discovery_uses_current_client_identity() {
         let request = build_models_request(&reqwest::Client::new(), "test-token", "test-account")
             .build()
             .unwrap();
@@ -161,9 +179,8 @@ mod tests {
             .split('.')
             .map(|part| part.parse().unwrap())
             .collect();
-        // GPT-6.1 Sol is absent from the 0.155.0 catalog for this account; the
-        // catalog gate sits above the model's advertised minimal_client_version.
-        assert!(parts.as_slice() >= [0, 159, 0].as_slice());
+        // The catalog gate can exceed a model's advertised minimal_client_version.
+        assert!(parts.as_slice() >= [0, 169, 0].as_slice());
         assert_eq!(request.headers()["version"], version);
         let models = parse_models(json!({"models": [
             {"slug": "gpt-6.1-sol", "minimal_client_version": "0.153.0"},
@@ -171,6 +188,19 @@ mod tests {
         ]}));
         assert_eq!(models[0].id, "gpt-6-sol");
         assert_eq!(models[1].id, "gpt-6.1-sol");
+    }
+
+    #[test]
+    fn parse_codex_oauth_models_preserves_gpt_6_2_astra() {
+        let models = parse_models(json!({
+            "models": [
+                { "slug": "gpt-6.2-astra", "display_name": "GPT-6.2 Astra" }
+            ]
+        }));
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6.2-astra");
+        assert_eq!(models[0].owned_by.as_deref(), Some("Codex"));
     }
 
     #[test]

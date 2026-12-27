@@ -8,6 +8,7 @@ import type {
   ProviderCategory,
   OpenClawProviderConfig,
   OpenClawDefaultModel,
+  OpenClawModelCatalogEntry,
 } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
@@ -17,7 +18,7 @@ export interface OpenClawSuggestedDefaults {
   /** Default model config to apply (agents.defaults.model) */
   model?: OpenClawDefaultModel;
   /** Model catalog entries to add (agents.defaults.models) */
-  modelCatalog?: Record<string, { alias?: string }>;
+  modelCatalog?: Record<string, OpenClawModelCatalogEntry>;
 }
 
 export interface OpenClawProviderPreset extends PresetFamilyFields {
@@ -53,6 +54,16 @@ function rebaseOpenClawModelRef(modelRef: string, providerKey: string): string {
     : `${providerKey}${modelRef.slice(slashIndex)}`;
 }
 
+/** 表单最终保存的模型 id：跳过空行；JSON 里没有模型列表时为空。 */
+export function savedOpenClawModelIds(settingsConfig: string): string[] {
+  const models = JSON.parse(settingsConfig)?.models;
+  return Array.isArray(models)
+    ? models
+        .map((model) => model?.id)
+        .filter((id): id is string => typeof id === "string" && !!id.trim())
+    : [];
+}
+
 /**
  * OpenClaw default model refs are stored as "<provider-key>/<model-id>".
  * Presets carry stable built-in keys for display/tests, but the real key is
@@ -61,9 +72,36 @@ function rebaseOpenClawModelRef(modelRef: string, providerKey: string): string {
 export function rebaseOpenClawSuggestedDefaults(
   defaults: OpenClawSuggestedDefaults,
   providerKey: string,
+  modelIds?: string[],
 ): OpenClawSuggestedDefaults {
   const key = providerKey.trim();
   if (!key) return defaults;
+
+  // 表单里删改过模型时，只登记最终保存的模型：预设里有的沿用条目（保留别名），
+  // 新加的补空条目；默认模型被删掉时改用第一个保存的模型
+  if (modelIds) {
+    const rebased = rebaseOpenClawSuggestedDefaults(defaults, key);
+    const refs = modelIds.map((id) => `${key}/${id}`);
+    const kept = rebased.model && refs.includes(rebased.model.primary);
+    const primary = kept ? rebased.model!.primary : refs[0];
+    return {
+      model:
+        rebased.model && primary
+          ? {
+              ...rebased.model,
+              primary,
+              fallbacks: rebased.model.fallbacks?.filter(
+                (ref) => ref !== primary && refs.includes(ref),
+              ),
+            }
+          : undefined,
+      modelCatalog: rebased.modelCatalog
+        ? Object.fromEntries(
+            refs.map((ref) => [ref, rebased.modelCatalog![ref] ?? {}]),
+          )
+        : undefined,
+    };
+  }
 
   return {
     model: defaults.model
@@ -98,10 +136,584 @@ export const openclawApiProtocols = [
   { value: "bedrock-converse-stream", label: "AWS Bedrock" },
 ] as const;
 
+// Model lists that several presets share, each named after the first preset
+// that uses it. Every call builds fresh objects, so presets never share state.
+const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
+  // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，官方价 $2/$10，
+  // 缓存读 $0.2、5m 写 $2）
+  {
+    id: "kimi-k3.1-pro",
+    name: "Kimi K3.1 Pro",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+  },
+  {
+    id: "kimi-k3",
+    name: "Kimi K3",
+    contextWindow: 1048576,
+    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 },
+  },
+];
+
+const kimiForCodingModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "kimi-for-coding",
+    name: "Kimi For Coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）
+    contextWindow: 1048576,
+    cost: { input: 0.95, output: 4, cacheRead: 0.19 },
+  },
+];
+
+const packyCodeModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+  {
+    id: "claude-fable-5-1",
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
+  },
+];
+
+const apiNebulaModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+  {
+    id: "gpt-6-astra",
+    name: "GPT-6 Astra",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+    cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  },
+];
+
+const aiCodeMirrorModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+];
+
+// String AI 接入文档给的 OpenClaw 配置补丁按 128K 上下文、16K 输出写
+const stringAiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    contextWindow: 128000,
+    maxTokens: 16384,
+  },
+  {
+    id: "gpt-6-astra",
+    name: "GPT-6 Astra",
+    contextWindow: 128000,
+    maxTokens: 16384,
+  },
+];
+
+const fennoAiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    contextWindow: 272000,
+  },
+];
+
+const apioneModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+];
+
+const runApiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-fable-5-1",
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
+  },
+];
+
+const openModelModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+];
+
+const grooRouteProModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+];
+
+const api88Models = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-fable-5-1",
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+];
+
+const volcengineAgentPlanModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "ark-code-latest",
+    name: "Ark Code Latest",
+    contextWindow: 256000,
+  },
+];
+
+const compshareModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  },
+];
+
+const sudoCodeUsModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+  {
+    id: "gpt-6-sol",
+    name: "GPT-6 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  },
+  {
+    id: "gpt-6-astra",
+    name: "GPT-6 Astra",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+    cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  },
+];
+
+const modelflareModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "gpt-6-astra",
+    name: "GPT-6 Astra",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "gpt-6-luna",
+    name: "GPT-6 Luna",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+];
+
+const zhipuGlmModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "glm-5.4",
+    name: "GLM-5.4",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+  },
+  {
+    id: "glm-5.3",
+    name: "GLM-5.3",
+    contextWindow: 1048576,
+    cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+  },
+  {
+    id: "glm-5.3-flash",
+    name: "GLM-5.3-Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+  },
+];
+
+const tencentTokenPlanEnterpriseLiteModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "auto",
+    name: "Auto",
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 196608,
+    maxTokens: 32768,
+  },
+];
+
+const qwenCloudModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "qwen3.8-max",
+    name: "Qwen3.8 Max",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 983616,
+    maxTokens: 131072,
+  },
+  {
+    id: "qwen3.8-flash",
+    name: "Qwen3.8 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 983616,
+    maxTokens: 131072,
+  },
+  {
+    id: "qwen3.7-max",
+    name: "Qwen3.7 Max",
+    input: ["text"],
+    contextWindow: 1000000,
+    maxTokens: 65536,
+  },
+];
+
+const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    // 2026-12-18：正式版替代 step-5-preview，单价见 platform.stepfun.ai 价目页
+    id: "step-5",
+    name: "Step 5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 64000,
+    cost: { input: 1, output: 2.7, cacheRead: 0.1, cacheWrite: 0 },
+  },
+  {
+    id: "step-3.5-flash-2603",
+    name: "Step 3.5 Flash 2603",
+    contextWindow: 262144,
+  },
+  {
+    id: "step-3.5-flash",
+    name: "Step 3.5 Flash",
+    contextWindow: 262144,
+  },
+  {
+    id: "step-3.7-flash",
+    name: "Step 3.7 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 256000,
+    maxTokens: 256000,
+    cost: { input: 0.19, output: 1.13, cacheRead: 0.04, cacheWrite: 0 },
+  },
+];
+
+// 官方 Token Plan 目录：qwen4-max 的推理档位是 low / high / xhigh（2026-12-18）
+const qwen4MaxModel = (): NonNullable<
+  OpenClawProviderConfig["models"]
+>[number] => ({
+  id: "qwen4-max",
+  name: "Qwen4 Max",
+  reasoning: true,
+  input: ["text", "image"],
+  contextWindow: 983616,
+  maxTokens: 131072,
+});
+
+// 千问官方 Codex 模型目录给 qwen3.8 的推理档位只有 low / medium / xhigh
+const qwenReasoningCompat = (): NonNullable<
+  OpenClawProviderConfig["models"]
+>[number]["compat"] => ({
+  supportsReasoningEffort: true,
+  supportedReasoningEfforts: ["low", "medium", "xhigh"],
+});
+
+const miniMaxPaygModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "MiniMax-M4",
+    name: "MiniMax M4",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 131072,
+    compat: {
+      supportsReasoningEffort: true,
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    },
+  },
+  {
+    id: "MiniMax-M3.1-Flash",
+    name: "MiniMax M3.1 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 131072,
+    cost: { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 },
+    compat: {
+      supportsReasoningEffort: true,
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    },
+  },
+];
+
+const miniMaxPlanModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  ...miniMaxPaygModels(),
+  {
+    id: "DeepSeek-Flash",
+    name: "DeepSeek Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 393216,
+    compat: {
+      supportsReasoningEffort: true,
+      supportedReasoningEfforts: [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ],
+    },
+  },
+];
+
+const streamLakeModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "kat-coder-pro-v2.5",
+    name: "KAT-Coder Pro V2.5",
+    contextWindow: 256000,
+  },
+];
+
+const microsoftFoundryModels = (): NonNullable<
+  OpenClawProviderConfig["models"]
+> => [
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+  {
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  },
+];
+
 /**
  * OpenClaw provider presets list
  */
 export const openclawProviderPresets: OpenClawProviderPreset[] = [
+  {
+    name: "TokenPlus",
+    websiteUrl: "https://www.tokenplus.cn/",
+    apiKeyUrl: "https://www.tokenplus.cn/workspace",
+    category: "aggregator",
+    partnerPromotionKey: "tokenplus",
+    icon: "tokenplus",
+    settingsConfig: {
+      baseUrl: "https://api.tokenplus.cn/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek/deepseek-v4.1-flash-1017",
+          name: "DeepSeek V4.1 Flash 1017",
+        },
+        { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+        { id: "moonshot-ai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+        { id: "minimax/m3.1-flash", name: "MiniMax M3.1 Flash" },
+      ],
+    },
+  },
   // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
   {
     name: "Kimi",
@@ -116,38 +728,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.moonshot.cn/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kimi-k2.7-code",
-          name: "Kimi K2.7 Code",
-          contextWindow: 262144,
-          cost: { input: 0.95, output: 4, cacheRead: 0.19 },
-        },
-        {
-          id: "kimi-k3",
-          name: "Kimi K3",
-          contextWindow: 1048576,
-          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 },
-        },
-        {
-          id: "kimi-k2.7-code-highspeed",
-          name: "Kimi K2.7 Code HighSpeed",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 262144,
-          maxTokens: 262144,
-          cost: { input: 1.9, output: 8, cacheRead: 0.38 },
-        },
-        {
-          id: "kimi-k2.6",
-          name: "Kimi K2.6",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 262144,
-          maxTokens: 262144,
-          cost: { input: 0.95, output: 4, cacheRead: 0.16 },
-        },
-      ],
+      models: kimiModels(),
     },
     category: "cn_official",
     partnerPromotionKey: "kimi",
@@ -167,8 +748,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi/kimi-k2.7-code" },
-      modelCatalog: { "kimi/kimi-k2.7-code": { alias: "Kimi" } },
+      model: { primary: "kimi/kimi-k3.1-pro" },
+      modelCatalog: { "kimi/kimi-k3.1-pro": { alias: "Kimi" } },
     },
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
@@ -184,38 +765,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.moonshot.ai/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kimi-k2.7-code",
-          name: "Kimi K2.7 Code",
-          contextWindow: 262144,
-          cost: { input: 0.95, output: 4, cacheRead: 0.19 },
-        },
-        {
-          id: "kimi-k3",
-          name: "Kimi K3",
-          contextWindow: 1048576,
-          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 },
-        },
-        {
-          id: "kimi-k2.7-code-highspeed",
-          name: "Kimi K2.7 Code HighSpeed",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 262144,
-          maxTokens: 262144,
-          cost: { input: 1.9, output: 8, cacheRead: 0.38 },
-        },
-        {
-          id: "kimi-k2.6",
-          name: "Kimi K2.6",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 262144,
-          maxTokens: 262144,
-          cost: { input: 0.95, output: 4, cacheRead: 0.16 },
-        },
-      ],
+      models: kimiModels(),
     },
     category: "cn_official",
     partnerPromotionKey: "kimi",
@@ -235,8 +785,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi/kimi-k2.7-code" },
-      modelCatalog: { "kimi/kimi-k2.7-code": { alias: "Kimi" } },
+      model: { primary: "kimi/kimi-k3.1-pro" },
+      modelCatalog: { "kimi/kimi-k3.1-pro": { alias: "Kimi" } },
     },
   },
   {
@@ -251,14 +801,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.kimi.com/coding/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kimi-for-coding",
-          name: "Kimi For Coding",
-          contextWindow: 131072,
-          cost: { input: 0.95, output: 4, cacheRead: 0.19 },
-        },
-      ],
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
@@ -293,14 +836,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.kimi.ai/coding/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kimi-for-coding",
-          name: "Kimi For Coding",
-          contextWindow: 131072,
-          cost: { input: 0.95, output: 4, cacheRead: 0.19 },
-        },
-      ],
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
@@ -326,41 +862,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
 
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
-      baseUrl: "https://www.packyapi.ai",
+      baseUrl: "https://www.packyapi.net",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
-        },
-      ],
+      models: packyCodeModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -386,32 +894,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
-      baseUrl: "https://apinebula.ai/v1",
+      baseUrl: "https://apinebula.cc/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: apiNebulaModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -426,38 +915,19 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "apinebula/gpt-6.1-sol",
+        primary: "apinebula/gpt-6.2-sol",
       },
     },
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
-      baseUrl: "https://api.aicodemirror.ai/api/claudecode",
+      baseUrl: "https://api.aicodemirror.net",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -532,6 +1002,37 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "haoai",
   },
   {
+    name: "StringAI",
+    websiteUrl: "https://www.string.ink",
+    apiKeyUrl: "https://www.string.ink/register?ref=661AE533A60AF110",
+    settingsConfig: {
+      baseUrl: "https://www.string.ink/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: stringAiModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "stringai",
+    icon: "stringai",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "stringai/gpt-6.2-sol",
+      },
+      modelCatalog: {
+        "stringai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "stringai/gpt-6-astra": { alias: "GPT-6 Astra" },
+      },
+    },
+  },
+  {
     name: "FennoAI",
     websiteUrl: "https://api.fenno.ai",
     apiKeyUrl:
@@ -540,13 +1041,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.fenno.ai/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          contextWindow: 272000,
-        },
-      ],
+      models: fennoAiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -561,57 +1056,22 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "fenno/gpt-6.1-sol",
+        primary: "fenno/gpt-6.2-sol",
       },
       modelCatalog: {
-        "fenno/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "fenno/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
-      baseUrl: "https://runapi.host",
+      baseUrl: "https://runapi.site",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
-        },
-      ],
+      models: runApiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -636,6 +1096,127 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      baseUrl: "https://api.layso.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+        },
+        {
+          id: "gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+        },
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 384000,
+        },
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "layso_ai/gpt-6.2-sol",
+        fallbacks: ["layso_ai/gpt-6.3-astra"],
+      },
+      modelCatalog: {
+        "layso_ai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "layso_ai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+        "layso_ai/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
+      },
+    },
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      baseUrl: "https://api.modelgo.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+        },
+        {
+          id: "gpt-6-astra",
+          name: "GPT-6 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+        },
+        {
+          id: "deepseek-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 384000,
+        },
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "modelgo/gpt-6.2-sol",
+        fallbacks: ["modelgo/gpt-6-astra"],
+      },
+      modelCatalog: {
+        "modelgo/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "modelgo/gpt-6-astra": { alias: "GPT-6 Astra" },
+        "modelgo/deepseek-flash": { alias: "DeepSeek V4.1 Flash" },
+      },
+    },
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -643,32 +1224,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.openmodel.ai",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -701,24 +1257,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://grooroute.pro",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: grooRouteProModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -738,58 +1277,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "grooroute/claude-sonnet-5-5": { alias: "Sonnet" },
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
-  },
-  {
-    name: "DIT.ai",
-    websiteUrl: "https://dit.ai",
-    apiKeyUrl: "https://dit.ai?utm_source=ccswitch",
-    settingsConfig: {
-      baseUrl: "https://api.dit.ai",
-      apiKey: "",
-      api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "dit/claude-opus-5-5",
-        fallbacks: ["dit/claude-sonnet-5-5"],
-      },
-      modelCatalog: {
-        "dit/claude-opus-5-5": { alias: "Opus" },
-        "dit/claude-sonnet-5-5": { alias: "Sonnet" },
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "dit",
-    icon: "dit",
   },
   {
     name: "BuyToken",
@@ -799,24 +1287,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.buytoken.work",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: grooRouteProModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -839,55 +1310,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "buytoken",
     icon: "buytoken",
-  },
-  {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    settingsConfig: {
-      baseUrl: "https://api.gpt.ge",
-      apiKey: "",
-      api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "vapi/claude-opus-5-5",
-        fallbacks: ["vapi/claude-sonnet-5-5"],
-      },
-      modelCatalog: {
-        "vapi/claude-opus-5-5": { alias: "Opus" },
-        "vapi/claude-sonnet-5-5": { alias: "Sonnet" },
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
   },
   {
     name: "TokenFactory",
@@ -1066,6 +1488,98 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
+    name: "SudoCode.chat",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.chat",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
+    settingsConfig: {
+      baseUrl: "https://api.sudocode.chat/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "gpt-6-sol",
+          name: "GPT-6 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+        },
+        {
+          id: "gpt-6-luna",
+          name: "GPT-6 Luna",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+        },
+        {
+          id: "gpt-6-astra",
+          name: "GPT-6 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+        },
+      ],
+    },
+    category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sudocode",
+    icon: "sudocode",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "sudocode/gpt-6.2-sol",
+      },
+    },
+  },
+  {
+    name: "SudoCode.us",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.us",
+    apiKeyUrl: "https://sudocode.us",
+    settingsConfig: {
+      baseUrl: "https://sudocode.us/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: sudoCodeUsModels(),
+    },
+    category: "third_party",
+    isPartner: true,
+    icon: "sudocode-us",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "sudocode-us/gpt-6.2-sol",
+      },
+    },
+  },
+  {
     name: "AIGoCode",
     websiteUrl: "https://aigocode.net",
     apiKeyUrl: "https://aigocode.net/invite/CC-SWITCH",
@@ -1073,26 +1587,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.aigocode.dev",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1128,13 +1623,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 272000,
           maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
         },
         {
           id: "moonshotai/kimi-k3",
@@ -1203,10 +1698,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "qiniu/gpt-6-astra",
+        primary: "qiniu/gpt-6.2-sol",
       },
       modelCatalog: {
-        "qiniu/gpt-6-astra": { alias: "GPT-6 Astra" },
+        "qiniu/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
@@ -1218,26 +1713,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.aicoding.inc",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1263,6 +1739,68 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
+    // OpenAI 平台 API Key 直连 Responses（按量计费）。前缀不用 openai：那是 OpenClaw 内置供应商的键
+    name: "OpenAI API",
+    websiteUrl: "https://platform.openai.com",
+    apiKeyUrl: "https://platform.openai.com/api-keys",
+    settingsConfig: {
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: [
+        {
+          // 2026-12-11。API 容量是 1,050,000；模板窗口跟 GPT_CONTEXT_WINDOW_CAP
+          //（272K，也是长上下文计价门槛和 Astra 在 Codex 里的默认窗口）。
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+        },
+        {
+          id: "gpt-6-luna",
+          name: "GPT-6 Luna",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+        },
+      ],
+    },
+    category: "cn_official",
+    icon: "openai",
+    iconColor: "#00A67E",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "sk-...",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "openai-api/gpt-6.2-sol",
+      },
+      modelCatalog: {
+        "openai-api/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "openai-api/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+        "openai-api/gpt-6-luna": { alias: "GPT-6 Luna" },
+      },
+    },
+  },
+  {
     name: "SubRouter",
     websiteUrl: "https://subrouter.ai",
     apiKeyUrl: "https://subrouter.ai/register?aff=l3ri",
@@ -1272,8 +1810,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 272000,
@@ -1303,12 +1841,44 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "subrouter/gpt-6.1-sol",
+        primary: "subrouter/gpt-6.2-sol",
       },
       modelCatalog: {
-        "subrouter/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "subrouter/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
+  },
+  {
+    name: "OspreyAI",
+    websiteUrl: "https://open.ospreyai.cn",
+    apiKeyUrl: "https://open.ospreyai.cn",
+    settingsConfig: {
+      baseUrl: "https://open.ospreyai.cn",
+      apiKey: "",
+      api: "anthropic-messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "ospreyai/claude-opus-5-5",
+        fallbacks: ["ospreyai/claude-sonnet-5-5"],
+      },
+      modelCatalog: {
+        "ospreyai/claude-opus-5-5": { alias: "Opus" },
+        "ospreyai/claude-sonnet-5-5": { alias: "Sonnet" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "ospreyai",
+    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1373,46 +1943,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
-      baseUrl: "https://api.88api.ai",
+      baseUrl: "https://api.88api.net",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1442,35 +1979,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1497,48 +2009,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes",
-    apiKeyUrl: "https://9527.codes/register?aff=e5zI",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
-      baseUrl: "https://9527.codes",
+      baseUrl: "https://9527code.fun",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
-        },
-      ],
+      models: runApiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1571,26 +2048,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://code0.ai/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     icon: "code0",
@@ -1603,29 +2061,23 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "code0/gpt-6.1-sol",
+        primary: "code0/gpt-6.2-sol",
       },
       modelCatalog: {
-        "code0/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "code0/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
   {
     name: "TeamoRouter",
-    websiteUrl: "https://teamorouter.cn",
+    websiteUrl: "https://teamorouter.com",
     apiKeyUrl:
-      "https://teamorouter.cn/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
     settingsConfig: {
-      baseUrl: "https://api.teamorouter.cn/v1",
+      baseUrl: "https://api.teamorouter.com/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          contextWindow: 272000,
-        },
-      ],
+      models: fennoAiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1640,20 +2092,20 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "teamorouter/gpt-6.1-sol",
+        primary: "teamorouter/gpt-6.2-sol",
       },
       modelCatalog: {
-        "teamorouter/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "teamorouter/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
   {
     name: "TeamoRouter Claude",
-    websiteUrl: "https://teamorouter.cn",
+    websiteUrl: "https://teamorouter.com",
     apiKeyUrl:
-      "https://teamorouter.cn/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
     settingsConfig: {
-      baseUrl: "https://api.teamorouter.cn",
+      baseUrl: "https://api.teamorouter.com",
       apiKey: "",
       api: "anthropic-messages",
       models: [
@@ -1811,42 +2263,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://claudecn.top",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
-        },
-      ],
+      models: runApiModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1882,13 +2299,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "ark-code-latest",
-          name: "Ark Code Latest",
-          contextWindow: 256000,
-        },
-      ],
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -1921,13 +2332,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "ark-code-latest",
-          name: "Ark Code Latest",
-          contextWindow: 256000,
-        },
-      ],
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -1958,13 +2363,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "ark-code-latest",
-          name: "Ark Code Latest",
-          contextWindow: 256000,
-        },
-      ],
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -2107,32 +2506,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "A6API",
-    websiteUrl: "https://www.a6api.com",
-    apiKeyUrl: "https://a6api.com/register?aff=AqNr",
+    websiteUrl: "https://www.a6api.vip",
+    apiKeyUrl: "https://a6api.vip/register?aff=AqNr",
     settingsConfig: {
-      baseUrl: "https://api.a6api.com/v1",
+      baseUrl: "https://api.a6api.vip/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -2147,10 +2527,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "a6api/gpt-6.1-sol",
+        primary: "a6api/gpt-6.2-sol",
       },
       modelCatalog: {
-        "a6api/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "a6api/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
@@ -2166,17 +2546,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.modelverse.cn/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-      ],
+      models: compshareModels(),
     },
     category: "aggregator",
     isPartner: true, // 合作伙伴
@@ -2211,17 +2581,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://cp.compshare.cn/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-      ],
+      models: compshareModels(),
     },
     category: "aggregator",
     isPartner: true, // 合作伙伴
@@ -2254,8 +2614,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           contextWindow: 272000,
           cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
           maxTokens: 128000,
@@ -2277,8 +2637,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ccsub",
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -2289,10 +2647,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "ccsub/gpt-6.1-sol",
+        primary: "ccsub/gpt-6.2-sol",
       },
       modelCatalog: {
-        "ccsub/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "ccsub/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
         "ccsub/gpt-6-astra": { alias: "GPT-6 Astra" },
       },
     },
@@ -2305,26 +2663,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://node-hk.sssaicodeapi.com/api",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -2357,32 +2696,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://soleapi.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -2415,17 +2729,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://www.micuapi.ai",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-      ],
+      models: compshareModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -2456,30 +2760,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://www.rightapi.ai/claude",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
     templateValues: {
@@ -2508,26 +2791,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.cubence.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -2560,35 +2824,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://cn.crazyrouter.com/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
-        },
-      ],
+      models: packyCodeModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -2621,30 +2857,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://www.dmxapi.cn",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-      ],
+      models: aiCodeMirrorModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -2665,127 +2880,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "dmxapi",
   },
   {
-    name: "SudoCode.chat",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
-    settingsConfig: {
-      baseUrl: "https://api.sudocode.chat/v1",
-      apiKey: "",
-      api: "openai-responses",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-sol",
-          name: "GPT-6 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-luna",
-          name: "GPT-6 Luna",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
-    },
-    category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "sudocode",
-    icon: "sudocode",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "sudocode/gpt-6.1-sol",
-      },
-    },
-  },
-  {
-    name: "SudoCode.us",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.us",
-    apiKeyUrl: "https://sudocode.us",
-    settingsConfig: {
-      baseUrl: "https://sudocode.us/v1",
-      apiKey: "",
-      api: "openai-responses",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-sol",
-          name: "GPT-6 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
-    },
-    category: "third_party",
-    isPartner: true,
-    icon: "sudocode-us",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "sudocode-us/gpt-6.1-sol",
-      },
-    },
-  },
-  {
     name: "XycAi",
     websiteUrl: "https://xycai.us",
     apiKeyUrl: "https://xycai.us/register?aff=Uhu9",
@@ -2793,26 +2887,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://apicdn.xycai.us/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -2827,10 +2902,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "xycai/gpt-6.1-sol",
+        primary: "xycai/gpt-6.2-sol",
       },
       modelCatalog: {
-        "xycai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "xycai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
@@ -2845,32 +2920,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://modelflare.dev/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "gpt-6-luna",
-          name: "GPT-6 Luna",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-      ],
+      models: modelflareModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2882,11 +2932,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "modelflare/gpt-6.1-sol",
+        primary: "modelflare/gpt-6.2-sol",
         fallbacks: ["modelflare/gpt-6-astra"],
       },
       modelCatalog: {
-        "modelflare/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "modelflare/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
     isPartner: true,
@@ -2903,32 +2953,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://alltokens.cc/v1",
       apiKey: "",
       api: "openai-responses",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "gpt-6-luna",
-          name: "GPT-6 Luna",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-      ],
+      models: modelflareModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2940,11 +2965,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "alltokens/gpt-6.1-sol",
+        primary: "alltokens/gpt-6.2-sol",
         fallbacks: ["alltokens/gpt-6-astra"],
       },
       modelCatalog: {
-        "alltokens/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "alltokens/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
     isPartner: true,
@@ -2964,8 +2989,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 272000,
@@ -2991,16 +3016,108 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "alltokens-si/gpt-6.1-sol",
+        primary: "alltokens-si/gpt-6.2-sol",
         fallbacks: ["alltokens-si/gpt-6-astra"],
       },
       modelCatalog: {
-        "alltokens-si/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "alltokens-si/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
+  },
+  {
+    name: "APIONE",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
+    // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
+    settingsConfig: {
+      baseUrl: "https://api.apione.ai/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: apioneModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "apione/gpt-6.2-sol" },
+      modelCatalog: {
+        "apione/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      baseUrl: "https://deeprouter.top",
+      apiKey: "",
+      api: "anthropic-messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "deeprouter/claude-opus-5-5",
+        fallbacks: ["deeprouter/claude-sonnet-5-5"],
+      },
+      modelCatalog: {
+        "deeprouter/claude-opus-5-5": { alias: "Opus" },
+        "deeprouter/claude-sonnet-5-5": { alias: "Sonnet" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
+    name: "FastAIToken",
+    websiteUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
+    // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
+    settingsConfig: {
+      baseUrl: "https://www.fastaitoken.com/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: apioneModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "fastaitoken/gpt-6.2-sol" },
+      modelCatalog: {
+        "fastaitoken/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "fastaitoken",
+    icon: "fastaitoken",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
@@ -3012,40 +3129,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.tu-zi.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     icon: "tuzi",
@@ -3076,26 +3160,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.amux.ai/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     icon: "amux",
@@ -3108,10 +3173,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "amux/gpt-6.1-sol",
+        primary: "amux/gpt-6.2-sol",
       },
       modelCatalog: {
-        "amux/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "amux/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
@@ -3256,23 +3321,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "glm-5.3",
-          name: "GLM-5.3",
-          contextWindow: 1048576,
-          cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
-        },
-        {
-          id: "glm-5.3-flash",
-          name: "GLM-5.3-Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1048576,
-          maxTokens: 131072,
-          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
-        },
-      ],
+      models: zhipuGlmModels(),
     },
     category: "cn_official",
     icon: "zhipu",
@@ -3291,8 +3340,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu/glm-5.3" },
-      modelCatalog: { "zhipu/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu/glm-5.4" },
+      modelCatalog: {
+        "zhipu/glm-5.4": { alias: "GLM" },
+        "zhipu/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3305,23 +3357,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.z.ai/api/coding/paas/v4",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "glm-5.3",
-          name: "GLM-5.3",
-          contextWindow: 1048576,
-          cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
-        },
-        {
-          id: "glm-5.3-flash",
-          name: "GLM-5.3-Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1048576,
-          maxTokens: 131072,
-          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
-        },
-      ],
+      models: zhipuGlmModels(),
     },
     category: "cn_official",
     icon: "zhipu",
@@ -3340,8 +3376,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu-en/glm-5.3" },
-      modelCatalog: { "zhipu-en/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu-en/glm-5.4" },
+      modelCatalog: {
+        "zhipu-en/glm-5.4": { alias: "GLM" },
+        "zhipu-en/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3861,17 +3900,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://tokenhub.tencentmaas.com/plan/v3",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "auto",
-          name: "Auto",
-          reasoning: false,
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 196608,
-          maxTokens: 32768,
-        },
-      ],
+      models: tencentTokenPlanEnterpriseLiteModels(),
     },
     category: "cn_official",
     icon: "tencent",
@@ -3910,17 +3939,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "auto",
-          name: "Auto",
-          reasoning: false,
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 196608,
-          maxTokens: 32768,
-        },
-      ],
+      models: tencentTokenPlanEnterpriseLiteModels(),
     },
     category: "cn_official",
     icon: "tencent",
@@ -4002,7 +4021,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     apiKeyUrl:
       "https://platform.qianwenai.com/home/api-keys?utm_content=g_20000002972",
     settingsConfig: {
-      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      baseUrl: "https://maas.qianwenaiapi.com/compatible-mode/v1",
       apiKey: "",
       api: "openai-completions",
       models: [
@@ -4019,8 +4038,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     templateValues: {
       baseUrl: {
         label: "Base URL",
-        placeholder: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        defaultValue: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        placeholder: "https://maas.qianwenaiapi.com/compatible-mode/v1",
+        defaultValue: "https://maas.qianwenaiapi.com/compatible-mode/v1",
         editorValue: "",
       },
       apiKey: {
@@ -4042,11 +4061,21 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       "https://platform.qianwenai.com/pricing/token-plan?utm_content=g_20000002977",
     apiKeyUrl:
       "https://platform.qianwenai.com/home/api-keys?utm_content=g_20000002978",
+    // 走 OpenAI 兼容层：OpenClaw 自带的 Qwen 插件给 Token Plan 登记的也是
+    // /compatible-mode/v1，Pi 预设同样如此；/apps/anthropic 在 OpenClaw 里 404（#10542）。
+    // 推理档位见 qwenReasoningCompat，免得 OpenClaw 发上游不认的 high。
     settingsConfig: {
-      baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+      baseUrl: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
       apiKey: "",
-      api: "anthropic-messages",
+      api: "openai-completions",
       models: [
+        {
+          ...qwen4MaxModel(),
+          compat: {
+            supportsReasoningEffort: true,
+            supportedReasoningEfforts: ["low", "high", "xhigh"],
+          },
+        },
         {
           id: "qwen3.8-max",
           name: "Qwen3.8 Max",
@@ -4054,6 +4083,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 983616,
           maxTokens: 131072,
+          compat: qwenReasoningCompat(),
         },
         {
           id: "qwen3.8-flash",
@@ -4062,6 +4092,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 983616,
           maxTokens: 131072,
+          compat: qwenReasoningCompat(),
         },
       ],
     },
@@ -4072,9 +4103,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: {
         label: "Base URL",
         placeholder:
-          "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
         defaultValue:
-          "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
         editorValue: "",
       },
       apiKey: {
@@ -4084,8 +4115,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qianwenai-token-plan/qwen3.8-max" },
+      model: { primary: "qianwenai-token-plan/qwen4-max" },
       modelCatalog: {
+        "qianwenai-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qianwenai-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qianwenai-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
       },
@@ -4094,8 +4126,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   // ===== QwenCloud（DashScope 国际站）=====
   // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
   // QwenCloud 与 Token Plan 都走 anthropic-messages，地址比 Claude Code 的
-  // 多一段 /v1；国内 Token Plan 是唯一例外，官方文档给的就是不带 /v1 的
-  // /apps/anthropic，勿照搬国际站补齐。
+  // 多一段 /v1（国内 Token Plan 走 OpenAI 兼容层，见上）。
   // modelCatalog 必须逐条覆盖 models：OpenClaw 把 agents.defaults.models
   // 当白名单，漏写的模型会在客户端里被隐藏。
   {
@@ -4105,34 +4136,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://home.qwencloud.com/?utm_content=g_20000002974",
     apiKeyUrl: "https://home.qwencloud.com/api-keys?utm_content=g_20000002975",
     settingsConfig: {
-      baseUrl: "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1",
+      baseUrl: "https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "qwen3.8-max",
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 983616,
-          maxTokens: 131072,
-        },
-        {
-          id: "qwen3.8-flash",
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 983616,
-          maxTokens: 131072,
-        },
-        {
-          id: "qwen3.7-max",
-          name: "Qwen3.7 Max",
-          input: ["text"],
-          contextWindow: 1000000,
-          maxTokens: 65536,
-        },
-      ],
+      models: qwenCloudModels(),
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -4140,8 +4147,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     templateValues: {
       baseUrl: {
         label: "Base URL",
-        placeholder: "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1",
-        defaultValue: "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1",
+        placeholder:
+          "https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic/v1",
+        defaultValue:
+          "https://ap-southeast-1.maas.qwencloudapi.com/apps/anthropic/v1",
         editorValue: "",
       },
       apiKey: {
@@ -4228,35 +4237,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       "https://www.qwencloud.com/pricing/token-plan?utm_content=g_20000002980",
     apiKeyUrl: "https://home.qwencloud.com/api-keys?utm_content=g_20000002981",
     settingsConfig: {
-      baseUrl:
-        "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+      baseUrl: "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "qwen3.8-max",
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 983616,
-          maxTokens: 131072,
-        },
-        {
-          id: "qwen3.8-flash",
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 983616,
-          maxTokens: 131072,
-        },
-        {
-          id: "qwen3.7-max",
-          name: "Qwen3.7 Max",
-          input: ["text"],
-          contextWindow: 1000000,
-          maxTokens: 65536,
-        },
-      ],
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -4265,9 +4249,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: {
         label: "Base URL",
         placeholder:
-          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
         defaultValue:
-          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
         editorValue: "",
       },
       apiKey: {
@@ -4277,8 +4261,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qwencloud-token-plan/qwen3.8-max" },
+      model: { primary: "qwencloud-token-plan/qwen4-max" },
       modelCatalog: {
+        "qwencloud-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qwencloud-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qwencloud-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
         "qwencloud-token-plan/qwen3.7-max": { alias: "Qwen3.7 Max" },
@@ -4295,41 +4280,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.stepfun.com/step_plan/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "step-3.5-flash-2603",
-          name: "Step 3.5 Flash 2603",
-          contextWindow: 262144,
-        },
-        {
-          id: "step-3.5-flash",
-          name: "Step 3.5 Flash",
-          contextWindow: 262144,
-        },
-        {
-          id: "step-3.7-flash",
-          name: "Step 3.7 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 256000,
-          maxTokens: 256000,
-          cost: { input: 0.19, output: 1.13, cacheRead: 0.04, cacheWrite: 0 },
-        },
-        {
-          id: "step-5-preview",
-          name: "Step 5 Preview",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 64000,
-          cost: {
-            input: 0.98,
-            output: 2.8,
-            cacheRead: 0.05,
-            cacheWrite: 0,
-          },
-        },
-      ],
+      models: stepFunModels(),
     },
     category: "cn_official",
     icon: "stepfun",
@@ -4348,8 +4299,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun/step-3.5-flash-2603" },
+      model: { primary: "stepfun/step-5" },
       modelCatalog: {
+        "stepfun/step-5": { alias: "Step 5" },
         "stepfun/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun/step-3.5-flash": { alias: "StepFun Flash" },
       },
@@ -4365,41 +4317,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.stepfun.ai/step_plan/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "step-3.5-flash-2603",
-          name: "Step 3.5 Flash 2603",
-          contextWindow: 262144,
-        },
-        {
-          id: "step-3.5-flash",
-          name: "Step 3.5 Flash",
-          contextWindow: 262144,
-        },
-        {
-          id: "step-3.7-flash",
-          name: "Step 3.7 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 256000,
-          maxTokens: 256000,
-          cost: { input: 0.19, output: 1.13, cacheRead: 0.04, cacheWrite: 0 },
-        },
-        {
-          id: "step-5-preview",
-          name: "Step 5 Preview",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 64000,
-          cost: {
-            input: 0.98,
-            output: 2.8,
-            cacheRead: 0.05,
-            cacheWrite: 0,
-          },
-        },
-      ],
+      models: stepFunModels(),
     },
     category: "cn_official",
     icon: "stepfun",
@@ -4418,8 +4336,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun-en/step-3.5-flash-2603" },
+      model: { primary: "stepfun-en/step-5" },
       modelCatalog: {
+        "stepfun-en/step-5": { alias: "Step 5" },
         "stepfun-en/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun-en/step-3.5-flash": { alias: "StepFun Flash" },
       },
@@ -4428,6 +4347,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -4435,36 +4355,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.minimax.cn/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "MiniMax-M3.1-Flash",
-          name: "MiniMax M3.1 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 131072,
-          cost: { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 },
-          compat: {
-            supportsReasoningEffort: true,
-            supportedReasoningEfforts: [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max",
-            ],
-          },
-        },
-        {
-          id: "MiniMax-M3",
-          name: "MiniMax M3",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 131072,
-          cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
-        },
-      ],
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -4481,15 +4372,19 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "minimax/MiniMax-M3.1-Flash" },
+      model: { primary: "minimax/MiniMax-M4" },
       modelCatalog: {
-        "minimax/MiniMax-M3.1-Flash": { alias: "MiniMax" },
+        "minimax/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
       },
     },
   },
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -4497,36 +4392,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.minimax.io/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "MiniMax-M3.1-Flash",
-          name: "MiniMax M3.1 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 131072,
-          cost: { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 },
-          compat: {
-            supportsReasoningEffort: true,
-            supportedReasoningEfforts: [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max",
-            ],
-          },
-        },
-        {
-          id: "MiniMax-M3",
-          name: "MiniMax M3",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 131072,
-          cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
-        },
-      ],
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -4543,9 +4409,88 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "minimax-en/MiniMax-M3.1-Flash" },
+      model: { primary: "minimax-en/MiniMax-M4" },
       modelCatalog: {
-        "minimax-en/MiniMax-M3.1-Flash": { alias: "MiniMax" },
+        "minimax-en/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      baseUrl: "https://api.minimax.cn/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "minimax-payg/MiniMax-M4" },
+      modelCatalog: {
+        "minimax-payg/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      baseUrl: "https://api.minimax.io/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "minimax-en-payg/MiniMax-M4" },
+      modelCatalog: {
+        "minimax-en-payg/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
       },
     },
   },
@@ -4554,18 +4499,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     family: "streamlake",
     regionKey: "cn",
     websiteUrl: "https://www.streamlake.com",
-    apiKeyUrl: "https://console.streamlake.com/console/wanqing/api-key",
+    apiKeyUrl:
+      "https://console.streamlake.com/console/wanqing/api-key?channel=ccswitch",
     settingsConfig: {
       baseUrl: "https://wanqing.streamlakeapi.com/api/gateway/v1/endpoints",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kat-coder-pro-v2.5",
-          name: "KAT-Coder Pro V2.5",
-          contextWindow: 256000,
-        },
-      ],
+      models: streamLakeModels(),
     },
     category: "cn_official",
     icon: "streamlake",
@@ -4582,18 +4522,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     family: "streamlake",
     regionKey: "intl",
     websiteUrl: "https://console.streamlake.ai",
-    apiKeyUrl: "https://console.streamlake.ai/console/api-key",
+    apiKeyUrl: "https://console.streamlake.ai/console/api-key?channel=ccswitch",
     settingsConfig: {
       baseUrl: "https://vanchin.streamlake.ai/api/gateway/v1/endpoints",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "kat-coder-pro-v2.5",
-          name: "KAT-Coder Pro V2.5",
-          contextWindow: 256000,
-        },
-      ],
+      models: streamLakeModels(),
     },
     category: "cn_official",
     icon: "streamlake",
@@ -4616,14 +4550,14 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       authHeader: true,
       models: [
         {
-          id: "LongCat-2.0",
-          name: "LongCat 2.0",
+          id: "LongCat-2.5",
+          name: "LongCat 2.5",
           reasoning: false,
-          input: ["text"],
+          input: ["text", "image"],
           contextWindow: 1048576,
-          maxTokens: 131072,
+          maxTokens: 262144,
           compat: { maxTokensField: "max_tokens" },
-          cost: { input: 0.75, output: 2.95, cacheRead: 0.015 },
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
         },
       ],
     },
@@ -4644,8 +4578,49 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "longcat/LongCat-2.0" },
-      modelCatalog: { "longcat/LongCat-2.0": { alias: "LongCat" } },
+      model: { primary: "longcat/LongCat-2.5" },
+      modelCatalog: { "longcat/LongCat-2.5": { alias: "LongCat" } },
+    },
+  },
+  {
+    name: "XingChenAGI",
+    websiteUrl: "https://www.teleai.com.cn",
+    apiKeyUrl:
+      "https://console.teleai.com.cn/model-service-web/system-management/api-key",
+    settingsConfig: {
+      baseUrl: "https://api-maas.teleai.com.cn/v1",
+      apiKey: "",
+      api: "openai-completions",
+      authHeader: true,
+      models: [
+        {
+          id: "Xing4.1-Preview",
+          name: "Xing4.1-Preview",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1024000,
+          maxTokens: 128000,
+        },
+      ],
+    },
+    category: "cn_official",
+    icon: "xingchenagi",
+    templateValues: {
+      baseUrl: {
+        label: "Base URL",
+        placeholder: "https://api-maas.teleai.com.cn/v1",
+        defaultValue: "https://api-maas.teleai.com.cn/v1",
+        editorValue: "",
+      },
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "xingchenagi/Xing4.1-Preview" },
+      modelCatalog: { "xingchenagi/Xing4.1-Preview": { alias: "Xing" } },
     },
   },
   {
@@ -5004,8 +4979,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
         },
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           contextWindow: 272000,
           cost: { input: 2, output: 10, cacheRead: 0.1 },
         },
@@ -5052,7 +5027,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       model: {
         primary: "therouter/anthropic/claude-sonnet-5-5",
         fallbacks: [
-          "therouter/openai/gpt-6-astra",
+          "therouter/openai/gpt-6.2-sol",
           "therouter/google/gemini-3.8-flash",
         ],
       },
@@ -5060,7 +5035,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "therouter/anthropic/claude-sonnet-5-5": { alias: "Sonnet" },
         "therouter/openai/gpt-6-astra": { alias: "GPT-6 Astra" },
         "therouter/google/gemini-3.8-flash": { alias: "Gemini Flash" },
-        "therouter/openai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "therouter/openai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
         "therouter/qwen/qwen3.8-max": { alias: "Qwen" },
       },
     },
@@ -5642,6 +5617,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -5693,8 +5670,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
         },
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 1050000,
@@ -5720,8 +5697,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
         },
         {
-          id: "google/gemini-4-argon",
-          name: "Gemini 4 Argon",
+          id: "google/gemini-4-carbon",
+          name: "Gemini 4 Carbon",
           reasoning: true,
           contextWindow: 1000000,
         },
@@ -5751,6 +5728,85 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: {
         "vercel-ai-gateway/anthropic/claude-opus-5.5": { alias: "Opus" },
         "vercel-ai-gateway/anthropic/claude-sonnet-5.5": { alias: "Sonnet" },
+      },
+    },
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+    // 窗口和价格取 GET https://ai-gateway.vercel.sh/v1/models，GLM-5.3 与 Kimi 的最大
+    // 输出按厂商的 131072（该接口给的是窗口大小或更高值）。未经 Key 实测（2026-12-19）
+    settingsConfig: {
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "zai/glm-5.3",
+          name: "GLM-5.3",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 1.4, output: 4.4, cacheRead: 0.14 },
+        },
+        {
+          id: "zai/glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131000,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 2, output: 10, cacheRead: 0.2 },
+        },
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1048576,
+          maxTokens: 32768,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.007 },
+        },
+      ],
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "vercel-token-pass/zai/glm-5.3",
+        fallbacks: ["vercel-token-pass/zai/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "vercel-token-pass/zai/glm-5.3": { alias: "GLM-5.3" },
+        "vercel-token-pass/zai/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "vercel-token-pass/moonshotai/kimi-k3.1-pro": {
+          alias: "Kimi K3.1 Pro",
+        },
+        "vercel-token-pass/deepseek/deepseek-v4.1-flash": {
+          alias: "DeepSeek V4.1 Flash",
+        },
       },
     },
     icon: "vercel",
@@ -6235,35 +6291,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://YOUR_RESOURCE_NAME.services.ai.azure.com/anthropic",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-        },
-      ],
+      models: microsoftFoundryModels(),
     },
     category: "cloud_provider",
     icon: "azure",
@@ -6370,29 +6398,33 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "Mistral AI",
     websiteUrl: "https://mistral.ai",
-    apiKeyUrl: "https://console.mistral.ai/api-keys",
+    // Vibe（原 Le Chat）订阅额度与 API 共用，Key 在 Code > Vibe CLI 页创建，
+    // 免费 / 订阅 / 按量付费通用（docs.mistral.ai/vibe/code/cli/
+    // api-keys-profiles，2026-11-06 核对）
+    apiKeyUrl: "https://chat.mistral.ai/code/extensions",
     // OpenAI Chat 端点 base 为 https://api.mistral.ai/v1（docs.mistral.ai/
     // openapi.yaml，2026-10-14 核对），Bearer 鉴权。OpenClaw 的 Mistral 支持是
     // 须另装的官方插件（docs.openclaw.ai/providers/mistral 同日），装了插件的话
-    // 供应商名请另取。模型用官方模型表（docs.mistral.ai/models.md 同日）的固定
-    // 版本 ID，窗口官方写 256k；cost（每百万 token）取 docs.mistral.ai/inference/
-    // pricing.md 同日，缓存读按官方「缓存 token 按输入价 10% 计」
-    //（docs.mistral.ai/studio/conversations/advanced/prompt-caching.md）推算，
-    // 不收缓存写入费，写 0。官方没有单独的最大输出，规则是 prompt + max_tokens
-    // ≤ 窗口，保守按 32768 写
+    // 供应商名请另取。模型用官方模型表（docs.mistral.ai/models.md，2026-11-06
+    // 核对）的 GA 型号：Medium 3.5 已于 10-31 弃用，主力改 Large 4（窗口官方写
+    // 1M，按 1000000 计），Small 4 为 256k。cost（每百万 token）：Large 4 取其
+    // 模型卡（docs.mistral.ai/models/mistral-large-4-0 同日，缓存读 0.07 官方
+    // 直接给出），Small 4 取 docs.mistral.ai/inference/pricing.md（10-14），
+    // 缓存读按官方「缓存 token 按输入价 10% 计」推算；不收缓存写入费，写 0。
+    // 官方没有单独的最大输出，保守按 32768 写
     settingsConfig: {
       baseUrl: "https://api.mistral.ai/v1",
       apiKey: "",
       api: "openai-completions",
       models: [
         {
-          id: "mistral-medium-3-5",
-          name: "Mistral Medium 3.5",
+          id: "mistral-large-4",
+          name: "Mistral Large 4",
           reasoning: true,
           input: ["text", "image"],
-          contextWindow: 256000,
+          contextWindow: 1000000,
           maxTokens: 32768,
-          cost: { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 },
+          cost: { input: 0.7, output: 2.1, cacheRead: 0.07, cacheWrite: 0 },
         },
         {
           id: "mistral-small-2603",
@@ -6415,9 +6447,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "mistral/mistral-medium-3-5" },
+      model: { primary: "mistral/mistral-large-4" },
       modelCatalog: {
-        "mistral/mistral-medium-3-5": { alias: "Mistral Medium 3.5" },
+        "mistral/mistral-large-4": { alias: "Mistral Large 4" },
       },
     },
   },
@@ -6444,13 +6476,23 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 1050000,
           maxTokens: 128000,
           cost: { input: 2, output: 10, cacheRead: 0.1 },
+        },
+        {
+          // 2026-12-11。与 6.2 Astra 同价；缓存写入官方有，目录未列则不写。
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4 },
         },
         {
           id: "openai/gpt-6-luna",
@@ -6482,9 +6524,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "cloudflare/openai/gpt-6.1-sol" },
+      model: { primary: "cloudflare/openai/gpt-6.2-sol" },
       modelCatalog: {
-        "cloudflare/openai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "cloudflare/openai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "cloudflare/openai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
       },
     },
   },
@@ -6496,35 +6539,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://cc-api.pipellm.ai",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-          cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-        },
-      ],
+      models: microsoftFoundryModels(),
     },
     category: "aggregator",
     icon: "pipellm",
@@ -6559,35 +6574,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "User-Agent":
           "codex_cli_rs/0.77.0 (Windows 10.0.26100; x86_64) WindowsTerminal",
       },
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-sol",
-          name: "GPT-6 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: sudoCodeUsModels(),
     },
     category: "third_party",
     icon: "eflowcode",
@@ -6601,11 +6588,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "eflowcode/gpt-6.1-sol",
+        primary: "eflowcode/gpt-6.2-sol",
         fallbacks: ["eflowcode/gpt-6-astra"],
       },
       modelCatalog: {
-        "eflowcode/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "eflowcode/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
         "eflowcode/gpt-6-astra": { alias: "GPT-6 Astra" },
       },
     },
@@ -6716,35 +6703,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.aicodewith.ai/v1",
       apiKey: "",
       api: "openai-responses",
-      models: [
-        {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-sol",
-          name: "GPT-6 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-        },
-        {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-          cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
-        },
-      ],
+      models: sudoCodeUsModels(),
     },
     category: "aggregator",
     icon: "aicodewith",
@@ -6757,9 +6716,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "aicodewith/gpt-6.1-sol" },
+      model: { primary: "aicodewith/gpt-6.2-sol" },
       modelCatalog: {
-        "aicodewith/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "aicodewith/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
   },
@@ -6863,40 +6822,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://ai.soruxgpt.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     templateValues: {
@@ -6927,40 +6853,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.ikuncode.ai",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     templateValues: {
@@ -6991,40 +6884,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://www.runtoken.ai",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     templateValues: {
@@ -7055,40 +6915,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://botcf.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-fable-5-1",
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: api88Models(),
     },
     category: "aggregator",
     templateValues: {
@@ -7120,32 +6947,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://app.yylx.io",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -7170,38 +6972,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "TokenFlux",
-    websiteUrl: "https://tokenflux.dev",
-    apiKeyUrl: "https://tokenflux.dev/keys",
+    websiteUrl: "https://tokenflux.com",
+    apiKeyUrl: "https://tokenflux.com/keys",
     settingsConfig: {
-      baseUrl: "https://tokenflux.dev",
+      baseUrl: "https://tokenflux.com",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -7235,32 +7012,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       headers: {
         "User-Agent": "claude-cli/2.1.161 (external, cli)",
       },
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -7291,32 +7043,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.aicoming.top",
       apiKey: "",
       api: "anthropic-messages",
-      models: [
-        {
-          id: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-sonnet-5-5",
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-        {
-          id: "claude-haiku-5-5",
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 128000,
-        },
-      ],
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -7338,5 +7065,127 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     icon: "aicoming",
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 文档 openkodo.ai/docs/api：Chat Completions 走 /v1。只列 Lite 起每档套餐都含的
+    // 型号，窗口与最大输出取 api.openkodo.ai/api/public/models（2026-12-16），接口已用 Lite 真 Key 测过，客户端本身未测
+    settingsConfig: {
+      baseUrl: "https://api.openkodo.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash-1214",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 65536,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
+        },
+        {
+          id: "glm-5.3",
+          name: "GLM-5.3",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+        },
+        {
+          id: "glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "openkodo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "openkodo/deepseek-v4.1-flash-1214",
+        fallbacks: ["openkodo/glm-5.3"],
+      },
+      modelCatalog: {
+        "openkodo/deepseek-v4.1-flash-1214": { alias: "DeepSeek V4.1 Flash" },
+        "openkodo/glm-5.3": { alias: "GLM-5.3" },
+        "openkodo/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+      },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 393216,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
+        },
+        {
+          id: "glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "minimax-m4",
+          name: "MiniMax M4",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 32000,
+          cost: { input: 0.8, output: 3.1, cacheRead: 0.05 },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "opendesign/deepseek-v4.1-flash",
+        fallbacks: ["opendesign/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "opendesign/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
+        "opendesign/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "opendesign/minimax-m4": { alias: "MiniMax M4" },
+      },
+    },
   },
 ];

@@ -8,14 +8,13 @@ import type {
   RequestLog,
   LogFilters,
   ModelPricing,
+  ModelCatalogSource,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
-  ProviderLimitStatus,
   PaginatedLogs,
   SessionSyncResult,
-  DataSourceSummary,
 } from "@/types/usage";
-import type { UsageResult } from "@/types";
+import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 
@@ -186,10 +185,6 @@ export const usageApi = {
     });
   },
 
-  updateModelPricingBatch: async (entries: ModelPricing[]): Promise<number> => {
-    return invoke("update_model_pricing_batch", { entries });
-  },
-
   getModelsDevSyncConfig: async (): Promise<ModelsDevSyncState> => {
     return invoke("get_models_dev_sync_config");
   },
@@ -200,22 +195,23 @@ export const usageApi = {
     return invoke("save_models_dev_sync_config", { config });
   },
 
+  // A null result means the selected catalog changed or automatic sync was disabled.
   recordModelsDevSyncResult: async (
-    syncedAt: number | null,
-    error: string | null,
-  ): Promise<void> => {
-    return invoke("record_models_dev_sync_result", { syncedAt, error });
+    expectedSource: ModelCatalogSource,
+    force: boolean,
+    result:
+      | { status: "success"; syncedAt: number; entries: ModelPricing[] }
+      | { status: "failure"; error: string },
+  ): Promise<number | null> => {
+    return invoke("record_models_dev_sync_result", {
+      expectedSource,
+      force,
+      result,
+    });
   },
 
   deleteModelPricing: async (modelId: string): Promise<void> => {
     return invoke("delete_model_pricing", { modelId });
-  },
-
-  checkProviderLimits: async (
-    providerId: string,
-    appType: string,
-  ): Promise<ProviderLimitStatus> => {
-    return invoke("check_provider_limits", { providerId, appType });
   },
 
   // Session usage sync
@@ -232,7 +228,8 @@ export const usageApi = {
     return invoke("rebuild_codex_usage");
   },
 
-  getDataSourceBreakdown: async (): Promise<DataSourceSummary[]> => {
-    return invoke("get_usage_data_sources");
+  /** 取 USD 对各显示币种的汇率：主源 open.er-api.com，失败退 floatrates.com */
+  fetchExchangeRates: async (): Promise<FetchedExchangeRates> => {
+    return invoke("fetch_exchange_rates");
   },
 };

@@ -114,9 +114,47 @@ describe("CodexFormFields sub-agent defaults", () => {
   });
 });
 
+const maxThreadsInput = () =>
+  document.getElementById("codexAgentMaxThreads") as HTMLInputElement | null;
+
+describe("CodexFormFields sub-agent concurrency limit", () => {
+  it("shows the value and writes the typed text through the handler", () => {
+    const onAgentMaxThreadsChange = vi.fn();
+    renderCodexForm({ agentMaxThreads: "8", onAgentMaxThreadsChange });
+    expect(maxThreadsInput()!.value).toBe("8");
+
+    fireEvent.change(maxThreadsInput()!, { target: { value: "12" } });
+    expect(onAgentMaxThreadsChange).toHaveBeenCalledWith("12");
+  });
+
+  it("is shown for the official card too: it is a Codex-wide setting", () => {
+    renderCodexForm({
+      category: "official",
+      onAgentMaxThreadsChange: vi.fn(),
+    });
+    expect(maxThreadsInput()).not.toBeNull();
+    expect(subagentInput()).toBeNull();
+  });
+
+  it("is hidden when the caller gives no handler (Grok Build)", () => {
+    renderCodexForm();
+    expect(maxThreadsInput()).toBeNull();
+  });
+
+  it("points out a multi_agent_v2 total that takes precedence", () => {
+    renderCodexForm({
+      multiAgentV2Total: 5,
+      onAgentMaxThreadsChange: vi.fn(),
+    });
+    expect(
+      screen.getByText(/\[features\.multi_agent_v2\] 写了总数 5/),
+    ).toBeTruthy();
+  });
+});
+
 const rowModels = () =>
   screen
-    .getAllByPlaceholderText("例如: deepseek-v4-flash")
+    .getAllByPlaceholderText("例如: deepseek-flash")
     .map((input) => (input as HTMLInputElement).value);
 
 describe("CodexFormFields direct layout", () => {
@@ -193,14 +231,14 @@ describe("CodexFormFields help tips", () => {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
     // Anthropic 格式的高级区自动展开：后果提示仍在页面上，说明在字段名后的「?」里。
-    for (const name of ["上游格式", "认证字段", "最大输出 tokens"]) {
+    for (const name of ["上游格式", "认证字段", "最大输出 Token"]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
     expect(
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeVisible();
     expect(
-      screen.getByText("以下两项只在路由、聚合模式下生效。"),
+      screen.getByText("以下设置只在路由、聚合模式下生效。"),
     ).toBeVisible();
   });
 });

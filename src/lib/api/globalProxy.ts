@@ -16,14 +16,6 @@ export interface ProxyTestResult {
 }
 
 /**
- * 出站代理状态
- */
-export interface UpstreamProxyStatus {
-  enabled: boolean;
-  proxyUrl: string | null;
-}
-
-/**
  * 检测到的代理
  */
 export interface DetectedProxy {
@@ -51,8 +43,8 @@ export async function setGlobalProxyUrl(url: string): Promise<void> {
   try {
     return await invoke("set_global_proxy_url", { url });
   } catch (error) {
-    // Tauri invoke 错误可能是字符串
-    throw new Error(typeof error === "string" ? error : String(error));
+    // Tauri invoke 可能抛出字符串，统一转成 Error 供提示框读取 message。
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 
@@ -63,16 +55,12 @@ export async function setGlobalProxyUrl(url: string): Promise<void> {
  * @returns 测试结果，包含是否成功、延迟和错误信息
  */
 export async function testProxyUrl(url: string): Promise<ProxyTestResult> {
-  return invoke<ProxyTestResult>("test_proxy_url", { url });
-}
-
-/**
- * 获取当前出站代理状态
- *
- * @returns 代理状态，包含是否启用和代理 URL
- */
-export async function getUpstreamProxyStatus(): Promise<UpstreamProxyStatus> {
-  return invoke<UpstreamProxyStatus>("get_upstream_proxy_status");
+  try {
+    return await invoke<ProxyTestResult>("test_proxy_url", { url });
+  } catch (error) {
+    // Tauri invoke 可能抛出字符串，统一转成 Error 供提示框读取 message。
+    throw error instanceof Error ? error : new Error(String(error));
+  }
 }
 
 /**
@@ -82,4 +70,37 @@ export async function getUpstreamProxyStatus(): Promise<UpstreamProxyStatus> {
  */
 export async function scanLocalProxies(): Promise<DetectedProxy[]> {
   return invoke<DetectedProxy[]>("scan_local_proxies");
+}
+
+export type DiagnosticError =
+  | "network"
+  | "http"
+  | "invalidResponse"
+  | "unavailable";
+
+export interface IpReport {
+  samples: {
+    source: string;
+    ip: string | null;
+    latencyMs: number;
+    error: DiagnosticError | null;
+  }[];
+  location: {
+    ip: string;
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    connection: {
+      asn: number | null;
+      isp: string | null;
+      org: string | null;
+    } | null;
+    timezone: { id: string | null; utc: string | null } | null;
+  } | null;
+  locationError: DiagnosticError | null;
+}
+
+/** An empty URL follows CC Switch's system proxy behavior. */
+export function diagnoseIp(url: string): Promise<IpReport> {
+  return invoke<IpReport>("diagnose_ip", { url });
 }

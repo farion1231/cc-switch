@@ -1,19 +1,23 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it, vi } from "vitest";
 import { GrokBuildProviderForm } from "@/components/providers/forms/GrokBuildProviderForm";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
+    id,
     value,
     onChange,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
   }) => (
     <textarea
+      id={id}
       aria-label="raw-config"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -61,10 +65,10 @@ describe("GrokBuildProviderForm", () => {
     const websiteInput = container.querySelector<HTMLInputElement>(
       'input[name="websiteUrl"]',
     );
-    expect(websiteInput?.value).toBe("https://88api.ai");
+    expect(websiteInput?.value).toBe("https://88api.net");
     expect(screen.getByRole("link", { name: /API Key/ })).toHaveAttribute(
       "href",
-      "https://88api.ai/sign-up?aff=HSGY",
+      "https://88api.net/sign-up?aff=HSGY",
     );
   });
 
@@ -101,9 +105,9 @@ describe("GrokBuildProviderForm", () => {
     const settings = JSON.parse(submitted.settingsConfig);
     const config = parseToml(settings.config) as any;
 
-    expect(config.models.default).toBe("grok-4.5");
-    expect(config.model["grok-4.5"]).toEqual({
-      model: "grok-4.5",
+    expect(config.models.default).toBe("grok-4.7");
+    expect(config.model["grok-4.7"]).toEqual({
+      model: "grok-4.7",
       base_url: "https://relay.example.com/v1",
       name: "Example Relay",
       api_key: "secret-key",
@@ -125,7 +129,7 @@ describe("GrokBuildProviderForm", () => {
     expect(container.querySelector("#grokbuild-api-backend")).toBeNull();
     expect(screen.getByText("高级选项")).toBeInTheDocument();
     expect(container.querySelector("#grokbuild-context-window")).toHaveValue(
-      500000,
+      "500000",
     );
     // 默认的 Responses 格式不再把高级区自动展开。
     expect(screen.queryByText("上游格式")).toBeNull();
@@ -175,9 +179,9 @@ context_window = 500000
     expect(selected.base_url).toBe("https://relay.example.com/v1");
   });
 
-  it("renders localized validation feedback for malformed TOML", async () => {
+  it("locks the form and keeps the text as typed while the TOML is broken", async () => {
     const onSubmit = vi.fn();
-    render(
+    const { container } = render(
       <GrokBuildProviderForm
         submitLabel="Save"
         onSubmit={onSubmit}
@@ -185,12 +189,103 @@ context_window = 500000
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("raw-config"), {
-      target: { value: "[models" },
-    });
+    // 刚打开的空表单不该有红字
+    expect(screen.queryByText(/Invalid config\.toml:/)).toBeNull();
+
+    const raw = screen.getByLabelText<HTMLTextAreaElement>("raw-config");
+    const broken = '[ui]\ntheme = "dark"\n[models';
+    fireEvent.change(raw, { target: { value: broken } });
 
     expect(screen.getByText(/Invalid config\.toml:/)).toBeInTheDocument();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector("#codexBaseUrl")).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      onSubmit,
+      "grokbuild-config-toml",
+    );
+    expect(raw.value).toBe(broken);
+
+    fireEvent.change(raw, { target: { value: '[ui]\ntheme = "dark"\n' } });
+    expect(container.querySelector("#codexBaseUrl")).toBeEnabled();
+    fireEvent.change(container.querySelector("#codexBaseUrl")!, {
+      target: { value: "https://relay.example.com/v1" },
+    });
+    expect(parseToml(raw.value)).toMatchObject({ ui: { theme: "dark" } });
+  });
+
+  it("points at each unfilled field when saving", async () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    const type = (selector: string, value: string) =>
+      fireEvent.change(container.querySelector(selector)!, {
+        target: { value },
+      });
+
+    await expectSaveBlocked(save, onSubmit, "name");
+    type('input[name="name"]', "Relay");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "codexApiKey",
+      "providerForm.validation.apiKeyRequired",
+    );
+    type("#codexApiKey", "sk-test");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "codexBaseUrl",
+      "providerForm.validation.urlRequired",
+    );
+    type("#codexBaseUrl", "https://relay.example.com/v1");
+
+    // 高级选项收着也能展开并跳到出错的那一项
+    fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
+    type("#codex-billing-multiplier", "abc");
+    fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
+    expect(container.querySelector("#codex-billing-multiplier")).toBeNull();
+    await expectSaveBlocked(save, onSubmit, "codex-billing-multiplier");
+  });
+
+  it("accepts an env_key card without an API key", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="env-relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Env Relay",
+          settingsConfig: {
+            config: `[models]
+default = "grok-4.7"
+
+[model."grok-4.7"]
+model = "grok-4.7"
+base_url = "https://relay.example.com/v1"
+name = "Env Relay"
+env_key = "RELAY_KEY"
+api_backend = "responses"
+context_window = 500000
+`,
+          },
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const { config } = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
+    expect((parseToml(config) as any).model["grok-4.7"].env_key).toBe(
+      "RELAY_KEY",
+    );
   });
 
   it("loads edit-mode values and does not resubmit stale custom endpoints", async () => {
@@ -242,6 +337,101 @@ context_window = 250000
     expect(onSubmit.mock.calls[0][0].meta.custom_endpoints).toBeUndefined();
   });
 
+  it("shows read-only managed account info and preserves authBinding without a login-method picker", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const onManageAuthAccounts = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grok-official-2"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        onManageAuthAccounts={onManageAuthAccounts}
+        initialData={{
+          name: "Grok Official (a@example.com)",
+          category: "official",
+          settingsConfig: { config: "" },
+          meta: {
+            authBinding: {
+              source: "managed_account",
+              authProvider: "xai_oauth",
+              accountId: "user-a",
+            },
+          },
+        }}
+      />,
+    );
+
+    // 官方卡显示只读账号信息，不显示登录方式下拉框或 API Key / 模型等字段
+    expect(screen.queryByRole("combobox", { name: "登录方式" })).toBeNull();
+    expect(document.querySelector("#codexBaseUrl")).toBeNull();
+    // 这台电脑的授权中心里没有这个号：照样显示出来，不悄悄改成跟随 Grok CLI 登录
+    expect(await screen.findByText("不在这台电脑上的账号")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "前往授权中心" }));
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("xai_oauth");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted.presetCategory).toBe("official");
+    expect(submitted.meta.authBinding).toEqual({
+      source: "managed_account",
+      authProvider: "xai_oauth",
+      accountId: "user-a",
+    });
+  });
+
+  it("directs adding an official Grok card to the Auth Center", async () => {
+    const user = userEvent.setup();
+    const onAccountLoginChange = vi.fn();
+    const onManageAuthAccounts = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        submitLabel="Add"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        onAccountLoginChange={onAccountLoginChange}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Grok Official/ }));
+    expect(onAccountLoginChange).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "前往授权中心管理账号" }),
+    );
+    expect(onManageAuthAccounts).toHaveBeenCalledWith("xai_oauth");
+  });
+
+  it("leaves an unbound official card following the Grok CLI sign-in", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("未绑定官方账号")).toBeTruthy();
+    expect(screen.queryByText("跟随 Grok CLI 登录")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].meta?.authBinding).toBeUndefined();
+  });
+
   // #6427 复用 Codex 表单时把 Codex 专属文案原样带进了 Grok Build 表单。
   // 按 appId 分流后，Grok 表单不得再出现 Codex 字样或不适用条款（模型映射）。
   it("uses Grok-specific copy for the model field and collapsed advanced section", async () => {
@@ -274,7 +464,7 @@ context_window = 500000
 
     const modelInput =
       container.querySelector<HTMLInputElement>("#codexDefaultModel");
-    expect(modelInput?.placeholder).toBe("例如: grok-4.5");
+    expect(modelInput?.placeholder).toBe("例如: grok-4.7");
     expect(screen.getByText(/Grok Build 默认请求的模型/)).toBeInTheDocument();
     expect(screen.queryByText(/Codex 默认请求的模型/)).toBeNull();
     // Grok 没有模型映射目录，不应出现"映射第一行"条款
@@ -318,10 +508,65 @@ context_window = 500000
     );
 
     // 说明在「?」里（读屏副本一直在页面上），页面上只留超限会 400 的提醒。
-    expect(screen.getByText(/^默认上限 8192，长回答/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/^默认上限 32000，思考也算在内/),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/^Codex 不带输出上限/)).toBeNull();
     expect(
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeInTheDocument();
+  });
+
+  // #7724：官方条目只有名称/备注，没有任何配置编辑入口，用户改不了全局设置。
+  // 与 Codex/Gemini 官方卡一致：编辑态渲染 config.toml 编辑器，内容作为全局
+  // 设置透传（后端三方比较后写 live，行本身保持为空快照）。
+  it("offers the config editor on official entries and passes edits through", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+        }}
+      />,
+    );
+
+    // 没有自定义模型字段（官方走 Grok 自带 OAuth），但有 config.toml 编辑器。
+    expect(screen.getByLabelText("raw-config")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("raw-config"), {
+      target: { value: '[ui]\ntheme = "dark"\n' },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted.presetCategory).toBe("official");
+    expect(JSON.parse(submitted.settingsConfig)).toEqual({
+      config: '[ui]\ntheme = "dark"\n',
+    });
+  });
+
+  it("shows no config editor for the official preset when adding", async () => {
+    // 新增流程的官方条目走 ensure seed（行内容固定为空快照），编辑器不出现，
+    // 免得用户填的全局设置被静默丢弃。
+    const user = userEvent.setup();
+    render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Grok Official/ }));
+
+    expect(screen.queryByLabelText("raw-config")).toBeNull();
   });
 });

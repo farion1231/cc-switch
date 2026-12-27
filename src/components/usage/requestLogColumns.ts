@@ -1,6 +1,6 @@
 /**
  * 请求日志的列：顺序即表格从左到右的顺序。`locked` 的列不能关（时间列是打开详情的入口）。
- * 分四组：身份（时间 → 模型）、成本、Tokens、性能；`groupStart` 的列前面多留一段间距，靠间距分组不画线。
+ * 分四组：身份（时间 → 思考强度）、成本、Tokens、性能；`groupStart` 的列前面多留一段间距，靠间距分组不画线。
  * 设置里只存用户改过的列（id → 是否显示），没写的按这里的默认值；以后新加列不会被老用户的设置冻住。
  */
 export const REQUEST_LOG_COLUMNS = [
@@ -8,6 +8,11 @@ export const REQUEST_LOG_COLUMNS = [
   { id: "app", labelKey: "usage.app", defaultVisible: true },
   { id: "provider", labelKey: "usage.provider", defaultVisible: true },
   { id: "model", labelKey: "usage.model", defaultVisible: true },
+  {
+    id: "reasoningEffort",
+    labelKey: "usage.reasoningEffort",
+    defaultVisible: true,
+  },
   {
     id: "cost",
     labelKey: "usage.cost",

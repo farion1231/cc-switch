@@ -203,6 +203,27 @@ describe("providerNeedsRouting", () => {
     );
   });
 
+  it("keeps unbound official login controls when the unified mirror disables WebSockets", () => {
+    const provider = mkProvider({
+      id: "unbound-official",
+      category: "official",
+      settingsConfig: {
+        auth: {},
+        config: `model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"`,
+      },
+    });
+
+    expect(resolveCodexOfficialIdentity("codex", provider)).toBe(
+      "native_login",
+    );
+    expect(supportsOfficialProxyTakeover("codex", provider)).toBe(true);
+  });
+
   it("keeps category-less fixed and managed legacy cards recognizable", () => {
     const fixed = mkProvider({
       id: "codex-official",
@@ -388,6 +409,21 @@ describe("providerNeedsRouting", () => {
       ).toBe(true);
     });
 
+    it("Gemini Native 格式需要路由", () => {
+      expect(
+        providerNeedsRouting(
+          "codex",
+          mkProvider({ meta: { apiFormat: "gemini_native" } }),
+        ),
+      ).toBe(true);
+      expect(
+        providerNeedsRouting(
+          "grokbuild",
+          mkProvider({ meta: { apiFormat: "gemini_native" } }),
+        ),
+      ).toBe(true);
+    });
+
     it("config 里 wire_api=chat_completions 需要路由", () => {
       expect(
         providerNeedsRouting(
@@ -465,7 +501,10 @@ describe("supportsConnectivityCheck", () => {
     },
   );
 
-  it.each(["mcode", "dsh", "kimi"] as const)("%s 不支持连通检测", (appId) => {
-    expect(supportsConnectivityCheck(appId, mkProvider())).toBe(false);
-  });
+  it.each(["mcode", "dsh", "kimi", "workbuddy"] as const)(
+    "%s 不支持连通检测",
+    (appId) => {
+      expect(supportsConnectivityCheck(appId, mkProvider())).toBe(false);
+    },
+  );
 });

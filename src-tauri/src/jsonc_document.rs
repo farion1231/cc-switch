@@ -19,11 +19,28 @@ pub(crate) struct JsoncDocument {
 
 impl JsoncDocument {
     pub(crate) fn parse(source: &str) -> Result<Self, AppError> {
+        Self::parse_root(source, false)
+    }
+
+    pub(crate) fn parse_array(source: &str) -> Result<Self, AppError> {
+        Self::parse_root(source, true)
+    }
+
+    fn parse_root(source: &str, array: bool) -> Result<Self, AppError> {
         let semantic: Value = json5::from_str(source)
             .map_err(|e| AppError::Config(format!("Failed to parse JSONC config: {e}")))?;
-        if !semantic.is_object() {
+        if !(if array {
+            semantic.is_array()
+        } else {
+            semantic.is_object()
+        }) {
             return Err(AppError::Config(
-                "JSONC config root must be a JSON object".into(),
+                if array {
+                    "JSONC config root must be a JSON array"
+                } else {
+                    "JSONC config root must be a JSON object"
+                }
+                .into(),
             ));
         }
         let text = parse_round_trip(source)?;
@@ -37,6 +54,25 @@ impl JsoncDocument {
 
     pub(crate) fn value(&self) -> &Value {
         &self.semantic
+    }
+
+    /// Remove selected root-array entries without reserializing the retained
+    /// entries. Their comments and formatting stay attached to the same values.
+    pub(crate) fn retain_array(&mut self, keep: impl Fn(&Value) -> bool) -> Result<(), AppError> {
+        let (RtJSONValue::JSONArray { values, context }, Value::Array(current)) =
+            (&mut self.text.value, &mut self.semantic)
+        else {
+            return Err(AppError::Config(
+                "JSONC config root must be a JSON array".into(),
+            ));
+        };
+        for index in (0..current.len()).rev() {
+            if !keep(&current[index]) {
+                remove_array_value_at(values, context, index);
+                current.remove(index);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn original_source(&self) -> &str {
@@ -62,9 +98,19 @@ impl JsoncDocument {
     }
 
     pub(crate) fn apply(&mut self, desired: &Value) -> Result<bool, AppError> {
-        if !desired.is_object() {
+        let array = self.semantic.is_array();
+        if !(if array {
+            desired.is_array()
+        } else {
+            desired.is_object()
+        }) {
             return Err(AppError::Config(
-                "JSONC config root must be a JSON object".into(),
+                if array {
+                    "JSONC config root must be a JSON array"
+                } else {
+                    "JSONC config root must be a JSON object"
+                }
+                .into(),
             ));
         }
         let line_ending = if self.original_source.contains("\r\n") {
@@ -117,7 +163,7 @@ impl JsoncDocument {
     }
 }
 
-fn parse_round_trip(source: &str) -> Result<RtJSONText, AppError> {
+pub(crate) fn parse_round_trip(source: &str) -> Result<RtJSONText, AppError> {
     let mut tokens = tokenize_rt_str(source)
         .map_err(|e| AppError::Config(format!("Failed to tokenize JSONC config: {e}")))?;
     // json-five 0.3.1 consumes the closing slash of a block comment but leaves
@@ -289,11 +335,12 @@ fn remove_object_pair_at(
     if index < pairs.len() {
         let after_comma = removed_context.wsc.3.unwrap_or_default();
         if index == 0 {
-            ensure_object_context(context).wsc.0.push_str(&after_comma);
+            let leading = &mut ensure_object_context(context).wsc.0;
+            *leading = merge_gap(leading, &after_comma, Gap::Before);
         } else {
             let previous = ensure_kvp_context(&mut pairs[index - 1]);
             let separator = previous.wsc.3.take().unwrap_or_default();
-            previous.wsc.3 = Some(format!("{separator}{after_comma}"));
+            previous.wsc.3 = Some(merge_gap(&separator, &after_comma, Gap::Before));
         }
     } else if index == 0 {
         let object_context = ensure_object_context(context);
@@ -305,11 +352,33 @@ fn remove_object_pair_at(
         let previous = ensure_kvp_context(&mut pairs[index - 1]);
         let separator = previous.wsc.3.take().unwrap_or_default();
         if let Some(after_comma) = removed_context.wsc.3 {
-            previous.wsc.3 = Some(format!("{separator}{after_comma}"));
+            previous.wsc.3 = Some(merge_gap(&separator, &after_comma, Gap::After));
         } else {
-            previous.wsc.2.push_str(&separator);
-            previous.wsc.2.push_str(&removed_context.wsc.2);
+            let tail = merge_gap(&separator, &removed_context.wsc.2, Gap::After);
+            previous.wsc.2.push_str(&tail);
         }
+    }
+}
+
+/// 删掉一个成员后，它前后的两段空白（含注释）合成一段。两段都只是空白时只留一段，
+/// 不然换行加缩进会叠两遍、留下一行空格：删第一个或中间的成员留前一段（下一个成员原样缩进），
+/// 删最后一个留后一段（收尾的括号缩进不变）。有注释的照旧拼接，不丢注释。
+#[derive(Clone, Copy)]
+enum Gap {
+    Before,
+    After,
+}
+
+fn merge_gap(before: &str, after: &str, keep: Gap) -> String {
+    let blank = |text: &str| text.chars().all(char::is_whitespace);
+    match (blank(before), blank(after)) {
+        (true, true) => match keep {
+            Gap::Before => before.to_string(),
+            Gap::After => after.to_string(),
+        },
+        (true, false) => after.to_string(),
+        (false, true) => before.to_string(),
+        (false, false) => format!("{before}{after}"),
     }
 }
 
@@ -326,11 +395,12 @@ fn remove_array_value_at(
     if index < values.len() {
         let after_comma = removed_context.wsc.1.unwrap_or_default();
         if index == 0 {
-            ensure_array_context(context).wsc.0.push_str(&after_comma);
+            let leading = &mut ensure_array_context(context).wsc.0;
+            *leading = merge_gap(leading, &after_comma, Gap::Before);
         } else {
             let previous = ensure_array_value_context(&mut values[index - 1]);
             let separator = previous.wsc.1.take().unwrap_or_default();
-            previous.wsc.1 = Some(format!("{separator}{after_comma}"));
+            previous.wsc.1 = Some(merge_gap(&separator, &after_comma, Gap::Before));
         }
     } else if index == 0 {
         let array_context = ensure_array_context(context);
@@ -342,10 +412,10 @@ fn remove_array_value_at(
         let previous = ensure_array_value_context(&mut values[index - 1]);
         let separator = previous.wsc.1.take().unwrap_or_default();
         if let Some(after_comma) = removed_context.wsc.1 {
-            previous.wsc.1 = Some(format!("{separator}{after_comma}"));
+            previous.wsc.1 = Some(merge_gap(&separator, &after_comma, Gap::After));
         } else {
-            previous.wsc.0.push_str(&separator);
-            previous.wsc.0.push_str(&removed_context.wsc.0);
+            let tail = merge_gap(&separator, &removed_context.wsc.0, Gap::After);
+            previous.wsc.0.push_str(&tail);
         }
     }
 }
@@ -708,6 +778,52 @@ mod tests {
     }
 
     #[test]
+    fn removing_members_leaves_no_blank_lines() {
+        let source = "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2,\n    3\n  ],\n  \"c\": 3\n}\n";
+        for (desired, expected) in [
+            (
+                json!({"b":[1,2,3],"c":3}),
+                "{\n  \"b\": [\n    1,\n    2,\n    3\n  ],\n  \"c\": 3\n}\n",
+            ),
+            (
+                json!({"a":1,"b":[1,2,3]}),
+                "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2,\n    3\n  ]\n}\n",
+            ),
+            (
+                json!({"a":1,"b":[2,3],"c":3}),
+                "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ],\n  \"c\": 3\n}\n",
+            ),
+            (
+                json!({"a":1,"b":[1,3],"c":3}),
+                "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    3\n  ],\n  \"c\": 3\n}\n",
+            ),
+            (
+                json!({"a":1,"b":[1,2],"c":3}),
+                "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2\n  ],\n  \"c\": 3\n}\n",
+            ),
+        ] {
+            let mut doc = JsoncDocument::parse(source).unwrap();
+            doc.apply(&desired).unwrap();
+            assert_eq!(doc.validated_source().unwrap(), expected);
+        }
+        // 中间那个成员带的注释照旧保留，下一个成员不会被行注释吞掉
+        let mut doc =
+            JsoncDocument::parse("{\n  \"a\": 1,\n  // about b\n  \"b\": 2,\n  \"c\": 3\n}")
+                .unwrap();
+        doc.apply(&json!({"a":1,"c":3})).unwrap();
+        let output = doc.validated_source().unwrap();
+        assert!(output.contains("// about b"));
+        assert_eq!(
+            json5::from_str::<Value>(&output).unwrap(),
+            json!({"a":1,"c":3})
+        );
+        // 带尾逗号时删最后一个，收尾括号缩进不变
+        let mut doc = JsoncDocument::parse("{\n  \"a\": 1,\n  \"b\": 2,\n}").unwrap();
+        doc.apply(&json!({"a":1})).unwrap();
+        assert_eq!(doc.validated_source().unwrap(), "{\n  \"a\": 1,\n}");
+    }
+
+    #[test]
     fn appending_keeps_trailing_commas_and_does_not_copy_comments_as_indentation() {
         let mut doc = JsoncDocument::parse("{\n\t/*keep*/ \"items\": [1,],\n}\n").unwrap();
         doc.apply(&json!({"items":[1,2],"new":true})).unwrap();
@@ -722,6 +838,11 @@ mod tests {
         for source in ["{broken", "[]", "null", "42", "\"text\""] {
             assert!(JsoncDocument::parse(source).is_err());
         }
+        let mut array = JsoncDocument::parse_array("[]").unwrap();
+        assert!(matches!(
+            array.apply(&json!({})),
+            Err(AppError::Config(message)) if message == "JSONC config root must be a JSON array"
+        ));
         for parseable in [false, true] {
             let mut doc = JsoncDocument::parse("{}").unwrap();
             doc.apply(&json!({"new":true})).unwrap();

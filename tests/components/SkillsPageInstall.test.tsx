@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { SkillsPage } from "@/components/skills/SkillsPage";
@@ -12,6 +13,7 @@ import type {
   SkillsShSearchResult,
 } from "@/lib/api/skills";
 import type { AppId } from "@/lib/api/types";
+import { settingsApi } from "@/lib/api";
 
 const m = vi.hoisted(() => ({
   install: vi.fn(),
@@ -21,9 +23,10 @@ const m = vi.hoisted(() => ({
   failures: [] as SkillRepoFailure[],
   installed: [] as InstalledSkill[],
   repos: [] as SkillRepo[],
+  searchCalls: [] as Array<{ query: string; limit: number }>,
 }));
 
-// 同一个 query 返回同一个对象，否则 useEffect([skillsShResult]) 会无限 setState
+// 同一个 query 返回同一个对象，保持引用稳定
 const searchCache = new Map<
   string,
   {
@@ -32,22 +35,24 @@ const searchCache = new Map<
     isFetching: boolean;
     isPlaceholderData?: boolean;
     isError?: boolean;
-    refetch?: () => void;
+    isPaused?: boolean;
+    refetch?: () => Promise<{ isError: boolean }>;
   }
 >();
 
 const setSearchResult = (
   query: string,
-  offset: number,
   result: SkillsShSearchResult | undefined,
   state: Partial<{
     isLoading: boolean;
     isFetching: boolean;
+    isPlaceholderData: boolean;
     isError: boolean;
-    refetch: () => void;
+    isPaused: boolean;
+    refetch: () => Promise<{ isError: boolean }>;
   }> = {},
 ) => {
-  searchCache.set(`${query}:${offset}`, {
+  searchCache.set(query, {
     data: result,
     isLoading: false,
     isFetching: false,
@@ -78,20 +83,24 @@ vi.mock("@/hooks/useSkills", () => ({
     isLoading: false,
     isFetching: false,
     isError: false,
-    refetch: m.refetchDiscoverable,
   }),
+  useRefreshDiscoverableSkills: () => m.refetchDiscoverable,
   useDiscoverableSkillsFailures: () => ({ data: m.failures }),
   useInstalledSkills: () => ({ data: m.installed, isLoading: false }),
   useInstallSkill: () => ({ mutateAsync: m.install }),
   useSkillRepos: () => ({ data: m.repos, isLoading: false, refetch: vi.fn() }),
   useAddSkillRepo: () => ({ mutateAsync: m.addRepo }),
   useRemoveSkillRepo: () => ({ mutateAsync: vi.fn() }),
-  useSearchSkillsSh: (query: string, _limit: number, offset: number) =>
-    searchCache.get(`${query}:${offset}`) ?? {
-      data: undefined,
-      isLoading: false,
-      isFetching: false,
-    },
+  useSearchSkillsSh: (query: string, limit: number) => {
+    m.searchCalls.push({ query, limit });
+    return (
+      searchCache.get(query) ?? {
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+      }
+    );
+  },
 }));
 
 const makeSkillsSh = (
@@ -141,7 +150,7 @@ function renderPage(
   const onShowInstalled = vi.fn();
   render(
     <SkillsPage
-      renderViewTabs={(trailing) => trailing}
+      source={m.repos.length > 0 ? "repos" : "skillssh"}
       visibleAppIds={["claude", "codex", "pi"]}
       installTargets={["codex", "claude"]}
       onInstallTargetsChange={vi.fn()}
@@ -166,11 +175,12 @@ describe("SkillsPage (Discover)", () => {
     m.failures = [];
     m.installed = [];
     m.repos = [];
+    m.searchCalls = [];
     searchCache.clear();
   });
 
   it("installs the chosen skills.sh result into the first install-to app", async () => {
-    setSearchResult("agent", 0, {
+    setSearchResult("agent", {
       skills: [
         makeSkillsSh({ key: "a", name: "Agent Browser A" }),
         makeSkillsSh({
@@ -180,7 +190,6 @@ describe("SkillsPage (Discover)", () => {
           repoName: "repo-b",
         }),
       ],
-      totalCount: 2,
       query: "agent",
     });
     const { installTo } = renderPage();
@@ -206,9 +215,8 @@ describe("SkillsPage (Discover)", () => {
   });
 
   it("keeps skills.sh results when the same query is submitted again", async () => {
-    setSearchResult("figma", 0, {
+    setSearchResult("figma", {
       skills: [makeSkillsSh({ key: "f", name: "figma-use" })],
-      totalCount: 1,
       query: "figma",
     });
     renderPage();
@@ -221,22 +229,43 @@ describe("SkillsPage (Discover)", () => {
     expect(screen.getByText("figma-use")).toBeInTheDocument();
   });
 
-  it("refetches the first skills.sh page when retrying after a failure", async () => {
-    const refetch = vi.fn();
-    setSearchResult("boom", 0, undefined, { isError: true, refetch });
+  it("refetches skills.sh search when retrying after a failure", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: false });
+    setSearchResult("boom", undefined, { isError: true, refetch });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
       "boom{Enter}",
     );
     expect(screen.getByText("skills.skillssh.error")).toBeInTheDocument();
-    // 第一页失败时 query key 没变，重试必须显式 refetch，不能只把 offset 设回 0
-    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    // 同查询再按回车也重试
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "{Enter}",
+    );
     expect(refetch).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not toast again when retrying a failed search that shows the inline error", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: true });
+    setSearchResult("boom", undefined, { isError: true, refetch });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "boom{Enter}",
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "{Enter}",
+    );
+    await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("shows the loading state while a skills.sh query is fetching", async () => {
-    setSearchResult("x1", 0, undefined, { isLoading: true, isFetching: true });
+    setSearchResult("x1", undefined, { isLoading: true, isFetching: true });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
@@ -245,15 +274,81 @@ describe("SkillsPage (Discover)", () => {
     expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
   });
 
+  it("shows loading instead of no results while a skills.sh request is paused offline", async () => {
+    setSearchResult("pause", undefined, { isPaused: true });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "pause{Enter}",
+    );
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+    expect(
+      screen.queryByText("skillsPage.discover.skillsShNone"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps no-results state and reports refreshing while paused offline", async () => {
+    setSearchResult("zzzz", { skills: [], query: "zzzz" }, { isPaused: true });
+    let handle: {
+      canRefresh: boolean;
+      refreshing: boolean;
+      refresh: () => void;
+    } = { canRefresh: false, refreshing: false, refresh: () => undefined };
+    renderPage({
+      source: "skillssh",
+      onSkillsShRefreshChange: (next) => {
+        handle = next;
+      },
+    });
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
+    expect(
+      screen.getByText("skillsPage.discover.skillsShNone"),
+    ).toBeInTheDocument();
+    expect(handle.refreshing).toBe(true);
+  });
+
   it("stays on repositories when they return no skills, so a retry is possible", () => {
     m.repos = [makeRepo()];
-    renderPage();
-    expect(
-      screen.getByRole("button", { name: "skillsPage.discover.sourceRepos" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    renderPage({ source: "repos" });
     expect(
       screen.getByText("skillsPage.discover.noneRead"),
     ).toBeInTheDocument();
+  });
+
+  it("shows the in-repo path for same-named skills from one repository", () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({
+        key: "owner-a/repo-a:skills/security-audit",
+        name: "security-audit",
+        directory: "skills/security-audit",
+      }),
+      makeDiscoverable({
+        key: "owner-a/repo-a:bench/audit-variants/lean",
+        name: "security-audit",
+        directory: "bench/audit-variants/lean",
+      }),
+      makeDiscoverable({
+        key: "owner-a/repo-a:skills/other",
+        name: "other",
+        directory: "skills/other",
+      }),
+      // 别的仓库里同名：仓库名已经能区分，不加路径
+      makeDiscoverable({
+        key: "owner-b/repo-b:skills/other",
+        name: "other",
+        directory: "skills/other",
+        repoOwner: "owner-b",
+        repoName: "repo-b",
+      }),
+    ];
+    renderPage({ source: "repos" });
+    expect(screen.getByText("skills/security-audit")).toBeInTheDocument();
+    expect(screen.getByText("bench/audit-variants/lean")).toBeInTheDocument();
+    expect(screen.queryByText("skills/other")).not.toBeInTheDocument();
   });
 
   it("says which repositories could not be read when only some failed", async () => {
@@ -271,7 +366,7 @@ describe("SkillsPage (Discover)", () => {
         }),
       },
     ];
-    renderPage();
+    renderPage({ source: "repos" });
 
     // 读到的照常列出，横幅说哪些没读到
     expect(screen.getByText("repo-skill")).toBeInTheDocument();
@@ -282,9 +377,9 @@ describe("SkillsPage (Discover)", () => {
     await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(m.refetchDiscoverable).toHaveBeenCalled();
 
-    // 仓库弹层里那一行写「读取失败」
+    // 筛选弹层里的仓库行写「读取失败」
     await userEvent.click(
-      screen.getByRole("button", { name: /skillsPage.repos.buttonAll/ }),
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
     );
     expect(
       await screen.findByText("skillsPage.repos.readFailed"),
@@ -346,17 +441,53 @@ describe("SkillsPage (Discover)", () => {
     expect(onShowInstalled).toHaveBeenCalledWith("owner-a/repo-a:repo-skill");
     expect(screen.queryByText("skills.uninstall")).not.toBeInTheDocument();
 
-    // 「只看未安装」是页内筛选：复选框，不是第二层分段控件
-    expect(
-      screen.queryByRole("button", { name: "skills.filter.uninstalled" }),
-    ).not.toBeInTheDocument();
+    // 「只看未安装」收在统一筛选弹层里
     await userEvent.click(
-      screen.getByRole("checkbox", {
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("checkbox", {
         name: "skillsPage.discover.onlyUninstalled",
       }),
     );
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("other-skill")).toBeInTheDocument();
+  });
+
+  it("does not treat the same path on another host as the installed skill", () => {
+    // 仓库只按 owner/name 定位：GitHub 的 owner-a/repo-a 被换成 GitLab 上的同名仓库后，
+    // 之前从 GitHub 装的 repo-skill 不是这一个，只能算目录被占用
+    m.repos = [makeRepo({ host: "gitlab.example.com" })];
+    m.discoverable = [makeDiscoverable({ repoHost: "gitlab.example.com" })];
+    m.installed = [
+      {
+        id: "owner-a/repo-a:repo-skill",
+        name: "repo-skill",
+        directory: "repo-skill",
+        repoOwner: "owner-a",
+        repoName: "repo-a",
+        apps: {
+          claude: true,
+          codex: true,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    renderPage();
+    expect(
+      screen.queryByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("skillsPage.discover.dirTaken"),
+    ).toBeInTheDocument();
   });
 
   it("shows an install failure on the row and lets the user retry", async () => {
@@ -377,12 +508,32 @@ describe("SkillsPage (Discover)", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens a discovered skill's docs in the browser", async () => {
+    const open = vi
+      .spyOn(settingsApi, "openExternal")
+      .mockResolvedValue(undefined as never);
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({
+        readmeUrl: "https://github.com/owner-a/repo-a/tree/main/repo-skill",
+      }),
+    ];
+    renderPage();
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.openDocs" }),
+    );
+    expect(open).toHaveBeenLastCalledWith(
+      "https://github.com/owner-a/repo-a/tree/main/repo-skill",
+    );
+    open.mockRestore();
+  });
+
   it("turns a repository off through add_skill_repo with enabled=false", async () => {
     m.repos = [makeRepo(), makeRepo({ owner: "b", name: "c" })];
     m.discoverable = [makeDiscoverable()];
     renderPage();
     await userEvent.click(
-      screen.getByRole("button", { name: /skillsPage.repos.buttonAll/ }),
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
     );
     const boxes = await screen.findAllByRole("checkbox", {
       name: "skillsPage.repos.enableAria",
@@ -396,5 +547,166 @@ describe("SkillsPage (Discover)", () => {
         enabled: false,
       }),
     );
+  });
+
+  it("shows empty repositories state with skills.sh shortcut when zero repos are configured", async () => {
+    const onOpenSkillsSh = vi.fn();
+    renderPage({ source: "repos", onOpenSkillsSh });
+    expect(screen.getByText("skills.repo.empty")).toBeInTheDocument();
+    expect(
+      screen.queryByText("skillsPage.discover.noneRead"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "skills.sh" }));
+    expect(onOpenSkillsSh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps skills.sh results when Refresh returns identical data", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: false });
+    setSearchResult(
+      "react",
+      {
+        skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
+        query: "react",
+      },
+      { refetch },
+    );
+
+    let handle: {
+      canRefresh: boolean;
+      refreshing: boolean;
+      refresh: () => void;
+    } = { canRefresh: false, refreshing: false, refresh: () => undefined };
+    renderPage({
+      source: "skillssh",
+      onSkillsShRefreshChange: (next) => {
+        handle = next;
+      },
+    });
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "react{Enter}",
+    );
+    await screen.findByText("Page 0 Skill");
+    expect(handle.canRefresh).toBe(true);
+    expect(m.searchCalls.at(-1)).toEqual({ query: "react", limit: 200 });
+
+    handle.refresh();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
+  });
+
+  it("warns when refreshing skills.sh results fails", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: true });
+    setSearchResult(
+      "react",
+      {
+        skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
+        query: "react",
+      },
+      { refetch },
+    );
+    let handle: {
+      canRefresh: boolean;
+      refreshing: boolean;
+      refresh: () => void;
+    } = { canRefresh: false, refreshing: false, refresh: () => undefined };
+    renderPage({
+      source: "skillssh",
+      onSkillsShRefreshChange: (next) => {
+        handle = next;
+      },
+    });
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "react{Enter}",
+    );
+    await screen.findByText("Page 0 Skill");
+
+    handle.refresh();
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith("skills.skillssh.error"),
+    );
+    expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
+  });
+
+  it("shows loading instead of stale results while a new query is loading", async () => {
+    setSearchResult("react", {
+      skills: [makeSkillsSh({ key: "r", name: "React Skill" })],
+      query: "react",
+    });
+    setSearchResult(
+      "vue",
+      {
+        skills: [makeSkillsSh({ key: "r", name: "React Skill" })],
+        query: "react",
+      },
+      { isFetching: true, isPlaceholderData: true },
+    );
+    renderPage();
+    const input = screen.getByRole("textbox", {
+      name: "skillsPage.discover.skillsShAria",
+    });
+
+    await userEvent.type(input, "react{Enter}");
+    await screen.findByText("React Skill");
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "vue{Enter}");
+
+    expect(screen.queryByText("React Skill")).not.toBeInTheDocument();
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+  });
+
+  it("keeps no-results state while a background refetch is running", async () => {
+    setSearchResult(
+      "zzzz",
+      { skills: [], query: "zzzz" },
+      { isFetching: true },
+    );
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
+    expect(
+      screen.getByText("skillsPage.discover.skillsShNone"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("skills.skillssh.loading"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows loading while retrying after a failed refresh of an empty result", async () => {
+    setSearchResult(
+      "zzzz",
+      { skills: [], query: "zzzz" },
+      { isError: true, isFetching: true },
+    );
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+  });
+
+  it("deduplicates skills.sh results that share the same key", async () => {
+    setSearchResult("dup", {
+      skills: [
+        makeSkillsSh({ key: "same", name: "Same Skill" }),
+        makeSkillsSh({ key: "same", name: "Same Skill" }),
+      ],
+      query: "dup",
+    });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "dup{Enter}",
+    );
+    await screen.findByText("Same Skill");
+    expect(screen.getAllByText("Same Skill")).toHaveLength(1);
+    expect(screen.getByText("skillsPage.countOne")).toBeInTheDocument();
   });
 });

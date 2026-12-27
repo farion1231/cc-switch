@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -6,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexFormFields } from "@/components/providers/forms/CodexFormFields";
 import { Form } from "@/components/ui/form";
 import type { FetchedModel } from "@/lib/api/model-fetch";
+import type { CodexChatReasoning } from "@/types";
 
 const modelFetchApiMock = vi.hoisted(() => ({
   fetchModelsForConfig: vi.fn(),
@@ -44,8 +46,8 @@ const HEADERS_PLACEHOLDER = /X-Provider/;
 // while Base URL / API Key stay untouched.
 const INITIAL_HEADERS_OVERRIDE = '{"X-Tenant": "tenant-1"}';
 
-function renderCodexForm() {
-  const baseProps: CodexFormFieldsProps = {
+function baseCodexProps(): CodexFormFieldsProps {
+  return {
     codexApiKey: "sk-test",
     onApiKeyChange: vi.fn(),
     category: "third_party",
@@ -80,6 +82,10 @@ function renderCodexForm() {
     onLocalProxyBodyOverrideChange: vi.fn(),
     shouldShowSpeedTest: true,
   };
+}
+
+function renderCodexForm() {
+  const baseProps = baseCodexProps();
 
   function Harness() {
     const [headersOverride, setHeadersOverride] = useState(
@@ -92,6 +98,35 @@ function renderCodexForm() {
           {...baseProps}
           localProxyHeadersOverride={headersOverride}
           onLocalProxyHeadersOverrideChange={setHeadersOverride}
+        />
+      </FormShell>
+    );
+  }
+
+  return render(<Harness />);
+}
+
+function renderReasoningForm() {
+  function Harness() {
+    const [reasoning, setReasoning] = useState<CodexChatReasoning>({
+      supportsThinking: true,
+      supportsEffort: true,
+      thinkingParam: "thinking",
+      effortParam: "reasoning_effort",
+      effortValueMode: "passthrough",
+      outputFormat: "auto",
+    });
+
+    return (
+      <FormShell>
+        <output data-testid="reasoning-state">
+          {JSON.stringify(reasoning)}
+        </output>
+        <CodexFormFields
+          {...baseCodexProps()}
+          apiFormat="openai_chat"
+          codexChatReasoning={reasoning}
+          onCodexChatReasoningChange={setReasoning}
         />
       </FormShell>
     );
@@ -174,5 +209,55 @@ describe("CodexFormFields model fetch identity", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Select model" })).toBeNull();
+  });
+});
+
+describe("CodexFormFields reasoning effort", () => {
+  it("restores the default parameter after effort support is disabled and re-enabled", () => {
+    renderReasoningForm();
+
+    const toggle = screen.getByRole("switch", {
+      name: "支持思考等级",
+    });
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":false',
+    );
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"effortParam":"none"',
+    );
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":true',
+    );
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"effortParam":"reasoning_effort"',
+    );
+  });
+
+  it("lets the thinking field be turned off for reasoning_effort-only upstreams (#8970)", async () => {
+    // jsdom 没有 scrollIntoView，下拉打开时会调
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    renderReasoningForm();
+
+    await user.click(screen.getByRole("combobox", { name: "思考开关字段" }));
+    await user.click(await screen.findByRole("option", { name: "不发送" }));
+
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"thinkingParam":"none"',
+    );
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":true',
+    );
+  });
+
+  it("hides the thinking field when thinking support is off", () => {
+    renderReasoningForm();
+    fireEvent.click(screen.getByRole("switch", { name: "支持思考模式" }));
+    expect(
+      screen.queryByRole("combobox", { name: "思考开关字段" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -25,11 +25,11 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
     if let Err(error) = sync_native(state) {
         log::warn!("Failed to read Oh My Pi providers; showing saved catalog: {error}");
     }
-    state.db.get_all_providers("omp")
+    Ok(state.db.get_provider_rows(&AppType::Omp)?.readable)
 }
 fn sync_native(state: &AppState) -> Result<usize, AppError> {
     let native = omp_config::get_providers()?;
-    let saved = state.db.get_all_providers("omp")?;
+    let saved = state.db.get_all_providers(&AppType::Omp)?;
     let mut changed = 0;
     for (id, config) in native {
         let mut provider = saved.get(&id).cloned().unwrap_or_else(|| {
@@ -46,7 +46,7 @@ fn sync_native(state: &AppState) -> Result<usize, AppError> {
             continue;
         }
         provider.settings_config = config;
-        state.db.save_provider("omp", &provider)?;
+        state.db.save_provider(&AppType::Omp, &provider)?;
         changed += 1;
     }
     Ok(changed)
@@ -62,11 +62,15 @@ pub(super) fn add(
 ) -> Result<bool, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     prepare(&mut provider)?;
-    if state.db.get_provider_by_id(&provider.id, "omp")?.is_some() {
+    if state
+        .db
+        .get_provider_by_id(&provider.id, &AppType::Omp)?
+        .is_some()
+    {
         return Err(AppError::Config("omp.errors.duplicateProvider".into()));
     }
     let commit = |_| {
-        state.db.save_provider("omp", &provider)?;
+        state.db.save_provider(&AppType::Omp, &provider)?;
         Ok(true)
     };
     if add_to_live {
@@ -89,20 +93,25 @@ pub(super) fn update(
     mut provider: Provider,
 ) -> Result<bool, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
-    if original_id.is_some_and(|id| id != provider.id) {
-        return Err(AppError::Config("omp.errors.renameProvider".into()));
-    }
+    let original_id = original_id.unwrap_or(&provider.id).to_string();
     state
         .db
-        .get_provider_by_id(&provider.id, "omp")?
+        .get_provider_by_id(&original_id, &AppType::Omp)?
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     prepare(&mut provider)?;
+    if original_id != provider.id {
+        let path = omp_config::get_omp_models_path()?;
+        if !path.exists() && path.with_file_name("models.json").exists() {
+            return Err(AppError::Config("omp.errors.legacyModelsJson".into()));
+        }
+        return super::pi_family::rename(state, &AppType::Omp, &original_id, &provider);
+    }
     omp_config::change_and_commit(
         &provider.id,
         Some(&provider.settings_config),
         Change::ReplaceIfPresent,
         |_| {
-            state.db.save_provider("omp", &provider)?;
+            state.db.save_provider(&AppType::Omp, &provider)?;
             Ok(true)
         },
     )
@@ -110,19 +119,19 @@ pub(super) fn update(
 pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     omp_config::change_and_commit(id, None, Change::Remove, |_| {
-        state.db.delete_provider("omp", id)
+        state.db.delete_provider(&AppType::Omp, id)
     })
 }
 pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     let mut provider = state
         .db
-        .get_provider_by_id(id, "omp")?
+        .get_provider_by_id(id, &AppType::Omp)?
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     omp_config::change_and_commit(id, None, Change::Remove, |old| {
         if let Some(config) = old {
             provider.settings_config = config;
-            state.db.save_provider("omp", &provider)?;
+            state.db.save_provider(&AppType::Omp, &provider)?;
         }
         Ok(())
     })
@@ -131,11 +140,11 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
     let mut provider = state
         .db
-        .get_provider_by_id(id, "omp")?
+        .get_provider_by_id(id, &AppType::Omp)?
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     if let Some(native) = omp_config::get_providers()?.get(id) {
         provider.settings_config = native.clone();
-        state.db.save_provider("omp", &provider)?;
+        state.db.save_provider(&AppType::Omp, &provider)?;
         return Ok(SwitchResult::default());
     }
     ProviderService::validate_provider_settings(&AppType::Omp, &provider)?;
@@ -189,7 +198,7 @@ mod tests {
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         let baseline = provider();
         add(&state, baseline.clone(), true).unwrap();
-        state.db.save_provider("pi", &baseline).unwrap();
+        state.db.save_provider(&AppType::Pi, &baseline).unwrap();
 
         let mut external = baseline.settings_config.clone();
         external["apiKey"] = json!("rotated-outside");
@@ -228,7 +237,7 @@ mod tests {
         );
         let pi = state
             .db
-            .get_provider_by_id(&baseline.id, "pi")
+            .get_provider_by_id(&baseline.id, &AppType::Pi)
             .unwrap()
             .unwrap();
         assert_eq!(pi.settings_config, baseline.settings_config);

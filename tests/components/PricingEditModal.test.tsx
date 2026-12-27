@@ -7,7 +7,7 @@ import type { ModelPricing } from "@/types/usage";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, options?: string | { defaultValue?: string }) =>
-      typeof options === "string" ? options : options?.defaultValue ?? key,
+      typeof options === "string" ? options : (options?.defaultValue ?? key),
   }),
 }));
 
@@ -57,13 +57,38 @@ const PRICE_FIELDS = [
 ] as const;
 
 describe("PricingEditModal", () => {
+  it("keeps manual editing available and waits for a catalog before showing import", () => {
+    const { rerender } = render(
+      <PricingEditModal open model={model} onClose={() => {}} isNew />,
+    );
+    expect(screen.getByLabelText("模型 ID")).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /导入/ }),
+    ).not.toBeInTheDocument();
+    rerender(
+      <PricingEditModal
+        open
+        model={model}
+        onClose={() => {}}
+        isNew
+        source="modelinfo.dev"
+      />,
+    );
+    expect(
+      screen.getByText("从 modelinfo.dev 导入", { selector: "button" }),
+    ).toBeEnabled();
+  });
+
   it("all price inputs have step=0.0001", () => {
     render(<PricingEditModal open model={model} onClose={() => {}} />);
 
     for (const { id } of PRICE_FIELDS) {
-      const input = screen.getByLabelText(/每百万 tokens/ as unknown as string, {
-        selector: `#${id}`,
-      }) as HTMLInputElement;
+      const input = screen.getByLabelText(
+        /每百万 tokens/ as unknown as string,
+        {
+          selector: `#${id}`,
+        },
+      ) as HTMLInputElement;
       expect(input).toHaveAttribute("step", "0.0001");
     }
   });
@@ -79,9 +104,7 @@ describe("PricingEditModal", () => {
   });
 
   it("allows user to input sub-cent prices via change event", () => {
-    render(
-      <PricingEditModal open model={model} onClose={() => {}} isNew />,
-    );
+    render(<PricingEditModal open model={model} onClose={() => {}} isNew />);
 
     const cacheReadInput = document.getElementById(
       "cacheReadCost",

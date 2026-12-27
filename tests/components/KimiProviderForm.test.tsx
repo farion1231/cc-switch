@@ -4,11 +4,16 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { KimiProviderForm } from "@/components/providers/forms/KimiProviderForm";
-import { kimiProviderPresets } from "@/config/kimiProviderPresets";
-import { MODELS_DEV_API_URL } from "@/lib/modelsDev";
+import { parse as parseToml } from "smol-toml";
+import {
+  kimiProviderPresets,
+  type KimiProviderConfig,
+} from "@/config/kimiProviderPresets";
+import { kimiConfigToToml } from "@/components/providers/forms/helpers/kimiToml";
 import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -80,7 +85,7 @@ function setup(
 }
 
 describe("KimiProviderForm", () => {
-  it.each(["import", "json"] as const)(
+  it.each(["import", "toml"] as const)(
     "preserves native capabilities from %s without exposing audio or video controls",
     async (source) => {
       const nativeConfig = structuredClone(config);
@@ -118,10 +123,18 @@ describe("KimiProviderForm", () => {
         undefined,
         source === "import" ? native : config,
       );
-      if (source === "json") {
-        fireEvent.change(screen.getByLabelText("provider.configJson"), {
-          target: { value: JSON.stringify(native) },
-        });
+      if (source === "toml") {
+        fireEvent.change(
+          screen.getByLabelText("providerForm.nativeConfig.title"),
+          {
+            target: {
+              value: kimiConfigToToml(
+                native as KimiProviderConfig,
+                "managed:kimi-code",
+              ),
+            },
+          },
+        );
       }
       expandModels();
       expect(
@@ -335,6 +348,29 @@ describe("KimiProviderForm", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps provider key composition local until the IME commits", () => {
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <KimiProviderForm
+          appId="kimi"
+          submitLabel="Save"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const key = screen.getByLabelText("opencode.providerKey");
+
+    fireEvent.compositionStart(key);
+    fireEvent.change(key, { target: { value: "Te好st" } });
+    // The IME still owns the marked text; normalizing it here would replace the
+    // composition range and duplicate the typed letters.
+    expect(key).toHaveValue("Te好st");
+
+    fireEvent.compositionEnd(key, { data: "Te好st" });
+    expect(key).toHaveValue("test");
+  });
+
   it("flags a preset whose provider key collides with an existing card", async () => {
     const user = userEvent.setup();
     const selected = kimiProviderPresets.find(
@@ -373,29 +409,156 @@ describe("KimiProviderForm", () => {
     );
   });
 
-  it("blocks invalid JSON until the editor is corrected", () => {
-    const submit = setup();
-    const editor = screen.getByLabelText("provider.configJson");
-    fireEvent.change(editor, { target: { value: "{" } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(submit).not.toHaveBeenCalled();
+  it("shows this provider's tables in config.toml layout", () => {
+    setup();
+    const text = (
+      screen.getByLabelText(
+        "providerForm.nativeConfig.title",
+      ) as HTMLTextAreaElement
+    ).value;
+    expect(text).toContain('[providers."managed:kimi-code"]');
+    expect(text).toContain('[models."kimi-code/k3"]');
+    expect(parseToml(text)).toEqual({
+      providers: { "managed:kimi-code": config.provider },
+      models: config.models,
+    });
   });
 
-  it("requires at least one model with a positive context length", () => {
-    setup();
+  it.each([
+    ["broken syntax", "[providers", "providerForm.nativeConfig.invalid"],
+    [
+      "another provider's table",
+      '[providers.other]\ntype = "openai"\n',
+      "kimi.configTomlScope",
+    ],
+    [
+      "a global setting",
+      `default_model = "kimi-code/k3"\n${kimiConfigToToml(config as KimiProviderConfig, "managed:kimi-code")}`,
+      "kimi.configTomlScope",
+    ],
+    [
+      "a model without context size",
+      '[providers."managed:kimi-code"]\ntype = "kimi"\n\n[models.x]\nmodel = "k3"\n',
+      "kimi.configTomlSchema",
+    ],
+  ])("blocks %s until the TOML is corrected", async (_, value, message) => {
+    const submit = setup();
+    const editor = screen.getByLabelText("providerForm.nativeConfig.title");
+    fireEvent.change(editor, { target: { value } });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "kimi-settings-config",
+    );
+    fireEvent.change(editor, {
+      target: {
+        value: kimiConfigToToml(
+          config as KimiProviderConfig,
+          "managed:kimi-code",
+        ),
+      },
+    });
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  });
+
+  it("requires at least one model with a positive context length", async () => {
+    const submit = setup();
+    const save = screen.getByRole("button", { name: "Save" });
     expandModels();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "0" },
-    });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "262144" },
-    });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "0" },
+      },
+    );
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-context-kimi-code/k3",
+      "providerForm.validation.contextWindowRequired",
+    );
+    // 收起来以后点保存，会重新展开再跳过去
+    expandModels();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-context-kimi-code/k3",
+      "providerForm.validation.contextWindowRequired",
+    );
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "262144" },
+      },
+    );
+    expect(
+      screen.queryByText("providerForm.validation.contextWindowRequired"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "common.delete" }));
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-add-model",
+      "opencode.modelsRequired",
+    );
+  });
+
+  it("shows missing fields only after a save click and focuses the first one", async () => {
+    const submit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <KimiProviderForm
+          appId="kimi"
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    const missing = [
+      "opencode.providerKeyRequired",
+      "providerForm.fillSupplierName",
+      "providerForm.validation.apiKeyRequired",
+      "providerForm.validation.urlRequired",
+      "opencode.modelsRequired",
+    ];
+    for (const message of missing)
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-provider-key",
+      "opencode.providerKeyRequired",
+    );
+    // 一次把所有没填的都标出来
+    for (const message of missing)
+      expect(screen.getByText(message)).toBeInTheDocument();
+
+    // 补好一处，红字就地消失，再点跳到下一处
+    fireEvent.change(document.getElementById("kimi-provider-key")!, {
+      target: { value: "mine" },
+    });
+    expect(
+      screen.queryByText("opencode.providerKeyRequired"),
+    ).not.toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "name",
+      "providerForm.fillSupplierName",
+    );
+
+    // 换个预设等于重新填，之前的红字不带过去
+    fireEvent.click(
+      screen.getByRole("button", { name: kimiProviderPresets[0].name }),
+    );
+    expect(
+      screen.queryByText("providerForm.validation.apiKeyRequired"),
+    ).not.toBeInTheDocument();
   });
 
   it("adds fetched models and fills their window and capabilities from models.dev", async () => {
@@ -412,19 +575,21 @@ describe("KimiProviderForm", () => {
           ]);
         },
       ),
-      http.get(MODELS_DEV_API_URL, () =>
-        HttpResponse.json({
-          example: {
-            api: "https://api.example.com/v1",
-            models: {
-              "model-x": {
-                limit: { context: 123456 },
-                reasoning: true,
-                modalities: { input: ["text", "image"], output: ["text"] },
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.json(
+          JSON.stringify({
+            example: {
+              api: "https://api.example.com/v1",
+              models: {
+                "model-x": {
+                  limit: { context: 123456 },
+                  reasoning: true,
+                  modalities: { input: ["text", "image"], output: ["text"] },
+                },
               },
             },
-          },
-        }),
+          }),
+        ),
       ),
     );
     const submit = vi.fn();
@@ -466,9 +631,14 @@ describe("KimiProviderForm", () => {
     });
     await waitFor(() =>
       expect(
-        JSON.parse(
-          (screen.getByLabelText("provider.configJson") as HTMLTextAreaElement)
-            .value,
+        (
+          parseToml(
+            (
+              screen.getByLabelText(
+                "providerForm.nativeConfig.title",
+              ) as HTMLTextAreaElement
+            ).value,
+          ) as { models: Record<string, { max_context_size: number }> }
         ).models["acme/model-x"].max_context_size,
       ).toBe(123456),
     );

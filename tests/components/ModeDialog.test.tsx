@@ -16,6 +16,7 @@ const renderExit = (
     app: "claude",
     state: { kind: "exit" },
     active: "route",
+    routingOn: true,
     providers: [provider("kimi", "Kimi"), provider("deepseek", "DeepSeek")],
     directId: "kimi",
     eligibleIds: ["kimi", "deepseek"],
@@ -55,9 +56,7 @@ describe("ModeDialog exit", () => {
       screen.getByRole("button", { name: "mode.dialog.confirmDirect" }),
     );
 
-    await waitFor(() =>
-      expect(props.onExit).toHaveBeenCalledWith("deepseek"),
-    );
+    await waitFor(() => expect(props.onExit).toHaveBeenCalledWith("deepseek"));
   });
 
   it("keeps the dialog open and shows the error when leaving fails", async () => {

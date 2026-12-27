@@ -4,17 +4,22 @@ pub mod content;
 pub(crate) mod hermes_wsl;
 pub mod model;
 pub mod providers;
+pub mod search;
+mod search_revision;
 pub mod terminal;
 
+use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codex, dsh, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
+    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
+    openclaw, opencode, pi, qoder, stepcode, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,51 +63,113 @@ pub struct DeleteSessionOutcome {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let (r1, r2, r3, r4, r5, r6, r7, r8, r9) = std::thread::scope(|s| {
-        let h1 = s.spawn(codex::scan_sessions);
-        let h2 = s.spawn(claude::scan_sessions);
-        let h3 = s.spawn(opencode::scan_sessions);
-        let h4 = s.spawn(openclaw::scan_sessions);
-        let h5 = s.spawn(gemini::scan_sessions);
-        let h6 = s.spawn(hermes::scan_sessions);
-        let h7 = s.spawn(grokbuild::scan_sessions);
-        let h8 = s.spawn(pi::scan_sessions);
-        let h9 = s.spawn(omp::scan_sessions);
-        (
-            h1.join().unwrap_or_default(),
-            h2.join().unwrap_or_default(),
-            h3.join().unwrap_or_default(),
-            h4.join().unwrap_or_default(),
-            h5.join().unwrap_or_default(),
-            h6.join().unwrap_or_default(),
-            h7.join().unwrap_or_default(),
-            h8.join().unwrap_or_default(),
-            h9.join().unwrap_or_default(),
-        )
+    let scan = scan_sessions_with_status();
+    let sessions = scan.sessions.clone();
+    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+    sessions
+}
+
+// The index request follows list_sessions. Reuse that scan once, including its
+// completeness flags; enabling from a cached page or a queued rerun scans afresh.
+static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
+    LazyLock::new(|| Mutex::new(None));
+const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
+
+pub(crate) fn scan_for_index() -> SessionScan {
+    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_sessions_with_status)
+}
+
+fn take_recent_scan(
+    slot: &Mutex<Option<(Instant, SessionScan)>>,
+    now: Instant,
+) -> Option<SessionScan> {
+    slot.lock_recover()
+        .take()
+        .filter(|(created, _)| now.saturating_duration_since(*created) <= SCAN_REUSE_WINDOW)
+        .map(|(_, scan)| scan)
+}
+
+pub(crate) struct SessionScan {
+    pub sessions: Vec<SessionMeta>,
+    pub complete_providers: HashSet<String>,
+}
+
+type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
+
+/// 各应用的会话扫描器。来源 ID 就是应用 ID（`AppType::as_str`）。
+fn scanners() -> [(&'static str, Scanner); 19] {
+    [
+        ("codex", codex::scan_sessions_with_status),
+        ("claude", claude::scan_sessions_with_status),
+        ("opencode", opencode::scan_sessions_with_status),
+        ("openclaw", openclaw::scan_sessions_with_status),
+        ("gemini", gemini::scan_sessions_with_status),
+        ("hermes", hermes::scan_sessions_with_status),
+        ("grokbuild", grokbuild::scan_sessions_with_status),
+        ("pi", pi::scan_sessions_with_status),
+        ("omp", omp::scan_sessions_with_status),
+        ("stepcode", stepcode::scan_sessions_with_status),
+        ("mcode", mcode::scan_sessions_with_status),
+        ("copilot", copilot::scan_sessions_with_status),
+        // 国际版和国内版的会话都归在 qoder 下
+        ("qoder", qoder::scan_sessions_with_status),
+        // 以下来源的扫描还不报告读取失败，按完整处理
+        ("kimi", |_| kimi::scan_sessions()),
+        ("dsh", |_| dsh::scan_sessions()),
+        ("agy", |_| agy::scan_sessions()),
+        ("workbuddy", |_| workbuddy::scan_sessions()),
+        ("codebuddy", |_| codebuddy::scan_sessions()),
+        ("zcode", |_| zcode::scan_sessions()),
+    ]
+}
+
+/// 停用的应用不扫、会话功能关着时全都不扫：不读它的会话文件。它也不进 `complete_providers`，正文索引里已有的条目
+/// 原样留着，重新启用后的下一次扫描再对账。
+fn provider_enabled(provider: &str) -> bool {
+    provider
+        .parse::<crate::app_config::AppType>()
+        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
+        .unwrap_or(true)
+}
+
+pub(crate) fn scan_sessions_with_status() -> SessionScan {
+    use providers::utils::ScanStatus;
+    let mut scan = SessionScan {
+        sessions: Vec::new(),
+        complete_providers: HashSet::new(),
+    };
+    std::thread::scope(|scope| {
+        // 启用名单在当前线程上先筛好，再开扫描线程
+        let handles: Vec<_> = scanners()
+            .into_iter()
+            .filter(|(provider, _)| provider_enabled(provider))
+            .map(|(provider, scanner)| {
+                (
+                    provider,
+                    scope.spawn(move || {
+                        let mut status = ScanStatus::default();
+                        let sessions = scanner(&mut status);
+                        (sessions, status)
+                    }),
+                )
+            })
+            .collect();
+        for (provider, handle) in handles {
+            // A failed worker is not evidence that all its sessions were deleted.
+            if let Ok((sessions, status)) = handle.join() {
+                scan.sessions.extend(sessions);
+                if !status.incomplete {
+                    scan.complete_providers.insert(provider.to_string());
+                }
+            }
+        }
     });
-
-    let mut sessions = Vec::new();
-    sessions.extend(r1);
-    sessions.extend(r2);
-    sessions.extend(r3);
-    sessions.extend(r4);
-    sessions.extend(r5);
-    sessions.extend(r6);
-    sessions.extend(r7);
-    sessions.extend(r8);
-    sessions.extend(r9);
-    sessions.extend(mcode::scan_sessions());
-    sessions.extend(kimi::scan_sessions());
-    sessions.extend(dsh::scan_sessions());
-    sessions.extend(agy::scan_sessions());
-
-    sessions.sort_by(|a, b| {
+    scan.sessions.sort_by(|a, b| {
         let a_ts = a.last_active_at.or(a.created_at).unwrap_or(0);
         let b_ts = b.last_active_at.or(b.created_at).unwrap_or(0);
         b_ts.cmp(&a_ts)
     });
-
-    sessions
+    scan
 }
 
 pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<SessionMessage>, String> {
@@ -115,6 +182,13 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     }
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
         return hermes::load_messages_sqlite(source_path);
+    }
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return openclaw::load_messages_sqlite(source_path);
+    }
+    // ZCode 的会话源形如 `zcode:<sessionId>`，读的是自己的 SQLite
+    if provider_id == "zcode" {
+        return zcode::load_messages(source_path);
     }
 
     let path = Path::new(source_path);
@@ -130,7 +204,12 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         "pi" => pi::load_messages(path),
         "kimi" => kimi::load_messages(path),
         "omp" => omp::load_messages(path),
+        "stepcode" => stepcode::load_messages(path),
+        "copilot" => copilot::load_messages(path),
+        "codebuddy" => codebuddy::load_messages(path),
         "dsh" => dsh::load_messages(path),
+        "workbuddy" => workbuddy::load_messages(path),
+        "qoder" => qoder::load_messages(path),
         _ => Err(format!("Unsupported provider: {provider_id}")),
     }
 }
@@ -166,9 +245,15 @@ pub fn delete_session(
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    if let Ok(app) = provider_id.parse::<crate::app_config::AppType>() {
+        crate::scope::Feature::Sessions
+            .require_for(&app)
+            .map_err(|e| e.to_string())?;
+    }
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
         cache::global().remove(provider_id, source_path);
+        search::forget_source(provider_id, source_path);
     }
     Ok(deleted)
 }
@@ -183,15 +268,22 @@ fn delete_session_source(
             "Delete this session in DeepSeek Harness to keep its native history consistent".into(),
         );
     }
-    if provider_id == "kimi" {
+    if provider_id == "copilot" {
         return Err(
-            "Delete this session in Kimi Code to keep its session index and history consistent"
+            "Delete this session in GitHub Copilot CLI to keep its session store and history consistent"
                 .into(),
         );
     }
-    if provider_id == "agy" {
+    if provider_id == "workbuddy" {
+        // WorkBuddy 自己的会话列表在 workbuddy.db 和 sessions/ 里，只删 jsonl 会让它的索引失效。
         return Err(
-            "Delete this session in Antigravity to keep its binary store and summaries consistent"
+            "Delete this session in WorkBuddy to keep its session list and history consistent"
+                .into(),
+        );
+    }
+    if provider_id == "codebuddy" {
+        return Err(
+            "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript"
                 .into(),
         );
     }
@@ -199,6 +291,22 @@ fn delete_session_source(
         return Err(
             "Delete this session in MCode so its runtime state and history are removed together"
                 .into(),
+        );
+    }
+    if provider_id == "qoder" {
+        return Err(
+            "Delete this session in Qoder CLI so its session state and history stay consistent"
+                .into(),
+        );
+    }
+    if provider_id == "zcode" {
+        return Err(
+            "Delete this session in ZCode so its history and usage records stay consistent".into(),
+        );
+    }
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return Err(
+            "Delete this session in OpenClaw so its database and archives stay consistent".into(),
         );
     }
     // SQLite sessions bypass the file-based deletion path
@@ -242,6 +350,9 @@ fn delete_session_with_roots(
         "hermes" => hermes::delete_session(&validated_root, &validated_source, session_id),
         "pi" => pi::delete_session(&validated_root, &validated_source, session_id),
         "omp" => omp::delete_session(&validated_root, &validated_source, session_id),
+        "stepcode" => stepcode::delete_session(&validated_root, &validated_source, session_id),
+        "kimi" => kimi::delete_session(&validated_root, &validated_source, session_id),
+        "agy" => agy::delete_session(&validated_root, &validated_source, session_id),
         _ => Err(format!("Unsupported provider: {provider_id}")),
     }
 }
@@ -257,9 +368,14 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "hermes" => vec![crate::hermes_config::get_hermes_dir().join("sessions")],
         "pi" => pi::session_roots(),
         "kimi" => kimi::session_roots(),
+        "codebuddy" => codebuddy::session_roots(),
         "dsh" => dsh::session_roots(),
+        "workbuddy" => workbuddy::session_roots(),
         "agy" => agy::session_roots(),
         "omp" => omp::session_roots(),
+        "stepcode" => stepcode::session_roots(),
+        "copilot" => copilot::session_roots(),
+        "qoder" => qoder::session_roots(),
         _ => return Err(format!("Unsupported provider: {provider_id}")),
     };
 
@@ -313,7 +429,64 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_config::AppType;
     use tempfile::tempdir;
+
+    #[test]
+    fn disabled_apps_are_not_scanned_and_their_sessions_cannot_be_deleted() {
+        // 每个扫描器的来源 ID 都得是应用 ID，否则按启用过滤会悄悄放过它
+        for (provider, _) in scanners() {
+            let app: AppType = provider.parse().expect(provider);
+            assert_eq!(app.as_str(), provider);
+        }
+
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Codex]);
+        let scanned: Vec<_> = scanners()
+            .into_iter()
+            .map(|(provider, _)| provider)
+            .filter(|provider| provider_enabled(provider))
+            .collect();
+        assert_eq!(scanned, ["codex"]);
+
+        // 停用的应用在动任何文件之前就拒绝：这个路径并不存在，放行的话报的是别的错
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("Claude Code"), "{error}");
+        assert!(error.contains("not enabled"), "{error}");
+    }
+
+    #[test]
+    fn nothing_is_scanned_or_deleted_while_the_sessions_feature_is_off() {
+        let _features = crate::scope::disable_features_for_test(&[crate::scope::Feature::Sessions]);
+        assert!(scanners()
+            .into_iter()
+            .all(|(provider, _)| !provider_enabled(provider)));
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("Sessions is turned off"), "{error}");
+    }
+
+    #[test]
+    fn index_reuses_a_fresh_scan_once_and_preserves_incomplete_providers() {
+        let now = Instant::now();
+        let slot = Mutex::new(Some((
+            now,
+            SessionScan {
+                sessions: Vec::new(),
+                // Claude failed; Codex really has no sessions. These flags must
+                // survive reuse so only Codex's old index is eligible for pruning.
+                complete_providers: HashSet::from(["codex".into()]),
+            },
+        )));
+        let scan = take_recent_scan(&slot, now).unwrap();
+        assert!(scan.sessions.is_empty());
+        assert_eq!(scan.complete_providers, HashSet::from(["codex".into()]));
+        assert!(take_recent_scan(&slot, now).is_none());
+
+        *slot.lock().unwrap() = Some((now, scan));
+        assert!(
+            take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()
+        );
+        assert!(slot.lock().unwrap().is_none());
+    }
 
     fn write_codex_session(path: &Path, session_id: &str) {
         std::fs::write(

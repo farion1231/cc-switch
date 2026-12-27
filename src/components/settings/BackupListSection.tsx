@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,11 +31,16 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 interface BackupListSectionProps {
   backupIntervalHours?: number;
   backupRetainCount?: number;
+  backupMaxTotalMb?: number;
   onSettingsChange: (updates: {
     backupIntervalHours?: number;
     backupRetainCount?: number;
+    backupMaxTotalMb?: number;
   }) => void;
 }
+
+/** Size limit choices in GB; 0 means unlimited (the default). */
+const MAX_TOTAL_GB_OPTIONS = [1, 2, 5, 10, 20];
 
 function formatBackupDate(isoString: string): string {
   try {
@@ -63,6 +68,7 @@ function getDisplayName(filename: string): string {
 export function BackupListSection({
   backupIntervalHours,
   backupRetainCount,
+  backupMaxTotalMb,
   onSettingsChange,
 }: BackupListSectionProps) {
   const { t } = useTranslation();
@@ -92,16 +98,19 @@ export function BackupListSection({
   const handleRestore = async () => {
     if (!confirmFilename) return;
     try {
-      const safetyId = await restore(confirmFilename);
+      const { backupId: safetyId, warning } = await restore(confirmFilename);
       setConfirmFilename(null);
-      toast.success(
+      const safetyDetail = safetyId
+        ? `${t("settings.backupManager.safetyBackupId", { defaultValue: "Safety Backup ID" })}: ${safetyId}`
+        : undefined;
+      const notify = warning ? toast.warning : toast.success;
+      notify(
         t("settings.backupManager.restoreSuccess", {
           defaultValue: "Restore successful! Safety backup created",
         }),
         {
-          description: safetyId
-            ? `${t("settings.backupManager.safetyBackupId", { defaultValue: "Safety Backup ID" })}: ${safetyId}`
-            : undefined,
+          description:
+            [safetyDetail, warning].filter(Boolean).join("\n") || undefined,
           duration: 6000,
           closeButton: true,
         },
@@ -169,6 +178,7 @@ export function BackupListSection({
 
   const intervalValue = String(backupIntervalHours ?? 24);
   const retainValue = String(backupRetainCount ?? 10);
+  const maxTotalValue = String(backupMaxTotalMb ?? 0);
 
   return (
     <div className="space-y-4">
@@ -186,7 +196,12 @@ export function BackupListSection({
               onSettingsChange({ backupIntervalHours: Number(v) })
             }
           >
-            <SelectTrigger className="h-9">
+            <SelectTrigger
+              className="h-9"
+              aria-label={t("settings.backupManager.intervalLabel", {
+                defaultValue: "Auto-backup Interval",
+              })}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -241,7 +256,12 @@ export function BackupListSection({
               onSettingsChange({ backupRetainCount: Number(v) })
             }
           >
-            <SelectTrigger className="h-9">
+            <SelectTrigger
+              className="h-9"
+              aria-label={t("settings.backupManager.retainLabel", {
+                defaultValue: "Backup Retention",
+              })}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -253,6 +273,51 @@ export function BackupListSection({
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label className="text-sm">
+              {t("settings.backupManager.maxTotalLabel", {
+                defaultValue: "Backup Size Limit",
+              })}
+            </Label>
+            <Select
+              value={maxTotalValue}
+              onValueChange={(v) =>
+                onSettingsChange({ backupMaxTotalMb: Number(v) })
+              }
+            >
+              <SelectTrigger
+                className="h-9"
+                aria-label={t("settings.backupManager.maxTotalLabel", {
+                  defaultValue: "Backup Size Limit",
+                })}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">
+                  {t("settings.backupManager.maxTotalUnlimited", {
+                    defaultValue: "No limit",
+                  })}
+                </SelectItem>
+                {MAX_TOTAL_GB_OPTIONS.map((gb) => (
+                  <SelectItem key={gb} value={String(gb * 1024)}>
+                    {`${gb} GB`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <p className="text-xs text-fg-2">
+          {t("settings.backupManager.maxTotalHint", {
+            defaultValue:
+              "Off by default. When set, the oldest backups are deleted once the backups folder grows past this size. The newest backup and any backup used by a restore are always kept, so the folder can stay above the limit when a single backup is larger. Applies at the next backup or the daily maintenance run.",
+          })}
+        </p>
       </div>
 
       {/* Backup list */}
@@ -330,24 +395,26 @@ export function BackupListSection({
                         autoFocus
                         disabled={isRenaming}
                       />
-                      <Button
+                      <IconButton
+                        label={t("common.confirm")}
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6 shrink-0"
                         onClick={handleConfirmRename}
                         disabled={isRenaming || !editValue.trim()}
                       >
-                        <Check className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
+                        <Check aria-hidden="true" className="h-3.5 w-3.5" />
+                      </IconButton>
+                      <IconButton
+                        label={t("common.cancel")}
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6 shrink-0"
                         onClick={handleCancelRename}
                         disabled={isRenaming}
                       >
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
+                        <X aria-hidden="true" className="h-3.5 w-3.5" />
+                      </IconButton>
                     </div>
                   ) : (
                     <>

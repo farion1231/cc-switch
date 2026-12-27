@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -58,7 +59,6 @@ describe("RequestLogTable", () => {
     const { rerender } = render(
       <RequestLogTable
         range={initialRange}
-        rangeLabel="Today"
         appType="all"
         refreshIntervalMs={0}
       />,
@@ -76,12 +76,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={nextRange}
-        rangeLabel="Custom"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={nextRange} appType="all" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {
@@ -97,12 +92,7 @@ describe("RequestLogTable", () => {
   it("resets pagination when the dashboard app filter changes", async () => {
     const range: UsageRangeSelection = { preset: "today" };
     const { rerender } = render(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="all" refreshIntervalMs={0} />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
@@ -117,12 +107,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="claude"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="claude" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {
@@ -194,7 +179,7 @@ describe("RequestLogTable", () => {
     });
   });
 
-  it("shows exact speed for routed requests and an estimate for timed session logs", () => {
+  it("shows exact speed for routed requests and an estimate for timed session logs", async () => {
     const base = {
       providerId: "p1",
       providerName: "DeepSeek",
@@ -202,6 +187,7 @@ describe("RequestLogTable", () => {
       model: "deepseek-v4-pro",
       costMultiplier: "1",
       inputTokens: 1_000,
+      freshInputTokens: 1_000,
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       inputCostUsd: "0",
@@ -220,6 +206,8 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "fast",
+            requestModel: "requested-model",
+            reasoningEffort: "xhigh",
             outputTokens: 1_100,
             latencyMs: 12_900,
             firstTokenMs: 1_800,
@@ -228,6 +216,7 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "short",
+            reasoningEffort: "none",
             outputTokens: 64,
             latencyMs: 2_400,
             firstTokenMs: 1_900,
@@ -244,11 +233,12 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "session-estimated",
+            reasoningEffort: "high",
             outputTokens: 900,
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // 会话日志推出了首字：首字带 ≈，速度减去首字，900 token / 6.7 s ≈ 134
           {
             ...base,
             requestId: "session-first-token",
@@ -285,6 +275,43 @@ describe("RequestLogTable", () => {
 
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(6);
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers[3]).toHaveTextContent("usage.model");
+    expect(headers[4]).toHaveTextContent("usage.reasoningEffort");
+    expect(headers).toHaveLength(11);
+    // 没记录的显示「—」；明确关闭的照原样显示 none
+    expect(rows.map((row) => row.children[4].textContent)).toEqual([
+      "xhigh",
+      "none",
+      "—",
+      "high",
+      "—",
+      "—",
+    ]);
+    const user = userEvent.setup();
+    for (const [index, effort] of [
+      [0, "xhigh"],
+      [1, "none"],
+      [3, "high"],
+    ] as const) {
+      const model = rows[index].children[3].firstElementChild as HTMLElement;
+      expect(model).not.toHaveAttribute("title");
+      await user.hover(model);
+      const tip = await screen.findByRole("tooltip");
+      expect(
+        within(tip).getByText(
+          index === 0 ? `requested-model → ${base.model}` : base.model,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(tip).getByText(`usage.reasoningEffort: ${effort}`),
+      ).toBeInTheDocument();
+      await user.unhover(model);
+    }
+    expect(rows[2].children[3].firstElementChild).toHaveAttribute(
+      "title",
+      base.model,
+    );
     // 最后两列：速度、首字
     const speedCell = (row: HTMLElement) =>
       row.children[row.children.length - 2];
@@ -303,7 +330,7 @@ describe("RequestLogTable", () => {
       "usage.estimatedTimingTip",
     );
     expect(firstTokenCell(rows[3])).toHaveTextContent("—");
-    expect(speedCell(rows[4])).toHaveTextContent("≈90tok/s");
+    expect(speedCell(rows[4])).toHaveTextContent("≈134tok/s");
     expect(firstTokenCell(rows[4])).toHaveTextContent("≈3.3s");
     expect(firstTokenCell(rows[4])).toHaveAttribute(
       "title",
@@ -322,6 +349,19 @@ describe("RequestLogTable", () => {
       screen.getByRole("columnheader", { name: /usage.speed/ }),
     ).toBeInTheDocument();
 
+    const speedHelpBtn = screen.getByRole("button", {
+      name: "usage.speedHelpTitle",
+    });
+    expect(speedHelpBtn).toHaveAccessibleDescription(
+      "usage.speedHelp usage.metricHelpRoutedLabel usage.speedHelpRouted usage.metricHelpEstimatedLabel usage.speedHelpEstimated",
+    );
+    const firstTokenHelpBtn = screen.getByRole("button", {
+      name: "usage.firstTokenHelpTitle",
+    });
+    expect(firstTokenHelpBtn).toHaveAccessibleDescription(
+      "usage.firstTokenHelp usage.metricHelpRoutedLabel usage.firstTokenHelpRouted usage.metricHelpEstimatedLabel usage.firstTokenHelpEstimated",
+    );
+
     fireEvent.click(rows[1]);
     expect(onOpenDetail).toHaveBeenCalledWith("short");
   });
@@ -338,6 +378,7 @@ describe("RequestLogTable", () => {
             model: "kimi-k2.6",
             costMultiplier: "1",
             inputTokens: 10,
+            freshInputTokens: 10,
             outputTokens: 10,
             cacheReadTokens: 0,
             cacheCreationTokens: 0,
@@ -372,6 +413,57 @@ describe("RequestLogTable", () => {
     expect(appShortName("claude-desktop")).toBe("Desktop");
     expect(appShortName("unknown-app")).toBe("unknown-app");
   });
+
+  it("shows fresh input net of both cache reads and cache writes", () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            requestId: "codex-cache-write",
+            providerId: "p1",
+            providerName: "OpenAI",
+            appType: "codex",
+            model: "gpt-6-sol",
+            costMultiplier: "1",
+            inputTokens: 1_000,
+            freshInputTokens: 100,
+            outputTokens: 50,
+            cacheReadTokens: 300,
+            cacheCreationTokens: 600,
+            inputCostUsd: "0",
+            outputCostUsd: "0",
+            cacheReadCostUsd: "0",
+            cacheCreationCostUsd: "0",
+            totalCostUsd: "0.01",
+            isStreaming: true,
+            statusCode: 200,
+            latencyMs: 0,
+            createdAt: Math.floor(Date.now() / 1000),
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+
+    const freshInputColumn = screen
+      .getAllByRole("columnheader")
+      .findIndex((th) => th.textContent?.startsWith("usage.freshInput"));
+    const freshInputCell = screen.getAllByRole("row")[1].querySelectorAll("td")[
+      freshInputColumn
+    ];
+    expect(freshInputCell).toHaveTextContent("100");
+    expect(freshInputCell).toHaveAttribute(
+      "title",
+      "100 (usage.rawInputLabel: 1,000)",
+    );
+  });
 });
 
 describe("RequestLogTable optional columns", () => {
@@ -380,7 +472,11 @@ describe("RequestLogTable optional columns", () => {
     providerName: "DeepSeek",
     model: "m",
     costMultiplier: "1",
+    inputTokens: 0,
+    freshInputTokens: 0,
     outputTokens: 10,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
     inputCostUsd: "0",
     outputCostUsd: "0",
     cacheReadCostUsd: "0",
@@ -409,6 +505,42 @@ describe("RequestLogTable optional columns", () => {
     useRequestLogsMock.mockReset();
   });
 
+  it("distinguishes unreported Antigravity stream usage from zero cost", () => {
+    const id = "agy:s:1";
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            appType: "agy",
+            model: id,
+            requestId: id,
+            outputTokens: 0,
+            statusCode: 429,
+            latencyMs: 400,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={allColumns}
+      />,
+    );
+    screen.getByTitle(id).setAttribute("data-request", id);
+    const cell = cellsOf(id);
+    expect(cell("usage.cost")).toHaveTextContent("common.unknown");
+    expect(cell("usage.freshInput")).toHaveTextContent("—");
+    expect(cell("usage.outputTokens")).toHaveTextContent("—");
+    expect(cell("usage.statusCode")).toHaveTextContent("429");
+  });
+
   it("shows only the default columns unless told otherwise", () => {
     useRequestLogsMock.mockReturnValue({
       data: { data: [], total: 0, page: 0, pageSize: 20 },
@@ -420,9 +552,103 @@ describe("RequestLogTable optional columns", () => {
     const headers = screen
       .getAllByRole("columnheader")
       .map((th) => th.textContent);
-    expect(headers).toHaveLength(10);
+    expect(headers).toHaveLength(11);
     expect(headers).not.toContain("usage.logColumns.hitRate");
-    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
+    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "11");
+  });
+
+  it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            requestId: "both",
+            appType: "codex",
+            costMultiplier: "3",
+            totalCostUsd: "0.5",
+            pricingTier: "fast,long_context",
+          },
+          {
+            ...base,
+            requestId: "plain",
+            appType: "codex",
+            totalCostUsd: "0.5",
+          },
+        ].map((log) => ({ ...log, model: log.requestId })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["both", "plain"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    // Fast 是模型名后的闪电，长上下文是费用后的叠层图标
+    expect(
+      within(cellsOf("both")("usage.model")).getByRole("img", {
+        name: "usage.fastMode",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(cellsOf("plain")("usage.model")).queryByRole("img"),
+    ).toBeNull();
+
+    const both = cellsOf("both")("usage.cost");
+    const layers = within(both).getByRole("img", { name: "usage.longContext" });
+    expect(
+      within(cellsOf("plain")("usage.cost")).queryByRole("img"),
+    ).toBeNull();
+
+    await userEvent.setup().hover(layers);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("usage.fastMode ×2");
+    expect(tip).toHaveTextContent("usage.longContext: usage.longContextRate");
+    expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");
+  });
+
+  it("marks DeepSeek peak and off-peak prices after the cost", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...base, requestId: "busy", pricingTier: "peak" },
+          { ...base, requestId: "quiet", pricingTier: "off_peak" },
+        ].map((log) => ({
+          ...log,
+          model: log.requestId,
+          totalCostUsd: "0.5",
+        })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["busy", "quiet"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    const busy = within(cellsOf("busy")("usage.cost")).getByRole("img", {
+      name: "usage.peakPrice",
+    });
+    expect(
+      within(cellsOf("quiet")("usage.cost")).getByRole("img", {
+        name: "usage.offPeakPrice",
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().hover(busy);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "usage.peakPrice",
+    );
   });
 
   it("renders cache write, hit rate, total time and status code", () => {
@@ -435,19 +661,34 @@ describe("RequestLogTable optional columns", () => {
             requestId: "claude",
             appType: "claude",
             inputTokens: 200,
+            freshInputTokens: 200,
             cacheCreationTokens: 800,
             cacheReadTokens: 9_000,
             latencyMs: 12_340,
             statusCode: 200,
           },
-          // Codex：输入含命中；不报缓存写入
+          // Gemini：不上报缓存写入。命中率用后端给的新增输入：1 + 0 + 999
+          {
+            ...base,
+            requestId: "gemini",
+            appType: "gemini",
+            inputTokens: 1_000,
+            freshInputTokens: 1,
+            cacheCreationTokens: 0,
+            cacheReadTokens: 999,
+            latencyMs: 4_000,
+            dataSource: "gemini_session",
+            statusCode: 200,
+          },
+          // Codex：上报缓存写入，数字要显示出来
           {
             ...base,
             requestId: "codex",
             appType: "codex",
             inputTokens: 1_000,
-            cacheCreationTokens: 0,
-            cacheReadTokens: 999,
+            freshInputTokens: 100,
+            cacheCreationTokens: 600,
+            cacheReadTokens: 300,
             latencyMs: 4_000,
             dataSource: "codex_session",
             statusCode: 200,
@@ -457,15 +698,12 @@ describe("RequestLogTable optional columns", () => {
             ...base,
             requestId: "failed",
             appType: "claude",
-            inputTokens: 0,
-            cacheCreationTokens: 0,
-            cacheReadTokens: 0,
             latencyMs: 0,
             statusCode: 429,
             errorMessage: "rate limited",
           },
         ].map((log) => ({ ...log, model: log.requestId })),
-        total: 3,
+        total: 4,
         page: 0,
         pageSize: 20,
       },
@@ -480,7 +718,7 @@ describe("RequestLogTable optional columns", () => {
       />,
     );
     // 给每行打个标记，按列头找单元格
-    for (const id of ["claude", "codex", "failed"]) {
+    for (const id of ["claude", "gemini", "codex", "failed"]) {
       screen.getByTitle(id).setAttribute("data-request", id);
     }
 
@@ -490,15 +728,23 @@ describe("RequestLogTable optional columns", () => {
     expect(claude("usage.logColumns.duration")).toHaveTextContent("12.3s");
     expect(claude("usage.statusCode")).toHaveTextContent("200");
 
-    const codex = cellsOf("codex");
-    expect(codex("usage.logColumns.cacheWrite")).toHaveTextContent("—");
-    expect(codex("usage.logColumns.cacheWrite")).toHaveAttribute(
+    const gemini = cellsOf("gemini");
+    expect(gemini("usage.logColumns.cacheWrite")).toHaveTextContent("—");
+    expect(gemini("usage.logColumns.cacheWrite")).toHaveAttribute(
       "title",
       "usage.cacheWriteNotReported",
     );
     // 999 / 1000 不进成 100%
-    expect(codex("usage.logColumns.hitRate")).toHaveTextContent("99.9%");
-    expect(codex("usage.logColumns.duration")).toHaveTextContent("≈4.0s");
+    expect(gemini("usage.logColumns.hitRate")).toHaveTextContent("99.9%");
+    expect(gemini("usage.logColumns.duration")).toHaveTextContent("≈4.0s");
+
+    const codex = cellsOf("codex");
+    expect(codex("usage.logColumns.cacheWrite")).toHaveTextContent("600");
+    expect(codex("usage.logColumns.cacheWrite")).toHaveAttribute(
+      "title",
+      "600",
+    );
+    expect(codex("usage.logColumns.hitRate")).toHaveTextContent("30.0%");
 
     const failed = cellsOf("failed");
     expect(failed("usage.logColumns.hitRate")).toHaveTextContent("—");

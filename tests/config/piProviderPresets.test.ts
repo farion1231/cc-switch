@@ -4,6 +4,7 @@ import {
   piModelCatalog,
 } from "@/config/piModelCatalog";
 import { piProviderPresets } from "@/config/piProviderPresets";
+import { workbuddyChatPresets } from "@/config/workbuddyChatPresets";
 
 describe("Pi provider presets", () => {
   it("owns a broad provider catalog without OpenCode-only templates", () => {
@@ -67,8 +68,8 @@ describe("Pi provider presets", () => {
 
     expect(requestUrls).toMatchObject({
       "Kimi For Coding": "https://api.kimi.com/coding/v1/messages",
-      PackyCode: "https://www.packyapi.ai/v1/messages",
-      AICodeMirror: "https://api.aicodemirror.ai/api/claudecode/v1/messages",
+      PackyCode: "https://www.packyapi.net/v1/messages",
+      AICodeMirror: "https://api.aicodemirror.net/v1/messages",
       OpenRouter: "https://openrouter.ai/api/v1/messages",
     });
   });
@@ -87,6 +88,19 @@ describe("Pi provider presets", () => {
       RightCode: "openai-responses",
       "AWS Bedrock": "bedrock-converse-stream",
     });
+  });
+
+  it.each([
+    ["Pi", piProviderPresets],
+    ["WorkBuddy", workbuddyChatPresets],
+  ])("declares the 1M window of kimi-for-coding on %s", (_app, presets) => {
+    const windows = presets
+      .flatMap((preset) => preset.settingsConfig.models)
+      .filter((model) => model.id === "kimi-for-coding")
+      .map((model) => model.contextWindow);
+
+    // 国内版和 Global 各一份
+    expect(windows).toEqual([1048576, 1048576]);
   });
 
   it("uses Pi's 272K context value for every GPT-5.6 Sol preset", () => {
@@ -193,5 +207,21 @@ describe("Pi provider presets", () => {
     for (const item of preset("QwenCloud For Coding").settingsConfig.models) {
       expect(item.compat).toBeUndefined();
     }
+  });
+  it("never labels a model with a different model's ID", () => {
+    // A name that is itself a raw model ID must be this model's ID; otherwise
+    // the picker shows one model while requests go to another.
+    const looksLikeModelId = /^[a-z0-9][a-z0-9._:/-]*$/;
+    const mislabeled = piProviderPresets.flatMap((preset) =>
+      preset.settingsConfig.models
+        .filter(
+          (model) =>
+            looksLikeModelId.test(model.name) &&
+            model.name !== model.id &&
+            model.name !== model.id.split("/").pop(),
+        )
+        .map((model) => `${preset.name}: ${model.id} is named ${model.name}`),
+    );
+    expect(mislabeled).toEqual([]);
   });
 });

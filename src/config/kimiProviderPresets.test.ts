@@ -45,8 +45,11 @@ describe("kimiProviderPresets", () => {
     ).toHaveLength(4);
   });
   it("provides the compatible catalog across vendors, platforms, cloud and local groups", () => {
+    // Bedrock and Mistral's native protocol have no Kimi Code equivalent.
     const compatible = piProviderPresets.filter(
-      (preset) => preset.settingsConfig.api !== "bedrock-converse-stream",
+      (preset) =>
+        preset.settingsConfig.api !== "bedrock-converse-stream" &&
+        preset.settingsConfig.api !== "mistral-conversations",
     );
     expect(kimiProviderPresets.map((preset) => preset.name)).toEqual(
       compatible.map((preset) => preset.name),
@@ -162,8 +165,10 @@ describe("kimiProviderPresets", () => {
         preset.name,
       ).toBe(true);
       const source = piProviderPresets.find(
-        (entry) => entry.providerKey === preset.providerKey,
+        (entry) => entry.name === preset.name,
       )!;
+      // Kimi 自带的只有 `managed:kimi-code`，不沿用 Pi 防遮蔽的 `cc-switch-` 前缀
+      expect(preset.providerKey).not.toMatch(/^cc-switch-/);
       expect(preset.settingsConfig).not.toHaveProperty("api");
       expect(preset.settingsConfig).not.toHaveProperty("compat");
       for (const [alias, config] of Object.entries(
@@ -171,6 +176,7 @@ describe("kimiProviderPresets", () => {
       )) {
         expect(aliases.has(alias), alias).toBe(false);
         aliases.add(alias);
+        expect(alias.startsWith(`${preset.providerKey}/`), alias).toBe(true);
         const original = source.settingsConfig.models.find(
           (entry) => entry.id === config.model,
         )!;

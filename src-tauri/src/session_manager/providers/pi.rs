@@ -11,7 +11,8 @@ use crate::session_manager::{SessionMessage, SessionMeta};
 use super::pi_blocks::PiTranscript;
 use super::utils::for_each_jsonl_value;
 use super::utils::{
-    extract_text, parse_timestamp_to_ms, path_basename, truncate_summary, TITLE_MAX_CHARS,
+    extract_text, parse_timestamp_to_ms, path_basename, truncate_summary, ScanStatus,
+    TITLE_MAX_CHARS,
 };
 use crate::session_manager::terminal::shell_escape;
 
@@ -59,7 +60,6 @@ pub(crate) struct Dialect {
     /// 报错和日志里的应用名
     pub label: &'static str,
     pub resolve_root: fn() -> SessionRootResolution,
-    pub resume_command: fn(&str) -> Result<String, String>,
     /// Oh My Pi：首行可能是定宽的 `{"type":"title"}` 标题槽，会话头里也可能带 `title`
     pub title_slot: bool,
     /// Oh My Pi 的 `model_change` 只写 `provider/id` 一个串，Pi 拆成 `provider` + `modelId`
@@ -70,7 +70,6 @@ const PI: Dialect = Dialect {
     provider_id: PROVIDER_ID,
     label: "Pi",
     resolve_root: resolve_session_root,
-    resume_command: |source| Ok(format!("pi --session {}", shell_escape(source))),
     title_slot: false,
     model_selector: false,
 };
@@ -120,10 +119,16 @@ pub(crate) fn session_roots_for(d: &Dialect) -> Vec<PathBuf> {
 /// instead of silently treating an incomplete import as success. Nested
 /// subagent and fork sessions are included.
 pub(crate) fn session_files() -> Result<Vec<PathBuf>, String> {
-    session_files_from_resolution(resolve_session_root())
+    session_files_for(&PI)
+}
+
+/// Same discovery rules as [`session_files`], for a Pi-family dialect.
+pub(crate) fn session_files_for(d: &Dialect) -> Result<Vec<PathBuf>, String> {
+    session_files_from_resolution(d, (d.resolve_root)())
 }
 
 fn session_files_from_resolution(
+    d: &Dialect,
     resolution: SessionRootResolution,
 ) -> Result<Vec<PathBuf>, String> {
     match resolution {
@@ -139,7 +144,8 @@ fn session_files_from_resolution(
             Ok(files)
         }
         SessionRootResolution::RequiresProjectContext { configured_path } => Err(format!(
-            "Pi sessionDir '{configured_path}' requires a project cwd and cannot be globally enumerated"
+            "{} sessionDir '{configured_path}' requires a project cwd and cannot be globally enumerated",
+            d.label
         )),
         SessionRootResolution::Unavailable { reason } => Err(reason),
     }
@@ -160,6 +166,7 @@ fn resolve_session_root() -> SessionRootResolution {
     if let Some(raw) = std::env::var_os("PI_CODING_AGENT_SESSION_DIR") {
         if !raw.is_empty() {
             return classify_configured_session_dir(
+                PI.label,
                 raw.to_string_lossy().as_ref(),
                 &home,
                 "environment",
@@ -170,7 +177,7 @@ fn resolve_session_root() -> SessionRootResolution {
     match crate::pi_config::read_pi_native_defaults() {
         Ok(defaults) => {
             if let Some(value) = defaults.session_dir.filter(|value| !value.is_empty()) {
-                return classify_configured_session_dir(&value, &home, "settings");
+                return classify_configured_session_dir(PI.label, &value, &home, "settings");
             }
         }
         Err(error) => {
@@ -191,7 +198,8 @@ fn resolve_session_root() -> SessionRootResolution {
     }
 }
 
-fn classify_configured_session_dir(
+pub(crate) fn classify_configured_session_dir(
+    label: &str,
     value: &str,
     home: &Path,
     source: &'static str,
@@ -200,7 +208,7 @@ fn classify_configured_session_dir(
         Some(root) => match fs::metadata(&root) {
             Ok(metadata) if !metadata.is_dir() => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is not a directory: {}",
+                    "Configured {label} session directory from {source} is not a directory: {}",
                     root.display()
                 ),
             },
@@ -211,14 +219,14 @@ fn classify_configured_session_dir(
                 },
                 Err(error) => SessionRootResolution::Unavailable {
                     reason: format!(
-                        "Configured Pi session directory from {source} is not readable ({}): {error}",
+                        "Configured {label} session directory from {source} is not readable ({}): {error}",
                         root.display()
                     ),
                 },
             },
             Err(error) => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is unavailable ({}): {error}",
+                    "Configured {label} session directory from {source} is unavailable ({}): {error}",
                     root.display()
                 ),
             },
@@ -244,17 +252,30 @@ fn resolve_global_session_dir(value: &str, home: &Path) -> Option<PathBuf> {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_for(&PI)
+    scan_sessions_with_status(&mut ScanStatus::default())
 }
 
-pub(crate) fn scan_sessions_for(d: &Dialect) -> Vec<SessionMeta> {
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    scan_sessions_for_with_status(&PI, status, &resume_command)
+}
+
+fn resume_command(source: &str) -> Result<Option<String>, String> {
+    Ok(Some(format!("pi --session {}", shell_escape(source))))
+}
+
+pub(crate) fn scan_sessions_for_with_status(
+    d: &Dialect,
+    status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
+) -> Vec<SessionMeta> {
     match (d.resolve_root)() {
         SessionRootResolution::Available { root, layout, .. } => {
-            scan_sessions_in_root(d, &root, layout)
+            scan_sessions_in_root_with_status(d, &root, layout, status, resume)
         }
         SessionRootResolution::RequiresProjectContext {
             configured_path, ..
         } => {
+            status.incomplete = true;
             log::warn!(
                 "{} session directory '{configured_path}' requires a project cwd and cannot be globally enumerated",
                 d.label
@@ -262,28 +283,42 @@ pub(crate) fn scan_sessions_for(d: &Dialect) -> Vec<SessionMeta> {
             Vec::new()
         }
         SessionRootResolution::Unavailable { reason } => {
+            status.incomplete = true;
             log::warn!("{} session discovery unavailable: {reason}", d.label);
             Vec::new()
         }
     }
 }
 
+#[cfg(test)]
 fn scan_sessions_in_root(d: &Dialect, root: &Path, layout: SessionLayout) -> Vec<SessionMeta> {
+    scan_sessions_in_root_with_status(d, root, layout, &mut ScanStatus::default(), &resume_command)
+}
+
+fn scan_sessions_in_root_with_status(
+    d: &Dialect,
+    root: &Path,
+    layout: SessionLayout,
+    status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
+) -> Vec<SessionMeta> {
     let mut files = Vec::new();
-    collect_jsonl_files(root, layout, &mut files, true);
+    collect_jsonl_files_with_status(root, layout, &mut files, true, status);
     files
         .into_iter()
-        .filter_map(|path| match parse_session(d, &path) {
-            Ok(session) => Some(session),
-            Err(error) => {
-                log::debug!(
-                    "Skipping invalid {} session {}: {error}",
-                    d.label,
-                    path.display()
-                );
-                None
-            }
-        })
+        .filter_map(
+            |path| match parse_session_with_status(d, &path, status, resume) {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    log::debug!(
+                        "Skipping invalid {} session {}: {error}",
+                        d.label,
+                        path.display()
+                    );
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -377,21 +412,34 @@ fn layout_for_current_root(d: &Dialect, root: &Path) -> Result<SessionLayout, St
     Ok(layout)
 }
 
+#[cfg(test)]
 fn parse_session(d: &Dialect, path: &Path) -> Result<SessionMeta, String> {
-    let source = path.canonicalize().map_err(|error| {
-        format!(
-            "Failed to resolve {} session {}: {error}",
-            d.label,
-            path.display()
-        )
-    })?;
+    parse_session_with_status(d, path, &mut ScanStatus::default(), &resume_command)
+}
+
+fn parse_session_with_status(
+    d: &Dialect,
+    path: &Path,
+    status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<SessionMeta, String> {
+    let source = path
+        .canonicalize()
+        .inspect_err(|_| status.incomplete = true)
+        .map_err(|error| {
+            format!(
+                "Failed to resolve {} session {}: {error}",
+                d.label,
+                path.display()
+            )
+        })?;
     let source_path = source
         .to_str()
         .ok_or_else(|| format!("{} session path is not valid UTF-8", d.label))?
         .to_string();
     let SessionTree {
         header, summary, ..
-    } = read_tree(d, &source)?;
+    } = read_tree_with_status(d, &source, status)?;
     let title = summary.explicit_name.flatten().or_else(|| {
         summary
             .first_user_message
@@ -413,16 +461,26 @@ fn parse_session(d: &Dialect, path: &Path) -> Result<SessionMeta, String> {
         project_dir: (!header.cwd.trim().is_empty()).then(|| header.cwd.clone()),
         created_at: header.timestamp,
         last_active_at: summary.last_active_at.or(header.timestamp),
-        resume_command: Some((d.resume_command)(&source_path)?),
+        resume_command: resume(&source_path)?,
         source_path: Some(source_path),
     })
 }
 
 fn read_tree(d: &Dialect, path: &Path) -> Result<SessionTree, String> {
+    read_tree_with_status(d, path, &mut ScanStatus::default())
+}
+
+fn read_tree_with_status(
+    d: &Dialect,
+    path: &Path,
+    status: &mut ScanStatus,
+) -> Result<SessionTree, String> {
     let label = d.label;
-    validate_file_size(d, path)?;
+    validate_file_size_with_status(d, path, status)?;
     let reader = BufReader::new(
-        File::open(path).map_err(|error| format!("Failed to open {label} session: {error}"))?,
+        File::open(path)
+            .inspect_err(|_| status.incomplete = true)
+            .map_err(|error| format!("Failed to open {label} session: {error}"))?,
     );
     let mut header = None;
     let mut parents = HashMap::<String, (Option<String>, usize)>::new();
@@ -431,7 +489,9 @@ fn read_tree(d: &Dialect, path: &Path) -> Result<SessionTree, String> {
     let mut entry_index = 0usize;
     let mut summary = SessionSummary::default();
     for line in reader.lines() {
-        let line = line.map_err(|error| format!("Failed to read {label} session: {error}"))?;
+        let line = line
+            .inspect_err(|_| status.incomplete = true)
+            .map_err(|error| format!("Failed to read {label} session: {error}"))?;
         if line.trim().is_empty() {
             continue;
         }
@@ -761,8 +821,17 @@ fn matches_session_layout(root: &Path, source: &Path, layout: SessionLayout) -> 
 }
 
 fn validate_file_size(d: &Dialect, path: &Path) -> Result<(), String> {
+    validate_file_size_with_status(d, path, &mut ScanStatus::default())
+}
+
+fn validate_file_size_with_status(
+    d: &Dialect,
+    path: &Path,
+    status: &mut ScanStatus,
+) -> Result<(), String> {
     let label = d.label;
     let metadata = fs::metadata(path)
+        .inspect_err(|_| status.incomplete = true)
         .map_err(|error| format!("Failed to inspect {label} session: {error}"))?;
     if metadata.len() > MAX_SESSION_BYTES {
         Err(format!(
@@ -790,27 +859,37 @@ fn collect_jsonl_files(
     output: &mut Vec<PathBuf>,
     enforce_size_limit: bool,
 ) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
+    collect_jsonl_files_with_status(
+        root,
+        layout,
+        output,
+        enforce_size_limit,
+        &mut ScanStatus::default(),
+    );
+}
+
+fn collect_jsonl_files_with_status(
+    root: &Path,
+    layout: SessionLayout,
+    output: &mut Vec<PathBuf>,
+    enforce_size_limit: bool,
+    status: &mut ScanStatus,
+) {
+    for entry in status.entries(root) {
+        let Some(file_type) = status.record(entry.file_type()) else {
             continue;
         };
         match layout {
             SessionLayout::Flat if file_type.is_file() => {
-                push_jsonl_file(&entry, output, enforce_size_limit);
+                push_jsonl_file(&entry, output, enforce_size_limit, status);
             }
             SessionLayout::ProjectDirectories if file_type.is_dir() => {
-                let Ok(project_entries) = fs::read_dir(entry.path()) else {
-                    continue;
-                };
-                for project_entry in project_entries.flatten() {
-                    if project_entry
-                        .file_type()
-                        .is_ok_and(|file_type| file_type.is_file())
+                for project_entry in status.entries(&entry.path()) {
+                    if status
+                        .record(project_entry.file_type())
+                        .is_some_and(|file_type| file_type.is_file())
                     {
-                        push_jsonl_file(&project_entry, output, enforce_size_limit);
+                        push_jsonl_file(&project_entry, output, enforce_size_limit, status);
                     }
                 }
             }
@@ -819,13 +898,18 @@ fn collect_jsonl_files(
     }
 }
 
-fn push_jsonl_file(entry: &fs::DirEntry, output: &mut Vec<PathBuf>, enforce_size_limit: bool) {
+fn push_jsonl_file(
+    entry: &fs::DirEntry,
+    output: &mut Vec<PathBuf>,
+    enforce_size_limit: bool,
+    status: &mut ScanStatus,
+) {
     let path = entry.path();
     if path.extension().and_then(|value| value.to_str()) == Some("jsonl")
         && (!enforce_size_limit
-            || entry
-                .metadata()
-                .is_ok_and(|metadata| metadata.len() <= MAX_SESSION_BYTES))
+            || status
+                .record(entry.metadata())
+                .is_some_and(|metadata| metadata.len() <= MAX_SESSION_BYTES))
     {
         output.push(path);
     }
@@ -849,7 +933,8 @@ fn collect_child_session_files(dir: &Path, output: &mut Vec<PathBuf>) {
                 collect_child_session_files(&entry.path(), output);
             }
         } else if file_type.is_file() {
-            push_jsonl_file(&entry, output, false);
+            // 不限大小时 push_jsonl_file 不读元数据，扫描状态用不上
+            push_jsonl_file(&entry, output, false, &mut ScanStatus::default());
         }
     }
 }
@@ -1000,7 +1085,12 @@ mod tests {
             None
         );
         assert_eq!(
-            classify_configured_session_dir(".pi/sessions", Path::new("/home/pi"), "settings"),
+            classify_configured_session_dir(
+                PI.label,
+                ".pi/sessions",
+                Path::new("/home/pi"),
+                "settings"
+            ),
             SessionRootResolution::RequiresProjectContext {
                 configured_path: ".pi/sessions".to_string(),
             }
@@ -1013,6 +1103,7 @@ mod tests {
         let missing = temp.path().join("missing");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 missing.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1024,6 +1115,7 @@ mod tests {
         fs::write(&file, b"").expect("session file");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 file.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1035,6 +1127,7 @@ mod tests {
         fs::create_dir(&directory).expect("session directory");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 directory.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1046,13 +1139,13 @@ mod tests {
             reason: "fixture unavailable".to_string(),
         };
         assert_eq!(
-            session_files_from_resolution(unavailable).expect_err("discovery error"),
+            session_files_from_resolution(&PI, unavailable).expect_err("discovery error"),
             "fixture unavailable"
         );
         let relative = SessionRootResolution::RequiresProjectContext {
             configured_path: ".pi/sessions".to_string(),
         };
-        assert!(session_files_from_resolution(relative)
+        assert!(session_files_from_resolution(&PI, relative)
             .expect_err("relative discovery error")
             .contains("requires a project cwd"));
     }
@@ -1206,7 +1299,7 @@ mod tests {
                 layout,
             };
             assert_eq!(
-                session_files_from_resolution(resolution).expect("usage files"),
+                session_files_from_resolution(&PI, resolution).expect("usage files"),
                 expected,
                 "{layout:?}"
             );

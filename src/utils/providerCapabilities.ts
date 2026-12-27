@@ -1,7 +1,11 @@
 import type { AppId } from "@/lib/api";
 import type { Provider } from "@/types";
 import { isOAuthProviderType } from "@/config/constants";
-import { resolveManagedAccountId } from "@/lib/authBinding";
+import { isCopilotOfficialCard } from "@/config/copilotConfig";
+import {
+  OFFICIAL_AUTH_TARGET_BY_APP,
+  resolveManagedAccountId,
+} from "@/lib/authBinding";
 import {
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
@@ -9,11 +13,11 @@ import {
   hasExplicitNonOpenAiCodexModelProvider,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
-} from "@/utils/providerConfigUtils";
+  isCodexGeminiNativeWireApi,
+} from "@/utils/codexConfigUtils";
 
 export const CODEX_OFFICIAL_PROVIDER_ID = "codex-official";
 export const GROKBUILD_OFFICIAL_PROVIDER_ID = "grokbuild-official";
-export const KIMI_OFFICIAL_PROVIDER_ID = "managed:kimi-code";
 
 export type CodexOfficialIdentity =
   | "native_login"
@@ -99,9 +103,30 @@ export function isOfficialAccount(
       | undefined;
     return config?.type === "kimi" && nonEmptyString(config?.oauth?.key);
   }
+  // Copilot CLI：没有自带模型（provider 节点）的卡用 Copilot 自己的 GitHub 登录
+  if (appId === "copilot") return isCopilotOfficialCard(provider);
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  ) {
+    return true;
+  }
   return (
     provider.category === "official" ||
     resolveCodexOfficialIdentity(appId, provider) !== null
+  );
+}
+
+/** Account cards are shared configuration; their local credentials are managed in Auth Center. */
+export function isManagedOfficialAccountCard(
+  appId: AppId,
+  provider: Provider,
+): boolean {
+  const target = OFFICIAL_AUTH_TARGET_BY_APP[appId];
+  return Boolean(
+    target &&
+      isOfficialAccount(appId, provider) &&
+      resolveManagedAccountId(provider.meta, target)?.trim(),
   );
 }
 
@@ -129,7 +154,14 @@ export function supportsConnectivityCheck(
   appId: AppId,
   provider: Pick<Provider, "category">,
 ): boolean {
-  if (appId === "mcode" || appId === "dsh" || appId === "kimi") return false;
+  if (
+    appId === "mcode" ||
+    appId === "dsh" ||
+    appId === "kimi" ||
+    appId === "workbuddy" ||
+    appId === "codebuddy"
+  )
+    return false;
   return (
     provider.category !== "official" &&
     provider.category !== "omo" &&
@@ -194,18 +226,20 @@ export function providerNeedsRouting(
 
   if (appId === "codex" || appId === "grokbuild") {
     const fmt = provider.meta?.apiFormat;
-    // Codex 原生是 Responses，仅 Chat / Anthropic 需要转换（Responses 直连）。
+    // Codex 原生是 Responses，Chat / Anthropic / Gemini Native 需要转换（Responses 直连）。
     if (
       provider.meta?.isFullUrl === true ||
       fmt === "openai_chat" ||
-      fmt === "anthropic"
+      fmt === "anthropic" ||
+      fmt === "gemini_native"
     )
       return true;
     const config = (provider.settingsConfig as Record<string, unknown>)?.config;
     return (
       typeof config === "string" &&
       (isCodexChatWireApi(extractCodexWireApi(config)) ||
-        isCodexAnthropicWireApi(extractCodexWireApi(config)))
+        isCodexAnthropicWireApi(extractCodexWireApi(config)) ||
+        isCodexGeminiNativeWireApi(extractCodexWireApi(config)))
     );
   }
 

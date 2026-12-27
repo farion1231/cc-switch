@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   piProviderPresets,
+  withoutPiKeyPrefix,
   type PiApiFormat,
   type PiPresetModel,
   type PiProviderPreset,
@@ -151,6 +152,9 @@ function toKimiModel(model: PiPresetModel, type: KimiProviderType): KimiModel {
 export const kimiProviderPresets: KimiProviderPreset[] =
   piProviderPresets.flatMap((preset) => {
     const { settingsConfig: source, ...identity } = preset;
+    // Kimi 自带的只有 `managed:kimi-code`，自定义键撞不上它；
+    // 模型别名随之变成 `kimi/<模型>`。
+    const providerKey = withoutPiKeyPrefix(preset.providerKey);
     let type = KIMI_API_FORMATS[source.api];
     if (!type || source.compat || !source.models.length) return [];
     let baseUrl = source.baseUrl;
@@ -162,6 +166,7 @@ export const kimiProviderPresets: KimiProviderPreset[] =
     return [
       {
         ...identity,
+        providerKey,
         settingsConfig: {
           provider: {
             type,
@@ -174,7 +179,7 @@ export const kimiProviderPresets: KimiProviderPreset[] =
           },
           models: Object.fromEntries(
             source.models.map((model) => [
-              `${preset.providerKey}/${model.id}`,
+              `${providerKey}/${model.id}`,
               toKimiModel(model, type),
             ]),
           ),
