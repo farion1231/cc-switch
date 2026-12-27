@@ -410,7 +410,10 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
         if *HEARTBEAT_STOPPED.lock_recover() {
             return;
         }
-        app_beat();
+        // 格式版本更高的库不读不写，同步只会白扫一遍磁盘
+        if app_beat() == Beat::Newer {
+            continue;
+        }
         let now = Instant::now();
         let due = background_sync_due(started, last_sync, now);
         if due {
@@ -421,25 +424,22 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
     }
 }
 
-/// GUI 写一次心跳；库还没建好时先建库再写
-fn app_beat() {
+/// GUI 写一次心跳；库还没建好时先建库再写。返回最后一次写的结果
+fn app_beat() -> Beat {
     let path = search::index_path();
     let write = || write_heartbeat_shared(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &path, now_ms());
-    match write() {
-        Beat::Written | Beat::Skipped => {}
-        Beat::NeedsInit => {
-            if let Err(error) = search::prepare_index() {
-                log::warn!("建立会话索引以写入 CC Switch 心跳失败: {error}");
-                return;
-            }
-            let _ = write();
+    let mut beat = write();
+    if beat == Beat::NeedsInit {
+        if let Err(error) = search::prepare_index() {
+            log::warn!("建立会话索引以写入 CC Switch 心跳失败: {error}");
+            return beat;
         }
-        Beat::Newer => {
-            if !NEWER_LOGGED.swap(true, Ordering::SeqCst) {
-                log::warn!("会话索引由更新版本的 CC Switch 创建，本版本不写心跳");
-            }
-        }
+        beat = write();
     }
+    if beat == Beat::Newer && !NEWER_LOGGED.swap(true, Ordering::SeqCst) {
+        log::warn!("会话索引由更新版本的 CC Switch 创建，本版本不写心跳，也不在后台同步");
+    }
+    beat
 }
 
 /// 正常退出时调用：删除心跳并停止刷新。

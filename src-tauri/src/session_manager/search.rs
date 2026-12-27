@@ -3836,13 +3836,24 @@ fn sync_round(
     on_status: &dyn Fn(IndexStatus),
     interrupts: &Interrupts,
 ) -> Result<SyncReport, IndexError> {
-    let scan = super::scan_for_index();
-    // 子来源（子代理转录）由同步自己找，不进扫描结果（spec「设计 3」）
-    let children = super::children::discover(&scan.sessions);
+    let path = index_path();
+    let (scan, children) = match scan_unless_newer(&path, || {
+        let scan = super::scan_for_index();
+        // 子来源（子代理转录）由同步自己找，不进扫描结果（spec「设计 3」）
+        let children = super::children::discover(&scan.sessions);
+        (scan, children)
+    }) {
+        Ok(found) => found,
+        Err(error) => {
+            log::warn!("会话正文索引不可用，本轮不同步: {error}");
+            set_status(IndexStatus::default(), on_status);
+            return Err(error);
+        }
+    };
     let mut revisions = super::search_revision::SqliteRevisions::default();
     sync_round_in(
         &INDEX,
-        &index_path(),
+        &path,
         &enabled,
         scan,
         children,
@@ -3854,6 +3865,21 @@ fn sync_round(
         &mut || interrupts.check(),
         &|status| set_status(status, on_status),
     )
+}
+
+/// 库的格式版本更高时报 [`IndexError::Newer`]，不调用 `scan`：扫描要遍历全部来源的目录，而这一轮
+/// 注定写不进去。库不存在、读不出版本（如已损坏）时照常扫描，由同步本身处理。
+fn scan_unless_newer<T>(path: &Path, scan: impl FnOnce() -> T) -> Result<T, IndexError> {
+    if path.exists() {
+        let _lifetime = INDEX_LIFETIME
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = SessionIndex::open_reader(path).and_then(|index| format_version(&index.conn));
+        if let Ok(found) = found {
+            refuse_newer(found)?;
+        }
+    }
+    Ok(scan())
 }
 
 /// 解析用的工作线程最多几个（spec「设计 8」，D92）
@@ -7894,6 +7920,36 @@ mod tests {
         insert_meta(&index.conn, "a", "First");
         set_state(&index.conn, "app_heartbeat_at", 111);
         set_state(&index.conn, schema::CONTENT_SYNCED_AT, 222);
+    }
+
+    #[test]
+    fn a_newer_format_is_refused_before_scanning() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let scans = Cell::new(0);
+        let scan = || scans.set(scans.get() + 1);
+
+        // 库还不存在、当前格式、已损坏：照常扫描
+        scan_unless_newer(&path, scan).unwrap();
+        drop(SessionIndex::open(&path).unwrap());
+        scan_unless_newer(&path, scan).unwrap();
+        let broken = dir.path().join("broken.db");
+        fs::write(&broken, b"not a database".repeat(100)).unwrap();
+        scan_unless_newer(&broken, scan).unwrap();
+        assert_eq!(scans.get(), 3);
+
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", INDEX_VERSION + 1)
+            .unwrap();
+        assert!(matches!(
+            scan_unless_newer(&path, scan),
+            Err(IndexError::Newer { .. })
+        ));
+        assert_eq!(scans.get(), 3, "no scan for a newer format");
     }
 
     #[test]
