@@ -519,6 +519,52 @@ mod tests {
 
     #[test]
     #[serial]
+    fn listing_a_disabled_app_does_not_import_from_its_client_files() {
+        with_test_home(|state, home| {
+            let node = json!({
+                "baseUrl": "https://relay.example/v1", "api": "openai-completions",
+                "apiKey": "sk-test", "models": [{"id": "m"}]
+            });
+            // YAML 是 JSON 的超集，Oh My Pi 的 models.yml 直接写 JSON 即可
+            for path in [
+                ".pi/agent/models.json",
+                ".omp/agent/models.yml",
+                ".stepcode/models.json",
+            ] {
+                let path = home.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let content = json!({ "providers": { "relay": node } });
+                std::fs::write(path, content.to_string()).unwrap();
+            }
+            crate::mcode_config::set_provider(
+                "relay",
+                json!({
+                    "name": "Relay", "kind": "custom", "enabled": true,
+                    "api": "openai-completions",
+                    "options": {"baseURL": "https://relay.example/v1", "apiKey": "sk-test"},
+                    "models": {"m": {"name": "m"}}
+                }),
+            )
+            .unwrap();
+
+            let apps = [AppType::Pi, AppType::Omp, AppType::StepCode, AppType::Mcode];
+            {
+                let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+                for app in &apps {
+                    let listed = ProviderService::list(state, app.clone()).unwrap();
+                    assert!(listed.is_empty(), "{app:?}: {:?}", listed.keys());
+                    assert_eq!(stored_row(state, app.as_str(), "relay"), None, "{app:?}");
+                }
+            }
+            for app in apps {
+                let listed = ProviderService::list(state, app.clone()).unwrap();
+                assert!(listed.contains_key("relay"), "{app:?}: {:?}", listed.keys());
+            }
+        });
+    }
+
+    #[test]
+    #[serial]
     fn an_unreadable_row_only_fails_what_reads_that_row() {
         with_test_home(|state, _| {
             for id in ["good", "broken"] {
@@ -6172,6 +6218,11 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        // 停用的应用（含首次设置还没选完时）只显示库里已有的：下面不少分支会现读客户端
+        // 文件并存进库，而前端会给没打开过的应用也查一次列表。
+        if !crate::scope::app_enabled(&app_type) {
+            return Ok(state.db.get_provider_rows(&app_type)?.readable);
+        }
         if app_type == AppType::Qoder {
             return qoder::list(state);
         }
@@ -6344,6 +6395,10 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        // 累加式应用的「当前」要现读客户端文件，停用时不读。
+        if app_type.spec().additive && !crate::scope::app_enabled(&app_type) {
+            return Ok(String::new());
+        }
         if app_type == AppType::Qoder {
             return qoder::current();
         }
