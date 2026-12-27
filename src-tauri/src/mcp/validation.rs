@@ -4,6 +4,17 @@ use serde_json::Value;
 
 use crate::error::AppError;
 
+/// 客户端启动时才展开，保存和导入时不读取本机环境。
+pub(crate) fn contains_env_placeholder(raw: &str) -> bool {
+    static PLACEHOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}|\{env:[A-Za-z_][A-Za-z0-9_]*\}",
+        )
+        .expect("valid MCP environment placeholder regex")
+    });
+    PLACEHOLDER.is_match(raw)
+}
+
 /// 与写出侧共用传输类型推断，兼容省略 type 的命令和 URL 配置。
 pub fn validate_server_spec(spec: &Value) -> Result<(), AppError> {
     if !spec.is_object() {
@@ -27,6 +38,10 @@ pub fn validate_server_spec(spec: &Value) -> Result<(), AppError> {
                 return Err(AppError::McpValidation(format!(
                     "{transport} 类型的 MCP 服务器缺少 url 字段"
                 )));
+            }
+            // 主机、端口甚至整个地址都可能是模板。控制字符在模板中也不允许。
+            if !raw.chars().any(char::is_control) && contains_env_placeholder(raw) {
+                return Ok(());
             }
             // URL 解析器会自动去除部分控制字符并补全缺失的斜杠。
             // 先检查原文，且不在错误中回显可能包含凭据的 URL。
@@ -92,6 +107,30 @@ mod tests {
                 validate_server_spec(&spec).is_ok(),
                 "expected valid spec: {spec}"
             );
+        }
+    }
+
+    #[test]
+    fn remote_url_templates_are_left_for_the_client() {
+        for url in [
+            "${API_BASE_URL:-https://api.example.com}/mcp",
+            "http://localhost:${MCP_PORT}/mcp",
+            "${MCP_URL}",
+            "{env:MCP_URL}/mcp",
+            "https://localhost:{env:MCP_PORT}/sse",
+        ] {
+            for spec in [json!({"url":url}), json!({"type":"sse","url":url})] {
+                validate_server_spec(&spec).unwrap();
+            }
+        }
+        for url in [
+            "${}",
+            "${PORT",
+            "{env:}",
+            "${MCP_URL}\n",
+            "{env:URL}\u{0085}",
+        ] {
+            assert!(validate_server_spec(&json!({"url":url})).is_err());
         }
     }
 
