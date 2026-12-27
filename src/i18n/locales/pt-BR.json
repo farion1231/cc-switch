@@ -4964,6 +4964,8 @@
       "pasteLabel": "Código de autorização ou URL de callback",
       "pasteSubmit": "Enviar",
       "pasteSubmitted": "Enviado, concluindo login…",
+      "loginVerificationRequired": "O Google exige que esta conta seja verificada primeiro, então tentar novamente não vai ajudar. Faça login com ela no aplicativo desktop do Antigravity, ou execute agy login em um terminal e abra o link que ele exibir. Depois de verificar, volte e clique em \"Importar conta atual\".",
+      "loginFailedDetail": "agy informou: {{detail}}",
       "pendingNoteDesktop": "CLI agy não detectada — alternado para login pelo desktop: faça login com a conta a adicionar no aplicativo desktop do Antigravity (seu login atual não é afetado). Ela será detectada aqui automaticamente. Entrar com a mesma conta não conta como uma nova; primeiro saia no aplicativo desktop.",
       "reopenTerminal": "Reabrir terminal",
       "openDesktop": "Abrir Antigravity",
