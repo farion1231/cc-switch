@@ -15,7 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Search, X } from "lucide-react";
+import { Download, Plus, Search, Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -23,6 +23,8 @@ import type { OpenClawProviderConfig, Provider } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
+import { settingsApi } from "@/lib/api/settings";
+import { isTourDemoProvider } from "@/lib/onboardingTour";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import {
   extractErrorMessage,
@@ -56,7 +58,10 @@ import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
-import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  isOfficialSeedOrAccountCardId,
+} from "@/utils/providerCapabilities";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
@@ -81,6 +86,32 @@ const verticalDragModifiers: Modifier[] = [
   ({ transform }) => ({ ...transform, x: 0 }),
 ];
 
+const OFFICIAL_ONLY_GUIDE_DISMISS_PREFIX =
+  "cc-switch:dismissed-official-only-guide:";
+
+function readOfficialGuideDismissed(appId: AppId): boolean {
+  try {
+    return (
+      window.localStorage.getItem(
+        `${OFFICIAL_ONLY_GUIDE_DISMISS_PREFIX}${appId}`,
+      ) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function saveOfficialGuideDismissed(appId: AppId): void {
+  try {
+    window.localStorage.setItem(
+      `${OFFICIAL_ONLY_GUIDE_DISMISS_PREFIX}${appId}`,
+      "1",
+    );
+  } catch {
+    // 隐私模式或存储不可用时仅在本次会话内关闭
+  }
+}
+
 interface ProviderListProps {
   providers: Record<string, Provider>;
   currentProviderId: string;
@@ -97,6 +128,7 @@ interface ProviderListProps {
   onOpenWebsite: (url: string) => void;
   onOpenTerminal?: (provider: Provider) => void;
   onCreate?: () => void;
+  onOpenAppConfigSettings?: () => void;
   /** OpenClaw 的默认模型、Hermes 的当前供应商 */
   onSetAsDefault?: (provider: Provider, modelId?: string) => void;
   /** 切换式应用必传：按模式 tab 算卡片 */
@@ -127,6 +159,7 @@ export function ProviderList({
   onOpenWebsite,
   onOpenTerminal,
   onCreate,
+  onOpenAppConfigSettings,
   onSetAsDefault,
   switchMode,
   isLoading = false,
@@ -290,14 +323,16 @@ export function ProviderList({
     onSuccess: (imported) => {
       if (imported) {
         queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+        queryClient.invalidateQueries({ queryKey: ["configStatus", appId] });
         if (appId === "claude-desktop") {
           queryClient.invalidateQueries({
             queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
           });
         }
+        void providersApi.updateTrayMenu().catch(() => {});
         toast.success(t("provider.importCurrentDescription"));
       } else {
-        toast.info(t("provider.noProviders"));
+        toast.info(t("provider.importSkipped"));
       }
     },
     onError: (error: unknown) => {
@@ -312,6 +347,12 @@ export function ProviderList({
 
   const [searchTerm, setSearchTerm] = useState("");
   const [innerSearchOpen, setInnerSearchOpen] = useState(false);
+  const [officialGuideDismissed, setOfficialGuideDismissed] = useState(() =>
+    readOfficialGuideDismissed(appId),
+  );
+  useEffect(() => {
+    setOfficialGuideDismissed(readOfficialGuideDismissed(appId));
+  }, [appId]);
   const isSearchOpen = searchOpen ?? innerSearchOpen;
   const setIsSearchOpen = onSearchOpenChange ?? setInnerSearchOpen;
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -401,6 +442,52 @@ export function ProviderList({
       .filter((entry) => entry.text.includes(keyword))
       .map((entry) => entry.provider);
   }, [searchKeyword, searchIndex, sortedProviders]);
+
+  const supportsDefaultImport =
+    !appHas(appId, "piFamily") &&
+    appId !== "mcode" &&
+    appId !== "kimi" &&
+    appId !== "qoder" &&
+    appId !== "dsh" &&
+    appId !== "workbuddy" &&
+    appId !== "codebuddy";
+
+  const usesDedicatedLiveImport =
+    appId === "opencode" ||
+    appId === "openclaw" ||
+    appId === "hermes" ||
+    appId === "zcode" ||
+    appId === "claude-desktop";
+
+  const canImportFromOfficialGuide =
+    supportsDefaultImport &&
+    (usesDedicatedLiveImport ||
+      sortedProviders.every((p) => isOfficialSeedOrAccountCardId(p.id)));
+
+  const isOfficialOnlyList =
+    sortedProviders.length > 0 &&
+    !dshAccountCard &&
+    sortedProviders.every((p) => isOfficialAccount(appId, p));
+
+  const showOfficialOnlyGuide =
+    isOfficialOnlyList &&
+    !searchKeyword &&
+    (!switchMode || switchMode.view === "direct") &&
+    Boolean(onCreate) &&
+    !officialGuideDismissed;
+
+  const configStatusEnabled = showOfficialOnlyGuide && supportsDefaultImport;
+  const { data: configStatusRaw } = useQuery({
+    queryKey: ["configStatus", appId],
+    queryFn: () => settingsApi.getConfigStatus(appId),
+    enabled: configStatusEnabled,
+  });
+  const liveConfigStatus = configStatusEnabled ? configStatusRaw : undefined;
+
+  const dismissOfficialGuide = () => {
+    saveOfficialGuideDismissed(appId);
+    setOfficialGuideDismissed(true);
+  };
 
   const sections = useMemo<ProviderSection[]>(() => {
     if (switchMode) {
@@ -600,15 +687,7 @@ export function ProviderList({
           appId={appId}
           onCreate={appHas(appId, "piFamily") ? undefined : onCreate}
           onImport={
-            appHas(appId, "piFamily") ||
-            appId === "mcode" ||
-            appId === "kimi" ||
-            appId === "qoder" ||
-            appId === "dsh" ||
-            appId === "workbuddy" ||
-            appId === "codebuddy"
-              ? undefined
-              : () => importMutation.mutate()
+            supportsDefaultImport ? () => importMutation.mutate() : undefined
           }
         />
       </div>
@@ -796,6 +875,90 @@ export function ProviderList({
           ))}
         </DndContext>
       )}
+
+      {showOfficialOnlyGuide &&
+        (filteredProviders.length > 0 || showDshAccountCard) && (
+          <div
+            data-tour="provider-official-only"
+            data-testid="official-only-guide"
+            className="rounded-panel border border-dashed border-border bg-subtle/60 px-4 py-3.5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2 text-body font-medium text-fg-1">
+                <Sparkles
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-action-text"
+                />
+                <span>{t("provider.officialOnlyGuide.title")}</span>
+              </div>
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={dismissOfficialGuide}
+                className="-me-1 -mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-black/5 hover:text-fg-1 dark:hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <ol className="mt-2 list-inside list-decimal space-y-1 text-caption leading-relaxed text-fg-2">
+              <li>{t("provider.officialOnlyGuide.step1")}</li>
+              <li>
+                {t(
+                  appHas(appId, "additive")
+                    ? "provider.officialOnlyGuide.step2Additive"
+                    : "provider.officialOnlyGuide.step2Switch",
+                )}
+              </li>
+              <li>{t("provider.officialOnlyGuide.step3")}</li>
+            </ol>
+            {liveConfigStatus?.path && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-fg-3">
+                <span className="break-all">
+                  {t(
+                    liveConfigStatus.exists
+                      ? "provider.officialOnlyGuide.liveConfigFound"
+                      : "provider.officialOnlyGuide.liveConfigPath",
+                    { path: liveConfigStatus.path },
+                  )}
+                </span>
+                {onOpenAppConfigSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppConfigSettings}
+                    className="shrink-0 text-caption font-medium text-fg-2 underline underline-offset-2 hover:text-fg-1"
+                  >
+                    {t("provider.openDirectorySettings")}
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="solid"
+                size="compact"
+                onClick={onCreate}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("provider.addProvider")}
+              </Button>
+              {canImportFromOfficialGuide && (
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  disabled={importMutation.isPending}
+                  onClick={() => importMutation.mutate()}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {appId === "claude-desktop"
+                    ? t("provider.importFromClaude")
+                    : t("provider.importCurrent")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
     </div>
   );
 }
@@ -832,11 +995,14 @@ function SortableProviderCard(props: SortableProviderCardProps) {
     zIndex: isDragging ? 10 : undefined,
   };
 
+  const isDemoCard = isTourDemoProvider(props.provider.id);
   return (
     <div ref={setNodeRef} style={style}>
       <ProviderCard
         {...props}
-        dragHandleProps={{ attributes, listeners, isDragging }}
+        dragHandleProps={
+          isDemoCard ? undefined : { attributes, listeners, isDragging }
+        }
       />
     </div>
   );

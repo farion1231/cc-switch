@@ -57,12 +57,15 @@
     },
     "providers": {
       "title": "Switch & manage providers",
-      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. You can also switch quickly from the tray menu.",
-      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. Reopen the client if needed so the change takes effect. You can also switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it.",
+      "officialOnly": "Only the built-in official card is listed right now. If you use a third-party API, add a provider with \"+\" from the previous step, then click Switch on its card. If you already have a local config, click \"Import Current Config\" below.",
+      "demo": "This is how your new provider card appears in the list (shown as a demo card here). Click Switch on the right to write it into the app's config file; apps that support multiple providers at once (such as OpenCode) show Add and Remove instead. Reopen the client if needed so the change takes effect.",
+      "demoCallout": "This demo card lives only in memory and is removed as soon as you leave this step or close the tutorial."
     },
     "add": {
       "title": "Add a provider",
-      "body": "Click here to add a provider. Presets are ready for common services—pick one and paste your API key, or enter a custom endpoint and models."
+      "body": "Click \"+\" in the top right to add a provider. Presets are ready for common services (such as DeepSeek and Zhipu)—pick one and paste your API key, or enter a custom endpoint and models."
     },
     "modes": {
       "title": "Connection modes",
@@ -98,6 +101,22 @@
       "title": "Accounts & subscriptions",
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo mode: mock data is not saved",
+      "panelNoticeBody": "The preset and form values below are placeholders for illustration only. Nothing is written to your database or config files."
+    },
+    "addDemoPick": {
+      "title": "Demo: Step 1 · Pick a provider preset",
+      "body": "Clicking \"+\" opens the real preset picker first. Use the search bar at the top or the categories on the left to find common services (such as DeepSeek, Zhipu, or Kimi), or choose Custom in the first row.",
+      "callout": "Demo mode is read-only and will not save or modify any config."
+    },
+    "addDemoForm": {
+      "title": "Demo: Step 2 · Enter your API key",
+      "body": "After picking a preset, the real form opens with the preset bar at the top (so you can switch anytime). The endpoint and default model are pre-filled—just paste your API key below to add it.",
+      "callout": "The API key below is a mock placeholder. Leaving this step or closing the tour writes nothing to disk or the database."
     }
   },
   "apiKeyInput": {
@@ -311,7 +330,32 @@
     "formSubtitleStack": "{{app}} (Aggregation mode)",
     "editCurrentNoticeFile": "This is the provider in use. Saving writes it to",
     "editCurrentNoticeFileEnd": " right away; the next request uses it.",
-    "editCurrentNotice": "This is the provider in use. Saving takes effect right away; the next request uses the new settings."
+    "editCurrentNotice": "This is the provider in use. Saving takes effect right away; the next request uses the new settings.",
+    "claudeOfficialPrerequisite": "Requires an Anthropic account in a supported region; otherwise add a third-party provider.",
+    "openDirectorySettings": "Open directory settings",
+    "officialOnlyGuide": {
+      "title": "Quick start: add and activate your provider",
+      "step1": "Click \"Add Provider\" below or \"+\" in the top right, then pick a preset (such as DeepSeek or Zhipu) or enter a custom endpoint and API key.",
+      "step2Switch": "After saving, click Switch on the new card to write it into this app's config file.",
+      "step2Additive": "After saving, click Add on the new card to write it into this app's config file.",
+      "step3": "Some clients read config only at startup—reopen the client or start a new terminal for changes to take effect.",
+      "liveConfigFound": "Detected live config file: {{path}}",
+      "liveConfigPath": "Live config path: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR detected",
+      "body": "Found an existing config file at {{path}}. Use this directory for Claude Code and import it?",
+      "bodyThirdParty": "Detected third-party API settings in {{path}}. Use this directory for Claude Code and import it?",
+      "useAndImport": "Use directory & import",
+      "useDirectory": "Use directory",
+      "importedSuccess": "Claude config directory updated, config imported, and MCP/Skills synced",
+      "bodyNeedsDirect": "Detected existing config at {{path}}. Switch back to direct mode before changing the Claude Code config directory and importing.",
+      "bodyDirectoryOnly": "Found existing config file {{path}} (no settings.json detected). Set this as the Claude Code config directory only?",
+      "appliedNoImport": "Claude config directory updated (no provider config found to import; MCP/Skills synced)",
+      "importedSyncWarning": "Config directory updated and provider imported, but syncing MCP/Skills partially failed",
+      "appliedSyncWarning": "Config directory updated, but syncing current config and MCP/Skills partially failed"
+    },
+    "importSkipped": "No new provider found to import, or a matching card already exists"
   },
   "codex": {
     "openAiAccount": "OpenAI account",

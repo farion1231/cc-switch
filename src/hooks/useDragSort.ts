@@ -12,6 +12,7 @@ import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
 import { providersApi, type AppId } from "@/lib/api";
+import { isTourDemoProvider } from "@/lib/onboardingTour";
 import { appHas } from "@/config/appSpecs";
 import { getLocaleFromLanguage } from "@/components/usage/format";
 
@@ -103,7 +104,12 @@ export function useDragSort(providers: Record<string, Provider>, appId: AppId) {
   const handleDragEnd = useCallback(
     async (event: DragEndEvent) => {
       const { active, over } = event;
-      if (!over || active.id === over.id) {
+      if (
+        !over ||
+        active.id === over.id ||
+        isTourDemoProvider(String(active.id)) ||
+        isTourDemoProvider(String(over.id))
+      ) {
         return;
       }
 

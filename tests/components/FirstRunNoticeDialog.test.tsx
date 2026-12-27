@@ -289,8 +289,8 @@ describe("OnboardingTour", () => {
   };
 
   it("drops the previous highlight when the next step has nothing to point at", () => {
-    // 加供应商按钮在、模式切换不在（如 OpenCode）：模式那一步不能还圈着按钮
-    addAnchor("add-provider", {
+    // 供应商卡片在、模式切换不在（如 OpenCode）：模式那一步不能还圈着卡片
+    addAnchor("provider-card", {
       top: 10,
       left: 600,
       right: 700,
@@ -299,13 +299,140 @@ describe("OnboardingTour", () => {
       height: 30,
     });
     render(<OnboardingTour open onClose={vi.fn()} />);
-    goTo("add");
+    goTo("providers");
     expect(spotlight().style.width).toBe("112px");
 
     next();
     expect(screen.getByText("tutorial.modes.title")).toBeInTheDocument();
     expect(spotlights()).toHaveLength(0);
     expect(screen.getByText("tutorial.modes.unavailable")).toBeInTheDocument();
+  });
+
+  it("places add -> addDemoPick -> addDemoForm -> providers in order", () => {
+    const addIndex = TOUR_STEPS.findIndex((step) => step.id === "add");
+    const addDemoPickIndex = TOUR_STEPS.findIndex(
+      (step) => step.id === "addDemoPick",
+    );
+    const addDemoFormIndex = TOUR_STEPS.findIndex(
+      (step) => step.id === "addDemoForm",
+    );
+    const providersIndex = TOUR_STEPS.findIndex(
+      (step) => step.id === "providers",
+    );
+    expect(addIndex).toBeGreaterThan(-1);
+    expect(addDemoPickIndex).toBe(addIndex + 1);
+    expect(addDemoFormIndex).toBe(addDemoPickIndex + 1);
+    expect(providersIndex).toBe(addDemoFormIndex + 1);
+  });
+
+  it("emits demo stages through the walkthrough and clears on close or unmount", () => {
+    const onDemoStageChange = vi.fn();
+    const { rerender, unmount } = render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    expect(onDemoStageChange).not.toHaveBeenCalled();
+
+    goTo("addDemoPick");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addPick");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addForm");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("providerDemo");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+    expect(onDemoStageChange.mock.calls.map((c) => c[0])).toEqual([
+      "addPick",
+      "addForm",
+      "providerDemo",
+      "none",
+    ]);
+
+    // 停在演示步骤直接关闭时立即清理
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.back" }));
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("providerDemo");
+    rerender(
+      <OnboardingTour
+        open={false}
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+
+    // 停在演示步骤直接卸载时也清理
+    rerender(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    goTo("addDemoForm");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addForm");
+    unmount();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+  });
+
+  it("prioritizes provider-demo-card over official-only guide and provider-card", () => {
+    const demoCard = addAnchor("provider-demo-card", {
+      top: 80,
+      left: 220,
+      right: 800,
+      bottom: 140,
+      width: 580,
+      height: 60,
+    });
+    const guide = addAnchor("provider-official-only", {
+      top: 200,
+      left: 220,
+      right: 800,
+      bottom: 320,
+      width: 580,
+      height: 120,
+    });
+    addAnchor("provider-card", {
+      top: 120,
+      left: 220,
+      right: 800,
+      bottom: 180,
+      width: 580,
+      height: 60,
+    });
+
+    const first = render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("providers");
+    expect(screen.getByText("tutorial.providers.demo")).toBeInTheDocument();
+    expect(
+      screen.getByText("tutorial.providers.demoCallout"),
+    ).toBeInTheDocument();
+    expect(spotlight().style.top).toBe("74px");
+    first.unmount();
+    demoCard.remove();
+
+    const second = render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("providers");
+    expect(
+      screen.getByText("tutorial.providers.officialOnly"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("firstRunNotice.bodyOfficial")).toBeInTheDocument();
+    expect(
+      screen.queryByText("tutorial.providers.body"),
+    ).not.toBeInTheDocument();
+    expect(spotlight().style.top).toBe("194px");
+    second.unmount();
+    guide.remove();
+
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("providers");
+    expect(screen.getByText("tutorial.providers.body")).toBeInTheDocument();
+    expect(spotlight().style.top).toBe("114px");
   });
 
   it("opens on the centered welcome step after closing on a highlighted one", () => {
@@ -407,8 +534,8 @@ describe("OnboardingTour", () => {
     render(<OnboardingTour open onClose={vi.fn()} />);
     const dots = screen.getByRole("group").querySelectorAll("button");
     expect(dots).toHaveLength(TOUR_STEPS.length);
-    fireEvent.click(dots[3]);
-    expect(screen.getByText(TOUR_STEPS[3].titleKey)).toBeInTheDocument();
+    fireEvent.click(dots[2]);
+    expect(screen.getByText(TOUR_STEPS[2].titleKey)).toBeInTheDocument();
   });
 
   it("highlights Settings on the last step", () => {

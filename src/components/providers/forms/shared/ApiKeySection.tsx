@@ -71,36 +71,40 @@ export function ApiKeySection({
       : "";
 
   return (
-    <ApiKeyInput
-      id={id}
-      label={label}
-      value={value}
-      onChange={onChange}
-      placeholder={
-        category === "official"
-          ? finalPlaceholder.official
-          : finalPlaceholder.thirdParty
-      }
-      disabled={isDisabled}
-      required={isRequired}
-      labelAside={
-        showLink ? (
-          <a
-            href={websiteUrl}
-            rel="noopener noreferrer"
-            onClick={(event) => {
-              event.preventDefault();
-              void settingsApi.openExternal(websiteUrl).catch(() => undefined);
-            }}
-            onAuxClick={(event) => event.preventDefault()}
-            className="text-caption text-blue-400 dark:text-blue-500 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
-          >
-            {t("providerForm.getApiKey", { defaultValue: "获取 API Key" })} ↗
-          </a>
-        ) : null
-      }
-      hint={promotion || hint || undefined}
-      error={error}
-    />
+    <div data-tour="demo-add-apikey">
+      <ApiKeyInput
+        id={id}
+        label={label}
+        value={value}
+        onChange={onChange}
+        placeholder={
+          category === "official"
+            ? finalPlaceholder.official
+            : finalPlaceholder.thirdParty
+        }
+        disabled={isDisabled}
+        required={isRequired}
+        labelAside={
+          showLink ? (
+            <a
+              href={websiteUrl}
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                void settingsApi
+                  .openExternal(websiteUrl)
+                  .catch(() => undefined);
+              }}
+              onAuxClick={(event) => event.preventDefault()}
+              className="text-caption text-blue-400 dark:text-blue-500 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
+            >
+              {t("providerForm.getApiKey", { defaultValue: "获取 API Key" })} ↗
+            </a>
+          ) : null
+        }
+        hint={promotion || hint || undefined}
+        error={error}
+      />
+    </div>
   );
 }

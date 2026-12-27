@@ -57,12 +57,15 @@
     },
     "providers": {
       "title": "切换与管理供应商",
-      "body": "每张卡片是一个供应商。点卡片右侧的「切换」就会写入该应用的配置文件；能同时用多家供应商的应用（如 OpenCode）按钮是「添加」和「移除」。系统托盘菜单里也能快速切换。",
-      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后点卡片右侧的「切换」或「添加」即可使用。"
+      "body": "每张卡片是一个供应商。点卡片右侧的「切换」就会写入该应用的配置文件；能同时用多家供应商的应用（如 OpenCode）按钮是「添加」和「移除」。切换后如有需要，重新打开对应客户端即可生效。系统托盘菜单里也能快速切换。",
+      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后点卡片右侧的「切换」或「添加」即可使用。",
+      "officialOnly": "目前列表里只有内置的官方卡片。如果使用第三方 API，请先通过上一步的「+」添加供应商，再点卡片右侧的「切换」使其生效；已有本地配置时也可以直接点下方的「导入当前配置」。",
+      "demo": "这就是添加完成后在列表里看到的供应商卡片（此处为演示卡片）。点卡片右侧的「切换」就会写入配置文件；能同时用多家供应商的应用（如 OpenCode）按钮是「添加」和「移除」。切换后如有需要，重新打开客户端即可生效。",
+      "demoCallout": "这张「演示」卡片仅保存在内存中，离开本步骤或结束教程后会自动移除。"
     },
     "add": {
       "title": "添加供应商",
-      "body": "点这里新增供应商。常见服务商都准备好了预设，选中后只需填入 API Key；也支持自定义请求地址与模型。"
+      "body": "点右上角「+」新增供应商。常见服务商（如 DeepSeek、智谱等）都准备好了预设，选中后填入 API Key 即可；也支持自定义请求地址与模型。"
     },
     "modes": {
       "title": "连接模式：直连、路由与聚合",
@@ -98,6 +101,22 @@
       "title": "授权中心",
       "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等订阅账号的登录状态与额度查询。",
       "callout": "可关闭「自动打开浏览器」改为复制链接多账号登录；右上角「全部刷新」会一并更新当前所有账号的额度。"
+    },
+    "demo": {
+      "badge": "演示",
+      "providerName": "DeepSeek（演示）",
+      "panelNoticeTitle": "演示模式：模拟数据不会保存",
+      "panelNoticeBody": "下方预设和表单内容均为示例，仅供了解填写方式，离开本步骤或关闭教程后不会写入任何数据库或配置文件。"
+    },
+    "addDemoPick": {
+      "title": "演示：第一步 · 选择供应商预设",
+      "body": "点「+」后会先进入真实的预设选择页：可以用顶部搜索栏或左侧分类快速找到常见服务商（如 DeepSeek、智谱、Kimi），也可以选第一行的「自定义配置」。",
+      "callout": "当前为演示模式，不会保存或修改任何配置。"
+    },
+    "addDemoForm": {
+      "title": "演示：第二步 · 填入 API Key",
+      "body": "选好预设后会进入表单页：顶部「预设条」显示当前预设并支持随时更换，接口地址与默认模型已自动填好，只需把你的 API Key 填进下方输入框即可添加。",
+      "callout": "下方 API Key 为模拟占位值，离开本步骤或关闭教程后不会写入任何文件或数据库。"
     }
   },
   "apiKeyInput": {
@@ -311,7 +330,32 @@
     "formSubtitleStack": "{{app}}（聚合模式）",
     "editCurrentNoticeFile": "这是正在使用的供应商。保存后会立即写进",
     "editCurrentNoticeFileEnd": "，下一次请求生效。",
-    "editCurrentNotice": "这是正在使用的供应商。保存后立即生效，下一次请求就用新的设置。"
+    "editCurrentNotice": "这是正在使用的供应商。保存后立即生效，下一次请求就用新的设置。",
+    "claudeOfficialPrerequisite": "需要 Anthropic 官方账号且位于支持地区；否则请添加第三方供应商。",
+    "openDirectorySettings": "打开目录设置",
+    "officialOnlyGuide": {
+      "title": "快速开始：添加并使用你的供应商",
+      "step1": "点击下方「添加供应商」或右上角「+」，选择预设（如 DeepSeek、智谱等）或手动填写接口地址与 API Key。",
+      "step2Switch": "保存后，在新建的卡片右侧点击「切换」，将配置写入当前应用的配置文件。",
+      "step2Additive": "保存后，在新建的卡片右侧点击「添加」，将配置写入当前应用的配置文件。",
+      "step3": "部分客户端在启动时读取配置，切换后重新打开客户端或新开终端即可生效。",
+      "liveConfigFound": "检测到当前配置文件：{{path}}",
+      "liveConfigPath": "当前配置路径：{{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "检测到 CLAUDE_CONFIG_DIR 环境变量",
+      "body": "发现现有配置文件 {{path}}，是否将其设为 Claude Code 的配置目录并导入？",
+      "bodyThirdParty": "在 {{path}} 中检测到第三方接口配置，是否将其设为 Claude Code 的配置目录并导入？",
+      "useAndImport": "设为目录并导入",
+      "useDirectory": "设为配置目录",
+      "importedSuccess": "已设置 Claude 配置目录、导入现有配置并同步 MCP 与 Skills",
+      "bodyNeedsDirect": "在 {{path}} 中检测到现有配置。当前处于路由或聚合模式，请先切回直连后再更换配置目录并导入。",
+      "bodyDirectoryOnly": "发现现有配置文件 {{path}}（未检测到 settings.json），是否仅将其设为 Claude Code 的配置目录？",
+      "appliedNoImport": "已将此目录设为 Claude 配置目录（未找到可导入的供应商配置，已同步 MCP 与 Skills）",
+      "importedSyncWarning": "已设置配置目录并导入供应商，但同步 MCP/Skills 到新目录时部分失败",
+      "appliedSyncWarning": "已设置配置目录，但同步当前配置与 MCP/Skills 到新目录时部分失败"
+    },
+    "importSkipped": "当前配置中暂无可导入的新供应商，或已有对应卡片"
   },
   "codex": {
     "openAiAccount": "OpenAI 账号",

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { Info, Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
@@ -55,6 +57,8 @@ interface AddProviderDialogProps {
   modeView?: AppMode;
   /** 点击官方登录预设时统一跳转到授权中心并定位到对应分组 */
   onOpenAuthCenter?: (target: AuthCenterTarget) => void;
+  /** 新手教程演示模式：展示真实添加界面但禁用保存、关闭与 live 配置读取 */
+  demoMode?: "pick" | "form";
 }
 
 export function AddProviderDialog({
@@ -64,6 +68,7 @@ export function AddProviderDialog({
   onSubmit,
   modeView,
   onOpenAuthCenter,
+  demoMode,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
@@ -74,8 +79,9 @@ export function AddProviderDialog({
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
   const [manageUniversalOpen, setManageUniversalOpen] = useState(false);
   useEffect(() => {
-    if (open) setStep("pick");
-  }, [open, appId]);
+    if (!open) return;
+    setStep(demoMode ?? "pick");
+  }, [open, appId, demoMode]);
   const selectorCount = useRef(0);
   const registerSelector = useCallback(() => {
     selectorCount.current += 1;
@@ -191,6 +197,11 @@ export function AddProviderDialog({
       setClaudeBaseLoaded(false);
       return;
     }
+    if (demoMode) {
+      setClaudeLiveBase({});
+      setClaudeBaseLoaded(true);
+      return;
+    }
     let cancelled = false;
     providersApi
       .getEditorView(appId, {})
@@ -210,17 +221,19 @@ export function AddProviderDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, appId, t]);
+  }, [open, appId, demoMode, t]);
 
   const closeDialog = useCallback(() => {
+    if (demoMode) return;
     setAuthSettingsTarget(null);
     // 表单每次打开都会重新投影；这里清掉，免得下次打开时先用上一次的底。
     setDraftEditorBaseState({ token: formSessionToken, value: null });
     onOpenChange(false);
-  }, [onOpenChange, formSessionToken]);
+  }, [demoMode, onOpenChange, formSessionToken]);
 
   const handleOpenAuthCenter = useCallback(
     (target: AuthCenterTarget) => {
+      if (demoMode) return;
       if (onOpenAuthCenter) {
         closeDialog();
         onOpenAuthCenter(target);
@@ -228,7 +241,7 @@ export function AddProviderDialog({
         setAuthSettingsTarget(target);
       }
     },
-    [onOpenAuthCenter, closeDialog],
+    [demoMode, onOpenAuthCenter, closeDialog],
   );
 
   const stepState = useMemo<PresetStepState>(
@@ -238,11 +251,13 @@ export function AddProviderDialog({
       setStep,
       host: pickerHost,
       registerSelector,
-      openAuthCenter: handleOpenAuthCenter,
+      openAuthCenter: demoMode ? undefined : handleOpenAuthCenter,
+      demoMode,
     }),
-    [appId, step, pickerHost, registerSelector, handleOpenAuthCenter],
+    [appId, step, pickerHost, registerSelector, demoMode, handleOpenAuthCenter],
   );
   const handlePanelClose = useCallback(() => {
+    if (demoMode) return;
     if (authSettingsTarget) {
       setAuthSettingsTarget(null);
       return;
@@ -253,10 +268,11 @@ export function AddProviderDialog({
       return;
     }
     closeDialog();
-  }, [authSettingsTarget, closeDialog, step]);
+  }, [demoMode, authSettingsTarget, closeDialog, step]);
 
   const handleUniversalProviderSave = useCallback(
     async (provider: UniversalProvider) => {
+      if (demoMode) return;
       try {
         await universalProvidersApi.upsert(provider);
       } catch (error) {
@@ -297,7 +313,7 @@ export function AddProviderDialog({
         onOpenChange(false);
       }
     },
-    [t, onOpenChange, formSessionToken],
+    [demoMode, t, onOpenChange, formSessionToken],
   );
 
   const handleUniversalFormClose = useCallback(() => {
@@ -307,6 +323,7 @@ export function AddProviderDialog({
 
   const handleSubmit = useCallback(
     async (values: ProviderFormValues) => {
+      if (demoMode) return;
       const parsedConfig = JSON.parse(values.settingsConfig) as Record<
         string,
         unknown
@@ -517,6 +534,7 @@ export function AddProviderDialog({
       await submitWithConflictRetry(submit);
     },
     [
+      demoMode,
       appId,
       onSubmit,
       closeDialog,
@@ -528,7 +546,8 @@ export function AddProviderDialog({
     ],
   );
 
-  const waitingForClaudeBase = appId === "claude" && !claudeBaseLoaded;
+  const waitingForClaudeBase =
+    appId === "claude" && !demoMode && !claudeBaseLoaded;
 
   // 表单已经挂上、却没有预设选择器（没有预设可选的表单）：直接进第 2 步。
   // 子组件的 effect 先于这里执行，选择器在同一次提交里已经登记过了。
@@ -554,7 +573,7 @@ export function AddProviderDialog({
           form="provider-form"
           variant="solid"
           size="regular"
-          disabled={isFormSubmitting}
+          disabled={Boolean(demoMode) || isFormSubmitting}
         >
           {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {t("common.add")}
@@ -577,19 +596,29 @@ export function AddProviderDialog({
       onAccountLoginChange={handleAccountLoginChange}
       showButtons={false}
       claudeLiveBase={
-        appId === "claude" ? (claudeLiveBase ?? undefined) : undefined
+        appId === "claude" && !demoMode
+          ? (claudeLiveBase ?? undefined)
+          : undefined
       }
-      onEditorBaseChange={projectsDraft ? handleDraftEditorBase : undefined}
+      onEditorBaseChange={
+        projectsDraft && !demoMode ? handleDraftEditorBase : undefined
+      }
       onUniversalPresetSelect={
         showUniversalTab
           ? (preset) => {
+              if (demoMode) return;
               setSelectedUniversalPreset(preset);
               setUniversalFormOpen(true);
             }
           : undefined
       }
       onManageUniversalProviders={
-        showUniversalTab ? () => setManageUniversalOpen(true) : undefined
+        showUniversalTab
+          ? () => {
+              if (demoMode) return;
+              setManageUniversalOpen(true);
+            }
+          : undefined
       }
     />
   );
@@ -597,7 +626,7 @@ export function AddProviderDialog({
   return (
     <FullScreenPanel
       isOpen={open}
-      trackUnsavedChanges={step === "form" && !accountLogin}
+      trackUnsavedChanges={!demoMode && step === "form" && !accountLogin}
       title={t("provider.addNewProvider")}
       subtitle={
         stackLayout
@@ -606,6 +635,11 @@ export function AddProviderDialog({
               defaultValue: "{{app}}（聚合模式）",
             })
           : APP_DISPLAY_NAME[appId]
+      }
+      actions={
+        demoMode ? (
+          <Badge variant="secondary">{t("tutorial.demo.badge")}</Badge>
+        ) : undefined
       }
       backLabel={
         step === "form"
@@ -624,9 +658,26 @@ export function AddProviderDialog({
     >
       <PresetStepContext.Provider value={stepState}>
         {step === "pick" && (
-          <div ref={setPickerHost} className="min-h-0 flex-1" />
+          <div
+            ref={setPickerHost}
+            data-tour="demo-add-picker"
+            className="min-h-0 flex-1"
+          />
         )}
-        <div className={step === "pick" ? "hidden" : undefined}>
+        <div
+          className={step === "pick" ? "hidden" : undefined}
+          data-tour={step === "form" ? "demo-add-form" : undefined}
+        >
+          {demoMode === "form" && (
+            <Notice
+              tone="direct"
+              icon={Info}
+              title={t("tutorial.demo.panelNoticeTitle")}
+              className="mb-4"
+            >
+              {t("tutorial.demo.panelNoticeBody")}
+            </Notice>
+          )}
           {waitingForClaudeBase ? (
             <div className="py-12 text-center text-body text-fg-2">
               {t("common.loading")}

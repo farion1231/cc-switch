@@ -191,6 +191,10 @@ export const providersApi = {
     return await invoke("import_default_config", { app: appId });
   },
 
+  async importClaudeLiveConfig(): Promise<boolean> {
+    return await invoke("import_claude_live_config");
+  },
+
   async importClaudeDesktopFromClaude(): Promise<number> {
     return await invoke("import_claude_desktop_providers_from_claude");
   },

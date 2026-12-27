@@ -57,12 +57,15 @@
     },
     "providers": {
       "title": "Anbieter wechseln & verwalten",
-      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
-      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“."
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Öffnen Sie den Client bei Bedarf neu, damit die Änderung greift. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“.",
+      "officialOnly": "Derzeit ist nur die integrierte offizielle Karte vorhanden. Wenn Sie eine Drittanbieter-API nutzen, fügen Sie im vorherigen Schritt über „+“ einen Anbieter hinzu und klicken Sie dann auf „Wechseln“. Falls bereits eine lokale Konfiguration vorliegt, können Sie unten auf „Aktuelle Konfiguration importieren“ klicken.",
+      "demo": "So erscheint Ihre neue Anbieterkarte in der Liste (hier als Demo-Karte). Klicken Sie rechts auf „Wechseln“, um sie in die Konfigurationsdatei zu schreiben; Apps mit mehreren gleichzeitigen Anbietern (z. B. OpenCode) zeigen stattdessen „Hinzufügen“ und „Entfernen“. Öffnen Sie den Client bei Bedarf neu.",
+      "demoCallout": "Diese Demo-Karte existiert nur im Arbeitsspeicher und wird beim Verlassen dieses Schritts oder Schließen der Anleitung entfernt."
     },
     "add": {
       "title": "Anbieter hinzufügen",
-      "body": "Klicken Sie hier, um einen Anbieter hinzuzufügen. Für gängige Dienste gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
+      "body": "Klicken Sie oben rechts auf „+“, um einen Anbieter hinzuzufügen. Für gängige Dienste (z. B. DeepSeek, Zhipu) gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
     },
     "modes": {
       "title": "Verbindungsmodi",
@@ -98,6 +101,22 @@
       "title": "Konten & Abonnements",
       "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
       "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo-Modus: Beispieldaten werden nicht gespeichert",
+      "panelNoticeBody": "Die Voreinstellung und Formularwerte unten dienen nur zur Veranschaulichung. Es wird nichts in Datenbank oder Konfigurationsdateien geschrieben."
+    },
+    "addDemoPick": {
+      "title": "Demo: Schritt 1 · Anbieter-Voreinstellung wählen",
+      "body": "Ein Klick auf „+“ öffnet zuerst die echte Voreinstellungsauswahl. Nutzen Sie die Suchleiste oben oder die Kategorien links (z. B. DeepSeek, Zhipu oder Kimi) oder wählen Sie in der ersten Zeile „Benutzerdefiniert“.",
+      "callout": "Der Demo-Modus ist schreibgeschützt und speichert oder ändert keine Konfiguration."
+    },
+    "addDemoForm": {
+      "title": "Demo: Schritt 2 · API-Schlüssel eingeben",
+      "body": "Nach der Auswahl öffnet sich das echte Formular mit der Voreinstellungsleiste oben (jederzeit wechselbar). Endpunkt und Standardmodell sind vorausgefüllt – fügen Sie einfach Ihren API-Schlüssel unten ein.",
+      "callout": "Der API-Schlüssel unten ist ein Platzhalter. Beim Verlassen dieses Schritts oder Schließen der Tour wird nichts gespeichert."
     }
   },
   "apiKeyInput": {
@@ -311,7 +330,32 @@
     "formSubtitleStack": "{{app}} (Aggregationsmodus)",
     "editCurrentNoticeFile": "Dies ist der verwendete Anbieter. Beim Speichern wird er sofort geschrieben nach",
     "editCurrentNoticeFileEnd": "; die nächste Anfrage verwendet ihn.",
-    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen."
+    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen.",
+    "claudeOfficialPrerequisite": "Erfordert ein Anthropic-Konto in einer unterstützten Region; andernfalls fügen Sie einen Drittanbieter hinzu.",
+    "openDirectorySettings": "Verzeichniseinstellungen öffnen",
+    "officialOnlyGuide": {
+      "title": "Schnellstart: Anbieter hinzufügen und aktivieren",
+      "step1": "Klicken Sie unten auf „Anbieter hinzufügen“ oder oben rechts auf „+“, wählen Sie eine Voreinstellung (z. B. DeepSeek, Zhipu) oder geben Sie Endpunkt und API-Schlüssel manuell ein.",
+      "step2Switch": "Klicken Sie nach dem Speichern rechts auf der neuen Karte auf „Wechseln“, um die Konfiguration zu schreiben.",
+      "step2Additive": "Klicken Sie nach dem Speichern rechts auf der neuen Karte auf „Hinzufügen“, um die Konfiguration zu schreiben.",
+      "step3": "Manche Clients lesen die Konfiguration nur beim Start – starten Sie den Client neu oder öffnen Sie ein neues Terminal.",
+      "liveConfigFound": "Gefundene Live-Konfigurationsdatei: {{path}}",
+      "liveConfigPath": "Live-Konfigurationspfad: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR erkannt",
+      "body": "Vorhandene Konfigurationsdatei unter {{path}} gefunden. Dieses Verzeichnis für Claude Code verwenden und importieren?",
+      "bodyThirdParty": "Drittanbieter-API-Einstellungen in {{path}} erkannt. Dieses Verzeichnis für Claude Code verwenden und importieren?",
+      "useAndImport": "Verzeichnis nutzen & importieren",
+      "useDirectory": "Verzeichnis nutzen",
+      "importedSuccess": "Claude-Konfigurationsverzeichnis aktualisiert, Konfiguration importiert und MCP/Skills synchronisiert",
+      "bodyNeedsDirect": "Vorhandene Konfiguration unter {{path}} erkannt. Bitte wechseln Sie zuerst zurück in den Direktmodus, bevor Sie das Konfigurationsverzeichnis ändern und importieren.",
+      "bodyDirectoryOnly": "Vorhandene Konfigurationsdatei {{path}} gefunden (keine settings.json erkannt). Nur als Claude-Code-Konfigurationsverzeichnis festlegen?",
+      "appliedNoImport": "Claude-Konfigurationsverzeichnis aktualisiert (keine Anbieterkonfiguration zum Importieren gefunden; MCP/Skills synchronisiert)",
+      "importedSyncWarning": "Verzeichnis aktualisiert und Anbieter importiert, aber die Synchronisierung von MCP/Skills ist teilweise fehlgeschlagen",
+      "appliedSyncWarning": "Verzeichnis aktualisiert, aber die Synchronisierung von Konfiguration und MCP/Skills ist teilweise fehlgeschlagen"
+    },
+    "importSkipped": "Kein neuer Anbieter zum Importieren gefunden oder eine passende Karte existiert bereits"
   },
   "codex": {
     "openAiAccount": "OpenAI-Konto",

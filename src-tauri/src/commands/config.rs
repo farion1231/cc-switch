@@ -219,6 +219,14 @@ pub async fn get_agy_admin_gateway_path() -> Result<Option<String>, String> {
     .map_err(|e| format!("检测 Antigravity 系统级配置失败: {e}"))
 }
 
+/// 只读检测 `CLAUDE_CONFIG_DIR` 环境变量是否指向与当前生效目录不同的现有 Claude 配置。
+#[tauri::command]
+pub async fn detect_claude_config_dir_env() -> Result<Option<config::ClaudeEnvConfigHint>, String> {
+    tokio::task::spawn_blocking(config::detect_claude_config_dir_env)
+        .await
+        .map_err(|e| format!("检测 CLAUDE_CONFIG_DIR 失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn get_config_dir(
     app: String,

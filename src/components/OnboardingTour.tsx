@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
   ChartColumn,
+  FileText,
   KeyRound,
   LayoutGrid,
   PanelLeft,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { ModalDragStrip } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
+import type { TourDemoStage } from "@/lib/onboardingTour";
 import { cn } from "@/lib/utils";
 
 /**
@@ -33,8 +35,14 @@ export type TourAnchor =
   | "apps"
   | "nav-apps"
   | "provider-card"
+  | "provider-demo-card"
+  | "provider-official-only"
   | "provider-empty"
   | "add-provider"
+  | "demo-add-picker"
+  | "demo-add-preset-bar"
+  | "demo-add-apikey"
+  | "demo-add-form"
   | "mode-tabs"
   | "nav-mcp"
   | "nav-skills"
@@ -73,6 +81,8 @@ interface TourStep {
   icon: LucideIcon;
   /** 需要切到对应全局页面再高亮的步骤；不填表示停在供应商主界面 */
   page?: Exclude<TourPage, "providers">;
+  /** 该步骤需要展示的内存演示态（不持久化），离开或关闭时立即清空 */
+  demoStage?: Exclude<TourDemoStage, "none">;
   titleKey: string;
   /** 正文段落的 i18n key，按顺序各占一段 */
   bodyKeys: string[];
@@ -130,12 +140,56 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [{ groups: [["apps"], ["nav-apps"]] }],
   },
   {
+    id: "add",
+    icon: Plus,
+    titleKey: "tutorial.add.title",
+    bodyKeys: ["tutorial.add.body"],
+    targets: [{ groups: [["add-provider"]] }],
+  },
+  {
+    id: "addDemoPick",
+    icon: LayoutGrid,
+    demoStage: "addPick",
+    titleKey: "tutorial.addDemoPick.title",
+    bodyKeys: ["tutorial.addDemoPick.body"],
+    calloutKey: "tutorial.addDemoPick.callout",
+    targets: [
+      { groups: [["demo-add-picker"]] },
+      { groups: [["demo-add-form"]] },
+    ],
+  },
+  {
+    id: "addDemoForm",
+    icon: FileText,
+    demoStage: "addForm",
+    titleKey: "tutorial.addDemoForm.title",
+    bodyKeys: ["tutorial.addDemoForm.body"],
+    calloutKey: "tutorial.addDemoForm.callout",
+    targets: [
+      { groups: [["demo-add-preset-bar"], ["demo-add-apikey"]] },
+      { groups: [["demo-add-form"]] },
+    ],
+  },
+  {
     id: "providers",
     icon: ArrowLeftRight,
+    demoStage: "providerDemo",
     titleKey: "tutorial.providers.title",
     bodyKeys: ["tutorial.providers.body"],
     calloutKey: "firstRunNotice.bodyOfficial",
     targets: [
+      // 教程演示卡片（纯内存，不持久化）：优先高亮带「切换 / 添加」按钮的示例卡片
+      {
+        groups: [["provider-demo-card"]],
+        bodyKeys: ["tutorial.providers.demo"],
+        calloutKey: "tutorial.providers.demoCallout",
+      },
+      // 列表里只有内置官方卡（新装最常见）：圈下方引导卡片，说明如何先加第三方供应商再切换
+      {
+        groups: [["provider-official-only"]],
+        bodyKeys: ["tutorial.providers.officialOnly"],
+        calloutKey: "firstRunNotice.bodyOfficial",
+      },
       { groups: [["provider-card"]] },
       // 新装、还没有供应商：圈空列表内容区，说明如何添加第一家
       {
@@ -144,13 +198,6 @@ export const TOUR_STEPS: TourStep[] = [
         calloutKey: null,
       },
     ],
-  },
-  {
-    id: "add",
-    icon: Plus,
-    titleKey: "tutorial.add.title",
-    bodyKeys: ["tutorial.add.body"],
-    targets: [{ groups: [["add-provider"]] }],
   },
   {
     id: "modes",
@@ -605,6 +652,8 @@ interface OnboardingTourProps {
   onClose: () => void;
   /** 切到应用 / 用量 / 授权中心步骤时联动切换页面，离开或关闭时回到供应商页 */
   onNavigatePage?: (page: TourPage) => void;
+  /** 演示「添加供应商」和临时示例卡片时通知宿主切换纯内存演示态 */
+  onDemoStageChange?: (stage: TourDemoStage) => void;
 }
 
 /**
@@ -616,6 +665,7 @@ export function OnboardingTour({
   open,
   onClose,
   onNavigatePage,
+  onDemoStageChange,
 }: OnboardingTourProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -628,8 +678,11 @@ export function OnboardingTour({
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const visitedSubPageRef = useRef(false);
+  const activeDemoStageRef = useRef<TourDemoStage>("none");
   const onNavigatePageRef = useRef(onNavigatePage);
   onNavigatePageRef.current = onNavigatePage;
+  const onDemoStageChangeRef = useRef(onDemoStageChange);
+  onDemoStageChangeRef.current = onDemoStageChange;
 
   // 关掉时回到第一步、清掉亮框：重新打开时第一帧不会带着上次最后一步的圈
   useEffect(() => {
@@ -667,6 +720,24 @@ export function OnboardingTour({
       onNavigatePageRef.current?.("providers");
     }
   }, [open, step]);
+
+  // 同步纯内存演示态：进入演示步骤开启，离开、跳过、关闭或卸载时立即清理
+  useEffect(() => {
+    const nextStage: TourDemoStage = open ? (step.demoStage ?? "none") : "none";
+    if (activeDemoStageRef.current !== nextStage) {
+      activeDemoStageRef.current = nextStage;
+      onDemoStageChangeRef.current?.(nextStage);
+    }
+  }, [open, step]);
+
+  useEffect(() => {
+    return () => {
+      if (activeDemoStageRef.current !== "none") {
+        activeDemoStageRef.current = "none";
+        onDemoStageChangeRef.current?.("none");
+      }
+    };
+  }, []);
 
   // 换步骤时把焦点放到主按钮上
   useEffect(() => {
