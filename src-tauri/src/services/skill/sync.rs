@@ -217,6 +217,26 @@ impl SkillService {
         ))
     }
 
+    /// 应用目录里的这一项是不是 CC Switch 放的：指向主副本目录的链接，或者内容和主副本一样。
+    /// 没勾选的应用里可能有用户自己的同名 Skill，清理前先问这一句。
+    pub(super) fn is_own_deployment(
+        ssot_dir: &Path,
+        destination: &Path,
+        directory: &str,
+        app: &AppType,
+    ) -> bool {
+        Self::is_symlink_to_ssot(destination, ssot_dir)
+            || matches!(
+                Self::inspect_pi_skill_destination(
+                    &ssot_dir.join(directory),
+                    destination,
+                    directory,
+                    app,
+                ),
+                Ok(Some(_))
+            )
+    }
+
     pub(super) fn remove_verified_pi_destination(
         source: &Path,
         destination: &Path,
@@ -665,7 +685,13 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
-                        Self::remove_path(&path)?;
+                        if Self::is_own_deployment(&ssot_dir, &path, &skill.directory, app) {
+                            Self::remove_path(&path)?;
+                        } else {
+                            log::debug!(
+                                "{app:?} 里的同名 Skill {dir_name} 不是 CC Switch 放的，保留"
+                            );
+                        }
                     }
                     continue;
                 }

@@ -1308,6 +1308,64 @@ command = "own"
         }
     }
 
+    fn claude_only_skill(id: &str, directory: &str) -> crate::app_config::InstalledSkill {
+        crate::app_config::InstalledSkill {
+            id: id.into(),
+            name: directory.into(),
+            description: None,
+            directory: directory.into(),
+            repo_host: None,
+            repo_owner: None,
+            repo_name: None,
+            repo_branch: None,
+            readme_url: None,
+            apps: crate::app_config::SkillApps::only(&AppType::Claude),
+            installed_at: 1,
+            content_hash: None,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn enabling_an_app_later_keeps_its_own_skill_of_the_same_name() {
+        use crate::services::SkillService;
+
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+        let write = |path: &str, text: &str| {
+            let file = home.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // 只启用 Claude 时装了 foo、bar。Codex 里有用户自己的 foo；bar 是以前同步过去的副本
+        for name in ["foo", "bar"] {
+            write(&format!(".cc-switch/skills/{name}/SKILL.md"), "managed");
+            state
+                .db
+                .save_skill(&claude_only_skill(&format!("local:{name}"), name))
+                .unwrap();
+        }
+        write(".codex/skills/foo/SKILL.md", "user copy");
+        write(".codex/skills/foo/notes.txt", "only here");
+        write(".codex/skills/bar/SKILL.md", "managed");
+        let notes = home.path().join(".codex/skills/foo/notes.txt");
+
+        enable(&state, &AppType::Codex);
+        assert!(notes.exists(), "启用后");
+        assert!(
+            !home.path().join(".codex/skills/bar").exists(),
+            "CC Switch 放的、已关掉的副本照常清理"
+        );
+        // 以后切换供应商还会再同步一次
+        SkillService::sync_to_app(&state.db, &AppType::Codex).unwrap();
+        assert!(notes.exists(), "再次同步后");
+        // 没给 Codex 勾选，卸载也不该带走它自己的
+        SkillService::uninstall(&state.db, "local:foo").unwrap();
+        assert!(notes.exists(), "卸载后");
+        assert!(!home.path().join(".cc-switch/skills/foo").exists());
+    }
+
     #[test]
     #[serial_test::serial]
     fn turning_mcp_back_on_keeps_servers_of_apps_enabled_meanwhile() {
