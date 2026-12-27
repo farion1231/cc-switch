@@ -118,10 +118,8 @@ import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
-import {
-  FirstRunNoticeDialog,
-  type SetupPreview,
-} from "@/components/FirstRunNoticeDialog";
+import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import type { SetupChoices } from "@/lib/initialSetup";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -337,14 +335,17 @@ function App() {
     [settingsData?.visibleApps, settingsData?.managedApps],
   );
 
-  // 首次运行在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
-  const [setupPreview, setSetupPreview] = useState<SetupPreview | null>(null);
+  // 在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
+  const [setupPreview, setSetupPreview] = useState<SetupChoices | null>(null);
   const sidebarApps = useMemo<VisibleApps>(
     () =>
       setupPreview
-        ? resolveVisibleApps({ managedApps: setupPreview.apps })
+        ? resolveVisibleApps({
+            visibleApps: settingsData?.visibleApps,
+            managedApps: setupPreview.apps,
+          })
         : visibleApps,
-    [setupPreview, visibleApps],
+    [setupPreview, settingsData?.visibleApps, visibleApps],
   );
 
   const getFirstVisibleApp = (): AppId => {

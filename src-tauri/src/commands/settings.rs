@@ -223,16 +223,10 @@ pub async fn set_feature_enabled(
     Ok(changed)
 }
 
-/// 是不是还在等首启的初始设置（全新安装、用户还没在教程里选应用和功能）。
-#[tauri::command]
-pub fn get_initial_setup_pending() -> bool {
-    crate::scope::initial_setup_pending()
-}
-
 /// 首启的初始设置：写下要管的应用（`None`＝全部，跳过教程时就是这样）和关掉的功能，再按
-/// 这个范围跑启动时推迟的导入（`run_startup_imports`）。已经设置过时什么都不做，返回 false。
+/// 这个范围跑启动时推迟的导入（`run_startup_imports`）。
 ///
-/// 只在全新安装时可用：之后改应用、功能都走 `set_app_managed` / `set_feature_enabled`，
+/// 只在全新安装时可用，其他时候什么都不做，返回 false：老用户在教程里选、存过之后又改，都走 `set_app_managed` / `set_feature_enabled`，
 /// 它们会处理路由模式、补同步这些这里用不到的情况。
 #[tauri::command]
 pub async fn complete_initial_setup(

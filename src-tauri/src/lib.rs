@@ -1508,7 +1508,6 @@ pub fn run() {
             commands::save_settings,
             commands::set_app_managed,
             commands::set_feature_enabled,
-            commands::get_initial_setup_pending,
             commands::complete_initial_setup,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,

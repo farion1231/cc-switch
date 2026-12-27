@@ -660,6 +660,11 @@ pub struct AppSettings {
     /// dialog still get the tour once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboarding_tour_seen: Option<bool>,
+    /// User has finished or skipped the tour since it started letting them choose apps and
+    /// features. Separate from `onboarding_tour_seen` so users who saw the earlier tour get
+    /// this one once too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_tour_seen: Option<bool>,
     /// User has confirmed the one-time "new layout" dialog shown to upgrading users
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_layout_notice_confirmed: Option<bool>,
@@ -914,6 +919,7 @@ impl Default for AppSettings {
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             onboarding_tour_seen: None,
+            setup_tour_seen: None,
             new_layout_notice_confirmed: None,
             whats_new_seen_version: None,
             common_config_confirmed: None,
