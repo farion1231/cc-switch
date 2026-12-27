@@ -2,6 +2,103 @@
 
 use super::*;
 
+impl RepoDownloadOptions {
+    /// 保存和读取时都校验，避免直接编辑清单绕过界面限制。
+    pub(crate) fn validated(mut self, host: &str) -> Result<Option<Self>> {
+        self.auth_header = self.auth_header.trim().to_owned();
+        self.archive_path = self.archive_path.trim().to_owned();
+        if self.auth_header.is_empty() && self.archive_path.is_empty() {
+            return Ok(None);
+        }
+        if !SkillService::is_valid_gitlab_host(host) {
+            return Err(anyhow!(format_skill_error(
+                "INVALID_TOKEN_HOST",
+                &[("host", host)],
+                None
+            )));
+        }
+        if !self.auth_header.is_empty() {
+            let name = self.auth_header.to_ascii_lowercase();
+            // 不允许改写路由、消息边界或代理认证。
+            if name.len() > 128
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                || name.starts_with("proxy-")
+                || name.starts_with("x-forwarded-")
+                || matches!(
+                    name.as_str(),
+                    "host"
+                        | "connection"
+                        | "content-length"
+                        | "transfer-encoding"
+                        | "te"
+                        | "upgrade"
+                        | "trailer"
+                        | "expect"
+                        | "forwarded"
+                        | "via"
+                        | "cookie"
+                        | "user-agent"
+                        | "referer"
+                        | "origin"
+                        | "x-original-url"
+                        | "x-rewrite-url"
+                )
+            {
+                return Err(anyhow!(format_skill_error(
+                    "INVALID_AUTH_HEADER",
+                    &[],
+                    None
+                )));
+            }
+        }
+        let path = &self.archive_path;
+        if !path.is_empty() {
+            let literal = path.replace("{project}", "").replace("{ref}", "");
+            if path.len() > 2048
+                || !path.starts_with('/')
+                || path.contains("//")
+                || !path.contains("{project}")
+                || !path.contains("{ref}")
+                || path.split(['/', '?']).any(|s| matches!(s, "." | ".."))
+                || !literal
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/-._~?=&".contains(&b))
+            {
+                return Err(anyhow!(format_skill_error(
+                    "INVALID_ARCHIVE_PATH",
+                    &[],
+                    None
+                )));
+            }
+        }
+        Ok(Some(self))
+    }
+
+    fn archive_url(&self, repo: &SkillRepo, branch: &str) -> Result<String> {
+        let encode = |value: &str| {
+            url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+        };
+        let path = self
+            .archive_path
+            .replace(
+                "{project}",
+                &encode(&format!("{}/{}", repo.owner, repo.name)),
+            )
+            .replace("{ref}", &encode(branch));
+        let origin = url::Url::parse(&format!("https://{}/", repo.host))?;
+        let url = origin.join(&path)?;
+        if url.origin() != origin.origin() || !url.username().is_empty() || url.password().is_some()
+        {
+            return Err(anyhow!(format_skill_error(
+                "INVALID_ARCHIVE_PATH",
+                &[],
+                None
+            )));
+        }
+        Ok(url.into())
+    }
+}
+
 impl SkillService {
     /// 校验并规范化技能源路径（允许多级目录），拒绝路径穿越和绝对路径
     pub(super) fn sanitize_skill_source_path(raw: &str) -> Option<PathBuf> {
@@ -317,16 +414,20 @@ impl SkillService {
     pub(super) async fn resolve_platform(
         &self,
         host: &str,
-        token: Option<&str>,
+        token: Option<&RepoToken>,
         epoch: u64,
     ) -> RepoPlatform {
         if host == GITHUB_HOST || !Self::is_valid_gitlab_host(host) {
             return Self::default_platform(host);
         }
+        // 自定义令牌只用于本站归档，不拿它调用 Gitea 版本探测接口。
+        if token.is_some_and(|t| t.options.is_some()) {
+            return RepoPlatform::GitLab;
+        }
         if let Some(platform) = self.platform_cache.lock_recover().get(host).copied() {
             return platform;
         }
-        match Self::probe_platform(host, token).await {
+        match Self::probe_platform(host, token.map(|t| t.value.as_str())).await {
             Some(platform) => {
                 self.remember_platform(host, platform, epoch);
                 platform
@@ -413,16 +514,21 @@ impl SkillService {
     /// 不存在或私有的项目会跳去登录页），正好对上 `try_repo_branches` 的换分支规则。
     /// Gitea 的 API 归档接口同样两种情况都是 404。
     ///
-    /// `authenticated`：这次要带访问令牌。GitHub 的网页下载链接不认令牌，改走 API 的
+    /// 带访问令牌时，GitHub 的网页下载链接不认令牌，改走 API 的
     /// zipball 接口（它 302 到 codeload 的一次性地址，跨主机跳转时 reqwest 会去掉令牌头）；
     /// GitLab、Gitea 本来就走 API，地址不变。
     pub(super) fn build_archive_url(
         repo: &SkillRepo,
         platform: RepoPlatform,
         branch: &str,
-        authenticated: bool,
+        token: Option<&RepoToken>,
     ) -> Result<String> {
-        if repo.is_github() && authenticated {
+        if let Some(options) = token.and_then(|t| t.options.as_ref()) {
+            if !options.archive_path.is_empty() {
+                return options.archive_url(repo, branch);
+            }
+        }
+        if repo.is_github() && token.is_some() {
             // 写成 refs/heads/<分支>：zipball 接受任意 ref，只写分支名时同名 tag 也能命中，
             // 分支删了却还有同名 tag 就会装上 tag 的内容，也不再 404 换分支（11-19 实测）
             let url = format!(
@@ -556,10 +662,7 @@ impl SkillService {
 
     /// 给请求加上 `Authorization: Bearer <令牌>`，并标成敏感值（不进调试输出）。
     ///
-    /// GitHub、GitLab、Gitea / Forgejo 都认 Bearer。不用 GitLab 惯用的 `PRIVATE-TOKEN`：
-    /// reqwest 跨主机跳转时只去掉标准认证头，自定义头会被带到新主机。
-    ///
-    /// 带令牌的请求一律用 [`Self::http_client`] 选出的只走 https 的客户端发。
+    /// 默认下载可跟随 HTTPS 重定向。自定义认证头必须使用不跟随重定向的客户端。
     pub(super) fn with_bearer(
         request: reqwest::RequestBuilder,
         token: &str,
@@ -575,7 +678,7 @@ impl SkillService {
         repo: &SkillRepo,
         platform: RepoPlatform,
         commit_sha: &str,
-        authenticated: bool,
+        token: Option<&RepoToken>,
     ) -> Result<String> {
         Self::validate_repo(repo)?;
         let valid_sha = (commit_sha.len() == 40 || commit_sha.len() == 64)
@@ -589,7 +692,7 @@ impl SkillService {
             )));
         }
 
-        if repo.is_github() && authenticated {
+        if repo.is_github() && token.is_some() {
             let url = format!(
                 "https://api.github.com/repos/{}/{}/zipball/{}",
                 repo.owner, repo.name, commit_sha
@@ -634,7 +737,7 @@ impl SkillService {
         }
 
         // GitLab (?sha=<commit>) 与 Gitea (/archive/<commit>.zip) 复用同一套接口和出口断言。
-        Self::build_archive_url(repo, platform, commit_sha, authenticated)
+        Self::build_archive_url(repo, platform, commit_sha, token)
     }
 
     /// 构造 Git Smart HTTP `info/refs?service=git-upload-pack` 地址并做出口断言。

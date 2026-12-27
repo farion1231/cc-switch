@@ -66,6 +66,76 @@ describe("RepoTokenSection", () => {
     await waitFor(() => expect(tokenInput).toHaveValue(""));
   });
 
+  it("saves the header and archive template for a self-hosted site", async () => {
+    const props = renderSection();
+    const archivePath =
+      "/gitlab/api/v4/projects/{project}/repository/archive.zip?sha={ref}";
+    fireEvent.change(screen.getByLabelText("skills.repo.token.host"), {
+      target: { value: "git.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("skills.repo.token.value"), {
+      target: { value: "test-token" },
+    });
+    fireEvent.click(screen.getByText("skills.repo.token.advanced"));
+    expect(screen.getByPlaceholderText("X-API-Key")).toHaveValue("");
+    expect(
+      screen.getByPlaceholderText(
+        "/api/v4/projects/{project}/repository/archive.zip?sha={ref}",
+      ),
+    ).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("skills.repo.token.authHeader"), {
+      target: { value: "X-Auth-Token" },
+    });
+    fireEvent.change(screen.getByLabelText("skills.repo.token.archivePath"), {
+      target: { value: archivePath },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /token\.save/ }));
+    await waitFor(() =>
+      expect(props.onSave).toHaveBeenCalledWith(
+        "git.example.com",
+        "test-token",
+        { authHeader: "X-Auth-Token", archivePath },
+      ),
+    );
+    expect(screen.getByLabelText("skills.repo.token.value")).toHaveValue("");
+  });
+
+  it("edits an existing site without returning its token and can restore defaults", async () => {
+    const host = "git.example.com";
+    const props = renderSection({
+      hosts: [host],
+      options: { [host]: { authHeader: "X-API-Key", archivePath: "" } },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "skills.repo.token.editAria" }),
+    );
+    expect(screen.getByLabelText("skills.repo.token.value")).toHaveValue("");
+    const header = screen.getByLabelText("skills.repo.token.authHeader");
+    expect(header).toHaveValue("X-API-Key");
+    fireEvent.change(header, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /token\.save/ }));
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledWith(host, ""));
+  });
+
+  it("keeps custom settings and secrets from following a change of site", () => {
+    renderSection();
+    const host = screen.getByLabelText("skills.repo.token.host");
+    fireEvent.change(host, { target: { value: "git.example.com" } });
+    fireEvent.change(screen.getByLabelText("skills.repo.token.authHeader"), {
+      target: { value: "X-Auth-Token" },
+    });
+    fireEvent.change(screen.getByLabelText("skills.repo.token.value"), {
+      target: { value: "secret" },
+    });
+    fireEvent.change(host, { target: { value: "github.com" } });
+    expect(screen.queryByText("skills.repo.token.advanced")).toBeNull();
+    expect(screen.getByLabelText("skills.repo.token.value")).toHaveValue("");
+    fireEvent.change(host, { target: { value: "other.example.com" } });
+    expect(screen.getByLabelText("skills.repo.token.authHeader")).toHaveValue(
+      "",
+    );
+  });
+
   it("asks for both fields before saving", () => {
     const props = renderSection();
     fireEvent.change(screen.getByLabelText("skills.repo.token.host"), {

@@ -47,6 +47,8 @@ function getErrorI18nKey(code: string): string {
     NO_SKILLS_IN_ZIP: "skills.error.noSkillsInZip",
     INVALID_TOKEN_HOST: "skills.error.invalidTokenHost",
     INVALID_REPO_TOKEN: "skills.error.invalidRepoToken",
+    INVALID_AUTH_HEADER: "skills.error.invalidAuthHeader",
+    INVALID_ARCHIVE_PATH: "skills.error.invalidArchivePath",
     REPO_TOKEN_STORAGE_FAILED: "skills.error.repoTokenStorageFailed",
   };
 

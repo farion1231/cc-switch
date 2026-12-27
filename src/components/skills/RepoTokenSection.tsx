@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Trash2 } from "lucide-react";
+import type { RepoDownloadOptions } from "@/lib/api/skills";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { skillErrorReason } from "@/lib/errors/skillErrorParser";
@@ -10,16 +11,21 @@ import {
   LABEL_CLASS,
   MONO_FIELD_CLASS,
 } from "@/components/mcp/formBits";
-import { tokenHostFromInput } from "./repoUrl";
+import { GITHUB_HOST, tokenHostFromInput } from "./repoUrl";
 
 export interface RepoTokenSectionProps {
   /** 已设置令牌的主机 */
   hosts: string[];
+  options?: Record<string, RepoDownloadOptions>;
   /** 令牌存在系统凭据存储里；false 时存在本机仅自己可读的文件里 */
   secureStorage: boolean;
   /** 已添加仓库用到的主机，作为「站点」输入框的候选 */
   knownHosts: string[];
-  onSave: (host: string, token: string) => Promise<unknown>;
+  onSave: (
+    host: string,
+    token: string,
+    options?: RepoDownloadOptions,
+  ) => Promise<unknown>;
   onRemove: (host: string) => Promise<unknown>;
 }
 
@@ -28,10 +34,11 @@ const errorText = (error: unknown) =>
 
 /**
  * 仓库管理抽屉里的「访问令牌」区（#9666）：按站点保存，读私有仓库时带上。
- * 令牌只写不读，界面上只列出设置过令牌的站点。
+ * 令牌只写不读，编辑已有站点时只回填非敏感的下载设置。
  */
 export function RepoTokenSection({
   hosts,
+  options,
   secureStorage,
   knownHosts,
   onSave,
@@ -40,22 +47,49 @@ export function RepoTokenSection({
   const { t } = useTranslation();
   const [host, setHost] = useState("");
   const [token, setToken] = useState("");
+  const [draft, setDraft] = useState<RepoDownloadOptions>();
+  const tokenInput = useRef<HTMLInputElement>(null);
+  const normalizedHost = tokenHostFromInput(host);
+  const existing = hosts.includes(normalizedHost);
+  const saved =
+    existing &&
+    options &&
+    Object.prototype.hasOwnProperty.call(options, normalizedHost)
+      ? options[normalizedHost]
+      : undefined;
+  const settings = draft ?? saved ?? { authHeader: "", archivePath: "" };
+  const customAllowed =
+    Boolean(normalizedHost) && normalizedHost !== GITHUB_HOST;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const suggestions = knownHosts.filter((known) => !hosts.includes(known));
 
+  const changeHost = (next: string) => {
+    if (tokenHostFromInput(next) !== normalizedHost) {
+      setDraft(undefined);
+      setToken("");
+    }
+    setHost(next);
+    setError("");
+  };
+
   const handleSave = async () => {
     setError("");
-    const normalizedHost = tokenHostFromInput(host);
-    if (!normalizedHost || !token.trim()) {
+    if (!normalizedHost || (!existing && !token.trim())) {
       setError(t("skills.repo.token.missingFields"));
       return;
     }
     setSaving(true);
     try {
-      await onSave(normalizedHost, token);
-      setHost("");
-      setToken("");
+      if (
+        customAllowed &&
+        (settings.authHeader.trim() || settings.archivePath.trim())
+      ) {
+        await onSave(normalizedHost, token.trim(), settings);
+      } else {
+        await onSave(normalizedHost, token.trim());
+      }
+      changeHost("");
     } catch (e) {
       setError(skillErrorReason(errorText(e), t));
     } finally {
@@ -67,6 +101,7 @@ export function RepoTokenSection({
     setError("");
     try {
       await onRemove(target);
+      if (target === normalizedHost) changeHost("");
     } catch (e) {
       setError(skillErrorReason(errorText(e), t));
     }
@@ -113,6 +148,22 @@ export function RepoTokenSection({
               <span className="min-w-0 flex-1 truncate font-mono text-caption text-fg-1">
                 {tokenHost}
               </span>
+              <HoverTip content={t("common.edit")}>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="icon-compact"
+                  aria-label={t("skills.repo.token.editAria", {
+                    host: tokenHost,
+                  })}
+                  onClick={() => {
+                    changeHost(tokenHost);
+                    tokenInput.current?.focus();
+                  }}
+                >
+                  <Pencil className="h-4 w-4" strokeWidth={1.5} />
+                </Button>
+              </HoverTip>
               <HoverTip content={t("common.delete")}>
                 <Button
                   type="button"
@@ -146,7 +197,7 @@ export function RepoTokenSection({
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="off"
-          onChange={(event) => setHost(event.target.value)}
+          onChange={(event) => changeHost(event.target.value)}
         />
         {suggestions.length > 0 && (
           <datalist id="sk-repo-token-hosts">
@@ -162,9 +213,14 @@ export function RepoTokenSection({
         </label>
         <input
           id="sk-repo-token-value"
+          ref={tokenInput}
           type="password"
           className={MONO_FIELD_CLASS}
-          placeholder={t("skills.repo.token.valuePlaceholder")}
+          placeholder={t(
+            existing
+              ? "skills.repo.token.keepValue"
+              : "skills.repo.token.valuePlaceholder",
+          )}
           value={token}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? "sk-repo-token-error" : undefined}
@@ -176,6 +232,49 @@ export function RepoTokenSection({
           }}
         />
       </div>
+      {customAllowed && (
+        <details className="text-caption" open={existing}>
+          <summary className="cursor-pointer font-medium text-fg-2">
+            {t("skills.repo.token.advanced")}
+          </summary>
+          <div className="mt-3 flex flex-col gap-1.5">
+            <label htmlFor="sk-repo-auth-header" className={LABEL_CLASS}>
+              {t("skills.repo.token.authHeader")}
+            </label>
+            <input
+              id="sk-repo-auth-header"
+              className={MONO_FIELD_CLASS}
+              value={settings.authHeader}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="X-API-Key"
+              onChange={(event) =>
+                setDraft({ ...settings, authHeader: event.target.value })
+              }
+            />
+            <label
+              htmlFor="sk-repo-archive-path"
+              className={cn(LABEL_CLASS, "mt-2")}
+            >
+              {t("skills.repo.token.archivePath")}
+            </label>
+            <input
+              id="sk-repo-archive-path"
+              className={MONO_FIELD_CLASS}
+              value={settings.archivePath}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="/api/v4/projects/{project}/repository/archive.zip?sha={ref}"
+              onChange={(event) =>
+                setDraft({ ...settings, archivePath: event.target.value })
+              }
+            />
+            <p className="m-0 text-caption text-fg-2">
+              {t("skills.repo.token.advancedHint")}
+            </p>
+          </div>
+        </details>
+      )}
       {error && <FieldError id="sk-repo-token-error">{error}</FieldError>}
       <Button
         type="button"

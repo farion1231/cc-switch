@@ -34,6 +34,8 @@ struct TokenIndex {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct HostEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<RepoDownloadOptions>,
     /// 只在没有系统钥匙串的平台上有值
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token: Option<String>,
@@ -47,11 +49,26 @@ pub(crate) trait SecretBackend: Send + Sync {
     fn delete(&self, host: &str) -> Result<()>;
 }
 
-/// 给界面看的清单：只有主机，没有令牌。
+/// 只保存非敏感的下载设置。请求头的值始终取自该主机的令牌。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RepoDownloadOptions {
+    pub auth_header: String,
+    pub archive_path: String,
+}
+
+pub(crate) struct RepoToken {
+    pub host: String,
+    pub value: String,
+    pub options: Option<RepoDownloadOptions>,
+}
+
+/// 给界面看的清单，不包含令牌。
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoTokenList {
     pub hosts: Vec<String>,
+    pub options: BTreeMap<String, RepoDownloadOptions>,
     /// 令牌存在系统钥匙串里；为 false 时存在本机仅自己可读的文件里
     pub secure_storage: bool,
 }
@@ -85,6 +102,13 @@ impl RepoTokenStore {
         let _guard = self.lock.lock_recover();
         let index = self.read_index()?;
         Ok(RepoTokenList {
+            options: index
+                .hosts
+                .iter()
+                .filter_map(|(host, entry)| {
+                    entry.options.clone().map(|options| (host.clone(), options))
+                })
+                .collect(),
             hosts: index.hosts.into_keys().collect(),
             secure_storage: self.secrets.is_some(),
         })
@@ -94,26 +118,32 @@ impl RepoTokenStore {
     ///
     /// 清单读不出来只记日志、当作没有令牌：公开仓库不能因为它下载失败。登记过的主机
     /// 钥匙串却读不出来时报错，否则私有仓库会报成「仓库不存在」，把人引到错的方向。
-    pub fn get(&self, host: &str) -> Result<Option<String>> {
+    pub(crate) fn get(&self, host: &str) -> Result<Option<RepoToken>> {
         let _guard = self.lock.lock_recover();
-        let index = match self.read_index() {
+        let mut index = match self.read_index() {
             Ok(index) => index,
             Err(e) => {
                 log::warn!("读取技能仓库令牌清单失败，按没有令牌处理: {e}");
                 return Ok(None);
             }
         };
-        let Some(entry) = index.hosts.get(host) else {
+        let Some(entry) = index.hosts.remove(host) else {
             return Ok(None);
         };
-        if let Some(token) = &entry.token {
-            return Ok(Some(token.clone()));
+        let options = entry.options.unwrap_or_default().validated(host)?;
+        let credential = |value| RepoToken {
+            host: host.to_owned(),
+            value,
+            options,
+        };
+        if let Some(token) = entry.token {
+            return Ok(Some(credential(token)));
         }
         let Some(secrets) = &self.secrets else {
             return Ok(None);
         };
         match secrets.read(host) {
-            Ok(Some(token)) => Ok(Some(token)),
+            Ok(Some(token)) => Ok(Some(credential(token))),
             Ok(None) => {
                 log::warn!("{host} 登记了访问令牌，钥匙串里却没有，按没有令牌处理");
                 Ok(None)
@@ -126,14 +156,28 @@ impl RepoTokenStore {
     }
 
     /// 保存（覆盖）一台主机的令牌，返回规范化后的主机名。
-    pub fn set(&self, host: &str, token: &str) -> Result<String> {
+    pub fn set(
+        &self,
+        host: &str,
+        token: &str,
+        options: Option<RepoDownloadOptions>,
+    ) -> Result<String> {
         let host = normalize_host(host)?;
-        let token = validate_token(token)?;
+        let options = options.unwrap_or_default().validated(&host)?;
         let _guard = self.lock.lock_recover();
         let mut index = self.read_index().map_err(|e| {
             log::error!("读取技能仓库令牌清单失败: {e}");
             storage_error(&host)
         })?;
+        // 修改已有站点的下载设置不需要把密钥读回前端或重写钥匙串。
+        if token.is_empty() {
+            if let Some(entry) = index.hosts.get_mut(&host) {
+                entry.options = options;
+                self.write_index(&index, &host)?;
+                return Ok(host);
+            }
+        }
+        let token = validate_token(token)?;
         // 先写令牌、再登记：中途失败最多在钥匙串里留一条没人引用的，下次保存会覆盖它
         let entry = match &self.secrets {
             Some(secrets) => {
@@ -141,9 +185,13 @@ impl RepoTokenStore {
                     log::error!("写入 {host} 的访问令牌失败: {e}");
                     storage_error(&host)
                 })?;
-                HostEntry { token: None }
+                HostEntry {
+                    token: None,
+                    options,
+                }
             }
             None => HostEntry {
+                options,
                 token: Some(token.to_string()),
             },
         };
@@ -501,13 +549,17 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, secrets) = memory_store(dir.path());
 
-        assert_eq!(store.get("gitlab.example.com").unwrap(), None);
+        assert!(store.get("gitlab.example.com").unwrap().is_none());
         let host = store
-            .set(" GitLab.Example.com:8443 ", "glpat-abc_DEF.123\n")
+            .set(" GitLab.Example.com:8443 ", "glpat-abc_DEF.123\n", None)
             .unwrap();
         assert_eq!(host, "gitlab.example.com:8443");
         assert_eq!(
-            store.get("gitlab.example.com:8443").unwrap().as_deref(),
+            store
+                .get("gitlab.example.com:8443")
+                .unwrap()
+                .map(|t| t.value)
+                .as_deref(),
             Some("glpat-abc_DEF.123")
         );
         assert_eq!(
@@ -515,17 +567,88 @@ pub(crate) mod tests {
             RepoTokenList {
                 hosts: vec!["gitlab.example.com:8443".into()],
                 secure_storage: true,
+                options: BTreeMap::new(),
             }
         );
         let index = std::fs::read_to_string(store.index_path()).unwrap();
         assert!(!index.contains("glpat"), "令牌不该落进清单文件: {index}");
 
         // 别的主机拿不到这枚令牌
-        assert_eq!(store.get("gitlab.example.com").unwrap(), None);
+        assert!(store.get("gitlab.example.com").unwrap().is_none());
 
         store.remove("gitlab.example.com:8443").unwrap();
-        assert_eq!(store.get("gitlab.example.com:8443").unwrap(), None);
+        assert!(store.get("gitlab.example.com:8443").unwrap().is_none());
         assert!(store.list().unwrap().hosts.is_empty());
+        assert!(secrets.entries.lock_recover().is_empty());
+    }
+
+    #[test]
+    fn download_settings_edit_an_existing_host_without_replacing_or_exposing_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = memory_store(dir.path());
+        let host = "git.example.com";
+        store.set(host, "private-value", None).unwrap();
+        let options = RepoDownloadOptions {
+            auth_header: "X-Auth-Token".into(),
+            archive_path: "/gitlab/api/v4/projects/{project}/repository/archive.zip?sha={ref}"
+                .into(),
+        };
+        store.set(host, "", Some(options.clone())).unwrap();
+        let list = store.list().unwrap();
+        assert_eq!(list.options[host], options);
+        assert!(!serde_json::to_string(&list)
+            .unwrap()
+            .contains("private-value"));
+        let saved = store.get(host).unwrap().unwrap();
+        assert_eq!(saved.value, "private-value");
+        assert_eq!(saved.options, Some(options));
+        store.set(host, "", None).unwrap();
+        assert!(store.get(host).unwrap().unwrap().options.is_none());
+        assert!(store.list().unwrap().options.is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_settings_before_writing_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, secrets) = memory_store(dir.path());
+        for path in [
+            "https://evil/{project}/{ref}",
+            "//evil/{project}/{ref}",
+            "/../{project}/{ref}",
+            "/%2e%2e/{project}/{ref}",
+            "/{project}",
+            "/{ref}",
+            "/{project}/{ref}#{token}",
+            "/{project}/{ref}?bad={other}",
+            "/\\evil/{project}/{ref}",
+        ] {
+            let options = RepoDownloadOptions {
+                archive_path: path.into(),
+                ..Default::default()
+            };
+            let error = store
+                .set("git.example.com", "secret", Some(options))
+                .unwrap_err();
+            assert_eq!(error_code(&error), "INVALID_ARCHIVE_PATH", "{path}");
+        }
+        for header in [
+            "Host",
+            "Content-Length",
+            "Proxy-Authorization",
+            "x-forwarded-host",
+            "user-agent",
+            "X-Bad\r\nMore",
+            "TOKEN: value",
+        ] {
+            let options = RepoDownloadOptions {
+                auth_header: header.into(),
+                ..Default::default()
+            };
+            let error = store
+                .set("git.example.com", "secret", Some(options))
+                .unwrap_err();
+            assert_eq!(error_code(&error), "INVALID_AUTH_HEADER", "{header}");
+        }
         assert!(secrets.entries.lock_recover().is_empty());
     }
 
@@ -534,8 +657,11 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = RepoTokenStore::new(dir.path().join(INDEX_FILE), None);
 
-        store.set("github.com", "ghp_abc").unwrap();
-        assert_eq!(store.get("github.com").unwrap().as_deref(), Some("ghp_abc"));
+        store.set("github.com", "ghp_abc", None).unwrap();
+        assert_eq!(
+            store.get("github.com").unwrap().map(|t| t.value).as_deref(),
+            Some("ghp_abc")
+        );
         assert!(!store.list().unwrap().secure_storage);
 
         #[cfg(unix)]
@@ -549,7 +675,7 @@ pub(crate) mod tests {
         }
 
         store.remove("github.com").unwrap();
-        assert_eq!(store.get("github.com").unwrap(), None);
+        assert!(store.get("github.com").unwrap().is_none());
     }
 
     #[test]
@@ -563,7 +689,7 @@ pub(crate) mod tests {
             "gitlab.example.com/group",
             "user@gitlab.example.com",
         ] {
-            let error = store.set(host, "token").unwrap_err();
+            let error = store.set(host, "token", None).unwrap_err();
             assert_eq!(error_code(&error), "INVALID_TOKEN_HOST", "{host}");
         }
         for token in [
@@ -575,12 +701,14 @@ pub(crate) mod tests {
             "line\nbreak",
             "全角",
         ] {
-            let error = store.set("github.com", token).unwrap_err();
+            let error = store.set("github.com", token, None).unwrap_err();
             assert_eq!(error_code(&error), "INVALID_REPO_TOKEN", "{token:?}");
         }
         let too_long = "a".repeat(MAX_TOKEN_LEN + 1);
-        assert!(store.set("github.com", &too_long).is_err());
-        assert!(store.set("github.com", &"a".repeat(MAX_TOKEN_LEN)).is_ok());
+        assert!(store.set("github.com", &too_long, None).is_err());
+        assert!(store
+            .set("github.com", &"a".repeat(MAX_TOKEN_LEN), None)
+            .is_ok());
 
         store.remove("github.com").unwrap();
         assert!(secrets.entries.lock_recover().is_empty());
@@ -594,9 +722,9 @@ pub(crate) mod tests {
         std::fs::write(store.index_path(), "{not json").unwrap();
 
         // 公开仓库照常下载
-        assert_eq!(store.get("github.com").unwrap(), None);
+        assert!(store.get("github.com").unwrap().is_none());
         // 写不能把坏文件当成空清单覆盖掉
-        let error = store.set("github.com", "ghp_abc").unwrap_err();
+        let error = store.set("github.com", "ghp_abc", None).unwrap_err();
         assert_eq!(error_code(&error), "REPO_TOKEN_STORAGE_FAILED");
         assert_eq!(
             std::fs::read_to_string(store.index_path()).unwrap(),
@@ -608,14 +736,14 @@ pub(crate) mod tests {
     fn keychain_failures_surface_only_for_registered_hosts() {
         let dir = tempfile::tempdir().unwrap();
         let (store, secrets) = memory_store(dir.path());
-        store.set("gitlab.example.com", "glpat-abc").unwrap();
+        store.set("gitlab.example.com", "glpat-abc", None).unwrap();
         secrets
             .fail
             .store(true, std::sync::atomic::Ordering::SeqCst);
 
         // 没登记的主机不碰钥匙串
-        assert_eq!(store.get("github.com").unwrap(), None);
-        let error = store.get("gitlab.example.com").unwrap_err();
+        assert!(store.get("github.com").unwrap().is_none());
+        let error = store.get("gitlab.example.com").err().unwrap();
         assert_eq!(error_code(&error), "REPO_TOKEN_STORAGE_FAILED");
 
         // 删令牌失败时登记保留，界面上还能看到、能重试

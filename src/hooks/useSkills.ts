@@ -13,6 +13,7 @@ import {
   type SkillBackupEntry,
   type DiscoverableSkill,
   type SkillRepo,
+  type RepoDownloadOptions,
   type ImportSkillSelection,
   type InstalledSkill,
   type SkillDiscoveryResult,
@@ -622,8 +623,15 @@ export function useSkillRepoTokenActions() {
     });
   };
   const setToken = useMutation({
-    mutationFn: ({ host, token }: { host: string; token: string }) =>
-      skillsApi.setRepoToken(host, token),
+    mutationFn: ({
+      host,
+      token,
+      options,
+    }: {
+      host: string;
+      token: string;
+      options?: RepoDownloadOptions;
+    }) => skillsApi.setRepoToken(host, token, options),
     onSuccess,
   });
   const deleteToken = useMutation({
@@ -631,8 +639,8 @@ export function useSkillRepoTokenActions() {
     onSuccess,
   });
   return {
-    setToken: (host: string, token: string) =>
-      setToken.mutateAsync({ host, token }),
+    setToken: (host: string, token: string, options?: RepoDownloadOptions) =>
+      setToken.mutateAsync({ host, token, options }),
     deleteToken: (host: string) => deleteToken.mutateAsync(host),
   };
 }

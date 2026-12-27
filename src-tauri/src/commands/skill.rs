@@ -12,7 +12,7 @@ use crate::services::skill::{
     SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation,
     SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
 };
-use crate::services::skill_repo_tokens::RepoTokenList;
+use crate::services::skill_repo_tokens::{RepoDownloadOptions, RepoTokenList};
 use crate::store::AppState;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -355,10 +355,11 @@ pub async fn get_skill_repo_tokens(
 pub async fn set_skill_repo_token(
     host: String,
     token: String,
+    options: Option<RepoDownloadOptions>,
     service: State<'_, SkillServiceState>,
 ) -> Result<String, String> {
     let service = Arc::clone(&service.0);
-    tokio::task::spawn_blocking(move || service.set_repo_token(&host, &token))
+    tokio::task::spawn_blocking(move || service.set_repo_token(&host, &token, options))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

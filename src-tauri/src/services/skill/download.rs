@@ -219,16 +219,16 @@ impl SkillService {
 
         let epoch = self.credential_epoch.load(Ordering::SeqCst);
         let token = self.repo_token(&repo.host).await?;
-        let token = token.as_deref();
+        let token = token.as_ref();
         let platform = self.resolve_platform(&repo.host, token, epoch).await;
-        Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
+        Self::try_repo_branches(repo, platform, token, |url| async move {
             self.download_and_extract_temp(&url, token).await
         })
         .await
     }
 
     /// 这台主机的访问令牌。读钥匙串在 macOS 上会起子进程，放到阻塞线程里做。
-    pub(super) async fn repo_token(&self, host: &str) -> Result<Option<String>> {
+    pub(super) async fn repo_token(&self, host: &str) -> Result<Option<RepoToken>> {
         let store = Arc::clone(&self.repo_tokens);
         let host = host.to_string();
         tokio::task::spawn_blocking(move || store.get(&host)).await?
@@ -240,8 +240,13 @@ impl SkillService {
     }
 
     /// 保存一台主机的访问令牌（覆盖旧的），返回规范化后的主机名。
-    pub fn set_repo_token(&self, host: &str, token: &str) -> Result<String> {
-        let host = self.repo_tokens.set(host, token)?;
+    pub fn set_repo_token(
+        &self,
+        host: &str,
+        token: &str,
+        options: Option<RepoDownloadOptions>,
+    ) -> Result<String> {
+        let host = self.repo_tokens.set(host, token, options)?;
         self.forget_platform(&host);
         Ok(host)
     }
@@ -291,7 +296,7 @@ impl SkillService {
     pub(super) async fn try_repo_branches<T, F, Fut>(
         repo: &SkillRepo,
         platform: RepoPlatform,
-        authenticated: bool,
+        token: Option<&RepoToken>,
         mut attempt: F,
     ) -> Result<(T, String)>
     where
@@ -311,7 +316,7 @@ impl SkillService {
 
         let mut last_error = None;
         for branch in branches {
-            let url = Self::build_archive_url(repo, platform, branch, authenticated)?;
+            let url = Self::build_archive_url(repo, platform, branch, token)?;
 
             match attempt(url).await {
                 Ok(value) => return Ok((value, branch.to_string())),
@@ -395,9 +400,9 @@ impl SkillService {
         repo: &SkillRepo,
         platform: RepoPlatform,
         commit_sha: &str,
-        token: Option<&str>,
+        token: Option<&RepoToken>,
     ) -> Result<fs::File> {
-        let url = Self::build_commit_archive_url(repo, platform, commit_sha, token.is_some())?;
+        let url = Self::build_commit_archive_url(repo, platform, commit_sha, token)?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
             self.download_archive_file(&url, token),
@@ -412,12 +417,12 @@ impl SkillService {
         &self,
         repo: &SkillRepo,
         platform: RepoPlatform,
-        token: Option<&str>,
+        token: Option<&RepoToken>,
     ) -> Result<(fs::File, String)> {
         Self::validate_repo(repo)?;
         timeout(
             DOWNLOAD_TOTAL_TIMEOUT,
-            Self::try_repo_branches(repo, platform, token.is_some(), |url| async move {
+            Self::try_repo_branches(repo, platform, token, |url| async move {
                 self.download_archive_file(&url, token).await
             }),
         )
@@ -454,20 +459,58 @@ impl SkillService {
         anyhow::anyhow!(value.to_string())
     }
 
-    /// 流式下载归档到匿名临时文件，按实际字节数卡住上限。
-    pub(super) async fn download_archive_file(
-        &self,
+    pub(super) fn archive_request(
         url: &str,
-        token: Option<&str>,
-    ) -> Result<fs::File> {
+        token: Option<&RepoToken>,
+    ) -> Result<reqwest::RequestBuilder> {
+        if let Some(RepoToken {
+            host,
+            value,
+            options: Some(options),
+        }) = token
+        {
+            // reqwest 跨站跳转不会剥离自定义头，发送前校验来源并拒绝所有跳转。
+            let dest = url::Url::parse(url)?;
+            let origin = url::Url::parse(&format!("https://{host}/"))?;
+            if dest.origin() != origin.origin()
+                || !dest.username().is_empty()
+                || dest.password().is_some()
+            {
+                return Err(anyhow!(format_skill_error(
+                    "INVALID_ARCHIVE_PATH",
+                    &[],
+                    None
+                )));
+            }
+            let request = crate::proxy::http_client::no_redirect()
+                .map_err(|e| anyhow!(e))?
+                .get(dest)
+                .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT);
+            if options.auth_header.is_empty() {
+                return Self::with_bearer(request, value);
+            }
+            let mut secret = reqwest::header::HeaderValue::from_str(value)?;
+            secret.set_sensitive(true);
+            return Ok(request.header(options.auth_header.as_str(), secret));
+        }
         let client = Self::http_client(token.is_some())?;
         // 共享客户端不带默认 User-Agent；GitHub 归档下载对无 UA 请求更容易被限流成 429（#8813）
         let mut request = client
             .get(url)
             .header(reqwest::header::USER_AGENT, SKILL_DOWNLOAD_USER_AGENT);
         if let Some(token) = token {
-            request = Self::with_bearer(request, token)?;
+            request = Self::with_bearer(request, &token.value)?;
         }
+        Ok(request)
+    }
+
+    /// 流式下载归档到匿名临时文件，按实际字节数卡住上限。
+    pub(super) async fn download_archive_file(
+        &self,
+        url: &str,
+        token: Option<&RepoToken>,
+    ) -> Result<fs::File> {
+        let request = Self::archive_request(url, token)?;
         let response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
             .await
             .map_err(|_| Self::download_stalled_error())??;
@@ -519,7 +562,7 @@ impl SkillService {
     pub(super) async fn download_and_extract_temp(
         &self,
         url: &str,
-        token: Option<&str>,
+        token: Option<&RepoToken>,
     ) -> Result<tempfile::TempDir> {
         let file = self.download_archive_file(url, token).await?;
         tokio::task::spawn_blocking(move || -> Result<tempfile::TempDir> {
