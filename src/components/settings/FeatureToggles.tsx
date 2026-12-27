@@ -14,6 +14,7 @@ import {
   disabledFeaturesAfter,
   featureLabel,
   isFeatureEnabled,
+  isModeFeature,
   type FeatureId,
 } from "@/config/features";
 import {
@@ -38,16 +39,13 @@ export function FeatureToggles() {
   const namesOf = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
-  /** 开关下面的说明：依赖的功能关着，或者关掉它会让哪些应用退回直连 */
+  /** 开关下面的说明：依赖的功能关着，或者关掉它会让正在用的应用退回直连 */
   const noteOf = (feature: FeatureId) => {
     if (feature === "stack" && !isFeatureEnabled(settings, "routing")) {
       return t("settings.features.stackNeedsRouting");
     }
-    const leaving = isFeatureEnabled(settings, feature)
-      ? appsLeavingMode(modes, feature)
-      : [];
-    return leaving.length > 0
-      ? t("settings.features.willLeaveRoute", { apps: namesOf(leaving) })
+    return isModeFeature(feature) && isFeatureEnabled(settings, feature)
+      ? t("settings.features.willLeaveRoute")
       : undefined;
   };
 
@@ -75,7 +73,7 @@ export function FeatureToggles() {
     const previous = settings.disabledFeatures;
     const name = labelOf(feature);
     const left = enabled ? [] : appsLeavingMode(modes, feature);
-    const affectsModes = feature === "routing" || feature === "stack";
+    const affectsModes = isModeFeature(feature);
     // 先改界面，失败再改回去；名单以后端为准（刷新设置查询）
     setList(disabledFeaturesAfter(settings, feature, enabled));
     setPending(feature);

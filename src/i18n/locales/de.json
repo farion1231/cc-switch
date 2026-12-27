@@ -112,7 +112,7 @@
       "showOthers": "Weitere Apps anzeigen ({{count}})",
       "allFeatures": "Alle auswählen",
       "providersOnly": "Nur Anbieter wechseln",
-      "providersOnlyLeaves": "„{{action}}“ schaltet auch das Routing aus. Zu Direkt kehrt zurück: {{apps}}.",
+      "providersOnlyLeaves": "„{{action}}“ schaltet auch das Routing aus. Apps, die es nutzen, kehren zu Direkt zurück.",
       "modesBody": "Bei manchen Apps legen Sie oben auf der Seite fest, wie Anfragen gesendet werden. Entfernen Sie das Häkchen bei Routing oder Aggregation, wenn Sie es nicht brauchen. Sie können das jederzeit unter „Optionen → Allgemein“ ändern.",
       "modesCallout": "Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die bereits gewählten Apps und Funktionen erhalten.",
       "providersPending": "Diese App hat noch keine Anbieter. Wenn Sie die Einführung abschließen und speichern, importiert CC Switch die vorhandene Konfiguration Ihrer Apps als Anbieterkarten. Klicken Sie dann rechts auf einer Karte auf „Wechseln“ oder „Hinzufügen“.",
@@ -1244,7 +1244,7 @@
         "routing": "Die Einstellungen für „Lokales Routing“ und die Auswahl des Verbindungsmodus sind ausgeblendet. Routing-Ziele, Failover-Warteschlangen und Aggregationslisten bleiben erhalten.",
         "stack": "Die Anbieterseiten zeigen „Aggregation“ nicht mehr an. Die Aggregationslisten bleiben erhalten und stehen nach dem Einschalten wieder bereit."
       },
-      "willLeaveRoute": "Beim Ausschalten kehrt Folgendes zu Direkt zurück: {{apps}}.",
+      "willLeaveRoute": "Beim Ausschalten kehren Apps, die diese Funktion nutzen, zu Direkt zurück.",
       "leftRoute": "Zurück zu Direkt: {{apps}}.",
       "stackNeedsRouting": "Schalten Sie zuerst Routing ein."
     }

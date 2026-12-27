@@ -139,13 +139,17 @@ describe("FeatureToggles", () => {
     );
   const row = (name: string) => screen.getByRole("switch", { name });
 
-  it("names the apps that go back to direct before and after turning routing off", async () => {
+  it("says what turning routing off does, then names the apps that went back", async () => {
     mockModes({ claude: "route", codex: "stack" });
     await renderToggles({});
     const leaving = "Claude CodemcpPage.listSeparatorCodex";
-    // 路由和聚合各写各的：关聚合只影响正在聚合的
-    await screen.findByText(`settings.features.willLeaveRoute:${leaving}`);
-    screen.getByText("settings.features.willLeaveRoute:Codex");
+    // 路由、聚合各一句固定的说明，不列应用
+    expect(
+      screen.getAllByText("settings.features.willLeaveRoute"),
+    ).toHaveLength(2);
+    await waitFor(() =>
+      expect(client.getQueryData(["providers", "codex", "mode"])).toBeTruthy(),
+    );
 
     const invalidate = vi.spyOn(client, "invalidateQueries");
     await userEvent.click(row("mode.names.route"));

@@ -112,7 +112,7 @@
       "showOthers": "Show other apps ({{count}})",
       "allFeatures": "Select all",
       "providersOnly": "Switching providers only",
-      "providersOnlyLeaves": "“{{action}}” also turns routing off, which returns {{apps}} to direct.",
+      "providersOnlyLeaves": "“{{action}}” also turns routing off, which returns the apps using it to direct.",
       "modesBody": "Some apps let you switch how requests are sent at the top of the page. Uncheck Routing or Aggregation if you don't need them. You can change this anytime in Settings → General.",
       "modesCallout": "Skipping the tutorial at this step keeps the apps and features you already chose.",
       "providersPending": "This app has no providers yet. When you finish the tutorial and save, CC Switch imports the setup your apps already have as provider cards. Then click Switch or Add on the right of a card to use it.",
@@ -1244,7 +1244,7 @@
         "routing": "The Local routing settings and the connection mode tabs are hidden. Routing targets, failover queues and aggregation lists are kept.",
         "stack": "Provider pages no longer show Aggregation. The aggregation lists are kept for when you turn it back on."
       },
-      "willLeaveRoute": "Turning this off returns {{apps}} to direct.",
+      "willLeaveRoute": "Turning this off returns the apps using it to direct.",
       "leftRoute": "Back to direct: {{apps}}.",
       "stackNeedsRouting": "Turn on Routing first."
     }
