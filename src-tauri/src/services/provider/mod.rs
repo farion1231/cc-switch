@@ -88,7 +88,8 @@ pub use claude_editor::{EditorSave, EditorView};
 // Internal re-exports (pub(crate))
 pub(crate) use live::{
     imports_default_config, initialize_dsh_profiles, provider_exists_in_live_config,
-    sync_additive_app_to_live, write_live_for_state, LiveSyncOutcome,
+    should_import_default_config_on_enable, sync_additive_app_to_live, write_live_for_state,
+    LiveSyncOutcome,
 };
 
 use live::remove_provider_from_live;

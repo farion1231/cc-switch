@@ -503,11 +503,12 @@ export function AppsPage() {
     setTogglingApp(app);
     try {
       const result = await settingsApi.setAppManaged(app, managed);
-      // 设置里的名单变了；启用时后端还会把客户端里已有的供应商导进来；
+      // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
       // 会话列表只扫启用的应用，名单变了也要重扫
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["settings"] }),
         queryClient.invalidateQueries({ queryKey: ["providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["mcp"] }),
         queryClient.invalidateQueries({ queryKey: ["sessions"] }),
       ]);
       if (!result.changed) return;

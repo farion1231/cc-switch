@@ -1517,6 +1517,21 @@ pub fn should_import_default_config_on_startup(
     Ok(!state.db.has_any_provider_for_app(app_type)?)
 }
 
+/// 应用刚启用时要不要从 live 导入 `default`：还没有当前供应商就导。
+///
+/// 比启动时宽：没选的应用在首启时也会播种官方卡，「已经有供应商」不代表导入过。已经有当前
+/// 供应商的（停用前就在用，包括用官方卡的）不导，免得多出一张卡、还把当前那家换掉。用户自己
+/// 加过供应商的由 [`import_default_config`] 跳过。
+pub(crate) fn should_import_default_config_on_enable(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<bool, AppError> {
+    use crate::mode::current::{provider_for, Purpose};
+
+    Ok(imports_default_config(app_type)
+        && provider_for(&state.db, app_type, Purpose::Direct)?.is_none())
+}
+
 /// Remove an OpenCode provider from the live configuration
 ///
 /// This is specific to OpenCode's additive mode - removing a provider

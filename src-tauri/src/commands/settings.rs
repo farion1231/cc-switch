@@ -86,8 +86,9 @@ pub struct AppManagedChange {
 /// 停用：应用从界面和托盘消失，后端不再读写它的客户端文件（见 [`crate::scope`]）；库里的数据
 /// 和客户端文件原样留着。在路由模式的先切回直连，否则客户端会一直指着本地地址。
 ///
-/// 启用：把客户端里已有的供应商导进来（和启动时一样），再把库里的 MCP、Skills 投影过去，
-/// 补上停用期间错过的同步；提示词以应用里的文件为准。都是尽力而为，失败只记日志。
+/// 启用：把客户端里已有的供应商导进来，再把库里的 MCP、Skills 投影过去，补上停用期间错过的
+/// 同步（应用里已有的同名 MCP 先认领，不会被删）；提示词以应用里的文件为准。都是尽力而为，
+/// 失败只记日志。
 #[tauri::command]
 pub async fn set_app_managed(
     handle: tauri::AppHandle,
@@ -130,9 +131,7 @@ pub async fn set_app_managed(
                     .proxy_service
                     .lock_switch_for_app(app_type.as_str())
                     .await;
-                if let Err(err) =
-                    crate::services::McpService::sync_enabled_for_app(&state, &app_type)
-                {
+                if let Err(err) = crate::services::McpService::resume_for_app(&state, &app_type) {
                     log::warn!("启用 {app}：写入 MCP 失败: {err}");
                 }
             }
@@ -201,7 +200,7 @@ pub async fn set_feature_enabled(
             // 和「立即重新同步」一样逐应用拿切换锁再写
             for app in crate::services::McpService::live_sync_apps() {
                 let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
-                if let Err(err) = crate::services::McpService::sync_enabled_for_app(&state, &app) {
+                if let Err(err) = crate::services::McpService::resume_for_app(&state, &app) {
                     log::warn!("打开 MCP 功能：写入 {} 失败: {err}", app.as_str());
                 }
             }
@@ -283,12 +282,12 @@ pub async fn complete_initial_setup(
     Ok(true)
 }
 
-/// 应用刚启用：把客户端里已有的供应商导进数据库（和启动时一样，只读客户端文件）。
+/// 应用刚启用：把客户端里已有的供应商导进数据库（只读客户端文件）。
 fn import_existing_for_app(state: &crate::store::AppState, app: &AppType) {
     use crate::services::provider;
 
     let name = app.as_str();
-    if provider::should_import_default_config_on_startup(state, app).unwrap_or(false) {
+    if provider::should_import_default_config_on_enable(state, app).unwrap_or(false) {
         if let Err(err) = provider::import_default_config(state, app.clone()) {
             log::debug!("启用 {name}：没有可导入的现有配置: {err}");
         }
@@ -1199,4 +1198,185 @@ pub async fn set_log_config(
         config.level
     );
     Ok(true)
+}
+
+#[cfg(test)]
+mod enable_later_tests {
+    use std::sync::Arc;
+
+    use super::{import_existing_for_app, resume_skills_and_prompts};
+    use crate::app_config::AppType;
+    use crate::database::Database;
+    use crate::scope::Feature;
+    use crate::services::McpService;
+    use crate::store::AppState;
+    use crate::test_support::TestHome;
+
+    /// 全新安装时只选了 Claude Code，别的应用里也已经有用户自己的配置。
+    fn only_claude_chosen(home: &TestHome) -> AppState {
+        for (path, text) in [
+            (
+                ".claude.json",
+                r#"{"mcpServers":{"shared":{"type":"stdio","command":"npx"}}}"#,
+            ),
+            (
+                ".claude/settings.json",
+                r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"key-a"}}"#,
+            ),
+            (".codex/auth.json", r#"{"OPENAI_API_KEY":"key-codex"}"#),
+            (
+                ".codex/config.toml",
+                r#"model_provider = "relay"
+
+[model_providers.relay]
+name = "relay"
+base_url = "https://relay.example/v1"
+wire_api = "responses"
+
+[mcp_servers.shared]
+command = "npx"
+
+[mcp_servers.own]
+command = "own"
+"#,
+            ),
+            (".gemini/.env", "GEMINI_API_KEY=key-gemini\n"),
+            (
+                ".gemini/settings.json",
+                r#"{"mcpServers":{"shared":{"command":"npx"},"own":{"command":"own"}}}"#,
+            ),
+            (
+                ".grok/config.toml",
+                "[mcp_servers.shared]\ncommand = \"npx\"\n\n[mcp_servers.own]\ncommand = \"own\"\n",
+            ),
+            (
+                ".config/opencode/opencode.json",
+                r#"{"mcp":{"shared":{"type":"local","command":["npx"]},"own":{"type":"local","command":["own"]}}}"#,
+            ),
+            (
+                ".hermes/config.yaml",
+                "mcp_servers:\n  shared:\n    command: npx\n  own:\n    command: own\n",
+            ),
+        ] {
+            let file = home.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        crate::settings::apply_initial_setup(Some(&[AppType::Claude]), &[]).unwrap();
+        crate::run_startup_imports(&state);
+        state
+    }
+
+    /// `set_app_managed(app, true)` 里碰数据库和客户端文件的那几步。
+    fn enable(state: &AppState, app: &AppType) {
+        assert!(crate::settings::set_app_managed(app, true).unwrap());
+        import_existing_for_app(state, app);
+        McpService::resume_for_app(state, app).unwrap();
+        resume_skills_and_prompts(state, app);
+    }
+
+    fn mcp_ids(home: &TestHome, path: &str) -> (bool, bool) {
+        let text = std::fs::read_to_string(home.path().join(path)).unwrap();
+        (text.contains("shared"), text.contains("own"))
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn enabling_an_app_later_keeps_its_own_mcp_servers() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+
+        for (app, path) in [
+            (AppType::Codex, ".codex/config.toml"),
+            (AppType::Gemini, ".gemini/settings.json"),
+            (AppType::GrokBuild, ".grok/config.toml"),
+            (AppType::OpenCode, ".config/opencode/opencode.json"),
+            (AppType::Hermes, ".hermes/config.yaml"),
+        ] {
+            let name = app.as_str();
+            enable(&state, &app);
+            assert_eq!(mcp_ids(&home, path), (true, true), "{name}");
+            // 以后切换供应商还会再投影一次，同样不能删
+            McpService::sync_enabled_for_app(&state, &app).unwrap();
+            assert_eq!(mcp_ids(&home, path), (true, true), "{name}");
+
+            let servers = McpService::get_all_servers(&state).unwrap();
+            assert!(servers["shared"].apps.is_enabled_for(&app), "{name}");
+            // 应用里独有的留给 MCP 页提示导入
+            assert!(!servers.contains_key("own"), "{name}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn turning_mcp_back_on_keeps_servers_of_apps_enabled_meanwhile() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+
+        crate::settings::set_feature_enabled(Feature::Mcp, false).unwrap();
+        enable(&state, &AppType::Codex);
+        let shared = &McpService::get_all_servers(&state).unwrap()["shared"];
+        assert!(!shared.apps.codex, "MCP 关着时不认领");
+
+        crate::settings::set_feature_enabled(Feature::Mcp, true).unwrap();
+        for app in McpService::live_sync_apps() {
+            McpService::resume_for_app(&state, &app).unwrap();
+        }
+        assert_eq!(mcp_ids(&home, ".codex/config.toml"), (true, true));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn enabling_an_app_later_imports_its_provider_despite_the_official_seed() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+        let ids = |app: &AppType| {
+            let mut ids: Vec<_> = state
+                .db
+                .get_all_providers(app)
+                .unwrap()
+                .into_keys()
+                .collect();
+            ids.sort();
+            ids
+        };
+
+        for (app, seed, key) in [
+            (AppType::Codex, "codex-official", "key-codex"),
+            (AppType::Gemini, "gemini-official", "key-gemini"),
+        ] {
+            assert_eq!(ids(&app), [seed]);
+            enable(&state, &app);
+            assert_eq!(ids(&app).len(), 2);
+            let imported = state.db.get_provider_by_id("default", &app).unwrap();
+            assert!(imported.unwrap().settings_config.to_string().contains(key));
+            assert_eq!(
+                crate::settings::get_current_provider(&app).as_deref(),
+                Some("default")
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn re_enabling_an_app_on_its_official_card_imports_nothing() {
+        let home = TestHome::new();
+        let state = only_claude_chosen(&home);
+        let app = AppType::Codex;
+        // 停用前用的就是官方卡
+        state
+            .db
+            .set_current_provider(&app, "codex-official")
+            .unwrap();
+        crate::settings::set_current_provider(&app, Some("codex-official")).unwrap();
+
+        enable(&state, &app);
+
+        assert_eq!(state.db.get_all_providers(&app).unwrap().len(), 1);
+        assert_eq!(
+            crate::settings::get_current_provider(&app).as_deref(),
+            Some("codex-official")
+        );
+    }
 }
