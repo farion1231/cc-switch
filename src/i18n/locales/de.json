@@ -104,7 +104,7 @@
       "appsBody": "Diese Liste in der Seitenleiste zeigt die von CC Switch verwalteten Apps. Wählen Sie eine aus, um rechts ihre Anbieter zu sehen. Haken Sie die an, die Sie nutzen: Die übrigen bleiben ausgeblendet, und CC Switch liest und schreibt ihre Konfiguration nicht.",
       "appsCallout": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden alle Apps und Funktionen eingeschaltet.",
       "featuresTitle": "Einzuschaltende Funktionen",
-      "featuresBody": "Diese Einträge weiter unten in der Seitenleiste sind Funktionen, die sich Ihre Apps teilen. Schalten Sie aus, was Sie nicht brauchen: Der Eintrag verschwindet aus der Seitenleiste, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
+      "featuresBody": "Diese Einträge weiter unten in der Seitenleiste sind Funktionen, die sich Ihre Apps teilen. Schalten Sie aus, was Sie nicht brauchen: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
       "featuresCallout": "Sie können das jederzeit unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die gerade gewählten Apps erhalten und alle Funktionen werden eingeschaltet.",
       "detected": "Gefunden",
       "detecting": "Suche nach installierten Apps…",
@@ -122,7 +122,9 @@
         "plugins": "Installiert die offiziellen Plugins jeder App und schaltet sie ein oder aus.",
         "sessions": "Durchsucht vergangene Sitzungen Ihrer Apps und setzt sie fort.",
         "auth": "Meldet offizielle Konten an und verwaltet sie. Nicht nötig, wenn Sie nur API-Schlüssel nutzen.",
-        "usage": "Zählt Token-Verbrauch und Kosten aus den Sitzungsprotokollen."
+        "usage": "Zählt Token-Verbrauch und Kosten aus den Sitzungsprotokollen.",
+        "routing": "Leitet Anfragen über diesen Computer, mit Failover und Formatumwandlung. Manche Anbieter brauchen es.",
+        "stack": "Nimmt Modelle mehrerer Anbieter in die Modellliste des Clients auf. Benötigt Routing."
       }
     }
   },
@@ -1224,7 +1226,7 @@
     },
     "features": {
       "title": "Funktionen",
-      "help": "Funktionen, die Sie nicht brauchen, können Sie ausschalten: Der Eintrag verschwindet aus der Seitenleiste, und CC Switch liest und schreibt dafür keine Dateien Ihrer Apps mehr. Bei „Konten“ wird nur der Eintrag ausgeblendet, angemeldete Konten funktionieren weiter. Ihre Daten bleiben erhalten, und Sie können die Funktion jederzeit wieder einschalten.",
+      "help": "Funktionen, die Sie nicht brauchen, können Sie ausschalten: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine Dateien Ihrer Apps mehr. Bei „Konten“ wird nur der Eintrag ausgeblendet, angemeldete Konten funktionieren weiter. Ihre Daten bleiben erhalten, und Sie können die Funktion jederzeit wieder einschalten.",
       "turnedOn": "{{name}} eingeschaltet",
       "turnedOff": "{{name}} ausgeschaltet",
       "offDesc": {
@@ -1234,8 +1236,13 @@
         "plugins": "Es wird nur der Eintrag ausgeblendet. In Ihren Apps installierte Plugins sind nicht betroffen.",
         "sessions": "CC Switch liest die Sitzungsaufzeichnungen Ihrer Apps nicht mehr. Die Sitzungsdateien sind nicht betroffen.",
         "auth": "Es wird nur der Eintrag ausgeblendet. Angemeldete Konten funktionieren weiter. Der Eintrag erscheint wieder, wenn sich ein ChatGPT-, xAI- oder GitHub-Copilot-Konto erneut anmelden muss.",
-        "usage": "CC Switch importiert keine Nutzung mehr aus Sitzungsprotokollen. Anfragen über das Routing werden weiterhin erfasst."
-      }
+        "usage": "CC Switch importiert keine Nutzung mehr aus Sitzungsprotokollen. Anfragen über das Routing werden weiterhin erfasst.",
+        "routing": "Die Einstellungen für „Lokales Routing“ und die Auswahl des Verbindungsmodus sind ausgeblendet. Routing-Ziele, Failover-Warteschlangen und Aggregationslisten bleiben erhalten.",
+        "stack": "Die Anbieterseiten zeigen „Aggregation“ nicht mehr an. Die Aggregationslisten bleiben erhalten und stehen nach dem Einschalten wieder bereit."
+      },
+      "willLeaveRoute": "Beim Ausschalten kehrt Folgendes zu Direkt zurück: {{apps}}.",
+      "leftRoute": "Zurück zu Direkt: {{apps}}.",
+      "stackNeedsRouting": "Schalten Sie zuerst Routing ein."
     }
   },
   "apps": {
@@ -4175,7 +4182,9 @@
       "routeAndUse": "Routing starten und verwenden",
       "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
       "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
-      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell.",
+      "needsRouteFeatureOff": "Routing ist ausgeschaltet. Wenn Sie fortfahren, wird es zuerst eingeschaltet.",
+      "turnOnRouteAndUse": "Routing einschalten und verwenden"
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",

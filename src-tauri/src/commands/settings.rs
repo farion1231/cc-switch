@@ -158,13 +158,15 @@ pub async fn set_app_managed(
     Ok(change)
 }
 
-/// 打开或关掉一项功能（MCP、Skills、提示词、插件、会话、用量统计）。返回名单有没有变。
+/// 打开或关掉一项功能（见 [`crate::scope::Feature`]）。返回名单有没有变。
 ///
-/// 关掉只改设置：入口从界面消失，后端不再为它读写文件，已经写进各应用的内容原样留着。
+/// 关掉只改设置：入口从界面消失，后端不再为它读写文件，已经写进各应用的内容原样留着。路由和聚合
+/// 例外：正在用的应用要先退回直连，有一个退不出来就报错、开关不变。
 /// 重新打开时补上关着那段时间错过的：库里还空着就先导入；MCP、Skills 再按库里的开关写一遍
 /// （提示词不写，见下）。
 #[tauri::command]
 pub async fn set_feature_enabled(
+    handle: tauri::AppHandle,
     state: tauri::State<'_, crate::store::AppState>,
     feature: String,
     enabled: bool,
@@ -172,6 +174,16 @@ pub async fn set_feature_enabled(
     use crate::scope::Feature;
 
     let feature = <Feature as std::str::FromStr>::from_str(&feature)?;
+    if matches!(feature, Feature::Routing | Feature::Stack) {
+        let changed = if enabled {
+            // 不自动进路由：要用时用户自己去供应商页切
+            crate::settings::set_feature_enabled(feature, true)
+        } else {
+            crate::mode::controller::turn_off_feature(state.inner(), feature).await
+        };
+        crate::tray::refresh_tray_menu(&handle);
+        return changed;
+    }
     let changed = crate::settings::set_feature_enabled(feature, enabled)?;
     if !changed || !enabled {
         return Ok(changed);
@@ -218,7 +230,12 @@ pub async fn set_feature_enabled(
         }
         // 插件和授权中心关着时只隐藏入口；会话列表下次打开时现扫；用量由后台定时同步和用量页
         // 自己补上
-        Feature::Plugins | Feature::Sessions | Feature::Auth | Feature::Usage => {}
+        Feature::Plugins
+        | Feature::Sessions
+        | Feature::Auth
+        | Feature::Usage
+        | Feature::Routing
+        | Feature::Stack => {}
     }
     Ok(changed)
 }

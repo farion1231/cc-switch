@@ -7801,3 +7801,109 @@ async fn codex_permission_policies_survive_switch_save_restart_and_recovery() {
         check("interrupted switch recovery");
     }
 }
+
+// ---- 关掉「路由」「聚合」功能（`turn_off_feature`） ----
+
+#[tokio::test]
+#[serial]
+async fn turning_routing_off_returns_every_app_to_direct_and_blocks_reentry() {
+    use crate::scope::Feature;
+
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+
+    assert!(turn_off_feature(&state, Feature::Routing).await.unwrap());
+    let left = mode(&AppType::Claude);
+    assert_eq!(left.mode, Some(Mode::Direct));
+    assert_eq!(left.proxy_route.as_deref(), Some("a"), "the route is kept");
+    assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
+    assert!(!state.proxy_service.is_running().await);
+    // 已经关着：什么都不做
+    assert!(!turn_off_feature(&state, Feature::Routing).await.unwrap());
+
+    for stack_mode in [false, true] {
+        let error = enter(&state, &AppType::Claude, stack_mode)
+            .await
+            .unwrap_err();
+        assert!(error.contains("路由"), "{error}");
+    }
+    assert!(!state.proxy_service.is_running().await);
+
+    crate::settings::set_feature_enabled(Feature::Routing, true).unwrap();
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Direct));
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    exit(&state, &AppType::Claude).await.expect("exit");
+}
+
+#[tokio::test]
+#[serial]
+async fn turning_aggregation_off_leaves_routed_apps_alone() {
+    use crate::scope::Feature;
+
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+
+    assert!(turn_off_feature(&state, Feature::Stack).await.unwrap());
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Proxy));
+    assert!(state.proxy_service.is_running().await);
+    assert!(enter(&state, &AppType::Claude, true).await.is_err());
+
+    crate::settings::set_feature_enabled(Feature::Stack, true).unwrap();
+    enter(&state, &AppType::Claude, true).await.expect("stack");
+    let members = stack_state().members;
+    assert!(turn_off_feature(&state, Feature::Stack).await.unwrap());
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Direct));
+    assert_eq!(stack_state().members, members, "the member list is kept");
+}
+
+#[tokio::test]
+#[serial]
+async fn routing_stays_on_when_an_app_cannot_leave_it() {
+    use crate::scope::Feature;
+
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    let routed = fs::read(settings_path()).unwrap();
+    fs::write(settings_path(), "{ not json").unwrap();
+
+    turn_off_feature(&state, Feature::Routing)
+        .await
+        .unwrap_err();
+    assert!(Feature::Routing.enabled());
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Proxy));
+    assert!(
+        state.proxy_service.is_running().await,
+        "the app that stayed still needs the service"
+    );
+
+    fs::write(settings_path(), routed).unwrap();
+    assert!(turn_off_feature(&state, Feature::Routing).await.unwrap());
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Direct));
+}
+
+#[tokio::test]
+#[serial]
+async fn startup_finishes_leaving_a_mode_whose_feature_is_off() {
+    use crate::scope::Feature;
+
+    for (feature, stack_mode) in [(Feature::Routing, false), (Feature::Stack, true)] {
+        let _home = Home::new();
+        seed_settings(USER_SETTINGS);
+        let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+        enter(&state, &AppType::Claude, stack_mode)
+            .await
+            .expect("enter");
+        // 开关已经写下，还没来得及退出就崩了
+        crate::settings::set_feature_enabled(feature, false).unwrap();
+        startup(&state).await;
+        assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Direct));
+        assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
+        assert!(!state.proxy_service.is_running().await);
+    }
+}

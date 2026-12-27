@@ -2817,6 +2817,11 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
     }
 }
 
+/// 除了直连还有别的模式可选。没有路由模式的应用、或者路由功能关着时，写「直连」没有信息量。
+fn has_modes(app: &AppType) -> bool {
+    app.spec().route_mode && crate::scope::Feature::Routing.enabled()
+}
+
 fn app_children(
     texts: &TrayTexts,
     snapshot: &AppSnapshot,
@@ -2826,8 +2831,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量
-        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
+        TrayMode::Direct if !has_modes(&snapshot.app) => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -3332,7 +3336,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             current: snapshot.current().map(|p| p.name.clone()),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
-                    TrayMode::Direct if !snapshot.app.spec().route_mode => "",
+                    TrayMode::Direct if !has_modes(&snapshot.app) => "",
                     TrayMode::Route | TrayMode::Failover => texts.mode_route,
                     TrayMode::Stack => texts.mode_stack,
                     _ => texts.header_direct,

@@ -907,6 +907,13 @@ async fn try_enter_with_route(
     // 等待切换锁期间，目标卡可能已被编辑或删除。
     let result = match lock_settled(state, app).await {
         Ok(_guard) => {
+            // 拿到切换锁再看：关功能是先改开关、再逐个拿锁退出，不会漏掉一个刚进去的
+            let feature = if stack_mode {
+                crate::scope::Feature::Stack
+            } else {
+                crate::scope::Feature::Routing
+            };
+            feature.require().map_err(err)?;
             let explicit = match route {
                 Some(id) => {
                     let target =
@@ -1190,6 +1197,37 @@ pub async fn exit_all(state: &AppState) -> Result<(), String> {
     } else {
         Err(errors.join("；"))
     }
+}
+
+/// 关掉「路由」或「聚合」功能：正在用的应用先退回直连。返回开关有没有变。
+///
+/// 先改开关再退出：退出途中别处进不了这两种模式，中途崩了下次启动也会接着退（见
+/// [`startup_app`]）。有应用退不出来就把开关改回去，不留下「功能关着、应用还在路由」。
+pub async fn turn_off_feature(
+    state: &AppState,
+    feature: crate::scope::Feature,
+) -> Result<bool, AppError> {
+    use crate::scope::Feature;
+
+    if !crate::settings::set_feature_enabled(feature, false)? {
+        return Ok(false);
+    }
+    let left = match feature {
+        Feature::Routing => exit_all(state).await,
+        Feature::Stack => exit_apps_in_mode(state, true).await.map(drop),
+        _ => Ok(()),
+    };
+    let Err(error) = left else {
+        return Ok(true);
+    };
+    crate::settings::set_feature_enabled(feature, true)?;
+    // `exit_all` 不管退没退干净都停了服务；没退出来的应用还指着它
+    if current::any_proxy() && !state.proxy_service.is_running().await {
+        if let Err(error) = state.proxy_service.start().await {
+            log::error!("重新启动代理服务失败: {error}");
+        }
+    }
+    Err(AppError::Message(error))
 }
 
 /// 退出 CC Switch 时：把接上代理的客户端都指回直连（模式不变，下次启动再接上），再停掉
@@ -2125,6 +2163,12 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     } else {
         mode.mode.map_or(enabled, |mode| mode == Mode::Proxy)
     };
+    // 功能关着就退回直连：关到一半退出了，或者 settings.json 是从别处拿来的
+    let want_proxy = want_proxy
+        && crate::scope::Feature::Routing.enabled()
+        && (crate::scope::Feature::Stack.enabled()
+            || !app.spec().stack
+            || !settled_stack(app).is_ok_and(|stack| stack.enabled));
 
     if placeholder {
         // 旧版留下的接管态：客户端里是旧契约。按「已接上」处理，下面的投影会整体换掉它。

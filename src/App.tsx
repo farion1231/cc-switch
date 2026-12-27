@@ -149,6 +149,7 @@ import {
 } from "@/config/appConfig";
 import {
   isFeatureEnabled,
+  isSettingsSectionListed,
   isViewAvailable,
   isViewListed,
 } from "@/config/features";
@@ -1050,6 +1051,13 @@ function App() {
     return true;
   };
 
+  // 路由功能关着时没有「本地路由」这一节
+  const shownSettingsSection = isSettingsSectionListed(
+    settingsData,
+    settingsSection,
+  )
+    ? settingsSection
+    : "general";
   const openSettings = (
     section: SettingsSection = "general",
     appConfigTarget?: AppId,
@@ -2018,7 +2026,7 @@ function App() {
     if (currentView === "settings") {
       return (
         <SettingsPage
-          section={settingsSection}
+          section={shownSettingsSection}
           appConfigScrollTarget={appConfigScrollTarget}
           onImportSuccess={handleImportSuccess}
           onOpenApps={() => setCurrentView("apps")}
@@ -2039,7 +2047,7 @@ function App() {
           view={currentView}
           visibleApps={sidebarApps}
           previewDisabledFeatures={setupPreview?.disabledFeatures}
-          settingsSection={settingsSection}
+          settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
           onSelectSettingsSection={(section) => {

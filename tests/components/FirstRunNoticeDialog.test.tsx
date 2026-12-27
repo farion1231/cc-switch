@@ -7,6 +7,8 @@ import {
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
@@ -469,6 +471,32 @@ describe("OnboardingTour", () => {
     expect(dots).toHaveLength(TOUR_STEPS.length - 1);
     for (let i = 1; i < dots.length; i++) next();
     expect(onNavigatePage).not.toHaveBeenCalledWith("auth");
+  });
+
+  it("leaves out the connection modes that are turned off", () => {
+    const goToModes = () => {
+      const index = TOUR_STEPS.findIndex((step) => step.id === "modes");
+      fireEvent.click(
+        screen.getByRole("group").querySelectorAll("button")[index],
+      );
+    };
+    const { rerender } = render(
+      <OnboardingTour open onClose={vi.fn()} disabledFeatures={["stack"]} />,
+    );
+    goToModes();
+    expect(screen.getByText("mode.tabsLabel")).toBeInTheDocument();
+    expect(screen.getByText("tutorial.modes.routeTitle")).toBeInTheDocument();
+    expect(
+      screen.queryByText("tutorial.modes.stackTitle"),
+    ).not.toBeInTheDocument();
+
+    // 路由关着就只剩直连，这一步没什么可讲
+    rerender(
+      <OnboardingTour open onClose={vi.fn()} disabledFeatures={["routing"]} />,
+    );
+    expect(screen.getByRole("group").querySelectorAll("button")).toHaveLength(
+      TOUR_STEPS.length - 1,
+    );
   });
 
   it("jumps directly to a step when clicking progress dots", () => {
@@ -1093,6 +1121,46 @@ describe("FirstRunNoticeDialog initial setup", () => {
     );
   });
 
+  it("keeps aggregation's own choice while routing is unchecked", async () => {
+    await goToFeatureChoices();
+    const routing = () => app(/^mode\.names\.route/);
+    const stack = () => app(/^mode\.names\.stack/);
+    fireEvent.click(routing());
+    expect(stack()).not.toBeChecked();
+    expect(stack()).toBeDisabled();
+    fireEvent.click(routing());
+    expect(stack()).toBeChecked();
+
+    fireEvent.click(routing());
+    fireEvent.click(applyButton());
+    await screen.findByText("tutorial.providers.title");
+    expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
+      ["claude", "codex"],
+      ["routing"],
+    );
+  });
+
+  it("says which apps leave routing if it is turned off", async () => {
+    server.use(
+      http.post("http://tauri.local/get_app_mode", async ({ request }) => {
+        const { appType } = (await request.json()) as { appType: string };
+        return HttpResponse.json({
+          mode: appType === "claude" ? "stack" : "direct",
+          attached: false,
+          routeProviderId: null,
+          directProviderId: null,
+        });
+      }),
+    );
+    await goToFeatureChoices();
+    // 路由、聚合两行都写着，勾不勾都不变：卡片高度不能跟着点击变
+    const warnings = () =>
+      screen.queryAllByText("settings.features.willLeaveRoute");
+    await waitFor(() => expect(warnings()).toHaveLength(2));
+    fireEvent.click(app(/^mode\.names\.route/));
+    expect(warnings()).toHaveLength(2);
+  });
+
   it("continues with providers when only switching providers is kept", async () => {
     mocks.completeInitialSetup.mockImplementation(async (_apps, disabled) => {
       mocks.settings = { ...mocks.settings, disabledFeatures: disabled };
@@ -1109,7 +1177,16 @@ describe("FirstRunNoticeDialog initial setup", () => {
     await screen.findByText("tutorial.providers.title");
     expect(mocks.completeInitialSetup).toHaveBeenCalledWith(
       ["claude", "codex"],
-      ["mcp", "skills", "prompts", "plugins", "sessions", "usage"],
+      [
+        "mcp",
+        "skills",
+        "prompts",
+        "plugins",
+        "sessions",
+        "usage",
+        "routing",
+        "stack",
+      ],
     );
   });
 

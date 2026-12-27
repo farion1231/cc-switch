@@ -32,7 +32,11 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
-import { isFeatureEnabled, isViewListed } from "@/config/features";
+import {
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewListed,
+} from "@/config/features";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -738,6 +742,7 @@ function SettingsDirectory({
 }: DirectoryProps) {
   const { t } = useTranslation();
   const { hasUpdate } = useUpdate();
+  const { data: settings } = useSettingsQuery();
   const { data: version } = useQuery({
     queryKey: ["app-version"],
     queryFn: () => getVersion(),
@@ -774,7 +779,9 @@ function SettingsDirectory({
         aria-label={t("nav.settings")}
         className={cn("flex min-h-0 flex-1 flex-col", collapsed && "mt-2")}
       >
-        {SETTINGS_ITEMS.map(({ section, icon }) => (
+        {SETTINGS_ITEMS.filter(({ section }) =>
+          isSettingsSectionListed(settings, section),
+        ).map(({ section, icon }) => (
           <NavItem
             key={section}
             collapsed={collapsed}

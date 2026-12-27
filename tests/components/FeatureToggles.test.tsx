@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { settingsApi } from "@/lib/api";
 import type { Settings } from "@/types";
+import { http, HttpResponse } from "msw";
+import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -14,8 +16,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { name?: string }) =>
-      options?.name ? `${key}:${options.name}` : key,
+    t: (key: string, options?: Record<string, string>) => {
+      const value = options?.name ?? options?.apps ?? options?.app;
+      return value ? `${key}:${value}` : key;
+    },
   }),
 }));
 vi.mock("sonner", () => ({
@@ -64,6 +68,8 @@ describe("FeatureToggles", () => {
       "nav.sessions",
       "nav.auth",
       "nav.usage",
+      "mode.names.route",
+      "mode.names.stack",
     ]);
     expect(screen.getByRole("switch", { name: "MCP" })).toBeChecked();
     expect(
@@ -117,5 +123,50 @@ describe("FeatureToggles", () => {
     expect(getSettings().disabledFeatures).toEqual(["usage"]);
     expect(screen.getByRole("switch", { name: "nav.prompts" })).toBeChecked();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  const mockModes = (modes: Record<string, string>) =>
+    server.use(
+      http.post("http://tauri.local/get_app_mode", async ({ request }) => {
+        const { appType } = (await request.json()) as { appType: string };
+        return HttpResponse.json({
+          mode: modes[appType] ?? "direct",
+          attached: appType in modes,
+          routeProviderId: null,
+          directProviderId: null,
+        });
+      }),
+    );
+  const row = (name: string) => screen.getByRole("switch", { name });
+
+  it("names the apps that go back to direct before and after turning routing off", async () => {
+    mockModes({ claude: "route", codex: "stack" });
+    await renderToggles({});
+    const leaving = "Claude CodemcpPage.listSeparatorCodex";
+    // 路由和聚合各写各的：关聚合只影响正在聚合的
+    await screen.findByText(`settings.features.willLeaveRoute:${leaving}`);
+    screen.getByText("settings.features.willLeaveRoute:Codex");
+
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await userEvent.click(row("mode.names.route"));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
+    const { description } = mocks.toastSuccess.mock.calls[0][1];
+    expect(description).toContain(`settings.features.leftRoute:${leaving}`);
+    expect(description).toContain("mode.toast.restartHint:Codex");
+    expect(description).toContain("settings.features.offDesc.routing");
+    // 应用的模式和供应商都变了，全部重读
+    expect(invalidate).toHaveBeenCalledWith(undefined);
+  });
+
+  it("locks aggregation while routing is off and restores it afterwards", async () => {
+    await renderToggles({ disabledFeatures: ["routing"] });
+    expect(row("mode.names.stack")).not.toBeChecked();
+    expect(row("mode.names.stack")).toBeDisabled();
+    screen.getByText("settings.features.stackNeedsRouting");
+
+    await userEvent.click(row("mode.names.route"));
+    await waitFor(() => expect(row("mode.names.stack")).toBeEnabled());
+    expect(row("mode.names.stack")).toBeChecked();
+    expect(getSettings().disabledFeatures).toBeUndefined();
   });
 });

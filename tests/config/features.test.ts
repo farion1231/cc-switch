@@ -4,6 +4,8 @@ import {
   disabledFeaturesAfter,
   featureOfView,
   isFeatureEnabled,
+  isFeatureSwitchedOn,
+  isSettingsSectionListed,
   isViewAvailable,
   isViewListed,
 } from "@/config/features";
@@ -45,9 +47,11 @@ describe("feature switches", () => {
 
   it("maps each feature page to its feature and leaves the rest always on", () => {
     expect(featureOfView("skillsDiscovery")).toBe("skills");
-    expect(FEATURE_IDS.map((feature) => featureOfView(feature)).sort()).toEqual(
-      [...FEATURE_IDS].sort(),
+    // 路由和聚合没有自己的页面
+    const pages = FEATURE_IDS.filter(
+      (feature) => feature !== "routing" && feature !== "stack",
     );
+    expect(pages.map((feature) => featureOfView(feature))).toEqual(pages);
 
     const allOff = { disabledFeatures: [...FEATURE_IDS] };
     for (const view of ["providers", "apps", "settings"] as const) {
@@ -64,5 +68,18 @@ describe("feature switches", () => {
     const off = { disabledFeatures: ["auth"] };
     expect(isViewListed(off, "auth")).toBe(false);
     expect(isViewAvailable(off, "auth")).toBe(true);
+  });
+
+  it("keeps aggregation off while routing is off, without losing its own switch", () => {
+    const routingOff = { disabledFeatures: ["routing"] };
+    expect(isFeatureEnabled(routingOff, "stack")).toBe(false);
+    expect(isFeatureSwitchedOn(routingOff, "stack")).toBe(true);
+    expect(isSettingsSectionListed(routingOff, "routing")).toBe(false);
+    expect(isSettingsSectionListed(routingOff, "network")).toBe(true);
+
+    const stackOff = { disabledFeatures: ["stack"] };
+    expect(isFeatureEnabled(stackOff, "routing")).toBe(true);
+    expect(isFeatureEnabled(stackOff, "stack")).toBe(false);
+    expect(isSettingsSectionListed(stackOff, "routing")).toBe(true);
   });
 });
