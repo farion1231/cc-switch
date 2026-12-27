@@ -112,7 +112,7 @@
       "showOthers": "Diğer uygulamaları göster ({{count}})",
       "allFeatures": "Tümünü seç",
       "providersOnly": "Yalnızca sağlayıcı değiştirme",
-      "providersOnlyLeaves": "“{{action}}” yönlendirmeyi de kapatır; doğrudan bağlantıya dönecek uygulamalar: {{apps}}.",
+      "providersOnlyLeaves": "“{{action}}” yönlendirmeyi de kapatır; yönlendirme kullanan uygulamalar doğrudan bağlantıya döner.",
       "modesBody": "Bazı uygulamalarda isteklerin nasıl gönderileceğini sayfanın üstünden seçebilirsiniz. Yönlendirme veya Birleştirme gerekmiyorsa işaretini kaldırın. Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz.",
       "modesCallout": "Öğreticiyi bu adımda atlarsanız daha önce seçtiğiniz uygulamalar ve özellikler korunur.",
       "providersPending": "Bu uygulamada henüz sağlayıcı yok. Öğreticiyi bitirip kaydettiğinizde CC Switch, uygulamalarınızdaki mevcut yapılandırmayı sağlayıcı kartları olarak içe aktarır. Ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
@@ -1244,7 +1244,7 @@
         "routing": "Yerel yönlendirme ayarları ve bağlantı modu seçimi gizlendi. Yönlendirme hedefleri, yedek sıraları ve birleştirme listeleri korunur.",
         "stack": "Sağlayıcı sayfalarında Birleştirme artık görünmez. Birleştirme listeleri korunur; yeniden açtığınızda kaldığınız yerden devam edersiniz."
       },
-      "willLeaveRoute": "Kapatırsanız doğrudan bağlantıya dönecek uygulamalar: {{apps}}.",
+      "willLeaveRoute": "Kapatırsanız bu özelliği kullanan uygulamalar doğrudan bağlantıya döner.",
       "leftRoute": "Doğrudan bağlantıya dönen uygulamalar: {{apps}}.",
       "stackNeedsRouting": "Önce Yönlendirme'yi açın."
     }

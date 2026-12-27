@@ -7,8 +7,6 @@ import {
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { http, HttpResponse } from "msw";
-import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
@@ -1219,27 +1217,16 @@ describe("FirstRunNoticeDialog initial setup", () => {
     );
   });
 
-  it("says which apps go back to direct, on both steps that can turn routing off", async () => {
-    server.use(
-      http.post("http://tauri.local/get_app_mode", async ({ request }) => {
-        const { appType } = (await request.json()) as { appType: string };
-        return HttpResponse.json({
-          mode: appType === "claude" ? "stack" : "direct",
-          attached: false,
-          routeProviderId: null,
-          directProviderId: null,
-        });
-      }),
-    );
+  it("says apps go back to direct, on both steps that can turn routing off", async () => {
     await goToFeatureChoices();
-    await screen.findByText("tutorial.setup.providersOnlyLeaves");
+    screen.getByText("tutorial.setup.providersOnlyLeaves");
     goToModeChoices();
     // 路由、聚合两行都写着，勾不勾都不变：卡片高度不能跟着点击变
-    const warnings = () =>
+    const notes = () =>
       screen.queryAllByText("settings.features.willLeaveRoute");
-    await waitFor(() => expect(warnings()).toHaveLength(2));
+    expect(notes()).toHaveLength(2);
     fireEvent.click(routing());
-    expect(warnings()).toHaveLength(2);
+    expect(notes()).toHaveLength(2);
   });
 
   it("requires at least one app", async () => {

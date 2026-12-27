@@ -112,7 +112,7 @@
       "showOthers": "顯示其他應用（{{count}}）",
       "allFeatures": "全選",
       "providersOnly": "只切換供應商",
-      "providersOnlyLeaves": "選「{{action}}」會一起關閉路由，{{apps}} 會退回直連。",
+      "providersOnlyLeaves": "選「{{action}}」會一起關閉路由，正在使用路由的應用會退回直連。",
       "modesBody": "部分應用可以在頂部切換請求方式。用不到路由或聚合就取消勾選，之後可以在「設定 → 通用」裡隨時修改。",
       "modesCallout": "在這一步跳過教學會保留前面選的應用和功能。",
       "providersPending": "這個應用還沒有供應商。走完教學並儲存後，CC Switch 會把各應用現有的設定匯入成供應商卡片，點卡片右側的「切換」或「加入」即可使用。",
@@ -1244,7 +1244,7 @@
         "routing": "「本地路由」設定和連線模式切換已隱藏；路由目標、故障轉移佇列和聚合名單都留著。",
         "stack": "供應商頁不再顯示「聚合」；聚合名單留著，重新開啟後可以接著用。"
       },
-      "willLeaveRoute": "關掉後，{{apps}} 會退回直連。",
+      "willLeaveRoute": "關掉後，正在使用這項功能的應用會退回直連。",
       "leftRoute": "{{apps}} 已退回直連。",
       "stackNeedsRouting": "需要先開啟「路由」。"
     }
