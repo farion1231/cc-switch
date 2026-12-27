@@ -87,7 +87,7 @@ pub(crate) struct SyncCursor {
     /// 外部重写；NULL 表示无指纹可校验。
     pub last_tail_fingerprint: Option<i64>,
     /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
-    /// Kimi's usage-parser generation, Pi's reasoning checkpoint). Committed with the cursor.
+    /// Kimi's usage-parser and ZCode's effort-rule generations, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
     pub last_synced_at: i64,
     pub reasoning_effort_synced: bool,

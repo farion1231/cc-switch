@@ -21,8 +21,8 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    backfill_reasoning_effort_on_conn, cost_columns, mark_reasoning_effort_synced,
-    metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult, SyncCursors,
+    backfill_reasoning_effort_on_conn, cost_columns, metadata_modified_nanos,
+    update_sync_state_on_conn, SessionSyncResult, SyncCursors,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::{find_model_pricing, proxy_request_id_exists};
@@ -34,6 +34,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 const ZCODE_DATA_SOURCE: &str = "zcode_session";
+/// 强度取值规则的代次，存进游标的 `parser_state`。规则变了就换一个值，存量明细会再补录一次。
+/// v4.0.64 没写这个值，那时还不认 `disabled` / `nothink`。
+const ZCODE_EFFORT_STATE: &str = "effort-v2";
 const ZCODE_DEDUP_EXISTS_SQL: &str =
     "SELECT EXISTS(SELECT 1 FROM session_usage_dedup WHERE data_source = ?1 AND request_id = ?2)";
 const ZCODE_DEDUP_INSERT_SQL: &str = "INSERT OR IGNORE INTO session_usage_dedup
@@ -109,7 +112,9 @@ fn sync_zcode_usage_from_path_with_cursors(
 
     let cursor = cursors.get(&db_path_str);
     let unchanged = cursor.is_some_and(|c| c.last_modified == file_modified);
-    let effort_synced = cursor.is_some_and(|c| c.reasoning_effort_synced);
+    let effort_synced = cursor.is_some_and(|c| {
+        c.reasoning_effort_synced && c.parser_state.as_deref() == Some(ZCODE_EFFORT_STATE)
+    });
 
     // 旧游标即使文件未变也要补录一次强度。只比较时间是否相同，不比较先后：
     // 系统时间曾被调快时，游标会晚于之后的所有 mtime（#10889）。
@@ -217,9 +222,12 @@ fn sync_zcode_usage_from_path_with_cursors(
     // 否则保留下次扫描入口，避免进行中的请求在完成后因 mtime 边界被跳过。
     if !has_error && !has_running {
         update_sync_state_on_conn(&tx, &db_path_str, file_modified, 0)?;
-        if !effort_synced {
-            mark_reasoning_effort_synced(&tx, &db_path_str)?;
-        }
+        // 上面的游标更新会清空 parser_state，所以每次都要重新写上。
+        tx.execute(
+            "UPDATE session_log_sync SET parser_state = ?2, reasoning_effort_synced = 1
+             WHERE file_path = ?1",
+            rusqlite::params![db_path_str, ZCODE_EFFORT_STATE],
+        )?;
     }
 
     tx.commit()
@@ -317,8 +325,10 @@ fn query_model_usage(conn: &rusqlite::Connection) -> Result<Vec<ZCodeUsageRow>, 
         "NULL"
     };
     // ZCode 把请求档位记在 variant；不能把自定义变体或推理 token 数当作强度。
+    // 关闭思考的 disabled（旧版 nothink）记成 none，与本地路由一致。
     let effort_expr = if cols.contains("variant") {
-        "CASE WHEN lower(trim(variant)) IN
+        "CASE WHEN lower(trim(variant)) IN ('disabled', 'nothink') THEN 'none'
+              WHEN lower(trim(variant)) IN
             ('default', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
          THEN lower(trim(variant)) END"
     } else {
@@ -1021,6 +1031,9 @@ mod tests {
         for (variant, expected) in [
             (Some(" HIGH "), Some("high")),
             (Some("none"), Some("none")),
+            (Some("Disabled"), Some("none")),
+            (Some("nothink"), Some("none")),
+            (Some("enabled"), None),
             (Some("fast"), None),
             (Some(" "), None),
             (None, None),
@@ -1085,6 +1098,45 @@ mod tests {
         Ok(())
     }
 
+    /// v4.0.64 已经补录过、但还不认 disabled 的库，升级后要再补一次，之后不再重复。
+    #[test]
+    fn disabled_thinking_is_backfilled_after_the_v4_0_64_pass() -> Result<(), AppError> {
+        let (_dir, path) = create_zcode_source_db(
+            "('off', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000000000, 's1')",
+        )?;
+        let source = rusqlite::Connection::open(&path)?;
+        source.execute_batch(
+            "ALTER TABLE model_usage ADD COLUMN variant TEXT;
+             UPDATE model_usage SET variant = 'disabled';",
+        )?;
+        let db = Database::memory()?;
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 1);
+        lock_conn!(db.conn).execute_batch(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+             UPDATE session_log_sync SET parser_state = NULL, reasoning_effort_synced = 1;",
+        )?;
+
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 0);
+        let effort = |id: &str| -> Result<Option<String>, AppError> {
+            Ok(db.get_request_detail(id)?.unwrap().reasoning_effort)
+        };
+        assert_eq!(effort("zcode_session:off")?.as_deref(), Some("none"));
+
+        // 有新请求时游标会推进，补录标记要留着，下一轮才会直接跳过。
+        source.execute_batch(
+            "INSERT INTO model_usage SELECT * FROM model_usage;
+             UPDATE model_usage SET id = 'new' WHERE rowid = 2;",
+        )?;
+        lock_conn!(db.conn).execute("UPDATE session_log_sync SET last_modified = 0", [])?;
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 1);
+        let key = path.to_string_lossy().to_string();
+        let cursor = load_sync_cursors(&db)?.remove(&key).unwrap();
+        assert!(cursor.reasoning_effort_synced);
+        assert_eq!(cursor.parser_state.as_deref(), Some(ZCODE_EFFORT_STATE));
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.skipped, 0);
+        Ok(())
+    }
+
     #[test]
     fn mixed_import_and_backfill_use_one_sync_notification() -> Result<(), AppError> {
         let (_dir, path) = create_zcode_source_db(
@@ -1122,6 +1174,7 @@ mod tests {
             db_path.to_string_lossy().to_string(),
             SyncCursor {
                 last_modified: metadata_modified_nanos(&meta),
+                parser_state: Some(ZCODE_EFFORT_STATE.to_string()),
                 reasoning_effort_synced: true,
                 ..Default::default()
             },
