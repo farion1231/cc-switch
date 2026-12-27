@@ -426,19 +426,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      # rust-toolchain.toml 是编译器版本的唯一来源：直接装它，免得先装 stable 再被 rustup 换掉
-      - name: Read pinned Rust toolchain
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: ${{ runner.os == 'Linux' && 'rustfmt, clippy' || (steps.scope.outputs.run_clippy == 'true' && 'clippy' || '') }}
 
       # 格式和系统无关，只在 Linux 上查一次；放在装依赖、恢复缓存之前，格式不对几秒就报错
