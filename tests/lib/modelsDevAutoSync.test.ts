@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getModelsDevSyncConfig, recordModelsDevSyncResult } = vi.hoisted(
-  () => ({
+const { getModelPricing, getModelsDevSyncConfig, recordModelsDevSyncResult } =
+  vi.hoisted(() => ({
+    getModelPricing: vi.fn(),
     getModelsDevSyncConfig: vi.fn(),
     recordModelsDevSyncResult: vi.fn(),
-  }),
-);
+  }));
 
 vi.mock("@/lib/api/usage", () => ({
   usageApi: {
+    getModelPricing,
     getModelsDevSyncConfig,
     recordModelsDevSyncResult,
   },
@@ -40,6 +41,7 @@ const state = {
 describe("syncModelsDevPricing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getModelPricing.mockResolvedValue([]);
     recordModelsDevSyncResult.mockResolvedValue(2);
     invokeMock.mockImplementation(async (command: string) => {
       if (command !== "fetch_models_dev") {
@@ -135,6 +137,7 @@ describe("syncModelsDevPricing", () => {
       changed: 2,
     });
     expect(invokeMock).toHaveBeenCalledWith("fetch_models_dev");
+    expect(getModelPricing).not.toHaveBeenCalled();
   });
 
   it.each(["success", "failure"])(
@@ -252,6 +255,16 @@ describe("syncModelsDevPricing", () => {
       },
     };
     getModelsDevSyncConfig.mockResolvedValue(modelInfoState);
+    getModelPricing.mockResolvedValue([
+      {
+        modelId: "glm-5",
+        displayName: "GLM-5",
+        inputCostPerMillion: "9",
+        outputCostPerMillion: "9",
+        cacheReadCostPerMillion: "0.2",
+        cacheCreationCostPerMillion: "0.3",
+      },
+    ]);
     invokeMock.mockImplementation(async (command: string) => {
       if (command !== "fetch_modelinfo_dev") {
         throw new Error(`Unexpected command: ${command}`);
@@ -305,6 +318,9 @@ describe("syncModelsDevPricing", () => {
           expect.objectContaining({
             modelId: "glm-5",
             inputCostPerMillion: "1",
+            // 数据源没公布缓存价：沿用已有的
+            cacheReadCostPerMillion: "0.2",
+            cacheCreationCostPerMillion: "0.3",
           }),
           expect.objectContaining({
             modelId: "custom-info",

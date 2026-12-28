@@ -25,8 +25,9 @@ export interface ModelsDevEntry {
   releaseDate: string;
   input: number;
   output: number;
-  cacheRead: number;
-  cacheWrite: number;
+  /** null：数据源没有公布这项价格（不等于免费）。 */
+  cacheRead: number | null;
+  cacheWrite: number | null;
 }
 
 const NON_TEXT_MODEL_MARKERS = [
@@ -109,6 +110,11 @@ export function formatPrice(value: number): string {
   return trimmed || "0";
 }
 
+/** 列表里显示的价格；没有公布的显示「—」，不能写成 $0。 */
+export function formatPriceLabel(value: number | null): string {
+  return value === null ? "—" : `$${formatPrice(value)}`;
+}
+
 export function flattenModels(data: ModelsDevResponse): ModelsDevEntry[] {
   const entries: ModelsDevEntry[] = [];
   for (const [providerId, provider] of Object.entries(data)) {
@@ -189,12 +195,13 @@ export function flattenModelInfoModels(
       output: Number.isFinite(usdPrice.output)
         ? (usdPrice.output as number)
         : 0,
+      // modelinfo.dev 用 null 表示「官方没有公布」，免费才写 0。
       cacheRead: Number.isFinite(usdPrice.cache_read)
         ? (usdPrice.cache_read as number)
-        : 0,
+        : null,
       cacheWrite: Number.isFinite(usdPrice.cache_write)
         ? (usdPrice.cache_write as number)
-        : 0,
+        : null,
     });
   }
   entries.sort(
@@ -341,6 +348,14 @@ export function getCommonModelKeys(
   return keys;
 }
 
+/**
+ * 取消勾选常用模型是为了保住本地那一行价格。价格表里每个规范化 ID 只有一行，
+ * 不分数据源，所以在一家取消勾选的模型，换到另一家也不能自动同步。
+ */
+export function getExcludedModelIds(excludedKeys: Iterable<string>) {
+  return new Set(Array.from(excludedKeys, normalizeModelsDevModelId));
+}
+
 export function resolveModelsDevSelection(
   entries: ModelsDevEntry[],
   config: ModelsDevSyncConfig,
@@ -348,28 +363,40 @@ export function resolveModelsDevSelection(
 ): ModelsDevEntry[] {
   const effectiveSource = source ?? normalizeModelCatalogSource(config.source);
   const explicit = new Set(config.selectedModelKeys);
-  const excluded = new Set(config.excludedCommonModelKeys);
+  const excludedIds = getExcludedModelIds(config.excludedCommonModelKeys);
   const common = config.includeCommonModels
     ? getCommonModelKeys(entries, effectiveSource)
     : new Set<string>();
   return entries.filter(
     (entry) =>
       explicit.has(entry.key) ||
-      (common.has(entry.key) && !excluded.has(entry.key)),
+      (common.has(entry.key) && !excludedIds.has(entry.normalizedId)),
   );
 }
 
-export function toModelPricing(entries: ModelsDevEntry[]): ModelPricing[] {
+/** 没有公布的缓存价沿用 `current` 里已有的值，没有这一行时才写 0。 */
+export function toModelPricing(
+  entries: ModelsDevEntry[],
+  current: readonly ModelPricing[] = [],
+): ModelPricing[] {
+  const currentById = new Map(current.map((row) => [row.modelId, row]));
   const byModelId = new Map<string, ModelPricing>();
   for (const entry of entries) {
     if (byModelId.has(entry.normalizedId)) continue;
+    const existing = currentById.get(entry.normalizedId);
     byModelId.set(entry.normalizedId, {
       modelId: entry.normalizedId,
       displayName: entry.modelName,
       inputCostPerMillion: formatPrice(entry.input),
       outputCostPerMillion: formatPrice(entry.output),
-      cacheReadCostPerMillion: formatPrice(entry.cacheRead),
-      cacheCreationCostPerMillion: formatPrice(entry.cacheWrite),
+      cacheReadCostPerMillion:
+        entry.cacheRead === null
+          ? (existing?.cacheReadCostPerMillion ?? "0")
+          : formatPrice(entry.cacheRead),
+      cacheCreationCostPerMillion:
+        entry.cacheWrite === null
+          ? (existing?.cacheCreationCostPerMillion ?? "0")
+          : formatPrice(entry.cacheWrite),
     });
   }
   return Array.from(byModelId.values());

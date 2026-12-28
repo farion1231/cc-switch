@@ -236,6 +236,230 @@ mod switching {
         assert!(switch_account(&state, &manager, "alice").unwrap());
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert_eq!(current_provider(), alice.id);
+
+        // Antigravity 停用着：切号被拒绝，它的登录和当前卡都不动
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        assert!(switch_account(&state, &manager, "bob").is_err());
+        assert!(crate::services::provider::agy_direct::switch_with_login(
+            &state, &manager, &bob.id
+        )
+        .is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
+    }
+
+    #[test]
+    #[serial]
+    fn switching_accounts_from_third_party_or_native_card_activates_official_card_and_clears_gateway(
+    ) {
+        let _home = TestHome::new();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(add(&manager, "carol"));
+
+        let relay = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        );
+        save_from_editor(&state, &manager, relay.clone(), None).unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+
+        let mut alice = official_card("alice");
+        alice.id = "official-alice".into();
+        let mut bob = official_card("bob");
+        bob.id = "official-bob".into();
+        state.db.save_provider(&AppType::Agy, &alice).unwrap();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        let current_provider = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        assert_eq!(current_provider(), "relay");
+
+        // 1. 当前直连第三方网关卡 → 切到有绑号卡的 bob：同步切卡、退掉网关并换钥匙串
+        assert!(switch_account(&state, &manager, "bob").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert_eq!(current_provider(), bob.id);
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 2. 当前直连未绑号原生官方卡 → 切到有绑号卡的 alice：同步切到 alice 官方卡
+        let native_id = state
+            .db
+            .get_all_providers(&AppType::Agy)
+            .unwrap()
+            .into_values()
+            .find(|card| {
+                card.category.as_deref() == Some("official")
+                    && card
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.auth_binding.as_ref())
+                        .is_none()
+            })
+            .expect("native official card")
+            .id;
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), &native_id).unwrap();
+        assert_eq!(current_provider(), native_id);
+        assert!(switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
+
+        // 2b. 当前已是绑号官方卡 alice 但外部把 config.json 开了网关 → 再次切到 alice 也清掉网关且不误报切卡
+        let cfg_path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&json!({
+                "gateway": { "enabled": true, "url": "https://example.test", "apiKey": "k" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(!switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 3. 当前直连第三方网关卡 → 切到尚无绑号卡的 carol：同步切回未绑号原生卡并退掉网关
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), "relay").unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), native_id);
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 4. 当前已是未绑号原生卡但外部把 config.json 开了网关 → 切到无绑号卡的 carol 也必须清掉网关
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&json!({
+                "gateway": { "enabled": true, "url": "https://example.test", "apiKey": "k" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(!switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), native_id);
+        assert!(!crate::agy_config::live_gateway_enabled());
+
+        // 5. 当前直连第三方网关卡且手动删光未绑号原生卡 → 目标账号无绑号卡时自动补建原生卡并退掉网关；
+        //    但目标账号不存在时不得残留新建卡或改网关
+        crate::services::provider::agy_direct::switch(&state, Some(&manager), "relay").unwrap();
+        state
+            .db
+            .delete_provider_rows(&AppType::Agy, std::slice::from_ref(&native_id))
+            .unwrap();
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(switch_account(&state, &manager, "missing").is_err());
+        assert_eq!(current_provider(), "relay");
+        assert!(crate::agy_config::live_gateway_enabled());
+        assert!(state
+            .db
+            .get_all_providers(&AppType::Agy)
+            .unwrap()
+            .into_values()
+            .all(|card| card.id != native_id
+                && !(card.category.as_deref() == Some("official")
+                    && card
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.auth_binding.as_ref())
+                        .is_none())));
+
+        assert!(switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert!(!crate::agy_config::live_gateway_enabled());
+        let recreated_id = current_provider();
+        assert_ne!(recreated_id, "relay");
+        let recreated = state
+            .db
+            .get_provider_by_id(&recreated_id, &AppType::Agy)
+            .unwrap()
+            .expect("recreated native official card");
+        assert_eq!(recreated.category.as_deref(), Some("official"));
+    }
+
+    #[test]
+    #[serial]
+    fn switching_accounts_errors_in_routing_and_aggregation_modes_without_mutating_keychain() {
+        use crate::live::engine::DeviceStore;
+        use crate::mode::state::{Mode, StackState};
+
+        let _home = TestHome::new();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+
+        let mut alice = official_card("alice");
+        alice.id = "official-alice".into();
+        let mut bob = official_card("bob");
+        bob.id = "official-bob".into();
+        save_from_editor(&state, &manager, alice.clone(), None).unwrap();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        let store = DeviceStore::for_device();
+        // 1. 路由模式：明确报错，不动钥匙串也不动直连指针
+        crate::mode::state::update(&store, |live| {
+            let entry = live.apps.entry(AppType::Agy.as_str().into()).or_default();
+            entry.mode = Some(Mode::Proxy);
+            entry.attached = true;
+            entry.proxy_route = Some("relay".into());
+        })
+        .unwrap();
+        let route_err = switch_account(&state, &manager, "bob").unwrap_err();
+        assert!(
+            matches!(&route_err, AppError::Localized { key, zh, en }
+                if *key == "agy.account.blocked_by_proxy"
+                    && zh.contains("路由模式")
+                    && en.contains("routing mode")),
+            "unexpected error: {route_err:?}"
+        );
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id,
+            alice.id
+        );
+
+        // 2. 聚合（Stack）模式：明确提示先退出聚合模式，不动钥匙串也不动直连指针
+        crate::mode::state::update(&store, |live| {
+            let entry = live.apps.entry(AppType::Agy.as_str().into()).or_default();
+            entry.stack = StackState {
+                enabled: true,
+                ..Default::default()
+            };
+        })
+        .unwrap();
+        let stack_err = switch_account(&state, &manager, "bob").unwrap_err();
+        assert!(
+            matches!(&stack_err, AppError::Localized { key, zh, en }
+                if *key == "agy.account.blocked_by_proxy"
+                    && zh.contains("聚合模式")
+                    && en.contains("aggregation mode")),
+            "unexpected error: {stack_err:?}"
+        );
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id,
+            alice.id
+        );
     }
 
     #[test]
@@ -1984,6 +2208,65 @@ mod acp {
         );
     }
 
+    #[test]
+    fn login_error_detail_keeps_the_message_and_drops_credentials() {
+        use crate::services::agy_account::acp_login::{login_error_detail, login_failed_message};
+
+        let detail = |raw: &str| login_error_detail(raw.as_bytes());
+        assert_eq!(detail("Paste the code\nya29.secret\n"), None);
+        assert!(login_failed_message(None).contains("登录未完成"));
+        for (raw, expected) in [
+            (
+                "\u{1b}[31mError:\u{1b}[0m Post \"https://user:pw@oauth2.googleapis.com/token?code=4/0Asecret\": dial tcp 127.0.0.1:7890: i/o timeout\n",
+                "Post https://oauth2.googleapis.com/… dial tcp 127.0.0.1:7890: i/o timeout",
+            ),
+            (
+                "Error: old\nerror: oauth2: \"invalid_grant\" \"Bad Request\" status 400\r\n",
+                "oauth2: \"invalid_grant\" \"Bad Request\" status 400",
+            ),
+            (
+                "Error: ya29.a0AfB_byCsecretsecretsecret 1//0gsecret-Secret_9 code=abc G-123456 118234567890123456789 /Users/alice/.gemini/x \u{1b}]8;;https://a.test/?t=secret\u{7}link\u{1b}]8;;\u{7}",
+                "[redacted] [redacted] [redacted] [redacted] [redacted] [redacted] link",
+            ),
+        ] {
+            assert_eq!(detail(raw).as_deref(), Some(expected));
+        }
+        for raw in [
+            "Error: invalid code 4/0AeanS0",
+            "Error: open \"/Users/alice\": permission denied",
+            "Error: open \"C:\\Users\\Mr alice Smith\\x\": permission denied",
+            "Error: open (~/alice): permission denied",
+            "Error: open C:\\Users\\alice: denied",
+        ] {
+            let shown = detail(raw).unwrap();
+            assert!(shown.contains("[redacted]"), "{shown}");
+            assert!(
+                !shown.contains("alice") && !shown.contains("0Aean"),
+                "{shown}"
+            );
+        }
+        for (raw, required) in [
+            ("Error: Verify your account to continue.", true),
+            (
+                "Error: failed to verify your account: context deadline exceeded",
+                false,
+            ),
+            ("Error: certificate verification is required", false),
+            (
+                "Error: failed to check whether account verification is required: EOF",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                login_failed_message(detail(raw).as_deref()) == "agy_login_verification_required",
+                required,
+                "{raw}"
+            );
+        }
+        assert!(detail(&format!("Error: {}", "word ".repeat(200)))
+            .is_some_and(|text| text.chars().count() == 301));
+    }
+
     #[tokio::test]
     async fn acp_login_stashes_uncollected_login_without_importing_and_clears_stash_on_finalize() {
         use super::*;
@@ -2291,6 +2574,42 @@ exit 1
             assert!(!msg.contains("SECRET_STDOUT_TOKEN"));
             assert!(!msg.contains("SECRET_STDERR_TOKEN"));
             assert!(manager.poll_login(&start.flow_id).await.is_err());
+        }
+
+        /// #11036: agy's own error reaches the user, with credentials removed.
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn nonzero_exit_reports_the_redacted_agy_error() {
+            for (stderr, expected) in [
+                (
+                    "Error: Account verification is required for your personal Antigravity plan. Verify your account to continue. (https://accounts.google.com/v3/signin/continue?plt=SECRET_PLT)",
+                    "agy_login_verification_required",
+                ),
+                (
+                    "Error: token exchange failed for alice@example.com: 4/0AbCdEf123456789SECRETCODE",
+                    "agy_login_failed:token exchange failed for [email] [redacted]",
+                ),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let bin = mock_agy(
+                    dir.path(),
+                    &format!(
+                        r#"
+printf '%s\n' '{VALID_URL}'
+echo 'SECRET_STDOUT_TOKEN'
+echo '{stderr}' >&2
+exit 1
+"#
+                    ),
+                    true,
+                );
+                let login = Arc::new(MemoryLogin::default());
+                let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+                let start = manager.start_login_acp(&bin).await.unwrap();
+                let err = wait_poll(&manager, &start.flow_id).await.unwrap_err();
+                assert_eq!(err.to_string(), expected);
+            }
         }
 
         #[tokio::test]

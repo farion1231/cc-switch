@@ -1059,7 +1059,7 @@ fn sync_title_generation_model(
 }
 
 // ============================================================================
-// MCP Section Access (for mcp/hermes.rs to use in Phase 4)
+// MCP Section Access (used by mcp/hermes.rs)
 // ============================================================================
 
 /// Get the `mcp_servers` section as a YAML Mapping.

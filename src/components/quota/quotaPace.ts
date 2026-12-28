@@ -23,6 +23,10 @@ export interface QuotaPace {
   deltaPercent: number;
   /** 消耗节奏状态：宽裕（behind）/ 正常（on_pace）/ 偏快（ahead）/ 极快（fast） */
   status: QuotaPaceStatus;
+  /** 按周期内平均消耗速度推算的额度用完时刻（毫秒时间戳）；撑得到重置或尚未消耗时为 null */
+  runsOutAt: number | null;
+  /** 周期还没开始（没有重置时间、额度一点没用）：只出「宽裕」徽标，不画闸刀 */
+  notStarted?: boolean;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -113,7 +117,7 @@ const PACE_FAST_THRESHOLD = 20;
 
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
- * - 周期未开始（无 resetsAt）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
+ * - 周期未开始（无 resetsAt）、已用完（left <= 0 或四舍五入后已用 100%）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
  * - 传入 queriedAt 时，已过时间只算至查询那一刻（min(now, queriedAt)），避免旧快照随时间漂移把「超出」变成「低于」；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
  * - 两种模式下 `status` 一致反映真实消耗速度（behind=宽裕，±2% 为 on_pace=正常，+3%~+19% 为 ahead=偏快，≥+20% 为 fast=极快）。
@@ -136,15 +140,25 @@ export function computeQuotaPace({
   if (
     typeof left !== "number" ||
     !Number.isFinite(left) ||
-    left < 0 ||
+    left <= 0 ||
     left > 100
   ) {
     return null;
   }
-  if (!resetsAt || !windowMs || !Number.isFinite(windowMs) || windowMs <= 0) {
+  const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
+  if (usedRounded >= 100) {
     return null;
   }
-  const resetMs = Date.parse(resetsAt);
+  const trimmedResetsAt = resetsAt?.trim();
+  if (
+    !trimmedResetsAt ||
+    !windowMs ||
+    !Number.isFinite(windowMs) ||
+    windowMs <= 0
+  ) {
+    return null;
+  }
+  const resetMs = Date.parse(trimmedResetsAt);
   if (!Number.isFinite(resetMs)) return null;
   // 是否过了重置点仍按当前时间 now 判断
   if (resetMs <= now) return null;
@@ -165,7 +179,6 @@ export function computeQuotaPace({
     return null;
   }
 
-  const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
   const elapsedRounded = Math.max(0, Math.min(100, Math.round(elapsedPercent)));
   const deltaPercent = usedRounded - elapsedRounded;
   const status: QuotaPaceStatus =
@@ -181,6 +194,12 @@ export function computeQuotaPace({
   const markerRounded =
     display === "used" ? elapsedRounded : 100 - elapsedRounded;
 
+  // 平均速度 = 已用 / 已过时间；剩余额度按此速度耗尽的时刻早于重置才有意义
+  const elapsedMs = windowMs - remainingMs;
+  const used = 100 - left;
+  const exhaustMs = used > 0 ? (left / used) * elapsedMs : Infinity;
+  const runsOutAt = exhaustMs < remainingMs ? asOf + exhaustMs : null;
+
   return {
     markerPercent,
     markerRounded,
@@ -189,6 +208,7 @@ export function computeQuotaPace({
     elapsedRounded,
     deltaPercent,
     status,
+    runsOutAt,
   };
 }
 
@@ -206,9 +226,10 @@ export function quotaLinePace(
   >,
   options: number | { now?: number; queriedAt?: number | null } = Date.now(),
 ): QuotaPace | null {
-  if (line.paceDisabled || line.paceWindow === "unknown" || !line.resetsAt)
-    return null;
-  const resetMs = Date.parse(line.resetsAt);
+  if (line.paceDisabled || line.paceWindow === "unknown") return null;
+  const resetsAt = line.resetsAt?.trim();
+  if (!resetsAt) return notStartedPace(line);
+  const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) return null;
   const now =
     typeof options === "number" ? options : (options.now ?? Date.now());
@@ -216,15 +237,44 @@ export function quotaLinePace(
   const windowMs =
     typeof line.paceWindow === "object" && line.paceWindow !== null
       ? line.paceWindow.seconds * 1000
-      : tierWindowMs(line.tierName ?? line.key, resetMs, line.resetsAt);
+      : tierWindowMs(line.tierName ?? line.key, resetMs, resetsAt);
   return computeQuotaPace({
     left: line.left,
-    resetsAt: line.resetsAt,
+    resetsAt,
     windowMs,
     now,
     queriedAt,
     display: line.display ?? "left",
   });
+}
+
+/**
+ * 一点没用、接口也没给重置时间的档（周期要等第一次使用才开始计时，如 Antigravity 的 Claude 档）：
+ * 额度是满的，算「宽裕」；时间还没开始走，闸刀和用完预估都无从谈起。认不出周期长短的档不算。
+ */
+function notStartedPace(
+  line: Pick<QuotaLine, "key" | "tierName" | "left" | "display" | "paceWindow">,
+): QuotaPace | null {
+  if (line.left !== 100) return null;
+  const tier = line.tierName ?? line.key;
+  const windowKnown =
+    (typeof line.paceWindow === "object" && line.paceWindow !== null) ||
+    CALENDAR_MONTH_TIERS.has(tier) ||
+    tierWindowMs(tier, Number.NaN) !== null;
+  if (!windowKnown) return null;
+  const display = line.display ?? "left";
+  const marker = display === "used" ? 0 : 100;
+  return {
+    markerPercent: marker,
+    markerRounded: marker,
+    display,
+    elapsedPercent: 0,
+    elapsedRounded: 0,
+    deltaPercent: 0,
+    status: "behind",
+    runsOutAt: null,
+    notStarted: true,
+  };
 }
 
 /** 生成主界面悬停提示中的时间进度说明 */
@@ -233,6 +283,7 @@ export function formatQuotaPaceHint(
   pace: QuotaPace | null,
 ): string | null {
   if (!pace) return null;
+  if (pace.notStarted) return t("quota.pace.notStarted");
   if (pace.status === "fast") {
     return t("quota.pace.fast", {
       elapsed: pace.elapsedRounded,

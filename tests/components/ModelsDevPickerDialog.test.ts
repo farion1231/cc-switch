@@ -6,6 +6,7 @@ import {
   flattenModelInfoModels,
   flattenModels,
   formatPrice,
+  formatPriceLabel,
   getCommonModelKeys,
   resolveModelsDevSelection,
   toModelPricing,
@@ -87,6 +88,121 @@ describe("formatPrice", () => {
     for (const value of [5, 0.5, 0.000123, 123456.789]) {
       expect(formatPrice(value)).toMatch(/^\d+(\.\d+)?$/);
     }
+  });
+});
+
+describe("unpublished cache prices", () => {
+  const modelInfoEntry = (cache_read: number | null) =>
+    flattenModelInfoModels({
+      vendors: {},
+      models: [
+        {
+          id: "qwen4-max",
+          owned_by: "alibaba",
+          prices: [
+            {
+              currency: "USD",
+              unit: "1M_tokens",
+              input: 1.413,
+              output: 4.24,
+              cache_read,
+              cache_write: null,
+            },
+          ],
+        },
+      ],
+    });
+  const current = [
+    {
+      modelId: "qwen4-max",
+      displayName: "Qwen4 Max",
+      inputCostPerMillion: "1.50",
+      outputCostPerMillion: "4.50",
+      cacheReadCostPerMillion: "0.075",
+      cacheCreationCostPerMillion: "1.875",
+    },
+  ];
+
+  it("keeps the stored cache prices while updating the published ones", () => {
+    expect(toModelPricing(modelInfoEntry(null), current)).toEqual([
+      expect.objectContaining({
+        inputCostPerMillion: "1.413",
+        outputCostPerMillion: "4.24",
+        cacheReadCostPerMillion: "0.075",
+        cacheCreationCostPerMillion: "1.875",
+      }),
+    ]);
+  });
+
+  it("writes 0 when the source says free or there is no stored row", () => {
+    expect(toModelPricing(modelInfoEntry(0), current)[0]).toMatchObject({
+      cacheReadCostPerMillion: "0",
+    });
+    expect(toModelPricing(modelInfoEntry(null))[0]).toMatchObject({
+      cacheReadCostPerMillion: "0",
+      cacheCreationCostPerMillion: "0",
+    });
+  });
+
+  it("does not display an unpublished price as $0", () => {
+    expect(formatPriceLabel(null)).toBe("—");
+    expect(formatPriceLabel(0)).toBe("$0");
+    expect(formatPriceLabel(0.075)).toBe("$0.075");
+  });
+});
+
+describe("excluded common models", () => {
+  const modelsDev = flattenModels({
+    deepseek: {
+      models: { "deepseek-v4-pro": { cost: { input: 0.66, output: 1.98 } } },
+    },
+  });
+  const modelInfo = flattenModelInfoModels({
+    vendors: {},
+    models: [
+      {
+        id: "deepseek-v4-pro",
+        owned_by: "deepseek",
+        prices: [
+          { currency: "USD", unit: "1M_tokens", input: 1.32, output: 3.96 },
+        ],
+      },
+    ],
+  });
+  const config = {
+    autoSyncEnabled: true,
+    includeCommonModels: true,
+    selectedModelKeys: [] as string[],
+    excludedCommonModelKeys: [] as string[],
+    lastSyncAt: null,
+    lastSyncError: null,
+  };
+
+  it.each([
+    ["models.dev", "deepseek/deepseek-v4-pro"],
+    ["modelinfo.dev", "modelinfo:deepseek/deepseek-v4-pro"],
+  ])("applies an exclusion made under %s to both sources", (_, key) => {
+    const excluded = { ...config, excludedCommonModelKeys: [key] };
+    expect(
+      resolveModelsDevSelection(modelsDev, excluded, "models.dev"),
+    ).toEqual([]);
+    expect(
+      resolveModelsDevSelection(modelInfo, excluded, "modelinfo.dev"),
+    ).toEqual([]);
+  });
+
+  it("still syncs a model the user explicitly selected in the active source", () => {
+    expect(
+      resolveModelsDevSelection(
+        modelInfo,
+        {
+          ...config,
+          selectedModelKeys: ["modelinfo:deepseek/deepseek-v4-pro"],
+          excludedCommonModelKeys: ["deepseek/deepseek-v4-pro"],
+        },
+        "modelinfo.dev",
+      ),
+    ).toHaveLength(1);
   });
 });
 
@@ -470,7 +586,8 @@ describe("flattenModelInfoModels", () => {
       input: 1.25,
       output: 10,
       cacheRead: 0.125,
-      cacheWrite: 0,
+      // null 是「没公布」，不能当成免费
+      cacheWrite: null,
     });
     expect(entries[1]).toMatchObject({
       providerId: "zhipu",

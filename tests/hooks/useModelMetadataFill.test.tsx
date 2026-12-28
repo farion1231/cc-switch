@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
-import { MODELS_DEV_SYNC_CONFIG_QUERY_KEY } from "@/lib/modelsDevAutoSync";
+import {
+  MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  pricingSyncConfigQueryOptions,
+} from "@/lib/modelsDevAutoSync";
 import type { PresetModelSource } from "@/lib/modelMetadata";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -72,6 +75,34 @@ describe("useModelMetadataFill", () => {
         sources: ["preset", "models-dev"],
       }),
     );
+  });
+
+  it("keeps the source config cached while no one subscribes to it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const client = createTestQueryClient();
+      await client.fetchQuery({
+        ...pricingSyncConfigQueryOptions,
+        queryFn: async () => ({
+          configPath: "/x",
+          config: {
+            source: "models.dev" as const,
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      });
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      expect(
+        client.getQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY),
+      ).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores metadata that arrives after a catalog switch", async () => {

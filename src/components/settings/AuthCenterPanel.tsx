@@ -6,6 +6,7 @@ import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
 import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
+import { StepcodeAccountSection } from "@/components/providers/forms/StepcodeAccountSection";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
@@ -87,7 +88,8 @@ const AUTH_CARD_RENDERERS: Record<
   codebuddy_oauth: (helpSide) => (
     <CodebuddyAccountSection helpSide={helpSide} />
   ),
-  qoder_oauth: () => <QoderAuthSection />,
+  stepcode_oauth: (helpSide) => <StepcodeAccountSection helpSide={helpSide} />,
+  qoder_oauth: (helpSide) => <QoderAuthSection helpSide={helpSide} />,
 };
 
 function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
@@ -96,16 +98,25 @@ function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
   const visibleApps = settings?.visibleApps;
   const authSectionOrder = settings?.authSectionOrder;
   const hiddenAuthSections = settings?.hiddenAuthSections;
+  const managedApps = settings?.managedApps;
   return useMemo(
     () =>
       resolveAuthSections({
         visibleApps,
+        managedApps,
         appOrder,
         authSectionOrder,
         hiddenAuthSections,
         pinned,
       }),
-    [appOrder, visibleApps, authSectionOrder, hiddenAuthSections, pinned],
+    [
+      appOrder,
+      visibleApps,
+      managedApps,
+      authSectionOrder,
+      hiddenAuthSections,
+      pinned,
+    ],
   );
 }
 
