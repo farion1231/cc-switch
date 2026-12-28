@@ -33,6 +33,114 @@ describe("useUsageCacheBridge", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["script_invalidated", "scripts_invalidated"] as const)(
+    "refetches only active reset queries once without a save or timer (%s)",
+    async (kind) => {
+      const client = new QueryClient();
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const key = usageKeys.script("plan", "pi");
+      const sibling = usageKeys.script("plan", "claude");
+      const disabled = usageKeys.script("disabled", "pi");
+      const inactive = usageKeys.script("inactive", "pi");
+      const old = { success: true, data: [{ remaining: 71, unit: "%" }] };
+      for (const k of [key, sibling, disabled, inactive])
+        client.setQueryData(k, old);
+      const fresh = { success: false, error: "qwenSignInRequired" };
+      const query = vi.spyOn(usageApi, "query").mockResolvedValue(fresh);
+      const { result, unmount } = renderHook(
+        () => {
+          useUsageCacheBridge();
+          const card = useUsageQuery("plan", "pi", { autoQueryInterval: 0 });
+          const footer = useUsageQuery("plan", "pi");
+          useUsageQuery("plan", "claude");
+          useUsageQuery("disabled", "pi", { enabled: false });
+          return { card, footer };
+        },
+        { wrapper },
+      );
+      expect(result.current.card.data).toEqual(old);
+      expect(query).not.toHaveBeenCalled();
+      const global = kind === "scripts_invalidated";
+      const reset = global
+        ? { kind, generation: 1 }
+        : {
+            kind,
+            generation: 0,
+            appType: "pi",
+            providerId: "plan",
+            sequence: 1,
+          };
+      await act(async () => {
+        emitTauriEvent("usage-cache-updated", reset);
+        emitTauriEvent("usage-cache-updated", reset);
+        expect(client.getQueryData(key)).toBeUndefined();
+      });
+      expect(query).toHaveBeenCalledTimes(global ? 2 : 1);
+      expect(query).toHaveBeenCalledWith("plan", "pi");
+      if (global) expect(query).toHaveBeenCalledWith("plan", "claude");
+      await waitFor(() => expect(result.current.card.data).toEqual(fresh));
+      expect(result.current.footer.data).toEqual(fresh);
+      expect(client.getQueryData(sibling)).toEqual(global ? fresh : old);
+      for (const k of [disabled, inactive])
+        expect(client.getQueryData(k)).toEqual(global ? undefined : old);
+      unmount();
+      client.clear();
+    },
+  );
+
+  it.each(["unmount", "save", "rotate"] as const)(
+    "rechecks the active card before refetch and drops the old invoke (%s)",
+    async (action) => {
+      const client = new QueryClient();
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const key = usageKeys.script("plan", "pi");
+      const old = { success: true, data: [{ remaining: 71, unit: "%" }] };
+      const fresh = { success: true, data: [{ remaining: 13, unit: "%" }] };
+      let finish!: (result: typeof old) => void;
+      const query = vi
+        .spyOn(usageApi, "query")
+        .mockReturnValueOnce(
+          new Promise<typeof old>((resolve) => {
+            finish = resolve;
+          }),
+        )
+        .mockResolvedValue(fresh);
+      const { unmount } = renderHook(
+        () => {
+          useUsageCacheBridge();
+          return useUsageQuery("plan", "pi");
+        },
+        { wrapper },
+      );
+      expect(query).toHaveBeenCalledOnce();
+      const reset = {
+        kind: "script_invalidated",
+        generation: 0,
+        appType: "pi",
+        providerId: "plan",
+      };
+      await act(async () => {
+        emitTauriEvent("usage-cache-updated", { ...reset, sequence: 1 });
+        if (action === "unmount") unmount();
+        if (action === "save")
+          await client.invalidateQueries({ queryKey: key });
+        if (action === "rotate")
+          emitTauriEvent("usage-cache-updated", { ...reset, sequence: 2 });
+      });
+      await act(async () => finish(old));
+      expect(query).toHaveBeenCalledTimes(action === "unmount" ? 1 : 2);
+      expect(client.getQueryData(key)).toEqual(
+        action === "unmount" ? undefined : fresh,
+      );
+      if (action !== "unmount") unmount();
+      client.clear();
+    },
+  );
+
   it("discards pending invokes and delayed script events across a restore, including a late reset", async () => {
     const client = new QueryClient();
     const wrapper = ({ children }: PropsWithChildren) => (
@@ -100,6 +208,7 @@ describe("useUsageCacheBridge", () => {
       });
     });
     await waitFor(() => expect(result.current.data).toEqual(fresh));
+    expect(usageApi.query).toHaveBeenCalledOnce();
     expect(client.getQueryData(key)).toEqual(fresh);
     unmount();
     client.clear();
@@ -273,6 +382,7 @@ describe("useUsageCacheBridge", () => {
       await pending;
     });
     await waitFor(() => expect(result.current.data).toEqual(failure));
+    expect(usageApi.query).toHaveBeenCalledOnce();
     expect(client.getQueryData(key)).toEqual(failure);
     for (const sibling of siblings)
       expect(client.getQueryData(sibling)).toEqual(old);

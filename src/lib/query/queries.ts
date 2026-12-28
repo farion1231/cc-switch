@@ -176,7 +176,7 @@ export function acceptScriptGeneration(
       .findAll({ queryKey: usageKeys.all })) {
       const key = entry.queryKey;
       if (key.length === 3 && APP_IDS.includes(key[2] as AppId)) {
-        resetScriptEntry(entry);
+        resetScriptEntry(client, entry);
       }
     }
     state.listeners.forEach((notify) => notify());
@@ -216,17 +216,32 @@ export function resetScriptUsage(
 ) {
   const hash = hashKey(usageKeys.script(providerId, appId));
   const entry = client.getQueryCache().get(hash);
-  if (entry) resetScriptEntry(entry);
+  if (entry) resetScriptEntry(client, entry);
   const { cards, listeners } = scriptState(client);
   cards.set(hash, { ...cards.get(hash), reset: Symbol() });
   listeners.forEach((notify) => notify(hash));
 }
 
-function resetScriptEntry(entry: Query) {
-  scriptResets.set(entry, Symbol());
-  // Cancel any outstanding invoke and clear stale data without querying a
-  // disabled/deleted card. The save path already refetches active queries.
+function resetScriptEntry(client: QueryClient, entry: Query) {
+  const reset = Symbol();
+  scriptResets.set(entry, reset);
   entry.reset();
+  if (!entry.isActive()) return;
+
+  // Native list sync has no save handler to refetch a mounted card. Let the
+  // event bridge apply any accompanying result before starting a new read.
+  queueMicrotask(() => {
+    if (
+      scriptResets.get(entry) !== reset ||
+      entry.state.status !== "pending" ||
+      entry.state.fetchStatus !== "idle"
+    )
+      return;
+    void client.refetchQueries(
+      { type: "active", predicate: (query) => query === entry },
+      { cancelRefetch: false },
+    );
+  });
 }
 
 /** 在最近一次成功后多久内，失败仍继续展示该成功值。 */

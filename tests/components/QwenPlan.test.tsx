@@ -89,27 +89,39 @@ function card(
   enabled = true,
   quotaPaceDisplay = "all",
   saved = script,
+  appId: "claude" | "pi" = "claude",
 ) {
   const client = createTestQueryClient();
   client.setQueryDefaults(["settings"], { staleTime: Infinity });
   client.setQueryData(["settings"], { quotaDisplay, quotaPaceDisplay });
-  client.setQueryDefaults(usageKeys.script(provider.id, "claude"), {
+  client.setQueryDefaults(usageKeys.script(provider.id, appId), {
     staleTime: Infinity,
   });
   client.setQueryData(
-    usageKeys.script(provider.id, "claude"),
+    usageKeys.script(provider.id, appId),
     "error" in item
       ? { success: false, error: item.error }
       : { success: true, data: Array.isArray(item) ? item : [item] },
   );
   const onConfigureUsage = vi.fn();
-  const row = { ...provider, meta: { usage_script: { ...saved, enabled } } };
+  const row = {
+    ...provider,
+    settingsConfig:
+      appId === "pi"
+        ? {
+            baseUrl:
+              "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+            apiKey: "mock-pi",
+          }
+        : provider.settingsConfig,
+    meta: { usage_script: { ...saved, enabled } },
+  };
   const view = render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <ProviderCard
           provider={row}
-          appId="claude"
+          appId={appId}
           isCurrent
           presentation={{ chips: [], buttons: [] }}
           onEdit={vi.fn()}
@@ -146,6 +158,32 @@ function dialog(saved = script, connected = false) {
 
 describe("Native Qwen Token Plan", () => {
   const legacy = { ...script, codingPlanProvider: undefined };
+
+  it("refetches an open Pi card after native key rotation and restores its sign-in shortcut", async () => {
+    const query = vi.spyOn(usageApi, "query").mockResolvedValue({
+      success: false,
+      error: "qwenSignInRequired",
+    });
+    const { row, client, onConfigureUsage } = card(
+      usage(42),
+      "left",
+      true,
+      "all",
+      { ...legacy, autoQueryInterval: 0 },
+      "pi",
+    );
+    expect(
+      screen.getByTitle(new RegExp(zh.quota.clickToRefresh)),
+    ).toHaveTextContent("剩余 58%");
+    expect(query).not.toHaveBeenCalled();
+    await act(async () => resetScriptUsage(client, row.id, "pi"));
+    expect(query).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith(row.id, "pi");
+    await userEvent.click(
+      await screen.findByRole("button", { name: zh.usageScript.qwenLogin }),
+    );
+    expect(onConfigureUsage).toHaveBeenCalledWith(row);
+  });
 
   it("localizes a legacy plan login error and opens usage settings on the original card", async () => {
     const login = vi

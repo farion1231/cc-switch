@@ -760,6 +760,11 @@ async fn query_provider_usage_inner(
 
     // ── Coding Plan 专用路径 ──
     if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
+        // A usage reset can reach a mounted card before its new props do.
+        // Honour the committed row before accessing either login or AccessKey.
+        if !usage_script.is_some_and(|script| script.enabled) {
+            return Err("Usage query is disabled".into());
+        }
         let (base_url, api_key) =
             resolve_coding_plan_credentials(&app_type, provider, usage_script);
 
@@ -1344,6 +1349,61 @@ mod native_query_credentials_tests {
             secret_access_key: None,
             team_organization_id: None,
             team_project_id: None,
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn qwen_refetch_checks_the_saved_enabled_flag_before_native_dispatch() {
+        use crate::proxy::providers::copilot_auth::CopilotAuthManager;
+        use std::sync::Arc;
+
+        let home = crate::test_support::TempUserHome::new();
+        let state = super::AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        let copilot = super::CopilotAuthState(Arc::new(tokio::sync::RwLock::new(
+            CopilotAuthManager::new(home.path().to_path_buf()),
+        )));
+        let xai = super::XaiOAuthState(state.xai_oauth_manager.clone());
+        let mut provider = Provider::with_id(
+            "plan".into(),
+            "Plan".into(),
+            json!({
+                "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+                "apiKey": "mock-pi"
+            }),
+            None,
+        );
+        // No session and an incomplete key pair keep both controls offline.
+        for (enabled, manual) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut script = usage_script(None, None, None);
+            script.enabled = enabled;
+            script.access_key_id = manual.then(|| "mock-ak".into());
+            provider.meta = Some(super::ProviderMeta {
+                usage_script: Some(script),
+                ..Default::default()
+            });
+            let card = (AppType::Pi, provider.id.clone());
+            let guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
+            let result = super::query_provider_usage_inner(
+                &state,
+                &copilot,
+                &xai,
+                card.0,
+                &card.1,
+                Some(&provider),
+                guard,
+            )
+            .await;
+            if enabled {
+                let error = result.unwrap().error.unwrap();
+                if manual {
+                    assert!(error.contains("AccessKey"));
+                } else {
+                    assert_eq!(error, "qwenSignInRequired");
+                }
+            } else {
+                assert_eq!(result.unwrap_err(), "Usage query is disabled");
+            }
         }
     }
 
