@@ -20,14 +20,18 @@ vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   showFetchModelsError: vi.fn(),
 }));
 
+const draft = agyGatewayFromSettings({ gateway: { models: ["gemini-kept"] } });
+
 function Gateway({
   apiKey = "fixture",
   baseUrl = "https://relay.example",
   wireProtocol = "genai",
+  customHeaders = draft.headers,
 }: {
   apiKey?: string;
   baseUrl?: string;
   wireProtocol?: AgyWireProtocol;
+  customHeaders?: Record<string, string>;
 }) {
   const form = useForm();
   return (
@@ -35,9 +39,9 @@ function Gateway({
       <AgyGatewayFields
         apiKey={apiKey}
         baseUrl={baseUrl}
-        value={agyGatewayFromSettings({
-          gateway: { wireProtocol, models: ["gemini-kept"] },
-        })}
+        upstreamStreamMode="auto"
+        onUpstreamStreamModeChange={vi.fn()}
+        value={{ ...draft, wireProtocol, headers: customHeaders }}
         onChange={vi.fn()}
       />
     </Form>
@@ -52,6 +56,7 @@ describe("Antigravity model discovery", () => {
     { apiKey: "changed" },
     { baseUrl: "https://other.example" },
     { wireProtocol: "openai" as const },
+    { customHeaders: { "X-Tenant": "other" } },
   ])(
     "forgets the fetched list but keeps configured models after changing %o",
     async (props) => {
