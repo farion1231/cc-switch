@@ -89,7 +89,7 @@ mod zcode_config;
 
 use crate::sync_utils::MutexExt;
 pub use app_config::{AppType, InstalledSkill, McpApps, McpServer, MultiAppConfig, SkillApps};
-#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
 pub use app_store::with_app_config_dir_override_for_test;
 pub use codex_config::{
     extract_codex_experimental_bearer_token, get_codex_auth_path, get_codex_config_path,

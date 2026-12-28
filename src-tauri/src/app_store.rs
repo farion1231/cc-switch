@@ -23,7 +23,7 @@ fn update_cached_override(value: Option<PathBuf>) {
 
 /// Exercise a data-directory change without a native window or persisted Store.
 /// Callers must serialize tests that use the process-global path cache.
-#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
 pub fn with_app_config_dir_override_for_test<T>(
     value: Option<PathBuf>,
     run: impl FnOnce() -> T,

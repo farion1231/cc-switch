@@ -217,7 +217,6 @@ fn team_prompt() -> Prompt {
 }
 
 #[test]
-#[cfg(feature = "test-hooks")]
 fn policy_survives_data_directory_changes_and_fallback() {
     use cc_switch_lib::with_app_config_dir_override_for_test;
     let home = TestHome::new();
