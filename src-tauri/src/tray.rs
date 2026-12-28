@@ -39,14 +39,17 @@ pub const TRAY_ID: &str = "cc-switch";
 /// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
 /// Antigravity 沿用供应商卡片切换。
 pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
+    // 不看启用：这是候选清单，实际列哪些由 `shown_tray_apps` 按启用和显示过滤
     std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+/// 托盘实际显示的应用：应用页里启用着、也没从侧栏隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
     let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     AppType::ordered(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .filter(|app| {
+            TRAY_APPS.contains(app) && settings.manages(app) && visible_apps.is_visible(app)
+        })
         .collect()
 }
 
@@ -1017,8 +1020,10 @@ fn tier_window_seconds(group: TierGroup, tier_name: &str, resets_at: Option<&str
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
     text: String,
-    /// 剩余百分比；余额没有总额时是 `INFINITY`，套餐过期是负数。
-    left: f64,
+    /// 剩余百分比（0–100）；余额、套餐过期、纯已用等没有进度条的为空。
+    left: Option<f64>,
+    /// 是否处于预警 / 用完态（剩余低于 `WARN_BELOW_PERCENT`、余额 ≤ 0、或套餐已过期）。
+    warn: bool,
     /// 档名（重置说明用；余额等没有档名）。
     label: Option<&'static str>,
     /// 托盘面板用的紧凑短档名（`5h`、`7d`、`30d`、`Gemini`、`Claude` 等）。
@@ -1026,7 +1031,7 @@ struct QuotaLine {
     resets_at: Option<String>,
     /// 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位为空。
     window_seconds: Option<u64>,
-    /// 要上色的那段数值（还有余额时的金额，照卡片 `balanceLine` 的 `emphasis`）；其余为空。
+    /// 关键数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额）；其余为空。
     emphasis: Option<String>,
 }
 
@@ -1078,7 +1083,8 @@ fn tier_line(
     };
     QuotaLine {
         text,
-        left,
+        left: Some(left),
+        warn: left < WARN_BELOW_PERCENT,
         label: Some(label),
         short_label: Some(short_label),
         resets_at,
@@ -1208,7 +1214,8 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
     if data.is_valid == Some(false) {
         return Some(QuotaLine {
             text: texts.plan_expired.to_string(),
-            left: -1.0,
+            left: None,
+            warn: true,
             label: None,
             short_label: None,
             resets_at: None,
@@ -1254,14 +1261,14 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
     }
     if let Some(remaining) = data.remaining {
         if data.remaining_kind == Some(RemainingKind::KeyLimit) {
-            let left = if remaining <= 0.0 {
-                0.0
-            } else if let Some(total) = total.filter(|total| *total > 0.0) {
-                (remaining / total * 100.0).clamp(0.0, 100.0)
-            } else {
-                f64::INFINITY
-            };
-            let warn = left < WARN_BELOW_PERCENT;
+            let left = total.filter(|total| *total > 0.0).map(|total| {
+                if remaining <= 0.0 {
+                    0.0
+                } else {
+                    (remaining / total * 100.0).clamp(0.0, 100.0)
+                }
+            });
+            let warn = remaining <= 0.0 || left.is_some_and(|pct| pct < WARN_BELOW_PERCENT);
             let (value, text) = if texts.quota_used {
                 if let Some(used) = data.used.or_else(|| total.map(|total| total - remaining)) {
                     let value = amount(used, unit);
@@ -1277,10 +1284,11 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
                 let text = fill(texts.remaining_limit, &[("value", &value)]);
                 (value, text)
             };
-            let emphasis = (!warn && left > 0.0).then_some(value);
+            let emphasis = (!warn && left.is_some_and(|pct| pct > 0.0)).then_some(value);
             return Some(QuotaLine {
                 text,
                 left,
+                warn,
                 label: None,
                 short_label: None,
                 resets_at: None,
@@ -1288,25 +1296,25 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
                 emphasis,
             });
         }
-        // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
-        // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
-        let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
+        // 余额不提示「快用完」，只有用完（≤ 0）才算（和卡片 `quotaRules.balanceLine` 一致）；
+        // 用完也照写金额（欠费就是负数，#8812），不画进度条，并保留金额给面板统一右置内联展示。
         let value = amount(remaining, unit);
         let text = fill(texts.balance, &[("value", &value)]);
-        let emphasis = (remaining > 0.0).then_some(value);
         return Some(QuotaLine {
             text,
-            left,
+            left: None,
+            warn: remaining <= 0.0,
             label: None,
             short_label: None,
             resets_at: None,
             window_seconds: None,
-            emphasis,
+            emphasis: Some(value),
         });
     }
     data.used.map(|used| QuotaLine {
         text: fill(texts.used_amount, &[("value", &amount(used, unit))]),
-        left: f64::INFINITY,
+        left: None,
+        warn: false,
         label: None,
         short_label: None,
         resets_at: None,
@@ -1357,7 +1365,7 @@ fn format_script_result(
 fn worst_left(lines: &[QuotaLine]) -> f64 {
     lines
         .iter()
-        .map(|line| line.left)
+        .filter_map(|line| line.left)
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -1401,10 +1409,11 @@ fn quota_note(
     };
     let worst = lines
         .iter()
-        .filter(|line| line.left < WARN_BELOW_PERCENT)
+        .filter(|line| line.left.is_some_and(|left| left < WARN_BELOW_PERCENT))
         .min_by(|a, b| {
             a.left
-                .partial_cmp(&b.left)
+                .unwrap()
+                .partial_cmp(&b.left.unwrap())
                 .unwrap_or(std::cmp::Ordering::Equal)
         })?;
     let label = worst.label?;
@@ -2826,6 +2835,11 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
     }
 }
 
+/// 除了直连还有别的模式可选。没有路由模式的应用、或者路由功能关着时，写「直连」没有信息量。
+fn has_modes(app: &AppType) -> bool {
+    app.spec().route_mode && crate::scope::Feature::Routing.enabled()
+}
+
 fn app_children(
     texts: &TrayTexts,
     snapshot: &AppSnapshot,
@@ -2835,8 +2849,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量
-        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
+        TrayMode::Direct if !has_modes(&snapshot.app) => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -3094,6 +3107,8 @@ pub struct PanelModel {
     pub lightweight: bool,
     /// 有应用在用路由服务时「退出」的后果，写在退出按钮的提示里。
     pub quit_hint: Option<String>,
+    /// 用量统计功能开着（设置 → 通用）。关着时面板不显示「用量」页。
+    pub usage_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3161,7 +3176,7 @@ pub struct PanelQuotaLine {
     /// 这一档的周期总秒数（供前端绘制时间进度闸刀）；非周期档位为空。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_seconds: Option<u64>,
-    /// `text` 里要上绿色的那段数值（还有余额时的金额）；其余为空。
+    /// `text` 里要突出的数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额）；其余为空。
     pub emphasis: Option<String>,
 }
 
@@ -3203,8 +3218,8 @@ fn panel_quota(
                 .map(|line| PanelQuotaLine {
                     text: line.text.clone(),
                     short_label: line.short_label.map(str::to_string),
-                    left: line.left.is_finite().then(|| line.left.clamp(0.0, 100.0)),
-                    warn: line.left < WARN_BELOW_PERCENT,
+                    left: line.left.map(|left| left.clamp(0.0, 100.0)),
+                    warn: line.warn,
                     resets_at: line.resets_at.clone(),
                     window_seconds: line.window_seconds,
                     emphasis: line.emphasis.clone(),
@@ -3341,7 +3356,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             current: snapshot.current().map(|p| p.name.clone()),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
-                    TrayMode::Direct if !snapshot.app.spec().route_mode => "",
+                    TrayMode::Direct if !has_modes(&snapshot.app) => "",
                     TrayMode::Route | TrayMode::Failover => texts.mode_route,
                     TrayMode::Stack => texts.mode_stack,
                     _ => texts.header_direct,
@@ -3388,6 +3403,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         quit_hint: status
             .routing_in_use
             .then(|| texts.quit_stops_routing.to_string()),
+        usage_enabled: crate::scope::Feature::Usage.enabled(),
     })
 }
 
@@ -4209,9 +4225,6 @@ fn emit_switched(app: &tauri::AppHandle, app_type: &AppType, provider_id: &str) 
         "autoFailoverEnabled": auto_failover,
         "providerId": provider_id
     });
-    if let Err(e) = app.emit("proxy-flags-changed", event_data.clone()) {
-        log::error!("发射 proxy-flags-changed 事件失败: {e}");
-    }
     if let Err(e) = app.emit("provider-switched", event_data) {
         log::error!("发射 provider-switched 事件失败: {e}");
     }

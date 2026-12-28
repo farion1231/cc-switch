@@ -98,16 +98,25 @@ function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
   const visibleApps = settings?.visibleApps;
   const authSectionOrder = settings?.authSectionOrder;
   const hiddenAuthSections = settings?.hiddenAuthSections;
+  const managedApps = settings?.managedApps;
   return useMemo(
     () =>
       resolveAuthSections({
         visibleApps,
+        managedApps,
         appOrder,
         authSectionOrder,
         hiddenAuthSections,
         pinned,
       }),
-    [appOrder, visibleApps, authSectionOrder, hiddenAuthSections, pinned],
+    [
+      appOrder,
+      visibleApps,
+      managedApps,
+      authSectionOrder,
+      hiddenAuthSections,
+      pinned,
+    ],
   );
 }
 

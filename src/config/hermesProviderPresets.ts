@@ -860,25 +860,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      name: "ospreyai",
-      base_url: "https://open.ospreyai.cn",
-      api_key: "",
-      api_mode: "anthropic_messages",
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    suggestedDefaults: {
-      model: { default: "claude-opus-5-5", provider: "ospreyai" },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",

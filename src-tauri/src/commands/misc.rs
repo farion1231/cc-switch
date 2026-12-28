@@ -1758,7 +1758,7 @@ pub async fn run_tool_lifecycle_action(
         .await;
     if codex && result.is_ok() {
         // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
-        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+        crate::services::provider::codex_official_models::recheck_bundled();
     }
     result
 }

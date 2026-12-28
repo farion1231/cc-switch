@@ -6,6 +6,7 @@ use crate::config::write_text_file;
 use crate::error::AppError;
 use crate::prompt::Prompt;
 use crate::prompt_files::{prompt_file_path, validate_prompt_content, warn_if_prompt_shadowed};
+use crate::scope::Feature;
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
@@ -56,6 +57,10 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<IndexMap<String, Prompt>, AppError> {
+        // 功能关着或应用停用着不读应用的文件；重新打开后第一次读列表时再回填。
+        if !Feature::Prompts.enabled_for(&app) {
+            return state.db.get_prompts(&app);
+        }
         if matches!(app, AppType::Pi) {
             return get_pi_prompts(state);
         }
@@ -90,6 +95,7 @@ impl PromptService {
         id: &str,
         prompt: Prompt,
     ) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if matches!(app, AppType::Pi) {
             return upsert_pi_prompt(state, id, prompt);
         }
@@ -123,6 +129,7 @@ impl PromptService {
     }
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
@@ -140,6 +147,7 @@ impl PromptService {
     }
 
     pub fn enable_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
         if matches!(app, AppType::Pi) {
             return enable_pi_prompt(state, id);
         }
@@ -273,7 +281,10 @@ impl PromptService {
     pub fn sync_to_live(state: &AppState, app: AppType) -> Result<(), AppError> {
         // Pi derives activation from its native AGENTS.md; its persisted prompt
         // rows are intentionally disabled and must not drive generic projection.
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) {
+        // 停用的应用（`crate::scope`）不写提示词文件，重新启用时走 `resume_for_app`。
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
             return Ok(());
         }
 
@@ -296,7 +307,10 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi) {
+        // 功能关着或应用停用着，连备份要读的目标文件也不碰
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
             return Ok(());
         }
 
@@ -336,10 +350,24 @@ impl PromptService {
         Self::sync_to_live(state, app)
     }
 
+    /// 应用重新启用时调。文件还在就以它为准：停用期间手改的内容读回启用的那条，不拿库里的
+    /// 旧内容盖它（和重新打开提示词功能一致）；文件不在才按库里启用的那条写一份。
+    pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+            || !Feature::Prompts.enabled_for(&app)
+        {
+            return Ok(());
+        }
+        if prompt_file_path(&app)?.exists() {
+            return Self::get_prompts(state, app).map(|_| ());
+        }
+        Self::sync_to_live(state, app)
+    }
+
     /// Best-effort projection for every Prompt-capable application.
     pub fn sync_all_to_live(state: &AppState) -> Result<(), AppError> {
         let mut failures = Vec::new();
-        for app in AppType::all() {
+        for app in Feature::Prompts.apps() {
             if matches!(app, AppType::ClaudeDesktop) {
                 continue;
             }
@@ -356,6 +384,40 @@ impl PromptService {
                 "部分应用 Prompt 同步失败: {}",
                 failures.join("; ")
             )))
+        }
+    }
+
+    /// 库里一条提示词都没有时，把这些应用现有的提示词文件各导成一条。启动时调，重新打开
+    /// 提示词功能时也调。只读客户端文件；功能关着或应用停用的自动跳过。
+    pub fn import_when_empty(state: &AppState) {
+        if !state.db.is_prompts_table_empty().unwrap_or(false) {
+            return;
+        }
+        log::info!("Prompts table empty, importing from live configurations...");
+        for app in [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::OpenCode,
+            AppType::OpenClaw,
+            AppType::Hermes,
+            AppType::Pi,
+            AppType::Mcode,
+            AppType::WorkBuddy,
+            AppType::Codebuddy,
+            AppType::StepCode,
+        ] {
+            if !Feature::Prompts.enabled_for(&app) {
+                continue;
+            }
+            match Self::import_from_file_on_first_launch(state, app.clone()) {
+                Ok(count) if count > 0 => {
+                    log::info!("✓ Imported {count} prompt(s) for {}", app.as_str());
+                }
+                Ok(_) => log::debug!("○ No prompt file found for {}", app.as_str()),
+                Err(e) => log::warn!("✗ Failed to import prompt for {}: {e}", app.as_str()),
+            }
         }
     }
 
@@ -744,6 +806,72 @@ mod tests {
             "PRAGMA query_only = OFF"
         };
         state.db.conn.lock().unwrap().execute_batch(sql).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn prompt_list_leaves_the_file_alone_while_the_prompts_feature_is_off() {
+        use super::{prompt_file_path, PromptService};
+        use crate::scope::{disable_features_for_test, Feature};
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let _home = crate::test_support::TempUserHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .save_prompt(&AppType::Claude, &prompt("active", "saved", true))
+            .unwrap();
+        let path = prompt_file_path(&AppType::Claude).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "edited by hand").unwrap();
+
+        {
+            let _off = disable_features_for_test(&[Feature::Prompts]);
+            let listed = PromptService::get_prompts(&state, AppType::Claude).unwrap();
+            assert_eq!(listed["active"].content, "saved");
+            let stored = state.db.get_prompts(&AppType::Claude).unwrap();
+            assert_eq!(stored["active"].content, "saved");
+        }
+
+        // 重新打开后第一次读列表才回填，文件本身始终没被改
+        let listed = PromptService::get_prompts(&state, AppType::Claude).unwrap();
+        assert_eq!(listed["active"].content, "edited by hand");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn resuming_an_app_keeps_a_hand_edited_file_and_only_creates_a_missing_one() {
+        use super::{prompt_file_path, PromptService};
+        use crate::{database::Database, store::AppState};
+        use std::sync::Arc;
+
+        let _home = crate::test_support::TempUserHome::new();
+        for app in [AppType::Claude, AppType::StepCode] {
+            let state = AppState::new(Arc::new(Database::memory().unwrap()));
+            state
+                .db
+                .save_prompt(&app, &prompt("active", "saved", true))
+                .unwrap();
+            let path = prompt_file_path(&app).unwrap();
+            assert!(!path.exists());
+
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved", "{app:?}");
+
+            std::fs::write(&path, "edited by hand").unwrap();
+            PromptService::resume_for_app(&state, app.clone()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "edited by hand",
+                "{app:?}"
+            );
+            // 读回启用的那条，也不另存备份
+            let stored = state.db.get_prompts(&app).unwrap();
+            assert_eq!(stored.len(), 1, "{app:?}");
+            assert_eq!(stored["active"].content, "edited by hand", "{app:?}");
+        }
     }
 
     #[test]

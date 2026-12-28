@@ -8,7 +8,6 @@
     "opener:default",
     "updater:default",
     "log:default",
-    "core:window:allow-set-skip-taskbar",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
@@ -17,7 +16,6 @@
     "core:window:allow-set-decorations",
     "core:webview:allow-set-webview-zoom",
     "process:allow-exit",
-    "process:allow-restart",
     "dialog:default"
   ]
 }

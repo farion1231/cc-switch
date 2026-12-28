@@ -856,13 +856,27 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         Some(("余额 0.00 CNY".to_string(), false))
     );
 
-    // 面板只给还有的余额金额上绿色；用完的那行整行变色，金额不另上色
-    let emphasis = |data| match format_script_result(&zh(), &usage_result(true, vec![data]), 123) {
-        Some(QuotaView::Lines { lines, .. }) => lines[0].emphasis.clone(),
-        _ => panic!("expected quota lines"),
+    // 无论正余额、零余额还是欠费，托盘面板都不画进度条（left 为 None）且始终携带金额，
+    // 便于单行余额统一收进标题行右侧；零余额与欠费通过 warn 标色区分。
+    let panel_line = |data| {
+        let view = format_script_result(&zh(), &usage_result(true, vec![data]), 123).unwrap();
+        let panel = panel_quota(&zh(), &view, now());
+        panel.lines.into_iter().next().unwrap()
     };
-    assert_eq!(emphasis(balance(82.1, None)), Some("82.10 CNY".to_string()));
-    assert_eq!(emphasis(balance(0.0, Some(100.0))), None);
+    let positive = panel_line(balance(82.1, None));
+    assert_eq!(positive.left, None);
+    assert!(!positive.warn);
+    assert_eq!(positive.emphasis.as_deref(), Some("82.10 CNY"));
+
+    let zero = panel_line(balance(0.0, Some(100.0)));
+    assert_eq!(zero.left, None);
+    assert!(zero.warn);
+    assert_eq!(zero.emphasis.as_deref(), Some("0.00 CNY"));
+
+    let negative = panel_line(balance(-24.96, None));
+    assert_eq!(negative.left, None);
+    assert!(negative.warn);
+    assert_eq!(negative.emphasis.as_deref(), Some("-24.96 CNY"));
 }
 
 #[test]
@@ -1504,7 +1518,7 @@ fn codex_oauth_card_tray_quota_follows_its_account() {
             .iter()
             .map(|line| (line.short_label, line.left))
             .collect::<Vec<_>>(),
-        vec![(Some("5h"), 80.0), (Some("7d"), 65.0)]
+        vec![(Some("5h"), Some(80.0)), (Some("7d"), Some(65.0))]
     );
 
     // 换了默认账号：不沿用上一个号的额度
@@ -3716,6 +3730,23 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
     assert_eq!(
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()
+    );
+}
+
+#[test]
+fn shown_tray_apps_skip_apps_that_are_not_managed() {
+    let settings = crate::settings::AppSettings {
+        managed_apps: Some(["gemini", "codex", "claude"].map(String::from).to_vec()),
+        visible_apps: Some(crate::settings::VisibleApps {
+            gemini: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // 只列启用着、也没从侧栏隐藏的；名单的书写顺序不影响排序
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![AppType::Claude, AppType::Codex]
     );
 }
 

@@ -7,6 +7,8 @@ use crate::store::AppState;
 use crate::test_support::TempUserHome;
 use serial_test::serial;
 
+mod admission;
+
 const APP: AppType = AppType::Codex;
 const ID: &str = "plan";
 

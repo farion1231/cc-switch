@@ -8,6 +8,7 @@
 //! ~/.claude/projects/*/*.jsonl → 增量解析 → 去重 → 费用计算 → proxy_request_logs 表
 //! ```
 
+use crate::app_config::AppType;
 use crate::config::get_claude_config_dir;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -86,7 +87,7 @@ pub(crate) struct SyncCursor {
     /// 外部重写；NULL 表示无指纹可校验。
     pub last_tail_fingerprint: Option<i64>,
     /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
-    /// Kimi's usage-parser generation, Pi's reasoning checkpoint). Committed with the cursor.
+    /// Kimi's usage-parser and ZCode's effort-rule generations, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
     pub last_synced_at: i64,
     pub reasoning_effort_synced: bool,
@@ -138,87 +139,105 @@ fn merge_sync_step(
     }
 }
 
-type SyncStep = (
-    &'static str,
-    fn(&Database, &SyncCursors) -> Result<SessionSyncResult, AppError>,
-);
+type SyncStepFn = fn(&Database, &SyncCursors) -> Result<SessionSyncResult, AppError>;
+type SyncStep = (&'static str, SyncStepFn);
 
 /// 调用方必须持有 [`session_sync_mutex`]。此函数是同步内核，供后台任务、
 /// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
-    let result = run_sync_steps(
-        db,
-        &[
-            ("Claude", sync_claude_session_logs),
-            (
-                "Codex",
-                crate::services::session_usage_codex::sync_codex_usage_with_cursors,
-            ),
-            (
-                "Gemini",
-                crate::services::session_usage_gemini::sync_gemini_usage,
-            ),
-            (
-                "OpenCode",
-                crate::services::session_usage_opencode::sync_opencode_usage,
-            ),
-            (
-                "Grok Build",
-                crate::services::session_usage_grokbuild::sync_grokbuild_usage,
-            ),
-            (
-                "Pi",
-                crate::services::session_usage_pi::sync_pi_usage_with_cursors,
-            ),
-            (
-                "Oh My Pi",
-                crate::services::session_usage_omp::sync_omp_usage,
-            ),
-            (
-                "Step Code",
-                crate::services::session_usage_stepcode::sync_stepcode_usage,
-            ),
-            ("MCode", |db, _cursors| {
-                crate::services::session_usage_mcode::sync_mcode_usage(db)
-            }),
-            (
-                "Antigravity",
-                crate::services::session_usage_agy::sync_agy_usage_with_cursors,
-            ),
-            (
-                "Kimi Code",
-                crate::services::session_usage_kimi::sync_kimi_usage,
-            ),
-            (
-                "ZCode",
-                crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
-            ),
-            (
-                "Qoder CLI",
-                crate::services::session_usage_qoder::sync_qoder_usage,
-            ),
-            (
-                "GitHub Copilot CLI",
-                crate::services::session_usage_copilot::sync_copilot_usage,
-            ),
-            (
-                "WorkBuddy",
-                crate::services::session_usage_workbuddy::sync_workbuddy_usage,
-            ),
-            (
-                "CodeBuddy CLI",
-                crate::services::session_usage_codebuddy::sync_codebuddy_usage,
-            ),
-            (
-                "CodeBuddy IDE",
-                crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
-            ),
-            (
-                "DeepSeek Harness",
-                crate::services::session_usage_dsh::sync_dsh_usage,
-            ),
-        ],
-    );
+    // 每一步读一个应用的会话日志；停用的应用不读，用量统计功能关着时一步都不跑。
+    let steps: [(AppType, &'static str, SyncStepFn); 18] = [
+        (AppType::Claude, "Claude", sync_claude_session_logs),
+        (
+            AppType::Codex,
+            "Codex",
+            crate::services::session_usage_codex::sync_codex_usage_with_cursors,
+        ),
+        (
+            AppType::Gemini,
+            "Gemini",
+            crate::services::session_usage_gemini::sync_gemini_usage,
+        ),
+        (
+            AppType::OpenCode,
+            "OpenCode",
+            crate::services::session_usage_opencode::sync_opencode_usage,
+        ),
+        (
+            AppType::GrokBuild,
+            "Grok Build",
+            crate::services::session_usage_grokbuild::sync_grokbuild_usage,
+        ),
+        (
+            AppType::Pi,
+            "Pi",
+            crate::services::session_usage_pi::sync_pi_usage_with_cursors,
+        ),
+        (
+            AppType::Omp,
+            "Oh My Pi",
+            crate::services::session_usage_omp::sync_omp_usage,
+        ),
+        (
+            AppType::StepCode,
+            "Step Code",
+            crate::services::session_usage_stepcode::sync_stepcode_usage,
+        ),
+        (AppType::Mcode, "MCode", |db, _cursors| {
+            crate::services::session_usage_mcode::sync_mcode_usage(db)
+        }),
+        (
+            AppType::Agy,
+            "Antigravity",
+            crate::services::session_usage_agy::sync_agy_usage_with_cursors,
+        ),
+        (
+            AppType::Kimi,
+            "Kimi Code",
+            crate::services::session_usage_kimi::sync_kimi_usage,
+        ),
+        (
+            AppType::ZCode,
+            "ZCode",
+            crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
+        ),
+        (
+            AppType::Qoder,
+            "Qoder CLI",
+            crate::services::session_usage_qoder::sync_qoder_usage,
+        ),
+        (
+            AppType::Copilot,
+            "GitHub Copilot CLI",
+            crate::services::session_usage_copilot::sync_copilot_usage,
+        ),
+        (
+            AppType::WorkBuddy,
+            "WorkBuddy",
+            crate::services::session_usage_workbuddy::sync_workbuddy_usage,
+        ),
+        (
+            AppType::Codebuddy,
+            "CodeBuddy CLI",
+            crate::services::session_usage_codebuddy::sync_codebuddy_usage,
+        ),
+        (
+            AppType::Codebuddy,
+            "CodeBuddy IDE",
+            crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
+        ),
+        (
+            AppType::Dsh,
+            "DeepSeek Harness",
+            crate::services::session_usage_dsh::sync_dsh_usage,
+        ),
+    ];
+    let steps: Vec<SyncStep> = steps
+        .into_iter()
+        .filter(|(app, _, _)| crate::scope::Feature::Usage.enabled_for(app))
+        .map(|(_, name, sync)| (name, sync))
+        .collect();
+    let result = run_sync_steps(db, &steps);
     notify_sync_result(&result);
     record_sync_completed(chrono::Utc::now().timestamp_millis());
     result

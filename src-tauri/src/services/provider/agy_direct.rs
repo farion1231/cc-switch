@@ -67,6 +67,18 @@ pub(crate) fn save_from_editor(
     save_from_editor_with_outcome(state, accounts, provider, editor).map(|_| true)
 }
 
+// Direct Agy adds bypass ProviderService's editor dispatch. Keep admission
+// separate from updates, which share the same underlying save path.
+pub(crate) fn add_from_editor_with_outcome(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<super::ProviderMutationResult, AppError> {
+    crate::scope::require_enabled(&AppType::Agy)?;
+    save_from_editor_with_outcome(state, accounts, provider, editor)
+}
+
 /// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
 /// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
 /// 只存行，不碰文件和登录。
@@ -289,6 +301,7 @@ pub(crate) fn switch_with_login(
     accounts: &AgyAccountManager,
     id: &str,
 ) -> Result<SwitchResult, AppError> {
+    crate::scope::require_enabled(&AppType::Agy)?;
     let _guard = lock_native_provider_operations(state, &AppType::Agy);
     switch(state, Some(accounts), id)
 }
@@ -301,6 +314,8 @@ pub(crate) fn switch_account(
     account_id: &str,
 ) -> Result<bool, AppError> {
     let app = AppType::Agy;
+    // 切号会换钥匙串里的登录，还可能改 config.json
+    crate::scope::require_enabled(&app)?;
     let _guard = lock_native_provider_operations(state, &app);
     crate::mode::controller::settle_locked(state, &app)?;
     if crate::mode::current::is_proxy(&app) {

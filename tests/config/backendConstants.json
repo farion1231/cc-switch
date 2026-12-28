@@ -628,5 +628,16 @@
         "dsh"
       ]
     }
+  ],
+  "features": [
+    "mcp",
+    "skills",
+    "prompts",
+    "plugins",
+    "sessions",
+    "auth",
+    "usage",
+    "routing",
+    "stack"
   ]
 }

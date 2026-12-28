@@ -94,10 +94,11 @@ pub(crate) struct SessionScan {
     pub complete_providers: HashSet<String>,
 }
 
-pub(crate) fn scan_sessions_with_status() -> SessionScan {
-    use providers::utils::ScanStatus;
-    type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 19] = [
+type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
+
+/// 各应用的会话扫描器。来源 ID 就是应用 ID（`AppType::as_str`）。
+fn scanners() -> [(&'static str, Scanner); 19] {
+    [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -119,14 +120,29 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("workbuddy", |_| workbuddy::scan_sessions()),
         ("codebuddy", |_| codebuddy::scan_sessions()),
         ("zcode", |_| zcode::scan_sessions()),
-    ];
+    ]
+}
+
+/// 停用的应用不扫、会话功能关着时全都不扫：不读它的会话文件。它也不进 `complete_providers`，正文索引里已有的条目
+/// 原样留着，重新启用后的下一次扫描再对账。
+fn provider_enabled(provider: &str) -> bool {
+    provider
+        .parse::<crate::app_config::AppType>()
+        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
+        .unwrap_or(true)
+}
+
+pub(crate) fn scan_sessions_with_status() -> SessionScan {
+    use providers::utils::ScanStatus;
     let mut scan = SessionScan {
         sessions: Vec::new(),
         complete_providers: HashSet::new(),
     };
     std::thread::scope(|scope| {
-        let handles: Vec<_> = scanners
+        // 启用名单在当前线程上先筛好，再开扫描线程
+        let handles: Vec<_> = scanners()
             .into_iter()
+            .filter(|(provider, _)| provider_enabled(provider))
             .map(|(provider, scanner)| {
                 (
                     provider,
@@ -229,6 +245,11 @@ pub fn delete_session(
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    if let Ok(app) = provider_id.parse::<crate::app_config::AppType>() {
+        crate::scope::Feature::Sessions
+            .require_for(&app)
+            .map_err(|e| e.to_string())?;
+    }
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
         cache::global().remove(provider_id, source_path);
@@ -408,7 +429,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_config::AppType;
     use tempfile::tempdir;
+
+    #[test]
+    fn disabled_apps_are_not_scanned_and_their_sessions_cannot_be_deleted() {
+        // 每个扫描器的来源 ID 都得是应用 ID，否则按启用过滤会悄悄放过它
+        for (provider, _) in scanners() {
+            let app: AppType = provider.parse().expect(provider);
+            assert_eq!(app.as_str(), provider);
+        }
+
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Codex]);
+        let scanned: Vec<_> = scanners()
+            .into_iter()
+            .map(|(provider, _)| provider)
+            .filter(|provider| provider_enabled(provider))
+            .collect();
+        assert_eq!(scanned, ["codex"]);
+
+        // 停用的应用在动任何文件之前就拒绝：这个路径并不存在，放行的话报的是别的错
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("Claude Code"), "{error}");
+        assert!(error.contains("not enabled"), "{error}");
+    }
+
+    #[test]
+    fn nothing_is_scanned_or_deleted_while_the_sessions_feature_is_off() {
+        let _features = crate::scope::disable_features_for_test(&[crate::scope::Feature::Sessions]);
+        assert!(scanners()
+            .into_iter()
+            .all(|(provider, _)| !provider_enabled(provider)));
+        let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
+        assert!(error.contains("Sessions is turned off"), "{error}");
+    }
 
     #[test]
     fn index_reuses_a_fresh_scan_once_and_preserves_incomplete_providers() {

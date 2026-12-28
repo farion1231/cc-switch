@@ -21,6 +21,7 @@ use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
 use crate::config::get_app_config_dir;
 use crate::database::Database;
 use crate::error::format_skill_error;
+use crate::scope::Feature;
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
@@ -909,6 +910,7 @@ impl SkillService {
     }
 
     fn validate_skill_storage_destination(ssot_dir: &Path) -> Result<()> {
+        // 不看启用：只比较路径；存储目录撞上任何一个应用的 Skills 目录都不行，停用的也一样
         for app in AppType::all() {
             if matches!(app, AppType::ClaudeDesktop) {
                 continue;
@@ -1306,6 +1308,7 @@ impl SkillService {
                     }
 
                     // 其他应用沿用既有的逐项容错行为。
+                    // 不看启用：卸载要清掉 CC Switch 自己部署的副本，否则停用的应用里会留下指向已删目录的链接
                     for app in AppType::all() {
                         if matches!(
                             app,
@@ -1321,6 +1324,19 @@ impl SkillService {
                                 | AppType::Qoder
                                 | AppType::StepCode
                         ) {
+                            continue;
+                        }
+                        // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着
+                        if !skill.apps.is_enabled_for(&app)
+                            && !Self::get_app_skills_dir(&app).is_ok_and(|dir| {
+                                Self::is_own_deployment(
+                                    &ssot_dir,
+                                    &dir.join(&directory),
+                                    &directory,
+                                    &app,
+                                )
+                            })
+                        {
                             continue;
                         }
                         let _ =
@@ -1422,6 +1438,7 @@ impl SkillService {
         let Some(ssot_dir) = Self::ssot_dir_matching_db(db)? else {
             return Ok(Vec::new());
         };
+        // 不看启用：和卸载一样，要清掉 CC Switch 自己建的失效链接，停用的应用里也不留
         let app_dirs: Vec<(AppType, PathBuf)> = AppType::all()
             .filter(|app| !matches!(app, AppType::ClaudeDesktop))
             .filter_map(|app| Self::get_app_skills_dir(&app).ok().map(|dir| (app, dir)))
@@ -1622,6 +1639,7 @@ impl SkillService {
 
         // 4. 刷新所有应用目录的 symlink（指向新 SSOT）
         // 旧目录已经搬走：哪个应用没重链成功，它的 Skill 就指向不存在的路径，必须报出来。
+        // 不看启用：停用的应用里的链接也指向旧目录，不重链就全断了
         for app in AppType::all() {
             match Self::sync_to_app_unlocked(db, &app) {
                 Ok(failed) => result.errors.extend(failed.into_iter().map(|failure| {
@@ -1664,6 +1682,7 @@ impl SkillService {
     /// 启用：复制到应用目录
     /// 禁用：从应用目录删除
     pub fn toggle_app(db: &Arc<Database>, id: &str, app: &AppType, enabled: bool) -> Result<()> {
+        Feature::Skills.require_for(app)?;
         let _state_guard = skill_state_write_guard();
         // 获取当前 skill
         let mut skill = db
@@ -1767,7 +1786,7 @@ impl SkillService {
 
         // 收集所有待扫描的目录及其来源标签
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in AppType::all() {
+        for app in Feature::Skills.apps() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 scan_sources.push((d, app.as_str().to_string()));
             }
@@ -1841,7 +1860,7 @@ impl SkillService {
 
         // 收集所有候选搜索目录
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in AppType::all() {
+        for app in Feature::Skills.apps() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 search_sources.push((d, app.as_str().to_string()));
             }
@@ -1959,7 +1978,7 @@ impl SkillService {
             // 只存标志的话，界面显示已启用、应用却读不到，要等下次切换供应商才补上。
             // 已经在应用目录里的保持原样；投影失败就不记这个应用的启用，
             // 让库里的标志始终等于磁盘上的事实。
-            for app in AppType::all() {
+            for app in Feature::Skills.apps() {
                 if matches!(
                     app,
                     AppType::Pi
@@ -2180,7 +2199,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
     }
 
     // 扫描各应用目录
-    for app in AppType::all() {
+    for app in Feature::Skills.apps() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
             Err(_) => continue,

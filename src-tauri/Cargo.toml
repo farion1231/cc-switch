@@ -1,6 +1,6 @@
 [package]
 name = "cc-switch"
-version = "4.0.63"
+version = "4.0.64"
 description = "All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools"
 authors = ["Jason Young"]
 license = "MIT"
@@ -22,10 +22,6 @@ name = "cc-switch"
 path = "src/main.rs"
 # main.rs 仅负责启动入口（0 个单元测试）；关闭 test 目标避免 cargo test / nextest 多编多链一个测试二进制。
 test = false
-
-[features]
-default = []
-test-hooks = []
 
 [build-dependencies]
 tauri-build = { version = "2.4.0", features = [] }
@@ -183,6 +179,12 @@ opt-level = "s"
 # 使用 unwind 以便 panic hook 能捕获 backtrace（abort 会直接终止无法捕获）
 panic = "unwind"
 strip = "symbols"
+
+# 主 crate（含它展开的 tokio / serde 等泛型代码）按最小体积编译，依赖库仍用上面的 "s"。
+# 12-26 本机基准：二进制小约两成；流式转换每个增量多不到 1 微秒，隐私过滤慢约两成
+# （1.2 MB 的请求多 1.6 毫秒），格式转换、日志导入、用量查询没有可见变化。
+[profile.release.package.cc-switch]
+opt-level = "z"
 
 [dev-dependencies]
 serial_test = "3"

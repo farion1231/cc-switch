@@ -713,6 +713,21 @@ describe("SessionManagerPage", () => {
     );
   });
 
+  it("does not borrow Claude Code sessions for Claude Desktop once Claude Code is disabled", async () => {
+    setSettings({ managedApps: ["claude-desktop", "codex"] });
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    await waitFor(async () => {
+      await openAppMenu();
+      const menu = await screen.findByRole("menu");
+      // 「全部应用」+ Codex；Claude Desktop 显示着，但 Claude Code 停用了
+      expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(2);
+    });
+    expect(
+      within(screen.getByRole("menu")).queryByText("Claude Code"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the Claude Desktop note when coming from Claude Desktop", async () => {
     renderPage("claude", { fromApp: "claude-desktop" });
     expect(

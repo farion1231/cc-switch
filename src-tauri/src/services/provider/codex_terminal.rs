@@ -26,7 +26,10 @@ use crate::codex_config::{
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::floor::{CODEX_EXCLUSIVE_TOP, CODEX_FLOOR_NESTED, CODEX_FLOOR_TOP};
-use crate::live::project::codex::{requires_openai_auth, row_catalog_pointer, Route, RouteAuth};
+use crate::live::project::codex::{
+    actor_authorization, requires_openai_auth, row_catalog_pointer, Route, RouteAuth,
+    ACTOR_AUTHORIZATION_HEADER,
+};
 use crate::mode::current::{self, Purpose};
 use crate::provider::Provider;
 
@@ -154,6 +157,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 table.insert("supports_websockets", toml_edit::value(false));
             }
             if let Some(base) = base {
+                mask_actor_authorization(base, &mut table);
                 uncovered_keys(
                     base,
                     &table,
@@ -388,6 +392,21 @@ fn provider_table<'a>(doc: &'a DocumentMut, id: &str) -> Option<&'a dyn TableLik
         .as_table_like()
 }
 
+/// 路由那家的生图标记（见 [`actor_authorization`]）会留在 live 的表里。终端这张卡没配
+/// 就写成空值盖掉：Codex 把空值当没有，那家的值也不会发给这一家。
+fn mask_actor_authorization(base: &dyn TableLike, ours: &mut Table) {
+    if actor_authorization(base).is_none() || actor_authorization(ours).is_some() {
+        return;
+    }
+    if let Some(headers) = ours
+        .entry("http_headers")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_like_mut()
+    {
+        headers.insert(ACTOR_AUTHORIZATION_HEADER, toml_edit::value(""));
+    }
+}
+
 /// live 原表里有、终端的表压不住的键。`root` 是路由表本身那一层。
 fn uncovered_keys(
     base: &dyn TableLike,
@@ -573,6 +592,39 @@ http_headers = { "X-Api-Key" = "other-secret" }
         assert!(err
             .to_string()
             .contains("model_providers.custom.http_headers"));
+    }
+
+    /// 路由模式的 live 表带着路由那家的生图标记：别的卡照样能打开终端，没配的写成空值。
+    #[test]
+    fn route_image_marker_in_the_live_table_is_masked() {
+        let live = r#"model_provider = "custom"
+
+[model_providers.custom]
+name = "custom"
+base_url = "http://127.0.0.1:15721/v1"
+wire_api = "responses"
+experimental_bearer_token = "PROXY_MANAGED"
+
+[model_providers.custom.http_headers]
+x-openai-actor-authorization = "route-marker"
+"#;
+        let table = |config: &str| {
+            build(&provider(config, "sk-kimi"), live)
+                .unwrap()
+                .overrides
+                .into_iter()
+                .find(|o| o.starts_with("model_providers.custom="))
+                .expect("route table")
+        };
+        let masked = table(KIMI);
+        assert!(
+            masked.contains("http_headers={x-openai-actor-authorization=''}"),
+            "{masked}"
+        );
+        let own = table(&format!(
+            "{KIMI}http_headers = {{ \"x-openai-actor-authorization\" = \"own\" }}\n"
+        ));
+        assert!(own.contains("x-openai-actor-authorization='own'"), "{own}");
     }
 
     #[test]

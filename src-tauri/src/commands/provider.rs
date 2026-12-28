@@ -95,7 +95,7 @@ pub async fn add_provider(
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && add_to_live {
-            return agy_direct::save_from_editor_with_outcome(
+            return agy_direct::add_from_editor_with_outcome(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
@@ -249,7 +249,7 @@ fn switch_provider_internal(
     Ok(result)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn switch_provider_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -346,7 +346,7 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
     Ok(imported)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn import_default_config_test_hook(
     state: &AppState,
     app_type: AppType,

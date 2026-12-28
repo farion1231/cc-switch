@@ -61,6 +61,7 @@ pub async fn stepcode_account_switch_provider(
     app_state: tauri::State<'_, AppState>,
     state: tauri::State<'_, StepCodeAccountState>,
 ) -> Result<String, String> {
+    crate::scope::require_enabled(&AppType::StepCode).map_err(|e| e.to_string())?;
     let _guard = app_state
         .proxy_service
         .lock_switch_for_app(AppType::StepCode.as_str())
