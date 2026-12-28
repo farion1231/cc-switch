@@ -10,9 +10,9 @@ import {
 import { getPiThinkingProfile } from "./piThinkingProfiles";
 
 /**
- * 只给 WorkBuddy 用的预设：这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat
- * Completions 接口。写成 Pi 的形状，和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、
- * Qoder CLI 等也从它派生。
+ * 走 Chat Completions 的客户端（WorkBuddy，以及 ZCode、CodeBuddy 的赞助商）用的预设：
+ * 这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat Completions 接口。写成 Pi 的形状，
+ * 和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、Qoder CLI 等也从它派生。
  *
  * 官网、Key 链接、图标、赞助标记按 `name` 从已有预设取，这里只写 Chat 地址和模型。
  * 地址于 2026-12-07 核对（AICodeMirror、AWS Bedrock 于 2026-12-10 补）：
@@ -21,7 +21,9 @@ import { getPiThinkingProfile } from "./piThinkingProfiles";
  * 不收的：OpenModel 文档写明不提供 Chat Completions；RelaxyCode 没有 Chat 接口；Azure OpenAI、
  * Microsoft Foundry 要填自己的部署名（Foundry 上 Claude 也只走 Messages），且 GPT 带工具时不能
  * 思考；Tencent Hunyuan 和已有的 Tencent TokenHub 是同一个地址；TeamoRouter Claude 和已有的
- * TeamoRouter 是同一个 Chat 地址，Chat 上只放 GPT。
+ * TeamoRouter 是同一个 Chat 地址，Chat 上只放 GPT；Command Code 的套餐自 2026-12-23 起
+ * 要求会话 ID（commandcode.ai/docs/provider），WorkBuddy 只发 `x-conversation-id`，不在它认的
+ * 名单里，models.json 也不能给单个模型加请求头，等它认了再加回。
  */
 interface ChatPreset
   extends Partial<
@@ -48,6 +50,8 @@ const claudeModels = (): PiPresetModel[] => [
 const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
@@ -104,6 +108,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["ClaudeCN", "https://claudecn.top/v1"],
   ["CrazyRouter", "https://cn.crazyrouter.com/v1"],
   ["Cubence", "https://api.cubence.com/v1"],
+  ["DeepRouter", "https://deeprouter.top/v1"],
   ["DMXAPI", "https://www.dmxapi.cn/v1"],
   ["E-FlowCode", "https://e-flowcode.cc/v1"],
   ["GrooRoute Pro", "https://grooroute.pro/v1"],
@@ -112,7 +117,6 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["Micu", "https://www.micuapi.ai/v1"],
   ["Modelflare", "https://modelflare.dev/v1"],
   ["NekoCode", "https://nekoapi.ai/v1"],
-  ["OspreyAI", "https://open.ospreyai.cn/v1"],
   ["PackyCode", "https://www.packyapi.net/v1"],
   // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
   ["PIPELLM", "https://api.pipellm.ai/v1"],
@@ -228,18 +232,6 @@ const CHAT_PRESETS: ChatPreset[] = [
       piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
       piModel("minimax/minimax-m3", { id: "minimax-m3" }),
       piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
-    ],
-  },
-  {
-    // Claude 只走 Messages，不列
-    name: "Command Code",
-    providerKey: "cc-switch-command-code",
-    baseUrl: "https://api.commandcode.ai/provider/v1",
-    models: [
-      ...gpt62(),
-      model("deepseek/deepseek-v4.1-flash", 1000000, { reasoning: true }),
-      piModel("moonshotai/kimi-k3", { id: "moonshotai/Kimi-K3" }),
-      piModel("qwen/qwen3.8-max", { id: "Qwen/Qwen3.8-Max" }),
     ],
   },
   {

@@ -766,8 +766,8 @@ pub(crate) fn configured_proxy_model_routes(
 }
 
 /// 发布给 Desktop 的模型名。Desktop 按这个名字决定请求参数：映射表里的 Opus / Sonnet 键固定是
-/// `claude-opus-5` / `claude-sonnet-5`，目标是 5.5 时照写，5.5 上游会拒收按 5 组的请求（#8082）。
-/// 和 Claude Code 的路由契约一样换成目录里的 5.5 名字；映射表里的键不变，旧 profile 发来的
+/// `claude-opus-5` / `claude-sonnet-5`，目标是 5.5 / 5.6 时照写，上游会拒收按 5 组的请求
+/// （#8082、#11000）。和 Claude Code 的路由契约一样换成目录里的小版本名字；映射表里的键不变，旧 profile 发来的
 /// 原键仍按键查到目标（见 [`legacy_raw_route_upstream_model`]）。用户自己配了这个名字的路由
 /// 时不换，免得两条撞名。
 ///
@@ -2641,6 +2641,55 @@ mod tests {
         let mapped = map_proxy_request_model(json!({ "model": "claude-opus-5" }), &provider)
             .expect("original key");
         assert_eq!(mapped["model"], json!("claude-opus-5.5"));
+    }
+
+    /// #11000：目标是 5.6 时发布 5.6 的目录名；旧 profile 里的 5 和换目标之前发布的 5.5
+    /// 仍落到同档目标。
+    #[test]
+    fn claude_desktop_proxy_publishes_5_6_catalog_ids_and_keeps_old_names_working() {
+        let route = |model: &str| ClaudeDesktopModelRoute {
+            model: model.to_string(),
+            label_override: None,
+            supports_1m: Some(true),
+        };
+        let mut provider = proxy_provider("proxy");
+        provider
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_model_routes = std::collections::HashMap::from([
+            ("claude-sonnet-5".to_string(), route("claude-sonnet-5.6")),
+            (
+                "claude-opus-5".to_string(),
+                route("anthropic/claude-opus-5-6"),
+            ),
+        ]);
+
+        let routes = proxy_model_routes(&provider).expect("routes");
+        let published: Vec<(&str, bool)> = routes
+            .iter()
+            .map(|route| (route.route_id.as_str(), route.supports_1m))
+            .collect();
+        assert_eq!(
+            published,
+            [("claude-sonnet-5-6", true), ("claude-opus-5-6", true)]
+        );
+
+        for (requested, upstream) in [
+            ("claude-sonnet-5-6", "claude-sonnet-5.6"),
+            ("claude-sonnet-5-6[1m]", "claude-sonnet-5.6"),
+            ("claude-sonnet-5", "claude-sonnet-5.6"),
+            ("claude-sonnet-5[1m]", "claude-sonnet-5.6"),
+            ("claude-sonnet-5-5", "claude-sonnet-5.6"),
+            ("claude-opus-5-6", "anthropic/claude-opus-5-6"),
+            ("claude-opus-5", "anthropic/claude-opus-5-6"),
+            ("claude-opus-5-5", "anthropic/claude-opus-5-6"),
+            ("claude-opus-4-8", "anthropic/claude-opus-5-6"),
+        ] {
+            let mapped =
+                map_proxy_request_model(json!({ "model": requested }), &provider).expect(requested);
+            assert_eq!(mapped["model"], json!(upstream), "{requested}");
+        }
     }
 
     #[test]

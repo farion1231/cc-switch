@@ -75,6 +75,12 @@ fn only_conversation_endpoints_are_rewritten() {
         "/v1beta/models/gemini-2.5-pro:countTokens"
     ));
     assert!(!is_conversation_endpoint(&AppType::Agy, "/v1/messages"));
+    assert!(!is_conversation_endpoint(&AppType::Agy, "/v1/models"));
+    assert!(!is_conversation_endpoint(&AppType::Agy, "/v1beta/models"));
+    assert!(!is_conversation_endpoint(
+        &AppType::Agy,
+        "/v1beta/models/g:countTokens"
+    ));
 }
 
 #[test]
@@ -82,7 +88,6 @@ fn non_stream_rewrite_sets_flag_and_drops_stream_options() {
     let mut body = json!({"model": "m", "stream": true, "stream_options": {"include_usage": true}});
     let endpoint = rewrite_request(
         UpstreamStreamMode::NonStream,
-        &AppType::Codex,
         "/v1/chat/completions",
         &mut body,
     );
@@ -90,12 +95,7 @@ fn non_stream_rewrite_sets_flag_and_drops_stream_options() {
     assert_eq!(body, json!({"model": "m", "stream": false}));
 
     let mut body = json!({"model": "m"});
-    rewrite_request(
-        UpstreamStreamMode::Stream,
-        &AppType::Claude,
-        "/v1/messages",
-        &mut body,
-    );
+    rewrite_request(UpstreamStreamMode::Stream, "/v1/messages", &mut body);
     assert_eq!(body["stream"], true);
 }
 
@@ -105,7 +105,6 @@ fn gemini_rewrite_switches_method_and_alt_param() {
     assert_eq!(
         rewrite_request(
             UpstreamStreamMode::NonStream,
-            &AppType::Gemini,
             "/v1beta/models/g:streamGenerateContent?alt=sse&key=k",
             &mut body,
         ),
@@ -114,7 +113,6 @@ fn gemini_rewrite_switches_method_and_alt_param() {
     assert_eq!(
         rewrite_request(
             UpstreamStreamMode::Stream,
-            &AppType::Gemini,
             "/v1beta/models/g:generateContent",
             &mut body,
         ),

@@ -182,14 +182,16 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // CLAUDE_CODE_MAX_CONTEXT_TOKENS 只对非 claude- 前缀模型 id 生效，
         // 必须显式路由端点别名 kimi-for-coding（与 codex/hermes/opencode 预设一致）
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        // 双键钉 256K：压缩窗口=min(模型窗口,值)，与窗口同值时行为等价于不设，
-        // 但显式钉住可屏蔽远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        // 官方文档（2026-12-25 核对）：kimi-for-coding（K2.8 Preview）各档会员都是
+        // 1M；高速版 kimi-for-coding-highspeed 仍是 256K，换成它要把两个窗口一起改小。
+        // [1m] 让表单预勾 1M；双键钉 1M：压缩窗口=min(模型窗口,值)，显式钉住可屏蔽
+        // 远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",
@@ -206,12 +208,12 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.kimi.ai/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",
@@ -392,6 +394,27 @@ export const providerPresets: ProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // 地址见 docs.laysoai.com/en/tools/claude-code-provider；Opus / Sonnet 5.6 由
+    // Jason 确认已上线，公开价格表还没列（layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.layso.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -442,8 +465,6 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -628,24 +649,6 @@ export const providerPresets: ProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    // open.ospreyai.cn/api/pricing（2026-10-30）：Claude 走 /v1/messages，Haiku 只有
-    // 不带日期的 claude-haiku-4-5（没有 haiku-5-5）
-    settingsConfig: {
-      env: {
-        ANTHROPIC_BASE_URL: "https://open.ospreyai.cn",
-        ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-4-5",
-      },
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1010,7 +1013,6 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1209,6 +1211,29 @@ export const providerPresets: ProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    // new-api 网关，Key 绑定分组；地址见官网接入示例，Claude 各分组用官方模型名，透传
+    // （deeprouter.top/api/pricing，2026-12-25），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://deeprouter.top",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",

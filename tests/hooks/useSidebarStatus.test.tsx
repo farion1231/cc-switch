@@ -9,7 +9,6 @@ import type { Settings } from "@/types";
 const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   authGetStatus: vi.fn(),
-  getAppMode: vi.fn(),
 }));
 
 vi.mock("@/lib/api/settings", () => ({
@@ -28,14 +27,9 @@ vi.mock("@/lib/api/auth", () => ({
   authGetStatus: (...args: unknown[]) => mocks.authGetStatus(...args),
 }));
 
-vi.mock("@/lib/api/proxy", () => ({
-  proxyApi: {
-    getAppMode: (...args: unknown[]) => mocks.getAppMode(...args),
-  },
-}));
-
 vi.mock("@/lib/query/proxy", () => ({
   useProxyStatusQuery: () => ({ data: { running: false } }),
+  useAppModes: () => ({}),
 }));
 
 vi.mock("@/lib/query/usage", () => ({
@@ -82,7 +76,6 @@ function createWrapper(
 describe("useSidebarStatus authNeedsAttention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getAppMode.mockResolvedValue({ mode: "direct" });
     mocks.authGetStatus.mockResolvedValue({ accounts: [] });
   });
 

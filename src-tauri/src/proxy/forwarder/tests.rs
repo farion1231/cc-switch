@@ -60,6 +60,56 @@ fn opencode_upstream_host_matching() {
 }
 
 #[test]
+fn command_code_upstream_host_matching() {
+    for host in [
+        "commandcode.ai",
+        "api.commandcode.ai",
+        "API.commandcode.ai:443",
+    ] {
+        assert!(is_command_code_upstream(Some(host)), "{host}");
+    }
+    for host in [
+        "notcommandcode.ai",
+        "commandcode.ai.example.com",
+        "opencode.ai",
+    ] {
+        assert!(!is_command_code_upstream(Some(host)), "{host}");
+    }
+    assert!(!is_command_code_upstream(None));
+}
+
+#[test]
+fn command_code_session_only_fills_a_missing_id() {
+    let session = || Some("ccsw-1".to_string());
+
+    // Claude Desktop's availability probe sends no session id at all.
+    let mut bare = HeaderMap::new();
+    fill_command_code_session(&mut bare, session());
+    assert_eq!(bare["commandcode-session-id"], "ccsw-1");
+
+    // A recognised header goes out unchanged, with nothing added beside it.
+    for name in COMMAND_CODE_SESSION_HEADERS {
+        let mut headers = HeaderMap::new();
+        headers.insert(*name, HeaderValue::from_static("client"));
+        let before = headers.clone();
+        fill_command_code_session(&mut headers, session());
+        assert_eq!(headers, before, "{name}");
+    }
+
+    // Command Code treats an empty value as missing and does not know this name.
+    let mut unusable = HeaderMap::new();
+    unusable.insert("session-id", HeaderValue::from_static(" "));
+    unusable.insert("x-conversation-id", HeaderValue::from_static("client"));
+    fill_command_code_session(&mut unusable, session());
+    assert_eq!(unusable["commandcode-session-id"], "ccsw-1");
+
+    // Other upstreams resolve no session, so nothing is added.
+    let mut other = HeaderMap::new();
+    fill_command_code_session(&mut other, None);
+    assert!(other.is_empty());
+}
+
+#[test]
 fn conversation_fingerprint_is_stable_per_conversation() {
     let turn1 = json!({
         "system": "You are an assistant.",
@@ -128,30 +178,30 @@ fn conversation_fingerprint_ignores_cache_control() {
 }
 
 #[test]
-fn opencode_session_precedence() {
+fn gateway_session_precedence() {
     // native client header > client-provided id > fingerprint > generated id
     assert_eq!(
-        pick_opencode_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
         Some("native")
     );
     assert_eq!(
-        pick_opencode_session(None, Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, Some("client"), Some("fp"), "gen").as_deref(),
         Some("client")
     );
     assert_eq!(
-        pick_opencode_session(None, None, Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, None, Some("fp"), "gen").as_deref(),
         Some("fp")
     );
     assert_eq!(
-        pick_opencode_session(None, None, None, "gen").as_deref(),
+        pick_gateway_session(None, None, None, "gen").as_deref(),
         Some("gen")
     );
     // Blank candidates are skipped, and nothing is sent when all are blank.
     assert_eq!(
-        pick_opencode_session(Some("   "), None, None, "gen").as_deref(),
+        pick_gateway_session(Some("   "), None, None, "gen").as_deref(),
         Some("gen")
     );
-    assert_eq!(pick_opencode_session(None, None, None, "  "), None);
+    assert_eq!(pick_gateway_session(None, None, None, "  "), None);
 }
 
 #[test]
@@ -236,6 +286,7 @@ fn test_forwarder(
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
         test_copilot_auth: None,
+        test_codex_oauth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
         ),
@@ -851,6 +902,56 @@ fn local_proxy_header_overrides_replace_allowed_headers_only() {
         Some("ok")
     );
     assert!(headers.get("x-bad").is_none());
+
+    let mut provider = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({"config": r#"
+model_provider = "relay"
+[model_providers.other.http_headers]
+x-other = "must-not-leak"
+[model_providers.relay.http_headers]
+x-openai-actor-authorization = "local-image-extension"
+Authorization = "Bearer bad"
+x-bad = "bad\nvalue"
+x-non-string = 1
+"#}),
+        None,
+    );
+    apply_codex_provider_header_overrides(&mut headers, &provider, false, false);
+    assert_eq!(
+        headers["x-openai-actor-authorization"],
+        "local-image-extension"
+    );
+    assert_eq!(headers[http::header::AUTHORIZATION], "Bearer good");
+    assert!(headers.get("x-other").is_none());
+    assert!(headers.get("x-bad").is_none());
+    assert!(headers.get("x-non-string").is_none());
+
+    // Selecting another row reads only that row; no header is cached.
+    provider.settings_config["config"] = json!(
+        "model_provider = \"other\"\n[model_providers.other.http_headers]\nx-other = \"selected\""
+    );
+    let mut other_headers = http::HeaderMap::new();
+    other_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut other_headers, &provider, false, false);
+    assert_eq!(other_headers["x-other"], "selected");
+    assert!(other_headers.get("x-openai-actor-authorization").is_none());
+    let mut copilot_headers = http::HeaderMap::new();
+    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, false, true);
+    assert!(copilot_headers.is_empty());
+
+    // An official account never receives the route's marker or a row's headers.
+    let mut official_headers = http::HeaderMap::new();
+    official_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut official_headers, &provider, true, false);
+    assert!(official_headers.is_empty());
 }
 
 #[test]
@@ -969,6 +1070,39 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     };
 
     assert!(matches!(err, ProxyError::ForwardFailed(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn responses_stream_start_deadline_is_absolute_across_lifecycle_events() {
+    let forwarder = test_forwarder(Duration::from_secs(1), Duration::from_secs(1));
+    let response = ProxyResponse::streamed(
+        StatusCode::OK,
+        HeaderMap::new(),
+        async_stream::stream! {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ));
+            }
+        },
+    );
+
+    let started = tokio::time::Instant::now();
+    let error = match forwarder.validate_responses_stream_start(response).await {
+        Ok(_) => panic!("lifecycle events must not keep resetting the priming deadline"),
+        Err(error) => error,
+    };
+
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected priming timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "priming deadline should expire once after one second, elapsed {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -2244,7 +2378,6 @@ fn codex_copilot_lookup_errors_preserve_cause_and_allow_failover() {
     let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
     let copilot = test_provider_with_type(Some("github_copilot"));
     for (cause, expected_kind) in [
-        (CopilotAuthError::DeviceFlowNotStarted, "auth"),
         (CopilotAuthError::AuthorizationPending, "auth"),
         (CopilotAuthError::AccessDenied, "auth"),
         (CopilotAuthError::ExpiredToken, "auth"),
@@ -3264,6 +3397,7 @@ mod codex_stack {
         for (name, value) in [
             ("content-type", "application/json"),
             ("authorization", "Bearer chatgpt-access-token"),
+            ("x-openai-actor-authorization", "outgoing-route-marker"),
             ("chatgpt-account-id", "acct-workspace"),
             ("originator", "codex_cli_rs"),
             ("session_id", "session-1"),
@@ -3519,6 +3653,40 @@ mod codex_stack {
         }
     }
 
+    /// #8797：供应商自己配的 `http_headers` 发给它；没配的那家收不到路由那家的生图标记。
+    #[tokio::test]
+    async fn provider_http_headers_follow_the_selected_provider() {
+        let upstream = upstream().await;
+        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
+            for stack in [false, true] {
+                let plain = provider(&upstream, api_format);
+                let mut configured = plain.clone();
+                let config = configured.settings_config["config"].as_str().unwrap();
+                configured.settings_config["config"] = json!(format!(
+                    "{config}\n[model_providers.custom.http_headers]\nx-openai-actor-authorization = \"own-marker\"\nX-Tenant = \"team-a\"\n"
+                ));
+                let request = || body("listed", json!([]));
+                let seen = send(
+                    &forwarder(stack),
+                    &upstream,
+                    configured,
+                    "/responses",
+                    request(),
+                )
+                .await;
+                assert_eq!(seen.headers["x-openai-actor-authorization"], "own-marker");
+                assert_eq!(seen.headers["x-tenant"], "team-a");
+                let seen = send(&forwarder(stack), &upstream, plain, "/responses", request()).await;
+                for name in ["x-openai-actor-authorization", "x-tenant"] {
+                    assert!(
+                        !seen.headers.contains_key(name),
+                        "{api_format}, stack={stack}: {name}"
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn routing_and_stack_still_strip_codex_fingerprint_for_anthropic() {
         let upstream = upstream().await;
@@ -3694,6 +3862,62 @@ mod codex_stack {
         .await;
         assert_eq!(seen.body["tools"], plain["tools"]);
         assert_eq!(seen.body["input"], plain["input"]);
+    }
+
+    /// Chat / Anthropic / Gemini 转换合成的推理 id（`rs_resp_…`）别家查不到，会报 400 / 404
+    /// （#10613）：发往原生 Responses 第三方前去掉。上游自己签发的 id 原样发。
+    #[tokio::test]
+    async fn native_third_party_strips_converted_reasoning_ids() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["store"] = json!(false);
+        request["input"] = json!([
+            {
+                "type": "reasoning",
+                "id": "rs_resp_deepseek_0",
+                "summary": [{ "type": "summary_text", "text": "kept summary" }],
+                "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
+                "encrypted_content": null
+            },
+            {
+                "type": "function_call",
+                "id": "fc_call_1",
+                "call_id": "call_1",
+                "name": "exec_command",
+                "arguments": "{}"
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_output_1",
+                "call_id": "call_1",
+                "output": "ok"
+            },
+            {
+                "type": "reasoning",
+                "id": "070fee_rs",
+                "summary": [],
+                "content": [{ "type": "reasoning_text", "text": "native reasoning" }]
+            },
+            {
+                "type": "reasoning",
+                "id": "rs_encrypted_1",
+                "summary": [],
+                "encrypted_content": "gAAAA-upstream-state"
+            }
+        ]);
+        let mut expected = request["input"].clone();
+        expected[0].as_object_mut().unwrap().remove("id");
+
+        let seen = send(
+            &forwarder(false),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        assert_eq!(seen.body["input"], expected);
     }
 
     /// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝
@@ -3994,6 +4218,8 @@ mod codex_stack {
         request["include"] = json!(["reasoning.encrypted_content", "output.encrypted_content"]);
         request["stream_options"] = json!({ "reasoning_summary_delivery": "sequential_cutoff" });
         request["access_programs"] = json!({ "cyber": "standard" });
+        // 顶层档位是会话起始值；Codex 中途切换的 High 只活在更新条目里（#11005）。
+        request["reasoning"] = json!({ "effort": "medium" });
 
         let seen = send(
             &forwarder(false),
@@ -4025,6 +4251,8 @@ mod codex_stack {
                 { "type": "function_call_output", "call_id": "c1", "output": "done" }
             ])
         );
+        // 更新条目滤掉的同时，最后一条有效 effort 同步进了顶层（#11005）。
+        assert_eq!(seen.body["reasoning"], json!({ "effort": "high" }));
     }
 
     /// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过。
@@ -6919,4 +7147,149 @@ mod request_compression {
         let seen = upstream.seen.lock().unwrap();
         assert!(seen[1..].iter().all(|seen| seen.body == large));
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
+    use axum::{extract::Request, response::IntoResponse, Json, Router};
+
+    let _home = crate::test_support::TestHome::new();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let (oauth_url, oauth_mock, oauth_server) =
+        crate::proxy::providers::codex_oauth_auth::tests::spawn_mock_oauth_server(Duration::ZERO)
+            .await;
+    let temp = tempfile::tempdir().unwrap();
+    let oauth_path = temp.path().to_path_buf();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let account = {
+        let manager = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+        );
+        crate::proxy::providers::codex_oauth_auth::tests::seed_mock_account_with_persisted_token(
+            &manager,
+            "fwd401",
+            "rt-initial",
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
+        )
+        .await
+    };
+
+    let reloaded_for_proxy = Arc::new(
+        crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+        ),
+    );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let upstream_base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen_auths = Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let upstream_app = Router::new().fallback({
+        let seen_auths = Arc::clone(&seen_auths);
+        move |req: Request| {
+            let seen_auths = Arc::clone(&seen_auths);
+            async move {
+                let bearer = req
+                    .headers()
+                    .get(http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let account_header = req
+                    .headers()
+                    .get("chatgpt-account-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                seen_auths
+                    .lock()
+                    .unwrap()
+                    .push((bearer.clone(), account_header));
+                if bearer == "Bearer at-stale" {
+                    StatusCode::UNAUTHORIZED.into_response()
+                } else {
+                    Json(json!({
+                        "id": "resp_1",
+                        "object": "response",
+                        "status": "completed",
+                        "model": "gpt-5.4",
+                        "output": []
+                    }))
+                    .into_response()
+                }
+            }
+        }
+    });
+    let upstream_server = tokio::spawn(async move {
+        axum::serve(listener, upstream_app).await.unwrap();
+    });
+
+    let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+    forwarder.test_codex_oauth = Some((Arc::clone(&reloaded_for_proxy), upstream_base));
+
+    let mut provider = test_provider_with_type(Some("codex_oauth"));
+    provider.meta.as_mut().unwrap().auth_binding = Some(crate::provider::AuthBinding {
+        source: crate::provider::AuthBindingSource::ManagedAccount,
+        auth_provider: Some("codex_oauth".to_string()),
+        account_id: Some(account.id.clone()),
+    });
+    forwarder
+        .current_provider_id_at_start
+        .clone_from(&provider.id);
+
+    let body = wire_body(json!({
+        "model": "gpt-5.4",
+        "max_tokens": 64,
+        "stream": false,
+        "messages": [{"role": "user", "content": "hi"}]
+    }));
+    let result = forwarder
+        .forward_with_retry(
+            &AppType::Claude,
+            http::Method::POST,
+            "/v1/messages",
+            body,
+            HeaderMap::new(),
+            Extensions::new(),
+            std::slice::from_ref(&provider),
+        )
+        .await
+        .unwrap_or_else(|failure| panic!("expected 401 recovery success: {}", failure.error));
+
+    assert_eq!(result.response.status(), http::StatusCode::OK);
+    assert_eq!(
+        *seen_auths.lock().unwrap(),
+        vec![
+            ("Bearer at-stale".to_string(), Some("ws-fwd401".to_string())),
+            (
+                "Bearer at-rotated-1".to_string(),
+                Some("ws-fwd401".to_string())
+            ),
+        ]
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let reloaded_after = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+        oauth_path, oauth_url,
+    );
+    assert_eq!(
+        reloaded_after
+            .get_valid_token_for_account(&account.id)
+            .await
+            .unwrap(),
+        "at-rotated-1"
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    oauth_server.abort();
+    upstream_server.abort();
 }

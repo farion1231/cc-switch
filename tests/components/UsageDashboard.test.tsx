@@ -402,6 +402,7 @@ describe("UsageDashboard", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        stepcode: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });
@@ -1071,6 +1072,30 @@ describe("UsageDashboard", () => {
     // 不是模态框：新增 / 编辑定价的二级页叠在上面也要能点（模态框会把 body 设成不接指针事件）
     await waitFor(() =>
       expect(document.body.style.pointerEvents).not.toBe("none"),
+    );
+  });
+
+  it("opens the export dialog from the settings drawer and closes the drawer", async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // 页头不再放导出按钮，入口只在用量设置里
+    expect(
+      screen.queryByRole("button", { name: "usage.export.button" }),
+    ).not.toBeInTheDocument();
+
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "usage.export.button" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "usage.export.title" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "usage.settings.title" }),
+      ).not.toBeInTheDocument(),
     );
   });
 

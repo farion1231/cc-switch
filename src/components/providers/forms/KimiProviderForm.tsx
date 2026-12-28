@@ -425,15 +425,6 @@ export function KimiProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESETS}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        third_party: t("providerPreset.group.thirdparty"),
-        aggregator: t("providerPreset.group.thirdparty"),
-        cloud_provider: t("providerPreset.group.cloud"),
-        local: t("providerPreset.group.local"),
-      }}
-      category={category}
       onPresetChange={(id) => {
         setPresetId(id);
         if (id === KIMI_ACCOUNT_PRESET_ID) return;

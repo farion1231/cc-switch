@@ -124,7 +124,7 @@ fn sync_from_database(
     drop(rows);
     // Commit the watermark with the imported rows; pruned logs must never be reimported.
     save_watermark(&tx, key, cursor)?;
-    fill_timings(&tx, source, key, cursor)?;
+    fill_from_messages(&tx, source, key, cursor)?;
     tx.commit()?;
     Ok(result)
 }
@@ -403,17 +403,20 @@ fn save_watermark(tx: &rusqlite::Transaction, key: &str, id: i64) -> Result<(), 
     Ok(())
 }
 
-/// 消息行可能比用量行晚落盘：这么久以后还对不上的，就当它没有计时，不再回查。
-const TIMING_SETTLE_MS: i64 = 10 * 60 * 1000;
+/// 消息行可能比用量行晚落盘：这么久以后还对不上的，就当它没有计时和模型，不再回查。
+const MESSAGE_SETTLE_MS: i64 = 10 * 60 * 1000;
 
 /// 用量行只有请求开始的时间（ts）。同一轮的 assistant 消息行里，MCode 记了整段请求时长
 /// `request_duration_ms` 和首字之后的解码时长 `decode_duration_ms`（首字＝第一个思考 /
 /// 正文 / 工具调用片段），首字＝两者之差。按（会话、轮次、输入 / 输出 token）对上那条消息。
 ///
-/// 单独一遍、带自己的水位：新导入的行和升级前已导入、没有计时的行走同一条路；水位只推过
-/// 已经对上、或已超过 [`TIMING_SETTLE_MS`] 的行，所以每次同步只回查最近几分钟的行。
-/// 旧版没有消息行表、没有 turn_id 列或没有这两个字段时什么都不做，耗时照旧记 0。
-fn fill_timings(
+/// 同一条消息的 `context_usage_telemetry.model` 是这次请求实际用的模型。桌面版的用量行
+/// 不写 model、也没有 pi 历史（#8790），导入时只能记成 unknown，在这里补上并重算费用。
+///
+/// 单独一遍、带自己的水位：新导入的行和升级前已导入、没有补全的行走同一条路；水位只推过
+/// 已经对上、或已超过 [`MESSAGE_SETTLE_MS`] 的行，所以每次同步只回查最近几分钟的行。
+/// 旧版没有消息行表、没有 turn_id 列或没有这些字段时什么都不做，耗时照旧记 0。
+fn fill_from_messages(
     tx: &rusqlite::Transaction,
     source: &rusqlite::Connection,
     key: &str,
@@ -421,12 +424,13 @@ fn fill_timings(
 ) -> Result<(), AppError> {
     let (Ok(mut usage), Ok(mut message)) = (
         source.prepare(
-            "SELECT id, session_id, turn_id, ts, input_tokens, output_tokens
+            "SELECT id, session_id, turn_id, ts, input_tokens, output_tokens, cost_usd
              FROM local_runtime_token_usage WHERE id > ?1 AND id <= ?2 ORDER BY id",
         ),
         source.prepare(
             "SELECT json_extract(data_json, '$.usage.request_duration_ms'),
-                    json_extract(data_json, '$.usage.decode_duration_ms')
+                    json_extract(data_json, '$.usage.decode_duration_ms'),
+                    json_extract(data_json, '$.context_usage_telemetry.model')
              FROM local_runtime_message_rows
              WHERE session_id = ?1 AND role = 'assistant' AND (?2 IS NULL OR turn_id = ?2)
                AND created_at_ms >= ?3
@@ -437,20 +441,22 @@ fn fill_timings(
     ) else {
         return Ok(());
     };
-    let timing_key = format!("{key}#timing");
+    // 只补计时的版本用的是 `#timing`；换一个键，让它已经扫过的行再补一次模型。
+    let message_key = format!("{key}#message");
     let mut mark = tx.query_row(
         "SELECT COALESCE(MAX(last_line_offset), 0) FROM session_log_sync WHERE file_path = ?1",
-        [&timing_key],
+        [&message_key],
         |row| row.get::<_, i64>(0),
     )?;
-    let settled_before = chrono::Utc::now().timestamp_millis() - TIMING_SETTLE_MS;
+    let settled_before = chrono::Utc::now().timestamp_millis() - MESSAGE_SETTLE_MS;
     let mut settling = true;
     let mut rows = usage.query([mark, cursor])?;
     while let Some(row) = rows.next()? {
         let id: i64 = row.get(0)?;
         let session_id: String = row.get(1)?;
         let ts: i64 = row.get(3)?;
-        let timing = message
+        let request_id = format!("mcode:{session_id}:{id}");
+        let (request, decode, model) = message
             .query_row(
                 params![
                     session_id,
@@ -463,29 +469,39 @@ fn fill_timings(
                     Ok((
                         found.get::<_, Option<f64>>(0)?,
                         found.get::<_, Option<f64>>(1)?,
+                        found.get::<_, Option<String>>(2).unwrap_or(None),
                     ))
                 },
             )
             .optional()?
-            .and_then(|(request, decode)| timing_of(request, decode));
+            .unwrap_or_default();
+        let timing = timing_of(request, decode);
         if let Some((latency_ms, first_token_ms)) = timing {
             // 只补没有计时的行；被裁剪掉的明细不存在，更新不到。
             tx.execute(
                 "UPDATE proxy_request_logs SET latency_ms = ?2, first_token_ms = ?3
                  WHERE request_id = ?1 AND latency_ms = 0",
-                params![
-                    format!("mcode:{session_id}:{id}"),
-                    latency_ms,
-                    first_token_ms
-                ],
+                params![request_id, latency_ms, first_token_ms],
             )?;
+        }
+        if let Some(model) = non_empty(model) {
+            let changed = tx.execute(
+                "UPDATE proxy_request_logs SET model = ?2, request_model = ?2
+                 WHERE request_id = ?1 AND model = 'unknown'",
+                params![request_id, model],
+            )?;
+            // MCode 自己报了费用的行只补模型
+            let native_cost: Option<f64> = row.get(6)?;
+            if changed > 0 && !native_cost.is_some_and(|cost| cost.is_finite() && cost > 0.0) {
+                Database::price_recovered_session_log(tx, &request_id, &model, ts / 1000)?;
+            }
         }
         settling &= timing.is_some() || ts < settled_before;
         if settling {
             mark = id;
         }
     }
-    save_watermark(tx, &timing_key, mark)
+    save_watermark(tx, &message_key, mark)
 }
 
 /// （耗时, 首字）。缺请求时长就没有计时；解码时长不合理时只留耗时。
@@ -863,13 +879,89 @@ mod tests {
                 .lock()
                 .unwrap()
                 .query_row(
-                    "SELECT last_line_offset FROM session_log_sync WHERE file_path='timing#timing'",
+                    "SELECT last_line_offset FROM session_log_sync WHERE file_path='timing#message'",
                     [],
                     |r| r.get::<_, i64>(0),
                 )
                 .unwrap(),
             4
         );
+    }
+
+    /// #8790：桌面版的用量行没有 model、pi 历史也是空的，模型只在 assistant 消息的遥测里。
+    #[test]
+    fn mcode_missing_model_comes_from_message_telemetry() {
+        let source = rusqlite::Connection::open_in_memory().unwrap();
+        source
+            .execute_batch(
+                r#"CREATE TABLE local_runtime_token_usage (
+            id INTEGER PRIMARY KEY,session_id TEXT,turn_id TEXT,model TEXT,ts INTEGER,
+            input_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,
+            cache_read_tokens INTEGER,cache_write_tokens INTEGER,cost_usd REAL);
+            CREATE TABLE local_runtime_message_rows (
+            id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,turn_id TEXT,created_at_ms INTEGER,
+            data_json TEXT);
+            INSERT INTO local_runtime_token_usage VALUES
+            (1,'s1','t1',NULL,100000,1000000,0,0,0,0,NULL),
+            (2,'s1','t1',NULL,101000,2000000,0,0,0,0,0),
+            (3,'s1','t2',NULL,102000,1000000,0,0,0,0,0.5),
+            (4,'s1','t3',NULL,103000,1000000,0,0,0,0,NULL),
+            (5,'s1','t4','minimax/MiniMax-M3',104000,1000000,0,0,0,0,0.5);
+            INSERT INTO local_runtime_message_rows (session_id,role,turn_id,created_at_ms,data_json) VALUES
+            ('s1','assistant','t1',100500,'{"usage":{"input_tokens":1000000,"output_tokens":0},"context_usage_telemetry":{"model":"MiniMax-M3.1-Flash"}}'),
+            ('s1','assistant','t1',101500,'{"usage":{"input_tokens":2000000,"output_tokens":0},"context_usage_telemetry":{"model":"MiniMax-M3"}}'),
+            ('s1','assistant','t2',102500,'{"usage":{"input_tokens":1000000,"output_tokens":0},"context_usage_telemetry":{"model":"MiniMax-M3"}}'),
+            ('s1','assistant','t3',103500,'{"usage":{"input_tokens":1000000,"output_tokens":0},"context_usage_telemetry":{"model":7}}'),
+            ('s1','assistant','t4',104500,'{"usage":{"input_tokens":1000000,"output_tokens":0},"context_usage_telemetry":{"model":"other"}}');"#,
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        // Rows an older version already imported and passed with its timing watermark.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "INSERT INTO session_log_sync (file_path,last_modified,last_line_offset,last_synced_at)
+                 VALUES ('telemetry',0,1,0),('telemetry#timing',0,1,0);
+                 INSERT INTO proxy_request_logs (
+                    request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
+                    cache_read_tokens,cache_creation_tokens,total_cost_usd,latency_ms,status_code,
+                    session_id,created_at,data_source,input_token_semantics)
+                 VALUES ('mcode:s1:1','_mcode_session','mcode','unknown','unknown',1000000,0,0,0,
+                    '0',0,200,'s1',100,'mcode_session',2);",
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            sync_from_database(&db, &source, "telemetry")
+                .unwrap()
+                .imported,
+            4
+        );
+        let conn = db.conn.lock().unwrap();
+        let mut query = conn
+            .prepare(
+                "SELECT model, request_model, CAST(input_cost_usd AS REAL),
+                        CAST(total_cost_usd AS REAL)
+                 FROM proxy_request_logs ORDER BY request_id",
+            )
+            .unwrap();
+        let rows = query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<Vec<(String, String, f64, f64)>, _>>()
+            .unwrap();
+        let expected = [
+            ("MiniMax-M3.1-Flash", 0.15, 0.15),
+            ("MiniMax-M3", 0.6, 0.6),
+            // A cost MCode reported itself stays as is.
+            ("MiniMax-M3", 0.0, 0.5),
+            // Telemetry without a usable model name: still unknown.
+            ("unknown", 0.0, 0.0),
+            // A model MCode recorded itself wins.
+            ("MiniMax-M3", 0.0, 0.5),
+        ]
+        .map(|(model, input, total)| (model.to_string(), model.to_string(), input, total));
+        assert_eq!(rows, expected);
     }
 
     /// `input` 是 MCode 写的 inputTokens 合计（含缓存读），不是纯输入。

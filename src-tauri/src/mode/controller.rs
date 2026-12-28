@@ -53,8 +53,11 @@ use super::state::{
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
+///
+/// 只列启用的应用：停用的应用一定在直连（停用前先退出路由，`set_app_managed`；进入路由前
+/// 检查启用），启动接上、退出分离、重写契约都不该碰它的文件。
 fn route_mode_apps() -> impl Iterator<Item = AppType> {
-    let apps = || AppType::all().filter(|app| app.spec().route_mode);
+    let apps = || crate::scope::enabled_apps().filter(|app| app.spec().route_mode);
     apps()
         .filter(|app| app.spec().local_proxy)
         .chain(apps().filter(|app| !app.spec().local_proxy))
@@ -400,25 +403,20 @@ fn published_members(
     stack::published_members(&state.db, app, stack, Some(route.id.as_str())).map_err(err)
 }
 
-/// agy 路由那家的代理契约。不能路由的卡在这里拒绝：
+/// 保存路由卡和生成代理契约共用的检查，写入全局设置前就能拒绝：
 /// - 官方登录卡：Google 登录走 agy 自己的内部接口，代理接不了，也不冒充客户端；
 /// - 没有 Key 的卡：投影出来就是官方登录；
 /// - 带自定义 CA 证书的卡：代理的上游客户端是共用的，没有按供应商加证书的口子，只能直连。
-///
-/// 聚合模式下 `stack_models` 是其余成员发布的模型条目（[`stack::agy_published`]）：openai 协议
-/// 接在路由那家的模型表后面写进契约；genai 的模型表由代理现场返回，不进契约。
-fn agy_contract(
+pub(crate) fn validate_agy_route(
     route: &Provider,
-    proxy_url: &str,
-    stack_models: &[Value],
-) -> Result<AgyProjection, String> {
+    projection: &AgyProjection,
+) -> Result<(), String> {
     if agy_direct::is_official(route) {
         return Err(
             "Antigravity 的官方登录不能走路由 (An Antigravity official login cannot be routed)"
                 .to_string(),
         );
     }
-    let projection = agy_direct::projection(route).map_err(err)?;
     if projection.is_login() {
         return Err(format!(
             "「{}」没有 API Key，不能走路由 (\"{}\" has no API key and cannot be routed)",
@@ -431,6 +429,20 @@ fn agy_contract(
             route.name, route.name
         ));
     }
+    Ok(())
+}
+
+/// agy 路由那家的代理契约。
+///
+/// 聚合模式下 `stack_models` 是其余成员发布的模型条目（[`stack::agy_published`]）：openai 协议
+/// 接在路由那家的模型表后面写进契约；genai 的模型表由代理现场返回，不进契约。
+fn agy_contract(
+    route: &Provider,
+    proxy_url: &str,
+    stack_models: &[Value],
+) -> Result<AgyProjection, String> {
+    let projection = agy_direct::projection(route).map_err(err)?;
+    validate_agy_route(route, &projection)?;
     let mut contract =
         AgyProjection::proxy_contract(&projection, proxy_url, PROXY_TOKEN_PLACEHOLDER);
     contract.append_stack_models(stack_models);
@@ -884,6 +896,7 @@ async fn try_enter_with_route(
     route: Option<&str>,
 ) -> Result<(), String> {
     require_proxy_app(app)?;
+    crate::scope::require_enabled(app).map_err(err)?;
     if stack_mode && !app.spec().stack {
         return Err(format!(
             "{} 不支持聚合模式 ({} does not support the Aggregation mode)",
@@ -891,16 +904,27 @@ async fn try_enter_with_route(
             app.as_str()
         ));
     }
-    let explicit = match route {
-        Some(id) => {
-            let target = provider(state, app, id)?.ok_or_else(|| format!("供应商不存在: {id}"))?;
-            reject_unsupported_official(app, &target)?;
-            Some(target)
-        }
-        None => None,
-    };
+    // 等待切换锁期间，目标卡可能已被编辑或删除。
     let result = match lock_settled(state, app).await {
-        Ok(_guard) => enter_locked(state, app, op::ENTER, Some(stack_mode), explicit).await,
+        Ok(_guard) => {
+            // 拿到切换锁再看：关功能是先改开关、再逐个拿锁退出，不会漏掉一个刚进去的
+            let feature = if stack_mode {
+                crate::scope::Feature::Stack
+            } else {
+                crate::scope::Feature::Routing
+            };
+            feature.require().map_err(err)?;
+            let explicit = match route {
+                Some(id) => {
+                    let target =
+                        provider(state, app, id)?.ok_or_else(|| format!("供应商不存在: {id}"))?;
+                    reject_unsupported_official(app, &target)?;
+                    Some(target)
+                }
+                None => None,
+            };
+            enter_locked(state, app, op::ENTER, Some(stack_mode), explicit).await
+        }
         Err(error) => Err(error.to_string()),
     };
     if result.is_err() {
@@ -1175,6 +1199,37 @@ pub async fn exit_all(state: &AppState) -> Result<(), String> {
     }
 }
 
+/// 关掉「路由」或「聚合」功能：正在用的应用先退回直连。返回开关有没有变。
+///
+/// 先改开关再退出：退出途中别处进不了这两种模式，中途崩了下次启动也会接着退（见
+/// [`startup_app`]）。有应用退不出来就把开关改回去，不留下「功能关着、应用还在路由」。
+pub async fn turn_off_feature(
+    state: &AppState,
+    feature: crate::scope::Feature,
+) -> Result<bool, AppError> {
+    use crate::scope::Feature;
+
+    if !crate::settings::set_feature_enabled(feature, false)? {
+        return Ok(false);
+    }
+    let left = match feature {
+        Feature::Routing => exit_all(state).await,
+        Feature::Stack => exit_apps_in_mode(state, true).await.map(drop),
+        _ => Ok(()),
+    };
+    let Err(error) = left else {
+        return Ok(true);
+    };
+    crate::settings::set_feature_enabled(feature, true)?;
+    // `exit_all` 不管退没退干净都停了服务；没退出来的应用还指着它
+    if current::any_proxy() && !state.proxy_service.is_running().await {
+        if let Err(error) = state.proxy_service.start().await {
+            log::error!("重新启动代理服务失败: {error}");
+        }
+    }
+    Err(AppError::Message(error))
+}
+
 /// 退出 CC Switch 时：把接上代理的客户端都指回直连（模式不变，下次启动再接上），再停掉
 /// 代理服务。
 ///
@@ -1315,10 +1370,10 @@ pub async fn set_route(
     provider_id: &str,
 ) -> Result<RouteSwitchResult, String> {
     require_proxy_app(app)?;
+    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let target =
         provider(state, app, provider_id)?.ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     reject_unsupported_official(app, &target)?;
-    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let mode = current::mode_state(app);
     if mode.is_proxy() {
         return switch_route_locked(state, app, &target).await;
@@ -1935,9 +1990,10 @@ async fn refresh_codex_official_models(state: &AppState) {
 }
 
 /// 缓存里的官方列表比客户端文件新：代理模式按当前路由重写（契约没变就什么都不做），直连
-/// 只重写模型目录。失败时标记放回去，下一个检查点再试。
+/// 只重写模型目录。失败时标记放回去，下一个检查点再试。Codex 停用着时不写，标记留着，
+/// 重新启用后补上。
 pub async fn resync_codex_if_behind(state: &AppState) {
-    if !codex_official_models::take_client_behind() {
+    if !crate::scope::app_enabled(&AppType::Codex) || !codex_official_models::take_client_behind() {
         return;
     }
     if let Err(error) = resync_codex_models(state).await {
@@ -2107,6 +2163,12 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     } else {
         mode.mode.map_or(enabled, |mode| mode == Mode::Proxy)
     };
+    // 功能关着就退回直连：关到一半退出了，或者 settings.json 是从别处拿来的
+    let want_proxy = want_proxy
+        && crate::scope::Feature::Routing.enabled()
+        && (crate::scope::Feature::Stack.enabled()
+            || !app.spec().stack
+            || !settled_stack(app).is_ok_and(|stack| stack.enabled));
 
     if placeholder {
         // 旧版留下的接管态：客户端里是旧契约。按「已接上」处理，下面的投影会整体换掉它。

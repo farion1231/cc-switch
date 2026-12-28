@@ -10,6 +10,7 @@
 //! - `transform_responses.rs`: Anthropic request → Responses request, Responses response → Anthropic response
 //! - this module:               Responses request → Anthropic request, Anthropic response → Responses response
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_compaction;
 use super::transform_codex_chat::{
     build_tool_context, is_in_place_developer_notice, response_message_item_id_indexed,
@@ -264,10 +265,11 @@ pub fn responses_request_to_anthropic(
 
 /// Return the exact flattened names used for this attempt, after model mapping.
 pub(crate) fn request_with_tools(
-    body: Value,
+    mut body: Value,
     default_max_tokens: u64,
     enable_search: bool,
 ) -> Result<(Value, CodexToolContext), ProxyError> {
+    sync_codex_configuration_update_effort(&mut body);
     let mut result = json!({});
     let tool_context = build_tool_context(
         &body,

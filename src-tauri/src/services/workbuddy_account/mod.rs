@@ -38,7 +38,7 @@
 //! - 切换前先把当前那组文件收回到当前账号的副本（客户端可能已经刷新过 token）。
 //!   认不出账号的整组原样暂存到各自版本的 stash 文件，切走也不会丢。
 //! - 查看状态只刷新已收录的号：桌面端没收录过的登录不自动收进账号表，由用户点「收录」
-//!   显式收进来（`import_current`）。用户主动发起的新登录和重新登录照常收录。
+//!   显式收进来（`import_current_edition`）。用户主动发起的新登录和重新登录照常收录。
 //! - 从 CC Switch 删账号只删自己的副本，不替客户端登出。
 //! - 只管 `workbuddy-desktop` 与 `workbuddy-desktop-ai`：不碰 CodeBuddy
 //!   （`Tencent-Cloud.coding-copilot.info`）。
@@ -519,17 +519,13 @@ impl WorkBuddyAccountManager {
         self.store.lock_recover()
     }
 
-    /// 列出当前选中版本的账号，只刷新该版本已收录的号（客户端可能刷新 token）；没收录过的登录由用户
-    /// 显式收录。用户主动发起的新登录和重新登录照常在这里了结。只写 CC Switch 自己的
-    /// 账号表，绝不碰客户端的凭据文件。
-    pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
-        self.status_for(crate::workbuddy_config::current_edition())
-    }
-
     pub(crate) fn list_for(&self, edition: WorkBuddyEdition) -> Vec<WorkBuddyAccount> {
         sorted_accounts(&self.lock(), edition)
     }
 
+    /// 列出指定版本的账号，只刷新该版本已收录的号（客户端可能刷新 token）；没收录过的登录由用户
+    /// 显式收录。用户主动发起的新登录和重新登录照常在这里了结。只写 CC Switch 自己的
+    /// 账号表，绝不碰客户端的凭据文件。
     pub fn status_for(
         &self,
         edition: WorkBuddyEdition,
@@ -566,10 +562,6 @@ impl WorkBuddyAccountManager {
             current_account_ids,
             current_account_id,
         })
-    }
-
-    pub fn live_state(&self) -> WorkBuddyLiveState {
-        self.live_state_for(crate::workbuddy_config::current_edition())
     }
 
     pub fn live_state_for(&self, edition: WorkBuddyEdition) -> WorkBuddyLiveState {
@@ -648,11 +640,6 @@ impl WorkBuddyAccountManager {
             uncollected_login,
             reauth,
         }
-    }
-
-    /// 收录当前选中版本登录的账号（已收录的就更新副本）。
-    pub fn import_current(&self) -> Result<ImportOutcome, AppError> {
-        self.import_current_edition(crate::workbuddy_config::current_edition())
     }
 
     pub fn import_current_edition(
@@ -820,10 +807,6 @@ impl WorkBuddyAccountManager {
 
     /// 让 WorkBuddy 下次打开时停在登录页，好登录另一个账号：先收录当前账号，再写登出标记。
     /// 只在本机写标记（和客户端自己登出时一样），不调用服务端登出，`.info` 原样留着。
-    pub fn prepare_new_login(&self) -> Result<Option<WorkBuddyAccount>, AppError> {
-        self.prepare_new_login_edition(crate::workbuddy_config::current_edition())
-    }
-
     pub fn prepare_new_login_edition(
         &self,
         edition: WorkBuddyEdition,
@@ -1497,13 +1480,6 @@ pub fn workbuddy_running_edition(edition: WorkBuddyEdition) -> bool {
             .iter()
             .any(|line| is_workbuddy_process_for(line, edition))
     }
-}
-
-#[allow(dead_code)]
-pub fn workbuddy_running() -> bool {
-    WorkBuddyEdition::ALL
-        .into_iter()
-        .any(workbuddy_running_edition)
 }
 
 /// `tasklist /FO CSV` 的一行是不是指定 WorkBuddy 版本的进程：第一列是映像名。

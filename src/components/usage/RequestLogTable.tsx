@@ -56,8 +56,6 @@ import {
 
 interface RequestLogTableProps {
   range: UsageRangeSelection;
-  /** 旧接口保留；时间范围由页面顶部的筛选统一控制 */
-  rangeLabel?: string;
   appType?: string;
   providerName?: string;
   model?: string;
@@ -136,6 +134,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   workbuddy: "WorkBuddy",
   codebuddy: "CodeBuddy",
   zcode: "ZCode",
+  stepcode: "Step Code",
 };
 
 export function appShortName(appType: string): string {
@@ -405,7 +404,7 @@ export function RequestLogTable({
     const providerLabel = getUsageProviderLabel(log.providerName, t);
     const provider = providerLabel.shortLabel;
     const exactTps = formatOutputTokensPerSecond(log);
-    // 会话日志导入的请求没有首字计时，速度是按日志时间戳估的，前面带 ≈
+    // 会话日志导入的请求，速度是按日志时间戳估的，前面带 ≈
     const estimatedTps =
       exactTps == null ? formatEstimatedTokensPerSecond(log) : null;
     const tps = exactTps ?? estimatedTps;
@@ -434,15 +433,16 @@ export function RequestLogTable({
               ? t("usage.estimatedTimingTip", timing)
               : undefined;
     const tiers = pricingTiers(log);
-    // Fast 的 ×2 单独标出来，成本倍率只剩供应商自己的那部分
+    // 速度档的加价单独标出来，成本倍率只剩供应商自己的那部分
     const multiplier = providerMultiplier(
       parseFiniteNumber(log.costMultiplier),
-      tiers.fast,
+      tiers.speed?.rate,
     );
     const costUsd = unpriced ? undefined : usdHint(log.totalCostUsd);
     // 费用为什么和标价不一样：悬停时逐行列出
     const costNotes = [
-      tiers.fast && `${t("usage.fastMode")} ×2`,
+      tiers.speed &&
+        `${t(`usage.${tiers.speed.kind}Mode`)} ×${tiers.speed.rate}`,
       tiers.longContext &&
         `${t("usage.longContext")}: ${t("usage.longContextRate")}`,
       tiers.period && t(`usage.${tiers.period}Price`),
@@ -519,10 +519,12 @@ export function RequestLogTable({
         <td className={cn(usageTable.td, usageTable.mono)}>
           <HoverTip
             content={
-              log.reasoningEffort || tiers.fast ? (
+              log.reasoningEffort || tiers.speed ? (
                 <>
                   <div>{modelTitle}</div>
-                  {tiers.fast && <div>{t("usage.fastMode")}</div>}
+                  {tiers.speed && (
+                    <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                  )}
                   {log.reasoningEffort && (
                     <div>
                       {t("usage.reasoningEffort")}: {log.reasoningEffort}
@@ -536,10 +538,12 @@ export function RequestLogTable({
           >
             <span
               className="inline-flex items-center gap-1"
-              title={log.reasoningEffort || tiers.fast ? undefined : modelTitle}
+              title={
+                log.reasoningEffort || tiers.speed ? undefined : modelTitle
+              }
             >
               {log.model}
-              {tiers.fast && <PricingMark kind="fast" />}
+              {tiers.speed && <PricingMark kind={tiers.speed.kind} />}
             </span>
           </HoverTip>
         </td>
