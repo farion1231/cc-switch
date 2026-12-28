@@ -212,14 +212,21 @@ pub(super) fn should_force_identity_encoding(
     is_streaming_request(endpoint, body, headers)
 }
 
+/// Send the `http_headers` the selected Codex provider configures, as Codex itself
+/// would in direct mode. The shared local provider table does not carry them, since
+/// aggregation and failover pick the provider per request.
 pub(super) fn apply_codex_provider_header_overrides(
     headers: &mut http::HeaderMap,
     provider: &Provider,
+    official_passthrough: bool,
     is_copilot: bool,
 ) {
-    // The shared client marker belongs to the route, not necessarily the
-    // upstream chosen for this request (Stack or failover).
-    headers.remove("x-openai-actor-authorization");
+    // The client sends the route's image-tool marker with every request, whichever
+    // provider (official accounts included) this one was dispatched to.
+    headers.remove(crate::live::project::codex::ACTOR_AUTHORIZATION_HEADER);
+    if official_passthrough {
+        return;
+    }
     let Some(config) = provider
         .settings_config
         .get("config")

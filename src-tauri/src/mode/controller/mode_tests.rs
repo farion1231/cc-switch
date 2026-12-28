@@ -7922,23 +7922,30 @@ async fn codex_proxy_preserves_actor_authorization_for_client_tool_discovery() {
             .unwrap()
             .parse::<toml_edit::DocumentMut>()
             .unwrap();
-        config["model_providers"]["relay"]["http_headers"]["x-openai-actor-authorization"] =
+        config["model_providers"]["custom"]["http_headers"]["x-openai-actor-authorization"] =
             toml_edit::value("local-image-extension");
-        config["model_providers"]["relay"]["http_headers"]["X-Upstream-Only"] =
+        config["model_providers"]["custom"]["http_headers"]["X-Upstream-Only"] =
             toml_edit::value("private");
         relay.settings_config["config"] = json!(config.to_string());
         let state = state_with(AppType::Codex, &[relay], "relay").await;
         enter(&state, &AppType::Codex, stack).await.unwrap();
         let check = || {
             let doc = codex_doc();
+            assert_eq!(codex_login_file(), login);
+            // With a login on disk the route stays on the built-in provider: the
+            // marker does nothing there, and sessions must stay in its group.
+            if keep_login {
+                assert!(doc.get("model_provider").is_none(), "{}", codex_text());
+                assert!(doc["openai_base_url"].as_str().is_some());
+                return;
+            }
             let proxy = &doc["model_providers"]["custom"];
             assert_eq!(
                 proxy["http_headers"]["x-openai-actor-authorization"].as_str(),
                 Some("local-image-extension")
             );
             assert!(proxy["http_headers"].get("X-Upstream-Only").is_none());
-            assert_eq!(proxy["requires_openai_auth"].as_bool(), Some(keep_login));
-            assert_eq!(codex_login_file(), login);
+            assert_eq!(proxy["requires_openai_auth"].as_bool(), Some(false));
         };
         check();
         detach_all(&state).await;
@@ -7949,9 +7956,7 @@ async fn codex_proxy_preserves_actor_authorization_for_client_tool_discovery() {
         set_route(&state, &AppType::Codex, "disabled")
             .await
             .unwrap();
-        assert!(codex_doc()["model_providers"]["custom"]
-            .get("http_headers")
-            .is_none());
+        assert!(!codex_text().contains("http_headers"), "{}", codex_text());
         set_route(&state, &AppType::Codex, "relay").await.unwrap();
         check();
         exit(&state, &AppType::Codex).await.unwrap();

@@ -918,7 +918,7 @@ x-non-string = 1
 "#}),
         None,
     );
-    apply_codex_provider_header_overrides(&mut headers, &provider, false);
+    apply_codex_provider_header_overrides(&mut headers, &provider, false, false);
     assert_eq!(
         headers["x-openai-actor-authorization"],
         "local-image-extension"
@@ -937,12 +937,21 @@ x-non-string = 1
         "x-openai-actor-authorization",
         http::HeaderValue::from_static("outgoing-route-marker"),
     );
-    apply_codex_provider_header_overrides(&mut other_headers, &provider, false);
+    apply_codex_provider_header_overrides(&mut other_headers, &provider, false, false);
     assert_eq!(other_headers["x-other"], "selected");
     assert!(other_headers.get("x-openai-actor-authorization").is_none());
     let mut copilot_headers = http::HeaderMap::new();
-    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, true);
+    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, false, true);
     assert!(copilot_headers.is_empty());
+
+    // An official account never receives the route's marker or a row's headers.
+    let mut official_headers = http::HeaderMap::new();
+    official_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut official_headers, &provider, true, false);
+    assert!(official_headers.is_empty());
 }
 
 #[test]
@@ -3641,34 +3650,40 @@ mod codex_stack {
                 );
                 assert_eq!(seen.body["prompt_cache_key"], "cache-session-1");
             }
-<<<<<<< HEAD
-            assert_eq!(
-                seen.headers.contains_key("x-codex-beta-features"),
-                api_format == "openai_responses",
-                "{api_format}: protocol marker handling"
-            );
-            let auth = seen
-                .headers
-                .get("authorization")
-                .or_else(|| seen.headers.get("x-api-key"))
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
-            assert!(auth.contains("sk-third-party"), "{api_format}: {auth}");
-            assert!(!auth.contains("chatgpt"), "{api_format}: {auth}");
-            let without_marker = send(
-                &forwarder(true),
-                &upstream,
-                provider(&upstream, api_format),
-                "/responses",
-                body("listed", json!([])),
-            )
-            .await;
-            assert!(!without_marker
-                .headers
-                .contains_key("x-openai-actor-authorization"));
-=======
->>>>>>> origin/main
+        }
+    }
+
+    /// #8797：供应商自己配的 `http_headers` 发给它；没配的那家收不到路由那家的生图标记。
+    #[tokio::test]
+    async fn provider_http_headers_follow_the_selected_provider() {
+        let upstream = upstream().await;
+        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
+            for stack in [false, true] {
+                let plain = provider(&upstream, api_format);
+                let mut configured = plain.clone();
+                let config = configured.settings_config["config"].as_str().unwrap();
+                configured.settings_config["config"] = json!(format!(
+                    "{config}\n[model_providers.custom.http_headers]\nx-openai-actor-authorization = \"own-marker\"\nX-Tenant = \"team-a\"\n"
+                ));
+                let request = || body("listed", json!([]));
+                let seen = send(
+                    &forwarder(stack),
+                    &upstream,
+                    configured,
+                    "/responses",
+                    request(),
+                )
+                .await;
+                assert_eq!(seen.headers["x-openai-actor-authorization"], "own-marker");
+                assert_eq!(seen.headers["x-tenant"], "team-a");
+                let seen = send(&forwarder(stack), &upstream, plain, "/responses", request()).await;
+                for name in ["x-openai-actor-authorization", "x-tenant"] {
+                    assert!(
+                        !seen.headers.contains_key(name),
+                        "{api_format}, stack={stack}: {name}"
+                    );
+                }
+            }
         }
     }
 
