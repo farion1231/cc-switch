@@ -2392,6 +2392,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Authorization)",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY (x-api-key)",
     "anthropicAuthFieldHint": "Wählen Sie den Header, aus dem das Gateway den API-Schlüssel liest. Es wird nur einer gesendet.",
+    "opusToolSearchLabel": "Werkzeugsuche für Opus 5.6",
+    "opusToolSearchHint": "Lädt Werkzeuge bei Bedarf und verkleinert die erste Anfrage. Nur aktivieren, wenn das Gateway defer_loading und tool_reference unterstützt. Danach Codex neu starten und eine neue Sitzung öffnen.",
     "impersonateClaudeCodeLabel": "Claude-Code-Client nachahmen",
     "impersonateClaudeCodeHint": "Aktivieren, wenn das Gateway nur Claude Code akzeptiert: Sendet die Request-Header von Claude Code und setzt dessen Kennung in die erste Zeile des System-Prompts.",
     "maxOutputTokensPlaceholder": "Leer lassen für den Standardwert 32000",

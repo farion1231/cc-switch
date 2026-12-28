@@ -979,6 +979,9 @@ function ProviderFormFull({
   // Emulate the Claude Code client: off by default, enabled only when the user explicitly turns it on (true)
   const [localCodexImpersonateClaudeCode, setLocalCodexImpersonateClaudeCode] =
     useState<boolean>(initialData?.meta?.impersonateClaudeCode === true);
+  const [opusToolSearch, setOpusToolSearch] = useState(
+    initialData?.meta?.codexOpusToolSearch === true,
+  );
 
   // Codex → Anthropic output ceiling override (empty string = use the 32000 default).
   // Kept as a string so the numeric input can be cleared; parsed on save.
@@ -2432,6 +2435,13 @@ function ProviderFormFull({
         localCodexImpersonateClaudeCode
           ? true
           : undefined,
+      codexOpusToolSearch:
+        appId === "codex" &&
+        category !== "official" &&
+        localCodexApiFormat === "anthropic" &&
+        opusToolSearch
+          ? true
+          : undefined,
       // Persist only for codex+anthropic when a positive value was entered
       maxOutputTokens:
         appId === "codex" &&
@@ -3061,6 +3071,8 @@ function ProviderFormFull({
                 onCopilotApiFormatChange={handleCodexCopilotApiFormatChange}
                 anthropicAuthField={localCodexAnthropicAuthField}
                 onAnthropicAuthFieldChange={setLocalCodexAnthropicAuthField}
+                opusToolSearch={opusToolSearch}
+                onOpusToolSearchChange={setOpusToolSearch}
                 impersonateClaudeCode={localCodexImpersonateClaudeCode}
                 onImpersonateClaudeCodeChange={
                   setLocalCodexImpersonateClaudeCode
