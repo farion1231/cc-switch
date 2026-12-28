@@ -789,7 +789,7 @@ describe("UsageScriptModal Copilot quota", () => {
  * provider key and base URL must reach the balance API like they do for Pi.
  */
 describe("UsageScriptModal Oh My Pi credentials", () => {
-  it("passes the omp provider's key and base URL to the balance test", async () => {
+  it("passes the omp provider's key, base URL and proxy to the balance test", async () => {
     const balance = { success: true, data: [{ remaining: 12, unit: "USD" }] };
     const getBalance = vi.fn().mockResolvedValue(balance);
     vi.doMock("@/lib/api/subscription", () => ({
@@ -810,6 +810,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
               apiKey: "sk-omp",
               api: "openai-completions",
             },
+            meta: { proxyUrl: "socks5://127.0.0.1:1080" },
           }}
           appId="omp"
           isOpen
@@ -831,6 +832,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
     expect(getBalance).toHaveBeenCalledWith(
       "https://api.deepseek.com/v1",
       "sk-omp",
+      "socks5://127.0.0.1:1080",
     );
     expect(
       client.getQueryData(providerUsageKeys.script("cc-switch-demo", "omp")),
@@ -897,6 +899,7 @@ describe("UsageScriptModal MiniMax pay-as-you-go", () => {
     expect(getBalance).toHaveBeenCalledWith(
       "https://api.minimax.io/anthropic",
       "admin-test",
+      undefined,
     );
     expect(getCodingPlanQuota).not.toHaveBeenCalled();
 
@@ -990,6 +993,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-dsh",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -1065,6 +1069,7 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-workbuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -1125,6 +1130,7 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-codebuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -1206,6 +1212,7 @@ describe.each([
         expect(getBalance).toHaveBeenCalledWith(
           "https://api.deepseek.com/v1",
           apiKey,
+          undefined,
         );
       } finally {
         getBalance.mockRestore();

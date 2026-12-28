@@ -573,6 +573,7 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
             true, // streaming
             true, // preserve_exact_header_case → hyper path
             None,
+            None,
         ),
     )
     .await
@@ -6817,6 +6818,7 @@ mod system_proxy_quit {
                 streaming,
                 false, // preserve_exact_header_case → pooled reqwest path
                 None,
+                None,
             )
             .await
     }
@@ -6919,6 +6921,39 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+
+    /// 全局未配置代理、但供应商配置了代理且代理不通时，同样不能触发系统代理候选重试而静默直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_provider_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(None).expect("clear global proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = forwarder
+            .send_upstream(
+                &url,
+                "upstream",
+                &http::Method::POST,
+                http::HeaderMap::new(),
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                false,
+                false, // preserve_exact_header_case → pooled reqwest path
+                None,
+                Some("socks5://127.0.0.1:1"),
+            )
+            .await
+            .err()
+            .expect("provider proxy is unreachable");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the provider proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
 }
 
 /// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
@@ -7014,6 +7049,7 @@ mod request_compression {
                 body,
                 true,
                 false,
+                None,
                 None,
             )
             .await
@@ -7190,6 +7226,7 @@ mod request_compression {
                 large.clone(),
                 true,
                 false,
+                None,
                 None,
             )
             .await

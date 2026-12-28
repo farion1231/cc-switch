@@ -243,7 +243,7 @@ pub(crate) async fn query_kimi_at(
     base_url: &str,
     token: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
     let api_key = token;
 
     let request = client
@@ -485,7 +485,7 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<CodingPlanOutcome,
 
 /// 拆出 url 参数便于用本地 server 测试鉴权失败 / 没有套餐两条路径。
 async fn query_zhipu_at(url: &str, api_key: &str) -> Result<CodingPlanOutcome, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(url);
     let request = client
         .get(url)
         .header("Authorization", api_key) // 注意：智谱不加 Bearer 前缀
@@ -595,7 +595,7 @@ fn is_minimax_payg_key(api_key: &str) -> bool {
 }
 
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
 
     // 额度接口只在 api.minimaxi.com / api.minimax.io 有公开出处；国内新推理域名
     // api.minimax.cn 未见该接口文档，沿用旧域名（同一账号体系与 Key）
@@ -653,7 +653,7 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
 // ── ZenMux ──────────────────────────────────────────────────
 
 async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
 
     let request = client
         .get(base_url)
@@ -884,7 +884,7 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
 
     // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
@@ -978,7 +978,7 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_ollama_cloud(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     let request = client
         .get("https://ollama.com/api/balance")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1079,7 +1079,7 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     let request = client
         .get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1166,7 +1166,7 @@ async fn query_openkodo(api_key: &str) -> Result<SubscriptionQuota, String> {
 }
 
 async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(url);
     let request = client
         .get(url)
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1411,7 +1411,7 @@ fn parse_command_code_quota(
 }
 
 async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
 
     let whoami = match fetch_command_code_json(
         &client,
@@ -1699,7 +1699,7 @@ async fn volcengine_openapi_call(
     secret_access_key: &str,
     action: &str,
 ) -> VolcCall {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     // canonical query 同时用于签名与实际 URL，确保两者逐字一致（否则签名不匹配）。
     let canonical_query = volcengine_canonical_query(action, region);
     let url = format!("https://{VOLCENGINE_OPENAPI_HOST}/?{canonical_query}");
@@ -2018,7 +2018,7 @@ async fn query_zhipu_team_at(
     organization_id: &str,
     project_id: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(quota_url_base);
     let url = format!("{quota_url_base}?type=2");
 
     let request = client

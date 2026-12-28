@@ -2807,6 +2807,7 @@ impl RequestForwarder {
                 request_is_streaming,
                 preserve_exact_header_case,
                 auto_deadline,
+                provider.proxy_url(),
             )
             .await?;
 
@@ -2854,6 +2855,7 @@ impl RequestForwarder {
                             request_is_streaming,
                             preserve_exact_header_case,
                             auto_deadline,
+                            provider.proxy_url(),
                         )
                         .await?;
                 }
@@ -2909,6 +2911,7 @@ impl RequestForwarder {
                         request_is_streaming,
                         preserve_exact_header_case,
                         auto_deadline,
+                        provider.proxy_url(),
                     )
                     .await?;
             }

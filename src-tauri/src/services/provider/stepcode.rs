@@ -84,6 +84,7 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
         usage_script: meta.usage_script,
         is_partner: meta.is_partner,
         partner_promotion_key: meta.partner_promotion_key,
+        proxy_url: if official { None } else { meta.proxy_url },
         auth_binding: if official { meta.auth_binding } else { None },
         ..Default::default()
     });
@@ -775,5 +776,58 @@ mod tests {
         assert_defs(Some("mixed"), Some("step-5"));
         Svc::set_stepcode_default_model(&s, "step", Some("step-3.5-flash")).unwrap();
         assert_defs(Some("step"), Some("step-3.5-flash"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn provider_proxy_survives_add_update_and_usage_metadata_save() {
+        let _clean = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_a, s) = env();
+        let proxy = "socks5://user:pass@127.0.0.1:1080";
+        let saved_proxy = |state: &AppState, id: &str| {
+            state
+                .db
+                .get_provider_by_id(id, &APP)
+                .unwrap()
+                .unwrap()
+                .meta
+                .and_then(|meta| meta.proxy_url)
+        };
+
+        let mut provider = p_id("custom-proxy");
+        provider.meta = Some(ProviderMeta {
+            proxy_url: Some(proxy.into()),
+            custom_user_agent: Some("dropped".into()),
+            ..Default::default()
+        });
+        Svc::add(&s, APP, provider.clone(), true).unwrap();
+        assert_eq!(saved_proxy(&s, "custom-proxy").as_deref(), Some(proxy));
+
+        provider.settings_config["models"][0]["id"] = json!("model-b");
+        Svc::update(&s, APP, None, provider).unwrap();
+        assert_eq!(saved_proxy(&s, "custom-proxy").as_deref(), Some(proxy));
+
+        let script = serde_json::from_value(json!({
+            "enabled": true,
+            "language": "javascript",
+            "code": "return {}",
+        }))
+        .unwrap();
+        Svc::update_pi_usage_script(&s, APP, "custom-proxy", script).unwrap();
+        assert_eq!(saved_proxy(&s, "custom-proxy").as_deref(), Some(proxy));
+        assert_eq!(
+            s.db.get_provider_by_id("custom-proxy", &APP)
+                .unwrap()
+                .unwrap()
+                .meta
+                .unwrap()
+                .custom_user_agent,
+            None
+        );
+
+        let mut off = official_card("off-proxy", Some("acc-1"));
+        off.meta.as_mut().unwrap().proxy_url = Some(proxy.into());
+        Svc::add(&s, APP, off, true).unwrap();
+        assert_eq!(saved_proxy(&s, "off-proxy"), None);
     }
 }
