@@ -198,16 +198,20 @@ fn speed_estimate_eligible_sql(alias: &str) -> String {
     )
 }
 
-/// 能减首字的估算行（和前端 `getEstimatedGenerationMs` 同口径）：在上面的条件之外，还要
-/// 推得出首字。只限 Claude Code 和 Codex：它们的首字从思考开始算，减掉的只是等待。
+/// 估算速度能减首字的来源。只限 Claude Code 和 Codex：它们的首字从思考开始算，减掉的只是等待。
 /// 🔴 别的来源没核实过之前不要加进来：Antigravity 的首字含整段隐藏思考，而输出 token
 /// 也含思考，减了会虚高几十倍。
+pub const FIRST_TOKEN_DEDUCTIBLE_SOURCES: [&str; 2] = ["session_log", "codex_session"];
+
+/// 能减首字的估算行（和前端 `getEstimatedGenerationMs` 同口径）：在上面的条件之外，还要
+/// 推得出首字，且来源在 [`FIRST_TOKEN_DEDUCTIBLE_SOURCES`] 里。
 fn speed_estimate_generation_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     let eligible = speed_estimate_eligible_sql(alias);
+    let [claude, codex] = FIRST_TOKEN_DEDUCTIBLE_SOURCES;
     format!(
         "{eligible} \
-         AND {data_source} IN ('session_log', 'codex_session') \
+         AND {data_source} IN ('{claude}', '{codex}') \
          AND {alias}.first_token_ms >= 0 \
          AND ({alias}.latency_ms - {alias}.first_token_ms) >= {SPEED_MIN_GENERATION_MS} \
          AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * ({alias}.latency_ms - {alias}.first_token_ms)"
@@ -1801,17 +1805,49 @@ impl Database {
             return Ok(stats);
         }
 
+        Self::calendar_day_stats_on_conn(&conn, &filter, start_ts, end_ts)
+    }
+
+    /// 按自然日汇总，导出的每日统计用。和 [`Self::get_daily_trends`] 不同：范围不超过
+    /// 24 小时也按天出、也读日聚合，所以明细已被清理的单日不会变成 0。
+    pub fn get_calendar_day_stats(
+        &self,
+        start_ts: i64,
+        end_ts: i64,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<DailyStats>, AppError> {
+        if start_ts > end_ts {
+            return Ok(Vec::new());
+        }
+        let conn = lock_conn!(self.conn);
+        let filter = UsageFilter {
+            app_type,
+            provider_name,
+            model,
+            pricing: OnceCell::new(),
+        };
+        Self::calendar_day_stats_on_conn(&conn, &filter, start_ts, end_ts)
+    }
+
+    fn calendar_day_stats_on_conn(
+        conn: &Connection,
+        filter: &UsageFilter<'_>,
+        start_ts: i64,
+        end_ts: i64,
+    ) -> Result<Vec<DailyStats>, AppError> {
         let start_day = local_datetime_from_timestamp(start_ts)?.date_naive();
         let end_day = local_datetime_from_timestamp(end_ts)?.date_naive();
         let bucket_count = (end_day.signed_duration_since(start_day).num_days() + 1) as usize;
 
         let mut extra = SqlWhere::default();
-        filter.push_to(&conn, &mut extra, "l", "p")?;
+        filter.push_to(conn, &mut extra, "l", "p")?;
         let (extra_filter, extra_params) = extra.into_and();
         let detail_join = filter.join("l", "p");
 
         let effective_filter =
-            effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
+            effective_usage_log_filter_for_range(conn, "l", Some(start_ts), Some(end_ts))?;
         let fresh_input = fresh_input_sql("l");
         let detail_sql = format!(
             "SELECT
@@ -1863,8 +1899,7 @@ impl Database {
         }
 
         let rollup_bounds = compute_rollup_date_bounds(Some(start_ts), Some(end_ts))?;
-        let (rollup_where, rollup_params) =
-            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+        let (rollup_where, rollup_params) = filter.rollup_where(conn, &rollup_bounds)?.into_where();
         let rollup_join = filter.join("r", "p2");
 
         let fresh_input_rollup = fresh_input_sql("r");
@@ -2489,21 +2524,25 @@ impl Database {
     where
         F: FnMut(RequestLogDetail) -> Result<(), AppError>,
     {
-        const BATCH_SIZE: i64 = 1_000;
-        // 条件与绑定参数只算一次；随后按 (created_at, request_id) 游标分批读取，
+        const BATCH_SIZE: usize = 1_000;
+        // 跨源去重要扫一遍整个范围，所以只在取编号时做一次；之后按主键分批取明细。
         // 每批取完立刻释放全局连接锁，在锁外完成格式化与写盘。
-        let (base_where, base_params) = {
+        let request_ids: Vec<String> = {
             let conn = lock_conn!(self.conn);
-            build_request_log_conditions(&conn, filters)?.into_where()
-        };
-        let where_clause = if base_where.is_empty() {
-            "WHERE 1 = 1".to_string()
-        } else {
-            base_where
+            let (where_clause, params) = build_request_log_conditions(&conn, filters)?.into_where();
+            let mut stmt = conn.prepare(&format!(
+                "SELECT l.request_id FROM proxy_request_logs l
+                 LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
+                 {where_clause}
+                 ORDER BY l.created_at DESC, l.request_id DESC"
+            ))?;
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+            let rows = stmt.query_map(refs.as_slice(), |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
         };
         let pname = provider_name_coalesce("l", "p");
         let fresh_input = fresh_input_sql("l");
-        let select_prefix = format!(
+        let batch_sql = format!(
             "SELECT l.request_id, l.provider_id, {pname} as provider_name, l.app_type, l.model,
                     l.request_model, l.cost_multiplier,
                     l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
@@ -2514,53 +2553,22 @@ impl Database {
                     l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
-             {where_clause}"
-        );
-        let first_sql =
-            format!("{select_prefix} ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?");
-        let next_sql = format!(
-            "{select_prefix} AND (l.created_at < ? OR (l.created_at = ? AND l.request_id < ?)) \
-             ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?"
+             WHERE l.request_id IN (SELECT value FROM json_each(?1))
+             ORDER BY l.created_at DESC, l.request_id DESC"
         );
         let mut count = 0u64;
-        let mut cursor: Option<(i64, String)> = None;
-        loop {
+        for ids in request_ids.chunks(BATCH_SIZE) {
+            let ids = serde_json::to_string(ids)
+                .map_err(|error| AppError::Database(format!("序列化请求编号失败: {error}")))?;
             let batch: Vec<RequestLogDetail> = {
                 let conn = lock_conn!(self.conn);
-                let mut stmt = conn.prepare(if cursor.is_some() {
-                    &next_sql
-                } else {
-                    &first_sql
-                })?;
-                let limit = BATCH_SIZE;
-                let mut refs: Vec<&dyn rusqlite::ToSql> =
-                    base_params.iter().map(|param| param.as_ref()).collect();
-                if let Some((created_at, request_id)) = cursor.as_ref() {
-                    refs.push(created_at);
-                    refs.push(created_at);
-                    refs.push(request_id);
-                }
-                refs.push(&limit);
-                let mut rows = stmt.query(refs.as_slice())?;
-                let mut batch = Vec::with_capacity(BATCH_SIZE as usize);
-                while let Some(row) = rows.next()? {
-                    batch.push(row_to_request_log_detail(row)?);
-                }
-                batch
+                let mut stmt = conn.prepare_cached(&batch_sql)?;
+                let rows = stmt.query_map([ids], row_to_request_log_detail)?;
+                rows.collect::<Result<_, _>>()?
             };
-            if batch.is_empty() {
-                break;
-            }
-            let full_batch = batch.len() == BATCH_SIZE as usize;
-            if let Some(last) = batch.last() {
-                cursor = Some((last.created_at, last.request_id.clone()));
-            }
             for log in batch {
                 visitor(log)?;
                 count += 1;
-            }
-            if !full_batch {
-                break;
             }
         }
         Ok(count)

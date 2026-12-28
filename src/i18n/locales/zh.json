@@ -2337,7 +2337,7 @@
       "scopeAll": "本地所有可用历史记录",
       "scopeAllHint": "忽略当前应用、供应商、模型、状态与时间筛选条件。",
       "currentFilters": "当前筛选",
-      "privacyNote": "仅在本地导出。不会包含 API Key、提示词、请求正文和响应正文；错误信息会自动脱敏。",
+      "privacyNote": "仅在本地导出。不会包含 API Key、提示词和请求正文；错误信息一列是供应商返回的报错原文，其中的密钥会自动去掉。",
       "action": "导出",
       "exporting": "正在导出…",
       "success": "已导出 {{count}} 条请求记录到 {{path}}",

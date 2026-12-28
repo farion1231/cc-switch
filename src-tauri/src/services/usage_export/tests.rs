@@ -511,7 +511,19 @@ fn output_speed_matches_frontend_eligibility() {
     session.output_tokens = 300;
     session.latency_ms = 2_000;
     let estimated = output_speed(&session).expect("estimated speed");
-    assert!((estimated - 150.0).abs() < f64::EPSILON);
+    // 会话日志推得出首字时减掉首字，和页面一致：300 / (2.0 - 0.4)
+    assert!((estimated - 187.5).abs() < f64::EPSILON);
+
+    // 首字没核实过的来源、推不出首字、减完太短的，都用整段耗时
+    let mut other_source = session.clone();
+    other_source.data_source = Some("agy_session".into());
+    assert_eq!(output_speed(&other_source), Some(150.0));
+    let mut no_first_token = session.clone();
+    no_first_token.first_token_ms = None;
+    assert_eq!(output_speed(&no_first_token), Some(150.0));
+    let mut too_short = session.clone();
+    too_short.first_token_ms = Some(1_950);
+    assert_eq!(output_speed(&too_short), Some(150.0));
 
     let mut session_small = session.clone();
     session_small.output_tokens = 199;
@@ -760,7 +772,7 @@ fn xlsx_workbook_has_all_sheets_and_typed_cells() {
     assert!(entries["xl/styles.xml"].contains("formatCode=\"0.000000\""));
     assert!(entries["xl/styles.xml"].contains("numFmtId=\"10\""));
     assert!(entries["xl/styles.xml"].contains("numFmtId=\"2\""));
-    assert!(entries["xl/styles.xml"].contains("cellXfs count=\"6\""));
+    assert!(entries["xl/styles.xml"].contains("cellXfs count=\"8\""));
 
     let overview = &entries["xl/worksheets/sheet1.xml"];
     assert!(overview.contains("Total Requests"));
@@ -798,7 +810,7 @@ fn xlsx_workbook_has_all_sheets_and_typed_cells() {
     assert!(models.contains("priced-model"));
 
     let daily = &entries["xl/worksheets/sheet5.xml"];
-    assert!(daily.contains("Date / Time"));
+    assert!(daily.contains(">Date<"));
 
     let info = &entries["xl/worksheets/sheet6.xml"];
     assert!(info.contains("CC Switch"));
@@ -821,7 +833,7 @@ fn xlsx_export_handles_empty_database() {
     assert!(logs.contains("<autoFilter ref=\"A1:AH1\"/>"));
     assert!(!logs.contains("<row r=\"2\">"));
     let daily = &entries["xl/worksheets/sheet5.xml"];
-    assert!(daily.contains("Date / Time"));
+    assert!(daily.contains(">Date<"));
     assert!(!daily.contains("<row r=\"2\">"));
 }
 
@@ -846,12 +858,15 @@ fn xlsx_daily_statistics_uses_earliest_record_when_range_is_unbounded() {
     let (count, entries) = write_xlsx_bytes(&db, &filters);
     assert_eq!(count, 1);
     let daily = &entries["xl/worksheets/sheet5.xml"];
-    let expected_day = local_datetime(ts).unwrap().format("%Y-%m-%d").to_string();
+    let expected_day = local_datetime(ts).unwrap().date_naive();
+    let expected_cell = format!(
+        "<c r=\"A2\" s=\"7\"><v>{}</v></c>",
+        excel_serial(expected_day.and_time(NaiveTime::MIN))
+    );
     assert!(
-        daily.contains(&expected_day),
+        daily.contains(&expected_cell),
         "daily sheet should start at the earliest record, got: {daily}"
     );
-    assert!(!daily.contains("1970-01-01"));
 }
 
 #[test]
@@ -995,4 +1010,48 @@ fn export_visitor_runs_without_holding_database_lock() {
         .unwrap();
     assert_eq!(count, 2);
     assert_eq!(visited, 2);
+}
+
+#[test]
+fn xlsx_writes_real_date_cells() {
+    // Excel 自己的值：2026-12-01 是 46357，中午是 0.5
+    let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    assert_eq!(excel_serial(day.and_time(NaiveTime::MIN)), 46_357.0);
+
+    let db = Database::memory().unwrap();
+    insert_log(
+        &db,
+        &LogFixture {
+            created_at: local_ts(2026, 12, 1, 12, 0, 0),
+            ..LogFixture::default()
+        },
+    );
+    let (_, entries) = write_xlsx_bytes(&db, &LogFilters::default());
+    assert!(entries["xl/worksheets/sheet2.xml"].contains("<c r=\"A2\" s=\"6\"><v>46357.5</v></c>"));
+    assert!(entries["xl/styles.xml"].contains("formatCode=\"yyyy-mm-dd hh:mm:ss\""));
+}
+
+#[test]
+fn daily_statistics_cover_a_single_day_already_pruned_into_rollups() {
+    let db = Database::memory().unwrap();
+    {
+        let conn = db.conn.lock().expect("lock test database");
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                date, app_type, provider_id, model, request_count, success_count,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                total_cost_usd, avg_latency_ms
+            ) VALUES ('2026-09-17', 'claude', 'prov-a', 'm', 595, 595, 10, 20, 0, 0, '1.5', 0)",
+            [],
+        )
+        .unwrap();
+    }
+    let filters = LogFilters {
+        start_date: Some(local_ts(2026, 9, 17, 0, 0, 0)),
+        end_date: Some(local_ts(2026, 9, 17, 23, 59, 59)),
+        ..LogFilters::default()
+    };
+    let stats = collect_daily_stats(&db, &filters, Local::now()).unwrap();
+    assert_eq!(stats.len(), 1, "one calendar day, not hourly buckets");
+    assert_eq!(stats[0].request_count, 595);
 }

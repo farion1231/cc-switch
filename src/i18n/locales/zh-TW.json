@@ -2337,7 +2337,7 @@
       "scopeAll": "本機所有可用的歷史記錄",
       "scopeAllHint": "忽略目前的應用程式、供應商、模型、狀態與時間篩選條件。",
       "currentFilters": "目前篩選",
-      "privacyNote": "僅在本機匯出。不會包含 API Key、提示詞、請求內文與回應內文；錯誤訊息會自動遮蔽。",
+      "privacyNote": "僅在本機匯出。不會包含 API Key、提示詞與請求內文；錯誤訊息一欄是供應商回傳的錯誤原文，其中的金鑰會自動移除。",
       "action": "匯出",
       "exporting": "正在匯出…",
       "success": "已匯出 {{count}} 筆請求記錄至 {{path}}",

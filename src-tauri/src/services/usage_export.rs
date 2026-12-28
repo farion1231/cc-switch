@@ -10,7 +10,7 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
@@ -23,8 +23,9 @@ use crate::services::sql_helpers::{
 };
 use crate::services::usage_stats::{
     DailyStats, LogFilters, ModelStats, ProviderStats, RequestLogDetail, UsageSummary,
-    SPEED_ESTIMATE_MIN_DURATION_MS, SPEED_ESTIMATE_MIN_OUTPUT_TOKENS, SPEED_MAX_TPS,
-    SPEED_MIN_GENERATION_MS, SPEED_MIN_OUTPUT_TOKENS,
+    FIRST_TOKEN_DEDUCTIBLE_SOURCES, SPEED_ESTIMATE_MIN_DURATION_MS,
+    SPEED_ESTIMATE_MIN_OUTPUT_TOKENS, SPEED_MAX_TPS, SPEED_MIN_GENERATION_MS,
+    SPEED_MIN_OUTPUT_TOKENS,
 };
 
 /// Excel 单工作表最大数据行数（含表头共 1,048,576 行）。
@@ -222,6 +223,9 @@ pub(crate) enum ExportCell {
     /// 0–1 的比例，Excel 里以百分比格式显示，CSV 里写小数。
     Percent(f64),
     Bool(bool),
+    /// 本地时间（Unix 秒）：Excel 里是真正的日期单元格，CSV 里写带时区的 ISO 8601。
+    DateTime(i64),
+    Date(NaiveDate),
 }
 
 type ExportRow = Vec<ExportCell>;
@@ -316,6 +320,8 @@ fn write_csv_row(out: &mut String, cells: &[ExportCell]) {
             ExportCell::Decimal2(value) => out.push_str(&format_number(*value)),
             ExportCell::Percent(value) => out.push_str(&format!("{value:.6}")),
             ExportCell::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            ExportCell::DateTime(ts) => out.push_str(&format_local_timestamp(*ts)),
+            ExportCell::Date(date) => out.push_str(&date.to_string()),
         }
     }
     out.push_str("\r\n");
@@ -439,7 +445,21 @@ fn output_speed(log: &RequestLogDetail) -> Option<f64> {
         {
             return None;
         }
-        let tps = output as f64 / (latency as f64 / 1000.0);
+        // 和前端 `getEstimatedGenerationMs` 同口径：推得出首字的减掉首字，否则用整段耗时
+        let generation_ms = log
+            .first_token_ms
+            .filter(|_| {
+                log.data_source
+                    .as_deref()
+                    .is_some_and(|source| FIRST_TOKEN_DEDUCTIBLE_SOURCES.contains(&source))
+            })
+            .and_then(|first_token_ms| latency.checked_sub(first_token_ms))
+            .filter(|ms| {
+                *ms >= SPEED_MIN_GENERATION_MS as u64
+                    && u128::from(output) * 1000
+                        <= u128::from(SPEED_MAX_TPS as u64) * u128::from(*ms)
+            });
+        let tps = output as f64 / (generation_ms.unwrap_or(latency) as f64 / 1000.0);
         return (tps.is_finite() && tps > 0.0).then_some(tps);
     }
 
@@ -475,7 +495,7 @@ fn request_log_cells(log: &RequestLogDetail) -> ExportRow {
         .unwrap_or("proxy");
 
     vec![
-        ExportCell::Text(format_local_timestamp(log.created_at)),
+        ExportCell::DateTime(log.created_at),
         ExportCell::Text(log.app_type.clone()),
         ExportCell::Text(
             log.provider_name
@@ -605,6 +625,14 @@ pub(crate) fn format_local_timestamp(ts: i64) -> String {
     local_datetime(ts)
         .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S%:z").to_string())
         .unwrap_or_else(|| ts.to_string())
+}
+
+/// Excel 的日期序列号：1899-12-30 起的天数，按本地时间算（Excel 没有时区概念）。
+fn excel_serial(local: NaiveDateTime) -> f64 {
+    let epoch = NaiveDate::from_ymd_opt(1899, 12, 30)
+        .unwrap_or_default()
+        .and_time(NaiveTime::MIN);
+    local.signed_duration_since(epoch).num_seconds() as f64 / 86_400.0
 }
 
 fn format_file_date(ts: i64) -> Option<String> {
@@ -861,6 +889,21 @@ fn write_row_xml<W: Write>(
                     format_number(*value)
                 )?;
             }
+            ExportCell::DateTime(ts) => match local_datetime(*ts) {
+                Some(local) => write!(
+                    writer,
+                    "<c r=\"{reference}\" s=\"6\"><v>{}</v></c>",
+                    excel_serial(local.naive_local())
+                )?,
+                None => write!(writer, "<c r=\"{reference}\"><v>{ts}</v></c>")?,
+            },
+            ExportCell::Date(date) => {
+                write!(
+                    writer,
+                    "<c r=\"{reference}\" s=\"7\"><v>{}</v></c>",
+                    excel_serial(date.and_time(NaiveTime::MIN))
+                )?;
+            }
             ExportCell::Bool(value) => {
                 write!(
                     writer,
@@ -950,7 +993,7 @@ fn workbook_rels_xml(sheet_count: usize) -> String {
 
 const ROOT_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
 
-const STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.000000\"/></numFmts><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE8E8E8\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"6\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/><xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"2\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>";
+const STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"0.000000\"/><numFmt numFmtId=\"165\" formatCode=\"yyyy-mm-dd hh:mm:ss\"/><numFmt numFmtId=\"166\" formatCode=\"yyyy-mm-dd\"/></numFmts><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE8E8E8\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"8\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/><xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"2\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"166\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>";
 
 // ─── 各工作表 ────────────────────────────────────────────────
 
@@ -1168,7 +1211,9 @@ fn daily_table(stats: &[DailyStats]) -> SheetTable {
                 + stat.total_cache_creation_tokens
                 + stat.total_cache_read_tokens;
             vec![
-                ExportCell::Text(stat.date.clone()),
+                DateTime::parse_from_rfc3339(&stat.date)
+                    .map(|day| ExportCell::Date(day.date_naive()))
+                    .unwrap_or_else(|_| ExportCell::Text(stat.date.clone())),
                 ExportCell::Integer(stat.request_count),
                 ExportCell::Integer(stat.total_input_tokens),
                 ExportCell::Integer(stat.total_output_tokens),
@@ -1181,7 +1226,7 @@ fn daily_table(stats: &[DailyStats]) -> SheetTable {
         .collect();
     SheetTable {
         headers: &[
-            "Date / Time",
+            "Date",
             "Request Count",
             "Input Tokens (Fresh)",
             "Output Tokens",
@@ -1190,7 +1235,7 @@ fn daily_table(stats: &[DailyStats]) -> SheetTable {
             "Real Total Tokens",
             "Total Cost (USD)",
         ],
-        widths: &[28.0, 14.0, 18.0, 16.0, 16.0, 16.0, 18.0, 16.0],
+        widths: &[14.0, 14.0, 18.0, 16.0, 16.0, 16.0, 18.0, 16.0],
         rows,
     }
 }
@@ -1224,6 +1269,10 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
             format_local_timestamp(meta.exported_at.timestamp()),
         ),
         ("Timezone", utc_offset_label(meta.exported_at)),
+        (
+            "Date Cells",
+            "Timestamp and Date cells hold local time in the timezone above; Date groups by local calendar day".to_string(),
+        ),
         ("Export Scope", scope.to_string()),
         ("Range Start", range_start),
         ("Range End", range_end),
@@ -1266,11 +1315,11 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         ),
         (
             "Performance Notes",
-            "Rows with Performance Estimated = true have timing derived from session log timestamps; exact and estimated speeds stay separate in statistics".to_string(),
+            "Rows with Performance Estimated = true have timing derived from session log timestamps; as on the usage page, their speed excludes the first-token wait when it is known (Claude Code and Codex); exact and estimated speeds stay separate in statistics".to_string(),
         ),
         (
             "Cache Write Notes",
-            "Cache Write Tokens is blank for apps that do not report cache writes (gemini, grokbuild); cache-write coverage is partial for pi, omp, mcode, kimi, workbuddy and codebuddy".to_string(),
+            "Cache Write Tokens is blank for apps that do not report cache writes (gemini, grokbuild); cache-write coverage is partial for pi, omp, stepcode, mcode, kimi, workbuddy and codebuddy".to_string(),
         ),
         (
             "Application Notes",
@@ -1278,7 +1327,7 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         ),
         (
             "Pricing Tier Notes",
-            "Pricing Tier lists Codex surcharges (fast and/or long_context) when recorded or derivable from the row".to_string(),
+            "Pricing Tier lists Codex surcharges (fast, ultrafast_x3, ultrafast_x6, long_context) and DeepSeek time-of-day pricing (peak, off_peak) when recorded or derivable from the row".to_string(),
         ),
         (
             "Coverage Notes",
@@ -1286,7 +1335,7 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
         ),
         (
             "Sensitive Data",
-            "API keys, prompts, request bodies and response bodies are never exported; error messages are redacted".to_string(),
+            "API keys, prompts and request bodies are never exported; Error Message holds the error text returned by the provider with credentials removed".to_string(),
         ),
     ];
     let mut rows: Vec<ExportRow> = info_rows
@@ -1317,9 +1366,9 @@ fn collect_daily_stats(
     let Some(start_ts) = start_ts else {
         return Ok(Vec::new());
     };
-    db.get_daily_trends(
-        Some(start_ts),
-        Some(end_ts),
+    db.get_calendar_day_stats(
+        start_ts,
+        end_ts,
         filters.app_type.as_deref(),
         filters.provider_name.as_deref(),
         filters.model.as_deref(),

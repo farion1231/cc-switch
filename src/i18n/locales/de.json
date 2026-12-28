@@ -2337,7 +2337,7 @@
       "scopeAll": "Alle verfügbaren historischen Datensätze",
       "scopeAllHint": "Ignoriert die aktuellen Filter für App, Anbieter, Modell, Status und Zeitraum.",
       "currentFilters": "Aktuelle Filter",
-      "privacyNote": "Nur lokaler Export. API-Schlüssel, Prompts, Anfrage- und Antwortinhalte werden nie einbezogen; Fehlermeldungen werden redigiert.",
+      "privacyNote": "Nur lokaler Export. API-Schlüssel, Prompts und Anfrageinhalte werden nie einbezogen. Die Spalte mit Fehlermeldungen enthält den ursprünglichen Fehlertext des Anbieters; Zugangsdaten werden daraus entfernt.",
       "action": "Exportieren",
       "exporting": "Wird exportiert…",
       "success": "{{count}} Anfragedatensätze nach {{path}} exportiert",

@@ -220,8 +220,9 @@ pub async fn export_usage_data<R: tauri::Runtime>(
     Ok(Some(result))
 }
 
-/// 保存对话框筛选器不强制扩展名：没带正确扩展名时补上。
-fn ensure_export_extension(mut path: std::path::PathBuf, extension: &str) -> std::path::PathBuf {
+/// 保存对话框筛选器不强制扩展名：没带正确扩展名时补上。补完的名字用户没在对话框里确认过，
+/// 撞上已有文件就换一个，不覆盖。
+fn ensure_export_extension(path: std::path::PathBuf, extension: &str) -> std::path::PathBuf {
     let already_has = path
         .extension()
         .and_then(|value| value.to_str())
@@ -233,8 +234,13 @@ fn ensure_export_extension(mut path: std::path::PathBuf, extension: &str) -> std
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "usage-export".to_string());
-    path.set_file_name(format!("{file_name}.{extension}"));
-    path
+    let mut candidate = path.with_file_name(format!("{file_name}.{extension}"));
+    let mut index = 1;
+    while candidate.exists() {
+        candidate = path.with_file_name(format!("{file_name} ({index}).{extension}"));
+        index += 1;
+    }
+    candidate
 }
 
 #[tauri::command]
@@ -469,6 +475,17 @@ mod tests {
         assert_eq!(
             ensure_export_extension(std::path::PathBuf::from("usage.txt"), "xlsx"),
             std::path::PathBuf::from("usage.txt.xlsx")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("usage.csv"), b"keep me").unwrap();
+        assert_eq!(
+            ensure_export_extension(dir.path().join("usage"), "csv"),
+            dir.path().join("usage (1).csv")
+        );
+        assert_eq!(
+            ensure_export_extension(dir.path().join("usage.csv"), "csv"),
+            dir.path().join("usage.csv")
         );
     }
 

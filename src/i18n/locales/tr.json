@@ -2269,7 +2269,7 @@
       "scopeAll": "Mevcut tüm geçmiş kayıtlar",
       "scopeAllHint": "Geçerli uygulama, sağlayıcı, model, durum ve zaman filtrelerini yok sayar.",
       "currentFilters": "Geçerli filtreler",
-      "privacyNote": "Yalnızca yerel olarak dışa aktarılır. API anahtarları, istemler, istek ve yanıt gövdeleri asla dahil edilmez; hata mesajları maskelenir.",
+      "privacyNote": "Yalnızca yerel olarak dışa aktarılır. API anahtarları, istemler ve istek gövdeleri asla dahil edilmez. Hata mesajı sütunu, sağlayıcının döndürdüğü özgün hata metnini içerir; kimlik bilgileri bu metinden çıkarılır.",
       "action": "Dışa aktar",
       "exporting": "Dışa aktarılıyor…",
       "success": "{{count}} istek kaydı {{path}} konumuna dışa aktarıldı",

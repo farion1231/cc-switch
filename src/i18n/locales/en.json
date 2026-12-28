@@ -2337,7 +2337,7 @@
       "scopeAll": "All available historical records",
       "scopeAllHint": "Ignores the current app, provider, model, status, and time filters.",
       "currentFilters": "Current filters",
-      "privacyNote": "Exported locally only. API keys, prompts, request bodies, and response bodies are never included; error messages are redacted.",
+      "privacyNote": "Exported locally only. API keys, prompts, and request bodies are never included. The error message column holds the original error text returned by the provider, with credentials removed.",
       "action": "Export",
       "exporting": "Exporting…",
       "success": "Exported {{count}} request records to {{path}}",
