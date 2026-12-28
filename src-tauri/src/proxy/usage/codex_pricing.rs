@@ -4,10 +4,12 @@
 
 use super::calculator::ModelPricing;
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Which speed tier a Codex request ran on, from its `service_tier`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum SpeedTier {
     #[default]
     Standard,
@@ -16,6 +18,21 @@ pub(crate) enum SpeedTier {
 }
 
 impl SpeedTier {
+    /// Read the speed part of a stored pricing label, independent of context length
+    /// and the Ultrafast rate in effect when the request ran.
+    pub(crate) fn from_pricing_tier(label: &str) -> Option<Self> {
+        let mut speed = Self::Standard;
+        for part in label.split(',') {
+            match part {
+                "" | "long_context" => {}
+                "fast" => speed = Self::Fast,
+                "ultrafast_x3" | "ultrafast_x6" => speed = Self::Ultrafast,
+                _ => return None,
+            }
+        }
+        Some(speed)
+    }
+
     fn parse(tier: Option<&str>) -> Self {
         match tier {
             Some("priority" | "fast") => Self::Fast,

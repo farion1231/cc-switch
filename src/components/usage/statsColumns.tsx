@@ -4,6 +4,11 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { HelpTip } from "@/components/ui/help-tip";
 import { MetricHelpBody } from "./MetricHelpBody";
 import { cn } from "@/lib/utils";
+import type {
+  CodexSpeedTier,
+  ModelStats,
+  OutputSpeedTotals,
+} from "@/types/usage";
 import {
   fmtInt,
   formatFirstTokenSeconds,
@@ -127,11 +132,7 @@ export function CacheHitRateCell({
 }
 
 /** 供应商 / 模型统计行共有的速度分子分母与首字中位数（后端只统计满足条件的明细请求）。 */
-export interface SpeedTotals {
-  speedOutputTokens?: number;
-  speedGenerationMs?: number;
-  estSpeedOutputTokens?: number;
-  estSpeedDurationMs?: number;
+export interface SpeedTotals extends OutputSpeedTotals {
   firstTokenMedianMs?: number | null;
   estFirstTokenMedianMs?: number | null;
 }
@@ -156,8 +157,11 @@ export function getStatsEstimatedSpeed(stat: SpeedTotals): string | null {
   );
 }
 
-/** 「成功率」「速度」「首字」三列的表头，供应商和模型统计共用；成功率是性能组的第一列，前面多留组间距。 */
-export function PerformanceHeaders(props: StatsSortProps) {
+/** 供应商和模型统计共用性能表头。只有模型统计会在整体速度后面展开 Codex 速度档。 */
+export function PerformanceHeaders({
+  codexTiers = [],
+  ...props
+}: StatsSortProps & { codexTiers?: CodexSpeedTier[] }) {
   const { t } = useTranslation();
   return (
     <>
@@ -183,8 +187,13 @@ export function PerformanceHeaders(props: StatsSortProps) {
           </HelpTip>
         }
       >
-        {t("usage.speed")}
+        {t(codexTiers.length ? "usage.overallSpeed" : "usage.speed")}
       </SortableHeader>
+      {codexTiers.map((tier) => (
+        <SortableHeader key={tier} {...props} sortKey={tier}>
+          {t(`usage.${tier}Mode`)}
+        </SortableHeader>
+      ))}
       <SortableHeader
         {...props}
         sortKey="firstToken"
@@ -206,16 +215,32 @@ export function PerformanceHeaders(props: StatsSortProps) {
   );
 }
 
-/** 「成功率」「速度」「首字」三列的单元格；精确值缺失时用会话日志的估算值，带 ≈。 */
+/** 整体和每个速度档各自优先显示精确值，缺失时用带 ≈ 的会话估算。 */
+function SpeedCell({ totals }: { totals?: OutputSpeedTotals }) {
+  const exact = totals && getStatsSpeed(totals);
+  const speed = exact ?? (totals && getStatsEstimatedSpeed(totals));
+  return (
+    <td className={cn(usageTable.td, speed == null && usageTable.muted)}>
+      {speed == null ? (
+        "—"
+      ) : (
+        <>
+          {exact == null && "≈"}
+          {speed}
+          <span className="ms-0.5 text-badge font-normal text-fg-3">tok/s</span>
+        </>
+      )}
+    </td>
+  );
+}
+
 export function PerformanceCells({
   stat,
+  codexTiers = [],
 }: {
-  stat: SpeedTotals & { successRate: number };
+  stat: SpeedTotals & Pick<ModelStats, "successRate" | "codexSpeeds">;
+  codexTiers?: CodexSpeedTier[];
 }) {
-  const exactSpeed = getStatsSpeed(stat);
-  const estimatedSpeed =
-    exactSpeed == null ? getStatsEstimatedSpeed(stat) : null;
-  const speed = exactSpeed ?? estimatedSpeed;
   const exactFirstToken = formatFirstTokenSeconds(stat.firstTokenMedianMs);
   const estimatedFirstToken =
     exactFirstToken == null
@@ -227,19 +252,10 @@ export function PerformanceCells({
       <td className={cn(usageTable.td, usageTable.groupGap)}>
         {stat.successRate.toFixed(stat.successRate >= 99.95 ? 0 : 1)}%
       </td>
-      <td className={cn(usageTable.td, speed == null && usageTable.muted)}>
-        {speed == null ? (
-          "—"
-        ) : (
-          <>
-            {estimatedSpeed != null && "≈"}
-            {speed}
-            <span className="ms-0.5 text-badge font-normal text-fg-3">
-              tok/s
-            </span>
-          </>
-        )}
-      </td>
+      <SpeedCell totals={stat} />
+      {codexTiers.map((tier) => (
+        <SpeedCell key={tier} totals={stat.codexSpeeds?.[tier]} />
+      ))}
       <td className={cn(usageTable.td, firstToken == null && usageTable.muted)}>
         {estimatedFirstToken != null && "≈"}
         {firstToken ?? "—"}

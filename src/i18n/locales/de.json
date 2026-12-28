@@ -2502,6 +2502,8 @@
     "cacheRead": "Treffer",
     "costMultiplier": "Kostenmultiplikator",
     "withMultiplier": "mit Multiplikator",
+    "overallSpeed": "Gesamtgeschwindigkeit",
+    "standardMode": "Standardmodus",
     "fastMode": "Fast-Modus",
     "ultrafastMode": "Ultrafast-Modus",
     "longContext": "Langer Kontext",

@@ -2502,6 +2502,8 @@
     "cacheRead": "Hit",
     "costMultiplier": "Cost Multiplier",
     "withMultiplier": "with multiplier",
+    "overallSpeed": "Overall speed",
+    "standardMode": "Standard mode",
     "fastMode": "Fast mode",
     "ultrafastMode": "Ultrafast mode",
     "longContext": "Long context",

@@ -43,6 +43,94 @@ const renderTable = () =>
   render(<ModelStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />);
 
 describe("ModelStatsTable", () => {
+  it("shows Codex speeds side by side and still sorts on the model total", () => {
+    useModelStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          model: "gpt-6.2-sol",
+          speedOutputTokens: 900,
+          speedGenerationMs: 10000,
+          codexSpeeds: {
+            ultrafast: { estSpeedOutputTokens: 900, estSpeedDurationMs: 3000 },
+            fast: {
+              speedOutputTokens: 600,
+              speedGenerationMs: 4000,
+              estSpeedOutputTokens: 1000,
+              estSpeedDurationMs: 5000,
+            },
+            standard: { speedOutputTokens: 300, speedGenerationMs: 6000 },
+          },
+        }),
+        stat({
+          model: "other",
+          speedOutputTokens: 500,
+          speedGenerationMs: 5000,
+        }),
+      ],
+    });
+    renderTable();
+    const row = screen.getByRole("row", { name: /gpt-6.2-sol/ });
+    expect(
+      screen
+        .getAllByRole("columnheader")
+        .slice(7, 10)
+        .map((el) => el.textContent),
+    ).toEqual(["usage.standardMode", "usage.fastMode", "usage.ultrafastMode"]);
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .slice(6, 10)
+        .map((el) => el.textContent),
+    ).toEqual(["90tok/s", "50tok/s", "150tok/s", "≈300tok/s"]);
+    fireEvent.click(sortButton("usage.overallSpeed"));
+    expect(modelOrder()).toEqual(["other", "gpt-6.2-sol"]);
+    // Missing values stay last in both directions.
+    fireEvent.click(sortButton("usage.ultrafastMode"));
+    expect(modelOrder()).toEqual(["gpt-6.2-sol", "other"]);
+    fireEvent.click(sortButton("usage.ultrafastMode"));
+    expect(modelOrder()).toEqual(["gpt-6.2-sol", "other"]);
+  });
+
+  it("only adds columns for available tiers and sorts by each tier independently", () => {
+    const speed = (tps: number) => ({
+      estSpeedOutputTokens: tps * 10,
+      estSpeedDurationMs: 10000,
+    });
+    const base = stat({
+      model: "base",
+      ...speed(50),
+      codexSpeeds: { standard: speed(50) },
+    });
+    const mixed = stat({
+      model: "mixed",
+      ...speed(60),
+      codexSpeeds: { standard: speed(40), fast: speed(80) },
+    });
+    useModelStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [base, mixed],
+    });
+    const { rerender } = renderTable();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(10);
+    expect(screen.queryByText("usage.ultrafastMode")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("row", { name: /base/ })).getAllByRole("cell")[8],
+    ).toHaveTextContent("—");
+    fireEvent.click(sortButton("usage.standardMode"));
+    expect(modelOrder()).toEqual(["base", "mixed"]);
+    fireEvent.click(sortButton("usage.fastMode"));
+    expect(modelOrder()).toEqual(["mixed", "base"]);
+
+    useModelStatsMock.mockReturnValue({ isLoading: false, data: [base] });
+    rerender(
+      <ModelStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+    expect(screen.getAllByRole("columnheader")).toHaveLength(8);
+    expect(sortButton("usage.speed")).toBeInTheDocument();
+    expect(header(/usage.requests/)).toHaveAttribute("aria-sort", "descending");
+  });
+
   it("sorts by requests, most first, by default", () => {
     useModelStatsMock.mockReturnValue({
       isLoading: false,

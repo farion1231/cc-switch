@@ -2434,6 +2434,8 @@
     "cacheRead": "Vur",
     "costMultiplier": "Maliyet Çarpanı",
     "withMultiplier": "çarpanlı",
+    "overallSpeed": "Genel hız",
+    "standardMode": "Standart mod",
     "fastMode": "Fast modu",
     "ultrafastMode": "Ultrafast modu",
     "longContext": "Uzun bağlam",
