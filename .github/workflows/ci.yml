@@ -71,6 +71,7 @@ jobs:
               - "src-tauri/**/*.rs"
             backend:
               - "src-tauri/**"
+              - "docs/agent-skills/cc-switch-sessions/**"
               - "tests/config/*.json"
               - "tests/fixtures/**"
               - "rust-toolchain.toml"
@@ -495,10 +496,10 @@ jobs:
         if: steps.scope.outputs.run_clippy == 'true'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
-      # cc-switch-sessions 带 required-features，默认的 --all-targets 不会编它；这里带 feature 单独检查。
+      # cc-switch-sessions 带 required-features，默认的 --all-targets 不会编它；这里只带 feature 检查 lib 与 CLI bin，避免重复编全部集成测试。
       - name: Clippy (sessions-cli bin)
         if: runner.os == 'Linux' && steps.scope.outputs.run_clippy == 'true'
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features sessions-cli -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --lib --bin cc-switch-sessions --features sessions-cli -- -D warnings
 
       # 普通 PR 未命中 macos_full 路径时，在 macOS 上只做全目标类型/条件编译检查，不触发高内存全量代码生成与单测
       - name: Check macOS compilation

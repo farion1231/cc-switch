@@ -322,6 +322,20 @@ describe("CI backend scope", () => {
     expect(scopeFor(["README.md"], [], "push").backend).toBe(false);
   });
 
+  it("triggers backend checks when embedded session skill docs change and scopes sessions-cli clippy", () => {
+    expect(
+      scopeFor(["docs/agent-skills/cc-switch-sessions/SKILL.md"]).backend,
+    ).toBe(true);
+    expect(
+      scopeFor(["docs/agent-skills/cc-switch-sessions/reference.md"]).backend,
+    ).toBe(true);
+    const cliClippy = workflow.jobs.backend.steps.find(
+      (s) => s.name === "Clippy (sessions-cli bin)",
+    )!;
+    expect(cliClippy.run).toContain("--lib --bin cc-switch-sessions");
+    expect(cliClippy.run).not.toContain("--all-targets");
+  });
+
   it("uses the resolved scope for the backend job, macOS split tests, and every WSL step", () => {
     for (const area of Object.keys(fullScope)) {
       expect(workflow.jobs.changes.outputs[area]).toBe(
