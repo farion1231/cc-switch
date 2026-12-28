@@ -2570,6 +2570,13 @@ mod tests {
                 "<pasted_content> kept",
             ),
             (
+                "similar close-tag prefix and ide wrapper are stripped before the question",
+                vec![user_record(json!(
+                    "<system-reminder>note </system-reminder-extra> still inside</system-reminder>\n<ide_opened_file>src/main.rs</ide_opened_file>\nActual question"
+                ))],
+                "Actual question",
+            ),
+            (
                 "slash command fallback still beats the AI title",
                 vec![
                     json!({ "type": "ai-title", "aiTitle": "Generated title" }),
@@ -2766,9 +2773,15 @@ mod tests {
         );
         assert!(!status.incomplete);
 
-        // 同步用的入口：给出一轮扫描的全部会话，孤儿目录（没有同名会话文件）不产出
+        // 同步用的入口：给出一轮扫描的全部会话（不包含子代理转录，孤儿目录不产出）
         let sessions = scan_sessions_in_root(&root, &mut ScanStatus::default());
-        assert_eq!(sessions.len(), 1);
+        assert_eq!(
+            sessions
+                .iter()
+                .map(|meta| meta.source_path.as_deref())
+                .collect::<Vec<_>>(),
+            [Some(session.to_string_lossy().as_ref())]
+        );
         let parent = session.to_string_lossy().into_owned();
         let found = children::discover(&sessions);
         assert_eq!(
@@ -2916,28 +2929,6 @@ mod tests {
         assert_eq!(
             texts(&load_messages(&session).unwrap()),
             [("user".to_string(), "main question".to_string())]
-        );
-    }
-
-    #[test]
-    fn scan_results_do_not_list_subagent_transcripts() {
-        let temp = tempdir().unwrap();
-        let (root, session) = session_with_subagents(temp.path());
-        let with_subagents = scan_sessions_in_root(&root, &mut ScanStatus::default());
-
-        // 同一棵目录去掉子代理目录后再扫一次：结果相同
-        std::fs::remove_dir_all(session.with_extension("")).unwrap();
-        std::fs::remove_dir_all(root.join("proj").join("orphan")).unwrap();
-        let mut status = ScanStatus::default();
-        let without = scan_sessions_in_root(&root, &mut status);
-        assert!(!status.incomplete);
-        assert_eq!(with_subagents, without);
-        assert_eq!(
-            with_subagents
-                .iter()
-                .map(|meta| meta.source_path.clone())
-                .collect::<Vec<_>>(),
-            [Some(session.to_string_lossy().into_owned())]
         );
     }
 }
@@ -3833,11 +3824,5 @@ mod transcript_tests {
         collect_jsonl_files_with_status(dir.path(), &mut files, &mut status);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].file_name().unwrap(), "a.jsonl");
-    }
-
-    #[test]
-    fn strip_leading_wrapper_blocks_skips_similar_tag_prefix_and_ide_wrappers() {
-        let text = "<system-reminder>note </system-reminder-extra> still inside</system-reminder>\n<ide_opened_file>src/main.rs</ide_opened_file>\nActual question";
-        assert_eq!(strip_leading_wrapper_blocks(text), "Actual question");
     }
 }

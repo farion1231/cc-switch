@@ -23,10 +23,10 @@ function renderSearch(
 ) {
   const client = createTestQueryClient();
   return renderHook(
-    ({ enabled }: { enabled: boolean }) => {
+    ({ enabled, query }: { enabled: boolean; query?: string }) => {
       const list = useSessionsQuery();
       const content = useSessionContentSearch({
-        query: options.query ?? "",
+        query: query ?? options.query ?? "",
         enabled,
         listIsSuccess: list.isSuccess,
         listUpdatedAt: list.dataUpdatedAt,
@@ -35,7 +35,10 @@ function renderSearch(
       return { ...list, content };
     },
     {
-      initialProps: { enabled },
+      initialProps: { enabled, query: options.query } as {
+        enabled: boolean;
+        query?: string;
+      },
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
@@ -177,8 +180,9 @@ describe("useSessionContentSearch failure reporting", () => {
     await waitFor(() =>
       expect(result.current.content.error).toContain("malformed"),
     );
-    // 失败时空命中不代表正文里没有这个词，界面据此区别于「没搜到」
+    // 失败时空命中不代表正文里没有这个词，界面据此区别于「没搜到」；普通错误不标为高版本库
     expect(result.current.content.hits.size).toBe(0);
+    expect(result.current.content.indexNewer).toBe(false);
   });
 
   it("reports no error for an ordinary empty result", async () => {
@@ -256,7 +260,7 @@ describe("useSessionContentSearch failure reporting", () => {
       "index_newer: Session index was created by a newer version of CC Switch; please upgrade",
     );
     vi.mocked(sessionsApi.list).mockResolvedValue([session]);
-    const { result } = renderSearch(true, { query: "needle" });
+    const { result, rerender } = renderSearch(true, { query: "needle" });
 
     await waitFor(() => expect(result.current.content.indexNewer).toBe(true));
     const syncBefore = vi.mocked(sessionsApi.syncContentIndex).mock.calls
@@ -271,18 +275,9 @@ describe("useSessionContentSearch failure reporting", () => {
     expect(sessionsApi.searchContent).toHaveBeenCalledTimes(searchBefore);
 
     // 清空搜索词后仍记住高版本库，不因列表刷新再次触发无效同步
-    vi.mocked(sessionsApi.searchContent).mockResolvedValue({
-      hits: [],
-      status: { running: false, processed: 0, total: 0 },
-    });
+    rerender({ enabled: true, query: "" });
     expect(result.current.content.indexNewer).toBe(true);
-  });
-
-  it("does not flag an ordinary failure as a newer index", async () => {
-    vi.mocked(sessionsApi.searchContent).mockRejectedValue("boom");
-    const { result } = renderSearch(true, { query: "needle" });
-    await waitFor(() => expect(result.current.content.error).toBe("boom"));
-    expect(result.current.content.indexNewer).toBe(false);
+    expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(syncBefore);
   });
 
   it("keeps a non-empty reason even when the command rejects with an empty message", async () => {

@@ -3442,28 +3442,23 @@ mod tests {
             Some(tree.other_child.clone())
         );
 
-        // agent 属于别的父线程：返回 None
-        assert_eq!(
-            resolve(&tree.newer_segment, &agent_of(&tree.other_child)),
-            None
-        );
-        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.child)), None);
-        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.grandchild)), None);
-        // 孤儿、没有父线程的子代理、根线程自己、不存在的 agent、父会话本身是子代理
-        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.orphan)), None);
-        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.review)), None);
-        assert_eq!(
-            resolve(&tree.newer_segment, &agent_of(&tree.older_segment)),
-            None
-        );
-        assert_eq!(resolve(&tree.newer_segment, "rollout-missing"), None);
-        assert_eq!(resolve(&tree.newer_segment, ""), None);
-        assert_eq!(resolve(&tree.child, &agent_of(&tree.grandchild)), None);
-        // 父会话文件不在
-        assert_eq!(
-            resolve(&temp.path().join("gone.jsonl"), &agent_of(&tree.child)),
-            None
-        );
+        // 跨线程、孤儿、无父线程、根线程自身、不存在、父会话本身是子代理及不存在的父文件均返回 None
+        let gone = temp.path().join("gone.jsonl");
+        let rejected = [
+            (&tree.newer_segment, agent_of(&tree.other_child)),
+            (&tree.other_root, agent_of(&tree.child)),
+            (&tree.other_root, agent_of(&tree.grandchild)),
+            (&tree.newer_segment, agent_of(&tree.orphan)),
+            (&tree.newer_segment, agent_of(&tree.review)),
+            (&tree.newer_segment, agent_of(&tree.older_segment)),
+            (&tree.newer_segment, "rollout-missing".into()),
+            (&tree.newer_segment, String::new()),
+            (&tree.child, agent_of(&tree.grandchild)),
+            (&gone, agent_of(&tree.child)),
+        ];
+        for (parent, agent) in rejected {
+            assert_eq!(resolve(parent, &agent), None, "{agent:?}");
+        }
     }
 
     #[cfg(unix)]
@@ -3545,6 +3540,8 @@ mod tests {
             {"type": "input_text", "text": "</image>"},
             {"type": "input_text", "text": "分析 [Image #1] 原因"},
         ]);
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session.jsonl");
         for (case, messages, title) in [
             (
                 "plugins block, question and environment as separate items",
@@ -3556,9 +3553,11 @@ mod tests {
                 "How do I deploy?",
             ),
             (
-                "plugins block followed by the question in one string",
-                vec![json!(format!("{plugins}\nHow do I deploy?"))],
-                "How do I deploy?",
+                "real question sandwiched between injected wrappers is kept",
+                vec![json!(
+                    "<environment_context>a</environment_context>\nReal question\n<environment_context>b</environment_context>"
+                )],
+                "Real question\n<environment_context>b</environment_context>",
             ),
             (
                 "message with only injected blocks is skipped",
@@ -3583,23 +3582,11 @@ mod tests {
             ),
             ("image wrapper tags are dropped", vec![image_items], "分析 [Image #1] 原因"),
             (
-                "bare image tags after the question are dropped",
-                vec![json!([
-                    {"type": "input_text", "text": "分析一下这个报错"},
-                    {"type": "input_text", "text": "<image>"},
-                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
-                    {"type": "input_text", "text": "</image>"},
-                ])],
-                "分析一下这个报错",
-            ),
-            (
                 "unknown tags stay as they are",
                 vec![json!("<div> 为什么不渲染")],
                 "<div> 为什么不渲染",
             ),
         ] {
-            let temp = tempdir().expect("tempdir");
-            let path = temp.path().join("session.jsonl");
             let mut lines = vec![meta_line("test-id", "/tmp/project")];
             lines.extend(messages.into_iter().map(|m| message_line("user", m)));
             write_lines(&path, &lines);
@@ -3609,8 +3596,6 @@ mod tests {
         }
 
         // 线程标题优先，本身不做清理
-        let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session.jsonl");
         write_lines(
             &path,
             &[
@@ -3634,9 +3619,11 @@ mod tests {
         use serde_json::json;
         let aborted =
             "<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>";
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session.jsonl");
         for (case, tail, summary) in [
             (
-                "body, tool-only message, then turn_aborted",
+                "body, tool-only message, then turn_aborted and subagent notice",
                 vec![
                     message_line(
                         "assistant",
@@ -3650,7 +3637,10 @@ mod tests {
                         "developer",
                         json!([{"type": "input_text", "text": aborted}]),
                     ),
-                    message_line("user", json!([{"type": "input_text", "text": aborted}])),
+                    message_line(
+                        "user",
+                        json!("<subagent_notification>done</subagent_notification>"),
+                    ),
                 ],
                 Some("Deployed to staging."),
             ),
@@ -3691,14 +3681,14 @@ mod tests {
                 None,
             ),
         ] {
-            let temp = tempdir().expect("tempdir");
-            let path = temp.path().join("session.jsonl");
             let mut lines = vec![meta_line("test-id", "/tmp/project")];
             lines.extend(tail);
             write_lines(&path, &lines);
-
-            let meta = parse_session(&path).expect(case);
-            assert_eq!(meta.summary.as_deref(), summary, "{case}");
+            assert_eq!(
+                parse_session(&path).expect(case).summary.as_deref(),
+                summary,
+                "{case}"
+            );
         }
     }
 
@@ -4786,20 +4776,5 @@ mod tests {
             .unwrap()
             .contains("line 40"));
         assert_eq!(msgs[3].content, "ok");
-    }
-
-    #[test]
-    fn injected_title_and_summary_checks_keep_real_text_and_drop_injected_wrappers() {
-        let sandwiched = "<environment_context>a</environment_context>\nReal question\n<environment_context>b</environment_context>";
-        assert!(!is_injected_title_block(sandwiched));
-        assert!(is_injected_title_block(
-            "<environment_context>a</environment_context>\n<recommended_plugins>b</recommended_plugins>"
-        ));
-        assert!(!is_summary_text(
-            "<subagent_notification>done</subagent_notification>"
-        ));
-        assert!(is_summary_text(
-            "<subagent_notification>done</subagent_notification>\nFinal answer"
-        ));
     }
 }

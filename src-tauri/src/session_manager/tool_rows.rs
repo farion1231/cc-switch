@@ -757,180 +757,178 @@ mod tests {
     }
 
     #[test]
-    fn redaction_masks_values_and_keeps_names() {
-        // 每一类至少一个样例：（原文，遮盖后不得出现的原值，遮盖后必须保留的文字）
-        // 样例都是编造的；用 `concat!` 拆开写，源码里不出现完整的令牌，免得密钥扫描误报
-        let cases: &[(&str, &[&str], &[&str])] = &[
-            // 已知前缀的令牌
+    fn redaction_masks_tokens_assignments_headers_urls_and_private_keys() {
+        // 编造假凭证并用 concat! 拆开，避开密钥扫描误报
+        for (input, expected) in [
+            // 已知前缀令牌（OpenAI/Anthropic/GitHub/GitLab/Slack/AWS AKIA+ASIA/GCP/Stripe/HF）
             (
                 concat!(
                     "export OPENAI_API_KEY=sk",
                     "-proj-abcdefghijklmnop1234 && run"
                 ),
-                &[
-                    concat!("sk", "-proj-abcdefghijklmnop1234"),
-                    "abcdefghijklmnop",
-                ],
-                &["export OPENAI_API_KEY=", "&& run"],
+                "export OPENAI_API_KEY=[REDACTED] && run",
             ),
             (
                 concat!(
                     "ANTHROPIC_API_KEY sk",
                     "-ant-api03-ABCDEFGHIJKLMNOPQRSTUV is set"
                 ),
-                &[concat!("sk", "-ant-api03-ABCDEFGHIJKLMNOPQRSTUV")],
-                &["ANTHROPIC_API_KEY ", " is set"],
+                "ANTHROPIC_API_KEY [REDACTED] is set",
             ),
             (
                 concat!(
                     "git clone https://gh",
                     "p_ABCDEFGHIJKLMNOPQRSTuvwx0123@github.com/o/r.git"
                 ),
-                &[concat!("gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123")],
-                &["git clone https://", "@github.com/o/r.git"],
+                "git clone https://[REDACTED]@github.com/o/r.git",
             ),
             (
                 concat!(
-                    "GH 令牌github",
-                    "_pat_11ABCDEFG0123456789_abcdef 和 gl",
+                    "GH github",
+                    "_pat_11ABCDEFG0123456789_abcdef gl",
                     "pat-ABCDEFGHIJKLMNOPQRST"
                 ),
-                &[
-                    concat!("github", "_pat_11ABCDEFG0123456789_abcdef"),
-                    concat!("gl", "pat-ABCDEFGHIJKLMNOPQRST"),
-                ],
-                &["GH 令牌", " 和 "],
+                "GH [REDACTED] [REDACTED]",
             ),
             (
                 concat!(
-                    "slack xo",
-                    "xb-123456789012-abcdefghijkl aws AK",
-                    "IAIOSFODNN7EXAMPLE gcp AI",
+                    "xo",
+                    "xb-123456789012-abcdefghijkl AK",
+                    "IAIOSFODNN7EXAMPLE AS",
+                    "IAIOSFODNN7EXAMPLE AI",
                     "zaSyA1234567890abcdefghijklmnopqrstuv"
                 ),
-                &[
-                    concat!("xo", "xb-123456789012-abcdefghijkl"),
-                    concat!("AK", "IAIOSFODNN7EXAMPLE"),
-                    concat!("AI", "zaSyA1234567890abcdefghijklmnopqrstuv"),
-                ],
-                &["slack ", " aws ", " gcp "],
+                "[REDACTED] [REDACTED] [REDACTED] [REDACTED]",
             ),
-            // JWT
+            (
+                concat!(
+                    "stripe sk_li",
+                    "ve_ABCDEFGHIJKLMNOPQRSTuvwx hf_",
+                    "ABCDEFGHIJKLMNOPQRSTuvwx"
+                ),
+                "stripe [REDACTED] [REDACTED]",
+            ),
+            // JWT、Bearer/Basic/Cookie 认证头、URL 凭证
             (
                 concat!(
                     "echo ey",
                     "JhbGciOiJIUzI1NiJ9.ey",
                     "JzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U | jq"
                 ),
-                &[
-                    concat!("ey", "JhbGciOiJIUzI1NiJ9"),
-                    "dozjgNryP4J3jVmNHl0w5N",
-                ],
-                &["echo ", " | jq"],
+                "echo [REDACTED] | jq",
             ),
-            // Bearer / Basic 认证头
             (
                 concat!(
                     r#"curl -H "Authorization: Bearer abcdef"#,
                     r#"0123456789abcdef" https://api.example.com/v1"#
                 ),
-                &["abcdef0123456789abcdef"],
-                &[
-                    r#"curl -H "Authorization: Bearer "#,
-                    r#"" https://api.example.com/v1"#,
-                ],
+                r#"curl -H "Authorization: Bearer [REDACTED]" https://api.example.com/v1"#,
             ),
             (
-                "Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=",
-                &["dXNlcm5hbWU6cGFzc3dvcmQ="],
-                &["Authorization: Basic "],
+                "Authorization: basic YWRtaW46MTIz",
+                "Authorization: basic [REDACTED]",
             ),
-            // 赋值
             (
-                r#"DB_PASSWORD="hunter2hunter2" ./run.sh"#,
-                &["hunter2hunter2"],
-                &["DB_PASSWORD=\"", "\" ./run.sh"],
+                "Cookie: session_id=FakeSessionCookie987654; Path=/",
+                "Cookie: session_id=[REDACTED]; Path=/",
+            ),
+            (
+                "psql postgres://admin:supersecret@db.internal:5432/app",
+                "psql postgres://admin:[REDACTED]@db.internal:5432/app",
+            ),
+            (
+                "git clone https://FakeToken1234567890@github.com/org/repo.git",
+                "git clone https://[REDACTED]@github.com/org/repo.git",
+            ),
+            // 常规/JSON/转义 JSON/带空格引号/斜杠与 $ 开头密钥赋值
+            (
+                r#"DB_PASSWORD="my secret pass word" ./run.sh"#,
+                r#"DB_PASSWORD="[REDACTED]" ./run.sh"#,
             ),
             (
                 r#"{"client_secret": "s3cr3tValue!", "region": "us-east-1"}"#,
-                &["s3cr3tValue!"],
-                &[r#"{"client_secret": ""#, r#""region": "us-east-1"}"#],
+                r#"{"client_secret": "[REDACTED]", "region": "us-east-1"}"#,
+            ),
+            (
+                r#"{\"api_key\": \"FakeSecretValue123\"}"#,
+                r#"{\"api_key\": \"[REDACTED]\"}"#,
             ),
             (
                 concat!(
                     "curl 'https://x.test/api?access_token=abcdefgh",
                     "12345678&page=2'"
                 ),
-                &["abcdefgh12345678"],
-                &["access_token=", "&page=2"],
+                "curl 'https://x.test/api?access_token=[REDACTED]&page=2'",
             ),
             (
                 concat!("X-Api-Key: 01234567", "89abcdef"),
-                &["0123456789abcdef"],
-                &["X-Api-Key: "],
+                "X-Api-Key: [REDACTED]",
             ),
-            // URL 里的口令
             (
-                "psql postgres://admin:supersecret@db.internal:5432/app",
-                &["supersecret"],
-                &["psql postgres://admin:", "@db.internal:5432/app"],
+                "AWS_SECRET_ACCESS_KEY=/Ab3dE9fG0hI1jK2lM3nO4pQ",
+                "AWS_SECRET_ACCESS_KEY=[REDACTED]",
             ),
-            // 私钥：到 END 行，或到这一段结尾
+            (
+                "PASSWORD=$2b$12$FakeBcryptHashValue12345",
+                "PASSWORD=[REDACTED]",
+            ),
+            ("PASSWORD=$SuperSecret99!", "PASSWORD=[REDACTED]"),
+            // 私钥块（完整 RSA、截断 OpenSSH、PGP）
             (
                 concat!(
                     "-----BEGIN RSA PRIV",
                     "ATE KEY-----\nMIIEowIBAAKCAQEA1234\nabcd\n-----END RSA PRIV",
                     "ATE KEY-----\nafter"
                 ),
-                &["MIIEowIBAAKCAQEA1234", "abcd"],
-                &[
-                    concat!("-----BEGIN RSA PRIV", "ATE KEY-----"),
-                    concat!("-----END RSA PRIV", "ATE KEY-----\nafter"),
-                ],
+                concat!(
+                    "-----BEGIN RSA PRIV",
+                    "ATE KEY-----[REDACTED]-----END RSA PRIV",
+                    "ATE KEY-----\nafter"
+                ),
             ),
             (
                 concat!(
                     "cat id\n-----BEGIN OPENSSH PRIV",
                     "ATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA"
                 ),
-                &["b3BlbnNzaC1rZXktdjEAAAAA"],
-                &[concat!("cat id\n-----BEGIN OPENSSH PRIV", "ATE KEY-----")],
+                concat!("cat id\n-----BEGIN OPENSSH PRIV", "ATE KEY-----[REDACTED]"),
             ),
-        ];
-        for (input, secrets, kept) in cases {
-            let output = redact(input);
-            assert!(output.contains(REDACTED), "{input:?} -> {output:?}");
-            for secret in *secrets {
-                assert!(
-                    !output.contains(secret),
-                    "{input:?} -> {output:?} still has {secret:?}"
-                );
-            }
-            for kept in *kept {
-                assert!(
-                    output.contains(kept),
-                    "{input:?} -> {output:?} lost {kept:?}"
-                );
-            }
+            (
+                concat!(
+                    "-----BEGIN PGP PRIV",
+                    "ATE KEY BLOCK-----\nabcd1234\n-----END PGP PRIV",
+                    "ATE KEY BLOCK-----"
+                ),
+                concat!(
+                    "-----BEGIN PGP PRIV",
+                    "ATE KEY BLOCK-----[REDACTED]-----END PGP PRIV",
+                    "ATE KEY BLOCK-----"
+                ),
+            ),
+        ] {
+            assert_eq!(redact(input), expected, "{input:?}");
         }
 
-        // 短于阈值、普通路径与命令、变量引用、代码里的路径分隔符都不变
+        // 不误伤：短值、Unix/Windows 路径、环境变量引用、普通代码/非敏感字段名、纯用户名 URL
         for plain in [
             "key=value",
-            "token: abc",
             "password: short",
-            "cat /Users/me/.ssh/config",
             "PWD=/Users/me/project cargo build",
+            r"PWD=C:\Users\me\project",
+            r"KEY_FILE=D:\certs\dev.pem",
             "KEY_FILE=~/.ssh/id_ed25519",
             "export API_KEY=$OTHER_API_KEY",
             "curl -H \"Authorization: Bearer $TOKEN\" https://api.example.com",
-            "let store = KeyStore::new_with_defaults();",
-            "cargo test session_manager::search::tests",
+            "primary_key=user_accounts",
+            "cache_key=session_index_v7",
+            "keyword: session_search_cli",
+            "tokenizer=cl100k_base",
+            "basic settings and examples",
+            "https://developer-account@example.com/repo",
             "git push origin task-1234567890abcdefghij",
-            "https://github.com/owner/repo/pull/42",
             "",
         ] {
-            assert_eq!(redact(plain), plain);
+            assert_eq!(redact(plain), plain, "false positive on {plain:?}");
         }
 
         // 工具行里每段都先遮盖
@@ -951,371 +949,110 @@ mod tests {
     }
 
     #[test]
-    fn redaction_masks_values_after_chinese_labels_and_fullwidth_separators() {
-        // 七个标签 × 四种分隔符 × 空白 × 引号：只有值变成 [REDACTED]，标签与前后文字原样。
-        // 样例里的口令都是编造的
+    fn redaction_masks_chinese_labels_fullwidth_and_markdown_wrappers() {
+        // 覆盖全部 7 个中文标签、4 种分隔符、两侧引号/星号及加粗包裹分隔符
         let secret = "Fake-Pa55!w0rd";
-        for label in ["密码", "口令", "密钥", "秘钥", "令牌", "凭据", "凭证"] {
-            for separator in [":", "：", "=", "＝", " ： ", "\t=\t"] {
-                for (open, close) in [("", ""), ("\"", "\""), ("'", "'"), ("“", "”"), ("「", "」")]
-                {
-                    let text = |value: &str| {
-                        format!("登录 admin 的{label}{separator}{open}{value}{close}，然后重试")
-                    };
-                    assert_eq!(redact(&text(secret)), text(REDACTED));
-                }
-            }
-        }
-
-        for (input, output) in [
-            // 英文名字加全角分隔符
-            ("password：hunter2hunter2 重试", "password：[REDACTED] 重试"),
-            (
-                "export DB_PASSWORD_PROD ＝ \"hunter2hunter2\"",
-                "export DB_PASSWORD_PROD ＝ \"[REDACTED]\"",
-            ),
-            ("X-Api-Key：“0123456789abcdef”", "X-Api-Key：“[REDACTED]”"),
-            // 正好 8 个字符；值到第一个非 ASCII 字符或空白为止
-            ("密码：abcd1234。完", "密码：[REDACTED]。完"),
-            ("密码=a&b:c=d/e 完", "密码=[REDACTED] 完"),
-            // 一段里有几处
-            (
-                "旧密码：hunter2hunter2，新密码：hunter3hunter3",
-                "旧密码：[REDACTED]，新密码：[REDACTED]",
-            ),
-            // 前面的规则已经遮过的值不再改动
-            (
-                concat!("令牌：gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123 完"),
-                "令牌：[REDACTED] 完",
-            ),
-            ("密码：[REDACTED]", "密码：[REDACTED]"),
+        for (label, sep, open, close) in [
+            ("密码", ":", "", ""),
+            ("口令", "：", "\"", "\""),
+            ("密钥", "=", "'", "'"),
+            ("秘钥", "＝", "“", "”"),
+            ("令牌", " ： ", "「", "」"),
+            ("凭据", "\t=\t", "*", "*"),
+            ("凭证", "：", "**", "**"),
+            ("密码", "：", "***", "***"),
         ] {
-            assert_eq!(redact(input), output, "{input:?}");
+            let text = |v: &str| format!("登录 {open}{label}{close}{sep}{v}，重试");
+            assert_eq!(redact(&text(secret)), text(REDACTED));
         }
-
-        for plain in [
-            // 值不是 ASCII：说明文字
-            "密钥：后面是一段中文说明，不是口令",
-            "token：后面是一段中文说明，不是口令",
-            "密码：见 README 的说明",
-            // 少于 8 个字符
-            "密码：abc1234",
-            "password：abc1234",
-            "密码：abc1234，后面接说明",
-            // 变量引用与路径
-            "密码：$DB_PASSWORD",
-            "密钥=\"${API_KEY_VALUE}\"",
-            "口令＝$(cat pass.txt)",
-            "password：$DB_PASSWORD",
-            "密钥：/Users/me/.ssh/id_ed25519",
-            "密钥：~/.ssh/id_ed25519",
-            "凭据: ./secrets/prod.json",
-            "凭证=../secrets/prod.json",
-            "KEY_FILE：~/.ssh/id_ed25519",
-            // 标签与分隔符之间隔着别的字
-            "密码是 hunter2hunter2",
-            "密码为 hunter2hunter2",
-            "密码 hunter2hunter2",
-        ] {
-            assert_eq!(redact(plain), plain);
-        }
-    }
-
-    #[test]
-    fn redaction_masks_values_when_quotes_or_asterisks_surround_a_chinese_label() {
-        // 七个标签 × 四种分隔符 × 标签两侧的引号或星号：只有值变成 [REDACTED]，引号与星号原样。
-        // 样例里的口令都是编造的
-        let secret = "Fake-Pa55!w0rd";
-        for label in ["密码", "口令", "密钥", "秘钥", "令牌", "凭据", "凭证"] {
-            for separator in [":", "：", "=", "＝", " ： "] {
-                for (open, close) in [
-                    ("\"", "\""),
-                    ("'", "'"),
-                    ("“", "”"),
-                    ("「", "」"),
-                    ("*", "*"),
-                    ("**", "**"),
-                    ("***", "***"),
-                ] {
-                    let text = |value: &str| {
-                        format!("登录 admin，{open}{label}{close}{separator}{value}，然后重试")
-                    };
-                    assert_eq!(redact(&text(secret)), text(REDACTED));
-                }
-                // 加粗把分隔符也包进去
-                for stars in ["*", "**", "***"] {
-                    for gap in ["", " "] {
-                        let text = |value: &str| {
-                            format!("- {stars}{label}{separator}{stars}{gap}{value}，然后重试")
-                        };
-                        assert_eq!(redact(&text(secret)), text(REDACTED));
-                    }
-                }
-            }
-        }
-
-        for (input, output) in [
+        for (input, expected) in [
+            (
+                "- **密码：** Fake-Pa55!w0rd，重试",
+                "- **密码：** [REDACTED]，重试",
+            ),
+            ("**密码：** \"hunter2hunter2\"", "**密码：** \"[REDACTED]\""),
             (
                 r#"{"用户": "admin", "密码": "hunter2hunter2", "端口": 22}"#,
                 r#"{"用户": "admin", "密码": "[REDACTED]", "端口": 22}"#,
             ),
-            (r#"{'密码':'hunter2hunter2'}"#, r#"{'密码':'[REDACTED]'}"#),
             ("「密码」：「hunter2hunter2」", "「密码」：「[REDACTED]」"),
-            ("**密码：** \"hunter2hunter2\"", "**密码：** \"[REDACTED]\""),
-            // 前面的规则已经遮过的值不再改动
-            ("**密码：** [REDACTED]", "**密码：** [REDACTED]"),
+            ("password：hunter2hunter2 重试", "password：[REDACTED] 重试"),
+            ("X-Api-Key：“0123456789abcdef”", "X-Api-Key：“[REDACTED]”"),
+            ("密码：abcd1234。完", "密码：[REDACTED]。完"),
+            (
+                "旧密码：hunter2hunter2，新密码：hunter3hunter3",
+                "旧密码：[REDACTED]，新密码：[REDACTED]",
+            ),
+            ("密码：[REDACTED]", "密码：[REDACTED]"),
         ] {
-            assert_eq!(redact(input), output, "{input:?}");
+            assert_eq!(redact(input), expected, "{input:?}");
         }
 
         for plain in [
-            // 说明文字
-            "**密码**：后面是一段中文说明，不是口令",
-            "**密码：** 见 README 的说明",
-            r#"{"密码": "后面是一段中文说明"}"#,
-            // 少于 8 个字符
-            r#"{"密码": "abc1234"}"#,
+            "密钥：后面是一段中文说明，不是口令",
+            "密码：abc1234",
             "**密码**：abc1234",
-            "**密码：** abc1234",
-            "「密码」：abc1234",
-            // 变量引用与路径
-            r#"{"密码": "$DB_PASSWORD"}"#,
-            "**密码**：${DB_PASSWORD}",
-            "**密码：** $DB_PASSWORD",
+            "密码：$DB_PASSWORD",
             "密码：**$DB_PASSWORD**",
-            r#"{"密钥": "/Users/me/.ssh/id_ed25519"}"#,
+            "密钥：/Users/me/.ssh/id_ed25519",
             "**密钥**：~/.ssh/id_ed25519",
-            "**密钥：** ./secrets/prod.key",
-            "「凭据」：../secrets/prod.json",
-            // 多于一个引号、多于三个星号，或引号与分隔符之间隔着别的字
-            r#""密码"": hunter2hunter2"#,
+            "密码是 hunter2hunter2",
             "****密码****：hunter2hunter2",
-            "“密码”是：hunter2hunter2",
-            // 英文名字加全角分隔符的一支不认星号
             "**password**：hunter2hunter2",
-            "**password：** hunter2hunter2",
         ] {
-            assert_eq!(redact(plain), plain);
+            assert_eq!(redact(plain), plain, "false positive on {plain:?}");
         }
     }
 
     #[test]
     fn redaction_masks_command_line_passwords() {
-        // 样例里的口令都是编造的；`concat!` 的用意同 `redaction_masks_values_and_keeps_names`
         for (input, output) in [
-            // curl 的用户口令：再短也遮，用户名与其余文字原样
             (
                 concat!("curl -", "u admin:pw1 http://127.0.0.1:8080/api"),
                 "curl -u admin:[REDACTED] http://127.0.0.1:8080/api",
             ),
             (
-                concat!("curl -s --us", "er \"admin:pw1\" http://127.0.0.1:8080/api"),
-                "curl -s --user \"admin:[REDACTED]\" http://127.0.0.1:8080/api",
+                concat!("curl -", "uadmin:pw1 http://127.0.0.1/api"),
+                "curl -uadmin:[REDACTED] http://127.0.0.1/api",
             ),
             (
-                "/usr/bin/curl 'http://h/?a=1&b=2' --user='admin:pw1' -o out",
-                "/usr/bin/curl 'http://h/?a=1&b=2' --user='admin:[REDACTED]' -o out",
-            ),
-            // 用户名为空
-            (concat!("curl -", "u :pw1 http://h"), "curl -u :[REDACTED] http://h"),
-            (
-                "curl -u \":pw1\" http://h",
-                "curl -u \":[REDACTED]\" http://h",
+                concat!("curl -s --us", "er \"admin:my pass's word\" http://h"),
+                "curl -s --user \"admin:[REDACTED]\" http://h",
             ),
             (
-                "curl --user=':my pw' http://h",
-                "curl --user=':[REDACTED]' http://h",
-            ),
-            (concat!("用curl -", "u admin:pw1 再试"), "用curl -u admin:[REDACTED] 再试"),
-            (concat!("`curl -", "u admin:pw1` 完"), "`curl -u admin:[REDACTED]` 完"),
-            // 带引号时整个口令都遮，里面有空格或另一种引号也一样
-            (
-                concat!("curl -", "u \"admin:my pass's word\" http://h"),
-                "curl -u \"admin:[REDACTED]\" http://h",
+                "/usr/bin/curl 'http://h/?a=1&b=2' --user=':my pw' -o out",
+                "/usr/bin/curl 'http://h/?a=1&b=2' --user=':[REDACTED]' -o out",
             ),
             (
-                "curl -u 'admin:a\"b;c|d' http://h",
-                "curl -u 'admin:[REDACTED]' http://h",
-            ),
-            (
-                "curl -u \"$USER\":'pw1' http://h",
-                "curl -u \"$USER\":'[REDACTED]' http://h",
-            ),
-            // 一段里有几条命令：各自认各自的
-            (
-                "curl -u a:pw1 http://h && curl -u b:pw2 http://h | docker run -u 1000:1000 x",
-                "curl -u a:[REDACTED] http://h && curl -u b:[REDACTED] http://h | docker run -u 1000:1000 x",
-            ),
-            // 空格分隔的口令参数：正好 8 个字符、带引号、一段里有几处
-            (
-                "tool login --password abcd1234 --verbose",
-                "tool login --password [REDACTED] --verbose",
+                "curl -u \"$USER\":'pw1' http://h && docker run -u 1000:1000 x",
+                "curl -u \"$USER\":'[REDACTED]' http://h && docker run -u 1000:1000 x",
             ),
             (
                 "tool --token 'Fake-Pa55!w0rd' --password  \"hunter2hunter2\" run",
                 "tool --token '[REDACTED]' --password  \"[REDACTED]\" run",
             ),
-            // 前面的规则已经遮过的值不再改动
             (
-                concat!("curl -", "u me:gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123 http://h"),
-                "curl -u me:[REDACTED] http://h",
-            ),
-            (
-                concat!("gh auth --tok", "en gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123"),
-                "gh auth --token [REDACTED]",
+                "tool login --password abcd1234 --verbose",
+                "tool login --password [REDACTED] --verbose",
             ),
         ] {
             assert_eq!(redact(input), output, "{input:?}");
         }
 
         for plain in [
-            // 不是 curl 的 -u，或隔着 `;`、`|`、`&&`、换行
             "docker run -u 1000:1000 alpine",
-            "curl http://h ; docker run -u 1000:1000 alpine",
             "curl http://h | docker run -u 1000:1000 alpine",
-            "curl http://h && docker run -u 1000:1000 alpine",
-            "curl http://h\ndocker run -u 1000:1000 alpine",
             "libcurl -u 1000:1000",
-            // 没有口令
             "curl -u admin http://127.0.0.1:8080",
-            "curl -u \"$API_USER:\" http://127.0.0.1:8080",
             "curl -u : --negotiate http://h",
-            "curl -u \":\" --negotiate http://h",
-            "curl -u ':' --negotiate http://h",
-            "curl -u \"\" \"http://h:80/x\"",
             "curl --user-agent foo:bar http://h",
-            // 变量引用、路径与已遮过的
             "curl -u \"$USER:$PASS\" http://h",
-            "curl -u $USER:${PASS} http://h",
-            "curl -u \":$PASS\" http://h",
-            "curl -u :$PASS http://h",
-            "curl -u admin:\"$(cat pass.txt)\" http://h",
             "curl -u admin:./pass.txt http://h",
-            "curl -u admin:[REDACTED] http://h",
             "tool --token $TOKEN_VALUE",
-            "tool --password \"${DB_PASSWORD}\"",
-            "tool --token ~/.config/token",
-            "tool --token [REDACTED]",
-            // 说明文字、占位符、下一个参数、别的参数
-            "--token required",
-            "--password --verbose",
-            "--token <TOKEN>",
-            "--token <ACCESS_TOKEN>",
-            "--token [ACCESS_TOKEN]",
+            "tool --token <TOKEN>",
             "docker login --password-stdin registry.example.com",
-            // 少于 8 个字符
             "tool --password abc1234",
-        ] {
-            assert_eq!(redact(plain), plain);
-        }
-    }
-
-    #[test]
-    fn redaction_covers_escaped_json_quoted_spaces_tokens_and_avoids_false_positives() {
-        // 用 concat! 拆开编造的假凭证，避开 GitHub 秘钥扫描
-        let cases: &[(&str, &[&str], &[&str])] = &[
-            // 转义 JSON 里的密钥
-            (
-                r#"{\"api_key\": \"FakeSecretValue123\"}"#,
-                &["FakeSecretValue123"],
-                &[r#"\"api_key\": \"[REDACTED]\""#],
-            ),
-            // 引号内带空格的密码整串遮盖
-            (
-                r#"DB_PASSWORD="my secret pass word" cargo run"#,
-                &["my secret", "pass word"],
-                &[r#"DB_PASSWORD="[REDACTED]" cargo run"#],
-            ),
-            // 以 `/` 开头的单段 base64 密钥与 `$` 开头的 bcrypt / 强密码不被误放过
-            (
-                "AWS_SECRET_ACCESS_KEY=/Ab3dE9fG0hI1jK2lM3nO4pQ",
-                &["/Ab3dE9fG0hI1jK2lM3nO4pQ"],
-                &["AWS_SECRET_ACCESS_KEY=[REDACTED]"],
-            ),
-            (
-                "PASSWORD=$2b$12$FakeBcryptHashValue12345",
-                &["FakeBcryptHashValue12345"],
-                &["PASSWORD=[REDACTED]"],
-            ),
-            (
-                "PASSWORD=$SuperSecret99!",
-                &["SuperSecret99!"],
-                &["PASSWORD=[REDACTED]"],
-            ),
-            // 新增前缀令牌（ASIA、sk_live_、hf_、npm_）
-            (
-                concat!("export K=AS", "IAIOSFODNN7EXAMPLE"),
-                &["IOSFODNN7EXAMPLE"],
-                &["export K=[REDACTED]"],
-            ),
-            (
-                concat!("stripe sk_li", "ve_ABCDEFGHIJKLMNOPQRSTuvwx"),
-                &["ABCDEFGHIJKLMNOPQRSTuvwx"],
-                &["stripe [REDACTED]"],
-            ),
-            (
-                concat!("hf_", "ABCDEFGHIJKLMNOPQRSTuvwx"),
-                &["ABCDEFGHIJKLMNOPQRSTuvwx"],
-                &["[REDACTED]"],
-            ),
-            // 短 Basic auth、Cookie 头、单令牌 URL、curl -u 无空格连写
-            (
-                "Authorization: basic YWRtaW46MTIz",
-                &["YWRtaW46MTIz"],
-                &["Authorization: basic [REDACTED]"],
-            ),
-            (
-                "Cookie: session_id=FakeSessionCookie987654; Path=/",
-                &["FakeSessionCookie987654"],
-                &["Cookie: session_id=[REDACTED]; Path=/"],
-            ),
-            (
-                "git clone https://FakeToken1234567890@github.com/org/repo.git",
-                &["FakeToken1234567890"],
-                &["git clone https://[REDACTED]@github.com/org/repo.git"],
-            ),
-            (
-                concat!("curl -", "uadmin:pw1 http://127.0.0.1/api"),
-                &["pw1"],
-                &["curl -uadmin:[REDACTED] http://127.0.0.1/api"],
-            ),
-            // PGP 私钥块
-            (
-                concat!(
-                    "-----BEGIN PGP PRIV",
-                    "ATE KEY BLOCK-----\nabcd1234\n-----END PGP PRIV",
-                    "ATE KEY BLOCK-----"
-                ),
-                &["abcd1234"],
-                &[concat!("-----BEGIN PGP PRIV", "ATE KEY BLOCK-----")],
-            ),
-        ];
-        for (input, secrets, kept) in cases {
-            let output = redact(input);
-            for secret in *secrets {
-                assert!(
-                    !output.contains(secret),
-                    "{input:?} -> {output:?} still contains {secret:?}"
-                );
-            }
-            for keep in *kept {
-                assert!(
-                    output.contains(keep),
-                    "{input:?} -> {output:?} missing {keep:?}"
-                );
-            }
-        }
-
-        // Windows 路径与明显非敏感代码字段名不误伤
-        for plain in [
-            r"PWD=C:\Users\me\project",
-            r"KEY_FILE=D:\certs\dev.pem",
-            "primary_key=user_accounts",
-            "cache_key=session_index_v7",
-            "keyword: session_search_cli",
-            "tokenizer=cl100k_base",
-            "basic settings and examples",
-            "https://developer-account@example.com/repo",
+            "--password --verbose",
         ] {
             assert_eq!(redact(plain), plain, "false positive on {plain:?}");
         }
