@@ -35,7 +35,7 @@ Lists sessions from the saved session list, newest activity first.
 | `--offset <k>` | 0 | Skip the first `k` sessions of the sorted list. To read the next page, pass `nextOffset` from the previous result. |
 | `--refresh` | off | Rescan the sessions first. |
 
-`<time>` is RFC 3339 (`2026-03-06T21:50:00Z`), a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d`, meaning that long ago). The time of a session is its last activity, or its creation time when that is unknown.
+`<time>` is RFC 3339 (`2026-03-06T21:50:00Z`), a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d`, `2w`, meaning that long ago). The time of a session is its last activity, or its creation time when that is unknown.
 
 If the session list has never been saved, `list` scans by itself. With `--refresh`, or in that case, the result is always a fresh scan. Otherwise it is the saved list as it is: `list` has no `--no-sync` (a `usage` error), use `--refresh` when you need it rescanned.
 
@@ -302,12 +302,12 @@ The full path, step by step. Values in `<...>` come from the output of the step 
    ```
 
    ```
-   {"schemaVersion":2,"query":"rollout","rank":"recent","hits":[
+   {"schemaVersion":2,"query":"rollout","rank":"recent","in":["text","tool","agent"],"hits":[
     {"providerId":"claude","sessionId":"aaaaaaaa-1111-2222-3333-444444444444","title":"How should we handle the rollout of the new cache?","projectDir":"/tmp/demo","lastActiveAt":"2026-12-20T18:13:00+08:00","matchCount":14,
-     "snippets":[{"messageIndex":17,"role":"assistant","text":"Message 13: rollout step 13, details about the cache and the rollout plan."}, ...]},
+     "snippets":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan."}, ...]},
     {"providerId":"codex","sessionId":"019c0000-0000-7000-8000-000000000001","title":"Plan the rollout part one","projectDir":"/tmp/proj","lastActiveAt":"2026-12-15T19:00:02+08:00","sessionRecords":2,"sourcePath":"/.../rollout-2026-12-15T11-00-00-019c0000-0000-7000-8000-000000000001.jsonl","matchCount":2,
      "snippets":[{"messageIndex":1,"role":"assistant","text":"The rollout is staged part one"}, ...]}],
-    "totalSessions":3,"totalMatches":18,"truncated":true, ...}
+    "totalSessions":3,"textSessions":3,"totalMatches":18,"truncated":true, ...}
    ```
 
 2. Pick a hit and take two things from it: how to name the session, and a `snippets[].messageIndex`.

@@ -259,10 +259,8 @@ fn resolve(
             provider_id,
             source_path,
         } => {
-            let known = match stored_sessions(Some(provider_id)) {
-                Ok(sessions) => sessions
-                    .into_iter()
-                    .find(|session| session.source_path.as_deref() == Some(source_path.as_str())),
+            let known = match stored_session_by_source(provider_id, source_path) {
+                Ok(session) => session,
                 // 元数据只是附带信息，`show` 不依赖它
                 Err(error) => {
                     log::warn!("读取会话列表元数据失败，show 不带会话信息: {error}");
@@ -276,24 +274,20 @@ fn resolve(
             session_id,
             provider_id,
         } => {
-            // 元数据从未写入过时先扫描一次（与 `list` 一致），仍查不到才是 not_found
+            // 按 session_id 精准点查持久化列表；元数据从未写入过时由 read_or_scan 自动扫描一次。
+            // 若持久化列表已有数据但未命中（例如 GUI 运行时新产生的会话，或 list --refresh 未写库），
+            // 再做一次只读内存扫描兜底，避免提示跑 `list --refresh` 却始终查不到的死循环。
             let filter = MetaFilter {
                 providers: provider_id.as_ref().map(|id| vec![id.clone()]),
+                session_id: Some(session_id.clone()),
                 ..MetaFilter::default()
             };
-            let listed = list::read_or_scan(&filter, env)?;
-            let mut matches: Vec<SessionMeta> = listed
-                .list
-                .sessions
-                .into_iter()
-                .filter(|session| {
-                    session.session_id == *session_id
-                        && session
-                            .source_path
-                            .as_deref()
-                            .is_some_and(|p| !p.is_empty())
-                })
-                .collect();
+            let mut listed = list::read_or_scan(&filter, env)?;
+            let mut matches = matching_with_source(listed.list.sessions);
+            if matches.is_empty() && listed.list.scanned_at.is_some() {
+                listed = list::scan_in_memory(&filter, env);
+                matches = matching_with_source(listed.list.sessions);
+            }
             match matches.len() {
                 0 => Err(CliError::not_found(format!(
                     "no session with id `{session_id}` in the saved session list; \
@@ -344,11 +338,28 @@ fn candidates(matches: Vec<SessionMeta>) -> Vec<CandidateOut> {
     candidates
 }
 
-/// `session_meta` 里（可选地限定来源）的全部会话
-fn stored_sessions(provider_id: Option<&String>) -> Result<Vec<SessionMeta>, IndexError> {
+fn matching_with_source(sessions: Vec<SessionMeta>) -> Vec<SessionMeta> {
+    sessions
+        .into_iter()
+        .filter(|session| {
+            session
+                .source_path
+                .as_deref()
+                .is_some_and(|p| !p.is_empty())
+        })
+        .collect()
+}
+
+/// 在 `session_meta` 里按 `(provider_id, source_path)` 点查一条会话元数据
+fn stored_session_by_source(
+    provider_id: &str,
+    source_path: &str,
+) -> Result<Option<SessionMeta>, IndexError> {
     let filter = MetaFilter {
-        providers: provider_id.map(|id| vec![id.clone()]),
+        providers: Some(vec![provider_id.to_string()]),
+        source_path: Some(source_path.to_string()),
+        limit: Some(1),
         ..MetaFilter::default()
     };
-    meta::read_sessions(&filter).map(|list| list.sessions)
+    meta::read_sessions(&filter).map(|mut list| list.sessions.pop())
 }

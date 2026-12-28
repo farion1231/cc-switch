@@ -3014,7 +3014,7 @@ fn time_arguments_accept_rfc3339_dates_and_relative_values() {
         "",
         "d",
         "7",
-        "7w",
+        "7y",
         "-7d",
         "7.5h",
         "2026-02-30",
@@ -3058,7 +3058,7 @@ fn time_arguments_accept_rfc3339_dates_and_relative_values() {
             until: Some(1_772_000_000_000),
         }
     );
-    let error = parse(&["list", "--since", "7w"], cwd, now).unwrap_err();
+    let error = parse(&["list", "--since", "7y"], cwd, now).unwrap_err();
     assert_eq!(error.code, super::output::ErrorCode::Usage);
 }
 
@@ -3207,5 +3207,134 @@ fn every_scanned_provider_is_reported_when_incomplete() {
     assert_eq!(
         super::sync::incomplete_providers(&HashSet::new()),
         ["codex"]
+    );
+}
+
+#[test]
+fn parse_protects_option_values_and_rejects_swallowed_flags_and_inverted_times() {
+    use super::args::ShowArgs;
+    use super::output::ErrorCode;
+
+    let cwd = Path::new("/work");
+    // `--match` 后紧跟 `--help` / `--version` 应作为匹配文本，不触发帮助/版本
+    let Ok(Parsed::Run(inv)) = parse(
+        &["show", "--session", "s1", "--match", "--help"],
+        cwd,
+        1_000_000_000,
+    ) else {
+        panic!("expected Parsed::Run for --match --help");
+    };
+    assert!(matches!(
+        inv.command,
+        Command::Show(ShowArgs {
+            match_text: Some(ref m),
+            ..
+        }) if m == "--help"
+    ));
+    let Ok(Parsed::Run(inv)) = parse(
+        &["show", "--session", "s1", "--match", "--version"],
+        cwd,
+        1_000_000_000,
+    ) else {
+        panic!("expected Parsed::Run for --match --version");
+    };
+    assert!(matches!(
+        inv.command,
+        Command::Show(ShowArgs {
+            match_text: Some(ref m),
+            ..
+        }) if m == "--version"
+    ));
+
+    // 带值选项漏写值、后接已知选项时必须报错，不能静默吞掉下一个选项
+    for bad in [
+        &["list", "--provider", "--refresh"][..],
+        &["search", "hello", "--provider", "--since", "7d"],
+        &["show", "--session", "--tools"],
+    ] {
+        let err = parse(bad, cwd, 1_000_000_000).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Usage, "{bad:?}: {}", err.message);
+    }
+
+    // --since 晚于 --until 报 usage
+    let err = parse(
+        &["list", "--since", "2026-03-10", "--until", "2026-03-01"],
+        cwd,
+        1_000_000_000,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Usage);
+
+    // --match 纯空格报 usage
+    let err = parse(
+        &["show", "--session", "s1", "--match", "   "],
+        cwd,
+        1_000_000_000,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Usage);
+
+    // 相对时间支持 w/s 与大小写
+    let now = 2_000_000_000_000_i64;
+    assert_eq!(
+        args::parse_time("2w", now, args::TimeBound::Start),
+        Some(now - 14 * 86_400_000)
+    );
+    assert_eq!(
+        args::parse_time("7D", now, args::TimeBound::Start),
+        Some(now - 7 * 86_400_000)
+    );
+    assert_eq!(
+        args::parse_time("30s", now, args::TimeBound::Start),
+        Some(now - 30_000)
+    );
+}
+
+#[test]
+#[serial]
+fn broken_pipe_on_stdout_exits_zero_without_error() {
+    if skip() {
+        return;
+    }
+    struct BrokenPipeWriter;
+    impl std::io::Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "broken pipe",
+            ))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let fx = Fixture::new();
+    fx.sync();
+    let config = fx.config_arg();
+    let scan = || fx.scan();
+    let now_ms = || ownership::now_ms() + fx.clock_offset.get();
+    let id_groups = || meta::read_session_id_groups();
+    let env = Env {
+        cwd: Some(fx.cwd.path().to_path_buf()),
+        data_dir: Some(fx.data.path().to_path_buf()),
+        scan: &scan,
+        now_ms: &now_ms,
+        utc_offset: &|_| TEST_UTC_OFFSET_SECS,
+        id_groups: &id_groups,
+    };
+    let mut out = BrokenPipeWriter;
+    let mut err = Vec::new();
+    let code = run_with(
+        &env,
+        ["--config-dir", config.as_str(), "list"],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, 0);
+    assert!(
+        err.is_empty(),
+        "stderr was not empty: {:?}",
+        String::from_utf8_lossy(&err)
     );
 }

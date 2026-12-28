@@ -324,12 +324,26 @@ impl Tokens {
 }
 
 pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Parsed, CliError> {
-    // 帮助与版本优先：带着它们的命令行即使别处有错也照样输出帮助
-    for arg in args.iter().take_while(|arg| *arg != "--") {
+    // 帮助与版本优先：带着它们的命令行即使别处有错也照样输出帮助，
+    // 但跳过已知带值选项的值（例如 `--match --help` 里的 `--help` 是匹配文本，不是帮助参数）
+    let mut scan = args.iter().peekable();
+    while let Some(arg) = scan.next() {
+        if arg == "--" {
+            break;
+        }
         match arg.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
             "--version" => return Ok(Parsed::Version),
             _ => {}
+        }
+        if arg.starts_with('-') && !arg.contains('=') {
+            let takes_value = OPTIONS
+                .iter()
+                .find(|(known, _)| *known == arg)
+                .is_some_and(|(_, takes)| *takes);
+            if takes_value {
+                let _ = scan.next();
+            }
         }
     }
     let tokens = tokenize(args)?;
@@ -528,7 +542,10 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
         ));
     }
     let match_text = tokens.single("--match");
-    if match_text.as_deref() == Some("") {
+    if match_text
+        .as_deref()
+        .is_some_and(|text| text.trim().is_empty())
+    {
         return Err(CliError::usage("--match needs a non-empty text"));
     }
     let agent = tokens.single("--agent");
@@ -630,10 +647,17 @@ fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {
         let value = if takes_value {
             match inline {
                 Some(value) => Some(value),
-                None => Some(
-                    args.next()
-                        .ok_or_else(|| CliError::usage(format!("{name} needs a value")))?,
-                ),
+                None => {
+                    let next = args
+                        .next()
+                        .ok_or_else(|| CliError::usage(format!("{name} needs a value")))?;
+                    // 除 `--match` 外，紧跟已知选项名大概率是漏写了参数值（如 `--provider --refresh`），
+                    // 不应把下一个选项静默吞成值；确实要传以 `-` 开头的值可用 `--opt=val`
+                    if name != "--match" && is_known_option_token(&next) {
+                        return Err(CliError::usage(format!("{name} needs a value")));
+                    }
+                    Some(next)
+                }
             }
         } else {
             if inline.is_some() {
@@ -647,6 +671,14 @@ fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {
         tokens.options.push((name, value));
     }
     Ok(tokens)
+}
+
+fn is_known_option_token(arg: &str) -> bool {
+    if matches!(arg, "-h" | "--help" | "--version" | "--") {
+        return true;
+    }
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    OPTIONS.iter().any(|(known, _)| *known == name)
 }
 
 fn expect_positionals(tokens: &Tokens, subcommand: &str, count: usize) -> Result<(), CliError> {
@@ -664,6 +696,13 @@ fn expect_positionals(tokens: &Tokens, subcommand: &str, count: usize) -> Result
 
 fn filters(tokens: &Tokens, context: &ParseContext<'_>) -> Result<Filters, CliError> {
     let providers = tokens.values("--provider");
+    let since = time_option(tokens, "--since", context.now_ms)?;
+    let until = time_option(tokens, "--until", context.now_ms)?;
+    if let (Some(since), Some(until)) = (since, until) {
+        if since > until {
+            return Err(CliError::usage("--since cannot be later than --until"));
+        }
+    }
     Ok(Filters {
         providers: (!providers.is_empty()).then_some(providers),
         project: tokens
@@ -673,8 +712,8 @@ fn filters(tokens: &Tokens, context: &ParseContext<'_>) -> Result<Filters, CliEr
                     .map(|path| path.to_string_lossy().into_owned())
             })
             .transpose()?,
-        since: time_option(tokens, "--since", context.now_ms)?,
-        until: time_option(tokens, "--until", context.now_ms)?,
+        since,
+        until,
     })
 }
 
@@ -730,10 +769,12 @@ pub(crate) fn parse_time(raw: &str, now_ms: i64, bound: TimeBound) -> Option<i64
             TimeBound::End => local_midnight_ms(date.succ_opt()?).map(|next| next - 1),
         };
     }
-    let unit_ms: i64 = match raw.chars().last()? {
+    let unit_ms: i64 = match raw.chars().last()?.to_ascii_lowercase() {
+        's' => 1_000,
         'm' => 60_000,
         'h' => 3_600_000,
         'd' => 86_400_000,
+        'w' => 7 * 86_400_000,
         _ => return None,
     };
     let digits = &raw[..raw.len() - 1];

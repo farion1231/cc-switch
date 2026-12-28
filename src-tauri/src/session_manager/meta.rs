@@ -40,6 +40,10 @@ pub(super) const ACTIVE_AT: &str = "COALESCE(last_active_at, created_at)";
 pub struct MetaFilter {
     /// 只要这些来源；`None` 为不按来源过滤，空列表匹配不到任何会话
     pub providers: Option<Vec<String>>,
+    /// 只匹配这个 `session_id`（精确相等）
+    pub session_id: Option<String>,
+    /// 只匹配这个 `source_path`（精确相等）
+    pub source_path: Option<String>,
     /// `project_dir` 等于该目录或在其下（见 [`project_dir_matches`]）
     pub project_dir: Option<String>,
     /// 活跃时间（毫秒，`last_active_at`，取不到用 `created_at`）不早于它；两者都没有的会话不匹配
@@ -188,8 +192,7 @@ pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaL
 /// `session_meta` 里记录数大于 1 的 `(provider_id, session_id)` 及其记录数（整张表计，
 /// 不接受过滤条件）。只读连接，规则同 [`read_sessions`]：库或表不存在返回空，
 /// 格式版本更高返回 [`IndexError::Newer`]。
-// CLI 的 `sessionRecords`（T06）接入前没有调用方
-#[allow(dead_code)]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn read_session_id_groups() -> Result<HashMap<(String, String), usize>, IndexError> {
     read_session_id_groups_at(&search::index_path())
 }
@@ -241,6 +244,14 @@ fn filter_condition(filter: &MetaFilter) -> (String, Vec<Value>) {
                 .collect();
             clauses.push(format!("provider_id IN ({})", marks.join(", ")));
         }
+    }
+    if let Some(session_id) = &filter.session_id {
+        let mark = bind(&mut values, Value::Text(session_id.clone()));
+        clauses.push(format!("session_id = {mark}"));
+    }
+    if let Some(source_path) = &filter.source_path {
+        let mark = bind(&mut values, Value::Text(source_path.clone()));
+        clauses.push(format!("source_path = {mark}"));
     }
     if let Some(dir) = &filter.project_dir {
         let base = bind(&mut values, Value::Text(project_dir_base(dir)));

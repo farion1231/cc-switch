@@ -160,6 +160,18 @@ fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<Listed, CliError> {
     })
 }
 
+/// 只做一次内存扫描并按 `filter` 过滤，不触碰写入权也不写库（供 `show --session` 在持久化列表
+/// 查不到新会话时回退使用，避免 GUI 运行时 `list --refresh` 不写库导致查不到新会话的死循环）。
+pub(super) fn scan_in_memory(filter: &MetaFilter, env: &Env<'_>) -> Listed {
+    let scan = (env.scan)();
+    let scanned_at = (env.now_ms)();
+    let groups = IdGroups::scanned(&scan.sessions);
+    Listed {
+        list: filter_scan(scan, filter, scanned_at),
+        groups,
+    }
+}
+
 fn meta_filter(filters: &Filters, limit: usize, offset: usize) -> MetaFilter {
     MetaFilter {
         providers: filters.providers.clone(),
@@ -168,6 +180,7 @@ fn meta_filter(filters: &Filters, limit: usize, offset: usize) -> MetaFilter {
         until: filters.until,
         limit: Some(limit),
         offset,
+        ..MetaFilter::default()
     }
 }
 
@@ -203,6 +216,14 @@ pub(super) fn filter_scan(scan: SessionScan, filter: &MetaFilter, scanned_at: i6
                 .providers
                 .as_ref()
                 .is_none_or(|providers| providers.contains(&session.provider_id))
+                && filter
+                    .session_id
+                    .as_deref()
+                    .is_none_or(|id| session.session_id == id)
+                && filter
+                    .source_path
+                    .as_deref()
+                    .is_none_or(|path| session.source_path.as_deref() == Some(path))
                 && base.as_deref().is_none_or(|base| {
                     session
                         .project_dir
@@ -217,17 +238,15 @@ pub(super) fn filter_scan(scan: SessionScan, filter: &MetaFilter, scanned_at: i6
                     .is_none_or(|until| active.is_some_and(|at| at <= until))
         })
         .collect();
-    sessions.sort_by(|a, b| {
-        let key = |s: &SessionMeta| {
-            (
-                Reverse(s.last_active_at.or(s.created_at).unwrap_or(0)),
-                s.provider_id.clone(),
-                s.session_id.clone(),
-                s.source_path.clone().unwrap_or_default(),
-            )
-        };
-        key(a).cmp(&key(b))
-    });
+    fn sort_key(s: &SessionMeta) -> (Reverse<i64>, &str, &str, &str) {
+        (
+            Reverse(s.last_active_at.or(s.created_at).unwrap_or(0)),
+            s.provider_id.as_str(),
+            s.session_id.as_str(),
+            s.source_path.as_deref().unwrap_or_default(),
+        )
+    }
+    sessions.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
     let total = sessions.len();
     let offset = filter.offset.min(total);
     sessions.drain(..offset);

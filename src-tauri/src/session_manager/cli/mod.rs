@@ -1,8 +1,8 @@
 //! 会话检索 CLI `cc-switch-sessions` 的全部逻辑（spec「设计 6」，决策 D15–D21、D30）。
 //!
-//! 逻辑都在 lib 里、不受 feature 控制，bin 只把进程参数与标准输出交给
-//! [`run_sessions_cli`]。不启动 Tauri 运行时，不打开 GUI 的主数据库，不写心跳；任何写入都先经过
-//! 写入判定（`ownership::decide_write`），判定为只读时不打开写连接。
+//! 逻辑都在 lib 里，只在测试或启用 `sessions-cli` feature 时编译；bin 只把进程参数与标准输出
+//! 交给 [`run_sessions_cli`]。不启动 Tauri 运行时，不打开 GUI 的主数据库，不写心跳；任何写入都
+//! 先经过写入判定（`ownership::decide_write`），判定为只读时不打开写连接。
 //!
 //! 输出只有 JSON / JSONL，字段与退出码见 [`output`]。
 
@@ -135,6 +135,7 @@ where
         Ok(output) => {
             match output.write(invocation.format, invocation.full, env.utc_offset, stdout) {
                 Ok(()) => 0,
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => 0,
                 Err(error) => output::write_error(
                     &CliError::internal(format!("failed to write the output: {error}")),
                     env.utc_offset,

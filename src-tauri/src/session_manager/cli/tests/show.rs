@@ -1687,3 +1687,23 @@ fn show_session_carries_the_resume_command_in_compact_output() {
         );
     }
 }
+
+#[test]
+#[serial]
+fn show_session_falls_back_to_scan_when_new_session_is_not_in_saved_list() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    // 模拟 GUI 运行中（心跳新鲜），新产生的会话不在持久化 session_meta 里，
+    // list --refresh 也不会写库；show --session 应自动只读扫描兜底，不再死循环
+    fx.write_heartbeat();
+    add_delta(&fx);
+    let listed = fx.run(&["list", "--refresh"]);
+    assert_eq!(listed.code, 0, "{}", listed.stdout);
+    let shown = fx.run(&["show", "--session", "delta", "--around", "4", "-n", "0"]);
+    assert_eq!(shown.code, 0, "{}", shown.stdout);
+    assert_eq!(shown.json()["session"]["sessionId"], "delta");
+    assert_eq!(shown.json()["messages"][0]["messageIndex"], 4);
+}

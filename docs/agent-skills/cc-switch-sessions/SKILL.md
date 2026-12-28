@@ -57,7 +57,7 @@ Empty optional fields are omitted, so test for presence. On failure stdout holds
 | `search <query>` | the `list` filters, `--phrase`, `--in <text,tool,agent\|all>` (all), `--limit <n>` (20, at most 200), `--rank <recent\|bm25>`, `--session <id>`, `--exclude-session <id>`, `--snippets <n>` (3), `--snippet-chars <n>` (120), `--no-sync`, `--sync-timeout <s>` (10) |
 | `show` | `--session <id>` or `--provider <id> --source <path>`; `--agent <agent>`, `--tools`, `--around <i>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
 
-`<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d` ago). `--provider`, `--in`, `--session` and `--exclude-session` can repeat. `search` needs "message content search" turned on in CC Switch (Sessions page). It brings the index up to date first when it can, and the result says how (`sync`, `stale`, `incomplete`). `show` reads the session file and does not need the index.
+`<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or relative (`30m`, `24h`, `7d`, `2w`). `--provider`, `--in`, `--session` and `--exclude-session` repeat in `list`/`search` (single in `show`). `search` needs "message content search" on in CC Switch (Sessions page); it refreshes the index first when it can (`sync`, `stale`, `incomplete`). `show` reads the file directly.
 
 Only `search` accepts `--no-sync` (elsewhere a `usage` error): `list` reads the saved list (`--refresh` rescans), `show` and `docs` never sync.
 
@@ -182,5 +182,5 @@ The index copies session content; `text` and `agent` are stored as written, past
 
 ## Reading `stale` and `incomplete`
 
-- `stale` is true when `sync` is `timed_out`, or is not `completed` and `syncedAt` is over 15 minutes old. Run `cc-switch-sessions sync` and search again, or read the session you suspect with `show`. If you need a recent conversation, say so to the user instead of concluding that nothing was discussed. `skipped_fresh` is never stale.
+- `stale` is true when `sync` is `timed_out`, or not `completed` and `syncedAt` is over 15 minutes old. Run `sync` unless `sync` is `skipped_app_running` (then `list --refresh` + `show`). Say so to the user if you need a recent chat instead of concluding nothing was discussed. `skipped_fresh` is never stale.
 - `incomplete` is true when part of the history is not in the index, however fresh: a search can miss it whatever the words. Repeating `search` or `sync` does not clear it. Tell the user which `incompleteProviders` or how many `skippedSources` are not indexed; to look anyway, find the session with `list` and read it with `show`.
