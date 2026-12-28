@@ -2942,6 +2942,7 @@
       "piSseUnsupported": "Pi unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP)",
       "piInvalidName": "Pi-MCP-Servernamen dürfen nur Buchstaben, Ziffern, _ und - enthalten: {{id}}",
       "piNameConflict": "Pi behandelt Servernamen, die sich nur durch - und _ unterscheiden, als denselben Server: {{id}} steht im Konflikt mit dem vorhandenen {{other}}",
+      "agySseUnsupported": "Antigravity unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP)",
       "saveFailed": "Speichern fehlgeschlagen"
     },
     "presets": {
@@ -4514,6 +4515,7 @@
     "deleteBodyApps": "Dadurch wird er aus CC Switch und aus den Konfigurationsdateien von {{apps}} entfernt. Dies kann nicht rückgängig gemacht werden.",
     "deleteBody": "Dadurch wird er aus CC Switch entfernt. Dies kann nicht rückgängig gemacht werden.",
     "toast": {
+      "authIgnored": "{{app}} ignoriert einige Authentifizierungsfelder: {{ids}}",
       "written": "Nach {{app}} geschrieben",
       "rowAllOn": "{{id}} ist in allen {{count}} Apps aktiviert",
       "rowAllOff": "{{id}} ist in allen Apps ausgeschaltet",
@@ -4631,6 +4633,8 @@
       "sseAsHttpBody": "{{apps}} unterstützt nur stdio und HTTP (Streamable HTTP), daher wird diese URL als HTTP-Server verwendet; die Verbindung kommt nicht zustande, wenn der Server nur SSE spricht. Bietet der Server auch Streamable HTTP an, wechseln Sie zu HTTP.",
       "sseRejectedTitle": "SSE wird von {{apps}} nicht unterstützt",
       "sseRejectedBody": "Diese Apps unterstützen nur stdio und HTTP (Streamable HTTP), daher schlägt das Schreiben dorthin beim Speichern fehl. Wechseln Sie zu HTTP oder entfernen Sie diese Apps aus der Auswahl.",
+      "authIgnoredTitle": "{{apps}} ignoriert einige Authentifizierungsfelder",
+      "authIgnoredBody": "{{fields}} wird dort nicht verwendet; alles andere wird wie gewohnt geschrieben. Wenn der Server eine Authentifizierung verlangt, melden Sie sich in der App an oder fügen Sie statische headers hinzu.",
       "meta": "Beschreibung & Links",
       "metaHint": "Anzeigename, Beschreibung, Tags, Startseite, Doku",
       "displayName": "Anzeigename",

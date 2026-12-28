@@ -2942,6 +2942,7 @@
       "piSseUnsupported": "Pi は SSE 接続の MCP サーバーに対応していません。HTTP（streamable HTTP）を使用してください",
       "piInvalidName": "Pi の MCP サーバー名に使えるのは英数字、_、- のみです：{{id}}",
       "piNameConflict": "Pi は - と _ だけが異なるサーバー名を同一とみなします：{{id}} は既存の {{other}} と競合しています",
+      "agySseUnsupported": "Antigravity は SSE 接続の MCP サーバーに対応していません。HTTP（streamable HTTP）を使用してください",
       "saveFailed": "保存に失敗しました"
     },
     "presets": {
@@ -4514,6 +4515,7 @@
     "deleteBodyApps": "CC Switch と {{apps}} の設定ファイルからこの項目を削除します。元に戻せません。",
     "deleteBody": "CC Switch からこの項目を削除します。元に戻せません。",
     "toast": {
+      "authIgnored": "{{app}} は一部の認証フィールドを無視します：{{ids}}",
       "written": "{{app}} に書き込みました",
       "rowAllOn": "{{id}} を全 {{count}} アプリで有効化しました",
       "rowAllOff": "{{id}} をすべてのアプリでオフにしました",
@@ -4631,6 +4633,8 @@
       "sseAsHttpBody": "{{apps}} は stdio と HTTP（Streamable HTTP）のみに対応しているため、この URL を HTTP サーバーとして接続します。サーバーが SSE のみの場合は接続できません。サーバーが Streamable HTTP にも対応していれば、HTTP に切り替えてください。",
       "sseRejectedTitle": "{{apps}} は SSE に対応していません",
       "sseRejectedBody": "これらのアプリは stdio と HTTP（Streamable HTTP）のみに対応しているため、保存時の書き込みが失敗します。HTTP に切り替えるか、これらのアプリのチェックを外してください。",
+      "authIgnoredTitle": "{{apps}} は一部の認証フィールドを無視します",
+      "authIgnoredBody": "{{fields}} はそのアプリでは使われません。それ以外の設定は通常どおり書き込まれます。サーバーに認証が必要な場合は、アプリ内でログインするか、静的な headers を設定してください。",
       "meta": "説明とリンク",
       "metaHint": "表示名・説明・タグ・ホームページ・ドキュメント",
       "displayName": "表示名",

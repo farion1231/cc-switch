@@ -2942,6 +2942,7 @@
       "piSseUnsupported": "Pi does not support SSE MCP servers. Use HTTP (streamable HTTP) instead",
       "piInvalidName": "Pi MCP server names may only contain letters, digits, _ and -: {{id}}",
       "piNameConflict": "Pi treats server names that differ only by - and _ as the same server: {{id}} conflicts with existing {{other}}",
+      "agySseUnsupported": "Antigravity does not support SSE MCP servers. Use HTTP (streamable HTTP) instead",
       "saveFailed": "Save failed"
     },
     "presets": {
@@ -4514,6 +4515,7 @@
     "deleteBodyApps": "This removes it from CC Switch and from the config files of {{apps}}. This can't be undone.",
     "deleteBody": "This removes it from CC Switch. This can't be undone.",
     "toast": {
+      "authIgnored": "{{app}} ignores some auth fields: {{ids}}",
       "written": "Written to {{app}}",
       "rowAllOn": "{{id}} is enabled in all {{count}} apps",
       "rowAllOff": "{{id}} is turned off in all apps",
@@ -4631,6 +4633,8 @@
       "sseAsHttpBody": "{{apps}} only supports stdio and HTTP (Streamable HTTP), so this URL will be used as an HTTP server; it won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
       "sseRejectedTitle": "SSE isn't supported by {{apps}}",
       "sseRejectedBody": "These apps only support stdio and HTTP (Streamable HTTP), so writing to them will fail on save. Switch to HTTP, or untick these apps.",
+      "authIgnoredTitle": "{{apps}} ignores some auth fields",
+      "authIgnoredBody": "{{fields}} won't be used there; everything else is still written. If the server requires authentication, sign in within the app or add static headers.",
       "meta": "Description & links",
       "metaHint": "Display name, description, tags, homepage, docs",
       "displayName": "Display name",

@@ -2874,6 +2874,7 @@
       "piSseUnsupported": "Pi, SSE MCP sunucularını desteklemez. Bunun yerine HTTP (streamable HTTP) kullanın",
       "piInvalidName": "Pi MCP sunucu adları yalnızca harf, rakam, _ ve - içerebilir: {{id}}",
       "piNameConflict": "Pi, yalnızca - ve _ ile farklılaşan sunucu adlarını aynı sunucu olarak kabul eder: {{id}}, mevcut {{other}} ile çakışıyor",
+      "agySseUnsupported": "Antigravity, SSE MCP sunucularını desteklemez. Bunun yerine HTTP (streamable HTTP) kullanın",
       "saveFailed": "Kaydetme başarısız oldu"
     },
     "presets": {
@@ -4446,6 +4447,7 @@
     "deleteBodyApps": "Bu, onu CC Switch’ten ve {{apps}}'nin yapılandırma dosyalarından kaldırır. Bu geri alınamaz.",
     "deleteBody": "Bu onu CC Switch’ten kaldırır. Bu geri alınamaz.",
     "toast": {
+      "authIgnored": "{{app}} bazı kimlik doğrulama alanlarını yok sayar: {{ids}}",
       "written": "{{app}}'ye yazıldı",
       "rowAllOn": "{{id}}, tüm {{count}} uygulamalarında etkindir",
       "rowAllOff": "{{id}} tüm uygulamalarda kapalı",
@@ -4563,6 +4565,8 @@
       "sseAsHttpBody": "{{apps}} yalnızca stdio ve HTTP (Streamable HTTP) destekler, bu yüzden bu URL bir HTTP sunucusu olarak kullanılacak; sunucu yalnızca SSE konuşuyorsa bağlantı kurulamaz. Sunucu Streamable HTTP de sunuyorsa HTTP'ye geçin.",
       "sseRejectedTitle": "{{apps}} SSE desteklemiyor",
       "sseRejectedBody": "Bu uygulamalar yalnızca stdio ve HTTP (Streamable HTTP) destekler, bu yüzden bunlara yazma işlemi kaydederken başarısız olur. HTTP'ye geçin veya bu uygulamaların işaretini kaldırın.",
+      "authIgnoredTitle": "{{apps}} bazı kimlik doğrulama alanlarını yok sayar",
+      "authIgnoredBody": "{{fields}} orada kullanılmaz; diğer her şey yine yazılır. Sunucu kimlik doğrulama istiyorsa uygulamada oturum açın veya statik headers ekleyin.",
       "meta": "Açıklama ve bağlantılar",
       "metaHint": "Görünen ad, açıklama, etiketler, ana sayfa, dokümanlar",
       "displayName": "Görünen ad",

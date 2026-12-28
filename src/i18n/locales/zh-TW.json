@@ -2942,6 +2942,7 @@
       "piSseUnsupported": "Pi 不支援 SSE 連線方式的 MCP 伺服器，請改用 HTTP（streamable HTTP）",
       "piInvalidName": "Pi 的 MCP 伺服器名稱只能包含字母、數字、_ 和 -：{{id}}",
       "piNameConflict": "Pi 會把只差 - 和 _ 的伺服器名稱視為同一個：{{id}} 與已有的 {{other}} 衝突",
+      "agySseUnsupported": "Antigravity 不支援 SSE 連線方式的 MCP 伺服器，請改用 HTTP（streamable HTTP）",
       "saveFailed": "儲存失敗"
     },
     "presets": {
@@ -4514,6 +4515,7 @@
     "deleteBodyApps": "會從 CC Switch 以及 {{apps}} 的設定檔裡刪除這一項，無法復原。",
     "deleteBody": "會從 CC Switch 裡刪除這一項，無法復原。",
     "toast": {
+      "authIgnored": "{{app}} 會忽略部分驗證欄位：{{ids}}",
       "written": "已寫入 {{app}}",
       "rowAllOn": "{{id}} 已在全部 {{count}} 個應用啟用",
       "rowAllOff": "{{id}} 已在所有應用關閉",
@@ -4631,6 +4633,8 @@
       "sseAsHttpBody": "{{apps}} 只支援 stdio 和 HTTP（Streamable HTTP），會把這個位址當作 HTTP 連線；伺服器只支援 SSE 時會連不上。伺服器也提供 Streamable HTTP 的話，建議改選 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支援 SSE",
       "sseRejectedBody": "這些應用只支援 stdio 和 HTTP（Streamable HTTP），儲存時會寫入失敗。請改選 HTTP，或取消勾選這些應用。",
+      "authIgnoredTitle": "{{apps}} 會忽略部分驗證欄位",
+      "authIgnoredBody": "{{fields}} 在那裡不會生效，其餘設定照常寫入。伺服器需要驗證的話，請在該應用裡登入，或設定靜態 headers。",
       "meta": "說明與連結",
       "metaHint": "顯示名稱、描述、標籤、首頁、文件",
       "displayName": "顯示名稱",
