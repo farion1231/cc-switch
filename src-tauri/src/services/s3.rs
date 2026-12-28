@@ -1,6 +1,6 @@
 //! S3 HTTP transport layer.
 //!
-//! Low-level HTTP primitives for S3 operations (PUT, GET, HEAD).
+//! Low-level HTTP primitives for S3 operations (PUT, GET, HEAD, ListObjectsV2).
 //! Implements AWS Signature Version 4 request signing.
 //! The sync protocol logic lives in the `s3_sync` module.
 
@@ -105,7 +105,7 @@ fn build_object_url(creds: &S3Credentials, key: &str) -> String {
     format!("{}/{}", bucket_base_url(creds), key.trim_start_matches('/'))
 }
 
-/// Build the bucket-level URL (for HEAD bucket / test connection).
+/// Build the bucket-level URL for HEAD bucket and ListObjectsV2.
 fn build_bucket_url(creds: &S3Credentials) -> String {
     format!("{}/", bucket_base_url(creds))
 }
@@ -141,6 +141,11 @@ fn uri_encode(input: &str, encode_slash: bool) -> String {
         }
     }
     out
+}
+
+/// Object requests embed the key in a URL path. ListObjectsV2 takes a raw prefix.
+pub(crate) fn object_path(segments: &[String]) -> String {
+    uri_encode(&segments.join("/"), false)
 }
 
 // ─── AWS Signature V4 signing ────────────────────────────────
@@ -426,6 +431,19 @@ pub(crate) async fn put_object(
     Err(s3_status_error("PUT", resp.status(), &url_str))
 }
 
+fn signed_get(creds: &S3Credentials, url: &Url) -> reqwest::RequestBuilder {
+    let mut headers = reqwest::header::HeaderMap::new();
+    sign_request(
+        "GET",
+        url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    http_client::get().get(url.clone()).headers(headers)
+}
+
 /// Download an S3 object. Returns `None` if the object does not exist (404).
 ///
 /// On success returns `(body_bytes, optional_etag)`.
@@ -443,22 +461,7 @@ pub(crate) async fn get_object(
         )
     })?;
 
-    let client = http_client::get();
-    let body_hash = sha256_hex(b"");
-    let mut headers = reqwest::header::HeaderMap::new();
-    sign_request(
-        "GET",
-        &url,
-        &mut headers,
-        &body_hash,
-        creds,
-        chrono::Utc::now(),
-    );
-
-    let request = client
-        .get(url.as_str())
-        .headers(headers)
-        .timeout(transfer_timeout(max_bytes as u64));
+    let request = signed_get(creds, &url).timeout(transfer_timeout(max_bytes as u64));
     let resp = tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, request.send())
         .await
         .map_err(|_| s3_stalled_error("s3.get_failed", "GET 请求", "GET request"))?
@@ -470,14 +473,21 @@ pub(crate) async fn get_object(
     if !resp.status().is_success() {
         return Err(s3_status_error("GET", resp.status(), &url_str));
     }
-    ensure_content_length_within_limit(resp.headers(), max_bytes, &url_str)?;
-
     let etag = resp
         .headers()
         .get("etag")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    let bytes = read_body(resp, &url_str, max_bytes).await?;
+    Ok(Some((bytes, etag)))
+}
 
+async fn read_body(
+    resp: reqwest::Response,
+    url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AppError> {
+    ensure_content_length_within_limit(resp.headers(), max_bytes, url)?;
     let mut bytes = Vec::new();
     let mut stream = resp.bytes_stream();
     // Slow transfers may run long; only a stretch without any data fails them.
@@ -486,6 +496,7 @@ pub(crate) async fn get_object(
         .map_err(|_| s3_stalled_error("s3.response_read_failed", "读取响应", "response read"))?
     {
         let chunk = chunk.map_err(|e| {
+            let e = e.without_url();
             AppError::localized(
                 "s3.response_read_failed",
                 format!("读取 S3 响应失败: {e}"),
@@ -493,11 +504,36 @@ pub(crate) async fn get_object(
             )
         })?;
         if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(response_too_large_error(&url_str, max_bytes));
+            return Err(response_too_large_error(url, max_bytes));
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(Some((bytes, etag)))
+    Ok(bytes)
+}
+
+/// Fetch one ListObjectsV2 page. The caller must check IsTruncated.
+pub(crate) async fn list_objects(
+    creds: &S3Credentials,
+    prefix: &str,
+    max_keys: usize,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AppError> {
+    let mut url =
+        Url::parse(&build_bucket_url(creds)).map_err(|e| AppError::Message(e.to_string()))?;
+    // Match the signer's query encoding, including %20 for spaces.
+    url.set_query(Some(&format!(
+        "delimiter=%2F&list-type=2&max-keys={max_keys}&prefix={}",
+        uri_encode(prefix, true)
+    )));
+    let response = signed_get(creds, &url)
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(|e| s3_transport_error("s3.list_failed", "列举目录", "list directory", e))?;
+    if !response.status().is_success() {
+        return Err(s3_status_error("LIST", response.status(), url.as_str()));
+    }
+    read_body(response, url.as_str(), max_bytes).await
 }
 
 /// Retrieve the ETag of an S3 object via HEAD. Returns `None` on 404.
@@ -794,6 +830,12 @@ mod tests {
     fn uri_encode_slash_handling() {
         assert_eq!(uri_encode("path/to/file", false), "path/to/file");
         assert_eq!(uri_encode("path/to/file", true), "path%2Fto%2Ffile");
+    }
+
+    #[test]
+    fn object_path_keeps_reserved_characters_in_the_key() {
+        let path = object_path(&["a & b".into(), "#?%2F".into(), "a.bin".into()]);
+        assert_eq!(path, "a%20%26%20b/%23%3F%252F/a.bin");
     }
 
     // ── AWS Signature V4 signing ──

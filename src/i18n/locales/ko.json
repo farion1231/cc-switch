@@ -1485,6 +1485,27 @@
     "inactiveFieldCopied": "복사됨",
     "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다."
   },
+  "sessionCloud": {
+    "title": "세션 클라우드 동기화",
+    "description": "다른 컴퓨터에서 Codex 및 Claude Code 세션을 보고 이어서 작업합니다.",
+    "setup": "저장된 WebDAV 또는 S3 설정과 클라우드 암호화 키를 사용합니다. 세션에 코드와 비밀 정보가 포함될 수 있습니다. 프로젝트와 CLI 로그인은 별도로 준비하세요.",
+    "enable": "세션 동기화 사용",
+    "storage": "저장소",
+    "autoUpload": "새 세션 버전 자동 업로드",
+    "autoHelp": "매분 Codex와 Claude Code의 완료된 모든 세션을 확인하고 변경 사항을 업로드합니다. 저장소를 변경하면 자동 업로드가 꺼집니다.",
+    "localSession": "로컬 세션 선택",
+    "noLocal": "업로드할 수 있는 로컬 세션이 없습니다",
+    "upload": "업로드",
+    "refresh": "클라우드 세션 새로 고침",
+    "partialList": "기기 {{devices}}대의 세션 인덱스를 읽지 못해 일부 세션이 표시되지 않을 수 있습니다. 연결과 암호화 키를 확인한 후 새로 고침하세요.",
+    "empty": "클라우드에 세션이 없습니다.",
+    "restore": "복원",
+    "chooseProject": "로컬 프로젝트 폴더 선택",
+    "uploaded": "업로드했습니다. 다른 기기에서 새로 고침하세요.",
+    "restored": "새 세션으로 복원했습니다. 세션 목록에서 열어 계속하세요.",
+    "working": "처리 중…",
+    "conflict": "여러 버전이 있으며 모두 보존됩니다."
+  },
   "sessionManager": {
     "searchPlaceholder": "제목, 폴더, 첫 번째/마지막 메시지 또는 세션 ID 검색",
     "searchPlaceholderContent": "제목, 폴더, 메시지 본문 또는 세션 ID 검색",

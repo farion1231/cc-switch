@@ -1485,6 +1485,27 @@
     "inactiveFieldCopied": "Copied",
     "routeOnlySettingsHint": "The settings below only apply in routing mode."
   },
+  "sessionCloud": {
+    "title": "Session cloud sync",
+    "description": "View and continue Codex and Claude Code sessions on another computer.",
+    "setup": "Uses your saved WebDAV or S3 settings and cloud encryption key. Session text may contain code and secrets. Set up the project and CLI login separately.",
+    "enable": "Enable session sync",
+    "storage": "Storage",
+    "autoUpload": "Upload new session versions automatically",
+    "autoHelp": "Checks all completed Codex and Claude Code sessions for upload every minute. Switching storage turns off automatic uploads.",
+    "localSession": "Choose a local session",
+    "noLocal": "No local sessions available to upload",
+    "upload": "Upload",
+    "refresh": "Refresh cloud sessions",
+    "partialList": "Some sessions may be missing. Unreadable device indexes: {{devices}}. Check your connection and encryption key, then refresh.",
+    "empty": "No sessions in cloud storage.",
+    "restore": "Restore",
+    "chooseProject": "Choose the local project folder",
+    "uploaded": "Uploaded. Refresh on your other device to see this session.",
+    "restored": "Restored as a new session. Open it from the session list to continue.",
+    "working": "Working…",
+    "conflict": "Multiple versions; both are kept."
+  },
   "sessionManager": {
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",
     "searchPlaceholderContent": "Search titles, folders, message text or session IDs",

@@ -1971,7 +1971,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
 
 /// 列表扫描用：读不了返回 `Err`，不进解析缓存、下轮重试；读到了但不是会话返回 `Ok(None)`。
 /// 线程标题由调用方在拿到结果后覆盖，这里不带。
-fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+pub(crate) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let lines = read_session_lines(path)?;
     Ok(parse_session_lines(path, lines, &HashMap::new()))
 }

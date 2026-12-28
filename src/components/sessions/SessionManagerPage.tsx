@@ -70,6 +70,7 @@ import {
 import { SessionReader } from "./reader/SessionReader";
 import { sessionKeys, useSessionTranscript } from "@/lib/query/sessions";
 import { SessionDeleteDialog, SessionSourcesDialog } from "./SessionDialogs";
+import { SessionCloudDialog } from "./SessionCloudDialog";
 import {
   canDeleteSession,
   formatRelativeTime,
@@ -218,6 +219,8 @@ export function SessionManagerPage({
   const deleteSourceRef = useRef<DeleteSource>("row");
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [whereOpen, setWhereOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1190,6 +1193,7 @@ export function SessionManagerPage({
               <HoverTip content={t("common.more", { defaultValue: "更多" })}>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={moreActionsRef}
                     variant="quiet"
                     size="icon-compact"
                     className="h-8 w-8"
@@ -1203,7 +1207,7 @@ export function SessionManagerPage({
               </HoverTip>
               <DropdownMenuContent
                 align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
+                className="min-w-[196px] rounded-panel p-1 shadow-v7-md"
               >
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
@@ -1234,6 +1238,13 @@ export function SessionManagerPage({
                     })}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  className={sessionMenuItemClass}
+                  aria-haspopup="dialog"
+                  onSelect={() => setCloudOpen(true)}
+                >
+                  {t("sessionCloud.title")}
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   role="menuitemcheckbox"
@@ -1753,6 +1764,15 @@ export function SessionManagerPage({
         open={whereOpen}
         onClose={() => setWhereOpen(false)}
       />
+      {cloudOpen && (
+        <SessionCloudDialog
+          sessions={scopedSessions}
+          onClose={() => {
+            setCloudOpen(false);
+            window.setTimeout(() => moreActionsRef.current?.focus(), 0);
+          }}
+        />
+      )}
     </div>
   );
 }

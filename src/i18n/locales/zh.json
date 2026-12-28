@@ -1485,6 +1485,27 @@
     "inactiveFieldCopied": "已复制",
     "routeOnlySettingsHint": "以下设置只在路由模式下生效。"
   },
+  "sessionCloud": {
+    "title": "会话云同步",
+    "description": "在另一台电脑上查看并续接 Codex 和 Claude Code 会话。",
+    "setup": "使用设置中保存的 WebDAV 或 S3 连接与云数据加密密钥。会话可能含代码和密钥。项目目录和 CLI 登录配置需另行准备。",
+    "enable": "启用会话同步",
+    "storage": "存储",
+    "autoUpload": "自动上传会话新版本",
+    "autoHelp": "每分钟检查 Codex 和 Claude Code 的所有已完成会话，上传新增和变更的内容。切换存储会关闭自动上传。",
+    "localSession": "选择本机会话",
+    "noLocal": "本机暂无可上传的会话",
+    "upload": "上传",
+    "refresh": "刷新云端会话",
+    "partialList": "有 {{devices}} 台设备的会话索引无法读取，列表可能不完整。请检查连接和加密密钥后刷新。",
+    "empty": "云端暂无会话。",
+    "restore": "恢复",
+    "chooseProject": "选择本机工程目录",
+    "uploaded": "已上传，在另一台设备刷新即可看到。",
+    "restored": "已恢复为新会话，在会话列表中打开即可继续。",
+    "working": "处理中…",
+    "conflict": "存在多个版本，均已保留。"
+  },
   "sessionManager": {
     "searchPlaceholder": "搜索标题、目录、首末消息或会话 ID",
     "searchPlaceholderContent": "搜索标题、目录、消息正文或会话 ID",
