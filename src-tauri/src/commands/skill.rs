@@ -212,10 +212,11 @@ pub async fn discover_repo_skills(
 pub async fn check_skill_updates(
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
+    ids: Option<Vec<String>>,
 ) -> Result<SkillUpdateCheckResult, String> {
     service
         .0
-        .check_updates_report(&app_state.db)
+        .check_updates_report(&app_state.db, ids.as_deref())
         .await
         .map_err(|e| e.to_string())
 }

@@ -51,6 +51,8 @@ interface UsageSettingsSheetProps {
   onUsageDisplayChange?: (
     next: UsageDisplaySettings,
   ) => Promise<boolean> | boolean | void;
+  /** 打开导出弹窗（抽屉先关掉）；导出范围默认跟随页面当前筛选 */
+  onOpenExport: () => void;
   /** 打开定价对话框（抽屉先关掉） */
   onOpenPricing: () => void;
 }
@@ -178,7 +180,7 @@ function ScanHelpBody({
 
 /**
  * 用量页唯一的设置入口：数据来源（会话日志扫描与间隔、路由请求日志、Codex 用量维护）、
- * 显示（币种、侧栏「今日」、趋势图样式）、定价（打开定价对话框）。
+ * 导出（打开导出弹窗）、显示（币种、侧栏「今日」、趋势图样式）、定价（打开定价对话框）。
  */
 export function UsageSettingsSheet({
   open,
@@ -196,6 +198,7 @@ export function UsageSettingsSheet({
   onRefreshIntervalChange,
   usageDisplay,
   onUsageDisplayChange,
+  onOpenExport,
   onOpenPricing,
 }: UsageSettingsSheetProps) {
   const { t, i18n } = useTranslation();
@@ -378,6 +381,26 @@ export function UsageSettingsSheet({
                   {t("usage.rebuildCodex.warning")}
                 </p>
               </SettingsRow>
+            </div>
+          </SettingsGroup>
+
+          <SettingsGroup title={t("usage.export.title")}>
+            <div className={cn(settingsCardClass, "flex-row items-center")}>
+              <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
+                {t("usage.settings.exportSummary")}
+              </p>
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenExport();
+                }}
+              >
+                {t("usage.export.button")}
+              </Button>
             </div>
           </SettingsGroup>
 

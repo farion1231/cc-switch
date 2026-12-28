@@ -8,6 +8,7 @@
 //! - GitHub Copilot CLI (`github_copilot`)
 //! - WorkBuddy (`workbuddy_account`)
 //! - CodeBuddy (`codebuddy_oauth`)
+//! - Step Code (`stepcode_oauth`)
 //!
 //! Kimi (`kimi_oauth`) already maintains one card per saved account in its native config, and
 //! DeepSeek Harness (`dsh_account`) has a single native account rendered directly via `DshAccountCard`.
@@ -42,6 +43,10 @@ pub(crate) const OFFICIAL_CARD_APPS: &[(AppType, &str)] = &[
     (AppType::Copilot, AUTH_PROVIDER_GITHUB_COPILOT),
     (AppType::WorkBuddy, AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
     (AppType::Codebuddy, AUTH_PROVIDER_CODEBUDDY_OAUTH),
+    (
+        AppType::StepCode,
+        crate::stepcode_config::OFFICIAL_AUTH_PROVIDER,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +93,7 @@ pub(crate) fn is_official_for_app(app_type: &AppType, provider: &Provider) -> bo
         AppType::Copilot => copilot_direct::is_official(provider),
         AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -249,6 +255,15 @@ fn build_official_card(
                 Value::Object(Default::default()),
                 None,
                 Some("workbuddy".to_string()),
+                None,
+                None,
+                None,
+            ),
+            AppType::StepCode => (
+                display_login.to_string(),
+                json!({}),
+                Some("https://platform.stepfun.com".to_string()),
+                Some("stepfun".to_string()),
                 None,
                 None,
                 None,

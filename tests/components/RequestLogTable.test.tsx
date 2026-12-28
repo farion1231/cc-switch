@@ -59,7 +59,6 @@ describe("RequestLogTable", () => {
     const { rerender } = render(
       <RequestLogTable
         range={initialRange}
-        rangeLabel="Today"
         appType="all"
         refreshIntervalMs={0}
       />,
@@ -77,12 +76,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={nextRange}
-        rangeLabel="Custom"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={nextRange} appType="all" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {
@@ -98,12 +92,7 @@ describe("RequestLogTable", () => {
   it("resets pagination when the dashboard app filter changes", async () => {
     const range: UsageRangeSelection = { preset: "today" };
     const { rerender } = render(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="all" refreshIntervalMs={0} />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
@@ -118,12 +107,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="claude"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="claude" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {
@@ -254,7 +238,7 @@ describe("RequestLogTable", () => {
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // 会话日志推出了首字：首字带 ≈，速度减去首字，900 token / 6.7 s ≈ 134
           {
             ...base,
             requestId: "session-first-token",
@@ -346,7 +330,7 @@ describe("RequestLogTable", () => {
       "usage.estimatedTimingTip",
     );
     expect(firstTokenCell(rows[3])).toHaveTextContent("—");
-    expect(speedCell(rows[4])).toHaveTextContent("≈90tok/s");
+    expect(speedCell(rows[4])).toHaveTextContent("≈134tok/s");
     expect(firstTokenCell(rows[4])).toHaveTextContent("≈3.3s");
     expect(firstTokenCell(rows[4])).toHaveAttribute(
       "title",

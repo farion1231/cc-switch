@@ -19,6 +19,7 @@ pub fn import_skill_from_deeplink(
             request.resource
         )));
     }
+    crate::scope::Feature::Skills.require()?;
 
     // Parse repo
     let repo_str = request

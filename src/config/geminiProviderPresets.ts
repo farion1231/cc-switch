@@ -258,6 +258,28 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // 三个 Gemini 4 型号 Gemini-4 分组都有，且带 gemini 端点类型；Hydrogen 覆盖的分组最多
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.layso.ai",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-4-hydrogen",
+      },
+    },
+    baseURL: "https://api.layso.ai",
+    model: "gemini-4-hydrogen",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    description: "LAYSO AI",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -316,8 +338,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "GrooRoute Pro",
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
     icon: "grooroute",
   },
@@ -500,27 +520,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "subrouter",
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    // open.ospreyai.cn/api/pricing（2026-12-20）：在售的 Gemini 型号都带 gemini 端点类型
-    settingsConfig: {
-      env: {
-        GOOGLE_GEMINI_BASE_URL: "https://open.ospreyai.cn",
-        GEMINI_API_KEY: "",
-        GEMINI_MODEL: "gemini-4-carbon",
-      },
-    },
-    baseURL: "https://open.ospreyai.cn",
-    model: "gemini-4-carbon",
-    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    description: "OspreyAI",
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "88API",
     websiteUrl: "https://88api.net",
     apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
@@ -691,7 +690,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     model: "gemini-3.5-flash",
     description: "CCSub",
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -946,6 +944,34 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    // 三个 Gemini 4 型号 default 和 Gemini 分组都有，且带 gemini 端点类型
+    // （deeprouter.top/api/pricing，2026-12-25）
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://deeprouter.top",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-4-hydrogen",
+      },
+    },
+    baseURL: "https://deeprouter.top",
+    model: "gemini-4-hydrogen",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    description: "DeepRouter",
+    category: "aggregator",
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
