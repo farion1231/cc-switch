@@ -2772,6 +2772,12 @@
       "on": "On",
       "off": "Off",
       "editLogging": "Change “Record request usage”",
+      "grokDesktopTitle": "Grok Build Desktop usage",
+      "grokDesktopHelpTitle": "How is desktop usage recorded?",
+      "grokDesktopHelp": "CC Switch adds a hook to ~/.cursor/hooks.json that saves the model and token counts after each turn, and reads subagent usage from the desktop app's log. It never saves the conversation. Your own hooks aren't affected, and turning this off removes the hook.",
+      "grokDesktopNote": "Counts from when this is turned on. Subagent usage may be incomplete, and subagents running on your own API key aren't counted.",
+      "grokDesktopBlocked": "The format of ~/.cursor/hooks.json isn't recognized, so it was left unchanged and desktop usage can't be recorded.",
+      "grokDesktopFailed": "Couldn't change this setting: {{error}}",
       "codexHelpTitle": "What does Codex usage maintenance do?",
       "lastSynced": "last synced: {{time}}"
     },

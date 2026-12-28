@@ -2772,6 +2772,12 @@
       "on": "已开启",
       "off": "已关闭",
       "editLogging": "修改「记录请求用量」",
+      "grokDesktopTitle": "Grok Build Desktop 用量",
+      "grokDesktopHelpTitle": "怎么记录桌面版的用量",
+      "grokDesktopHelp": "CC Switch 会在 ~/.cursor/hooks.json 里加一条 hook，每轮对话结束时记下模型和 token 数；子代理的用量从桌面版的日志里读。都不记对话内容。你自己的 hook 不受影响，关闭后这一条会删掉。",
+      "grokDesktopNote": "从开启后开始统计。子代理的用量可能不全，用自带 Key 跑的子代理统计不到",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 的格式无法识别，没有改动它，桌面版的用量暂时记不到",
+      "grokDesktopFailed": "没有改成功：{{error}}",
       "codexHelpTitle": "Codex 用量维护做什么",
       "lastSynced": "上次同步：{{time}}"
     },

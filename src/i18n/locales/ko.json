@@ -2767,6 +2767,12 @@
       "on": "켜짐",
       "off": "꺼짐",
       "editLogging": "‘요청 사용량 기록’ 변경",
+      "grokDesktopTitle": "Grok Build Desktop 사용량",
+      "grokDesktopHelpTitle": "데스크톱 앱 사용량은 어떻게 기록되나요?",
+      "grokDesktopHelp": "CC Switch가 ~/.cursor/hooks.json에 hook을 하나 추가해 매 턴이 끝날 때 모델과 토큰 수를 기록하고, 하위 에이전트 사용량은 데스크톱 앱의 로그에서 읽습니다. 대화 내용은 기록하지 않습니다. 직접 만든 hook에는 영향이 없으며, 끄면 이 hook은 삭제됩니다.",
+      "grokDesktopNote": "켠 시점부터 집계합니다. 하위 에이전트 사용량은 일부 빠질 수 있으며, 직접 등록한 API 키로 실행된 하위 에이전트는 집계되지 않습니다.",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 형식을 인식할 수 없어 파일을 변경하지 않았습니다. 데스크톱 앱 사용량을 기록할 수 없습니다.",
+      "grokDesktopFailed": "설정을 변경하지 못했습니다: {{error}}",
       "codexHelpTitle": "Codex 사용량 유지관리란?",
       "lastSynced": "마지막 동기화: {{time}}"
     },

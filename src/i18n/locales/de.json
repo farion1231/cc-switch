@@ -2772,6 +2772,12 @@
       "on": "Ein",
       "off": "Aus",
       "editLogging": "„Anfragenutzung aufzeichnen“ ändern",
+      "grokDesktopTitle": "Nutzung von Grok Build Desktop",
+      "grokDesktopHelpTitle": "Wie wird die Desktop-Nutzung erfasst?",
+      "grokDesktopHelp": "CC Switch trägt in ~/.cursor/hooks.json einen Hook ein, der nach jeder Runde Modell und Token-Anzahl speichert, und liest die Nutzung von Subagenten aus dem Protokoll der Desktop-App. Der Gesprächsinhalt wird nie gespeichert. Ihre eigenen Hooks bleiben unberührt; beim Ausschalten wird der Hook entfernt.",
+      "grokDesktopNote": "Zählt ab dem Einschalten. Die Nutzung von Subagenten kann unvollständig sein; Subagenten mit eigenem API-Schlüssel werden nicht erfasst.",
+      "grokDesktopBlocked": "Das Format von ~/.cursor/hooks.json wurde nicht erkannt. Die Datei blieb unverändert, die Desktop-Nutzung kann daher nicht erfasst werden.",
+      "grokDesktopFailed": "Die Einstellung konnte nicht geändert werden: {{error}}",
       "codexHelpTitle": "Was bewirkt die Codex-Nutzungswartung?",
       "lastSynced": "zuletzt synchronisiert: {{time}}"
     },

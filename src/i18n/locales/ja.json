@@ -2772,6 +2772,12 @@
       "on": "オン",
       "off": "オフ",
       "editLogging": "「リクエストの使用量を記録」を変更",
+      "grokDesktopTitle": "Grok Build Desktop の使用量",
+      "grokDesktopHelpTitle": "デスクトップ版の使用量の記録方法",
+      "grokDesktopHelp": "CC Switch が ~/.cursor/hooks.json に hook を 1 つ追加し、ターンが終わるたびにモデルとトークン数を記録します。サブエージェントの使用量はデスクトップ版のログから読み取ります。会話の内容は記録しません。ご自身の hook には影響せず、オフにするとこの hook は削除されます。",
+      "grokDesktopNote": "オンにした時点から集計します。サブエージェントの使用量は一部漏れることがあり、自分の API キーで動くサブエージェントは集計されません。",
+      "grokDesktopBlocked": "~/.cursor/hooks.json の形式を認識できないため、ファイルは変更していません。デスクトップ版の使用量は記録できません。",
+      "grokDesktopFailed": "設定を変更できませんでした：{{error}}",
       "codexHelpTitle": "Codex 使用量メンテナンスとは",
       "lastSynced": "前回の同期：{{time}}"
     },

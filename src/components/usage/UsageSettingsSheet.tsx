@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import {
   Sheet,
   SheetBody,
@@ -21,6 +22,11 @@ import {
 } from "@/components/ui/select";
 import type { UsageDisplaySettings } from "@/types";
 import { useGlobalProxyConfig } from "@/lib/query/proxy";
+import {
+  useGrokDesktopUsageStatus,
+  useSetGrokDesktopUsageEnabled,
+} from "@/lib/query/usage";
+import { extractErrorMessage } from "@/utils/errorUtils";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { KNOWN_APP_TYPES } from "@/types/usage";
 import { cn } from "@/lib/utils";
@@ -136,6 +142,47 @@ function LoggingStatus() {
   );
 }
 
+/** Grok Build Desktop 的用量要靠 hook 记；没装桌面端时整行不显示 */
+function GrokDesktopUsageRow({ open }: { open: boolean }) {
+  const { t } = useTranslation();
+  const { data: status } = useGrokDesktopUsageStatus(open);
+  const setEnabled = useSetGrokDesktopUsageEnabled();
+  if (!status?.available) return null;
+  const title = t("usage.sources.grokDesktopTitle");
+  return (
+    <SettingsRow
+      title={title}
+      help={{
+        title: t("usage.sources.grokDesktopHelpTitle"),
+        body: t("usage.sources.grokDesktopHelp"),
+      }}
+      trailing={
+        <Switch
+          checked={status.enabled}
+          disabled={setEnabled.isPending || (status.blocked && !status.enabled)}
+          onCheckedChange={(next) =>
+            setEnabled.mutate(next, {
+              onError: (error) =>
+                toast.error(
+                  t("usage.sources.grokDesktopFailed", {
+                    error: extractErrorMessage(error),
+                  }),
+                ),
+            })
+          }
+          aria-label={title}
+        />
+      }
+    >
+      <p className="m-0 text-caption text-fg-2">
+        {status.blocked
+          ? t("usage.sources.grokDesktopBlocked")
+          : t("usage.sources.grokDesktopNote")}
+      </p>
+    </SettingsRow>
+  );
+}
+
 /** 会话日志扫描说明卡正文：定义 + 扫描频率 + 覆盖应用范围（全部用 span，兼容 HelpTip 内部的 sr-only span） */
 function ScanHelpBody({
   summary,
@@ -179,7 +226,7 @@ function ScanHelpBody({
 }
 
 /**
- * 用量页唯一的设置入口：数据来源（会话日志扫描与间隔、路由请求日志、Codex 用量维护）、
+ * 用量页唯一的设置入口：数据来源（会话日志扫描与间隔、路由请求日志、Grok Build Desktop、Codex 用量维护）、
  * 导出（打开导出弹窗）、显示（币种、侧栏「今日」、趋势图样式）、定价（打开定价对话框）。
  */
 export function UsageSettingsSheet({
@@ -351,6 +398,8 @@ export function UsageSettingsSheet({
                   />
                 </div>
               </div>
+
+              <GrokDesktopUsageRow open={open} />
 
               <SettingsRow
                 title={t("usage.rebuildCodex.title")}

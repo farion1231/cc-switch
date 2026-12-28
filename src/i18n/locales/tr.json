@@ -2704,6 +2704,12 @@
       "on": "Açık",
       "off": "Kapalı",
       "editLogging": "“İstek kullanımını kaydet” seçeneğini değiştirin",
+      "grokDesktopTitle": "Grok Build Desktop kullanımı",
+      "grokDesktopHelpTitle": "Masaüstü kullanımı nasıl kaydedilir?",
+      "grokDesktopHelp": "CC Switch, ~/.cursor/hooks.json dosyasına her turun sonunda modeli ve token sayılarını kaydeden bir hook ekler; alt ajanların kullanımını ise masaüstü uygulamasının günlüğünden okur. Konuşma içeriği kaydedilmez. Kendi hook'larınız etkilenmez ve bu ayarı kapattığınızda hook kaldırılır.",
+      "grokDesktopNote": "Açıldığı andan itibaren sayılır. Alt ajanların kullanımı eksik olabilir; kendi API anahtarınızla çalışan alt ajanlar sayılmaz.",
+      "grokDesktopBlocked": "~/.cursor/hooks.json biçimi tanınmadığı için dosya değiştirilmedi ve masaüstü kullanımı kaydedilemiyor.",
+      "grokDesktopFailed": "Ayar değiştirilemedi: {{error}}",
       "codexHelpTitle": "Codex kullanım bakımı ne işe yarar?",
       "lastSynced": "son eşitleme: {{time}}"
     },
