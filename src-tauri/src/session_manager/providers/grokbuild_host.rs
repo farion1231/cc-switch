@@ -4,8 +4,13 @@
 //! - 元数据来自 `<会话目录>/meta.json`（空会话以空 blob hash 标记，归档会话按 Kimi 等来源的
 //!   惯例不列出，Grok 自己也不显示空会话）
 //! - 正文来自 `<会话目录>/session.sqlite`：`ItemTable` 的 `agentHost:sessionManifest`
-//!   给出根 blob hash，根 blob（protobuf，field 1 为有序消息 blob hash 列表）指向
-//!   `cursorDiskKV` 里 `agentKv:blob:<sha256>` 的 JSON 消息记录
+//!   给出根 blob hash 与 `manifestVersion`，消息 blob 位于 `cursorDiskKV` 的
+//!   `agentKv:blob:<sha256>`，内容为 JSON 消息记录。根 blob 有两种布局：
+//!   - v1（CLI）：protobuf，field 1 为有序消息 blob hash 列表
+//!   - v2（桌面版，`manifestVersion: 2`）：4 字节小端 JSON 头长度 + JSON 头 + scalars，
+//!     头的 `promptPrefix`、`summarySlot` 与 `body: [start, end)` 区间按顺序给出消息
+//!     hash，区间内每一行是 `cursorDiskKV` 的 `agentHost:prompt:<12 位补零 seq>`，
+//!     值为 32 字节原始 hash
 //! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
 //!
 //! 只读访问：WAL 数据库无 `-shm` 时只读打开会 `SQLITE_CANTOPEN` / `SQLITE_READONLY`，
@@ -41,6 +46,14 @@ const EMPTY_BLOB_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934
 const MANIFEST_KEY: &str = "agentHost:sessionManifest";
 const BLOB_KEY_PREFIX: &str = "agentKv:blob:";
 const SUBAGENT_CHILD_PREFIX: &str = "agentHostDaemon:subagentChild:";
+/// 线性布局（桌面版）的 manifest 版本号。
+const LINEAR_MANIFEST_VERSION: u64 = 2;
+/// 线性布局根 blob：4 字节小端 JSON 头长度 + JSON 头 + scalars。
+const ROOT_HEADER_LENGTH_BYTES: usize = 4;
+const LINEAR_ROOT_VERSION: u32 = 1;
+const PROMPT_ROW_PREFIX: &str = "agentHost:prompt:";
+/// 线性布局 body 区间上限：防御损坏根头给出超大范围时逐行查询。
+const MAX_LINEAR_BODY_ROWS: u32 = 1_000_000;
 
 const USER_QUERY_OPEN: &str = "<user_query>";
 const USER_QUERY_CLOSE: &str = "</user_query>";
@@ -59,6 +72,19 @@ const INJECTED_USER_PREFIXES: [&str; 6] = [
 struct ConversationRoot {
     #[prost(bytes = "vec", repeated, tag = "1")]
     message_blobs: Vec<Vec<u8>>,
+}
+
+/// 线性布局（`manifestVersion: 2`）的根 blob JSON 头；只取消息顺序相关的字段，
+/// `turns`/`lastTurn`/`archives` 是轮次与归档状态，与消息展示无关。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinearRootHeader {
+    version: u32,
+    #[serde(default)]
+    prompt_prefix: Vec<String>,
+    #[serde(default)]
+    summary_slot: Vec<String>,
+    body: [u32; 2],
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -419,6 +445,12 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
     let Some(manifest) = read_manifest(conn)? else {
         return Ok(Vec::new());
     };
+    let manifest_version = match manifest.get("manifestVersion") {
+        None | Some(Value::Null) => 1,
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| format!("Invalid Grok Build 2.0 session manifest version: {value}"))?,
+    };
     let Some(root_hex) = manifest_root_hex(&manifest) else {
         return Ok(Vec::new());
     };
@@ -430,17 +462,47 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
     }
     let root_bytes = read_blob(conn, &root_hex)?
         .ok_or_else(|| "Grok Build 2.0 会话根 blob 不存在".to_string())?;
-    let root = ConversationRoot::decode(root_bytes.as_slice())
-        .map_err(|error| format!("Failed to parse Grok Build 2.0 session root blob: {error}"))?;
 
     let mut messages = Vec::new();
-    for hash in root
-        .message_blobs
-        .into_iter()
-        .filter(|hash| hash.len() == 32)
-    {
-        let hex = hex_encode(&hash);
-        let Some(bytes) = read_blob(conn, &hex)? else {
+    let message_hexes = match manifest_version {
+        1 => {
+            let root = ConversationRoot::decode(root_bytes.as_slice()).map_err(|error| {
+                format!("Failed to parse Grok Build 2.0 session root blob: {error}")
+            })?;
+            root.message_blobs
+                .into_iter()
+                .filter(|hash| hash.len() == 32)
+                .map(|hash| hex_encode(&hash))
+                .collect()
+        }
+        LINEAR_MANIFEST_VERSION => {
+            let header = parse_linear_root(&root_bytes)?;
+            let mut hexes = Vec::new();
+            for hex in header
+                .prompt_prefix
+                .iter()
+                .chain(header.summary_slot.iter())
+            {
+                let hex = hex.trim().to_ascii_lowercase();
+                if !is_valid_blob_hex(&hex) {
+                    return Err(format!(
+                        "Invalid Grok Build 2.0 linear root prompt blob id: {hex}"
+                    ));
+                }
+                hexes.push(hex);
+            }
+            hexes.extend(linear_body_hexes(conn, header.body)?);
+            hexes
+        }
+        other => {
+            return Err(format!(
+                "Unsupported Grok Build 2.0 session manifest version: {other}"
+            ));
+        }
+    };
+
+    for hex in &message_hexes {
+        let Some(bytes) = read_blob(conn, hex)? else {
             log::debug!("Grok Build 2.0 会话缺少消息 blob: {hex}");
             continue;
         };
@@ -448,10 +510,74 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
             log::debug!("Grok Build 2.0 消息 blob 不是有效 JSON: {hex}");
             continue;
         };
-        messages.extend(message_from_blob(&value, &hex));
+        messages.extend(message_from_blob(&value, hex));
     }
     assign_turn_ids(&mut messages);
     Ok(messages)
+}
+
+/// 线性布局（`manifestVersion: 2`）的根 blob：`4 字节小端 JSON 头长度 + JSON 头 + scalars`。
+/// 只解析 JSON 头，头部之后的 scalars 不参与消息顺序。
+fn parse_linear_root(bytes: &[u8]) -> Result<LinearRootHeader, String> {
+    if bytes.len() < ROOT_HEADER_LENGTH_BYTES {
+        return Err("Grok Build 2.0 session root blob is too short to hold a header".to_string());
+    }
+    let header_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let header_end = ROOT_HEADER_LENGTH_BYTES
+        .checked_add(header_len)
+        .filter(|end| *end <= bytes.len())
+        .ok_or_else(|| "Grok Build 2.0 session root header overruns the blob".to_string())?;
+    let header: LinearRootHeader =
+        serde_json::from_slice(&bytes[ROOT_HEADER_LENGTH_BYTES..header_end])
+            .map_err(|error| format!("Grok Build 2.0 session root header is invalid: {error}"))?;
+    if header.version != LINEAR_ROOT_VERSION {
+        return Err(format!(
+            "Unsupported Grok Build 2.0 session root version: {}",
+            header.version
+        ));
+    }
+    if header.body[0] > header.body[1] {
+        return Err(format!(
+            "Invalid Grok Build 2.0 session root body range: [{}, {})",
+            header.body[0], header.body[1]
+        ));
+    }
+    Ok(header)
+}
+
+/// 线性布局 body 区间 `[start, end)`：每行 `agentHost:prompt:<12 位补零 seq>` 指向一个
+/// 消息 blob hash。区间外的 prompt 行（旧分支残留）不读取。
+fn linear_body_hexes(conn: &Connection, body: [u32; 2]) -> Result<Vec<String>, String> {
+    if body[1].saturating_sub(body[0]) > MAX_LINEAR_BODY_ROWS {
+        return Err(format!(
+            "Invalid Grok Build 2.0 session root body range: [{}, {})",
+            body[0], body[1]
+        ));
+    }
+    let mut hexes = Vec::with_capacity((body[1] - body[0]) as usize);
+    for seq in body[0]..body[1] {
+        let key = format!("{PROMPT_ROW_PREFIX}{seq:012}");
+        let Some(value) = query_cell(conn, "cursorDiskKV", &key)? else {
+            log::debug!("Grok Build 2.0 线性会话缺少消息行: {key}");
+            continue;
+        };
+        match blob_id_hex(value) {
+            Some(hex) => hexes.push(hex),
+            None => log::debug!("Grok Build 2.0 线性会话消息行不是 32 字节 blob id: {key}"),
+        }
+    }
+    Ok(hexes)
+}
+
+fn blob_id_hex(value: SqlValue) -> Option<String> {
+    match value {
+        SqlValue::Blob(bytes) if bytes.len() == 32 => Some(hex_encode(&bytes)),
+        SqlValue::Text(text) => {
+            let hex = text.trim().to_ascii_lowercase();
+            is_valid_blob_hex(&hex).then_some(hex)
+        }
+        _ => None,
+    }
 }
 
 fn manifest_root_hex(manifest: &Value) -> Option<String> {
@@ -917,12 +1043,109 @@ pub(crate) mod test_support {
     pub(crate) fn simple_meta(session_id: &str) -> Value {
         meta(session_id, None, "/work", 1, None, false)
     }
+
+    /// 写入一个桌面版线性布局（`manifestVersion: 2`）会话：分帧根 blob（4 字节头长度 +
+    /// JSON 头 + 空 scalars）、`agentHost:prompt:*` 行（32 字节 BLOB hash）。
+    /// `stale_blobs` 写到 body 区间之前（模拟旧分支残留、不应展示），`body_blobs` 是区间内容。
+    /// 返回 `session.sqlite` 的路径。
+    pub(crate) fn write_linear_host_session(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        prompt_prefix: &[Value],
+        stale_blobs: &[Value],
+        body_blobs: &[Value],
+    ) -> PathBuf {
+        let dir = storage.join("sessions").join(session_id);
+        fs::create_dir_all(&dir).expect("create linear host session dir");
+        fs::write(
+            dir.join("meta.json"),
+            serde_json::to_string(meta).expect("serialize meta"),
+        )
+        .expect("write meta.json");
+        let db_path = dir.join("session.sqlite");
+        let conn = Connection::open(&db_path).expect("open fixture db");
+        conn.execute_batch(
+            "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+             CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .expect("create tables");
+        let insert_blob = |blob: &Value| -> Vec<u8> {
+            let bytes = serde_json::to_vec(blob).expect("serialize blob");
+            let digest = Sha256::digest(&bytes).to_vec();
+            let key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&digest));
+            conn.execute(
+                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, bytes],
+            )
+            .expect("insert message blob");
+            digest
+        };
+        let prefix_digests: Vec<Vec<u8>> = prompt_prefix.iter().map(&insert_blob).collect();
+        let stale_digests: Vec<Vec<u8>> = stale_blobs.iter().map(&insert_blob).collect();
+        let body_digests: Vec<Vec<u8>> = body_blobs.iter().map(&insert_blob).collect();
+        let insert_row = |seq: usize, digest: &[u8]| {
+            conn.execute(
+                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                rusqlite::params![format!("{PROMPT_ROW_PREFIX}{seq:012}"), digest],
+            )
+            .expect("insert prompt row");
+        };
+        for (seq, digest) in stale_digests.iter().enumerate() {
+            insert_row(seq, digest);
+        }
+        let body_start = stale_digests.len();
+        for (offset, digest) in body_digests.iter().enumerate() {
+            insert_row(body_start + offset, digest);
+        }
+        let body_end = body_start + body_digests.len();
+        let header = serde_json::json!({
+            "version": LINEAR_ROOT_VERSION,
+            "promptPrefix": prefix_digests.iter().map(|d| hex_encode(d)).collect::<Vec<_>>(),
+            "summarySlot": [],
+            "body": [body_start, body_end],
+            "turns": [0, 0],
+            "archives": [0, 0],
+            "structureId": "0".repeat(64),
+        });
+        let header_bytes = serde_json::to_vec(&header).expect("serialize root header");
+        let mut root = Vec::with_capacity(ROOT_HEADER_LENGTH_BYTES + header_bytes.len());
+        root.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
+        root.extend_from_slice(&header_bytes);
+        let root_hex = hex_encode(&Sha256::digest(&root));
+        let root_key = format!("{BLOB_KEY_PREFIX}{root_hex}");
+        conn.execute(
+            "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+            rusqlite::params![root_key, root],
+        )
+        .expect("insert linear root blob");
+        let manifest = serde_json::json!({
+            "manifestVersion": LINEAR_MANIFEST_VERSION,
+            "sessionId": session_id,
+            "origin": "host-native",
+            "createdAtMs": 1_790_000_000_000i64,
+            "latestRootBlobIdHex": root_hex,
+            "listHeads": {
+                "turns": 0,
+                "prompt": body_end,
+                "archives": 0,
+            },
+            "latestStructureIdHex": "0".repeat(64),
+        });
+        conn.execute(
+            "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+            rusqlite::params![MANIFEST_KEY, manifest.to_string()],
+        )
+        .expect("insert linear manifest");
+        db_path
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
     use tempfile::tempdir;
 
     fn user_text(role: &str, text: &str) -> Value {
@@ -1116,7 +1339,15 @@ mod tests {
         fs::create_dir_all(&transcripts).unwrap();
         fs::write(transcripts.join("child-transcript.jsonl"), "{}\n").unwrap();
 
-        default_session(&daemon, "daemon-session");
+        // 桌面版 daemon 根用线性布局（manifestVersion 2）
+        test_support::write_linear_host_session(
+            &daemon,
+            "daemon-session",
+            &test_support::simple_meta("daemon-session"),
+            &[],
+            &[],
+            &[user_text("user", "<user_query>hi</user_query>")],
+        );
 
         let mut status = ScanStatus::default();
         let mut ids: Vec<_> = scan_sessions_with_status(&mut status)
@@ -1335,6 +1566,213 @@ mod tests {
         assert_eq!(
             turn_ids,
             [Some("t1"), Some("t1"), Some("t1"), Some("t2"), Some("t3")]
+        );
+    }
+
+    fn daemon_storage() -> Option<(crate::test_support::TestHome, PathBuf)> {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return None;
+        }
+        let home = crate::test_support::TestHome::new();
+        let storage = crate::grok_config::get_grok_config_dir().join("agent-host-daemon");
+        Some((home, storage))
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn loads_linear_v2_messages_with_prefix_and_body_range() {
+        let Some((_home, storage)) = daemon_storage() else {
+            return;
+        };
+        let long_result = (1..=30)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let db = test_support::write_linear_host_session(
+            &storage,
+            "s-linear",
+            &test_support::meta("s-linear", Some("Linear"), "/work", 1, None, false),
+            &[
+                user_text("system", "You are Grok."),
+                user_text("user", "<user_info>env</user_info>"),
+            ],
+            &[
+                // body 区间之前的旧行：不应出现在结果里
+                user_text("user", "<user_query>stale prompt</user_query>"),
+                user_text("assistant", "stale reply"),
+            ],
+            &[
+                user_text(
+                    "user",
+                    "<timestamp>now</timestamp>\n<user_query>\n你好\n</user_query>",
+                ),
+                json!({
+                    "role": "assistant",
+                    "id": "msg-1",
+                    "content": [
+                        { "type": "reasoning", "text": "Think first" },
+                        { "type": "text", "text": "Running it." },
+                        { "type": "tool-call", "toolCallId": "call_1", "toolName": "Shell", "args": { "command": "ls -la" } }
+                    ]
+                }),
+                json!({
+                    "role": "tool",
+                    "id": "msg-2",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "call_1", "toolName": "Shell", "result": long_result }
+                    ]
+                }),
+                // 只有空 reasoning 的 assistant 消息被丢弃
+                json!({ "role": "assistant", "content": [{ "type": "reasoning", "text": "" }] }),
+                user_text("user", "<user_query>\n谢谢\n</user_query>"),
+                user_text("assistant", "不客气"),
+            ],
+        );
+        let source = host_source(&db, "s-linear");
+        let messages = load_messages(&source).unwrap();
+        let summary: Vec<(&str, bool)> = messages
+            .iter()
+            .map(|m| (m.role.as_str(), m.injected))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("system", true),
+                ("user", true),
+                ("user", false),
+                ("assistant", false),
+                ("tool", false),
+                ("user", false),
+                ("assistant", false),
+            ]
+        );
+        assert_eq!(messages[0].content, "You are Grok.");
+        assert_eq!(messages[1].content, "<user_info>env</user_info>");
+        assert_eq!(messages[2].content, "你好");
+        assert_eq!(messages[2].id, None);
+        assert!(!messages.iter().any(|m| m.content.contains("stale")));
+        assert_eq!(messages[3].id.as_deref(), Some("msg-1"));
+        assert!(matches!(
+            &messages[3].blocks[2],
+            SessionBlock::ToolCall { raw_name, .. } if raw_name == "Shell"
+        ));
+        assert!(matches!(
+            &messages[4].blocks[0],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Success, truncated: true, full: Some(_), .. }
+                if call_id == "call_1"
+        ));
+        assert_eq!(messages[5].content, "谢谢");
+        assert_eq!(messages[6].content, "不客气");
+
+        let turn_ids: Vec<_> = messages[2..].iter().map(|m| m.turn_id.as_deref()).collect();
+        assert_eq!(
+            turn_ids,
+            [Some("t1"), Some("t1"), Some("t1"), Some("t2"), Some("t2")]
+        );
+
+        // 长结果全文经 blob 引用回取
+        let full = messages
+            .iter()
+            .flat_map(|message| &message.blocks)
+            .find_map(|block| match block {
+                SessionBlock::ToolResult {
+                    full: Some(full), ..
+                } => Some(full.clone()),
+                _ => None,
+            })
+            .expect("long result needs a full reference");
+        let validated =
+            crate::session_manager::content::validate_source("grokbuild", &source).unwrap();
+        assert_eq!(
+            crate::session_manager::content::resolve_content_ref(&validated, &full).unwrap(),
+            long_result
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn rejects_malformed_linear_root_and_unknown_manifest_version() {
+        let Some((_home, storage)) = daemon_storage() else {
+            return;
+        };
+        let db = test_support::write_linear_host_session(
+            &storage,
+            "s-bad-root",
+            &test_support::simple_meta("s-bad-root"),
+            &[],
+            &[],
+            &[user_text("user", "<user_query>hi</user_query>")],
+        );
+        let source = host_source(&db, "s-bad-root");
+        let root_hex: String = {
+            let conn = Connection::open(&db).unwrap();
+            read_manifest(&conn)
+                .unwrap()
+                .unwrap()
+                .get("latestRootBlobIdHex")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        let set_root = |bytes: &[u8]| {
+            let conn = Connection::open(&db).unwrap();
+            let hex = hex_encode(&Sha256::digest(bytes));
+            conn.execute(
+                "INSERT OR REPLACE INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                rusqlite::params![format!("{BLOB_KEY_PREFIX}{hex}"), bytes],
+            )
+            .unwrap();
+            let mut manifest: Value = read_manifest(&conn).unwrap().unwrap();
+            manifest["latestRootBlobIdHex"] = Value::String(hex);
+            conn.execute(
+                "UPDATE ItemTable SET value = ?1 WHERE key = ?2",
+                rusqlite::params![manifest.to_string(), MANIFEST_KEY],
+            )
+            .unwrap();
+        };
+        // 截断：不足 4 字节
+        set_root(&[0, 1]);
+        assert!(load_messages(&source).unwrap_err().contains("too short"));
+
+        // 头长度越界
+        set_root(&[0xff, 0xff, 0xff, 0x7f, b'{', b'}']);
+        assert!(load_messages(&source).unwrap_err().contains("overruns"));
+
+        // 非法 JSON
+        set_root(&[2, 0, 0, 0, b'n', b'o']);
+        assert!(load_messages(&source).unwrap_err().contains("invalid"));
+
+        // 不支持的根版本
+        let header = json!({
+            "version": 2,
+            "promptPrefix": [],
+            "summarySlot": [],
+            "body": [0, 0],
+            "turns": [0, 0],
+            "archives": [0, 0],
+        });
+        let header_bytes = serde_json::to_vec(&header).unwrap();
+        let mut root = (header_bytes.len() as u32).to_le_bytes().to_vec();
+        root.extend_from_slice(&header_bytes);
+        set_root(&root);
+        assert!(load_messages(&source).unwrap_err().contains("version"));
+
+        // 未知 manifestVersion
+        let conn = Connection::open(&db).unwrap();
+        let mut manifest: Value = read_manifest(&conn).unwrap().unwrap();
+        manifest["latestRootBlobIdHex"] = Value::String(root_hex);
+        manifest["manifestVersion"] = Value::from(3);
+        conn.execute(
+            "UPDATE ItemTable SET value = ?1 WHERE key = ?2",
+            rusqlite::params![manifest.to_string(), MANIFEST_KEY],
+        )
+        .unwrap();
+        let err = load_messages(&source).unwrap_err();
+        assert!(
+            err.contains("Unsupported Grok Build 2.0 session manifest version: 3"),
+            "{err}"
         );
     }
 
