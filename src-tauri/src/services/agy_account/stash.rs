@@ -101,7 +101,7 @@ fn save(path: &Path, mut stash: LoginStash) -> Result<(), AppError> {
     stash.version = STASH_VERSION;
     let content =
         serde_json::to_vec_pretty(&stash).map_err(|source| AppError::JsonSerialize { source })?;
-    crate::config::atomic_write_private(path, &content)
+    crate::config::atomic_write_private_durable(path, &content)
 }
 
 fn unreadable(path: &Path, error: &str) -> AppError {
