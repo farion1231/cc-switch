@@ -117,7 +117,7 @@ const PACE_FAST_THRESHOLD = 20;
 
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
- * - 周期未开始（无 resetsAt）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
+ * - 周期未开始（无 resetsAt）、已用完（left <= 0 或四舍五入后已用 100%）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
  * - 传入 queriedAt 时，已过时间只算至查询那一刻（min(now, queriedAt)），避免旧快照随时间漂移把「超出」变成「低于」；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
  * - 两种模式下 `status` 一致反映真实消耗速度（behind=宽裕，±2% 为 on_pace=正常，+3%~+19% 为 ahead=偏快，≥+20% 为 fast=极快）。
@@ -140,15 +140,25 @@ export function computeQuotaPace({
   if (
     typeof left !== "number" ||
     !Number.isFinite(left) ||
-    left < 0 ||
+    left <= 0 ||
     left > 100
   ) {
     return null;
   }
-  if (!resetsAt || !windowMs || !Number.isFinite(windowMs) || windowMs <= 0) {
+  const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
+  if (usedRounded >= 100) {
     return null;
   }
-  const resetMs = Date.parse(resetsAt);
+  const trimmedResetsAt = resetsAt?.trim();
+  if (
+    !trimmedResetsAt ||
+    !windowMs ||
+    !Number.isFinite(windowMs) ||
+    windowMs <= 0
+  ) {
+    return null;
+  }
+  const resetMs = Date.parse(trimmedResetsAt);
   if (!Number.isFinite(resetMs)) return null;
   // 是否过了重置点仍按当前时间 now 判断
   if (resetMs <= now) return null;
@@ -169,7 +179,6 @@ export function computeQuotaPace({
     return null;
   }
 
-  const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
   const elapsedRounded = Math.max(0, Math.min(100, Math.round(elapsedPercent)));
   const deltaPercent = usedRounded - elapsedRounded;
   const status: QuotaPaceStatus =
@@ -218,8 +227,9 @@ export function quotaLinePace(
   options: number | { now?: number; queriedAt?: number | null } = Date.now(),
 ): QuotaPace | null {
   if (line.paceDisabled || line.paceWindow === "unknown") return null;
-  if (!line.resetsAt) return notStartedPace(line);
-  const resetMs = Date.parse(line.resetsAt);
+  const resetsAt = line.resetsAt?.trim();
+  if (!resetsAt) return notStartedPace(line);
+  const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) return null;
   const now =
     typeof options === "number" ? options : (options.now ?? Date.now());
@@ -227,10 +237,10 @@ export function quotaLinePace(
   const windowMs =
     typeof line.paceWindow === "object" && line.paceWindow !== null
       ? line.paceWindow.seconds * 1000
-      : tierWindowMs(line.tierName ?? line.key, resetMs, line.resetsAt);
+      : tierWindowMs(line.tierName ?? line.key, resetMs, resetsAt);
   return computeQuotaPace({
     left: line.left,
-    resetsAt: line.resetsAt,
+    resetsAt,
     windowMs,
     now,
     queriedAt,

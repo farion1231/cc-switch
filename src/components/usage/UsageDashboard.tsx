@@ -50,7 +50,7 @@ import {
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { resolveVisibleApps } from "@/config/appConfig";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
@@ -70,6 +70,7 @@ import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
+import { UsageExportDialog } from "./UsageExportDialog";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -313,6 +314,7 @@ export function UsageDashboard({
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
   const [rebuildingCodex, setRebuildingCodex] = useState(false);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -500,6 +502,22 @@ export function UsageDashboard({
       ? usageProviderTitle(getUsageProviderLabel(providerName, t))
       : t("usage.providerFilter.all")
   } / ${model ?? t("usage.allModels")}`;
+  const exportFilterSummary = useMemo(() => {
+    const appLabel =
+      appType === "all"
+        ? t("usage.appFilter.all")
+        : (APP_DISPLAY_NAME[appType] ?? appType);
+    const providerLabel = providerName
+      ? getUsageProviderLabel(providerName, t).label
+      : t("usage.providerFilter.all");
+    return [
+      rangeLabel,
+      `${t("usage.appFilter.label")}: ${appLabel}`,
+      `${t("usage.providerFilter.label")}: ${providerLabel}`,
+      `${t("usage.modelFilter.label")}: ${model ?? t("usage.allModels")}`,
+      `${t("usage.statusCode")}: ${statusCode ?? t("usage.statusFilter.all")}`,
+    ].join(" · ");
+  }, [appType, model, providerName, rangeLabel, statusCode, t]);
 
   // ── 页头 ─────────────────────────────────────────────────────────────
   // 同步按钮只说一件事：最近一次同步是什么时候；自动扫描关着时悬停提示里说明
@@ -571,7 +589,7 @@ export function UsageDashboard({
   const { data: settings } = useSettingsQuery();
   const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const filterApps = useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
+    const visible = resolveVisibleApps(settings);
     const rank = new Map(orderedApps.map((app, index) => [app, index]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
@@ -589,7 +607,7 @@ export function UsageDashboard({
     })
       .sort((a, b) => a.position - b.position)
       .map(({ app }) => app);
-  }, [settings?.visibleApps, orderedApps, appType]);
+  }, [settings, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     `${appType}:${filterApps.join(",")}`,
@@ -1020,6 +1038,7 @@ export function UsageDashboard({
         onRefreshIntervalChange={(next) => void changeRefreshInterval(next)}
         usageDisplay={usageDisplay}
         onUsageDisplayChange={onUsageDisplayChange}
+        onOpenExport={() => setExportOpen(true)}
         onOpenPricing={() => setPricingOpen(true)}
       />
       {/* 定价是二级页不是模态框：新增 / 编辑定价的编辑页也是 FullScreenPanel，
@@ -1041,6 +1060,16 @@ export function UsageDashboard({
         zIndex="top"
         onConfirm={() => void rebuildCodexUsage()}
         onCancel={() => setShowRebuildConfirm(false)}
+      />
+      <UsageExportDialog
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        appType={scopedAppType}
+        providerName={providerName}
+        model={model}
+        statusCode={statusCode}
+        range={range}
+        filterSummary={exportFilterSummary}
       />
     </div>
   );

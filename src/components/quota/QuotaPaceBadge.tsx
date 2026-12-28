@@ -26,6 +26,9 @@ const BADGE_TONE: Record<QuotaPaceStatus, string> = {
   fast: "bg-danger-soft text-danger-text",
 };
 
+/** 预计用完剩余不足 1 分钟时退回状态词，避免显示「约 0m 用完」 */
+const MIN_RUN_OUT_DISPLAY_MS = 60_000;
+
 /**
  * 额度相对时间进度的轻量速率徽标（用于不画进度条/闸刀的卡片额度列与「各档额度」明细弹窗）：
  * - 库存数字表达「还剩多少」，本徽标统一用速度词表达「烧得快不快」，彻底消除「绿字剩余 + 橙字低于」的语义冲突；
@@ -49,9 +52,13 @@ export function QuotaPaceBadge({
   const { t } = useTranslation();
   if (!pace) return null;
 
-  const runOut =
+  const runOutMs =
     showRunOut && isOverPace(pace.status) && pace.runsOutAt !== null
-      ? durationStr(pace.runsOutAt - now)
+      ? pace.runsOutAt - now
+      : null;
+  const runOut =
+    runOutMs !== null && runOutMs >= MIN_RUN_OUT_DISPLAY_MS
+      ? durationStr(runOutMs)
       : null;
   const label = runOut
     ? t("quota.pace.runsOutIn", { time: runOut })

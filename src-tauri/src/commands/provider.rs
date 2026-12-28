@@ -31,9 +31,14 @@ pub async fn get_providers<R: tauri::Runtime>(
 ) -> Result<IndexMap<String, Provider>, String> {
     let app_type = AppType::from_str(&app)?;
     // 启动会话同步也使用同一个数据库连接，等待它的锁不能占住 UI 线程。
-    let (accounts, _) =
-        super::official_cards_sync::sync_saved_accounts(&app_handle, &state, &app_type, None)
-            .await?;
+    let (accounts, _) = super::official_cards_sync::sync_saved_accounts(
+        &app_handle,
+        &state,
+        &app_type,
+        None,
+        false,
+    )
+    .await?;
     run_db_task(&state, move |state| {
         use crate::services::provider::official_account_cards;
         let mut providers = ProviderService::list(state, app_type.clone())?;
@@ -244,7 +249,7 @@ fn switch_provider_internal(
     Ok(result)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn switch_provider_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -341,7 +346,7 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
     Ok(imported)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn import_default_config_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -729,6 +734,7 @@ async fn query_provider_usage_inner(
                 pace_window: Default::default(),
                 plan_name: Some(usage.copilot_plan),
                 remaining: Some(premium.remaining as f64),
+                remaining_kind: None,
                 total: Some(premium.entitlement as f64),
                 used: Some(used as f64),
                 unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
@@ -831,6 +837,7 @@ async fn query_provider_usage_inner(
                     pace_window: tier.pace_window,
                     plan_name: Some(tier.name.clone()),
                     remaining: Some(remaining),
+                    remaining_kind: None,
                     total: Some(total),
                     used: Some(used),
                     unit: Some("%".to_string()),
@@ -914,6 +921,7 @@ async fn query_provider_usage_inner(
                 pace_window: tier.pace_window,
                 plan_name: Some(tier.name.clone()),
                 remaining: Some(100.0 - tier.utilization),
+                remaining_kind: None,
                 total: Some(100.0),
                 used: Some(tier.utilization),
                 unit: Some("%".to_string()),

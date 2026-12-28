@@ -225,6 +225,7 @@ fn wsl_hermes_dashboard_line(distro: &str) -> Result<String, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn open_provider_terminal(
+    app_handle: tauri::AppHandle,
     state: State<'_, crate::store::AppState>,
     agy_accounts: State<'_, crate::commands::AgyAccountState>,
     copilot_auth: State<'_, crate::commands::CopilotAuthState>,
@@ -248,10 +249,13 @@ pub async fn open_provider_terminal(
         .get(&providerId)
         .ok_or_else(|| format!("提供商 {providerId} 不存在"))?;
 
+    let mut sync_agy_pointer_after_launch = false;
     let mut launch = match app_type {
         AppType::Agy => {
             let keep_login = cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true);
-            agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?
+            let launch = agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?;
+            sync_agy_pointer_after_launch = !keep_login;
+            launch
         }
         AppType::Copilot => {
             let account = copilot_bound_account(&copilot_auth, provider).await?;
@@ -310,6 +314,22 @@ pub async fn open_provider_terminal(
 
     launch_provider_terminal(&launch, launch_cwd.as_deref())
         .map_err(|e| format!("启动终端失败: {e}"))?;
+
+    if sync_agy_pointer_after_launch {
+        match sync_agy_direct_pointer_after_terminal_login(state.inner(), provider).await {
+            Ok(true) => {
+                crate::commands::official_cards_sync::emit_official_cards_updated(
+                    &app_handle,
+                    &AppType::Agy,
+                );
+                crate::tray::refresh_tray_menu(&app_handle);
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("终端切号后同步 Antigravity 直连指针失败: {error}");
+            }
+        }
+    }
 
     Ok(true)
 }
@@ -790,6 +810,25 @@ async fn agy_launch_with_login(
         crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider).await?;
     }
     Ok(launch)
+}
+
+/// 绑号官方卡打开终端已切换 agy 全局登录且终端启动成功后，在直连无网关模式下同步直连指针。
+async fn sync_agy_direct_pointer_after_terminal_login(
+    state: &crate::store::AppState,
+    provider: &crate::provider::Provider,
+) -> Result<bool, crate::error::AppError> {
+    let Some(account_id) = crate::services::provider::agy_direct::bound_account_id(provider) else {
+        return Ok(false);
+    };
+    if !crate::services::agy_account::keychain::supported() {
+        return Ok(false);
+    }
+    crate::services::provider::official_account_cards::sync_agy_official_current_for_account(
+        state,
+        &account_id,
+        Some(&provider.id),
+    )
+    .await
 }
 
 /// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
@@ -4472,5 +4511,98 @@ mod tests {
         assert_eq!(accounts.current_account_id().await, Some(alice));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_login_syncs_direct_pointer_only_for_official_direct_mode() {
+        use crate::database::Database;
+        use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+        use crate::store::AppState;
+        use std::sync::Arc;
+
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let store = crate::live::engine::DeviceStore::for_device();
+        let make_official = |id: &str, acct: Option<&str>| {
+            let mut card = Provider::with_id(
+                id.into(),
+                id.into(),
+                serde_json::json!({"env":{},"config":{}}),
+                None,
+            );
+            card.category = Some("official".into());
+            card.meta = acct.map(|acct| ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("agy_oauth".into()),
+                    account_id: Some(acct.into()),
+                }),
+                ..Default::default()
+            });
+            card
+        };
+        let native = make_official("agy-official", None);
+        let alice = make_official("official-alice", Some("alice"));
+        let custom_alice = make_official("custom-alice", Some("alice"));
+        let bob = make_official("official-bob", Some("bob"));
+        state.db.save_provider(&AppType::Agy, &native).unwrap();
+        state.db.save_provider(&AppType::Agy, &alice).unwrap();
+        state
+            .db
+            .save_provider(&AppType::Agy, &custom_alice)
+            .unwrap();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        let current_id = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .map(|card| card.id)
+        };
+
+        // 未绑号官方卡 → 不动指针
+        assert!(
+            !sync_agy_direct_pointer_after_terminal_login(&state, &native)
+                .await
+                .unwrap()
+        );
+        assert_eq!(current_id(), None);
+
+        // 绑号官方卡 → 同步空指针到目标卡
+        assert!(sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("official-bob"));
+
+        // 同账号存在多张绑号卡 → 优先选中打开终端的那张卡（preferred_card_id）
+        assert!(
+            sync_agy_direct_pointer_after_terminal_login(&state, &custom_alice)
+                .await
+                .unwrap()
+        );
+        assert_eq!(current_id().as_deref(), Some("custom-alice"));
+
+        // 用户主动选择的未绑号原生卡 → 保留
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            AppType::Agy.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some("agy-official".into())),
+        )
+        .unwrap();
+        assert!(!sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
+
+        // 第三方网关文件开启 → 不覆盖
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        assert!(!sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
     }
 }

@@ -10,9 +10,8 @@ There is exactly one way to tell: look for the `Needs Routing` badge on the Code
 
 ![Needs routing marker in the Codex provider list](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 
-- **Has the `Needs Routing` badge** → this provider is Chat-format, and the whole guide applies.
-- **No badge** → it already connects directly over native Responses, so the routing steps here are pointless for it. Just use it.
-- **Has the `No Routing Support` badge** → this is an official provider, and CC Switch blocks it from going through local routing (see the FAQ at the end).
+- **Has the `Needs Routing` badge** → this provider uses Chat format (or Anthropic / Gemini Native format) and requires local routing; the whole guide applies.
+- **No badge** → it already connects directly over native Responses, so the routing steps here are not needed. Codex's `OpenAI Official` also supports local routing (and serving as the default provider in Aggregation mode); see the FAQ at the end.
 
 The badge is driven by the API format recorded when the provider was saved, so upgrading CC Switch **does not** change how an existing provider behaves. For DeepSeek specifically, there are three cases:
 
@@ -20,7 +19,7 @@ The badge is driven by the API format recorded when the provider was saved, so u
 |---|---|---|
 | A DeepSeek provider saved before 3.19.1 | **Yes**, badge still shown | Preset changes only affect newly created providers; a saved configuration is kept as-is. To move it to a direct connection, see the end of Step 1 |
 | A DeepSeek provider created from the preset after 3.19.1 | No | Connects directly to `api.deepseek.com` and picks up DeepSeek's official model catalog; since 3.20.4 the preset's default model is `deepseek-flash` (V4.1 Flash) |
-| You want to use `deepseek-v4-pro` | No | DeepSeek opened its Codex integration for that model in August 2026, so a direct connection works; it is already in the preset's model menu |
+| You want to use `deepseek-v4-pro` | No | DeepSeek opened its Codex integration for that model in August 2026, so a direct connection works; the preset only lists `deepseek-flash`, so add this model by hand |
 
 It is not just DeepSeek: the Codex presets for Kimi, Zhipu GLM, MiniMax, and 千问AI平台 have since moved to native direct connections as well. The presets that are still Chat-format and need this guide are mainly SiliconFlow, ModelScope, the Tencent Token Plan series, Baidu Qianfan Coding Plan / Token Plan, StepFun, and others; the steps below apply to them in full.
 
@@ -51,38 +50,36 @@ OpenAI-compatible base URLs vary from provider to provider: a `/v1` suffix is co
 
 ## Step 1: Add a Codex provider
 
-Open CC Switch, switch to the top-level `Codex` tab, and click the plus button in the upper-right corner to add a provider.
+Open CC Switch, select `Codex` in the left sidebar, and click the plus button in the upper-right corner to add a provider.
 
 **Using a preset** (recommended): select the provider in the preset list, enter your API key, and save. The preset already carries the request base URL, default model, and model menu, and sets the upstream format for you; once a Chat-format preset is saved, the `Needs Routing` badge appears on its card. Thinking/reasoning parameters are preconfigured by the preset — you do not need to fill them in.
 
-**Using a custom configuration**: enter the API key and base URL from the provider's documentation, then expand `Advanced Options` at the bottom of the form and set `Upstream Format` to `Chat Completions (routing required)`. The dropdown offers three options:
+**Using a custom configuration**: enter the API key and base URL from the provider's documentation, then expand `Advanced Options` at the bottom of the form and set `Upstream Format` to `Chat Completions (conversion required)`. The dropdown offers four options:
 
 - `Responses (native)` — the upstream natively supports the Responses API; connects directly with no conversion and no routing.
-- `Chat Completions (routing required)` — the case this guide covers.
-- `Anthropic Messages (routing required)` — the upstream only offers the native Anthropic protocol, which the route converts as well.
+- `Chat Completions (conversion required)` — the case this guide covers.
+- `Anthropic Messages (conversion required)` — the upstream only offers the native Anthropic protocol, which the route converts as well.
+- `Gemini Native (conversion required)` — the upstream uses the native Gemini API, also converted through local routing.
 
-Only `Responses (native)` works without routing takeover; the other two require it. For custom providers, CC Switch infers the thinking parameters from the provider name and address; you only need to expand `Reasoning Capability` and override them manually when that inference is wrong.
+Only `Responses (native)` works without routing takeover; the other three require it. For custom providers, CC Switch infers the thinking parameters from the provider name and address; you only need to expand `Reasoning Capability` and override them manually when that inference is wrong.
 
 > **Converting an existing DeepSeek provider**: change `Upstream Format` to `Responses (native)` — there is no need to delete and recreate it. The next time you switch to it, CC Switch recognises the `deepseek.com` address and applies DeepSeek's official model catalog, so freeform `apply_patch`, the GPT-5 harness, the low/high/max reasoning levels, and web_search all take effect as usual.
 >
-> The one small difference is the context window: a provider's own saved model rows take priority, so the `1000000` stored before 3.19.1 overrides the officially declared `1048576`, costing you a little over 40k tokens. If that bothers you, open `Advanced Options` → `Model Mapping` and change that row's `Context Window` to `1048576`, or simply create a fresh provider from the preset.
+> The one small difference is the context window: a provider's own saved model rows take priority, so the `1000000` stored before 3.19.1 overrides the officially declared `1048576`, costing you a little over 40k tokens. If that bothers you, open "Models" in the form and change that row's `Context Window` to `1048576`, or simply create a fresh provider from the preset.
 >
 > One more thing: the official model catalog used by the direct connection requires Codex CLI **0.144.0 or newer** (the freeform `apply_patch` registration it carries needs that release), and CC Switch does not verify this for you. The generated catalog file also grows to roughly 75 KB, because it contains the full GPT-5 harness text.
 
-## Step 2: Enable local routing and route Codex
+## Step 2: Put Codex into local routing mode
 
-Go to the `Routing` page in Settings, expand `Local Routing`, and complete two toggles:
-
-1. Turn on the `Routing Master Switch` to start the local service. The default address is `127.0.0.1:15721`.
-2. Turn on `Codex` under `Routing Enabled`. If you only want Codex to use local routing, you can leave Claude and Gemini off.
+On the `Codex` app page in the left sidebar, switch to the `Routing` tab at the top (viewing only — it changes nothing) and click **`Start routing`**. Confirm the dialog to forward Codex through local routing. If the local routing service is not running yet, it starts automatically on the default address `127.0.0.1:15721`; listen address, port, and service controls can be viewed or adjusted under `Settings → Local routing`. You can also switch directly to a provider carrying the `Needs Routing` badge while in direct mode and choose to start routing and use it in the confirmation dialog.
 
 ![Enabling Codex routing on the local routing page](../images/codex-deepseek-routing/03-local-route-codex-takeover.png)
 
-After routing is enabled, CC Switch points Codex's live configuration to the local route and manages authentication with a placeholder. The real API key stays in the CC Switch provider configuration and is injected by the local route while forwarding requests, so you do not need to expose the key in Codex's live configuration.
+After entering routing mode, CC Switch writes only to `~/.codex/config.toml` to point requests at the local route (without overwriting any official login in `~/.codex/auth.json`). The real API key stays in the CC Switch provider configuration and is injected by the local route while forwarding requests, so you do not need to expose the key in Codex's live configuration.
 
 ## Step 3: Switch providers and restart Codex
 
-Return to the Codex provider list and click `Enable` on the provider you want. If it carries the `Needs Routing` marker while routing is not running, CC Switch shows a prompt saying the routing service is required.
+Once `Codex` is in `Routing` mode, click **`Route here`** on the target provider card (if the routing service is stopped, the page prompts you to start it or switch back to direct).
 
 After switching, restart the current Codex terminal session. This is recommended because:
 
@@ -95,7 +92,7 @@ Inside Codex, use `/model` to check whether the current model comes from the mat
 
 This is worth calling out on its own: once a provider connects directly, its requests no longer pass through the local route, so the per-request proxy usage accounting cannot see them.
 
-The usage itself is not lost — Codex session-log import still records it — but that path carries no provider identity: all Codex usage that did not go through the local proxy is grouped under a single entry named `Codex (Session)`. **To tell them apart, look at the model**: every usage row keeps its own model id, and the usage panel's `Model Stats` table lists them per model, with separate cost and token figures.
+The usage itself is not lost — Codex session-log import still records it — but that path carries no provider identity: all Codex usage that did not go through the local proxy is grouped under a single entry named `Codex · Session logs`. **To tell them apart, look at the model**: every usage row keeps its own model id, and the "Models" tab on the Usage page lists them per model, with separate cost and token figures.
 
 If you genuinely need to reconcile by provider — comparing the same model across several aggregators, for instance — keep `Upstream Format` on Chat and leave routing takeover enabled.
 
@@ -112,21 +109,20 @@ If you are using a built-in preset, first confirm that the active provider reall
 **`/model` does not show the provider's models**
 
 Restart Codex after saving the provider. CC Switch generates `cc-switch-model-catalog.json` and writes its path to `model_catalog_json`, but a running Codex process may not hot-load the model catalog.
-The Codex app currently does not support multi-model selection, so it uses the first configured model by default.
 If the command-line `/model` menu works but the Codex desktop app model picker still cannot see custom models, that is the upstream Codex desktop app's own model-gating behavior. See [Can't See Custom Models in the Codex Desktop App? (FAQ)](./codex-desktop-custom-model-visibility-en.md).
 
 **Routing is enabled, but requests still go to the wrong provider**
 
-Confirm that all three states match: the current provider under the Codex tab is the right one; the local routing service is running; and the Codex toggle is enabled under `Routing Enabled`.
+Confirm that all three states match: the `Codex` page in the left sidebar is in `Routing` mode at the top; the target provider card is selected as the routing target; and the local routing service under `Settings → Local routing` is running.
 
 **Can I use an official OpenAI Codex account through local routing?**
 
-Not recommended. CC Switch blocks switching to official providers while local routing takeover is enabled, because accessing official APIs through a proxy may create account risk. Routing is mainly intended for third-party, aggregator, or protocol-conversion scenarios.
+Yes. Codex's `OpenAI Official` supports local routing (and can also serve as the default provider in Aggregation mode): click `Route here` on its card in the `Routing` tab. When forwarding official requests, the route uses Codex's own ChatGPT login, and "Official quota protection" under `Settings → App config → Codex` also applies to official requests routed locally. If you don't need routing or aggregation, you can click `Back to direct` at any time.
 
 ## References
 
 - [CC Switch User Manual: Add Provider](../user-manual/en/2-providers/2.1-add.md)
-- [CC Switch User Manual: Proxy Service](../user-manual/en/4-proxy/4.1-service.md)
+- [CC Switch User Manual: Local Routing Service](../user-manual/en/4-proxy/4.1-service.md)
 - [CC Switch User Manual: App Routing](../user-manual/en/4-proxy/4.2-routing.md)
 - [DeepSeek API Docs: Integrate with Codex](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) (official Codex integration notes, including `wire_api = "responses"` and model coverage)
 - [DeepSeek API Docs: Using the Responses API](https://api-docs.deepseek.com/guides/responses_api/)

@@ -653,6 +653,10 @@ fn convert_messages_to_contents(
                             .is_some_and(|parts| {
                                 parts.iter().any(|part| part.get("functionCall").is_some())
                             })
+                        && assistant_text_matches_shadow_parts(
+                            message.get("content"),
+                            &effective_shadow_turns[*index].assistant_content,
+                        )
                 });
             let tool_use_match_index = find_matching_shadow_turn_for_assistant_message(
                 message.get("content"),
@@ -868,6 +872,30 @@ fn find_matching_shadow_turn_for_assistant_message(
             })
             .then_some(index)
     })
+}
+
+// Positional replay restores metadata such as thought signatures from the shadow
+// parts, so the visible text must match; otherwise an unrelated turn would replace
+// the client's actual message text.
+fn assistant_text_matches_shadow_parts(content: Option<&Value>, shadow_content: &Value) -> bool {
+    let Some(parts) = stored_parts(shadow_content) else {
+        return true;
+    };
+    let message_texts: Vec<&str> = match content {
+        Some(Value::String(text)) => vec![text.as_str()],
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let shadow_texts: Vec<&str> = parts
+        .iter()
+        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect();
+    message_texts == shadow_texts
 }
 
 fn extract_assistant_tool_use_keys(content: Option<&Value>) -> (HashSet<String>, HashSet<String>) {

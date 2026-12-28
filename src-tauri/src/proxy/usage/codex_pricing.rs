@@ -6,26 +6,45 @@ use super::calculator::ModelPricing;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
-pub(crate) fn fast_tier(settings: &Value) -> Option<bool> {
+/// Which speed tier a Codex request ran on, from its `service_tier`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SpeedTier {
+    #[default]
+    Standard,
+    Fast,
+    Ultrafast,
+}
+
+impl SpeedTier {
+    fn parse(tier: Option<&str>) -> Self {
+        match tier {
+            Some("priority" | "fast") => Self::Fast,
+            Some("ultrafast") => Self::Ultrafast,
+            _ => Self::Standard,
+        }
+    }
+}
+
+pub(crate) fn speed_tier(settings: &Value) -> Option<SpeedTier> {
     settings
         .get("service_tier")
-        .map(|tier| matches!(tier.as_str(), Some("priority" | "fast")))
+        .map(|tier| SpeedTier::parse(tier.as_str()))
 }
 
 /// `thread_settings_applied` carries a complete `ThreadSettingsSnapshot`, which
 /// skips `service_tier` once it is cleared: a missing tier means Standard here,
 /// unlike a partial `turn_context`, where it means "unchanged".
-pub(crate) fn snapshot_fast(thread_settings: &Value) -> bool {
-    fast_tier(thread_settings).unwrap_or(false)
+pub(crate) fn snapshot_speed(thread_settings: &Value) -> SpeedTier {
+    speed_tier(thread_settings).unwrap_or_default()
 }
 
-pub(crate) fn response_tier(value: &Value) -> Option<bool> {
+pub(crate) fn response_speed(value: &Value) -> Option<SpeedTier> {
     // An absent/null response tier gives us no evidence of a server override.
     let reported = |v: &Value| {
         v.get("service_tier")?
             .as_str()
             .filter(|tier| !tier.is_empty())
-            .map(|tier| matches!(tier, "priority" | "fast"))
+            .map(|tier| SpeedTier::parse(Some(tier)))
     };
     value
         .get("response")
@@ -33,17 +52,23 @@ pub(crate) fn response_tier(value: &Value) -> Option<bool> {
         .or_else(|| reported(value))
 }
 
-pub(crate) fn stream_fast(events: &[Value], requested_fast: bool) -> bool {
+pub(crate) fn stream_speed(events: &[Value], requested: SpeedTier) -> SpeedTier {
     events
         .iter()
         .rev()
-        .find_map(response_tier)
-        .unwrap_or(requested_fast)
+        .find_map(response_speed)
+        .unwrap_or(requested)
 }
 
-pub(crate) fn proxy_multiplier(app: &str, model: &str, fast: bool, provider: Decimal) -> Decimal {
+pub(crate) fn proxy_multiplier(
+    app: &str,
+    model: &str,
+    speed: SpeedTier,
+    started_at: i64,
+    provider: Decimal,
+) -> Decimal {
     if app == "codex" {
-        provider * multiplier(model, fast)
+        provider * multiplier(model, speed, started_at)
     } else {
         provider
     }
@@ -64,12 +89,30 @@ pub(crate) fn supports_tiers(model: &str) -> bool {
     )
 }
 
-pub(crate) fn multiplier(model: &str, fast: bool) -> Decimal {
-    if fast && supports_tiers(model) {
-        Decimal::TWO
-    } else {
-        Decimal::ONE
+/// Ultrafast on GPT-6.2 costs 3x Standard until March 1, 2027 (Pacific time), then 6x
+/// like the other models that offer it.
+/// https://developers.openai.com/api/docs/pricing (checked 2026-12-25)
+const ULTRAFAST_PROMO_ENDS_AT: i64 = 1_803_888_000;
+
+fn ultrafast_rate(model: &str, started_at: i64) -> Option<u32> {
+    match crate::services::usage_stats::codex_pricing_model(model).as_str() {
+        "gpt-6.2-astra" | "gpt-6.2-sol" if started_at < ULTRAFAST_PROMO_ENDS_AT => Some(3),
+        "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-sol" | "gpt-6-astra" => Some(6),
+        _ => None,
     }
+}
+
+/// The speed surcharge on the whole request: 1 when the model has no such tier.
+fn speed_rate(model: &str, speed: SpeedTier, started_at: i64) -> u32 {
+    match speed {
+        SpeedTier::Fast if supports_tiers(model) => 2,
+        SpeedTier::Ultrafast => ultrafast_rate(model, started_at).unwrap_or(1),
+        _ => 1,
+    }
+}
+
+pub(crate) fn multiplier(model: &str, speed: SpeedTier, started_at: i64) -> Decimal {
+    Decimal::from(speed_rate(model, speed, started_at))
 }
 
 pub(crate) const LONG_CONTEXT_THRESHOLD: u32 = 272_000;
@@ -87,16 +130,29 @@ pub(crate) fn adjust_context(price: &mut ModelPricing, app: &str, model: &str, i
 
 /// The Codex surcharges applied to a request, stored as `pricing_tier`.
 /// Same conditions as [`multiplier`] and [`adjust_context`]: comma-separated
-/// `fast` / `long_context`, or None when the request is billed at standard rates.
-pub(crate) fn pricing_tier(app: &str, model: &str, fast: bool, input: u32) -> Option<&'static str> {
+/// `fast` / `ultrafast_x3` / `ultrafast_x6` and `long_context`, or None when the
+/// request is billed at standard rates. The Ultrafast rate is part of the label
+/// because it depends on the model and the date.
+pub(crate) fn pricing_tier(
+    app: &str,
+    model: &str,
+    speed: SpeedTier,
+    started_at: i64,
+    input: u32,
+) -> Option<&'static str> {
     if app != "codex" || !supports_tiers(model) {
         return None;
     }
-    match (fast, input > LONG_CONTEXT_THRESHOLD) {
-        (true, true) => Some("fast,long_context"),
-        (true, false) => Some("fast"),
-        (false, true) => Some("long_context"),
-        (false, false) => None,
+    let long_context = input > LONG_CONTEXT_THRESHOLD;
+    match (speed_rate(model, speed, started_at), long_context) {
+        (2, false) => Some("fast"),
+        (2, true) => Some("fast,long_context"),
+        (3, false) => Some("ultrafast_x3"),
+        (3, true) => Some("ultrafast_x3,long_context"),
+        (6, false) => Some("ultrafast_x6"),
+        (6, true) => Some("ultrafast_x6,long_context"),
+        (_, true) => Some("long_context"),
+        (_, false) => None,
     }
 }
 
@@ -104,38 +160,70 @@ pub(crate) fn pricing_tier(app: &str, model: &str, fast: bool, input: u32) -> Op
 mod tests {
     use super::*;
     use serde_json::json;
+    use SpeedTier::{Fast, Standard, Ultrafast};
 
     #[test]
     fn last_reported_tier_wins_and_null_is_unknown() {
         let mut events = vec![json!({"response":{"service_tier":"priority"}})];
-        assert!(stream_fast(&events, false));
+        assert_eq!(stream_speed(&events, Standard), Fast);
         events.push(json!({"response":{"service_tier":"default"}}));
-        assert!(!stream_fast(&events, true));
-        assert!(stream_fast(&[json!({"service_tier":null})], true));
-        assert_eq!(response_tier(&json!({"service_tier":"fast"})), Some(true));
+        assert_eq!(stream_speed(&events, Fast), Standard);
+        assert_eq!(
+            stream_speed(&[json!({"service_tier":null})], Ultrafast),
+            Ultrafast
+        );
+        assert_eq!(response_speed(&json!({"service_tier":"fast"})), Some(Fast));
+        assert_eq!(
+            response_speed(&json!({"service_tier":"ultrafast"})),
+            Some(Ultrafast)
+        );
     }
 
     #[test]
     fn pricing_tier_names_the_surcharges_that_apply() {
         let over = LONG_CONTEXT_THRESHOLD + 1;
+        let tier = |app, model, speed, input| pricing_tier(app, model, speed, 0, input);
+        assert_eq!(tier("codex", "gpt-6.3-astra", Fast, 10), Some("fast"));
         assert_eq!(
-            pricing_tier("codex", "gpt-6.3-astra", true, 10),
-            Some("fast")
-        );
-        assert_eq!(
-            pricing_tier("codex", "gpt-6.3-astra", false, over),
+            tier("codex", "gpt-6.3-astra", Standard, over),
             Some("long_context")
         );
         assert_eq!(
-            pricing_tier("codex", "gpt-6.3-astra", true, over),
+            tier("codex", "gpt-6.3-astra", Fast, over),
             Some("fast,long_context")
         );
         assert_eq!(
-            pricing_tier("codex", "gpt-6.3-astra", false, LONG_CONTEXT_THRESHOLD),
+            tier("codex", "gpt-6.3-astra", Standard, LONG_CONTEXT_THRESHOLD),
             None
         );
-        assert_eq!(pricing_tier("codex", "gpt-5.5", true, over), None);
-        assert_eq!(pricing_tier("claude", "gpt-6.3-astra", true, over), None);
+        assert_eq!(tier("codex", "gpt-5.5", Fast, over), None);
+        assert_eq!(tier("claude", "gpt-6.3-astra", Fast, over), None);
+        assert_eq!(
+            tier("codex", "gpt-6.2-sol", Ultrafast, over),
+            Some("ultrafast_x3,long_context")
+        );
+        assert_eq!(
+            tier("codex", "gpt-6.1-sol", Ultrafast, 10),
+            Some("ultrafast_x6")
+        );
+        // GPT-6.3 Astra has no Ultrafast tier.
+        assert_eq!(tier("codex", "gpt-6.3-astra", Ultrafast, 10), None);
+    }
+
+    #[test]
+    fn ultrafast_promotion_ends_on_march_1_pacific_time() {
+        let promo_end = chrono::DateTime::parse_from_rfc3339("2027-03-01T00:00:00-08:00")
+            .unwrap()
+            .timestamp();
+        for model in ["gpt-6.2-sol", "openai/gpt-6.2-astra@high"] {
+            assert_eq!(
+                multiplier(model, Ultrafast, promo_end - 1),
+                Decimal::from(3)
+            );
+            assert_eq!(multiplier(model, Ultrafast, promo_end), Decimal::from(6));
+        }
+        assert_eq!(multiplier("gpt-6-astra", Ultrafast, 0), Decimal::from(6));
+        assert_eq!(multiplier("gpt-6.1-terra", Ultrafast, 0), Decimal::ONE);
     }
 
     #[test]
@@ -147,14 +235,20 @@ mod tests {
             "gpt-6.2-astra-2026-07-01",
         ] {
             assert_eq!(
-                proxy_multiplier("codex", model, true, provider),
+                proxy_multiplier("codex", model, Fast, 0, provider),
                 Decimal::new(15, 1)
             );
-            assert_eq!(proxy_multiplier("codex", model, false, provider), provider);
-            assert_eq!(proxy_multiplier("claude", model, true, provider), provider);
+            assert_eq!(
+                proxy_multiplier("codex", model, Standard, 0, provider),
+                provider
+            );
+            assert_eq!(
+                proxy_multiplier("claude", model, Fast, 0, provider),
+                provider
+            );
         }
         assert_eq!(
-            proxy_multiplier("codex", "gpt-6.3-astra-custom", true, provider),
+            proxy_multiplier("codex", "gpt-6.3-astra-custom", Fast, 0, provider),
             provider
         );
     }

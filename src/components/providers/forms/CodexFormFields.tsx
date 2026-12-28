@@ -1730,7 +1730,7 @@ export function CodexFormFields({
                     placeholder={t(
                       "codexConfig.catalogDisplayNamePlaceholder",
                       {
-                        defaultValue: "例如: DeepSeek V4 Flash",
+                        defaultValue: "例如: DeepSeek V4.1 Flash",
                       },
                     )}
                     aria-label={t("codexConfig.catalogColumnDisplay", {
@@ -1746,7 +1746,7 @@ export function CodexFormFields({
                         })
                       }
                       placeholder={t("codexConfig.catalogModelPlaceholder", {
-                        defaultValue: "例如: deepseek-v4-flash",
+                        defaultValue: "例如: deepseek-flash",
                       })}
                       aria-label={t("codexConfig.catalogColumnModel", {
                         defaultValue: "实际请求模型",
@@ -2126,7 +2126,7 @@ export function CodexFormFields({
                     defaultValue: "例如: grok-4.7",
                   })
                 : t("codexConfig.defaultModelPlaceholder", {
-                    defaultValue: "例如: gpt-5.6",
+                    defaultValue: "例如: gpt-6.2-sol",
                   })
             }
             className="flex-1"

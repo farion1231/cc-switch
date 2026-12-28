@@ -80,7 +80,7 @@ const REQUEST_SEGMENTS = new Set(["responses", "messages"]);
 
 /**
  * 同一个接口的新旧地址（归一后的写法）。OpenCode 的 Zen / Go 在 models.dev
- * 里改成了 `/inference/...`（2026-10），预设和用户手里的仍是 `/zen/...`，两者
+ * 里改成了 `/inference/...`（2026-10），以前保存的卡片仍是 `/zen/...`，两者
  * 都能用、计费相同。
  */
 const ENDPOINT_ALIASES: Record<string, string> = {

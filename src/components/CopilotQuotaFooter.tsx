@@ -27,7 +27,7 @@ const COPILOT_TIER_LABEL_KEYS: Record<CopilotQuotaKind, string> = {
 
 /**
  * Copilot 各项额度 → 额度行。只画百分比的话，Max 和 Free 月初都是「剩余 100%」，
- * 所以把「剩余 x / 共 y」写进悬停说明；plan 给了就排在前面。计划不含的项写「不含」。
+ * 所以把「剩余 x / 共 y」（已用模式为「已用 x / 共 y」）写进悬停说明；plan 给了就排在前面。计划不含的项写「不含」。
  */
 export function copilotQuotaRows(
   t: TFunction,
@@ -58,10 +58,17 @@ export function copilotQuotaRows(
         },
       };
     }
-    const count = t("subscription.copilotCount", {
-      remaining: fmt(tier.remaining),
-      total: fmt(tier.entitlement),
-    });
+    const usedCount = Math.max(0, tier.entitlement - tier.remaining);
+    const count =
+      display === "used"
+        ? t("subscription.copilotCountUsed", {
+            used: fmt(usedCount),
+            total: fmt(tier.entitlement),
+          })
+        : t("subscription.copilotCount", {
+            remaining: fmt(tier.remaining),
+            total: fmt(tier.entitlement),
+          });
     return {
       label,
       line: {
