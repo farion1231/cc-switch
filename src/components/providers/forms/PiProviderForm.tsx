@@ -185,6 +185,9 @@ interface PiModelDraft {
   hasContextWindow: boolean;
   maxTokens: string;
   hasMaxTokens: boolean;
+  // 手输 ID 触发的补全只属于该模型。换 ID 时还原字段原本的可选状态。
+  hadContextBeforeFill?: boolean;
+  hadMaxTokensBeforeFill?: boolean;
   thinkingLevelMap: unknown;
   hasThinkingLevelMap: boolean;
   passthrough: Record<string, unknown>;
@@ -336,6 +339,25 @@ function piModelProtocol(
   };
 }
 
+function fillPiModelLimits(
+  model: PiModelDraft,
+  metadata: KnownModelMetadata,
+  typed = false,
+): PiModelDraft {
+  const next = { ...model };
+  if (!model.contextWindow.trim() && metadata.contextWindow) {
+    next.contextWindow = String(metadata.contextWindow);
+    next.hasContextWindow = true;
+    if (typed) next.hadContextBeforeFill = model.hasContextWindow;
+  }
+  if (!model.maxTokens.trim() && metadata.maxOutputTokens) {
+    next.maxTokens = String(metadata.maxOutputTokens);
+    next.hasMaxTokens = true;
+    if (typed) next.hadMaxTokensBeforeFill = model.hasMaxTokens;
+  }
+  return next;
+}
+
 /**
  * 选中拉取到的模型后补上已知参数：数字只补空的，推理和图片输入只往「支持」补。
  * `thinkingLevelMap` 只在模型还没有映射且支持推理时补：同地址 Pi 预设核对过的
@@ -349,15 +371,7 @@ function fillPiModelDraft(
   provider: PiProviderProtocol,
   allowPiThinking = true,
 ): PiModelDraft {
-  const next = { ...model };
-  if (!model.contextWindow.trim() && metadata.contextWindow) {
-    next.contextWindow = String(metadata.contextWindow);
-    next.hasContextWindow = true;
-  }
-  if (!model.maxTokens.trim() && metadata.maxOutputTokens) {
-    next.maxTokens = String(metadata.maxOutputTokens);
-    next.hasMaxTokens = true;
-  }
+  const next = fillPiModelLimits(model, metadata);
   if (metadata.reasoning === true && !model.reasoning) {
     next.reasoning = true;
     next.hasReasoning = true;
@@ -641,6 +655,7 @@ export function PiProviderForm({
   }, [initialConfig.models]);
   const [models, setModelsState] = useState<PiModelDraft[]>(initialModels);
   const modelsRef = useRef(initialModels);
+  const editedModelKey = useRef<string | null>(null);
   const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1090,6 +1105,20 @@ export function PiProviderForm({
           ? {
               ...model,
               id,
+              ...(id !== model.id && model.hadContextBeforeFill !== undefined
+                ? {
+                    contextWindow: "",
+                    hasContextWindow: model.hadContextBeforeFill,
+                    hadContextBeforeFill: undefined,
+                  }
+                : {}),
+              ...(id !== model.id && model.hadMaxTokensBeforeFill !== undefined
+                ? {
+                    maxTokens: "",
+                    hasMaxTokens: model.hadMaxTokensBeforeFill,
+                    hadMaxTokensBeforeFill: undefined,
+                  }
+                : {}),
               name:
                 model.hasName &&
                 (model.name.length === 0 || model.name === model.id)
@@ -1116,21 +1145,31 @@ export function PiProviderForm({
 
   // 补上模型已知的窗口、输出上限、推理、图片输入和思考档位。补全可能晚到：
   // 读最新的模型行，确认这一行仍是这个模型再补。
-  const fillModelMetadataFor = (key: string, id: string, silent?: boolean) => {
+  const fillModelMetadataFor = (
+    key: string,
+    id: string,
+    source: "typed" | "dropdown" | "picker",
+  ) => {
     const row = modelsRef.current.find((model) => model.key === key);
+    if (!row || row.id !== id || !id.trim()) return;
+    if (source === "typed" && row.contextWindow.trim() && row.maxTokens.trim())
+      return;
     // 模型单独指向别的地址时，按它实际请求的地址查参数。
-    const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
+    const rowBaseUrl = piModelProtocol(row, protocolRef.current).baseUrl;
     fillModelMetadata(
       id,
       (metadata) => {
         const current = modelsRef.current.find((model) => model.key === key);
         if (current?.id !== id) return false;
-        const filled = fillPiModelDraft(
-          current,
-          metadata,
-          protocolRef.current,
-          !isOmp,
-        );
+        if (
+          piModelProtocol(current, protocolRef.current).baseUrl !== rowBaseUrl
+        )
+          return false;
+        // 手输 ID 只补空着的上限，不替用户开启推理或图片输入。
+        const filled =
+          source === "typed"
+            ? fillPiModelLimits(current, metadata, true)
+            : fillPiModelDraft(current, metadata, protocolRef.current, !isOmp);
         if (!metadataFilledAnything(current, filled)) return false;
         return commitModelsRef.current(
           modelsRef.current.map((model) =>
@@ -1138,13 +1177,13 @@ export function PiProviderForm({
           ),
         );
       },
-      { baseUrl: rowBaseUrl, silent },
+      { baseUrl: rowBaseUrl, silent: source === "picker" },
     );
   };
 
   const selectFetchedModelId = (key: string, id: string) => {
     changeModelId(key, id);
-    fillModelMetadataFor(key, id);
+    fillModelMetadataFor(key, id, "dropdown");
   };
 
   // 弹窗里勾选：去掉取消勾选的模型，追加新勾选的模型（已有同 ID 的行不重复加）。
@@ -1178,7 +1217,8 @@ export function PiProviderForm({
       );
     }
     // 弹窗里已经显示过这些参数，补完不再提示。
-    for (const model of added) fillModelMetadataFor(model.key, model.id, true);
+    for (const model of added)
+      fillModelMetadataFor(model.key, model.id, "picker");
   };
 
   const updateThinkingLevelMap = (
@@ -1890,9 +1930,23 @@ export function PiProviderForm({
                               <ImeSafeInput
                                 id={idField}
                                 value={model.id}
-                                onValueChange={(next) =>
-                                  changeModelId(model.key, next)
-                                }
+                                onValueChange={(next) => {
+                                  editedModelKey.current = model.key;
+                                  changeModelId(model.key, next);
+                                }}
+                                onBlur={(event) => {
+                                  if (
+                                    appId === "pi" &&
+                                    editedModelKey.current === model.key
+                                  ) {
+                                    fillModelMetadataFor(
+                                      model.key,
+                                      event.currentTarget.value,
+                                      "typed",
+                                    );
+                                  }
+                                  editedModelKey.current = null;
+                                }}
                                 placeholder="model-id"
                                 aria-label={t("pi.form.modelId")}
                                 required
@@ -2010,6 +2064,7 @@ export function PiProviderForm({
                                   updateModelOverride(model.key, {
                                     contextWindow,
                                     hasContextWindow: true,
+                                    hadContextBeforeFill: undefined,
                                   })
                                 }
                               />
@@ -2035,6 +2090,7 @@ export function PiProviderForm({
                                   updateModelOverride(model.key, {
                                     maxTokens,
                                     hasMaxTokens: true,
+                                    hadMaxTokensBeforeFill: undefined,
                                   })
                                 }
                               />

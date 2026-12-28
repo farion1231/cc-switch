@@ -606,7 +606,7 @@ describe("PiProviderForm model fetching", () => {
     );
   });
 
-  describe("fetched model picker", () => {
+  describe("model metadata and fetched model picker", () => {
     function serveModels(ids: string[]) {
       server.use(
         http.post(`${TAURI_ENDPOINT}/fetch_models_for_config`, () =>
@@ -677,6 +677,98 @@ describe("PiProviderForm model fetching", () => {
         }),
       );
     }
+
+    it("fills only blank token limits after editing a Pi model ID by hand", async () => {
+      const user = userEvent.setup();
+      serveModels([]);
+      const editor = await fillCustomProvider(user, "pi");
+      await user.click(
+        screen.getByRole("button", { name: "pi.form.addModel" }),
+      );
+      await user.click(
+        screen.getByRole("button", { name: "展开或收起模型详情" }),
+      );
+      fireEvent.change(
+        screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+        {
+          target: { value: "65536" },
+        },
+      );
+      const id = screen.getByLabelText("pi.form.modelId");
+      await user.type(id, "model-x");
+      const model = () => JSON.parse(editor.value).models[0];
+      expect(model()).not.toHaveProperty("maxTokens");
+      await user.tab();
+      await waitFor(() =>
+        expect(model()).toMatchObject({
+          contextWindow: 65536,
+          maxTokens: 32000,
+          reasoning: false,
+          input: ["text"],
+        }),
+      );
+
+      // 清空上限后，仅聚焦再离开 ID 输入框不应把它补回来。
+      fireEvent.change(
+        screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+        {
+          target: { value: "" },
+        },
+      );
+      await user.click(id);
+      await user.tab();
+      expect(model()).not.toHaveProperty("maxTokens");
+    });
+
+    it("ignores late limits when a typed ID changes to an unknown model", async () => {
+      const user = userEvent.setup();
+      serveModels([]);
+      const editor = await fillCustomProvider(user, "pi");
+      const add = screen.getByRole("button", { name: "pi.form.addModel" });
+      await user.click(add);
+      const first = screen.getByLabelText("pi.form.modelId");
+      fireEvent.focus(first);
+      fireEvent.change(first, { target: { value: "model-x" } });
+      fireEvent.blur(first);
+      fireEvent.focus(first);
+      fireEvent.change(first, { target: { value: "unknown-model" } });
+      fireEvent.blur(first);
+      await user.click(add);
+      await user.type(
+        screen.getAllByLabelText("pi.form.modelId")[1],
+        "model-x",
+      );
+      await user.tab();
+
+      await waitFor(() =>
+        expect(JSON.parse(editor.value).models[1]).toMatchObject({
+          contextWindow: 123456,
+          maxTokens: 32000,
+        }),
+      );
+      const original = JSON.parse(editor.value).models[0];
+      expect(original.id).toBe("unknown-model");
+      expect(original).not.toHaveProperty("contextWindow");
+      expect(original).not.toHaveProperty("maxTokens");
+
+      // 已补上的值也不能沿用到另一个模型，用户手改的上限除外。
+      const second = screen.getAllByLabelText("pi.form.modelId")[1];
+      await user.click(
+        screen.getAllByRole("button", { name: "展开或收起模型详情" })[1],
+      );
+      fireEvent.change(
+        screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+        {
+          target: { value: "8192" },
+        },
+      );
+      fireEvent.focus(second);
+      fireEvent.change(second, { target: { value: "another-unknown" } });
+      fireEvent.blur(second);
+      const changed = JSON.parse(editor.value).models[1];
+      expect(changed.maxTokens).toBe(8192);
+      expect(changed).not.toHaveProperty("contextWindow");
+    });
 
     it("adds checked models with models.dev metadata and removes unchecked ones", async () => {
       const user = userEvent.setup();
