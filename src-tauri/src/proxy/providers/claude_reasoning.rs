@@ -11,7 +11,11 @@
 //! - 都认不出时只发 low / medium / high：这三档是 OpenAI 的标准档，收档位字段的上游
 //!   基本都认；xhigh / max 折成 high，免得发出对方不认的值被 400。
 //!
-//! 关思考（`thinking` 缺省或 disabled）时不发档位，交给上游默认。托管账号（Copilot、
+//! 关思考（`thinking` 缺省或 disabled）时默认不发档位，交给上游默认。例外：确认收
+//! `reasoning.effort: "none"` 的模型（DeepSeek、GLM）在 Responses 格式下对显式的
+//! `thinking.type = "disabled"` 发 `none`（#8103：推理模型不看「没带档位」这个信号，
+//! 会继续思考把 max_tokens 烧光，正文为空）。OpenAI GPT-6.x、xAI grok-4.5+ 的文档
+//! 明确不收 `none`，其他厂商也没有确认过，都保留原来的处理。托管账号（Copilot、
 //! Codex / xAI OAuth）的模型和参数由平台限定，自动模式下保持转换层的结果。
 
 use crate::provider::Provider;
@@ -32,9 +36,15 @@ pub(crate) enum EffortPlan {
 const OVERRIDE_MODES: [&str; 2] = ["off", "passthrough"];
 
 /// 决定这次请求发哪一档。`body` 是模型映射后的 Anthropic 请求体，`base_url` 是
-/// 供应商的上游地址。
-pub(crate) fn plan(body: &Value, provider: &Provider, base_url: &str) -> EffortPlan {
-    let (plan, reason) = decide(body, provider, base_url);
+/// 供应商的上游地址，`api_format` 是目标 OpenAI 协议（Responses 写
+/// `reasoning.effort`，Chat 写 `reasoning_effort`）。
+pub(crate) fn plan(
+    body: &Value,
+    provider: &Provider,
+    base_url: &str,
+    api_format: &str,
+) -> EffortPlan {
+    let (plan, reason) = decide(body, provider, base_url, api_format);
     if plan != EffortPlan::Unchanged {
         log::debug!(
             "[Reasoning] Claude 路由档位：provider={}, model={}, plan={plan:?}, reason={reason}",
@@ -47,7 +57,12 @@ pub(crate) fn plan(body: &Value, provider: &Provider, base_url: &str) -> EffortP
     plan
 }
 
-fn decide(body: &Value, provider: &Provider, base_url: &str) -> (EffortPlan, &'static str) {
+fn decide(
+    body: &Value,
+    provider: &Provider,
+    base_url: &str,
+    api_format: &str,
+) -> (EffortPlan, &'static str) {
     let model = body
         .get("model")
         .and_then(Value::as_str)
@@ -75,6 +90,17 @@ fn decide(body: &Value, provider: &Provider, base_url: &str) -> (EffortPlan, &'s
     // 先不给它发档位。
     if super::is_mistral_api(base_url) {
         return (EffortPlan::Omit, "mistral-chunked-content");
+    }
+
+    // 显式关思考（`thinking.type = "disabled"`）：只有确认收 `reasoning.effort: "none"` 的
+    // 模型在 Responses 格式下才显式下发 none（#8103）。Chat 格式顶层的 `reasoning_effort`
+    // 枚举不带 none（如 Command Code 只收 off / low / … / max），不发；其余模型保持
+    // 原来的处理（白名单模型由转换层决定：带 effort 时 low，否则不发；其他不发档位）。
+    if api_format == "openai_responses"
+        && body.pointer("/thinking/type").and_then(Value::as_str) == Some("disabled")
+        && accepts_reasoning_effort_none(model)
+    {
+        return (EffortPlan::Send("none"), "thinking-disabled");
     }
 
     let Some(requested) = requested_effort(body) else {
@@ -119,6 +145,20 @@ fn is_known_non_reasoning_model(model: &str) -> bool {
         .and_then(|rest| rest.chars().next())
         .is_some_and(|c| c.is_ascii_digit() && c < '5');
     gpt_before_5 || name.starts_with("chatgpt-4") || name.starts_with("llama")
+}
+
+/// 确认收 `reasoning.effort: "none"` 的模型家族：DeepSeek 与 GLM（z.ai / zhipu）。
+/// 只在 Responses 格式下用它显式关思考（#8103）。OpenAI GPT-6.x（Astra / Sol）、
+/// xAI grok-4.5+ 的文档都写明不收 `none`，o 系、GPT-5 及更早也不收，均不在此列；
+/// 其他厂商没有确认过，保持原来的处理。带厂商前缀的名字按最后一段判断。
+fn accepts_reasoning_effort_none(model: &str) -> bool {
+    let name = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .trim()
+        .to_ascii_lowercase();
+    name.starts_with("deepseek") || name.starts_with("glm")
 }
 
 fn override_mode(provider: &Provider) -> Option<&str> {
@@ -278,23 +318,26 @@ mod tests {
         let url = "https://api.groq.com/openai/v1";
         let model = "openai/gpt-oss-120b";
         assert_eq!(
-            plan(&body(model, Some("low")), &p, url),
+            plan(&body(model, Some("low")), &p, url, "openai_responses"),
             EffortPlan::Send("low")
         );
         assert_eq!(
-            plan(&body(model, Some("medium")), &p, url),
+            plan(&body(model, Some("medium")), &p, url, "openai_responses"),
             EffortPlan::Send("medium")
         );
         assert_eq!(
-            plan(&body(model, Some("xhigh")), &p, url),
+            plan(&body(model, Some("xhigh")), &p, url, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, Some("max")), &p, url),
+            plan(&body(model, Some("max")), &p, url, "openai_responses"),
             EffortPlan::Send("high")
         );
         // adaptive 不带档位按 xhigh 算，再折成 high。
-        assert_eq!(plan(&body(model, None), &p, url), EffortPlan::Send("high"));
+        assert_eq!(
+            plan(&body(model, None), &p, url, "openai_responses"),
+            EffortPlan::Send("high")
+        );
     }
 
     #[test]
@@ -302,11 +345,90 @@ mod tests {
         let p = provider("Relay", None);
         let mut disabled = body("some-model", Some("high"));
         disabled["thinking"] = json!({ "type": "disabled" });
-        assert_eq!(plan(&disabled, &p, RELAY), EffortPlan::Omit);
+        assert_eq!(
+            plan(&disabled, &p, RELAY, "openai_responses"),
+            EffortPlan::Omit
+        );
 
         let mut absent = body("some-model", Some("high"));
         absent.as_object_mut().unwrap().remove("thinking");
-        assert_eq!(plan(&absent, &p, RELAY), EffortPlan::Omit);
+        assert_eq!(
+            plan(&absent, &p, RELAY, "openai_responses"),
+            EffortPlan::Omit
+        );
+    }
+
+    #[test]
+    fn thinking_disabled_sends_none_only_for_confirmed_models_on_responses() {
+        let p = provider("Relay", None);
+        let disabled = |model: &str| {
+            let mut b = body(model, Some("high"));
+            b["thinking"] = json!({ "type": "disabled" });
+            b
+        };
+
+        // 确认收 reasoning.effort = "none" 的 DeepSeek / GLM：Responses 下发 none，
+        // 显式关思考才真的关掉（#8103）。
+        for model in [
+            "deepseek/deepseek-v4.1-flash",
+            "deepseek-flash",
+            "z-ai/glm-5.3-flash",
+            "zai-org/GLM-5.3",
+        ] {
+            assert_eq!(
+                plan(&disabled(model), &p, RELAY, "openai_responses"),
+                EffortPlan::Send("none"),
+                "{model}"
+            );
+            // Chat 格式顶层的 reasoning_effort 枚举没有 none，保持原来的不发档位。
+            assert_eq!(
+                plan(&disabled(model), &p, RELAY, "openai_chat"),
+                EffortPlan::Omit,
+                "{model}"
+            );
+        }
+
+        // GPT-6.x、Grok 4.5+ 收 none 会 400；白名单模型保持 Unchanged，由转换层按
+        // 原来的规则处理（带 effort 时 low，否则不发）。
+        for model in [
+            "gpt-6-astra",
+            "gpt-6.1-sol",
+            "gpt-6.2-sol",
+            "grok-4.5",
+            "grok-4.6",
+            "gpt-5.4",
+        ] {
+            assert_eq!(
+                plan(&disabled(model), &p, RELAY, "openai_responses"),
+                EffortPlan::Unchanged,
+                "{model}"
+            );
+            assert_eq!(
+                plan(&disabled(model), &p, RELAY, "openai_chat"),
+                EffortPlan::Unchanged,
+                "{model}"
+            );
+        }
+
+        // 其他第三方模型保持原来的不发档位。
+        for model in ["moonshotai/kimi-k2.6", "qwen3-max", "some-model"] {
+            assert_eq!(
+                plan(&disabled(model), &p, RELAY, "openai_responses"),
+                EffortPlan::Omit,
+                "{model}"
+            );
+        }
+
+        // 只是缺省 thinking（没显式 disabled）也保持原来的不发档位。
+        for model in ["deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3-flash"] {
+            let mut absent = body(model, Some("high"));
+            absent.as_object_mut().unwrap().remove("thinking");
+            assert_eq!(
+                plan(&absent, &p, RELAY, "openai_responses"),
+                EffortPlan::Omit,
+                "{model}"
+            );
+        }
     }
 
     #[test]
@@ -314,9 +436,15 @@ mod tests {
         let p = provider("Relay", None);
         let mut b = body("some-model", None);
         b["thinking"] = json!({ "type": "enabled", "budget_tokens": 2_000 });
-        assert_eq!(plan(&b, &p, RELAY), EffortPlan::Send("low"));
+        assert_eq!(
+            plan(&b, &p, RELAY, "openai_responses"),
+            EffortPlan::Send("low")
+        );
         b["thinking"] = json!({ "type": "enabled", "budget_tokens": 31_999 });
-        assert_eq!(plan(&b, &p, RELAY), EffortPlan::Send("high"));
+        assert_eq!(
+            plan(&b, &p, RELAY, "openai_responses"),
+            EffortPlan::Send("high")
+        );
     }
 
     #[test]
@@ -325,28 +453,28 @@ mod tests {
         let p = provider("My Gateway", None);
         let model = "deepseek-flash";
         assert_eq!(
-            plan(&body(model, Some("low")), &p, RELAY),
+            plan(&body(model, Some("low")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("low")
         );
         assert_eq!(
-            plan(&body(model, Some("medium")), &p, RELAY),
+            plan(&body(model, Some("medium")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, Some("high")), &p, RELAY),
+            plan(&body(model, Some("high")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         // 照官方服务端的换算：xhigh 当 high。adaptive 不带档位按 xhigh 算，也发 high。
         assert_eq!(
-            plan(&body(model, Some("xhigh")), &p, RELAY),
+            plan(&body(model, Some("xhigh")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, None), &p, RELAY),
+            plan(&body(model, None), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, Some("max")), &p, RELAY),
+            plan(&body(model, Some("max")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("max")
         );
     }
@@ -361,7 +489,7 @@ mod tests {
         ] {
             let p = provider(name, None);
             assert_eq!(
-                plan(&body(model, Some("high")), &p, RELAY),
+                plan(&body(model, Some("high")), &p, RELAY, "openai_responses"),
                 EffortPlan::Omit,
                 "{name} / {model}"
             );
@@ -381,14 +509,19 @@ mod tests {
             "llama3.1:8b",
         ] {
             assert_eq!(
-                plan(&body(model, Some("high")), &p, RELAY),
+                plan(&body(model, Some("high")), &p, RELAY, "openai_responses"),
                 EffortPlan::Omit,
                 "{model}"
             );
         }
         // gpt-oss 是推理模型，不在此列。
         assert_eq!(
-            plan(&body("openai/gpt-oss-120b", Some("high")), &p, RELAY),
+            plan(
+                &body("openai/gpt-oss-120b", Some("high")),
+                &p,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Send("high")
         );
     }
@@ -400,7 +533,8 @@ mod tests {
             plan(
                 &body("mistral-medium-3-5", Some("high")),
                 &official,
-                "https://api.mistral.ai"
+                "https://api.mistral.ai",
+                "openai_responses"
             ),
             EffortPlan::Omit
         );
@@ -415,7 +549,8 @@ mod tests {
             plan(
                 &body("mistral-small-2603", Some("high")),
                 &relay,
-                "https://mistral-relay.example/v1"
+                "https://mistral-relay.example/v1",
+                "openai_responses"
             ),
             EffortPlan::Send("high")
         );
@@ -427,20 +562,25 @@ mod tests {
         let p = provider("StepFun", None);
         let model = "step-3.7-flash";
         assert_eq!(
-            plan(&body(model, None), &p, RELAY),
+            plan(&body(model, None), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, Some("max")), &p, RELAY),
+            plan(&body(model, Some("max")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("high")
         );
         assert_eq!(
-            plan(&body(model, Some("medium")), &p, RELAY),
+            plan(&body(model, Some("medium")), &p, RELAY, "openai_responses"),
             EffortPlan::Send("medium")
         );
         // 2603 走 low_high，medium 折成 high。
         assert_eq!(
-            plan(&body("step-3.5-flash-2603", Some("medium")), &p, RELAY),
+            plan(
+                &body("step-3.5-flash-2603", Some("medium")),
+                &p,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Send("high")
         );
     }
@@ -450,11 +590,21 @@ mod tests {
         let p = provider("OpenRouter", None);
         let url = "https://openrouter.ai/api/v1";
         assert_eq!(
-            plan(&body("deepseek/deepseek-v4-pro", Some("max")), &p, url),
+            plan(
+                &body("deepseek/deepseek-v4-pro", Some("max")),
+                &p,
+                url,
+                "openai_responses"
+            ),
             EffortPlan::Send("xhigh")
         );
         assert_eq!(
-            plan(&body("deepseek/deepseek-v4-pro", Some("medium")), &p, url),
+            plan(
+                &body("deepseek/deepseek-v4-pro", Some("medium")),
+                &p,
+                url,
+                "openai_responses"
+            ),
             EffortPlan::Send("medium")
         );
     }
@@ -463,11 +613,21 @@ mod tests {
     fn known_models_and_managed_accounts_stay_unchanged() {
         let p = provider("Relay", None);
         assert_eq!(
-            plan(&body("gpt-5.5", Some("high")), &p, RELAY),
+            plan(
+                &body("gpt-5.5", Some("high")),
+                &p,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Unchanged
         );
         assert_eq!(
-            plan(&body("grok-4.6", Some("high")), &p, RELAY),
+            plan(
+                &body("grok-4.6", Some("high")),
+                &p,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Unchanged
         );
 
@@ -476,7 +636,8 @@ mod tests {
             plan(
                 &body("gemini-3-pro", Some("high")),
                 &copilot,
-                "https://api.githubcopilot.com"
+                "https://api.githubcopilot.com",
+                "openai_responses"
             ),
             EffortPlan::Unchanged
         );
@@ -486,23 +647,41 @@ mod tests {
     fn overrides_take_precedence() {
         let off = provider("Relay", with_override("off"));
         assert_eq!(
-            plan(&body("gpt-5.5", Some("high")), &off, RELAY),
+            plan(
+                &body("gpt-5.5", Some("high")),
+                &off,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Omit
         );
 
         let passthrough = provider("Relay", with_override("passthrough"));
         assert_eq!(
-            plan(&body("some-model", Some("max")), &passthrough, RELAY),
+            plan(
+                &body("some-model", Some("max")),
+                &passthrough,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Send("max")
         );
         let mut thinking_off = body("some-model", Some("max"));
         thinking_off["thinking"] = json!({ "type": "disabled" });
-        assert_eq!(plan(&thinking_off, &passthrough, RELAY), EffortPlan::Omit);
+        assert_eq!(
+            plan(&thinking_off, &passthrough, RELAY, "openai_responses"),
+            EffortPlan::Omit
+        );
 
         // 自动判定为不发的（名称里带 Kimi），原样发送时照样发。
         let named_kimi = provider("Kimi Relay", with_override("passthrough"));
         assert_eq!(
-            plan(&body("gpt-oss-120b", Some("high")), &named_kimi, RELAY),
+            plan(
+                &body("gpt-oss-120b", Some("high")),
+                &named_kimi,
+                RELAY,
+                "openai_responses"
+            ),
             EffortPlan::Send("high")
         );
 
@@ -510,7 +689,12 @@ mod tests {
         for mode in ["turbo", "deepseek", "openrouter"] {
             let unknown = provider("Relay", with_override(mode));
             assert_eq!(
-                plan(&body("custom-model", Some("max")), &unknown, RELAY),
+                plan(
+                    &body("custom-model", Some("max")),
+                    &unknown,
+                    RELAY,
+                    "openai_responses"
+                ),
                 EffortPlan::Send("high"),
                 "{mode}"
             );
@@ -538,5 +722,10 @@ mod tests {
         let mut untouched = json!({ "reasoning_effort": "xhigh" });
         apply(&mut untouched, "openai_chat", EffortPlan::Unchanged);
         assert_eq!(untouched["reasoning_effort"], "xhigh");
+
+        // DeepSeek / GLM 关思考：Responses 显式写入 none。
+        let mut disabled = json!({ "model": "deepseek/deepseek-v4.1-flash" });
+        apply(&mut disabled, "openai_responses", EffortPlan::Send("none"));
+        assert_eq!(disabled["reasoning"], json!({ "effort": "none" }));
     }
 }
