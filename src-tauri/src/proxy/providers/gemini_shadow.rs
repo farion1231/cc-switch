@@ -202,6 +202,18 @@ impl GeminiShadowStore {
         Self::prune_sessions(&mut inner, self.max_sessions);
     }
 
+    /// Store replay data only in the byte-bounded signature cache, without
+    /// duplicating it in the recent turns cloned by every session lookup.
+    pub(super) fn record_signature(&self, session: &GeminiShadowKey, call: GeminiToolCallMeta) {
+        Self::cache_signatures(
+            &mut self.write_inner(),
+            session,
+            &[call],
+            self.max_signatures,
+            self.max_signature_bytes,
+        );
+    }
+
     /// Get the latest assistant content for a provider/session pair.
     #[cfg(test)]
     pub fn latest_assistant_content(&self, provider_id: &str, session_id: &str) -> Option<Value> {

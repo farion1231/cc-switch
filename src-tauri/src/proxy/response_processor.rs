@@ -795,6 +795,10 @@ pub(crate) fn create_usage_collector(
                     let code = event.pointer("/error/code")?.as_u64()?;
                     (400..=599).contains(&code).then_some(code as u16)
                 })
+            } else if app_type_str == "agy" {
+                events.iter().rev().find_map(|e| {
+                    super::providers::agy_bridge::stream_error(e).map(|(code, _)| code)
+                })
             } else {
                 None
             };

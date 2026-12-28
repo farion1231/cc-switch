@@ -3314,17 +3314,28 @@ pub async fn handle_agy(
     use super::providers::agy_bridge::Bridge;
     if generate && response.status().is_success() {
         if let Some(bridge) = Bridge::for_provider(&ctx.provider, &endpoint) {
-            let parser = match bridge {
-                Bridge::Messages => &CLAUDE_PARSER_CONFIG,
-                Bridge::Responses => &CODEX_PARSER_CONFIG,
-                Bridge::Chat => &OPENAI_PARSER_CONFIG,
+            let replay = super::providers::agy_bridge::Replay::new(
+                &state.gemini_shadow,
+                &ctx.provider.id,
+                bridge,
+                path,
+                ctx.usage_request_id.as_deref(),
+            );
+            let mut parser = match bridge {
+                Bridge::Messages => CLAUDE_PARSER_CONFIG,
+                Bridge::Responses => CODEX_PARSER_CONFIG,
+                Bridge::Chat => OPENAI_PARSER_CONFIG,
             };
+            parser.stream_event_filter = Some(|data| {
+                data.contains("\"error\"")
+                    || super::handler_config::codex_stream_usage_event_filter(data)
+                    || super::handler_config::claude_stream_usage_event_filter(data)
+            });
             let is_stream = path.ends_with(":streamGenerateContent");
             let sse = super::response_processor::is_sse_response(&response, is_stream);
             let upstream =
-                process_response(response, &ctx, &state, parser, is_stream, connection_guard)
-                    .await?;
-            return bridge.reply(upstream, sse, is_stream).await;
+                process_response(response, &ctx, &state, &parser, sse, connection_guard).await?;
+            return bridge.reply(upstream, sse, is_stream, replay).await;
         }
     }
     let parser = if genai {

@@ -1,6 +1,7 @@
 //! AGY sends Gemini generateContent. Normalize its parts to Responses once,
 //! then reuse the Codex adapters for Messages and Chat, including SSE.
 use super::{
+    gemini_shadow::{GeminiShadowKey, GeminiShadowStore, GeminiToolCallMeta},
     streaming_codex_anthropic::create_responses_sse_stream_from_anthropic_with_context,
     streaming_codex_chat::create_responses_sse_stream_from_chat_with_context,
     transform_codex_anthropic as messages, transform_codex_chat as chat,
@@ -20,7 +21,7 @@ use axum::{
 };
 use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
-use std::io;
+use std::{io, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Bridge {
@@ -60,19 +61,106 @@ fn normalize_schema(value: &mut Value) {
     }
 }
 
-fn input_items(body: &Value) -> Result<Vec<Value>, ProxyError> {
+// AGY drops tool IDs and standalone thinking signatures. It echoes the signature
+// on a functionCall, so carry only a local lookup key there, never the upstream
+// reasoning. The shared signature cache bounds both bytes and entry count.
+#[derive(Clone)]
+pub(crate) struct Replay {
+    store: Arc<GeminiShadowStore>,
+    scope: GeminiShadowKey,
+}
+
+#[derive(serde::Deserialize)]
+struct ToolTurn {
+    calls: Vec<Value>,
+    reasoning: Vec<Value>,
+}
+
+impl Replay {
+    pub(crate) fn new(
+        store: &Arc<GeminiShadowStore>,
+        provider: &str,
+        bridge: Bridge,
+        endpoint: &str,
+        usage_id: Option<&str>,
+    ) -> Option<Self> {
+        let session = usage_id?.rsplit_once(':')?.0;
+        let path = endpoint.split('?').next()?.rsplit_once(':')?.0;
+        Some(Self {
+            store: store.clone(),
+            scope: GeminiShadowKey::new(format!("agy:{bridge:?}:{provider}:{path}"), session),
+        })
+    }
+
+    fn save(&self, calls: &mut [Value], reasoning: &[Value]) {
+        if calls.is_empty() || reasoning.is_empty() {
+            return;
+        }
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let payload = json!({"calls":calls,"reasoning":reasoning}).to_string();
+        let meta = GeminiToolCallMeta::new(Some(&key), "", Value::Null, Some(payload));
+        self.store.record_signature(&self.scope, meta);
+        calls[0]["thoughtSignature"] = json!(key);
+    }
+
+    fn restore(&self, parts: &[Value]) -> Option<ToolTurn> {
+        let mut calls = parts
+            .iter()
+            .filter(|p| p.get("functionCall").is_some())
+            .peekable();
+        let key = calls.peek()?["thoughtSignature"].as_str()?;
+        let snapshot =
+            self.store
+                .get_session(&self.scope.provider_id, &self.scope.session_id, [key])?;
+        let saved: ToolTurn = serde_json::from_str(snapshot.thought_signatures.get(key)?).ok()?;
+        for original in &saved.calls {
+            let a = &calls.next()?["functionCall"];
+            let b = &original["functionCall"];
+            if a["name"] != b["name"]
+                || a["args"] != b["args"]
+                || (!a["id"].is_null() && a["id"] != b["id"])
+            {
+                return None;
+            }
+        }
+        calls.next().is_none().then_some(saved)
+    }
+}
+
+fn input_items(body: &Value, replay: Option<&Replay>) -> Result<Vec<Value>, ProxyError> {
     let mut input = Vec::new();
+    let mut unmatched = std::collections::HashSet::new();
     // AGY can omit both IDs on replay. Match repeated names in call order
     // and assign stable IDs so the next request reuses the same prefix.
     let mut pending = Vec::new();
+    let mut reasoning = 0..0;
     for turn in body["contents"].as_array().ok_or_else(invalid)? {
         let role = match turn["role"].as_str() {
             Some("model") => "assistant",
             Some("user" | "function") | None => "user",
             _ => return Err(invalid()),
         };
-        for part in turn["parts"].as_array().ok_or_else(invalid)? {
-            if part["thought"] == true {
+        let parts = turn["parts"].as_array().ok_or_else(invalid)?;
+        // Keep a slot for each call until its result arrives. Esc can cancel
+        // one of several calls; completed siblings and the next prompt survive.
+        if role == "assistant" || !parts.iter().any(|p| p.get("functionResponse").is_some()) {
+            pending.clear();
+        }
+        let mut saved = Vec::new().into_iter();
+        if role == "assistant" {
+            reasoning = input.len()..input.len();
+            if let Some(turn) = replay.and_then(|r| r.restore(parts)) {
+                reasoning.end += turn.reasoning.len();
+                unmatched.extend(reasoning.clone());
+                input.extend(turn.reasoning);
+                saved = turn.calls.into_iter();
+            }
+        }
+        for part in parts {
+            if part["thought"] == true
+                || (part.get("thoughtSignature").is_some()
+                    && part.as_object().is_some_and(|p| p.len() == 1))
+            {
                 continue;
             }
             if let Some(text) = part["text"].as_str() {
@@ -81,8 +169,10 @@ fn input_items(body: &Value) -> Result<Vec<Value>, ProxyError> {
                 }
             } else if let Some(call) = part.get("functionCall") {
                 let name = call["name"].as_str().ok_or_else(invalid)?;
+                let original = saved.next().unwrap_or_default();
                 let id = call["id"]
                     .as_str()
+                    .or_else(|| original["functionCall"]["id"].as_str())
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("call_agy_{}", input.len()));
@@ -90,19 +180,24 @@ fn input_items(body: &Value) -> Result<Vec<Value>, ProxyError> {
                 if !args.is_object() {
                     return Err(invalid());
                 }
+                unmatched.insert(input.len());
                 input.push(json!({"type":"function_call","name":name,"arguments":args.to_string(),"call_id":id}));
-                pending.push((name, id));
+                pending.push((name, id, input.len() - 1));
             } else if let Some(result) = part.get("functionResponse") {
                 let name = result["name"].as_str().ok_or_else(invalid)?;
                 let id = result["id"].as_str().filter(|s| !s.is_empty());
                 let index = pending
                     .iter()
-                    .position(|(n, k)| *n == name && id.is_none_or(|i| i == k))
+                    .position(|(n, k, _)| *n == name && id.is_none_or(|i| i == k))
                     .ok_or_else(invalid)?;
-                let (_, id) = pending.remove(index);
+                let (_, id, position) = pending.remove(index);
+                unmatched.remove(&position);
+                for i in reasoning.by_ref() {
+                    unmatched.remove(&i);
+                }
                 let text = result.get("response").ok_or_else(invalid)?.to_string();
                 let mut output = Value::String(text);
-                if let Some(parts) = result["parts"].as_array() {
+                if let Some(parts) = result["parts"].as_array().filter(|p| !p.is_empty()) {
                     let mut blocks = vec![json!({"type":"input_text","text":output})];
                     for media in parts {
                         blocks.push(image(media)?);
@@ -110,12 +205,17 @@ fn input_items(body: &Value) -> Result<Vec<Value>, ProxyError> {
                     output = Value::Array(blocks);
                 }
                 input.push(json!({"type":"function_call_output","call_id":id,"output":output}));
-            } else {
+            } else if role != "assistant" || part.get("inlineData").is_none() {
                 input.push(json!({"role":role,"content":[image(part)?]}));
             }
         }
     }
-    if !pending.is_empty() || input.is_empty() {
+    let input = input
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, item)| (!unmatched.contains(&i)).then_some(item))
+        .collect::<Vec<_>>();
+    if input.is_empty() {
         return Err(invalid());
     }
     Ok(input)
@@ -149,11 +249,17 @@ impl Bridge {
         }
     }
 
-    pub(crate) fn request(self, endpoint: &str, body: Value) -> Result<Value, ProxyError> {
+    pub(crate) fn request(
+        self,
+        endpoint: &str,
+        body: Value,
+        replay: Option<&Replay>,
+        base_url: &str,
+    ) -> Result<Value, ProxyError> {
         let path = endpoint.split('?').next().ok_or_else(invalid)?;
         let model = super::agy::request_model_id(path, &body).ok_or_else(invalid)?;
         let mut out = json!({
-            "model": model, "input": input_items(&body)?, "store": false,
+            "model": model, "input": input_items(&body,replay)?, "store": false,
             "stream": path.ends_with(":streamGenerateContent")
         });
         if let Some(parts) = body["systemInstruction"]["parts"].as_array() {
@@ -202,7 +308,11 @@ impl Bridge {
                 }
                 Ok(out)
             }
-            Self::Chat => chat::responses_to_chat_completions_with_reasoning(out, None, false),
+            Self::Chat => chat::responses_to_chat_completions_with_reasoning(
+                out,
+                None,
+                !super::is_mistral_api(base_url),
+            ),
             Self::Messages => messages::responses_request_to_anthropic(
                 out,
                 messages::DEFAULT_CODEX_ANTHROPIC_MAX_TOKENS,
@@ -215,6 +325,7 @@ impl Bridge {
         upstream: Response,
         sse: bool,
         stream: bool,
+        replay: Option<Replay>,
     ) -> Result<Response, ProxyError> {
         let (mut parts, body) = upstream.into_parts();
         strip_entity_headers_for_rebuilt_body(&mut parts.headers);
@@ -226,7 +337,10 @@ impl Bridge {
                 "application/json"
             }),
         );
-        let mut reply = Reply::default();
+        let mut reply = Reply {
+            replay,
+            ..Reply::default()
+        };
         let body = if sse {
             let source = body.into_data_stream().map_err(io::Error::other);
             let events = match self {
@@ -248,6 +362,12 @@ impl Bridge {
                 let data = to_bytes(Body::from_stream(output), MAX_RESPONSE_BODY_BYTES)
                     .await
                     .map_err(|_| upstream_error())?;
+                if let Ok(value) = serde_json::from_slice::<Value>(&data) {
+                    if let Some((code, _)) = stream_error(&value) {
+                        parts.status = http::StatusCode::from_u16(code)
+                            .unwrap_or(http::StatusCode::BAD_GATEWAY);
+                    }
+                }
                 Body::from(data)
             }
         } else {
@@ -274,6 +394,40 @@ impl Bridge {
     }
 }
 
+// Shared by the raw upstream usage collector and the normalized Responses stream.
+pub(crate) fn stream_error(event: &Value) -> Option<(u16, &str)> {
+    let error = if !event["error"].is_null() {
+        &event["error"]
+    } else if event["type"] == "response.failed" || !event["response"]["error"].is_null() {
+        &event["response"]["error"]
+    } else if event["type"] == "error" {
+        event
+    } else {
+        return None;
+    };
+    let code = &error["code"];
+    let status = code
+        .as_u64()
+        .or_else(|| code.as_str()?.parse().ok())
+        .filter(|n| (400..=599).contains(n))
+        .map(|n| n as u16)
+        .unwrap_or_else(|| match code.as_str().or_else(|| error["type"].as_str()) {
+            Some("rate_limit_error" | "rate_limit_exceeded" | "insufficient_quota") => 429,
+            Some("invalid_request_error" | "invalid_argument" | "bad_request") => 400,
+            Some("authentication_error" | "invalid_api_key") => 401,
+            Some("permission_error") => 403,
+            Some("overloaded_error") => 529,
+            _ => 502,
+        });
+    Some((
+        status,
+        error["message"]
+            .as_str()
+            .or_else(|| error.as_str())
+            .unwrap_or("Upstream stream failed"),
+    ))
+}
+
 fn upstream_error() -> ProxyError {
     ProxyError::TransformError("Missing or invalid upstream completion".into())
 }
@@ -294,6 +448,8 @@ fn genai_usage(usage: &Value) -> Value {
 // Keep complete calls until the terminal event: never execute truncated JSON.
 #[derive(Default)]
 struct Reply {
+    replay: Option<Replay>,
+    reasoning: Vec<Value>,
     calls: Vec<Value>,
     text: String,
 }
@@ -356,7 +512,15 @@ impl Reply {
         }
         let incomplete = response["status"] == "incomplete";
         let mut final_text = String::new();
-        for item in response["output"].as_array().into_iter().flatten() {
+        let output = response["output"].as_array().map_or(&[][..], Vec::as_slice);
+        if output.iter().any(|item| item["type"] == "reasoning") {
+            self.reasoning = output
+                .iter()
+                .filter(|item| item["type"] == "reasoning")
+                .cloned()
+                .collect();
+        }
+        for item in output {
             if item["type"] == "function_call" && !incomplete && item["status"] != "incomplete" {
                 self.add_call(item)?;
             }
@@ -378,6 +542,9 @@ impl Reply {
             parts.push(json!({"text":text}));
         }
         let reason = if !incomplete {
+            if let Some(replay) = &self.replay {
+                replay.save(&mut self.calls, &self.reasoning);
+            }
             parts.append(&mut self.calls);
             if parts.is_empty() && self.text.is_empty() {
                 return Err(io::Error::other("empty upstream completion"));
@@ -429,7 +596,15 @@ impl Reply {
                         continue;
                     }
                     let event: Value = serde_json::from_str(&data).map_err(io::Error::other)?;
+                    if let Some((code,message)) = stream_error(&event) {
+                        let error = json!({"error":{"code":code,"message":message}});
+                        yield Bytes::from(if stream { format!("data: {error}\n\n") } else { error.to_string() });
+                        return;
+                    }
                     match event["type"].as_str() {
+                        Some("response.output_item.done") if event["item"]["type"] == "reasoning" => {
+                            self.reasoning.push(event["item"].clone());
+                        }
                         Some("response.output_text.delta" | "response.refusal.delta") => {
                             if let Some(text) = event["delta"].as_str().filter(|s| !s.is_empty()) {
                                 if stream {
@@ -455,10 +630,6 @@ impl Reply {
                             yield Bytes::from(self.finish(&response, stream)?);
                             return;
                         }
-                        Some("response.failed" | "error") => {
-                            Err(io::Error::other("upstream stream failed"))?
-                        }
-                        _ if !event["error"].is_null() => Err(io::Error::other("upstream error envelope"))?,
                         _ => {}
                     }
                 }
@@ -496,7 +667,9 @@ mod tests {
     #[test]
     fn media_and_idless_tool_round_trip() {
         let gpt = PATH.replace("claude-opus-5-6", "gpt-6.3-astra");
-        let r = Bridge::Responses.request(&gpt, request()).unwrap();
+        let r = Bridge::Responses
+            .request(&gpt, request(), None, "")
+            .unwrap();
         assert!(r["prompt_cache_key"].is_string());
         assert_eq!(r["input"][2]["call_id"], r["input"][3]["call_id"]);
         assert_eq!(
@@ -508,19 +681,19 @@ mod tests {
             r["input"][3]["output"][1]["image_url"],
             "data:image/png;base64,YWJj"
         );
-        let m = Bridge::Messages.request(PATH, request()).unwrap();
+        let m = Bridge::Messages.request(PATH, request(), None, "").unwrap();
         assert_eq!(m["thinking"]["type"], "adaptive");
         assert_eq!(
             m["messages"][2]["content"][0]["content"][1]["source"]["data"],
             "YWJj"
         );
-        let c = Bridge::Chat.request(PATH, request()).unwrap();
+        let c = Bridge::Chat.request(PATH, request(), None, "").unwrap();
         assert!(c["messages"]
             .to_string()
             .contains("data:image/png;base64,YWJj"));
         let mut bad = request();
         bad["contents"][2]["parts"][0]["functionResponse"]["name"] = json!("other");
-        assert!(Bridge::Messages.request(PATH, bad).is_err());
+        assert!(Bridge::Messages.request(PATH, bad, None, "").is_err());
     }
 
     #[test]
@@ -588,6 +761,7 @@ mod tests {
                 Response::new(Body::from_stream(futures::stream::iter(fragments))),
                 true,
                 true,
+                None,
             )
             .await
             .unwrap();
@@ -596,15 +770,116 @@ mod tests {
         assert_eq!(data.matches("你好").count(), 1);
         assert_eq!(data.matches("functionCall").count(), 1);
         assert!(data.contains("\"cachedContentTokenCount\":21856"));
-        for data in [
-            "data: {\"type\":\"response.failed\"}\n\n",
-            "data: [DONE]\n\n",
+        let r = Bridge::Responses
+            .reply(
+                Response::new(Body::from("data: [DONE]\n\n")),
+                true,
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(to_bytes(r.into_body(), 8192).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn replay_only_restores_thinking_for_matching_tool_turns() {
+        let store = Arc::new(GeminiShadowStore::new());
+        let path = PATH.replace("opus-5-6", "fable-5");
+        for (bridge, response, field) in [
+            (
+                Bridge::Messages,
+                json!({"type":"message","role":"assistant","stop_reason":"tool_use","content":[
+                {"type":"thinking","thinking":"plan","signature":"signed"},
+                {"type":"tool_use","id":"t1","name":"read","input":{}}]}),
+                "/content/0/signature",
+            ),
+            (
+                Bridge::Chat,
+                json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant",
+                "reasoning_content":"plan","tool_calls":[{"id":"t1","type":"function","function":{"name":"read","arguments":"{}"}}]}}]}),
+                "/reasoning_content",
+            ),
         ] {
-            let r = Bridge::Responses
-                .reply(Response::new(Body::from(data)), true, true)
+            let session = Replay::new(&store, "a", bridge, &path, Some("agy:s:1"));
+            let reply = bridge
+                .reply(
+                    Response::new(Body::from(response.to_string())),
+                    false,
+                    false,
+                    session.clone(),
+                )
                 .await
                 .unwrap();
-            assert!(to_bytes(r.into_body(), 8192).await.is_err());
+            let bytes = to_bytes(reply.into_body(), 8192).await.unwrap();
+            let packet: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(!packet.to_string().contains("plan"));
+            let mut b = request();
+            b["contents"][1] = packet["candidates"][0]["content"].clone();
+            b["contents"][1]["parts"][0]["functionCall"]
+                .as_object_mut()
+                .unwrap()
+                .remove("id");
+            let next = bridge
+                .request(&path, b.clone(), session.as_ref(), "")
+                .unwrap();
+            let assistant = next["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["role"] == "assistant")
+                .unwrap();
+            assert_eq!(
+                assistant.pointer(field).unwrap(),
+                if bridge == Bridge::Chat {
+                    "plan"
+                } else {
+                    "signed"
+                }
+            );
+            let other = Replay::new(&store, "b", bridge, &path, Some("agy:s:2")).unwrap();
+            let unrelated = Replay::new(&store, "a", bridge, &path, Some("agy:else:2")).unwrap();
+            let parts = b["contents"][1]["parts"].as_array_mut().unwrap();
+            assert!(other.restore(parts).is_none());
+            assert!(unrelated.restore(parts).is_none());
+            parts[0]["functionCall"]["args"] = json!({"Path":"other"});
+            assert!(session.unwrap().restore(parts).is_none());
+        }
+    }
+
+    #[test]
+    fn skip_native_model_media_and_cancelled_calls_but_keep_user_input() {
+        let mut body = request();
+        body["contents"][1]["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"functionCall":{"name":"cancel","args":{}}}));
+        body["contents"][2]["parts"][0]["functionResponse"]["parts"] = json!([]);
+        let turns = body["contents"].as_array_mut().unwrap();
+        turns.push(json!({"role":"model","parts":[{"thoughtSignature":"native"},{"inlineData":{"mimeType":"image/png","data":"QQ=="}}]}));
+        turns.push(turns[1].clone());
+        turns.push(json!({"role":"user","parts":[{"text":"continue"}]}));
+        let items = input_items(&body, None).unwrap();
+        assert_eq!(items.len(), 5);
+        assert!(items[3]["output"].is_string());
+        assert_eq!(items[4]["content"], "continue");
+    }
+
+    #[tokio::test]
+    async fn failed_stream_preserves_cause_without_success_frame() {
+        for stream in [true, false] {
+            let frame = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"quota\"}}}\n\n";
+            let r = Bridge::Responses
+                .reply(Response::new(Body::from(frame)), true, stream, None)
+                .await
+                .unwrap();
+            assert_eq!(r.status(), if stream { 200 } else { 429 });
+            let bytes = to_bytes(r.into_body(), 8192).await.unwrap();
+            let data = std::str::from_utf8(&bytes)
+                .unwrap()
+                .trim_start_matches("data: ");
+            let error: Value = serde_json::from_str(data).unwrap();
+            assert_eq!(error, json!({"error":{"code":429,"message":"quota"}}));
         }
     }
 }

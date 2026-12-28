@@ -2092,7 +2092,17 @@ impl RequestForwarder {
             || needs_transform;
         let mut request_body = if let Some(bridge) = agy_bridge {
             privacy_dirty = true;
-            let mut converted = bridge.request(endpoint, mapped_body)?;
+            let path = endpoint.split('?').next().unwrap_or(endpoint);
+            let usage_id = super::providers::agy::session_usage_id(path, &mapped_body);
+            let replay = super::providers::agy_bridge::Replay::new(
+                &self.gemini_shadow,
+                &provider.id,
+                bridge,
+                path,
+                usage_id.as_deref(),
+            );
+            let mut converted =
+                bridge.request(endpoint, mapped_body, replay.as_ref(), &base_url)?;
             if bridge == Bridge::Messages {
                 // Gemini cannot express Anthropic breakpoints. Honor the same
                 // cache-injection switch and budget as Codex → Messages.

@@ -508,7 +508,14 @@ export function AgyGatewayFields({
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="agy-wire-protocol">{t("providerForm.apiFormat")}</Label>
+        <div className="flex items-center gap-0.5">
+          <Label htmlFor="agy-wire-protocol">
+            {t("providerForm.apiFormat")}
+          </Label>
+          <HelpTip title={t("providerForm.apiFormat")}>
+            {t("provider.form.agy.protocolHelp")}
+          </HelpTip>
+        </div>
         <Select
           value={upstream}
           onValueChange={(next) => {
@@ -540,28 +547,16 @@ export function AgyGatewayFields({
               {t("provider.form.agy.protocolOpenai")}
             </SelectItem>
             <SelectItem value="openai_responses">
-              {t("providerForm.apiFormatOpenAIResponses")}
+              {t("provider.form.agy.protocolResponses")}
             </SelectItem>
             <SelectItem value="anthropic">
-              {t("hermes.form.apiModeAnthropicMessages")} ·{" "}
-              {t("provider.needsRouting")}
+              {t("provider.form.agy.protocolMessages")}
             </SelectItem>
             <SelectItem value="openai_chat">
-              {t("provider.form.agy.protocolGenai")} →{" "}
-              {t("providerForm.apiFormatOpenAIChat")}
+              {t("provider.form.agy.protocolChat")}
             </SelectItem>
           </SelectContent>
         </Select>
-        {value.apiFormat && (
-          <p className="text-xs text-muted-foreground">
-            {t("provider.form.agy.protocolGenai")} →{" "}
-            {upstream === "anthropic"
-              ? t("hermes.form.apiModeAnthropicMessages")
-              : upstream === "openai_chat"
-                ? t("hermes.form.apiModeChatCompletions")
-                : t("hermes.form.apiModeCodexResponses")}
-          </p>
-        )}
         <FieldError
           field="agy-wire-protocol"
           message={errorFor?.("agy-wire-protocol")}
@@ -574,7 +569,7 @@ export function AgyGatewayFields({
             <FormLabel>{t("provider.form.agy.models")}</FormLabel>
             <HelpTip title={t("provider.form.agy.models")}>
               {value.apiFormat
-                ? t("providerForm.validation.modelIdRequired")
+                ? t("provider.form.agy.routedModelsHelp")
                 : t("provider.form.agy.modelsHelp")}
             </HelpTip>
           </div>
@@ -603,7 +598,7 @@ export function AgyGatewayFields({
         {value.models.length === 0 ? (
           <p className="text-xs leading-relaxed text-fg-2">
             {value.apiFormat
-              ? t("providerForm.validation.modelIdRequired")
+              ? t("provider.form.agy.routedModelsEmpty")
               : t("provider.form.agy.modelsEmpty")}
           </p>
         ) : (
