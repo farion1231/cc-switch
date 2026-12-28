@@ -2526,7 +2526,9 @@ impl RequestForwarder {
             || codex_responses_to_gemini_native
             || request_is_streaming
             || stream_mode.is_some();
-        let stream_mode_wire = stream_mode.and_then(|_| {
+        // AGY's bridge already restores the client's stream shape after logging
+        // raw upstream events. Aggregating Chat here would turn SSE 429 into 422.
+        let stream_mode_wire = stream_mode.filter(|_| agy_bridge.is_none()).and_then(|_| {
             stream_mode_wire(
                 app_type,
                 resolved_claude_api_format.as_deref(),
