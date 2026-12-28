@@ -4280,7 +4280,8 @@
     "failoverHelp": "Her uygulamanın zaman aşımlarını, yeniden denemelerini ve devre kesicilerini buradan ayarlayın. Kuyruklar her uygulamanın Yönlendirme sekmesinde yönetilir."
   },
   "quota": {
-    "tierShort": "{{label}} {{value}}%",
+    "percent": "%{{value}}",
+    "tierShort": "{{label}} %{{value}}",
     "tierLeft": "{{label}} %{{value}} kaldı",
     "tierUsedUp": "{{label}} tükendi",
     "tierUsed": "{{label}} %{{value}} kullanıldı",

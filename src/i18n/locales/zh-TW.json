@@ -4348,6 +4348,7 @@
     "failoverHelp": "這裡調整各應用的逾時、重試和熔斷。佇列在各應用頁的「路由」分頁裡管理。"
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{labelSp}}剩餘 {{value}}%",
     "tierUsedUp": "{{labelSp}}已用完",

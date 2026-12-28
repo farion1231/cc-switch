@@ -110,7 +110,7 @@ function RowCells({
   const line = row[0];
   // 只拆按档的百分比行；余额、积分到期这类上色的是金额 / 日期，拆开和百分比对不齐
   const at =
-    row.length === 1 && line.tierName && line.emphasis?.endsWith("%")
+    row.length === 1 && line.tierName && line.emphasis?.includes("%")
       ? line.text.lastIndexOf(line.emphasis)
       : -1;
   const paceCell = (

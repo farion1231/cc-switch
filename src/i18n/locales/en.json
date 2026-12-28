@@ -4348,6 +4348,7 @@
     "failoverHelp": "Tune each app's timeouts, retries and circuit breaker here. Queues are managed on each app's Routing tab."
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{label}} {{value}}% left",
     "tierUsedUp": "{{label}} used up",

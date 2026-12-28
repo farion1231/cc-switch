@@ -4348,6 +4348,7 @@
     "failoverHelp": "这里调各应用的超时、重试和熔断。队列在各应用页的「路由」页签里管理。"
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{labelSp}}剩余 {{value}}%",
     "tierUsedUp": "{{labelSp}}已用完",

@@ -4348,6 +4348,7 @@
     "failoverHelp": "각 앱의 제한 시간, 재시도 및 서킷 브레이커를 설정합니다. 대기열은 각 앱의 라우팅 탭에서 관리합니다."
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{label}} {{value}}% 남음",
     "tierUsedUp": "{{label}} 소진됨",

@@ -4348,6 +4348,7 @@
     "failoverHelp": "Passen Sie hier Timeouts, Wiederholungen und Circuit Breaker jeder App an. Warteschlangen werden auf dem Tab „Routing“ der jeweiligen App verwaltet."
   },
   "quota": {
+    "percent": "{{value}} %",
     "tierShort": "{{label}} {{value}} %",
     "tierLeft": "{{label}} {{value}} % übrig",
     "tierUsedUp": "{{label}} aufgebraucht",
