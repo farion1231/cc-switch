@@ -179,6 +179,17 @@ export interface LogFilters {
   endDate?: number;
 }
 
+export type UsageExportFormat = "xlsx" | "csv";
+
+export type UsageExportScope = "filtered" | "all";
+
+export interface UsageExportResult {
+  filePath: string;
+  format: UsageExportFormat;
+  /** 实际写入文件的请求日志条数（不受页面分页限制） */
+  recordCount: number;
+}
+
 /**
  * Dashboard 顶栏的全局筛选维度，作用于 Hero / 趋势图 / 三个统计 Tab。
  *

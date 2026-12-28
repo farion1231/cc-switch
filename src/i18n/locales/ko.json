@@ -1851,8 +1851,7 @@
       "alltokens": "AllTokens는 모든 AI 호출을 안정적이고 진실되고 신뢰할 수 있게 만드는 것을 목표로 안정성과 정직성을 기반으로 구축되었습니다. 신뢰할 수 있는 서비스, 투명한 청구, GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi 및 기타 주요 모델을 위한 단일 플랫폼과 종량제 가격 책정 및 지출 한도가 적용됩니다. 가입 시 무료 평가판 크레딧 1달러를 받으세요!",
       "alltokens_si": "AllTokens SI는 안정성과 정직성을 바탕으로 구축되었으며 기업용 AI 토큰 릴레이 및 팀 협업 플랫폼입니다. 구성원, 키, 사용량 및 잔액은 모두 하나의 회사 콘솔에 있으며 명확한 권한과 지출 한도를 통해 팀 사용량을 추적하고 제어할 수 있습니다.",
       "openmodel": "OpenModel은 지원되는 모델 전반에 걸쳐 Codex의 경우 최대 90%, Claude Code의 경우 최대 60%의 클라이언트별 할인을 제공합니다. 이 링크를 통해 등록하고 프로모션 코드 \"cc-switch\"를 사용하는 CC Switch 사용자는 첫 충전 시 10% 할인을 받습니다!",
-      "buytoken": "BuyToken은 Claude Code, Codex, DeepSeek 등의 중계 서비스를 제공하며 기업용 동시 처리와 빠른 세금계산서 발행을 지원합니다. 안정적이고 장기적인 서비스 운영을 지향합니다. CC Switch 사용자는 이 링크로 가입하면 체험 크레딧 3위안과 첫 충전 10% 할인을 받을 수 있습니다!",
-      "ospreyai": "ACS OspreyAI는 개발자와 기업을 위한 통합 멀티 모델 API 서비스 플랫폼입니다. API 키 하나로 Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek, Tencent Hunyuan 등 중국과 그 밖의 국가에서 제공하는 주요 모델을 사용할 수 있습니다. OpenAI, Anthropic 등 주요 API 프로토콜과 호환되며, Claude Code, Codex, OpenCode, Pi, Hermes 등 널리 쓰이는 AI 도구에서도 사용할 수 있습니다. 공식 가격 대비 중국 외 국가의 모델은 20~40%, 중국 모델은 30~50% 저렴하게 이용할 수 있습니다. 충전과 청구를 통합 관리하고, 사용량을 조회하며, 모델을 유연하게 전환할 수 있어 AI 앱 개발, 콘텐츠 제작 및 워크플로 자동화에 적합합니다. 이 링크로 계정을 만들면 할인 혜택을 받고 중국과 그 밖의 국가에서 제공하는 주요 모델을 빠르게 이용할 수 있습니다."
+      "buytoken": "BuyToken은 Claude Code, Codex, DeepSeek 등의 중계 서비스를 제공하며 기업용 동시 처리와 빠른 세금계산서 발행을 지원합니다. 안정적이고 장기적인 서비스 운영을 지향합니다. CC Switch 사용자는 이 링크로 가입하면 체험 크레딧 3위안과 첫 충전 10% 할인을 받을 수 있습니다!"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1974,6 +1973,7 @@
     "fetchModelsNeedEndpoint": "먼저 API 엔드포인트를 입력하세요.",
     "fetchModelsNeedConfig": "먼저 API 엔드포인트와 API 키를 입력하세요.",
     "fetchModelsAuthFailed": "API 키가 유효하지 않거나 권한이 부족합니다.",
+    "fetchModelsAccessDenied": "모델 목록을 가져오는 중 접근 거부 페이지가 반환되었습니다(HTTP {{status}}). API 주소와 접근 제한을 확인하세요.",
     "fetchModelsNotSupported": "이 공급자는 모델 목록 가져오기를 지원하지 않습니다.",
     "fetchModelsEndpointNotFound": "사용 가능한 모델 목록 엔드포인트를 찾지 못했습니다. Base URL을 확인하거나 공급자가 모델 목록 API를 제공하는지 확인하세요.",
     "fetchModelsTimeout": "요청 시간이 초과되었습니다. 네트워크 연결을 확인하세요.",
@@ -2376,6 +2376,26 @@
     "regionLabel": "지역"
   },
   "usage": {
+    "export": {
+      "button": "내보내기…",
+      "title": "사용량 데이터 내보내기",
+      "description": "로컬 사용량 데이터베이스의 사용량 통계와 요청 로그를 파일로 내보냅니다. 형식과 범위를 선택한 뒤 저장 위치를 지정하세요.",
+      "formatLabel": "파일 형식",
+      "formatExcel": "Excel 통합 문서 (.xlsx)",
+      "formatExcelHint": "개요, 요청 로그, 공급자 통계, 모델 통계, 일별 통계, 내보내기 정보가 포함됩니다.",
+      "formatCsv": "CSV 파일 (.csv)",
+      "formatCsvHint": "요청 로그 행만 포함하며 Excel 호환을 위해 BOM이 포함된 UTF-8로 인코딩합니다.",
+      "scopeLabel": "내보내기 범위",
+      "scopeFiltered": "현재 필터와 일치하는 레코드",
+      "scopeAll": "사용 가능한 모든 기록 레코드",
+      "scopeAllHint": "현재 앱, 공급자, 모델, 상태 및 시간 필터를 무시합니다.",
+      "currentFilters": "현재 필터",
+      "privacyNote": "로컬에서만 내보냅니다. API 키, 프롬프트, 요청 본문은 포함되지 않습니다. 오류 메시지 열에는 공급자가 반환한 오류 원문이 들어가며, 그 안의 인증 정보는 자동으로 제거됩니다.",
+      "action": "내보내기",
+      "exporting": "내보내는 중…",
+      "success": "요청 레코드 {{count}}개를 {{path}}(으)로 내보냈습니다",
+      "failed": "내보내기 실패: {{error}}"
+    },
     "subtitle": "AI 모델 사용량 및 비용 통계 보기",
     "presetToday": "오늘",
     "preset1d": "지난 24시간",
@@ -2762,6 +2782,7 @@
     "settings": {
       "title": "사용량 설정",
       "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
+      "exportSummary": "현재 필터 결과 또는 전체 기록을 Excel / CSV 파일로 저장합니다.",
       "managePricing": "요금 관리…"
     },
     "sessionAccountProvider": {

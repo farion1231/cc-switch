@@ -1075,6 +1075,30 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("opens the export dialog from the settings drawer and closes the drawer", async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // 页头不再放导出按钮，入口只在用量设置里
+    expect(
+      screen.queryByRole("button", { name: "usage.export.button" }),
+    ).not.toBeInTheDocument();
+
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "usage.export.button" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "usage.export.title" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "usage.settings.title" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("wires the tabs to the tabpanel and supports arrow / Home / End keys", async () => {
     const user = userEvent.setup();
     renderDashboard();

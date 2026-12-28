@@ -1851,8 +1851,7 @@
       "alltokens": "AllTokens is built on stability and honesty, aiming to make every AI call stable, genuine, and trustworthy: reliable service, transparent billing, and one platform for GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi, and other leading models, with pay-as-you-go pricing and spending caps. Get $1 in free trial credit when you sign up!",
       "alltokens_si": "AllTokens SI is built on stability and honesty: an enterprise AI token relay and team collaboration platform. Members, keys, usage, and balance all live in one company console, and clear permissions and spending limits keep team usage traceable and under control.",
       "openmodel": "OpenModel offers client-specific discounts of up to 90% for Codex and 60% for Claude Code across supported models. CC Switch users who register via this link and use promo code \"cc-switch\" get 10% off their first top-up!",
-      "buytoken": "BuyToken offers relay access for Claude Code, Codex, DeepSeek, and more, with enterprise-grade concurrency and fast invoicing, built to be a stable, long-running service. CC Switch users who register via this link get ¥3 in trial credit and 10% off their first top-up!",
-      "ospreyai": "ACS OspreyAI is a one-stop multi-model API platform for developers and businesses. A single API key gives you access to leading Chinese and international models, including Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek, and Tencent Hunyuan. The platform is compatible with OpenAI, Anthropic, and other mainstream API protocols, and works with popular AI tools such as Claude Code, Codex, OpenCode, Pi, and Hermes. International models cost 20–40% less than official prices, and Chinese models 30–50% less. Unified top-ups, unified billing, usage tracking, and flexible model switching make it a fit for AI app development, content production, and automated workflows. Create an account via this link to get a discount and quickly connect to leading models from China and abroad."
+      "buytoken": "BuyToken offers relay access for Claude Code, Codex, DeepSeek, and more, with enterprise-grade concurrency and fast invoicing, built to be a stable, long-running service. CC Switch users who register via this link get ¥3 in trial credit and 10% off their first top-up!"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1974,6 +1973,7 @@
     "fetchModelsNeedEndpoint": "Please fill in API endpoint first",
     "fetchModelsNeedConfig": "Please fill in API endpoint and API Key first",
     "fetchModelsAuthFailed": "API Key is invalid or lacks permission",
+    "fetchModelsAccessDenied": "The server returned an access denied page (HTTP {{status}}) when fetching models. Check the API URL and access restrictions.",
     "fetchModelsNotSupported": "This provider does not support fetching model list",
     "fetchModelsEndpointNotFound": "No reachable models endpoint found. Please check the Base URL or confirm whether the provider exposes this API.",
     "fetchModelsTimeout": "Request timed out, please check network connection",
@@ -2376,6 +2376,26 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "export": {
+      "button": "Export…",
+      "title": "Export usage data",
+      "description": "Export usage statistics and request logs from the local usage database. Choose a format and scope, then pick where to save the file.",
+      "formatLabel": "File format",
+      "formatExcel": "Excel workbook (.xlsx)",
+      "formatExcelHint": "Overview, request logs, provider statistics, model statistics, daily statistics, and export information.",
+      "formatCsv": "CSV file (.csv)",
+      "formatCsvHint": "Request log rows only, UTF-8 with BOM for Excel compatibility.",
+      "scopeLabel": "Export scope",
+      "scopeFiltered": "Records matching current filters",
+      "scopeAll": "All available historical records",
+      "scopeAllHint": "Ignores the current app, provider, model, status, and time filters.",
+      "currentFilters": "Current filters",
+      "privacyNote": "Exported locally only. API keys, prompts, and request bodies are never included. The error message column holds the original error text returned by the provider, with credentials removed.",
+      "action": "Export",
+      "exporting": "Exporting…",
+      "success": "Exported {{count}} request records to {{path}}",
+      "failed": "Export failed: {{error}}"
+    },
     "subtitle": "View AI model usage and cost statistics",
     "presetToday": "Today",
     "preset1d": "Last 24 hours",
@@ -2767,6 +2787,7 @@
     "settings": {
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
+      "exportSummary": "Save the current filter results or all history as an Excel or CSV file",
       "managePricing": "Manage pricing…"
     }
   },

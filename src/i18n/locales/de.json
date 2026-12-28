@@ -1851,8 +1851,7 @@
       "alltokens": "AllTokens setzt auf Stabilität und Ehrlichkeit und will jeden KI-Aufruf stabil, echt und vertrauenswürdig machen: zuverlässiger Service, transparente Abrechnung und eine Plattform für GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi und weitere führende Modelle, mit nutzungsbasierter Abrechnung und Ausgabenlimits. Bei der Registrierung gibt es 1 $ Testguthaben gratis!",
       "alltokens_si": "AllTokens SI setzt auf Stabilität und Ehrlichkeit: eine Token-Relay- und Team-Kollaborationsplattform für Unternehmen. Mitglieder, Schlüssel, Nutzung und Guthaben liegen in einer einzigen Firmenkonsole, und klare Berechtigungen und Ausgabenlimits halten die Teamnutzung nachvollziehbar und unter Kontrolle.",
       "openmodel": "OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und 60 % für Claude Code auf unterstützte Modelle. CC-Switch-Nutzer, die sich über diesen Link registrieren und den Promo-Code „cc-switch“ verwenden, erhalten 10 % Rabatt auf ihre erste Aufladung!",
-      "buytoken": "BuyToken bietet Relay-Zugang für Claude Code, Codex, DeepSeek und mehr, mit Nebenläufigkeit auf Unternehmensniveau und schneller Rechnungsstellung – gebaut als stabiler Dauerdienst. CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥3 Testguthaben und 10 % Rabatt auf ihre erste Aufladung!",
-      "ospreyai": "ACS OspreyAI ist eine Multimodell-API-Plattform aus einer Hand für Entwickler und Unternehmen. Mit einem einzigen API-Schlüssel greifen Sie auf führende chinesische und internationale Modelle zu, darunter Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek und Tencent Hunyuan. Die Plattform ist kompatibel mit OpenAI, Anthropic und weiteren gängigen API-Protokollen und funktioniert mit beliebten KI-Tools wie Claude Code, Codex, OpenCode, Pi und Hermes. Internationale Modelle kosten 20–40 % weniger als die offiziellen Preise, chinesische Modelle 30–50 % weniger. Einheitliche Aufladung, einheitliche Abrechnung, Nutzungsverfolgung und flexibles Modellwechseln eignen sich für die Entwicklung von KI-Anwendungen, Content-Produktion und automatisierte Workflows. Erstellen Sie über diesen Link ein Konto, um einen Rabatt zu erhalten und schnell Zugang zu führenden Modellen aus China und dem Ausland zu bekommen."
+      "buytoken": "BuyToken bietet Relay-Zugang für Claude Code, Codex, DeepSeek und mehr, mit Nebenläufigkeit auf Unternehmensniveau und schneller Rechnungsstellung – gebaut als stabiler Dauerdienst. CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥3 Testguthaben und 10 % Rabatt auf ihre erste Aufladung!"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1974,6 +1973,7 @@
     "fetchModelsNeedEndpoint": "Bitte zuerst den API-Endpunkt eingeben",
     "fetchModelsNeedConfig": "Bitte zuerst API-Endpunkt und API-Schlüssel eingeben",
     "fetchModelsAuthFailed": "Der API-Schlüssel ist ungültig oder hat keine Berechtigung",
+    "fetchModelsAccessDenied": "Der Server hat beim Abrufen der Modellliste eine Seite mit dem Hinweis „Zugriff verweigert“ zurückgegeben (HTTP {{status}}). Prüfen Sie die API-URL und die Zugriffsbeschränkungen.",
     "fetchModelsNotSupported": "Dieser Anbieter unterstützt das Abrufen der Modellliste nicht",
     "fetchModelsEndpointNotFound": "Kein erreichbarer Modell-Endpunkt gefunden. Prüfen Sie die Base-URL oder klären Sie, ob der Anbieter diese API bereitstellt.",
     "fetchModelsTimeout": "Zeitüberschreitung bei der Anfrage, bitte Netzwerkverbindung prüfen",
@@ -2376,6 +2376,26 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "export": {
+      "button": "Exportieren …",
+      "title": "Nutzungsdaten exportieren",
+      "description": "Nutzungsstatistiken und Anfrageprotokolle aus der lokalen Nutzungsdatenbank exportieren. Format und Umfang wählen und anschließend den Speicherort festlegen.",
+      "formatLabel": "Dateiformat",
+      "formatExcel": "Excel-Arbeitsmappe (.xlsx)",
+      "formatExcelHint": "Übersicht, Anfrageprotokolle, Anbieterstatistiken, Modellstatistiken, Tagesstatistiken und Exportinformationen.",
+      "formatCsv": "CSV-Datei (.csv)",
+      "formatCsvHint": "Nur Anfrageprotokollzeilen, UTF-8 mit BOM für Excel-Kompatibilität.",
+      "scopeLabel": "Exportumfang",
+      "scopeFiltered": "Datensätze entsprechend der aktuellen Filter",
+      "scopeAll": "Alle verfügbaren historischen Datensätze",
+      "scopeAllHint": "Ignoriert die aktuellen Filter für App, Anbieter, Modell, Status und Zeitraum.",
+      "currentFilters": "Aktuelle Filter",
+      "privacyNote": "Nur lokaler Export. API-Schlüssel, Prompts und Anfrageinhalte werden nie einbezogen. Die Spalte mit Fehlermeldungen enthält den ursprünglichen Fehlertext des Anbieters; Zugangsdaten werden daraus entfernt.",
+      "action": "Exportieren",
+      "exporting": "Wird exportiert…",
+      "success": "{{count}} Anfragedatensätze nach {{path}} exportiert",
+      "failed": "Export fehlgeschlagen: {{error}}"
+    },
     "subtitle": "Nutzung und Kosten von KI-Modellen ansehen",
     "presetToday": "Heute",
     "preset1d": "Letzte 24 Stunden",
@@ -2767,6 +2787,7 @@
     "settings": {
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
+      "exportSummary": "Aktuelle Filterergebnisse oder den gesamten Verlauf als Excel- oder CSV-Datei speichern",
       "managePricing": "Preise verwalten …"
     }
   },

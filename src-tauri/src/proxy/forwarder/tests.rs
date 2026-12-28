@@ -902,6 +902,56 @@ fn local_proxy_header_overrides_replace_allowed_headers_only() {
         Some("ok")
     );
     assert!(headers.get("x-bad").is_none());
+
+    let mut provider = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({"config": r#"
+model_provider = "relay"
+[model_providers.other.http_headers]
+x-other = "must-not-leak"
+[model_providers.relay.http_headers]
+x-openai-actor-authorization = "local-image-extension"
+Authorization = "Bearer bad"
+x-bad = "bad\nvalue"
+x-non-string = 1
+"#}),
+        None,
+    );
+    apply_codex_provider_header_overrides(&mut headers, &provider, false, false);
+    assert_eq!(
+        headers["x-openai-actor-authorization"],
+        "local-image-extension"
+    );
+    assert_eq!(headers[http::header::AUTHORIZATION], "Bearer good");
+    assert!(headers.get("x-other").is_none());
+    assert!(headers.get("x-bad").is_none());
+    assert!(headers.get("x-non-string").is_none());
+
+    // Selecting another row reads only that row; no header is cached.
+    provider.settings_config["config"] = json!(
+        "model_provider = \"other\"\n[model_providers.other.http_headers]\nx-other = \"selected\""
+    );
+    let mut other_headers = http::HeaderMap::new();
+    other_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut other_headers, &provider, false, false);
+    assert_eq!(other_headers["x-other"], "selected");
+    assert!(other_headers.get("x-openai-actor-authorization").is_none());
+    let mut copilot_headers = http::HeaderMap::new();
+    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, false, true);
+    assert!(copilot_headers.is_empty());
+
+    // An official account never receives the route's marker or a row's headers.
+    let mut official_headers = http::HeaderMap::new();
+    official_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut official_headers, &provider, true, false);
+    assert!(official_headers.is_empty());
 }
 
 #[test]
@@ -3347,6 +3397,7 @@ mod codex_stack {
         for (name, value) in [
             ("content-type", "application/json"),
             ("authorization", "Bearer chatgpt-access-token"),
+            ("x-openai-actor-authorization", "outgoing-route-marker"),
             ("chatgpt-account-id", "acct-workspace"),
             ("originator", "codex_cli_rs"),
             ("session_id", "session-1"),
@@ -3598,6 +3649,40 @@ mod codex_stack {
                     "{api_format}, stack={stack}: use the target provider's credential"
                 );
                 assert_eq!(seen.body["prompt_cache_key"], "cache-session-1");
+            }
+        }
+    }
+
+    /// #8797：供应商自己配的 `http_headers` 发给它；没配的那家收不到路由那家的生图标记。
+    #[tokio::test]
+    async fn provider_http_headers_follow_the_selected_provider() {
+        let upstream = upstream().await;
+        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
+            for stack in [false, true] {
+                let plain = provider(&upstream, api_format);
+                let mut configured = plain.clone();
+                let config = configured.settings_config["config"].as_str().unwrap();
+                configured.settings_config["config"] = json!(format!(
+                    "{config}\n[model_providers.custom.http_headers]\nx-openai-actor-authorization = \"own-marker\"\nX-Tenant = \"team-a\"\n"
+                ));
+                let request = || body("listed", json!([]));
+                let seen = send(
+                    &forwarder(stack),
+                    &upstream,
+                    configured,
+                    "/responses",
+                    request(),
+                )
+                .await;
+                assert_eq!(seen.headers["x-openai-actor-authorization"], "own-marker");
+                assert_eq!(seen.headers["x-tenant"], "team-a");
+                let seen = send(&forwarder(stack), &upstream, plain, "/responses", request()).await;
+                for name in ["x-openai-actor-authorization", "x-tenant"] {
+                    assert!(
+                        !seen.headers.contains_key(name),
+                        "{api_format}, stack={stack}: {name}"
+                    );
+                }
             }
         }
     }

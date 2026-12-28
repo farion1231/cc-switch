@@ -147,11 +147,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için OspreyAI'ye teşekkürler! ACS OspreyAI, geliştiriciler ve işletmeler için tek durak bir çoklu model API platformudur. Tek bir API anahtarı; Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişim sağlar. Platform; OpenAI, Anthropic ve diğer ana akım API protokolleriyle uyumludur ve Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zeka araçlarıyla çalışır. Uluslararası modeller resmi fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik yüklemeler, birleşik faturalandırma, kullanım takibi ve esnek model değiştirme, onu yapay zeka uygulaması geliştirme, içerik üretimi ve otomatik iş akışları için uygun kılar. <a href="https://open.ospreyai.cn">Bu bağlantıdan</a> hesap oluşturarak indirim kazanın ve Çin ile dünyanın önde gelen modellerine hızla bağlanın.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF"><img src="assets/partners/logos/shengsuanyun.png" alt="Shengsuanyun" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için Shengsuanyun'a teşekkürler! Shengsuanyun, AI Native Ekiplere hizmet veren bir süper fabrikadır — endüstriyel düzeyde bir yapay zeka görev paralel yürütme platformu. Model pazarı Claude, ChatGPT, Gemini ve diğer yerli ve yabancı LLM ile çok ortamlı model yeteneklerini doğrudan tedarikle bir araya getirir. Kesinlikle tersine mühendislik veya sulandırma yok — platform genelinde model SLA kullanılabilirliği %99,7'ye ulaşır ve <a href="https://watch.shengsuanyun.com/status/shengsuanyun">izleme panoları</a> baştan sona yeşil gösterir. Ayrıca ince ayarlı ekip maliyet ve yetki yönetimi, akıllı yönlendirme, güvenlik koruması ve BYOK (Kendi Anahtarını Getir) barındırma için kurumsal düzeyde özel ağ geçitleri sunar. Platform kullandıkça öde ve tokens planı (yakında) esasıyla ücretlendirir, fatura kesilebilir. Yeni kullanıcı olarak <a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF">bu bağlantıdan</a> kayıt olun ve ¥10 kredi ile ilk yüklemenizde %10 bonus kazanın.</td>
 </tr>

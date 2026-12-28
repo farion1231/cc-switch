@@ -27,6 +27,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  isProtectedLocalProxyHeaderName,
+  isValidHttpHeaderName,
+  isValidHttpHeaderValue,
+} from "@/lib/requestOverrides";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
@@ -44,6 +49,10 @@ import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import {
   FieldError,
@@ -309,11 +318,33 @@ export function agyGatewayToSettings(
   return Object.keys(gateway).length > 0 ? gateway : undefined;
 }
 
+// 取模型列表和路由请求（apply_agy_row_headers）用同一套鉴权规则，保留直连配置。
+function agyModelFetchHeaders(headers: AgyGatewayDraft["headers"]) {
+  const result: Record<string, string> = {};
+  for (const [name, raw] of Object.entries(normalizeRequestHeaders(headers))) {
+    const key = name.toLowerCase();
+    const value = raw.trim();
+    if (
+      !value ||
+      !isValidHttpHeaderName(name) ||
+      !isValidHttpHeaderValue(value) ||
+      key === "copilot-session-token" ||
+      (key !== "x-goog-api-key" && isProtectedLocalProxyHeaderName(key))
+    ) {
+      continue;
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
 interface AgyGatewayFieldsProps {
   value: AgyGatewayDraft;
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
   baseUrl: string;
+  upstreamStreamMode: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange: (value: UpstreamStreamModeChoice) => void;
   /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
@@ -333,6 +364,8 @@ export function AgyGatewayFields({
   onChange,
   apiKey,
   baseUrl,
+  upstreamStreamMode,
+  onUpstreamStreamModeChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
   peakPricing,
@@ -344,10 +377,11 @@ export function AgyGatewayFields({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // 倍率、请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  // 填过高级选项时直接展开，不自动收起
   const hasAdvancedValue =
     Object.keys(value.headers).length > 0 ||
     value.caCertPath.trim() !== "" ||
+    upstreamStreamMode !== "auto" ||
     billingMultiplier.trim() !== "" ||
     peakPricing !== undefined;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
@@ -369,7 +403,7 @@ export function AgyGatewayFields({
     baseUrl.trim() ||
     (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
 
-  // 切换网关、账号或协议时只清候选列表，保留已配置的行。旧请求即使晚到也不能
+  // 切换网关、账号、协议或请求头时只清候选列表，保留已配置的行。旧请求即使晚到也不能
   // 打开选择框、弹错或结束新请求的加载状态（同 ZCodeFormFields）。
   const modelFetchGeneration = useRef(0);
   useEffect(() => {
@@ -378,7 +412,7 @@ export function AgyGatewayFields({
     return () => {
       modelFetchGeneration.current += 1;
     };
-  }, [apiKey, modelBaseUrl, value.wireProtocol]);
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers]);
 
   const handleFetch = useCallback(() => {
     if (!apiKey.trim() || !modelBaseUrl) {
@@ -390,16 +424,11 @@ export function AgyGatewayFields({
     }
     const generation = ++modelFetchGeneration.current;
     setIsFetching(true);
-    fetchModelsForConfig(
-      modelBaseUrl,
-      apiKey,
-      false,
-      undefined,
-      undefined,
-      value.wireProtocol === "genai"
-        ? { apiFormat: "google-generative-ai" }
-        : undefined,
-    )
+    fetchModelsForConfig(modelBaseUrl, apiKey, false, undefined, undefined, {
+      apiFormat:
+        value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
+      requestHeaders: agyModelFetchHeaders(value.headers),
+    })
       .then((models) => {
         if (generation !== modelFetchGeneration.current) return;
         setFetchedModels(models);
@@ -410,13 +439,12 @@ export function AgyGatewayFields({
       })
       .catch((err) => {
         if (generation !== modelFetchGeneration.current) return;
-        console.warn("[ModelFetch] Failed:", err);
         showFetchModelsError(err, t);
       })
       .finally(() => {
         if (generation === modelFetchGeneration.current) setIsFetching(false);
       });
-  }, [apiKey, modelBaseUrl, value.wireProtocol, t]);
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: modelBaseUrl,
@@ -855,6 +883,16 @@ export function AgyGatewayFields({
             <p className="text-caption text-fg-2">
               {t("provider.form.agy.caCertDirectOnly")}
             </p>
+          </div>
+          <div className="space-y-3 border-t border-border pt-3">
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.routeOnlySettingsHint")}
+            </p>
+            <UpstreamStreamModeField
+              id="agy-upstream-stream-mode"
+              value={upstreamStreamMode}
+              onChange={onUpstreamStreamModeChange}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>
