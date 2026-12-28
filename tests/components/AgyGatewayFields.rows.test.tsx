@@ -72,13 +72,21 @@ const ids = () => (latest ? agyModelIds(latest) : []);
 
 describe("Antigravity gateway model rows", () => {
   it.each(["genai", "openai"] as const)(
-    "uses saved %s gateway headers for model discovery and skips unfinished rows",
+    "uses only routed %s gateway headers for model discovery",
     async (wireProtocol) => {
       render(
         <Harness
           models={[]}
           wireProtocol={wireProtocol}
-          customHeaders={{ "X-Tenant": "test", "draft-header:1": "draft" }}
+          customHeaders={{
+            "X-Tenant": " test ",
+            "draft-header:1": "draft",
+            " aUtHoRiZaTiOn ": "Bearer stale",
+            "X-Api-Key": "stale",
+            "Copilot-Session-Token": "stale",
+            Host: "other.example",
+            "X-Goog-Api-Key": wireProtocol === "genai" ? "override" : " ",
+          }}
         />,
       );
       const fetch = screen.getByRole("button", {
@@ -95,7 +103,10 @@ describe("Antigravity gateway model rows", () => {
         {
           apiFormat:
             wireProtocol === "genai" ? "google-generative-ai" : undefined,
-          requestHeaders: { "X-Tenant": "test" },
+          requestHeaders:
+            wireProtocol === "genai"
+              ? { "X-Tenant": "test", "X-Goog-Api-Key": "override" }
+              : { "X-Tenant": "test" },
         },
       );
     },

@@ -27,6 +27,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  isProtectedLocalProxyHeaderName,
+  isValidHttpHeaderName,
+  isValidHttpHeaderValue,
+} from "@/lib/requestOverrides";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
@@ -313,6 +318,26 @@ export function agyGatewayToSettings(
   return Object.keys(gateway).length > 0 ? gateway : undefined;
 }
 
+// 取模型列表和路由请求（apply_agy_row_headers）用同一套鉴权规则，保留直连配置。
+function agyModelFetchHeaders(headers: AgyGatewayDraft["headers"]) {
+  const result: Record<string, string> = {};
+  for (const [name, raw] of Object.entries(normalizeRequestHeaders(headers))) {
+    const key = name.toLowerCase();
+    const value = raw.trim();
+    if (
+      !value ||
+      !isValidHttpHeaderName(name) ||
+      !isValidHttpHeaderValue(value) ||
+      key === "copilot-session-token" ||
+      (key !== "x-goog-api-key" && isProtectedLocalProxyHeaderName(key))
+    ) {
+      continue;
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
 interface AgyGatewayFieldsProps {
   value: AgyGatewayDraft;
   onChange: (value: AgyGatewayDraft) => void;
@@ -402,7 +427,7 @@ export function AgyGatewayFields({
     fetchModelsForConfig(modelBaseUrl, apiKey, false, undefined, undefined, {
       apiFormat:
         value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
-      requestHeaders: normalizeRequestHeaders(value.headers),
+      requestHeaders: agyModelFetchHeaders(value.headers),
     })
       .then((models) => {
         if (generation !== modelFetchGeneration.current) return;
