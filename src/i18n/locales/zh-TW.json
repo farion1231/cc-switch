@@ -318,13 +318,12 @@
         "xaiAccount": "xAI 帳號"
       },
       "grokDesktopAccount": {
-        "default": "不聯動桌面端",
-        "defaultDescription": "切換此卡時保持桌面端目前登入不變",
-        "help": "綁定後，切換到此官方卡時會同步將 Grok Build Desktop 切換到選取的帳號（需先手動關閉桌面端）。",
+        "default": "不聯動桌面版",
+        "defaultDescription": "切換到這張卡時，桌面版的登入保持不變",
+        "help": "切換到這張卡時，Grok Build Desktop 也換成選取的帳號。切換前要先關閉桌面版。",
         "label": "聯動 Grok Build Desktop 帳號",
-        "manage": "管理 Desktop 帳號",
-        "noun": "Desktop 帳號",
-        "badge": "Desktop"
+        "manage": "管理 Grok Build Desktop 帳號",
+        "cardHint": "桌面版：{{account}}"
       },
       "officialManaged": {
         "addDescription": "官方帳號在授權中心統一設定與管理。新增帳號後會自動在供應商頁面顯示為獨立卡片，方便隨時切換。",
@@ -447,13 +446,13 @@
     },
     "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效",
     "grokBuildDesktop": {
-      "restartRequired": "Grok Build 桌面版的設定已更新，重新啟動桌面版後生效。",
-      "running": "Grok Build 桌面版正在執行，它的登入帳號沒有切換。請先關閉桌面版，再點「重試」。",
-      "notInitialized": "Grok Build 桌面版還沒有新版 Agents Window 的資料，這次沒有同步。請先在桌面版開啟一次 Agents Window，再點「重試」。開啟後仍然這樣，表示你的帳號還沒有開放新版視窗。",
-      "hasOwnKeys": "Grok Build 桌面版裡已有你自己設定的 API Key，沒有改動。要用這張卡，請先在桌面版裡清空它們。",
-      "unsupportedCard": "這張卡不能同步到 Grok Build 桌面版：需要公開網路可存取的 OpenAI 格式介面和 API Key，模型名稱不能以 claude- 或 gemini- 開頭。",
-      "synced": "Grok Build 桌面版已同步。",
-      "failed": "Grok Build 桌面版沒有同步成功：{{error}}"
+      "restartRequired": "Grok Build Desktop 的設定已更新，重新啟動桌面版後生效。",
+      "running": "Grok Build Desktop 正在執行，它的登入帳號沒有切換。請先關閉桌面版，再點「重試」。",
+      "notInitialized": "Grok Build Desktop 還沒有新版 Agents Window 的資料，這次沒有同步。請先在桌面版開啟一次 Agents Window，再點「重試」。開啟後仍然這樣，表示你的帳號還沒有開放新版視窗。",
+      "hasOwnKeys": "Grok Build Desktop 裡已有你自己設定的 API Key，沒有改動。要用這張卡，請先在桌面版裡清空它們。",
+      "unsupportedCard": "這張卡不能同步到 Grok Build Desktop：需要公開網路可存取的 OpenAI 格式介面和 API Key，不能填完整請求位址，模型名稱不能以 claude- 或 gemini- 開頭。",
+      "synced": "Grok Build Desktop 已同步。",
+      "failed": "Grok Build Desktop 沒有同步成功：{{error}}"
     }
   },
   "confirm": {
@@ -525,7 +524,7 @@
       "confirmDesktopRestartHelp": "關閉後，點擊提示中的「重啟應用」將略過確認對話框並直接重啟正在執行的桌面應用。"
     },
     "authCenter": {
-      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
+      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1503,8 +1502,10 @@
     "inactiveFieldCopied": "已複製",
     "routeOnlySettingsHint": "以下設定只在路由模式下生效。",
     "desktopSync": {
-      "label": "同步到 Grok Build 桌面版",
-      "description": "切換到這張卡時，把位址和 API Key 也寫進桌面版，重新啟動桌面版後生效。桌面版的請求連同 Key 都會經過 Grok Build 的伺服器，Plus 方案不能用。之後你在桌面版裡自己加的 Key，可能在下次切換時被取代。"
+      "label": "同步到 Grok Build Desktop",
+      "description": "切換到這張卡時，把位址和 API Key 也寫進桌面版，重新啟動桌面版後生效。桌面版的請求連同 Key 都會經過 Grok Build 的伺服器，Plus 方案不能用。之後你在桌面版裡自己加的 Key，可能在下次切換時被取代。",
+      "chip": "同步桌面版",
+      "chipTitle": "切換到這張卡時，位址和 API Key 也會寫進 Grok Build Desktop。"
     }
   },
   "sessionManager": {
@@ -4016,7 +4017,7 @@
     "desktopHelp": "點擊「安裝」查看 Claude Desktop 的可用安裝方式。CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
-    "grokBuildDesktopHelp": "Grok Build 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Grok Build CLI 統一納管在同一個側欄入口下（由上方 Grok Build 一列的開關控制），並支援帳號管理、BYOK 模型設定以及 MCP、Skills 與外掛同步。沒有透過安裝程式安裝的版本可能顯示「未偵測到」，不影響設定。",
+    "grokBuildDesktopHelp": "Grok Build Desktop 會自行更新，無法在這裡安裝或解除安裝；它和 Grok Build CLI 在側欄共用同一個 Grok Build 入口，是否顯示由上方 Grok Build 一列的開關控制。可以在授權中心切換它的登入帳號，也可以在供應商裡開啟同步，把位址和 API Key 寫進去；MCP 和外掛會一起同步，Skills 和 CLI 共用一份。沒有透過安裝程式安裝的版本可能顯示「未偵測到」，不影響設定。",
     "dshDesktopHelp": "DeepSeek Harness 桌面應用程式會自行更新（連同其隨附的 dsh 命令列），無法在這裡安裝或解除安裝；它與 DeepSeek Harness CLI 共用 ~/.dsh 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 DeepSeek Harness 入口，是否顯示由上方 DeepSeek Harness 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
@@ -4918,7 +4919,7 @@
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",
       "claudeHelpWsl": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。Claude 設定目錄在 WSL 裡時暫不支援，後續會跟進。",
       "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。",
-      "grokbuildDesktopHelp": "Grok Build 桌面端的官方登入快照（與 Grok CLI 的 xAI OAuth 各自獨立）。收錄後會按本機加密狀態原樣保存，切換時寫入桌面端資料檔案（需先手動關閉桌面端）；也可以在 Grok Build 官方卡上綁定聯動。快照僅在本機有效，不同步雲端。",
+      "grokbuildDesktopHelp": "Grok Build Desktop 的官方登入，和 Grok CLI 的 xAI 帳號各自獨立。CC Switch 不能替它登入，只能收錄它目前登入的帳號。要切換帳號，先關閉桌面版，再在帳號的「…」裡選「將 Grok Build Desktop 切換到這個帳號」，或在 Grok Build 官方卡上聯動它。快照只在這台電腦上有效，不會隨雲同步。",
       "stepcodeHelp": "Step Code 的官方 Step Plan 登入（中國站與海外站都在這裡）。要切換帳號，在帳號的「…」中選擇「切換 Step Code 到這個帳號」，或在供應商列表中啟用綁定了它的「Step Plan（官方帳號）」卡片。「新增帳號」會在瀏覽器中完成 OAuth 登入並自動收錄。"
     },
     "addAccount": "新增帳號",
@@ -5087,24 +5088,26 @@
     },
     "grokbuildDesktop": {
       "addedOn": "{{date}}收錄",
-      "alreadyBody": "要新增另一個帳號：先手動關閉 Grok Build Desktop，點「登入另一個帳號」（僅清理本機登入槽、不會在伺服器端登出），在新開啟的桌面端裡登入後再回來點「新增帳號」。",
+      "alreadyBody": "要新增另一個帳號：先關閉 Grok Build Desktop，再點「登入另一個帳號」（只清除這台電腦上的登入，不會在伺服器端登出），在重新開啟的桌面版裡登入，然後回到這裡點「新增帳號」。",
       "alreadyTitle": "目前登入的帳號已在清單裡（副本已更新）",
-      "empty": "還沒有 Grok Build Desktop 帳號。先在桌面端登入，再點「新增帳號」收錄目前登入。",
+      "empty": "還沒有 Grok Build Desktop 帳號。先在桌面版登入，再點「新增帳號」收錄目前登入。",
       "importNow": "收錄",
       "localOnly": "快照只在這台電腦上有效（權杖受本機系統金鑰保護），不會隨雲同步。",
-      "notImportedTitle": "桌面端目前登入著 {{login}}，還沒收錄到這裡。",
+      "notImportedTitle": "桌面版目前登入著 {{login}}，還沒收錄到這裡。",
       "openApp": "開啟 Grok Build Desktop",
       "prepareNewLogin": "登入另一個帳號",
-      "preparedNewLogin": "已收錄目前帳號並清空桌面端登入槽。請開啟 Grok Build Desktop 登入另一個帳號後回到這裡點「新增帳號」。",
+      "preparedNewLogin": "已收錄目前帳號，並清除了桌面版在這台電腦上的登入。請在 Grok Build Desktop 裡登入另一個帳號，再回到這裡點「新增帳號」。",
       "removeNote": "只刪除 CC Switch 裡的快照，不會讓 Grok Build Desktop 登出。",
-      "runningBody": "切換帳號或登入另一個帳號前，請先手動關閉 Grok Build Desktop 後再重試，否則桌面端結束時會寫回舊登入。",
-      "runningTitle": "Grok Build 桌面端正在執行",
+      "runningBody": "切換帳號或登入另一個帳號前，請先手動關閉 Grok Build Desktop 後再重試，否則桌面版結束時會寫回舊登入。",
+      "runningTitle": "Grok Build Desktop 正在執行",
       "signedOutBody": "在 Grok Build Desktop 裡登入後，回到這裡點「新增帳號」收錄。",
-      "signedOutTitle": "Grok Build 桌面端目前沒有登入",
+      "signedOutTitle": "Grok Build Desktop 目前沒有登入",
       "statusLoadFailed": "無法讀取 Grok Build Desktop 帳號，請重試。",
       "unrecognizedBody": "目前工作階段暫無法識別身分，切換帳號前會自動將它原樣暫存以免遺失。",
-      "unrecognizedTitle": "認不出 Grok Build 桌面端目前登入的帳號",
-      "switched": "已切換 Grok Build Desktop 帳號，重新開啟桌面端後生效。"
+      "unrecognizedTitle": "認不出 Grok Build Desktop 目前登入的帳號",
+      "switched": "已切換 Grok Build Desktop 帳號，重新開啟桌面版後生效。",
+      "notInstalledTitle": "未偵測到 Grok Build Desktop",
+      "notInstalledBody": "沒有在這台電腦上找到它的安裝或登入記錄。安裝並登入後，回到這裡點「新增帳號」。"
     },
     "sections": {
       "button": "管理分組",

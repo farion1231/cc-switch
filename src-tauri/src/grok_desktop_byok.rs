@@ -124,7 +124,7 @@ fn sha256_hex(text: &str) -> String {
 fn not_initialized() -> AppError {
     AppError::localized(
         ERR_NOT_INITIALIZED,
-        "没有找到新版 Agents Window 的数据。先在 Grok Build 桌面端打开一次这个窗口，再重新保存这张卡",
+        "没有找到新版 Agents Window 的数据。先在 Grok Build Desktop 打开一次这个窗口，再重新保存这张卡",
         "The new Agents Window has no data yet. Open it once in Grok Build Desktop, then save this provider again",
     )
 }
@@ -132,7 +132,7 @@ fn not_initialized() -> AppError {
 fn own_keys() -> AppError {
     AppError::localized(
         ERR_OWN_KEYS,
-        "Grok Build 桌面端里已有你自己设置的 API Key，没有改动。要用这张卡，先在桌面端里清空它们",
+        "Grok Build Desktop 里已有你自己设置的 API Key，没有改动。要用这张卡，先在桌面端里清空它们",
         "Grok Build Desktop already has API keys you set yourself, so nothing was changed. Clear them there to use this provider",
     )
 }
@@ -245,14 +245,14 @@ fn has_own_settings(map: &Map<String, Value>, state: Option<&ByokState>) -> bool
 pub(crate) fn from_provider(provider: &Provider) -> Result<DesktopByok, AppError> {
     if ProviderKind::declared(provider).is_some() {
         return Err(unsupported(
-            "这张卡用账号登录，没有 API Key 可以同步到 Grok Build 桌面端",
+            "这张卡用账号登录，没有 API Key 可以同步到 Grok Build Desktop",
             "This provider signs in with an account, so there is no API key to sync to Grok Build Desktop",
         ));
     }
     let meta = provider.meta.as_ref();
     if meta.and_then(|meta| meta.is_full_url).unwrap_or(false) {
         return Err(unsupported(
-            "这张卡填的是完整请求地址，Grok Build 桌面端用不了",
+            "这张卡填的是完整请求地址，Grok Build Desktop 用不了",
             "This provider uses a full request URL, which Grok Build Desktop can't use",
         ));
     }
@@ -266,7 +266,7 @@ pub(crate) fn from_provider(provider: &Provider) -> Result<DesktopByok, AppError
         crate::grok_config::extract_credentials(config),
     ) else {
         return Err(unsupported(
-            "这张卡没有可用的地址和 API Key，不能同步到 Grok Build 桌面端",
+            "这张卡没有可用的地址和 API Key，不能同步到 Grok Build Desktop",
             "This provider has no usable URL and API key to sync to Grok Build Desktop",
         ));
     };
@@ -282,14 +282,14 @@ pub(crate) fn from_provider(provider: &Provider) -> Result<DesktopByok, AppError
         .unwrap_or(&model.api_backend);
     if matches!(format, "anthropic" | "messages" | "gemini_native") {
         return Err(unsupported(
-            "Grok Build 桌面端只能用 OpenAI 格式的接口，这张卡不是",
+            "Grok Build Desktop 只能用 OpenAI 格式的接口，这张卡不是",
             "Grok Build Desktop only works with OpenAI-format APIs, and this provider isn't one",
         ));
     }
     // 桌面端按模型名挑 Key：这两类不会走 OpenAI 那一格
     if model.model.starts_with("claude-") || model.model.starts_with("gemini-") {
         return Err(unsupported(
-            "Grok Build 桌面端不会把 claude- 或 gemini- 开头的模型发到这个地址",
+            "Grok Build Desktop 不会把 claude- 或 gemini- 开头的模型发到这个地址",
             "Grok Build Desktop won't send models starting with claude- or gemini- to this URL",
         ));
     }

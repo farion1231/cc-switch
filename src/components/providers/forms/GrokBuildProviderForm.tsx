@@ -60,6 +60,7 @@ import {
   GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
   hasDefaultGrokModelTable,
   parseGrokBuildConfig,
+  supportsGrokDesktopSync,
   updateGrokBuildConfig,
   validateGrokBuildConfigSyntax,
 } from "@/utils/grokBuildConfig";
@@ -155,6 +156,9 @@ export function GrokBuildProviderForm({
   const showDesktopSync =
     desktopStatus?.installed === true ||
     initialData?.meta?.grokDesktopSync === true;
+  const showDesktopAccount =
+    desktopStatus?.installed === true ||
+    Boolean(initialData?.meta?.grokDesktopAccountId);
   const isOfficialAccountAdd = !initialData && category === "official";
   const { showOfficialAccountAdd } = useOfficialAccountAddStep(
     isOfficialAccountAdd,
@@ -271,6 +275,12 @@ export function GrokBuildProviderForm({
   const websiteUrl = form.watch("websiteUrl") ?? "";
 
   const isOfficial = category === "official";
+  const desktopSyncSupported = supportsGrokDesktopSync({
+    baseUrl,
+    model: upstreamModel,
+    apiFormat,
+    isFullUrl,
+  });
   // 语法坏了就没法只改表单管的那几项，重写会丢掉里面的全局设置：先锁住上面的字段，等改好
   const configSyntaxError = validateGrokBuildConfigSyntax(rawConfig);
   const codexFieldsRef = useRef<CodexFormFieldsActions>(null);
@@ -572,7 +582,7 @@ export function GrokBuildProviderForm({
             />
           )}
 
-          {isOfficial && (
+          {isOfficial && showDesktopAccount && (
             <GrokDesktopAccountSelect
               value={selectedDesktopAccountId}
               onChange={setSelectedDesktopAccountId}
@@ -674,7 +684,7 @@ export function GrokBuildProviderForm({
                   <div className="min-w-0 space-y-1">
                     <Label htmlFor="grokbuild-desktop-sync">
                       {t("grokBuild.desktopSync.label", {
-                        defaultValue: "同步到 Grok Build 桌面端",
+                        defaultValue: "同步到 Grok Build Desktop",
                       })}
                     </Label>
                     <p
@@ -686,11 +696,25 @@ export function GrokBuildProviderForm({
                           "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。",
                       })}
                     </p>
+                    {!desktopSyncSupported && (
+                      <p
+                        id="grokbuild-desktop-sync-unsupported"
+                        className="m-0 text-caption text-warning-text"
+                      >
+                        {t("notifications.grokBuildDesktop.unsupportedCard")}
+                      </p>
+                    )}
                   </div>
                   <Switch
                     id="grokbuild-desktop-sync"
-                    aria-describedby="grokbuild-desktop-sync-description"
+                    aria-describedby={
+                      desktopSyncSupported
+                        ? "grokbuild-desktop-sync-description"
+                        : "grokbuild-desktop-sync-description grokbuild-desktop-sync-unsupported"
+                    }
                     checked={desktopSync}
+                    // 已经打开的还能关掉
+                    disabled={!desktopSyncSupported && !desktopSync}
                     onCheckedChange={setDesktopSync}
                   />
                 </div>

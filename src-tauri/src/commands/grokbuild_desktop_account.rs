@@ -73,7 +73,7 @@ fn open_grokbuild_desktop() -> Result<(), String> {
     let Some(target) = crate::grok_desktop::desktop_launch_target() else {
         return Err(AppError::localized(
             "grokbuild.desktop.open_failed",
-            "未检测到 Grok Build 桌面端安装路径，请手动打开。",
+            "未检测到 Grok Build Desktop 安装路径，请手动打开。",
             "Could not find Grok Build Desktop install path. Open it manually.",
         )
         .to_string());
@@ -104,7 +104,7 @@ fn open_grokbuild_desktop() -> Result<(), String> {
 
     Err(AppError::localized(
         "grokbuild.desktop.open_failed",
-        "没能打开 Grok Build 桌面端，请手动打开。",
+        "没能打开 Grok Build Desktop，请手动打开。",
         "Couldn't open Grok Build Desktop. Open it manually.",
     )
     .to_string())

@@ -77,110 +77,110 @@ export function ManagedAccountSelect({
   return (
     <div className="space-y-2.5">
       <Label className="text-sm font-medium text-fg-1">{label}</Label>
-      <Select
-        value={value ?? DEFAULT_LOGIN}
-        onValueChange={(next) => {
-          // Radix Select 在表单里可能回报空串，忽略
-          if (!next) return;
-          if (next === MANAGE_ACCOUNTS) {
-            onManageAccounts?.();
-            return;
-          }
-          if (next === DEFAULT_LOGIN) {
-            onChange(null);
-            return;
-          }
-          onChange(
-            next,
-            accounts.find((a) => a.id === next),
-          );
-        }}
-      >
-        <SelectTrigger
-          className="h-10 min-w-0 rounded-lg bg-surface px-3 shadow-sm"
-          aria-label={label}
+      {/* 和上面的「官方账号」（OfficialAccountManagedInfo）同一种面板 */}
+      <div className="space-y-2 rounded-panel border border-border bg-subtle/40 px-3.5 py-3">
+        <Select
+          value={value ?? DEFAULT_LOGIN}
+          onValueChange={(next) => {
+            // Radix Select 在表单里可能回报空串，忽略
+            if (!next) return;
+            if (next === MANAGE_ACCOUNTS) {
+              onManageAccounts?.();
+              return;
+            }
+            if (next === DEFAULT_LOGIN) {
+              onChange(null);
+              return;
+            }
+            onChange(
+              next,
+              accounts.find((a) => a.id === next),
+            );
+          }}
         >
-          <span
-            className="min-w-0 flex-1 truncate text-left text-sm font-medium tracking-tight"
-            title={selected?.login}
-          >
-            <SelectValue>
-              {/* 加载中也给字符串：children 为 undefined 时 Radix 会把选项文字
+          <SelectTrigger aria-label={label}>
+            <span
+              className="min-w-0 flex-1 truncate text-left"
+              title={selected?.login}
+            >
+              <SelectValue>
+                {/* 加载中也给字符串：children 为 undefined 时 Radix 会把选项文字
                   portal 进来，之后换成文字会和 React 抢着删节点 */}
-              {value === null
-                ? labels.follow
-                : (selected?.login ?? (data ? missingLabel : ""))}
-            </SelectValue>
-          </span>
-        </SelectTrigger>
-        <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-content-available-width)]">
-          {accounts.map((account, index) => (
-            <React.Fragment key={account.id}>
-              <SelectItem
-                value={account.id}
-                disabled={account.requires_reauth}
-                className={itemClass}
-              >
+                {value === null
+                  ? labels.follow
+                  : (selected?.login ?? (data ? missingLabel : ""))}
+              </SelectValue>
+            </span>
+          </SelectTrigger>
+          <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-content-available-width)]">
+            {accounts.map((account, index) => (
+              <React.Fragment key={account.id}>
+                <SelectItem
+                  value={account.id}
+                  disabled={account.requires_reauth}
+                  className={itemClass}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span aria-hidden className="h-4 w-4 shrink-0" />
+                    <span
+                      className="min-w-0 truncate text-sm font-medium leading-5"
+                      title={account.login}
+                    >
+                      {account.login}
+                    </span>
+                    {account.requires_reauth && (
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
+                        <AlertTriangle className="h-3 w-3" />
+                        {t("provider.form.managedAccount.reauthBadge", {
+                          defaultValue: "需要重新登录",
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </SelectItem>
+                {(index < accounts.length - 1 || onManageAccounts) && (
+                  <SelectSeparator className="mx-2 my-0 bg-border/60" />
+                )}
+              </React.Fragment>
+            ))}
+            {missing && (
+              <SelectItem value={value} className={itemClass}>
                 <div className="flex min-w-0 items-center gap-2">
                   <span aria-hidden className="h-4 w-4 shrink-0" />
-                  <span
-                    className="min-w-0 truncate text-sm font-medium leading-5"
-                    title={account.login}
-                  >
-                    {account.login}
+                  <span className="min-w-0 truncate text-sm font-medium leading-5 text-warning-text">
+                    {missingLabel}
                   </span>
-                  {account.requires_reauth && (
-                    <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
-                      <AlertTriangle className="h-3 w-3" />
-                      {t("provider.form.managedAccount.reauthBadge", {
-                        defaultValue: "需要重新登录",
-                      })}
-                    </span>
-                  )}
                 </div>
               </SelectItem>
-              {(index < accounts.length - 1 || onManageAccounts) && (
-                <SelectSeparator className="mx-2 my-0 bg-border/60" />
-              )}
-            </React.Fragment>
-          ))}
-          {missing && (
-            <SelectItem value={value} className={itemClass}>
+            )}
+            {onManageAccounts && (
+              <SelectItem value={MANAGE_ACCOUNTS} className="py-2 pl-6">
+                <div className="flex items-center gap-2">
+                  <Plus className="h-4 w-4 shrink-0 text-fg-2" />
+                  <span className="truncate text-sm font-medium leading-5">
+                    {labels.manage}
+                  </span>
+                </div>
+              </SelectItem>
+            )}
+            {(accounts.length > 0 || missing || onManageAccounts) && (
+              <SelectSeparator className="my-1.5 bg-border" />
+            )}
+            <SelectItem value={DEFAULT_LOGIN} className={itemClass}>
               <div className="flex min-w-0 items-center gap-2">
                 <span aria-hidden className="h-4 w-4 shrink-0" />
-                <span className="min-w-0 truncate text-sm font-medium leading-5 text-warning-text">
-                  {missingLabel}
+                <span className="shrink-0 text-sm font-medium leading-5">
+                  {labels.follow}
+                </span>
+                <span className="min-w-0 truncate text-sm leading-5 text-fg-2">
+                  {labels.followDescription}
                 </span>
               </div>
             </SelectItem>
-          )}
-          {onManageAccounts && (
-            <SelectItem value={MANAGE_ACCOUNTS} className="py-2 pl-6">
-              <div className="flex items-center gap-2">
-                <Plus className="h-4 w-4 shrink-0 text-fg-2" />
-                <span className="truncate text-sm font-medium leading-5">
-                  {labels.manage}
-                </span>
-              </div>
-            </SelectItem>
-          )}
-          {(accounts.length > 0 || missing || onManageAccounts) && (
-            <SelectSeparator className="my-1.5 bg-border" />
-          )}
-          <SelectItem value={DEFAULT_LOGIN} className={itemClass}>
-            <div className="flex min-w-0 items-center gap-2">
-              <span aria-hidden className="h-4 w-4 shrink-0" />
-              <span className="shrink-0 text-sm font-medium leading-5">
-                {labels.follow}
-              </span>
-              <span className="min-w-0 truncate text-sm leading-5 text-fg-2">
-                {labels.followDescription}
-              </span>
-            </div>
-          </SelectItem>
-        </SelectContent>
-      </Select>
-      <p className="text-caption text-fg-2">{help}</p>
+          </SelectContent>
+        </Select>
+        <p className="text-caption text-fg-2">{help}</p>
+      </div>
     </div>
   );
 }

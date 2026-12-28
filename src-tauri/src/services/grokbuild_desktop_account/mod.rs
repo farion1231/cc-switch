@@ -284,7 +284,7 @@ fn write_live_snapshot(
     if !db_path.is_file() {
         return Err(AppError::localized(
             "grokbuild.desktop.state_db_missing",
-            "未找到 Grok Build 桌面端数据文件（state.vscdb），请先启动并登录一次 Grok Build Desktop。",
+            "未找到 Grok Build Desktop 数据文件（state.vscdb），请先启动并登录一次 Grok Build Desktop。",
             "Grok Build Desktop state.vscdb was not found. Launch and sign in to Grok Build Desktop first.",
         ));
     }
@@ -419,7 +419,7 @@ impl GrokBuildDesktopAccountManager {
         if (self.is_running)() {
             return Err(AppError::localized(
                 "grokbuild.desktop.running",
-                "Grok Build 桌面端正在运行，请先手动关闭桌面端后再重试。",
+                "Grok Build Desktop 正在运行，请先手动关闭桌面端后再重试。",
                 "Grok Build Desktop is running. Please close it manually and try again.",
             ));
         }
@@ -552,7 +552,7 @@ impl GrokBuildDesktopAccountManager {
         let snapshot = read_live_snapshot(&db_path)?.ok_or_else(|| {
             AppError::localized(
                 "grokbuild.desktop.not_signed_in",
-                "Grok Build 桌面端当前未登录，请先在桌面端里登录后再收录。",
+                "Grok Build Desktop 当前未登录，请先在桌面端里登录后再收录。",
                 "Grok Build Desktop is not signed in. Sign in there first, then import.",
             )
         })?;
@@ -561,14 +561,14 @@ impl GrokBuildDesktopAccountManager {
             LiveSnapshotKind::SignedOut => {
                 return Err(AppError::localized(
                     "grokbuild.desktop.not_signed_in",
-                    "Grok Build 桌面端当前未登录，请先在桌面端里登录后再收录。",
+                    "Grok Build Desktop 当前未登录，请先在桌面端里登录后再收录。",
                     "Grok Build Desktop is not signed in. Sign in there first, then import.",
                 ));
             }
             LiveSnapshotKind::Unrecognized => {
                 return Err(AppError::localized(
                     "grokbuild.desktop.unrecognized",
-                    "无法识别 Grok Build 桌面端当前登录的账号信息。",
+                    "无法识别 Grok Build Desktop 当前登录的账号信息。",
                     "Could not recognize the account currently signed in to Grok Build Desktop.",
                 ));
             }
@@ -610,7 +610,7 @@ impl GrokBuildDesktopAccountManager {
         if !store.accounts.contains_key(account_id) {
             return Err(AppError::localized(
                 "grokbuild.desktop.account_not_found",
-                format!("找不到 Grok Build 桌面端账号：{account_id}"),
+                format!("找不到 Grok Build Desktop 账号：{account_id}"),
                 format!("Grok Build Desktop account not found: {account_id}"),
             ));
         }
@@ -634,7 +634,7 @@ impl GrokBuildDesktopAccountManager {
         let target = store.accounts.get(account_id).cloned().ok_or_else(|| {
             AppError::localized(
                 "grokbuild.desktop.account_not_found",
-                format!("找不到 Grok Build 桌面端账号：{account_id}"),
+                format!("找不到 Grok Build Desktop 账号：{account_id}"),
                 format!("Grok Build Desktop account not found: {account_id}"),
             )
         })?;

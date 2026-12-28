@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -363,7 +364,7 @@ export function useProviderActions(
               requireRunning: false,
             });
           } else {
-            toast.success(message, toastOptions);
+            showSuccessWithDesktopRestart(activeApp, message, t, toastOptions);
           }
         } else if (splitExtras?.description) {
           // 没弹「切换成功」时单独提醒一句，仍然只是一行

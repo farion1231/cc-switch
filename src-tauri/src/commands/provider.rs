@@ -111,7 +111,7 @@ pub(crate) async fn sync_grok_desktop_after_mode_change<R: tauri::Runtime>(
     })
     .await;
     if let Err(e) = synced {
-        log::warn!("模式切换后同步 Grok Build 桌面端的任务失败: {e}");
+        log::warn!("模式切换后同步 Grok Build Desktop 的任务失败: {e}");
     }
 }
 
@@ -130,7 +130,7 @@ pub async fn retry_grok_desktop_sync(app_handle: tauri::AppHandle) -> Result<boo
         notice.is_none()
     })
     .await
-    .map_err(|e| format!("同步 Grok Build 桌面端的任务失败: {e}"))
+    .map_err(|e| format!("同步 Grok Build Desktop 的任务失败: {e}"))
 }
 
 /// 库里读不出来的供应商（只给界面展示、删除）。

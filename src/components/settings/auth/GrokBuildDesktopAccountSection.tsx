@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
-import { authApi } from "@/lib/api";
+import { authApi, settingsApi } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
@@ -66,6 +66,16 @@ export function GrokBuildDesktopAccountSection({
     refetchInterval: 5_000,
   });
 
+  const { data: desktopStatus } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const notInstalled =
+    desktopStatus?.installed === false &&
+    live?.signedIn === false &&
+    accounts.length === 0;
+
   const [addHint, setAddHint] = React.useState<AddHint>(null);
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
@@ -118,7 +128,7 @@ export function GrokBuildDesktopAccountSection({
       toast.success(
         t("authCenter.grokbuildDesktop.preparedNewLogin", {
           defaultValue:
-            "已收录当前账号并清空桌面端登录槽。请打开 Grok Build Desktop 登录另一个账号后回到这里点「添加账号」。",
+            "已收录当前账号，并清除了桌面端在这台电脑上的登录。请在 Grok Build Desktop 里登录另一个账号，再回到这里点「添加账号」。",
         }),
       );
       await refresh();
@@ -136,7 +146,7 @@ export function GrokBuildDesktopAccountSection({
     if (state?.running) {
       toast.error(
         t("authCenter.grokbuildDesktop.runningTitle", {
-          defaultValue: "Grok Build 桌面端正在运行",
+          defaultValue: "Grok Build Desktop 正在运行",
         }),
         {
           description: t("authCenter.grokbuildDesktop.runningBody", {
@@ -186,7 +196,7 @@ export function GrokBuildDesktopAccountSection({
     <Notice
       tone="neutral"
       title={t("authCenter.grokbuildDesktop.runningTitle", {
-        defaultValue: "Grok Build 桌面端正在运行",
+        defaultValue: "Grok Build Desktop 正在运行",
       })}
     >
       {t("authCenter.grokbuildDesktop.runningBody", {
@@ -198,7 +208,7 @@ export function GrokBuildDesktopAccountSection({
     <Notice
       tone="warning"
       title={t("authCenter.grokbuildDesktop.unrecognizedTitle", {
-        defaultValue: "认不出 Grok Build 桌面端当前登录的账号",
+        defaultValue: "认不出 Grok Build Desktop 当前登录的账号",
       })}
     >
       {t("authCenter.grokbuildDesktop.unrecognizedBody", {
@@ -227,6 +237,18 @@ export function GrokBuildDesktopAccountSection({
         </Button>
       }
     />
+  ) : notInstalled ? (
+    <Notice
+      tone="warning"
+      title={t("authCenter.grokbuildDesktop.notInstalledTitle", {
+        defaultValue: "未检测到 Grok Build Desktop",
+      })}
+    >
+      {t("authCenter.grokbuildDesktop.notInstalledBody", {
+        defaultValue:
+          "没有在这台电脑上找到它的安装或登录记录。安装并登录后，回到这里点「添加账号」。",
+      })}
+    </Notice>
   ) : null;
 
   const addHintPanel = addHint && (
@@ -239,7 +261,7 @@ export function GrokBuildDesktopAccountSection({
                 defaultValue: "当前登录的账号已在列表里（副本已更新）",
               })
             : t("authCenter.grokbuildDesktop.signedOutTitle", {
-                defaultValue: "Grok Build 桌面端当前没有登录",
+                defaultValue: "Grok Build Desktop 当前没有登录",
               })
         }
         onDismiss={() => setAddHint(null)}
@@ -277,7 +299,7 @@ export function GrokBuildDesktopAccountSection({
         {addHint === "already"
           ? t("authCenter.grokbuildDesktop.alreadyBody", {
               defaultValue:
-                "要添加另一个账号：先手动关闭 Grok Build Desktop，点「登录另一个账号」（仅清理本地登录槽、不会在服务端登出），在新打开的桌面端里登录后再回来点「添加账号」。",
+                "要添加另一个账号：先关闭 Grok Build Desktop，再点「登录另一个账号」（只清除这台电脑上的登录，不会在服务器端登出），在重新打开的桌面端里登录，然后回到这里点「添加账号」。",
             })
           : t("authCenter.grokbuildDesktop.signedOutBody", {
               defaultValue:
@@ -294,7 +316,7 @@ export function GrokBuildDesktopAccountSection({
       iconName="grok"
       help={t("authCenter.group.grokbuildDesktopHelp", {
         defaultValue:
-          "Grok Build 桌面端的官方登录快照（与 Grok CLI 的 xAI OAuth 各自独立）。收录后会按本机加密状态原样保存，切换时写入桌面端数据文件（需先手动关闭桌面端）；也可以在 Grok Build 官方卡上绑定联动。快照仅在本机有效，不同步云端。",
+          "Grok Build Desktop 的官方登录，和 Grok CLI 的 xAI 账号各自独立。CC Switch 不能替它登录，只能收录它当前登着的账号。要切换账号，先关闭桌面端，再在账号的「…」里选「切换 Grok Build Desktop 到这个账号」，或在 Grok Build 官方卡上联动它。快照只在这台电脑上有效，不会随云同步。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -312,11 +334,11 @@ export function GrokBuildDesktopAccountSection({
       chooser={addHintPanel || undefined}
       defaultLabel={t("authCenter.inUseBy", {
         defaultValue: "{{app}} 在用",
-        app: "Desktop",
+        app: "Grok Build Desktop",
       })}
       setDefaultLabel={t("authCenter.switchAppTo", {
         defaultValue: "切换 {{app}} 到这个账号",
-        app: "Desktop",
+        app: "Grok Build Desktop",
       })}
       onSetDefault={(accountId) => {
         void handleSwitch(accountId);

@@ -592,6 +592,23 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
+            {appId === "grokbuild" &&
+              !isOfficial &&
+              provider.meta?.grokDesktopSync && (
+                <CardChipBadge
+                  chip={{
+                    key: "desktopSync",
+                    label: t("grokBuild.desktopSync.chip", {
+                      defaultValue: "同步桌面端",
+                    }),
+                    tone: "outline",
+                    title: t("grokBuild.desktopSync.chipTitle", {
+                      defaultValue:
+                        "切换到这张卡时，地址和 API Key 也会写进 Grok Build Desktop。",
+                    }),
+                  }}
+                />
+              )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}
@@ -633,7 +650,6 @@ export function ProviderCard({
           ) : grokDesktopAccountId ? (
             <GrokDesktopBoundAccountLine
               accountId={grokDesktopAccountId}
-              providerName={provider.name}
               note={manualNote}
             />
           ) : claudeBoundAccountId ? (

@@ -2,6 +2,7 @@
 //!
 //! 统一纳管在 `AppType::GrokBuild` 下，与 Grok CLI 共用同一应用入口。
 //! 只提供安装状态与只读进程检查——写 `state.vscdb` 前只提示用户手动关闭桌面端，绝不主动杀进程。
+//! 用户点「重启应用」走 `services::desktop_app`，那里也只请它自己退出。
 
 use std::fs;
 use std::path::{Path, PathBuf};

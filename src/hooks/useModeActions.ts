@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "@/lib/toast";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import type { AppId } from "@/lib/api";
 import { appHas } from "@/config/appSpecs";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
@@ -79,7 +79,7 @@ export function useModeActions(app: AppId) {
               mode === "route" && app !== "claude-desktop" && app !== "agy",
           });
         } else {
-          toast.success(message, { closeButton: true });
+          showSuccessWithDesktopRestart(app, message, t, { closeButton: true });
         }
       } finally {
         setPending(false);
@@ -128,7 +128,9 @@ export function useModeActions(app: AppId) {
             requireRunning: false,
           });
         } else {
-          toast.success(exitMessage, { closeButton: true });
+          showSuccessWithDesktopRestart(app, exitMessage, t, {
+            closeButton: true,
+          });
         }
       } catch (error) {
         await refresh();

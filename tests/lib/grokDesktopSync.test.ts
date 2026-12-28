@@ -2,8 +2,16 @@ import { readFileSync } from "node:fs";
 import type { TFunction } from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { providersApi } from "@/lib/api/providers";
-import { showGrokDesktopSyncNotice } from "@/lib/grokDesktopSync";
+import { desktopAppApi } from "@/lib/api/desktopApp";
+import {
+  showGrokDesktopSyncNotice,
+  showSuccessWithDesktopRestart,
+} from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
+import {
+  dismissDesktopRestartRequest,
+  getDesktopRestartRequest,
+} from "@/utils/desktopRestartToast";
 
 vi.mock("@/lib/toast", () => ({
   toast: {
@@ -81,7 +89,9 @@ describe("showGrokDesktopSyncNotice", () => {
     ]) {
       expect(show(code).action?.label, code).toBe("common.retry");
     }
-    expect(show("restart_required").action).toBeUndefined();
+    expect(show("restart_required").action?.label).toBe(
+      "appPage.desktopApp.restartApp",
+    );
     expect(show("unsupported_card").action).toBeUndefined();
   });
 
@@ -91,6 +101,54 @@ describe("showGrokDesktopSyncNotice", () => {
     const second = show("restart_required");
     expect(toast.dismiss).toHaveBeenCalledWith(first.id);
     expect(second.id).not.toBe(first.id);
+  });
+
+  it("folds the restart notice into the result of the action that caused it", () => {
+    const { id } = show("restart_required");
+    showSuccessWithDesktopRestart("codex", "other app", t);
+    expect(toast.success).toHaveBeenLastCalledWith("other app", undefined);
+
+    showSuccessWithDesktopRestart("grokbuild", "switched", t);
+    expect(toast.success).toHaveBeenLastCalledWith(
+      "switched",
+      expect.objectContaining({
+        id,
+        description: "notifications.grokBuildDesktop.restartRequired",
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+
+    // 只并一次，后面的操作各弹各的
+    showSuccessWithDesktopRestart("grokbuild", "saved", t);
+    expect(toast.success).toHaveBeenLastCalledWith("saved", undefined);
+  });
+
+  it("leaves a sync problem on screen next to the result", () => {
+    show("restart_required");
+    show("has_own_keys");
+    showSuccessWithDesktopRestart("grokbuild", "switched", t);
+    expect(toast.success).toHaveBeenLastCalledWith("switched", undefined);
+  });
+
+  it("asks before restarting a running desktop app", async () => {
+    vi.spyOn(desktopAppApi, "getStatus").mockResolvedValue({
+      supported: true,
+      installed: true,
+      running: true,
+      displayName: "Grok Build Desktop",
+    });
+    const restart = vi.spyOn(desktopAppApi, "restart").mockResolvedValue();
+    show("restart_required").action?.onClick();
+    await vi.waitFor(() =>
+      expect(getDesktopRestartRequest()).toMatchObject({
+        app: "grokbuild",
+        displayName: "Grok Build Desktop",
+      }),
+    );
+    expect(restart).not.toHaveBeenCalled();
+    dismissDesktopRestartRequest();
   });
 
   it("reports the retry only when it synced or the call itself failed", async () => {

@@ -8,6 +8,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   liveState: vi.fn(),
+  desktopStatus: vi.fn(),
   importCurrent: vi.fn(),
   prepareNewLogin: vi.fn(),
   openApp: vi.fn(),
@@ -22,7 +23,10 @@ vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
   useManagedAccountUsers: () => () => [],
 }));
 vi.mock("@/lib/api", () => ({
-  settingsApi: { get: vi.fn() },
+  settingsApi: {
+    get: vi.fn(),
+    getGrokBuildDesktopStatus: mocks.desktopStatus,
+  },
   authApi: {
     grokbuildDesktopAccountLiveState: mocks.liveState,
     grokbuildDesktopAccountImportCurrent: mocks.importCurrent,
@@ -45,6 +49,7 @@ describe("GrokBuildDesktopAccountSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.openApp.mockResolvedValue(undefined);
+    mocks.desktopStatus.mockResolvedValue({ supported: true, installed: true });
     mocks.useManagedAuth.mockReturnValue({
       accounts: [
         {
@@ -90,6 +95,30 @@ describe("GrokBuildDesktopAccountSection", () => {
     );
   }
 
+  it("says so when the desktop app isn't on this computer", async () => {
+    mocks.liveState.mockResolvedValue({ running: false, signedIn: false });
+    mocks.desktopStatus.mockResolvedValue({
+      supported: true,
+      installed: false,
+    });
+    const title = "未检测到 Grok Build Desktop";
+
+    // 有收录过的账号时不提示：可能只是装在了别处
+    const { unmount } = renderSection();
+    await waitFor(() => expect(mocks.desktopStatus).toHaveBeenCalled());
+    await screen.findByText("alice@example.com");
+    expect(screen.queryByText(title)).toBeNull();
+    unmount();
+
+    mocks.useManagedAuth.mockReturnValue({
+      ...mocks.useManagedAuth(),
+      accounts: [],
+      defaultAccountId: null,
+    });
+    renderSection();
+    expect(await screen.findByText(title)).toBeInTheDocument();
+  });
+
   it("blocks switching and shows manual-close prompt when Desktop is running", async () => {
     mocks.liveState.mockResolvedValue({
       running: true,
@@ -105,7 +134,9 @@ describe("GrokBuildDesktopAccountSection", () => {
     renderSection();
 
     await waitFor(() =>
-      expect(screen.getByText("Grok Build 桌面端正在运行")).toBeInTheDocument(),
+      expect(
+        screen.getByText("Grok Build Desktop 正在运行"),
+      ).toBeInTheDocument(),
     );
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
     expect(screen.getByText("bob@example.com")).toBeInTheDocument();
@@ -114,12 +145,14 @@ describe("GrokBuildDesktopAccountSection", () => {
       screen.getByRole("button", { name: "bob@example.com 的更多操作" }),
     );
     await user.click(
-      screen.getByRole("menuitem", { name: "切换 Desktop 到这个账号" }),
+      screen.getByRole("menuitem", {
+        name: "切换 Grok Build Desktop 到这个账号",
+      }),
     );
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Grok Build 桌面端正在运行",
+        "Grok Build Desktop 正在运行",
         expect.objectContaining({
           description: expect.stringContaining("手动关闭"),
         }),
@@ -159,7 +192,9 @@ describe("GrokBuildDesktopAccountSection", () => {
       screen.getByRole("button", { name: "bob@example.com 的更多操作" }),
     );
     await user.click(
-      screen.getByRole("menuitem", { name: "切换 Desktop 到这个账号" }),
+      screen.getByRole("menuitem", {
+        name: "切换 Grok Build Desktop 到这个账号",
+      }),
     );
 
     await waitFor(() =>

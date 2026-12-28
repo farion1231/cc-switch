@@ -318,13 +318,12 @@
         "xaiAccount": "xAI-Konto"
       },
       "grokDesktopAccount": {
-        "default": "Desktop nicht synchronisieren",
-        "defaultDescription": "Aktuelle Grok Build Desktop-Anmeldung unverändert lassen",
-        "help": "Nach Verknüpfung wechselt Grok Build Desktop beim Aktivieren dieser offiziellen Karte ebenfalls zum ausgewählten Konto (Desktop vorher manuell schließen).",
+        "default": "Desktop-App nicht verknüpfen",
+        "defaultDescription": "Die Anmeldung der Desktop-App bleibt beim Wechsel zu dieser Karte unverändert",
+        "help": "Beim Wechsel zu dieser Karte wechselt auch Grok Build Desktop zum ausgewählten Konto. Schließen Sie die Desktop-App vor dem Wechsel.",
         "label": "Verknüpftes Grok Build Desktop-Konto",
-        "manage": "Desktop-Konten verwalten",
-        "noun": "Desktop-Konto",
-        "badge": "Desktop"
+        "manage": "Grok Build Desktop-Konten verwalten",
+        "cardHint": "Desktop: {{account}}"
       },
       "officialManaged": {
         "addDescription": "Offizielle Konten werden zentral im Auth-Center eingerichtet und verwaltet. Hinzugefügte Konten erscheinen automatisch als eigene Karte auf der Anbieterseite.",
@@ -451,7 +450,7 @@
       "running": "Grok Build Desktop läuft, daher wurde das Konto dort nicht gewechselt. Schließen Sie die App und klicken Sie dann auf „Erneut versuchen“.",
       "notInitialized": "In Grok Build Desktop gibt es noch keine Daten des neuen Agents Window, daher wurde nicht synchronisiert. Öffnen Sie dort einmal das Agents Window und klicken Sie dann auf „Erneut versuchen“. Erscheint die Meldung weiterhin, ist das neue Fenster für Ihr Konto noch nicht verfügbar.",
       "hasOwnKeys": "In Grok Build Desktop sind bereits eigene API-Schlüssel hinterlegt, daher wurde dort nichts geändert. Um diesen Anbieter zu nutzen, löschen Sie sie zuerst in der Desktop-App.",
-      "unsupportedCard": "Dieser Anbieter lässt sich nicht mit Grok Build Desktop synchronisieren. Nötig sind eine öffentlich erreichbare API im OpenAI-Format und ein API-Schlüssel, und der Modellname darf nicht mit claude- oder gemini- beginnen.",
+      "unsupportedCard": "Dieser Anbieter lässt sich nicht mit Grok Build Desktop synchronisieren. Nötig sind eine öffentlich erreichbare API im OpenAI-Format und ein API-Schlüssel. Eine vollständige Anfrage-URL ist nicht möglich, und der Modellname darf nicht mit claude- oder gemini- beginnen.",
       "synced": "Grok Build Desktop ist synchronisiert.",
       "failed": "Grok Build Desktop wurde nicht synchronisiert: {{error}}"
     }
@@ -525,7 +524,7 @@
       "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "authCenter": {
-      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
@@ -1504,7 +1503,9 @@
     "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus.",
     "desktopSync": {
       "label": "Mit Grok Build Desktop synchronisieren",
-      "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben und gelten nach deren Neustart. Anfragen der Desktop-App laufen samt Schlüssel über die Server von Grok Build; mit dem Plus-Tarif funktioniert das nicht. Schlüssel, die Sie später in der Desktop-App hinzufügen, können beim nächsten Wechsel ersetzt werden."
+      "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben und gelten nach deren Neustart. Anfragen der Desktop-App laufen samt Schlüssel über die Server von Grok Build; mit dem Plus-Tarif funktioniert das nicht. Schlüssel, die Sie später in der Desktop-App hinzufügen, können beim nächsten Wechsel ersetzt werden.",
+      "chip": "Desktop-Sync",
+      "chipTitle": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in Grok Build Desktop geschrieben."
     }
   },
   "sessionManager": {
@@ -4016,7 +4017,7 @@
     "desktopHelp": "Unter „Installieren“ finden Sie die verfügbaren Installationsmethoden für Claude Desktop. CC Switch verbindet sich über die Konfigurationsdatei mit der App.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
-    "grokBuildDesktopHelp": "Grok Build Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es wird gemeinsam mit der Grok Build CLI unter demselben Eintrag in der Seitenleiste verwaltet (gesteuert über den Schalter in der Zeile „Grok Build“ darüber) und unterstützt Kontowechsel, BYOK-Konfiguration sowie die Synchronisierung von MCP, Skills und Plugins. Nicht über das Installationsprogramm eingerichtete Kopien können als „Nicht erkannt“ erscheinen; dies hat keinen Einfluss auf die Konfiguration.",
+    "grokBuildDesktopHelp": "Grok Build Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt sich in der Seitenleiste den Eintrag „Grok Build“ mit der Grok Build CLI; ob er angezeigt wird, steuert der Schalter in der Zeile „Grok Build“ darüber. Das angemeldete Konto wechseln Sie im Auth-Center. Ist bei einem Anbieter die Synchronisierung aktiviert, werden auch URL und API-Schlüssel übertragen. MCP und Plugins werden ebenfalls synchronisiert, Skills nutzt es gemeinsam mit der CLI. Nicht über das Installationsprogramm eingerichtete Kopien können als „Nicht erkannt“ erscheinen; dies hat keinen Einfluss auf die Konfiguration.",
     "dshDesktopHelp": "DeepSeek Harness Desktop aktualisiert sich selbst (zusammen mit der enthaltenen dsh-CLI) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.dsh mit der DeepSeek Harness CLI und nutzt denselben DeepSeek-Harness-Eintrag in der Seitenleiste, den der Schalter in der Zeile „DeepSeek Harness“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
@@ -4918,7 +4919,7 @@
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
       "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf.",
-      "grokbuildDesktopHelp": "Offizielle Anmelde-Schnappschüsse für Grok Build Desktop (unabhängig vom xAI OAuth der Grok CLI). Schnappschüsse sichern die lokal verschlüsselten Zugangsdaten unverändert und schreiben sie beim Wechsel zurück in den Desktop-Speicher (Desktop vorher manuell schließen) oder können mit einer offiziellen Grok Build-Karte verknüpft werden. Schnappschüsse gelten nur lokal und werden nicht in die Cloud synchronisiert.",
+      "grokbuildDesktopHelp": "Offizielle Anmeldungen für Grok Build Desktop, unabhängig von den xAI-Konten der Grok CLI. CC Switch kann sich nicht selbst dort anmelden, sondern nur das gerade angemeldete Konto speichern. Zum Wechseln schließen Sie die Desktop-App und wählen im Menü „…“ des Kontos „Grok Build Desktop auf dieses Konto umstellen“ oder verknüpfen es mit einer offiziellen Grok Build-Karte. Schnappschüsse gelten nur auf diesem Computer und werden nicht in die Cloud synchronisiert.",
       "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu."
     },
     "addAccount": "Konto hinzufügen",
@@ -5087,15 +5088,15 @@
     },
     "grokbuildDesktop": {
       "addedOn": "Gespeichert {{date}}",
-      "alreadyBody": "Um ein weiteres Konto hinzuzufügen: Schließen Sie Grok Build Desktop manuell, klicken Sie auf „Mit anderem Konto anmelden“ (leert nur den lokalen Anmeldeslot, ohne serverseitig abzumelden), melden Sie sich in der neu geöffneten Desktop-App an und klicken Sie anschließend hier auf „Konto hinzufügen“.",
+      "alreadyBody": "Um ein weiteres Konto hinzuzufügen: Schließen Sie Grok Build Desktop und klicken Sie auf „Mit anderem Konto anmelden“ (entfernt nur die Anmeldung auf diesem Computer, ohne serverseitig abzumelden). Melden Sie sich in der wieder geöffneten Desktop-App an und klicken Sie anschließend hier auf „Konto hinzufügen“.",
       "alreadyTitle": "Aktuell angemeldetes Konto ist bereits gespeichert (Schnappschuss aktualisiert)",
       "empty": "Noch keine Grok Build Desktop-Konten. Melden Sie sich zuerst in der Desktop-App an und klicken Sie dann auf „Konto hinzufügen“.",
       "importNow": "Importieren",
       "localOnly": "Schnappschüsse funktionieren nur auf diesem Computer (Tokens durch OS-Schlüsselspeicher geschützt) und werden nicht per Cloud synchronisiert.",
-      "notImportedTitle": "Desktop ist aktuell als {{login}} angemeldet, aber noch nicht hier gespeichert.",
+      "notImportedTitle": "Die Desktop-App ist als {{login}} angemeldet, das Konto ist hier aber noch nicht gespeichert.",
       "openApp": "Grok Build Desktop öffnen",
       "prepareNewLogin": "Mit anderem Konto anmelden",
-      "preparedNewLogin": "Aktuelles Konto gesichert und Desktop-Anmeldeslot geleert. Melden Sie sich in Grok Build Desktop mit einem anderen Konto an und klicken Sie dann hier auf „Konto hinzufügen“.",
+      "preparedNewLogin": "Aktuelles Konto gespeichert und die Anmeldung der Desktop-App auf diesem Computer entfernt. Melden Sie sich in Grok Build Desktop mit einem anderen Konto an und klicken Sie dann hier auf „Konto hinzufügen“.",
       "removeNote": "Entfernt nur den in CC Switch gespeicherten Schnappschuss; Grok Build Desktop bleibt angemeldet.",
       "runningBody": "Bitte schließen Sie Grok Build Desktop manuell, bevor Sie Konten wechseln oder sich mit einem anderen Konto anmelden; andernfalls überschreibt die Desktop-App beim Beenden die Sitzung.",
       "runningTitle": "Grok Build Desktop läuft",
@@ -5104,7 +5105,9 @@
       "statusLoadFailed": "Grok Build Desktop-Konten konnten nicht gelesen werden. Bitte erneut versuchen.",
       "unrecognizedBody": "Die aktuelle Sitzung konnte noch nicht identifiziert werden und wird vor dem Kontowechsel unverändert zwischengespeichert, damit nichts verloren geht.",
       "unrecognizedTitle": "Aktive Grok Build Desktop-Sitzung nicht erkannt",
-      "switched": "Grok Build Desktop-Konto gewechselt. Öffnen Sie die Desktop-App erneut, um die Änderung zu übernehmen."
+      "switched": "Grok Build Desktop-Konto gewechselt. Öffnen Sie die Desktop-App erneut, um die Änderung zu übernehmen.",
+      "notInstalledTitle": "Grok Build Desktop nicht erkannt",
+      "notInstalledBody": "Auf diesem Computer wurde weder eine Installation noch eine Anmeldung gefunden. Installieren Sie die App, melden Sie sich an und klicken Sie dann hier auf „Konto hinzufügen“."
     },
     "sections": {
       "button": "Anpassen",
