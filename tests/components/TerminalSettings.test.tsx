@@ -1,80 +1,32 @@
-import { render, screen } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import "@testing-library/jest-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
 
-const platform = vi.hoisted(() => ({
-  mac: false,
-  windows: true,
-  linux: false,
+const platform = vi.hoisted(() => ({ os: "windows" }));
+vi.mock("@/lib/platform", () => ({
+  isMac: () => platform.os === "mac",
+  isWindows: () => platform.os === "windows",
+  isLinux: () => platform.os === "linux",
 }));
-
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock("@/lib/platform", () => ({
-  isMac: () => platform.mac,
-  isWindows: () => platform.windows,
-  isLinux: () => platform.linux,
-}));
-
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    value,
-    children,
-  }: {
-    value: string;
-    children: React.ReactNode;
-  }) => (
-    <div data-testid="select" data-value={value}>
-      {children}
-    </div>
-  ),
-  SelectTrigger: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectValue: () => null,
-  SelectContent: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectItem: ({
-    value,
-    children,
-  }: {
-    value: string;
-    children: React.ReactNode;
-  }) => <div data-testid={`option-${value}`}>{children}</div>,
-}));
-
-describe("TerminalSelect Pebrel option", () => {
-  beforeEach(() => {
-    platform.mac = false;
-    platform.windows = false;
-    platform.linux = false;
-  });
-
-  it("includes Pebrel on Windows", () => {
-    platform.windows = true;
-    render(<TerminalSelect value="pebrel" onChange={vi.fn()} />);
-    expect(screen.getByTestId("select")).toHaveAttribute(
-      "data-value",
-      "pebrel",
-    );
-    expect(screen.getByTestId("option-pebrel")).toHaveTextContent(
-      "settings.terminal.options.windows.pebrel",
-    );
-  });
-
-  it("does not include Pebrel on macOS", () => {
-    platform.mac = true;
-    render(<TerminalSelect value="terminal" onChange={vi.fn()} />);
-    expect(screen.queryByTestId("option-pebrel")).not.toBeInTheDocument();
-  });
-
-  it("does not include Pebrel on Linux", () => {
-    platform.linux = true;
-    render(<TerminalSelect value="gnome-terminal" onChange={vi.fn()} />);
-    expect(screen.queryByTestId("option-pebrel")).not.toBeInTheDocument();
-  });
-});
+it.each(["windows", "mac", "linux"])(
+  "offers Pebrel only on Windows (%s)",
+  (os) => {
+    platform.os = os;
+    const onChange = vi.fn();
+    render(<TerminalSelect onChange={onChange} />);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+    const option = screen.queryByRole("option", {
+      name: "settings.terminal.options.windows.pebrel",
+    });
+    if (os === "windows") {
+      fireEvent.click(option!);
+      expect(onChange).toHaveBeenCalledWith("pebrel");
+    } else {
+      expect(option).toBeNull();
+    }
+  },
+);
