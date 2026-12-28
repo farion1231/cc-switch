@@ -215,19 +215,17 @@ fn normalize_file(mut file: ModelPricingFile) -> Result<ModelPricingFile, AppErr
     let deleted = normalize_key_list(file.deleted_model_ids)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    // Older versions kept the built-in tombstone when a differently cased override was added.
-    file.models
-        .retain(|entry| !deleted.contains(entry.model_id.trim()));
-    file.models = normalize_pricing_batch(file.models)?;
-    let mut deleted = deleted
-        .into_iter()
-        .map(|id| id.to_ascii_lowercase())
-        .collect::<BTreeSet<_>>();
-    for entry in &file.models {
-        deleted.remove(&entry.model_id.to_ascii_lowercase());
+    let mut models = BTreeMap::new();
+    for entry in file.models {
+        let entry = normalize_pricing(entry)?;
+        if !deleted.contains(&entry.model_id) {
+            models.insert(entry.model_id.clone(), entry);
+        }
     }
+
     file.version = MODEL_PRICING_FILE_VERSION;
     file.models_dev_sync = normalize_sync_config(file.models_dev_sync);
+    file.models = models.into_values().collect();
     file.deleted_model_ids = deleted.into_iter().collect();
     Ok(file)
 }
@@ -309,7 +307,7 @@ fn apply_file_to_database(
     let mut deleted = 0;
     for model_id in &file.deleted_model_ids {
         deleted += transaction.execute(
-            "DELETE FROM model_pricing WHERE model_id = ?1 COLLATE NOCASE",
+            "DELETE FROM model_pricing WHERE model_id = ?1",
             params![model_id],
         )?;
     }
@@ -578,11 +576,15 @@ fn persist_pricing_batch_unlocked(
         .collect::<BTreeMap<_, _>>();
     let updated_ids = entries
         .iter()
-        .map(|entry| entry.model_id.to_ascii_lowercase())
+        .map(|entry| entry.model_id.clone())
         .collect::<BTreeSet<_>>();
     // Only an explicit edit may replace a differently cased manual price.
     if replace_case_variants {
-        file_models.retain(|id, _| !updated_ids.contains(&id.to_ascii_lowercase()));
+        let updated_lower = entries
+            .iter()
+            .map(|entry| entry.model_id.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>();
+        file_models.retain(|id, _| !updated_lower.contains(&id.to_ascii_lowercase()));
     }
     for entry in entries {
         file_models.insert(entry.model_id.clone(), entry.clone());
@@ -645,18 +647,16 @@ pub fn delete_model_pricing(db: &Database, model_id: &str) -> Result<(), AppErro
     sync_local_model_pricing(db)?;
     let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
     let mut file = load_or_create_file_unlocked()?;
-    file.models
-        .retain(|entry| !entry.model_id.eq_ignore_ascii_case(model_id));
-    let key = model_id.to_ascii_lowercase();
-    if !file.deleted_model_ids.contains(&key) {
-        file.deleted_model_ids.push(key);
+    file.models.retain(|entry| entry.model_id != model_id);
+    if !file.deleted_model_ids.iter().any(|entry| entry == model_id) {
+        file.deleted_model_ids.push(model_id.to_string());
         file.deleted_model_ids.sort();
     }
 
     let mut conn = lock_conn!(db.conn);
     let transaction = conn.transaction()?;
     transaction.execute(
-        "DELETE FROM model_pricing WHERE model_id = ?1 COLLATE NOCASE",
+        "DELETE FROM model_pricing WHERE model_id = ?1",
         params![model_id],
     )?;
     crate::mcode_config::write_and_commit(
@@ -1077,7 +1077,7 @@ mod tests {
             })
             .unwrap();
             db.ensure_model_pricing_seeded().unwrap();
-            assert_eq!(sync_local_model_pricing(db).unwrap(), 0);
+            assert_eq!(sync_local_model_pricing(db).unwrap(), 1);
             {
                 let conn = db.conn.lock().unwrap();
                 let rate = crate::services::usage_stats::find_model_pricing_row(&conn, "qwen4-max")
@@ -1094,6 +1094,91 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn delete_model_pricing_preserves_differently_cased_sibling() {
+        with_test_home(|db, path| {
+            let manual = ModelPricingInfo {
+                model_id: "MiniMax-M9".into(),
+                input_cost_per_million: "1".into(),
+                ..sample_pricing()
+            };
+            let catalog = ModelPricingInfo {
+                model_id: "minimax-m9".into(),
+                input_cost_per_million: "5".into(),
+                ..sample_pricing()
+            };
+            let sync_catalog = || {
+                record_models_dev_sync_result(
+                    db,
+                    ModelCatalogSource::ModelsDev,
+                    false,
+                    ModelsDevSyncResult::Success {
+                        synced_at: 123,
+                        entries: vec![catalog.clone()],
+                    },
+                )
+                .unwrap();
+            };
+            let input_rate = || {
+                let conn = db.conn.lock().unwrap();
+                crate::services::usage_stats::find_model_pricing_row(&conn, "minimax-m9")
+                    .unwrap()
+                    .unwrap()
+                    .0
+            };
+
+            // Deleting the synced lowercase row keeps the manual mixed-case price.
+            update_model_pricing(db, manual.clone()).unwrap();
+            sync_catalog();
+            delete_model_pricing(db, "minimax-m9").unwrap();
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.models, [manual]);
+            assert_eq!(file.deleted_model_ids, ["minimax-m9"]);
+            assert_eq!(input_rate(), "1");
+
+            // Deleting the manual mixed-case row falls back to the synced lowercase price.
+            sync_catalog();
+            delete_model_pricing(db, "MiniMax-M9").unwrap();
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.models, [catalog]);
+            assert_eq!(file.deleted_model_ids, ["MiniMax-M9"]);
+            assert_eq!(input_rate(), "5");
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn legacy_mixed_case_tombstone_preserves_builtin_pricing_on_upgrade() {
+        with_test_home(|db, path| {
+            let builtin = {
+                let conn = db.conn.lock().unwrap();
+                crate::services::usage_stats::find_model_pricing_row(&conn, "glm-5.3")
+                    .unwrap()
+                    .expect("built-in glm-5.3 exists")
+            };
+            write_file_unlocked(&ModelPricingFile {
+                deleted_model_ids: vec!["GLM-5.3".into()],
+                ..Default::default()
+            })
+            .unwrap();
+
+            assert_eq!(sync_local_model_pricing(db).unwrap(), 0);
+            db.ensure_model_pricing_seeded().unwrap();
+            assert_eq!(sync_local_model_pricing(db).unwrap(), 0);
+
+            let conn = db.conn.lock().unwrap();
+            assert_eq!(
+                crate::services::usage_stats::find_model_pricing_row(&conn, "glm-5.3").unwrap(),
+                Some(builtin)
+            );
+            drop(conn);
+
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.deleted_model_ids, ["GLM-5.3"]);
         });
     }
 
