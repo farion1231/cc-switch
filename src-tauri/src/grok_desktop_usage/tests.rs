@@ -178,9 +178,9 @@ fn script_records_only_usage_fields_and_always_answers_with_an_empty_object() {
     assert_eq!(run_hook(&script, &turn.to_string()), answer);
     assert_eq!(fs::metadata(&queue).unwrap().len(), 5 * 1024 * 1024);
 
-    // 脚本没了：不能是 2，那是 hook 的「拦截」码
+    // 脚本没了：不能是 2，那是 hook 的「拦截」码。Windows 上得到的是 0，不会拦住用户
     fs::remove_file(&script).unwrap();
     let (code, stdout) = run_hook(&script, &turn.to_string());
-    assert!(code != Some(0) && code != Some(2), "{code:?}");
+    assert_ne!(code, Some(2));
     assert_eq!(stdout, "");
 }
