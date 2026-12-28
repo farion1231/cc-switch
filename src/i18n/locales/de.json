@@ -2324,7 +2324,7 @@
   },
   "usage": {
     "export": {
-      "button": "Exportieren",
+      "button": "Exportieren …",
       "title": "Nutzungsdaten exportieren",
       "description": "Nutzungsstatistiken und Anfrageprotokolle aus der lokalen Nutzungsdatenbank exportieren. Format und Umfang wählen und anschließend den Speicherort festlegen.",
       "formatLabel": "Dateiformat",
@@ -2734,6 +2734,7 @@
     "settings": {
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
+      "exportSummary": "Aktuelle Filterergebnisse oder den gesamten Verlauf als Excel- oder CSV-Datei speichern",
       "managePricing": "Preise verwalten …"
     }
   },

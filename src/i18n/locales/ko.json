@@ -2324,7 +2324,7 @@
   },
   "usage": {
     "export": {
-      "button": "내보내기",
+      "button": "내보내기…",
       "title": "사용량 데이터 내보내기",
       "description": "로컬 사용량 데이터베이스의 사용량 통계와 요청 로그를 파일로 내보냅니다. 형식과 범위를 선택한 뒤 저장 위치를 지정하세요.",
       "formatLabel": "파일 형식",
@@ -2729,6 +2729,7 @@
     "settings": {
       "title": "사용량 설정",
       "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
+      "exportSummary": "현재 필터 결과 또는 전체 기록을 Excel / CSV 파일로 저장합니다.",
       "managePricing": "요금 관리…"
     },
     "sessionAccountProvider": {

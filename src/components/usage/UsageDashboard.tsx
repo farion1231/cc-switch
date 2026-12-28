@@ -7,7 +7,6 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
-  Download,
   ListFilter,
   Loader2,
   RefreshCw,
@@ -567,15 +566,6 @@ export function UsageDashboard({
           {syncButtonLabel}
         </button>
       </HoverTip>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-s border-border px-2.5 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={() => setExportOpen(true)}
-      >
-        <Download aria-hidden="true" className="h-3.5 w-3.5 text-fg-2" />
-        {t("usage.export.button")}
-      </button>
       <HoverTip content={t("usage.settings.title")}>
         <button
           type="button"
@@ -1048,6 +1038,7 @@ export function UsageDashboard({
         onRefreshIntervalChange={(next) => void changeRefreshInterval(next)}
         usageDisplay={usageDisplay}
         onUsageDisplayChange={onUsageDisplayChange}
+        onOpenExport={() => setExportOpen(true)}
         onOpenPricing={() => setPricingOpen(true)}
       />
       {/* 定价是二级页不是模态框：新增 / 编辑定价的编辑页也是 FullScreenPanel，

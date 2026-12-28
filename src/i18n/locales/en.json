@@ -2324,7 +2324,7 @@
   },
   "usage": {
     "export": {
-      "button": "Export",
+      "button": "Export…",
       "title": "Export usage data",
       "description": "Export usage statistics and request logs from the local usage database. Choose a format and scope, then pick where to save the file.",
       "formatLabel": "File format",
@@ -2734,6 +2734,7 @@
     "settings": {
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
+      "exportSummary": "Save the current filter results or all history as an Excel or CSV file",
       "managePricing": "Manage pricing…"
     }
   },

@@ -2324,7 +2324,7 @@
   },
   "usage": {
     "export": {
-      "button": "匯出",
+      "button": "匯出…",
       "title": "匯出用量資料",
       "description": "將本機用量資料庫中的用量統計與請求日誌匯出為檔案。選擇格式與範圍後，再選擇儲存位置。",
       "formatLabel": "檔案格式",
@@ -2734,6 +2734,7 @@
     "settings": {
       "title": "用量設定",
       "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
+      "exportSummary": "將目前的篩選結果或全部歷史存成 Excel / CSV 檔案",
       "managePricing": "管理定價…"
     }
   },

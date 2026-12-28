@@ -2256,7 +2256,7 @@
   },
   "usage": {
     "export": {
-      "button": "Dışa aktar",
+      "button": "Dışa aktar…",
       "title": "Kullanım verilerini dışa aktar",
       "description": "Yerel kullanım veritabanındaki kullanım istatistiklerini ve istek günlüklerini dosyaya aktarın. Biçim ve kapsamı seçin, ardından kaydetme konumunu belirleyin.",
       "formatLabel": "Dosya biçimi",
@@ -2666,6 +2666,7 @@
     "settings": {
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
+      "exportSummary": "Geçerli filtre sonuçlarını veya tüm geçmişi Excel ya da CSV dosyası olarak kaydedin.",
       "managePricing": "Fiyatlandırmayı yönet…"
     }
   },
