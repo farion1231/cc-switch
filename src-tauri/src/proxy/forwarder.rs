@@ -14,6 +14,9 @@ mod response_check;
 mod send;
 
 use super::hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES};
+use super::providers::{
+    transform_codex_anthropic as anthropic, transform_codex_chat::CodexToolContext,
+};
 use super::{
     body_filter::filter_private_params_with_whitelist,
     content_encoding::{decompress_body_with_limit, get_content_encoding},
@@ -82,7 +85,15 @@ pub enum CodexUpstreamFormat {
     GeminiNative,
 }
 
+type Forwarded = (
+    ProxyResponse,
+    Option<String>,
+    Option<String>,
+    Option<Box<CodexToolContext>>,
+);
+
 pub struct ForwardResult {
+    pub(crate) codex_tools: Option<Box<CodexToolContext>>,
     pub response: ProxyResponse,
     pub provider: Provider,
     pub claude_api_format: Option<String>,
@@ -641,14 +652,11 @@ impl RequestForwarder {
         provider: &Provider,
         app_type: &AppType,
         used_half_open_permit: bool,
-        (response, claude_api_format, outbound_model): (
-            ProxyResponse,
-            Option<String>,
-            Option<String>,
-        ),
+        (response, claude_api_format, outbound_model, codex_tools): Forwarded,
         codex_upstream_format: Option<CodexUpstreamFormat>,
     ) -> ForwardResult {
         let result = ForwardResult {
+            codex_tools,
             response,
             provider: provider.clone(),
             claude_api_format,
@@ -1451,7 +1459,7 @@ impl RequestForwarder {
 
     /// 转发单个请求（使用适配器）
     ///
-    /// 成功时返回 `(response, claude_api_format, outbound_model)`，其中
+    /// 成功时返回 `(response, claude_api_format, outbound_model, codex_tools)`，其中
     /// `outbound_model` 是最终发往上游的模型名（所有映射/改写之后）。
     /// `codex_upstream_format_out` 记下这次实际选中的 Codex 上游格式：成功时交给
     /// `finish_success`，失败时给整流判断用（Copilot 按模型逐次选协议，不能从静态配置推）。
@@ -1461,7 +1469,7 @@ impl RequestForwarder {
         body: Value,
         original_body: Option<&ForwardBody>,
         codex_upstream_format_out: &mut Option<CodexUpstreamFormat>,
-    ) -> Result<(ProxyResponse, Option<String>, Option<String>), ProxyError> {
+    ) -> Result<Forwarded, ProxyError> {
         let started = tokio::time::Instant::now();
         // A rectified body cannot be recovered from the original wire bytes.
         // Keep it only on Copilot paths, which can retry after a 401.
@@ -1514,7 +1522,7 @@ impl RequestForwarder {
         codex_upstream_format_out: &mut Option<CodexUpstreamFormat>,
         attempt_started: tokio::time::Instant,
         retry_auto: &mut bool,
-    ) -> Result<(ProxyResponse, Option<String>, Option<String>), ProxyError> {
+    ) -> Result<Forwarded, ProxyError> {
         let Attempt {
             app_type,
             method,
@@ -2074,6 +2082,8 @@ impl RequestForwarder {
         // Codex→Anthropic: when the model name carries the [1m] marker, strip the
         // suffix and add the context-1m beta header.
         let mut codex_anthropic_one_m = false;
+        // Keep the selected provider's tool names across retries and failover.
+        let mut codex_tools = None;
 
         // 转换请求体（如果需要）
         privacy_dirty |= codex_responses_to_chat
@@ -2164,11 +2174,15 @@ impl RequestForwarder {
             }
             // Anthropic requires max_tokens, and Codex never sends max_output_tokens,
             // so this default applies to every request without a provider override.
+            let max = anthropic::DEFAULT_CODEX_ANTHROPIC_MAX_TOKENS;
             let mut anthropic_body =
-                super::providers::transform_codex_anthropic::responses_request_to_anthropic(
-                    mapped_body,
-                    super::providers::transform_codex_anthropic::DEFAULT_CODEX_ANTHROPIC_MAX_TOKENS,
-                )?;
+                if matches!(app_type, AppType::Codex) && provider.codex_opus_tool_search() {
+                    let (body, tools) = anthropic::request_with_tools(mapped_body, max, true)?;
+                    codex_tools = Some(Box::new(tools));
+                    body
+                } else {
+                    anthropic::responses_request_to_anthropic(mapped_body, max)?
+                };
             // Handle the 1M-context marker [1m]: strip the model-name suffix (the
             // gateway doesn't recognize it) and set the flag so the beta header is
             // added. apply_codex_upstream_model may have just written back a model
@@ -2851,7 +2865,12 @@ impl RequestForwarder {
                     }));
                 }
             }
-            Ok((response, resolved_claude_api_format, outbound_model))
+            Ok((
+                response,
+                resolved_claude_api_format,
+                outbound_model,
+                codex_tools,
+            ))
         } else {
             Err(upstream_error(response, auto_deadline).await?)
         }

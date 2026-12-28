@@ -3807,7 +3807,7 @@ fn stacked_anthropic_tool_search_is_scoped_to_opus_56() {
         row: CodexCatalogRow {
             settings: &settings,
             config_text,
-            profile: CodexCatalogToolProfile::Anthropic,
+            profile: CodexCatalogToolProfile::AnthropicWithToolSearch,
         },
     };
     let catalog = plan_codex_stack_catalog(

@@ -503,7 +503,11 @@ pub fn resolve_codex_catalog_tool_profile(
         return CodexCatalogToolProfile::Copilot;
     }
     if codex_provider_uses_anthropic(provider) {
-        return CodexCatalogToolProfile::Anthropic;
+        return if provider.codex_opus_tool_search() {
+            CodexCatalogToolProfile::AnthropicWithToolSearch
+        } else {
+            CodexCatalogToolProfile::Anthropic
+        };
     }
     if codex_provider_uses_gemini_native(provider) {
         return CodexCatalogToolProfile::GeminiNative;

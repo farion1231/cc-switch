@@ -618,7 +618,7 @@ async fn copilot_success_bookkeeping_preserves_actual_upstream_format() {
                 &provider,
                 &AppType::Codex,
                 false,
-                (response, None, Some("resolved-model".to_string())),
+                (response, None, Some("resolved-model".to_string()), None),
                 format,
             )
             .await;

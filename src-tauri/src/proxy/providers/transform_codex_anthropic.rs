@@ -12,9 +12,9 @@
 
 use super::codex_compaction;
 use super::transform_codex_chat::{
-    build_codex_tool_context_from_request, is_in_place_developer_notice,
-    response_message_item_id_indexed, response_tool_call_item_from_chat_name,
-    response_tool_call_item_id_from_chat_name, CodexToolContext,
+    build_tool_context, is_in_place_developer_notice, response_message_item_id_indexed,
+    response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
+    CodexToolContext,
 };
 use super::transform_responses::{sanitize_anthropic_tool_use_input, TOOL_RESULT_ERROR_MARKER};
 use crate::proxy::error::ProxyError;
@@ -248,16 +248,31 @@ fn responses_system_text(item: &Value) -> Vec<String> {
 
 pub(crate) fn supports_deferred_search(model: &str) -> bool {
     let model = crate::proxy::model_mapper::strip_one_m_suffix_for_upstream(model);
-    let id = model.rsplit('/').next().unwrap_or_default();
-    id.eq_ignore_ascii_case("claude-opus-5-6") || id.eq_ignore_ascii_case("claude-opus-5.6")
+    let id = model.to_ascii_lowercase().replace(['.', '_'], "-");
+    id.match_indices("claude-opus-5-6").any(|(at, name)| {
+        !id[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+            && !id[at + name.len()..].starts_with(|c: char| c.is_ascii_digit())
+    })
 }
 
 pub fn responses_request_to_anthropic(
     body: Value,
     default_max_tokens: u64,
 ) -> Result<Value, ProxyError> {
+    request_with_tools(body, default_max_tokens, false).map(|(request, _)| request)
+}
+
+/// Return the exact flattened names used for this attempt, after model mapping.
+pub(crate) fn request_with_tools(
+    body: Value,
+    default_max_tokens: u64,
+    enable_search: bool,
+) -> Result<(Value, CodexToolContext), ProxyError> {
     let mut result = json!({});
-    let tool_context = build_codex_tool_context_from_request(&body);
+    let tool_context = build_tool_context(
+        &body,
+        enable_search && body["model"].as_str().is_some_and(supports_deferred_search),
+    );
     let model = body
         .get("model")
         .and_then(|value| value.as_str())
@@ -474,7 +489,7 @@ pub fn responses_request_to_anthropic(
         }
     }
 
-    Ok(result)
+    Ok((result, tool_context))
 }
 
 fn chat_tool_to_anthropic_tool(chat_tool: &Value) -> Option<Value> {
@@ -1751,6 +1766,7 @@ fn append_str_field(block: &mut Value, field: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxy::providers::transform_codex_chat::build_codex_tool_context_from_request;
 
     // ==================== Request: Responses → Anthropic ====================
 
@@ -2139,10 +2155,45 @@ mod tests {
     #[test]
     fn opus_search_catalog_is_scoped_to_anthropic_and_supported_models() {
         use crate::codex_config::{codex_single_model_catalog, CodexCatalogToolProfile as Profile};
+        let mut provider = crate::provider::Provider::with_id(
+            "a".into(),
+            "a".into(),
+            json!({"apiFormat":"anthropic"}),
+            None,
+        );
+        let profile = crate::proxy::providers::codex::resolve_codex_catalog_tool_profile;
+        assert_eq!(profile(&provider), Profile::Anthropic);
+        provider.meta = Some(serde_json::from_value(json!({"codexOpusToolSearch":true})).unwrap());
+        assert_eq!(profile(&provider), Profile::AnthropicWithToolSearch);
         for (model, profile, enabled) in [
-            ("claude-opus-5-6", Profile::Anthropic, true),
-            ("anthropic/claude-opus-5.6", Profile::Anthropic, true),
-            ("claude-opus-5-60", Profile::Anthropic, false),
+            ("claude-opus-5-6", Profile::Anthropic, false),
+            (
+                "notclaude-opus-5-6",
+                Profile::AnthropicWithToolSearch,
+                false,
+            ),
+            ("claude-opus-5-6", Profile::AnthropicWithToolSearch, true),
+            (
+                "anthropic/claude-opus-5.6",
+                Profile::AnthropicWithToolSearch,
+                true,
+            ),
+            ("claude-opus-5-60", Profile::AnthropicWithToolSearch, false),
+            (
+                "claude-opus-5-6-20261221",
+                Profile::AnthropicWithToolSearch,
+                true,
+            ),
+            (
+                "anthropic/claude-opus-5.6@20261221",
+                Profile::AnthropicWithToolSearch,
+                true,
+            ),
+            (
+                "us.anthropic.claude-opus-5-60",
+                Profile::AnthropicWithToolSearch,
+                false,
+            ),
             ("claude-opus-5-6", Profile::NativeResponses, false),
         ] {
             let catalog = codex_single_model_catalog(model, "", profile).unwrap();
@@ -2150,6 +2201,21 @@ mod tests {
                 catalog["models"][0]["supports_search_tool"], enabled,
                 "{model}"
             );
+        }
+    }
+
+    #[test]
+    fn opus_search_empty_or_eager_hits_do_not_replay_schemas() {
+        let eager = json!({"type":"function","name":"lookup","description":"private-schema"});
+        for hits in [json!([]), json!([eager])] {
+            let req = json!({
+                "model":"claude-opus-5-6", "tools":[{"type":"tool_search","execution":"client"},eager],
+                "input":[{"role":"user","content":"lookup"},
+                    {"type":"tool_search_call","call_id":"s","arguments":{"query":"lookup"}},
+                    {"type":"tool_search_output","call_id":"s","tools":hits}]
+            });
+            let (result, _) = request_with_tools(req, 4096, true).unwrap();
+            assert_eq!(result["messages"][2]["content"][0]["content"], json!([]));
         }
     }
 
@@ -2172,7 +2238,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(search["output"][1]["type"], "tool_search_call");
-        let initial = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        let (initial, _) = request_with_tools(request.clone(), 4096, true).unwrap();
         let input = request["input"].as_array_mut().unwrap();
         input.extend(search["output"].as_array().unwrap().clone());
         let found = json!({"type":"namespace","name":"docs","tools":[
@@ -2182,7 +2248,10 @@ mod tests {
             json!({"type":"tool_search_output","call_id":"s1","tools":[found,found,
             {"type":"function","name":"local"}]}),
         );
-        let first = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        let disabled = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        assert!(!disabled.to_string().contains("defer_loading"));
+        assert!(!disabled.to_string().contains("tool_reference"));
+        let (first, _) = request_with_tools(request.clone(), 4096, true).unwrap();
         let tools = first["tools"].as_array().unwrap();
         assert_eq!(&tools[..2], initial["tools"].as_array().unwrap());
         assert_eq!(tools.len(), 3);
@@ -2197,7 +2266,11 @@ mod tests {
             json!({"type":"tool_search_call","call_id":"s2","arguments":{"query":"other"}}),
             json!({"type":"tool_search_output","call_id":"s2","tools":[{"type":"function","name":tools[2]["name"]},found]})
         ]);
-        let mut next = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        request["model"] = json!("us.anthropic.claude-opus-5-6-20261221");
+        let (mut next, mapped_tools) = request_with_tools(request.clone(), 4096, true).unwrap();
+        assert!(build_codex_tool_context_from_request(&request)
+            .deferred_names
+            .is_empty());
         assert_eq!(&next["tools"].as_array().unwrap()[..3], tools);
         assert_eq!(&next["messages"].as_array().unwrap()[..3], messages);
         assert_eq!(next["tools"][3]["defer_loading"], true);
@@ -2214,7 +2287,7 @@ mod tests {
                 "id":"msg_2","stop_reason":"tool_use",
                 "content":[{"type":"tool_use","id":"t","name":tools[2]["name"],"input":{}}]
             }),
-            &build_codex_tool_context_from_request(&request),
+            &mapped_tools,
         )
         .unwrap();
         assert_eq!(called["output"][0]["namespace"], "docs");
@@ -2230,7 +2303,7 @@ mod tests {
         assert!(next["tools"][1]["cache_control"].is_object());
         assert!(next["tools"][3].get("cache_control").is_none());
         request["model"] = json!("other-gateway");
-        let legacy = responses_request_to_anthropic(request, 4096).unwrap();
+        let (legacy, _) = request_with_tools(request, 4096, true).unwrap();
         assert!(legacy["tools"][2].get("defer_loading").is_none());
     }
 

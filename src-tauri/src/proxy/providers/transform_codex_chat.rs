@@ -468,6 +468,10 @@ impl CodexToolContext {
 }
 
 pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolContext {
+    build_tool_context(body, false)
+}
+
+pub(super) fn build_tool_context(body: &Value, allow_deferred: bool) -> CodexToolContext {
     let mut context = CodexToolContext::default();
     let mut seen_identities: HashSet<(Option<String>, String)> = HashSet::new();
     let mut pending: Vec<PendingCodexTool> = Vec::new();
@@ -479,9 +483,7 @@ pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolCo
     }
 
     context.compaction_request = codex_compaction::is_compaction_request(body);
-    let defer = body["model"]
-        .as_str()
-        .is_some_and(super::transform_codex_anthropic::supports_deferred_search)
+    let defer = allow_deferred
         && pending
             .iter()
             .any(|tool| tool.spec_kind == CodexToolKind::ToolSearch)
@@ -523,9 +525,8 @@ pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolCo
                 .cloned()
                 .collect::<Vec<_>>();
             names.sort_unstable();
-            if !names.is_empty() {
-                context.search_results.insert(id.to_string(), names);
-            }
+            // Empty hits are still search results: never send the raw search payload.
+            context.search_results.insert(id.to_string(), names);
         }
     }
     context
