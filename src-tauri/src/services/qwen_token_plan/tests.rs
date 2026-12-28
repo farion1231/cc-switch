@@ -8,6 +8,8 @@ use axum::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod updates;
+
 const PAGE: &str = "https://account.qianwenai.com/sso/OIDCAuth?app_type=cli&lang=zh&auth_token=example&oauth_callback=https%3A%2F%2Fwww.qianwenai.com%2Foauth%2Fconfirm%3Fauth_token%3Dexample";
 const PLAN_HOST: &str = "https://token-plan.maas.qianwenaiapi.com/apps/anthropic";
 
@@ -289,7 +291,19 @@ async fn device_to_card_isolated_and_cancelable() {
     let p = provider(PLAN_HOST, "inference-key");
     let card = (AppType::Claude, p.id.clone());
     let flow = Uuid::new_v4();
-    let login = |id| sessions.login_at(&endpoints, &card, &p, id, |url| url == PAGE);
+    let revision = sessions.revision(&card);
+    let login = async |id| {
+        sessions
+            .login_at(
+                &endpoints,
+                &card,
+                &p,
+                id,
+                revision.clone().lock_owned().await,
+                |url| url == PAGE,
+            )
+            .await
+    };
     let (cancelled, ()) = tokio::join!(login(flow), async {
         tokio::task::yield_now().await;
         assert!(sessions.remove(&card, Some(flow)));
@@ -300,7 +314,11 @@ async fn device_to_card_isolated_and_cancelable() {
     assert!(sessions.connected(&card, &p));
     assert!(!sessions.connected(&(AppType::Codex, p.id.clone()), &p));
     assert!(!sessions.connected(&(AppType::Claude, "other".into()), &p));
-    let query = || sessions.query_at(&endpoints, &card, &p);
+    let query = async || {
+        sessions
+            .query_at(&endpoints, &card, &p, revision.clone().lock_owned().await)
+            .await
+    };
     let (a, b) = tokio::join!(query(), query());
     assert!(b.unwrap().success);
     assert_eq!(calls.issued.load(Ordering::SeqCst), 1);
@@ -311,7 +329,7 @@ async fn device_to_card_isolated_and_cancelable() {
     assert!(!serialized.contains("Credits") && !serialized.contains("planLabel"));
     assert!(!serialized.contains("mock-") && !serialized.contains("inference-key"));
     let auth = sessions
-        .current(&card, &p, |s| s.auth.clone().unwrap())
+        .current(&card, &p, None, |s| s.auth.clone().unwrap())
         .unwrap();
     auth.lock().await.console = Some("rejected".into());
     assert!(query().await.unwrap().success);
@@ -321,7 +339,10 @@ async fn device_to_card_isolated_and_cancelable() {
         ..endpoints
     };
     assert_eq!(
-        sessions.query_at(&expired, &card, &p).await.unwrap_err(),
+        sessions
+            .query_at(&expired, &card, &p, revision.clone().lock_owned().await)
+            .await
+            .unwrap_err(),
         SIGN_IN
     );
     assert_eq!(calls.issued.load(Ordering::SeqCst), 3);

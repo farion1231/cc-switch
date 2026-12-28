@@ -1605,6 +1605,9 @@ fn usage_view(
     // 当前脚本是否启用：禁用/删除时不再沿用旧 UsageCache 结果，
     // 并顺手 invalidate，防止后续重建继续命中过期数据。
     let source = tray_usage_source(app_type, provider);
+    if !usage_cache.qwen.matches_snapshot(app_type, provider) {
+        return None;
+    }
     if !matches!(
         source,
         Some(TrayUsageSource::ManagedCodex(_) | TrayUsageSource::Subscription)
@@ -3265,7 +3268,8 @@ fn panel_rows(
             }
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
                 let provider = rows.get(provider_id)?;
-                let source = tray_usage_source(&snapshot.app, provider);
+                let source = tray_usage_source(&snapshot.app, provider)
+                    .filter(|_| usage_cache.qwen.matches_snapshot(&snapshot.app, provider));
                 Some(PanelProvider {
                     name: provider.name.clone(),
                     hint: snapshot

@@ -6873,6 +6873,22 @@ impl ProviderService {
         provider: Provider,
         editor: Option<EditorSave>,
     ) -> Result<ProviderMutationResult, AppError> {
+        let card = (
+            app_type.clone(),
+            original_id.unwrap_or(&provider.id).to_owned(),
+        );
+        super::qwen_token_plan::with_provider_change(state, card, || {
+            Self::update_inner(state, app_type, original_id, provider, editor)
+        })
+    }
+
+    fn update_inner(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+        editor: Option<EditorSave>,
+    ) -> Result<ProviderMutationResult, AppError> {
         match (app_type, editor) {
             (AppType::StepCode, Some(editor)) => {
                 stepcode::update(state, original_id, provider, Some(&editor.base))
@@ -6899,7 +6915,7 @@ impl ProviderService {
                     EditorSaveKind::Update,
                 )
             }
-            (app_type, _) => Self::update_with_outcome(state, app_type, original_id, provider),
+            (app_type, _) => Self::update_row(state, app_type, original_id, provider),
         }
     }
 
@@ -7218,15 +7234,17 @@ impl ProviderService {
         original_id: Option<&str>,
         provider: Provider,
     ) -> Result<ProviderMutationResult, AppError> {
+        Self::update_from_editor_with_outcome(state, app_type, original_id, provider, None)
+    }
+
+    fn update_row(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+    ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         let mut provider = provider;
-        let card = (
-            app_type.clone(),
-            original_id.unwrap_or(&provider.id).to_owned(),
-        );
-        if state.usage_cache.qwen.invalidate_changed(&card, &provider) {
-            state.usage_cache.invalidate_script(&app_type, &card.1);
-        }
         if app_type == AppType::Kimi {
             // Official cards come from signing in. Their models, name and notes are
             // editable; the connection stays as signed in, and no edit may turn
@@ -7675,7 +7693,11 @@ impl ProviderService {
         id: &str,
         script: crate::provider::UsageScript,
     ) -> Result<bool, AppError> {
-        pi::update_usage_script(state, app_type, id, script)
+        super::qwen_token_plan::with_provider_change(
+            state,
+            (app_type.clone(), id.to_owned()),
+            || pi::update_usage_script(state, app_type, id, script),
+        )
     }
 
     pub fn set_stepcode_default_model(
@@ -7699,14 +7721,19 @@ impl ProviderService {
         app_type: AppType,
         id: &str,
     ) -> Result<ProviderMutationResult, AppError> {
+        super::qwen_token_plan::with_provider_change(
+            state,
+            (app_type.clone(), id.to_owned()),
+            || Self::delete_checked(state, app_type, id),
+        )
+    }
+
+    fn delete_checked(
+        state: &AppState,
+        app_type: AppType,
+        id: &str,
+    ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
-        if state
-            .usage_cache
-            .qwen
-            .remove(&(app_type.clone(), id.to_owned()), None)
-        {
-            state.usage_cache.invalidate_script(&app_type, id);
-        }
         // Guard the account-binding check and deletion with the same lock as card creation/edits.
         let _official_guard = if official_account_cards::auth_provider_for_app(&app_type).is_some()
             && !uses_native_lock(&app_type)

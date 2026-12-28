@@ -108,13 +108,6 @@ pub(super) fn update_usage_script(
     strip_unsupported_pi_metadata(&mut provider);
     ProviderService::normalize_usage_script_credential_overrides(&app_type, &mut provider);
     state.db.save_provider(&app_type, &provider)?;
-    if state
-        .usage_cache
-        .qwen
-        .invalidate_changed(&(app_type.clone(), id.to_owned()), &provider)
-    {
-        state.usage_cache.invalidate_script(&app_type, id);
-    }
     Ok(true)
 }
 

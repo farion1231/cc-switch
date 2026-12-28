@@ -80,7 +80,10 @@ pub(crate) fn save_from_editor_with_outcome(
     editor: Option<EditorSave>,
 ) -> Result<super::ProviderMutationResult, AppError> {
     let third_party = !is_official(&provider);
-    let saved = save_row(state, accounts, provider, editor)?;
+    let card = (AppType::Agy, provider.id.clone());
+    let saved = crate::services::qwen_token_plan::with_provider_change(state, card, || {
+        save_row(state, accounts, provider, editor)
+    })?;
     if third_party {
         // 第三方卡在用时 agy 登不了 Google：先备好回官方的那张卡（#10539）。补卡失败不影响这次保存。
         let local: Vec<String> = tauri::async_runtime::block_on(accounts.list())

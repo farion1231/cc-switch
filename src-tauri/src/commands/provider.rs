@@ -613,14 +613,24 @@ pub async fn queryProviderUsage(
     //      不写失败快照、不 emit：保留上一份托盘快照，与前端 react-query reject
     //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写
     //      回 query 缓存，抹掉 reject 本该保留的旧值。
+    let revision = state
+        .usage_cache
+        .qwen
+        .revision(&(app_type.clone(), providerId.clone()));
+    let guard = revision.clone().lock_owned().await;
+    let version = *guard;
     let inner = query_provider_usage_inner(
         &state,
         &copilot_state,
         &xai_state,
         app_type.clone(),
         &providerId,
+        guard,
     )
     .await;
+    // Publish under the same card lock: a completed, now obsolete read
+    // must not repopulate the tray or the frontend cache after a save.
+    let _guard = crate::services::qwen_token_plan::lock_for_publish(revision, version).await?;
     if let Ok(snapshot) = &inner {
         let payload = serde_json::json!({
             "kind": "script",
@@ -689,6 +699,7 @@ async fn query_provider_usage_inner(
     xai_state: &XaiOAuthState,
     app_type: AppType,
     provider_id: &str,
+    guard: crate::services::qwen_token_plan::CardGuard,
 ) -> Result<crate::provider::UsageResult, String> {
     // 从数据库读取供应商信息，检查特殊模板类型
     let providers = state
@@ -710,6 +721,7 @@ async fn query_provider_usage_inner(
     let copilot_proxy =
         app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
     if template_type == TEMPLATE_TYPE_GITHUB_COPILOT || copilot_proxy {
+        drop(guard);
         let copilot_account_id = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));
@@ -764,7 +776,7 @@ async fn query_provider_usage_inner(
         if let (Some(script), Some(provider)) = (usage_script, provider) {
             if crate::services::qwen_token_plan::browser_mode(script, &base_url) {
                 let card = (app_type, provider_id.to_owned());
-                return match state.usage_cache.qwen.query(&card, provider).await {
+                return match state.usage_cache.qwen.query(&card, provider, guard).await {
                     Ok(usage) => Ok(usage),
                     Err("qwenNetwork") => Err("qwenNetwork".to_string()),
                     Err(key) => Ok(crate::provider::UsageResult {
@@ -775,6 +787,7 @@ async fn query_provider_usage_inner(
                 };
             }
         }
+        drop(guard);
         let outcome = crate::services::coding_plan::query_coding_plan(
             &base_url,
             &api_key,
@@ -870,6 +883,7 @@ async fn query_provider_usage_inner(
     }
 
     // ── 官方余额查询路径 ──
+    drop(guard);
     if template_type == TEMPLATE_TYPE_BALANCE {
         // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
         let (base_url, api_key) = resolve_native_credentials(&app_type, provider);

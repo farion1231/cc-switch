@@ -1,19 +1,10 @@
 use crate::app_config::AppType;
-use crate::provider::{Provider, UsageResult};
+use crate::provider::UsageResult;
 use crate::services::subscription::SubscriptionQuota;
 use crate::store::AppState;
 use std::str::FromStr;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
-
-fn qwen_provider(state: &AppState, card: &(AppType, String)) -> Result<Provider, String> {
-    state
-        .db
-        .get_provider_by_id(&card.1, &card.0)
-        .ok()
-        .flatten()
-        .ok_or_else(|| "qwenUnsupported".to_owned())
-}
 
 #[tauri::command]
 pub async fn get_coding_plan_quota(
@@ -48,15 +39,19 @@ pub async fn qwen_plan_login(
     flow_id: Uuid,
 ) -> Result<(), String> {
     let card = (AppType::from_str(&app)?, provider_id);
-    let provider = qwen_provider(&state, &card)?;
-    state.usage_cache.invalidate_script(&card.0, &card.1);
     let sessions = &state.usage_cache.qwen;
+    let (provider, guard) = sessions.saved_provider(&state.db, &card).await?;
+    state.usage_cache.invalidate_script(&card.0, &card.1);
     sessions
-        .login(&card, &provider, flow_id, |url| {
+        .login(&card, &provider, flow_id, guard, |url| {
             crate::host_open::open_url(&app_handle, url).is_ok()
         })
         .await?;
-    if !qwen_provider(&state, &card).is_ok_and(|p| sessions.connected(&card, &p)) {
+    if !sessions
+        .saved_provider(&state.db, &card)
+        .await
+        .is_ok_and(|(p, _guard)| sessions.connected_flow(&card, &p, flow_id))
+    {
         sessions.remove(&card, Some(flow_id));
         return Err("qwenCancelled".to_owned());
     }
@@ -72,7 +67,9 @@ pub async fn qwen_plan_disconnect(
     flow_id: Option<Uuid>,
 ) -> Result<(), String> {
     let card = (AppType::from_str(&app)?, provider_id);
+    let mut guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
     if state.usage_cache.qwen.remove(&card, flow_id) {
+        *guard += 1;
         state.usage_cache.invalidate_script(&card.0, &card.1);
         crate::tray::schedule_tray_refresh(&app_handle);
     }
@@ -86,10 +83,9 @@ pub async fn qwen_plan_connected(
     provider_id: String,
 ) -> Result<bool, String> {
     let card = (AppType::from_str(&app)?, provider_id);
-    Ok(state
-        .usage_cache
-        .qwen
-        .connected(&card, &qwen_provider(&state, &card)?))
+    let sessions = &state.usage_cache.qwen;
+    let (provider, _guard) = sessions.saved_provider(&state.db, &card).await?;
+    Ok(sessions.connected(&card, &provider))
 }
 
 /// Test before saving the script. No inference key or account tokens in IPC.
@@ -100,11 +96,10 @@ pub async fn qwen_plan_usage(
     provider_id: String,
 ) -> Result<UsageResult, String> {
     let card = (AppType::from_str(&app)?, provider_id);
-    let provider = qwen_provider(&state, &card)?;
-    state
-        .usage_cache
-        .qwen
-        .query(&card, &provider)
+    let sessions = &state.usage_cache.qwen;
+    let (provider, guard) = sessions.saved_provider(&state.db, &card).await?;
+    sessions
+        .query(&card, &provider, guard)
         .await
         .map_err(str::to_owned)
 }

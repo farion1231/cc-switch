@@ -13,7 +13,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 use tokio::time::{sleep, timeout, Instant};
@@ -418,14 +418,19 @@ fn plan_usage(usage: &Value) -> Result<UsageResult> {
 // key. The key is only hashed locally, never sent to any account API.
 type Card = (AppType, String);
 type Fingerprint = [u8; 32];
+pub(crate) type CardGuard = tokio::sync::OwnedMutexGuard<u64>;
 
 fn fingerprint(app: &AppType, provider: &Provider) -> Result<Fingerprint> {
     let (url, key) = provider.resolve_usage_credentials(app);
+    credential_fingerprint(&url, &key)
+}
+
+fn credential_fingerprint(url: &str, key: &str) -> Result<Fingerprint> {
     // Explicit selection on a Beijing pay-as-you-go card shows the signed-in
     // account's plan only. Never auto-detect PAYG as a Token Plan endpoint.
-    if detect_provider_id(&url) != Some("qwen_token_plan")
+    if detect_provider_id(url) != Some("qwen_token_plan")
         && !matches!(
-            crate::codex_config::codex_url_host(&url).as_str(),
+            crate::codex_config::codex_url_host(url).as_str(),
             "maas.qianwenaiapi.com" | "cn-beijing.maas.qianwenaiapi.com" | "dashscope.aliyuncs.com"
         )
     {
@@ -465,18 +470,132 @@ pub(crate) fn browser_mode(script: &crate::provider::UsageScript, base_url: &str
             .is_none_or(|s| s.trim().is_empty())
 }
 
+// Serialize a card's provider writes with short snapshot reads. Native and
+// editor saves take different locks, and OpenCode has no switch lock at all.
+// A query keeps the Arc (not the lock) across I/O to detect later invalidation.
 #[derive(Default)]
-pub(crate) struct Sessions(Mutex<HashMap<Card, Session>>);
+pub(crate) struct Sessions {
+    entries: Mutex<HashMap<Card, Session>>,
+    revisions: Mutex<HashMap<Card, Weak<AsyncMutex<u64>>>>,
+}
+
+// A draft may start while usage is disabled. Enabling a different auth
+// method instead must revoke that draft even if the inference key is unchanged.
+#[derive(PartialEq, Eq)]
+enum Binding {
+    Disabled(Fingerprint),
+    Browser(Fingerprint),
+    Other(Fingerprint),
+}
+
+fn binding(app: &AppType, provider: &Provider) -> Option<Binding> {
+    let (url, key) = provider.resolve_usage_credentials(app);
+    let fingerprint = credential_fingerprint(&url, &key).ok()?;
+    let script = provider.meta.as_ref().and_then(|m| m.usage_script.as_ref());
+    Some(match script.filter(|s| s.enabled) {
+        Some(s) if browser_mode(s, &url) => Binding::Browser(fingerprint),
+        Some(_) => Binding::Other(fingerprint),
+        None => Binding::Disabled(fingerprint),
+    })
+}
+
+pub(crate) async fn lock_for_publish(
+    revision: Arc<AsyncMutex<u64>>,
+    version: u64,
+) -> Result<CardGuard> {
+    let guard = revision.lock_owned().await;
+    (*guard == version).then_some(guard).ok_or(CANCELLED)
+}
+
+pub(super) fn with_provider_change<T>(
+    state: &crate::store::AppState,
+    card: Card,
+    change: impl FnOnce() -> T,
+) -> T {
+    let cache = &state.usage_cache;
+    let revision = cache.qwen.revision(&card);
+    let mut version = futures::executor::block_on(revision.lock());
+    // No existing session, cached result or in-flight query to reconcile.
+    // Keep the lock so a first login still waits for the stable row.
+    if Arc::strong_count(&revision) == 1
+        && cache.qwen.session_fingerprint(&card).is_none()
+        && cache.with_script(&card.0, &card.1, |_, _| ()).is_none()
+    {
+        return change();
+    }
+    // Usage reads the saved row, even if a pending live operation still needs
+    // recovery. Errors can restore the old row or leave the new one in place.
+    let read = || state.db.get_provider_by_id(&card.1, &card.0);
+    let identity = |p: &Provider| binding(&card.0, p);
+    let previous = read().map(|row| row.as_ref().and_then(identity));
+    let result = change();
+    let Ok(saved) = read() else {
+        return result;
+    };
+    let after = saved.as_ref().and_then(identity);
+    let changed = match previous {
+        Ok(before) if before == after => false,
+        Ok(Some(Binding::Browser(_))) => true,
+        Ok(_) => {
+            matches!(after, Some(Binding::Browser(_)))
+                || cache.qwen.session_fingerprint(&card).is_some()
+        }
+        // Unreadable rows can still be deleted. Only confirmed absence is conclusive.
+        Err(_) => saved.is_none() && cache.qwen.session_fingerprint(&card).is_some(),
+    };
+    if changed {
+        *version += 1;
+        cache.invalidate_script(&card.0, &card.1);
+        cache.qwen.invalidate_changed(&card, after);
+    }
+    result
+}
 
 impl Sessions {
+    fn session_fingerprint(&self, card: &Card) -> Option<Fingerprint> {
+        self.entries.lock().ok()?.get(card).map(|s| s.fingerprint)
+    }
+
+    // The tray can hold an older or still tentative row. It must neither
+    // display a different identity's result nor evict the committed one.
+    pub(crate) fn matches_snapshot(&self, app: &AppType, provider: &Provider) -> bool {
+        self.session_fingerprint(&(app.clone(), provider.id.clone()))
+            .is_none_or(|fp| binding(app, provider) == Some(Binding::Browser(fp)))
+    }
+
+    pub(crate) fn revision(&self, card: &Card) -> Arc<AsyncMutex<u64>> {
+        let mut revisions = self.revisions.lock().unwrap_or_else(|e| e.into_inner());
+        revisions.retain(|_, r| r.strong_count() > 0);
+        if let Some(revision) = revisions.get(card).and_then(Weak::upgrade) {
+            return revision;
+        }
+        let revision = Arc::new(AsyncMutex::new(0));
+        revisions.insert(card.clone(), Arc::downgrade(&revision));
+        revision
+    }
+
+    pub(crate) async fn saved_provider(
+        &self,
+        db: &crate::database::Database,
+        card: &Card,
+    ) -> Result<(Provider, CardGuard)> {
+        let guard = self.revision(card).lock_owned().await;
+        let provider = db
+            .get_provider_by_id(&card.1, &card.0)
+            .ok()
+            .flatten()
+            .ok_or(UNSUPPORTED)?;
+        Ok((provider, guard))
+    }
+
     pub fn clear(&self) {
-        if let Ok(mut entries) = self.0.lock() {
+        if let Ok(mut entries) = self.entries.lock() {
             entries.clear();
         }
     }
 
     pub fn remove(&self, card: &Card, flow: Option<Uuid>) -> bool {
-        self.0.lock().is_ok_and(|mut entries| {
+        self.entries.lock().is_ok_and(|mut entries| {
             if entries
                 .get(card)
                 .is_some_and(|s| flow.is_none_or(|id| id == s.flow))
@@ -492,10 +611,15 @@ impl Sessions {
         &self,
         card: &Card,
         provider: &Provider,
+        flow: Option<Uuid>,
         read: impl FnOnce(&Session) -> T,
     ) -> Result<T> {
-        let mut entries = self.0.lock().map_err(|_| INVALID)?;
+        let mut entries = self.entries.lock().map_err(|_| INVALID)?;
         let session = entries.get(card).ok_or(SIGN_IN)?;
+        // An old response must never compare its snapshot to a newer login.
+        if flow.is_some_and(|id| id != session.flow) {
+            return Err(CANCELLED);
+        }
         if fingerprint(&card.0, provider) != Ok(session.fingerprint)
             || session.expires.is_some_and(|t| t <= Utc::now())
         {
@@ -505,30 +629,25 @@ impl Sessions {
         Ok(read(session))
     }
 
-    pub fn invalidate_changed(&self, card: &Card, provider: &Provider) -> bool {
-        let Ok(mut entries) = self.0.lock() else {
-            return false;
-        };
-        let Some(session) = entries.get(card) else {
-            return false;
-        };
-        let keep = card.1 == provider.id
-            && provider
-                .meta
-                .as_ref()
-                .and_then(|m| m.usage_script.as_ref())
-                .is_some_and(|s| {
-                    s.enabled && browser_mode(s, &provider.resolve_usage_credentials(&card.0).0)
-                })
-            && fingerprint(&card.0, provider) == Ok(session.fingerprint);
-        if !keep {
-            entries.remove(card);
+    fn invalidate_changed(&self, card: &Card, binding: Option<Binding>) {
+        if let Ok(mut entries) = self.entries.lock() {
+            // Keep a matching draft login when first enabling browser usage.
+            if entries
+                .get(card)
+                .is_some_and(|s| binding != Some(Binding::Browser(s.fingerprint)))
+            {
+                entries.remove(card);
+            }
         }
-        !keep
     }
 
     pub fn connected(&self, card: &Card, provider: &Provider) -> bool {
-        self.current(card, provider, |s| s.auth.is_some())
+        self.current(card, provider, None, |s| s.auth.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn connected_flow(&self, card: &Card, provider: &Provider, flow: Uuid) -> bool {
+        self.current(card, provider, Some(flow), |s| s.auth.is_some())
             .unwrap_or(false)
     }
 
@@ -537,9 +656,11 @@ impl Sessions {
         card: &Card,
         provider: &Provider,
         flow: Uuid,
+        guard: CardGuard,
         open: impl FnOnce(&str) -> bool,
     ) -> Result<()> {
-        self.login_at(&QIANWEN, card, provider, flow, open).await
+        self.login_at(&QIANWEN, card, provider, flow, guard, open)
+            .await
     }
 
     async fn login_at(
@@ -548,11 +669,12 @@ impl Sessions {
         card: &Card,
         provider: &Provider,
         flow: Uuid,
+        mut guard: CardGuard,
         open: impl FnOnce(&str) -> bool,
     ) -> Result<()> {
         let fingerprint = fingerprint(&card.0, provider)?;
         let (cancel, mut rx) = watch::channel(());
-        self.0.lock().map_err(|_| INVALID)?.insert(
+        self.entries.lock().map_err(|_| INVALID)?.insert(
             card.clone(),
             Session {
                 flow,
@@ -562,12 +684,14 @@ impl Sessions {
                 expires: None,
             },
         );
+        *guard += 1;
+        drop(guard);
         let auth = tokio::select! {
             biased;
             _ = rx.changed() => return Err(CANCELLED),
             result = endpoints.authorize(open) => result,
         };
-        let mut entries = self.0.lock().map_err(|_| INVALID)?;
+        let mut entries = self.entries.lock().map_err(|_| INVALID)?;
         let session = entries
             .get_mut(card)
             .filter(|s| s.flow == flow)
@@ -585,8 +709,13 @@ impl Sessions {
         }
     }
 
-    pub async fn query(&self, card: &Card, provider: &Provider) -> Result<UsageResult> {
-        self.query_at(&QIANWEN, card, provider).await
+    pub async fn query(
+        &self,
+        card: &Card,
+        provider: &Provider,
+        guard: CardGuard,
+    ) -> Result<UsageResult> {
+        self.query_at(&QIANWEN, card, provider, guard).await
     }
 
     async fn query_at(
@@ -594,10 +723,12 @@ impl Sessions {
         endpoints: &Endpoints<'_>,
         card: &Card,
         provider: &Provider,
+        guard: CardGuard,
     ) -> Result<UsageResult> {
-        let (flow, auth, mut cancel) = self.current(card, provider, |s| {
+        let (flow, auth, mut cancel) = self.current(card, provider, None, |s| {
             (s.flow, s.auth.clone(), s.cancel.subscribe())
         })?;
+        drop(guard);
         let auth = auth.ok_or(SIGN_IN)?;
         let response = tokio::select! {
             biased;
@@ -609,8 +740,8 @@ impl Sessions {
         };
         if matches!(response, Err(SIGN_IN)) {
             self.remove(card, Some(flow));
-        } else if self.current(card, provider, |s| s.flow)? != flow {
-            return Err(CANCELLED);
+        } else {
+            self.current(card, provider, Some(flow), |_| ())?;
         }
         response
     }
