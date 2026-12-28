@@ -20,6 +20,8 @@ interface PricingEditModalProps {
   model: ModelPricing;
   isNew?: boolean;
   source?: ModelCatalogSource;
+  /** 从请求详情导入时保留该请求的计价 ID。 */
+  importModelId?: string;
   onClose: () => void;
 }
 
@@ -30,11 +32,13 @@ export function PricingEditModal({
   model,
   isNew = false,
   source,
+  importModelId,
   onClose,
 }: PricingEditModalProps) {
   const { t } = useTranslation();
   const updatePricing = useUpdateModelPricing();
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const canImport = isNew || !!importModelId;
   const shouldFocusModelId = isNew && !model.modelId;
   const shouldFocusDisplayName = !isNew || Boolean(model.modelId);
   const modelIdRef = useRef<HTMLInputElement>(null);
@@ -137,7 +141,7 @@ export function PricingEditModal({
         </Button>
       }
     >
-      {isNew && source && (
+      {canImport && source && (
         <div className="mb-6 flex items-center gap-2 rounded-panel border border-border bg-subtle px-3 py-2.5">
           <Button
             type="button"
@@ -280,10 +284,11 @@ export function PricingEditModal({
         </div>
       </form>
 
-      {isNew && source && isPickerOpen && (
+      {canImport && source && isPickerOpen && (
         <ModelsDevPickerDialog
           open={isPickerOpen}
           source={source}
+          targetModelId={importModelId}
           onClose={() => setIsPickerOpen(false)}
           onImported={() => {
             setIsPickerOpen(false);

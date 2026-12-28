@@ -44,6 +44,7 @@ import {
 } from "@/types/usage";
 import {
   usageKeys,
+  useModelPricing,
   useModelStats,
   usePricingSyncConfig,
   useProviderStats,
@@ -260,23 +261,40 @@ function QuickAddPricingModal({
   modelId: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
+  const { data: pricing, isFetchedAfterMount, error } = useModelPricing();
   const { data: syncState } = usePricingSyncConfig();
-  const catalogSource = syncState
-    ? normalizeModelCatalogSource(syncState.config.source)
-    : undefined;
+  // 表单只在挂载时初始化，等本次读取完成，避免用旧缓存或全零覆盖已有单价。
+  if (!isFetchedAfterMount || !pricing || error) {
+    return (
+      <FullScreenPanel isOpen title={t("usage.addPricing")} onClose={onClose}>
+        {error ? (
+          t("usage.loadPricingError")
+        ) : (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        )}
+      </FullScreenPanel>
+    );
+  }
+  const existing = pricing.find(
+    (row) => row.modelId.toLowerCase() === modelId.toLowerCase(),
+  );
   return (
     <PricingEditModal
       open
-      isNew
-      model={{
-        modelId,
-        displayName: "",
-        inputCostPerMillion: "0",
-        outputCostPerMillion: "0",
-        cacheReadCostPerMillion: "0",
-        cacheCreationCostPerMillion: "0",
-      }}
-      source={catalogSource}
+      isNew={!existing}
+      model={
+        existing ?? {
+          modelId,
+          displayName: "",
+          inputCostPerMillion: "0",
+          outputCostPerMillion: "0",
+          cacheReadCostPerMillion: "0",
+          cacheCreationCostPerMillion: "0",
+        }
+      }
+      source={syncState && normalizeModelCatalogSource(syncState.config.source)}
+      importModelId={modelId}
       onClose={onClose}
     />
   );

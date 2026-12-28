@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
-import type { RequestLog } from "@/types/usage";
+import type { ModelPricing, RequestLog } from "@/types/usage";
 import { server } from "../msw/server";
 import { renderWithQueryClient } from "../utils/testQueryClient";
 
@@ -49,9 +49,12 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
     localStorage.clear();
   });
 
-  it("opens add-pricing with pre-filled modelId, returns on cancel, and refreshes costs on save", async () => {
+  async function openQuickPricing(
+    pricing: ModelPricing[] = [],
+    usage: Partial<RequestLog> = {},
+  ) {
+    const saved = vi.fn();
     let priced = false;
-    let savedPayload: unknown = null;
 
     const currentLog = (): RequestLog => ({
       requestId: "req-unpriced-1",
@@ -76,6 +79,7 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
       statusCode: 200,
       createdAt: Math.floor(Date.now() / 1000) - 60,
       dataSource: "kimi_session",
+      ...usage,
     });
 
     const summary = () => ({
@@ -91,6 +95,9 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
     });
 
     server.use(
+      http.post("http://tauri.local/get_model_pricing", () =>
+        HttpResponse.json(pricing),
+      ),
       http.post("http://tauri.local/get_usage_summary", () =>
         HttpResponse.json(summary()),
       ),
@@ -157,8 +164,9 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
       http.post(
         "http://tauri.local/update_model_pricing",
         async ({ request }) => {
-          savedPayload = await request.json();
-          priced = true;
+          const payload = (await request.json()) as { modelId: string };
+          saved(payload);
+          priced = payload.modelId.toLowerCase() === currentLog().model;
           return HttpResponse.json(null);
         },
       ),
@@ -178,7 +186,13 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
 
     // 2. 点击「未定价」进入新增定价页，验证模型 ID 预填且焦点落在显示名称
     await user.click(unpricedBtn);
-    const modelIdInput = await screen.findByLabelText("模型 ID");
+    await screen.findByLabelText("显示名称");
+    return { user, saved };
+  }
+
+  it("opens add-pricing with pre-filled modelId, returns on cancel, and refreshes costs on save", async () => {
+    const { user, saved } = await openQuickPricing();
+    const modelIdInput = screen.getByLabelText("模型 ID");
     const displayNameInput = screen.getByLabelText("显示名称");
     expect(modelIdInput).toHaveValue("kimi/kimi-1218-preview");
     expect(displayNameInput).toHaveFocus();
@@ -206,7 +220,7 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
 
     // 5. 保存成功后返回展开的详情抽屉，成本和表格同步刷新为已计费金额
     await waitFor(() => {
-      expect(savedPayload).toEqual({
+      expect(saved).toHaveBeenCalledWith({
         modelId: "kimi/kimi-1218-preview",
         displayName: "Kimi 1218 Preview",
         inputCost: "1",
@@ -241,5 +255,79 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
       name: "usage.requestLogs",
     });
     expect(within(visibleTable).getByText("$3.0000")).toBeInTheDocument();
+  });
+
+  it("retains existing rates when adding a missing cache rate", async () => {
+    const existing = {
+      modelId: "Kimi/Kimi-1218-Preview",
+      displayName: "Kimi",
+      inputCostPerMillion: "1",
+      outputCostPerMillion: "4",
+      cacheReadCostPerMillion: "0",
+      cacheCreationCostPerMillion: "2",
+    };
+    const { user, saved } = await openQuickPricing([existing], {
+      inputTokens: 0,
+      freshInputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 50000,
+    });
+    const cache = screen.getByLabelText("缓存读取成本 (每百万 tokens, USD)");
+    await user.clear(cache);
+    await user.type(cache, "0.5");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(saved).toHaveBeenCalledWith({
+        modelId: existing.modelId,
+        displayName: "Kimi",
+        inputCost: "1",
+        outputCost: "4",
+        cacheReadCost: "0.5",
+        cacheCreationCost: "2",
+      }),
+    );
+  });
+
+  it("imports catalog prices under the request ID, including its vendor prefix", async () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.json(
+          JSON.stringify({
+            kimi: {
+              models: {
+                "kimi/kimi-1218-preview": {
+                  name: "Kimi Example",
+                  cost: { input: 1, output: 4 },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    const { user, saved } = await openQuickPricing([
+      {
+        modelId: "kimi/kimi-1218-preview",
+        displayName: "Old",
+        inputCostPerMillion: "0",
+        outputCostPerMillion: "0",
+        cacheReadCostPerMillion: "0",
+        cacheCreationCostPerMillion: "0",
+      },
+    ]);
+    await user.click(
+      await screen.findByText("从 models.dev 导入", { selector: "button" }),
+    );
+    await user.click(await screen.findByText("Kimi Example"));
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await waitFor(() =>
+      expect(saved).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelId: "kimi/kimi-1218-preview",
+          inputCost: "1",
+          outputCost: "4",
+        }),
+      ),
+    );
   });
 });
