@@ -197,5 +197,5 @@ pub(super) fn is_stale_system_proxy_refusal(error: &reqwest::Error, url: &str) -
     use crate::proxy::error::{classify_reqwest_error, NetworkErrorKind};
 
     classify_reqwest_error(error) == NetworkErrorKind::Refused
-        && !crate::proxy::http_client::is_loopback_url(url)
+        && !crate::proxy::http_client::should_bypass_proxy(url)
 }
