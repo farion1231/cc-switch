@@ -788,6 +788,20 @@ describe("TrayPanel window layout", () => {
     await screen.findByRole("button", { name: "Claude Code default" });
   });
 
+  it("has no Usage tab while the usage feature is turned off", async () => {
+    // 上次停在「用量」页：功能关掉后回到配置页，标签条也不显示
+    window.localStorage.setItem("cc-switch-tray-tab", "usage");
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      usageEnabled: false,
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    // 应用列表在，说明显示的是配置页
+    await screen.findByRole("button", { name: /^Claude Code default/ });
+    expect(screen.getByRole("tablist").parentElement).toHaveClass("hidden");
+  });
+
   it("labels the checked row of an additive app as added, not in use", async () => {
     vi.mocked(trayPanelApi.state).mockResolvedValue({
       ...state,
@@ -1455,5 +1469,72 @@ describe("TrayPanel compact quota presentation", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("hides pace markers for exhausted tray tiers and keeps red fast overshoot on warning used-mode bars", async () => {
+    const resetsAt = new Date(Date.now() + 4 * 3600_000).toISOString();
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "default",
+          quota: {
+            lines: [
+              {
+                text: "Gemini 5h used 100%",
+                shortLabel: "Gemini 5h",
+                left: 0,
+                warn: true,
+                resetsAt,
+                windowSeconds: 5 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Claude 5h used 100%",
+                shortLabel: "Claude 5h",
+                left: 0.4,
+                warn: true,
+                resetsAt,
+                windowSeconds: 5 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Gemini 7d used 90%",
+                shortLabel: "Gemini 7d",
+                left: 10,
+                warn: true,
+                resetsAt: new Date(
+                  Date.now() + 6 * 24 * 3600_000,
+                ).toISOString(),
+                windowSeconds: 7 * 24 * 3600,
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+    expect(await screen.findByText("Gemini 7d")).toBeVisible();
+
+    const grid = container.querySelector("[data-quota-grid]") as HTMLElement;
+    const markers = grid.querySelectorAll<HTMLElement>("[data-pace-marker]");
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveAttribute("data-pace-marker", "fast");
+
+    const fills = grid.querySelectorAll<HTMLElement>(".rounded-full > span");
+    expect(fills).toHaveLength(3);
+    expect(fills[0].style.backgroundImage).toBe("");
+    expect(fills[1].style.backgroundImage).toBe("");
+    expect(fills[2].style.backgroundImage).toContain("var(--quota-pace-fast)");
   });
 });

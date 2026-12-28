@@ -219,6 +219,7 @@ struct CodexManagedOAuthLiveAuthMarker {
 pub(crate) struct CodexManagedLiveRefresh {
     pub(crate) refresh_token: String,
     pub(crate) id_token: Option<String>,
+    pub(crate) access_token: Option<String>,
     pub(crate) last_refresh_ms: Option<i64>,
     pub(crate) chatgpt_account_id: String,
 }
@@ -817,14 +818,42 @@ pub(crate) fn read_codex_live_auth_refresh_for_managed_account(
     else {
         return Ok(None);
     };
+    let access_token = auth
+        .pointer("/tokens/access_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string);
     let chatgpt_account_id = extract_codex_managed_oauth_account_id(&auth)
         .ok_or_else(|| AppError::Message("Codex live auth 缺少 workspace ID".to_string()))?;
     Ok(Some(CodexManagedLiveRefresh {
         refresh_token,
         id_token,
+        access_token,
         last_refresh_ms,
         chatgpt_account_id,
     }))
+}
+
+/// Whether Codex is signed in with this same refresh token but has since moved to
+/// another workspace: its workspace switch replaces the access token and
+/// `account_id` only.
+pub(crate) fn codex_live_login_uses_other_workspace(refresh_token: &str, workspace: &str) -> bool {
+    let auth_path = get_codex_auth_path();
+    if !auth_path.exists() {
+        return false;
+    }
+    let Ok(auth) = read_json_file::<Value>(&auth_path) else {
+        return false;
+    };
+    let token = |key: &str| {
+        auth.pointer(&format!("/tokens/{key}"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    token("refresh_token") == Some(refresh_token.trim())
+        && token("account_id").is_some_and(|live| live != workspace)
 }
 
 /// Keep Codex CLI's live auth in the same refresh-token generation after the
@@ -1633,6 +1662,14 @@ fn codex_catalog_model_entry(
         if let Some(parallel) = spec.supports_parallel_tool_calls {
             entry_obj.insert("supports_parallel_tool_calls".to_string(), json!(parallel));
         }
+    }
+    if profile == CodexCatalogToolProfile::GeminiNative {
+        // Gemini Native runs through cc-switch's proxy, which translates Codex's
+        // `tool_search` / `tool_search_call` / `tool_search_output` items into
+        // standard function declarations. Keep Anthropic at `false` because
+        // mutating top-level `tools` mid-conversation violates Anthropic's
+        // preserved-thinking prefix checks (#10951).
+        entry_obj.insert("supports_search_tool".to_string(), json!(true));
     }
     if profile == CodexCatalogToolProfile::Copilot {
         entry_obj.insert(
@@ -3604,12 +3641,29 @@ const CODEX_STACK_COMP_HASH: &str = "cc-switch";
 /// 组内切换照旧不压缩（#8485）。代价是跨组切换时上一家若不可用，压缩会失败，#8485 在这条
 /// 路径上回来；组内换一家或新开会话都能绕开。direct 行沿用 [`CODEX_STACK_COMP_HASH`]，
 /// 老会话记下的值不变；逐行选了直接调用的行写着 `tool_mode: "direct"`，和没写的是同一组。
-fn join_stack_history(obj: &mut serde_json::Map<String, Value>) {
-    let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
-        Some(mode) if mode != "direct" => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
-        _ => CODEX_STACK_COMP_HASH.to_string(),
-    };
-    obj.insert("comp_hash".to_string(), json!(comp_hash));
+///
+/// `official_code_mode`（第三方路由）：`code_mode_only` 这组改用第一条这类行自己的值，也就是
+/// 官方值。直连目录里的 GPT 行就是这个值，聚合切回直连时 Codex 不会再拿直连不认识的 `ccs-`
+/// 模型压缩（#10926）。整组只取一个值，不逐行保留：官方给新型号换值时，组内切换仍不压缩。
+/// 官方路由不这样做：同值会让官方原生行和第三方行互切时不压缩，官方加密的压缩内容第三方
+/// 解不开。
+fn join_stack_history(rows: &mut [Value], official_code_mode: bool) {
+    const CODE_MODE: &str = "code_mode_only";
+    let code_mode_hash = rows
+        .iter()
+        .filter(|row| official_code_mode && row["tool_mode"] == CODE_MODE)
+        .find_map(|row| row["comp_hash"].as_str().filter(|hash| !hash.is_empty()))
+        .map(str::to_string);
+    for obj in rows.iter_mut().filter_map(Value::as_object_mut) {
+        let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
+            Some(mode) if mode != "direct" => code_mode_hash
+                .clone()
+                .filter(|_| mode == CODE_MODE)
+                .unwrap_or_else(|| format!("{CODEX_STACK_COMP_HASH}-{mode}")),
+            _ => CODEX_STACK_COMP_HASH.to_string(),
+        };
+        obj.insert("comp_hash".to_string(), json!(comp_hash));
+    }
 }
 
 /// Stack 名单非空时的模型目录：路由那家的行在前，各 Stack 供应商的行按名单顺序在后，
@@ -3630,16 +3684,9 @@ pub(crate) fn plan_codex_stack_catalog(
         }
         CodexStackRoute::Official { .. } => None,
     };
+    let third_party_route = matches!(route, CodexStackRoute::ThirdParty(_));
     let mut entries = match route {
-        CodexStackRoute::ThirdParty(row) => {
-            let mut rows = codex_stack_third_party_rows(&row)?;
-            for entry in &mut rows {
-                if let Some(obj) = entry.as_object_mut() {
-                    join_stack_history(obj);
-                }
-            }
-            rows
-        }
+        CodexStackRoute::ThirdParty(row) => codex_stack_third_party_rows(&row)?,
         CodexStackRoute::Official {
             mut native,
             config_text,
@@ -3658,12 +3705,12 @@ pub(crate) fn plan_codex_stack_catalog(
             native
         }
     };
+    let native_rows = if third_party_route { 0 } else { entries.len() };
     for member in stack {
         for mut entry in codex_stack_third_party_rows(&member.row)? {
             let Some(obj) = entry.as_object_mut() else {
                 continue;
             };
-            join_stack_history(obj);
             let Some(model) = obj.get("slug").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
@@ -3699,6 +3746,7 @@ pub(crate) fn plan_codex_stack_catalog(
             entries.push(entry);
         }
     }
+    join_stack_history(&mut entries[native_rows..], third_party_route);
     for (index, entry) in entries.iter_mut().enumerate() {
         if let Some(obj) = entry.as_object_mut() {
             obj.insert("priority".to_string(), json!(index + 1));

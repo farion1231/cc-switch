@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useBulkToggleSkillApp,
   useDeleteSkillBackup,
+  useRemoveMissingSkills,
   useRestoreSkillBackup,
   useToggleSkillApp,
   useUninstallSkill,
@@ -21,6 +22,7 @@ const restoreBackupMock = vi.hoisted(() => vi.fn());
 const uninstallMock = vi.hoisted(() => vi.fn());
 const deleteBackupMock = vi.hoisted(() => vi.fn());
 const updateSkillMock = vi.hoisted(() => vi.fn());
+const removeMissingMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api/skills", () => ({
   skillsApi: {
@@ -29,6 +31,7 @@ vi.mock("@/lib/api/skills", () => ({
     uninstallUnified: uninstallMock,
     deleteBackup: deleteBackupMock,
     updateSkill: updateSkillMock,
+    removeMissing: removeMissingMock,
   },
 }));
 
@@ -47,6 +50,7 @@ describe("Skills management mutation hooks", () => {
     uninstallMock.mockReset();
     deleteBackupMock.mockReset();
     updateSkillMock.mockReset();
+    removeMissingMock.mockReset();
   });
 
   it("stays pending until the refreshed skill list is available", async () => {
@@ -365,10 +369,14 @@ describe("Skills management mutation hooks", () => {
       void mutation.catch(() => undefined);
     });
 
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
     expect(result.current.isPending).toBe(true);
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["skills", "backups"],
+    });
+    // 更新会重新下载文件，「文件已不在」的列表也要重查
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["skills", "installed", "missing"],
     });
 
     releaseInvalidation?.();
@@ -376,6 +384,32 @@ describe("Skills management mutation hooks", () => {
       await expect(mutation).rejects.toThrow("replace failed");
     });
     await waitFor(() => expect(result.current.isPending).toBe(false));
+  });
+
+  it("refreshes the installed list even when removing records fails halfway", async () => {
+    removeMissingMock.mockRejectedValueOnce(new Error("database busy"));
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidateSpy = vi
+      .spyOn(queryClient, "invalidateQueries")
+      .mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRemoveMissingSkills(), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync(["alpha"])).rejects.toThrow(
+        "database busy",
+      );
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["skills", "installed"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["skills", "unmanaged"],
+    });
   });
 
   it("keeps a rejected backup deletion pending until backups refresh", async () => {

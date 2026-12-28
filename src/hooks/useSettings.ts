@@ -186,7 +186,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     setRequiresRestart,
   ]);
 
-  // 同步 Claude 插件集成配置到 ~/.claude/settings.json
+  // 同步 Claude 插件集成配置到 ~/.claude/config.json
   // 返回 true 表示已执行过 syncCurrentProvidersLiveSafe，调用方可跳过重复同步
   // prevEnabled 必须由调用方在 saveMutation 之前从实时缓存（queryClient.getQueryData）捕获，
   // 避免 useCallback closure 中 data 因未 re-render 而滞后导致的快速连切 race。
@@ -618,6 +618,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "qoder"]);
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("stepcodeConfigDir")) {
+          invalidations.push(
+            invalidatePiDirectoryCaches(queryClient, "stepcode"),
+          );
+          invalidate(["managed-auth-status", "stepcode_oauth"]);
+          invalidate(["stepcodeAccountLive"]);
+          invalidate(["config-status", "stepcode"]);
+          invalidate(promptKeys.all);
         }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);

@@ -464,21 +464,6 @@ export function ClaudeDesktopProviderForm({
     [],
   );
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
   // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
@@ -1200,9 +1185,7 @@ export function ClaudeDesktopProviderForm({
           <ProviderPresetSelector
             selectedPresetId={selectedPresetId}
             presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
             onPresetChange={handlePresetChange}
-            category={activePreset?.category}
           />
         )}
 
@@ -1506,15 +1489,6 @@ export function ClaudeDesktopProviderForm({
                               : t("claudeDesktop.routeRoleSonnet", {
                                   defaultValue: "Sonnet",
                                 });
-                      // Haiku 档示范映射到轻量模型（flash），其余档映射到 pro；
-                      // 两列占位联动，保持每行「菜单显示名 ↔ 实际请求模型」品牌一致。
-                      const isHaikuRole = role === "haiku";
-                      const labelPlaceholder = isHaikuRole
-                        ? "DeepSeek V4 Flash"
-                        : "DeepSeek V4 Pro";
-                      const modelPlaceholder = isHaikuRole
-                        ? "deepseek-v4-flash"
-                        : "deepseek-v4-pro";
                       return (
                         <div
                           key={route.rowId}
@@ -1530,7 +1504,7 @@ export function ClaudeDesktopProviderForm({
                                 labelOverride: next,
                               })
                             }
-                            placeholder={labelPlaceholder}
+                            placeholder="DeepSeek V4.1 Flash"
                           />
                           <div className="space-y-1">
                             <div className="flex gap-1">
@@ -1544,7 +1518,7 @@ export function ClaudeDesktopProviderForm({
                                 onValueChange={(next) =>
                                   updateRouteModel(index, next)
                                 }
-                                placeholder={modelPlaceholder}
+                                placeholder="deepseek-flash"
                                 className="flex-1"
                               />
                               {dropdownModels.length > 0 && (
@@ -1634,7 +1608,7 @@ export function ClaudeDesktopProviderForm({
                                     route: next,
                                   })
                                 }
-                                placeholder="claude-sonnet-4-6"
+                                placeholder="claude-sonnet-5-5"
                                 className="flex-1"
                               />
                               {dropdownModels.length > 0 && (

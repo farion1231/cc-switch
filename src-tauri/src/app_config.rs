@@ -47,11 +47,13 @@ macro_rules! app_flags {
             pub pi: bool,
             #[serde(default)]
             pub omp: bool,
+            #[serde(default)]
+            pub stepcode: bool,
         }
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -69,6 +71,7 @@ macro_rules! app_flags {
                 AppType::Omp,
                 AppType::ZCode,
                 AppType::Qoder,
+                AppType::StepCode,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -90,6 +93,7 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
+                    AppType::StepCode => Some(&mut self.stepcode),
                     AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
@@ -255,7 +259,7 @@ pub struct McpRoot {
     /// OpenCode MCP 配置（v4.0.0+，实际使用 opencode.json）
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub opencode: McpConfig,
-    /// OpenClaw MCP 配置（v4.1.0+，实际使用 openclaw.json）
+    /// OpenClaw MCP 配置（历史保留字段，OpenClaw 不通过 CC Switch 管理 MCP）
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub openclaw: McpConfig,
     /// Hermes MCP 配置（实际使用 config.yaml）
@@ -341,6 +345,7 @@ pub enum AppType {
     Codebuddy,
     ZCode,
     Qoder,
+    StepCode,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -547,6 +552,15 @@ impl AppType {
                 desktop_app: false,
                 restart_to_apply: false,
             },
+            AppType::StepCode => AppSpec {
+                id: "stepcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: false,
+            },
         }
     }
 
@@ -577,11 +591,12 @@ impl AppType {
             AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
+            AppType::StepCode => "Step Code",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -601,6 +616,7 @@ impl AppType {
         AppType::Codebuddy,
         AppType::ZCode,
         AppType::Qoder,
+        AppType::StepCode,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
@@ -667,10 +683,11 @@ impl FromStr for AppType {
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
+            "stepcode" | "step-code" | "step_code" => Ok(AppType::StepCode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode."),
             )),
         }
     }
@@ -1031,7 +1048,8 @@ impl MultiAppConfig {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Ok(false),
+            | AppType::Codebuddy
+            | AppType::StepCode => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -1073,7 +1091,7 @@ impl MultiAppConfig {
                 AppType::Gemini => &self.mcp.gemini.servers,
                 AppType::GrokBuild => continue,
                 AppType::OpenCode => &self.mcp.opencode.servers,
-                AppType::OpenClaw => continue, // OpenClaw MCP is still in development, skip
+                AppType::OpenClaw => continue, // OpenClaw does not use CC Switch MCP management, skip
                 AppType::Hermes => continue,   // Hermes didn't exist in v3.6.x, skip
                 AppType::Pi
                 | AppType::Mcode
@@ -1085,7 +1103,8 @@ impl MultiAppConfig {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
-                | AppType::Codebuddy => continue, // Pi didn't exist in v3.6.x, skip
+                | AppType::Codebuddy
+                | AppType::StepCode => continue, // Apps added after v3.6.x, skip
             };
 
             for (id, entry) in old_servers {
@@ -1248,6 +1267,16 @@ mod tests {
         assert_eq!("ohmypi".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!("OMP".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!(AppType::Omp.as_str(), "omp");
+    }
+
+    #[test]
+    fn app_type_parses_stepcode_aliases() {
+        assert_eq!("stepcode".parse::<AppType>().unwrap(), AppType::StepCode);
+        assert_eq!("step-code".parse::<AppType>().unwrap(), AppType::StepCode);
+        assert_eq!("step_code".parse::<AppType>().unwrap(), AppType::StepCode);
+        assert_eq!("STEPCODE".parse::<AppType>().unwrap(), AppType::StepCode);
+        assert_eq!(AppType::StepCode.as_str(), "stepcode");
+        assert_eq!(AppType::StepCode.display_name(), "Step Code");
     }
 
     fn write_prompt_file(app: AppType, content: &str) {

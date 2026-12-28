@@ -170,7 +170,7 @@ export const providersApi = {
     return await invoke("get_unreadable_providers", { app: appId });
   },
 
-  /** Kimi「添加」：写进 config.toml 但不改默认模型（「切换」才改） */
+  /** 将供应商写入对应应用的 live 配置而不改默认模型（kimi、copilot、qoder：「添加」走这里，「切换」走 switch） */
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },

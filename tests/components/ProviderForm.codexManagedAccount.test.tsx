@@ -303,6 +303,46 @@ describe("ProviderForm Codex Official managed account", () => {
     },
   );
 
+  it.each([
+    ["shows", "acct-managed"],
+    ["hides", undefined],
+  ])(
+    "%s the managed-route hint by official identity, not only by category",
+    (expected, accountId) => {
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ProviderForm
+            appId="codex"
+            providerId="legacy-card"
+            submitLabel="save-provider"
+            onSubmit={vi.fn()}
+            onCancel={vi.fn()}
+            initialData={{
+              name: "Legacy card",
+              category: "custom",
+              settingsConfig: { auth: {}, config: "" },
+              meta: accountId
+                ? {
+                    providerType: "codex_oauth",
+                    authBinding: {
+                      source: "managed_account",
+                      authProvider: "codex_oauth",
+                      accountId,
+                    },
+                  }
+                : undefined,
+            }}
+          />
+        </QueryClientProvider>,
+      );
+      expect(
+        screen.queryAllByText(
+          /codexConfig.managedRouteHint|官方供应商的路由字段由 CC Switch 自动生成/,
+        ),
+      ).toHaveLength(expected === "shows" ? 1 : 0);
+    },
+  );
+
   it("keeps an unmarked legacy Official row on follow-login without a login-method picker", async () => {
     const queryClient = createTestQueryClient();
     const onSubmit = vi.fn();

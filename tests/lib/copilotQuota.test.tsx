@@ -217,4 +217,41 @@ describe("copilotQuotaRows", () => {
       'free · subscription.copilotCount {"remaining":"50","total":"50"}',
     );
   });
+
+  it("uses used and total counts in the hover detail when display is used", () => {
+    const rows = copilotQuotaRows(
+      t,
+      [
+        tier("premium", 20000, 19500),
+        tier("completions", 2000, 0),
+        tier("chat", 200, 200),
+      ],
+      { display: "used", locale: "en-US", plan: "Pro" },
+    );
+
+    expect(rows[0].line.detail).toBe(
+      'Pro · subscription.copilotCountUsed {"used":"500","total":"20,000"}',
+    );
+    expect(rows[1].line.detail).toBe(
+      'Pro · subscription.copilotCountUsed {"used":"2,000","total":"2,000"}',
+    );
+    expect(rows[2].line.detail).toBe(
+      'Pro · subscription.copilotCountUsed {"used":"0","total":"200"}',
+    );
+  });
+
+  it("clamps negative used counts to 0 and keeps overage counts in used mode", () => {
+    const rows = copilotQuotaRows(
+      t,
+      [tier("premium", 300, 320), tier("completions", 300, -50)],
+      { display: "used", locale: "en-US" },
+    );
+
+    expect(rows[0].line.detail).toBe(
+      'subscription.copilotCountUsed {"used":"0","total":"300"}',
+    );
+    expect(rows[1].line.detail).toBe(
+      'subscription.copilotCountUsed {"used":"350","total":"300"}',
+    );
+  });
 });

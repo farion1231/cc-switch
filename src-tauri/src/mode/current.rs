@@ -39,6 +39,7 @@ pub fn is_proxy(app: &AppType) -> bool {
 /// 同 [`is_proxy`]，一次看几个应用，状态文件只读一次（状态面板每 2 秒轮询一次）。
 /// 有没有应用在路由模式（含 Claude Desktop），状态文件只读一次。
 pub fn any_proxy() -> bool {
+    // 不看启用：只读本机的模式状态，不碰客户端文件；停用的应用一定在直连
     proxy_flags(AppType::ALL).contains(&true)
 }
 

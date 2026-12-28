@@ -1,0 +1,33 @@
+{
+  "version": "4.0.61",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Claude Code 聚合模式可以给四个档位分别选模型",
+      "zh-TW": "Claude Code 聚合模式可以給四個檔位分別選模型",
+      "en": "Pick a model for each Claude Code tier in aggregation mode",
+      "ja": "Claude Code の集約モードで、モデル種別ごとにモデルを選択"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 接部分供应商时不能执行命令和改文件",
+      "zh-TW": "修復 Codex 接部分供應商時不能執行命令和改檔案",
+      "en": "Fixed Codex being unable to run commands or edit files with some providers",
+      "ja": "一部のプロバイダーで Codex がコマンド実行やファイル編集をできない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Claude Code 接 DeepSeek 时忘记之前的思考",
+      "zh-TW": "修復 Claude Code 接 DeepSeek 時忘記之前的思考",
+      "en": "Fixed Claude Code forgetting earlier thinking with DeepSeek",
+      "ja": "Claude Code で DeepSeek が以前の思考を忘れる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Antigravity 切换账号更可靠，不会再被旧账号覆盖",
+      "zh-TW": "Antigravity 切換帳號更可靠，不會再被舊帳號覆蓋",
+      "en": "More reliable Antigravity account switching",
+      "ja": "Antigravity のアカウント切り替えをより確実に"
+    }
+  ]
+}

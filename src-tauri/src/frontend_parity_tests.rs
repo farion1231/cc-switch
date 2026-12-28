@@ -54,6 +54,7 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://ark.cn-beijing.volces.com/api/v3",
     "https://opencode.ai/zen/go/v1",
     "https://opencode.ai/inference/go/anthropic",
+    "https://opencode.ai/inference/go/openai/v1",
     "https://opencode.ai/zen/v1",
     "https://api.commandcode.ai/provider",
     "https://api.commandcode.ai/provider/v1",
@@ -77,6 +78,15 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://api.openkodo.dev/v1",
     "https://openkodo.ai",
     "https://relay.example.com/api.openkodo.ai/v1",
+    // StepFun Step Plan (CN & Oversea); pay-as-you-go /v1 stays on balance detection.
+    "https://api.stepfun.com/step_plan",
+    "https://api.stepfun.com/step_plan/v1",
+    "https://api.stepfun.ai/step_plan",
+    "https://api.stepfun.ai/step_plan/v1",
+    "HTTPS://API.STEPFUN.AI/STEP_PLAN/v1",
+    "https://api.stepfun.com/v1",
+    "https://api.stepfun.ai/v1",
+    "https://api.stepfun.com.evil.example/step_plan/v1",
     "https://api.openai.com/v1",
     // Hosts are matched on label boundaries (port and trailing dot allowed);
     // a plan host inside a relay's path or query, or a look-alike suffix, is not.
@@ -297,6 +307,7 @@ fn backend_constants_match_shared_fixture() {
         "userAgentValid": user_agent,
         "providerNeedsRouting": routing,
         "appOrder": app_order,
+        "features": crate::scope::Feature::ALL.map(crate::scope::Feature::as_str),
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
