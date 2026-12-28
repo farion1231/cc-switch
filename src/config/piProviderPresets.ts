@@ -876,23 +876,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "subrouter",
   },
   {
-    name: "OspreyAI",
-    providerKey: "cc-switch-ospreyai",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      name: "OspreyAI",
-      baseUrl: "https://open.ospreyai.cn",
-      api: "anthropic-messages",
-      apiKey: "",
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     providerKey: "cc-switch-shengsuanyun",

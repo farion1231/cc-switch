@@ -147,11 +147,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>感謝 OspreyAI 贊助本專案！ACS OspreyAI 是為開發者與企業打造的一站式多模型 API 平台。一組 API Key 即可存取國內外頂尖模型，包括 Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek 與騰訊混元。平台相容 OpenAI、Anthropic 等主流 API 協定，並適用於 Claude Code、Codex、OpenCode、Pi、Hermes 等熱門 AI 工具。國際模型比官方價格低 20–40%，國產模型低 30–50%。統一儲值、統一計費、用量追蹤與靈活的模型切換，適合 AI 應用開發、內容生產與自動化工作流程。透過<a href="https://open.ospreyai.cn">此連結</a>建立帳號即可享優惠，快速接入國內外頂尖模型。</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF"><img src="assets/partners/logos/shengsuanyun.png" alt="Shengsuanyun" width="150"></a></td>
 <td>感謝勝算雲贊助本專案！勝算雲是服務 AI Native 團隊的超級工廠，是工業級的 AI 任務並行執行平台。其模型市集聚合 Claude、ChatGPT、Gemini 等國內外 LLM 與多媒體模型能力，直接供應。絕不逆向、絕不摻水，全平台模型 SLA 可用性達 99.7%，<a href="https://watch.shengsuanyun.com/status/shengsuanyun">監控看板</a>全線飄綠。同時提供企業級自訂閘道，可精細管理團隊成本與權限，並具備智慧路由、安全防護與 BYOK（自帶 Key）託管。平台採按量付費與 Token 方案（即將推出）計費，可開立發票。新用戶透過<a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF">此連結</a>註冊，即可獲得 ¥10 額度，首次儲值另贈 10%。</td>
 </tr>
