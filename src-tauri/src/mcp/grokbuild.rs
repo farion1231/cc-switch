@@ -354,10 +354,8 @@ fn write_cursor_mcp_doc(
     Ok(())
 }
 
-pub(crate) fn import_from_cursor_mcp_at(
-    path: &Path,
-    config: &mut MultiAppConfig,
-) -> Result<usize, AppError> {
+/// 只读：扫描「可导入」的服务器也走这里，不能在这里登记。
+fn import_from_cursor_mcp_at(path: &Path, config: &mut MultiAppConfig) -> Result<usize, AppError> {
     if !path.exists() {
         return Ok(0);
     }
@@ -382,6 +380,45 @@ pub(crate) fn import_from_cursor_mcp_at(
     Ok(changed)
 }
 
+/// 导入并存库之后调用：桌面端条目和库里的定义一致时登记成 CC Switch 管的，之后停用才删得掉。
+/// 库里已有同名但内容不同的不登记，条目仍归用户。
+pub fn adopt_imported_desktop_server(id: &str, saved: &Value) -> Result<(), AppError> {
+    if !should_sync_desktop_mcp() {
+        return Ok(());
+    }
+    adopt_imported_server_at(&cursor_mcp_path(), &managed_mcp_registry_path(), id, saved)
+}
+
+fn adopt_imported_server_at(
+    path: &Path,
+    registry_path: &Path,
+    id: &str,
+    saved: &Value,
+) -> Result<(), AppError> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let doc = read_cursor_mcp_doc(path)?;
+    let same = doc
+        .value()
+        .get("mcpServers")
+        .and_then(|servers| servers.get(id))
+        .is_some_and(|entry| {
+            entry
+                .as_object()
+                .is_some_and(|obj| cursor_entry_to_json_spec(obj) == *saved)
+                || json_server_to_cursor_entry(saved).is_ok_and(|ours| ours == *entry)
+        });
+    if !same {
+        return Ok(());
+    }
+    let mut managed = read_managed_mcp_ids(registry_path)?;
+    if managed.insert(id.to_string()) {
+        write_managed_mcp_ids(registry_path, &managed)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn sync_single_server_to_cursor_mcp_with_registry(
     path: &Path,
     registry_path: &Path,
@@ -390,6 +427,21 @@ pub(crate) fn sync_single_server_to_cursor_mcp_with_registry(
 ) -> Result<(), AppError> {
     let entry = json_server_to_cursor_entry(server_spec)?;
     let mut doc = read_cursor_mcp_doc(path)?;
+    let mut managed = read_managed_mcp_ids(registry_path)?;
+    // 用户自己写的同名条目：内容不一样就留着，也不登记，之后停用、删除都不会碰它
+    let taken = !managed.contains(id)
+        && doc
+            .value()
+            .pointer("/mcpServers")
+            .and_then(|servers| servers.get(id))
+            .is_some_and(|existing| *existing != entry);
+    if taken {
+        log::warn!(
+            "{} 里已有同名的 MCP 服务器 '{id}'，不是 CC Switch 写的，保留原样",
+            path.display()
+        );
+        return Ok(());
+    }
     let mut next = doc.value().clone();
     if !next.get("mcpServers").is_some_and(Value::is_object) {
         next["mcpServers"] = json!({});
@@ -398,7 +450,6 @@ pub(crate) fn sync_single_server_to_cursor_mcp_with_registry(
         servers.insert(id.to_string(), entry);
     }
     write_cursor_mcp_doc(path, &mut doc, &mut next)?;
-    let mut managed = read_managed_mcp_ids(registry_path)?;
     if managed.insert(id.to_string()) {
         write_managed_mcp_ids(registry_path, &managed)?;
     }
@@ -501,7 +552,7 @@ pub fn sync_single_server_to_grokbuild(id: &str, server_spec: &Value) -> Result<
     Ok(())
 }
 
-pub fn remove_server_from_grokbuild_cli_only(id: &str) -> Result<(), AppError> {
+fn remove_server_from_grok_cli(id: &str) -> Result<(), AppError> {
     if should_sync_grokbuild_mcp() {
         let path = crate::grok_config::get_grok_config_path();
         if path.exists() {
@@ -538,7 +589,7 @@ pub fn remove_server_from_grokbuild_cli_only(id: &str) -> Result<(), AppError> {
 }
 
 pub fn remove_server_from_grokbuild(id: &str) -> Result<(), AppError> {
-    remove_server_from_grokbuild_cli_only(id)?;
+    remove_server_from_grok_cli(id)?;
 
     let desktop_mcp = cursor_mcp_path();
     if desktop_mcp.exists() {
@@ -640,6 +691,57 @@ http_headers = { Authorization = "Bearer token" }
             after_rm["mcpServers"]["my-http"]["url"],
             "https://mcp.example/sse"
         );
+    }
+
+    #[test]
+    fn a_server_the_user_wrote_under_the_same_name_is_never_overwritten_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        let registry = dir.path().join("managed.json");
+        let mine = r#"{"mcpServers":{"db":{"command":"my-db","env":{"TOKEN":"mine"}}}}"#;
+        std::fs::write(&path, mine).unwrap();
+
+        let ours = json!({"type": "stdio", "command": "npx", "args": ["db"]});
+        sync_single_server_to_cursor_mcp_with_registry(&path, &registry, "db", &ours).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+        remove_server_from_cursor_mcp_with_registry(&path, &registry, "db").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+
+        // 内容一样就是同一个：接管，之后改和删都生效
+        let same = json!({"type": "stdio", "command": "my-db", "env": {"TOKEN": "mine"}});
+        sync_single_server_to_cursor_mcp_with_registry(&path, &registry, "db", &same).unwrap();
+        sync_single_server_to_cursor_mcp_with_registry(&path, &registry, "db", &ours).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("npx"));
+        remove_server_from_cursor_mcp_with_registry(&path, &registry, "db").unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("\"db\""));
+    }
+
+    #[test]
+    fn an_imported_server_can_be_removed_but_a_same_name_conflict_stays_with_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        let registry = dir.path().join("managed.json");
+        std::fs::write(
+            &path,
+            r#"{"mcpServers":{"fresh":{"command":"a"},"clash":{"command":"mine"}}}"#,
+        )
+        .unwrap();
+        let mut config = MultiAppConfig::default();
+        insert_or_enable_imported_server(
+            &mut config,
+            "clash",
+            json!({"type": "stdio", "command": "saved"}),
+        );
+
+        import_from_cursor_mcp_at(&path, &mut config).unwrap();
+        for (id, server) in config.mcp.servers.as_ref().unwrap() {
+            adopt_imported_server_at(&path, &registry, id, &server.server).unwrap();
+        }
+        for id in ["fresh", "clash"] {
+            remove_server_from_cursor_mcp_with_registry(&path, &registry, id).unwrap();
+        }
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(left["mcpServers"], json!({"clash": {"command": "mine"}}));
     }
 
     #[test]

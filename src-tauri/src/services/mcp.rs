@@ -827,10 +827,6 @@ impl McpService {
         for server in servers.values() {
             let result = if server.apps.is_enabled_for(app) {
                 Self::sync_server_to_app(server, app)
-            } else if *app == AppType::GrokBuild {
-                // `~/.cursor/mcp.json` may contain user-authored servers with the same id;
-                // only clear the CLI entry during bulk projection and never delete Desktop entries.
-                mcp::remove_server_from_grokbuild_cli_only(&server.id)
             } else if !commits_with_db(app) {
                 Self::remove_server_from_app(&server.id, app)
             } else {
@@ -962,6 +958,9 @@ impl McpService {
                 server.clone()
             };
             state.db.save_mcp_server(&to_save)?;
+            if *app == AppType::GrokBuild {
+                mcp::adopt_imported_desktop_server(&to_save.id, &to_save.server)?;
+            }
             existing.insert(to_save.id.clone(), to_save);
         }
         Ok(new_count)
@@ -1353,5 +1352,33 @@ mod tests {
         let listed = McpService::get_all_servers(&state).unwrap();
         assert!(!listed["good"].apps.claude && listed["linked"].apps.claude);
         assert_eq!(stored(&state, "broken"), bytes);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn grok_desktop_servers_are_taken_over_only_by_a_real_import() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .remove(crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV)
+            .set("CC_SWITCH_TEST_HOME", home.path());
+        std::fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
+        let path = crate::grok_desktop::cursor_mcp_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"mcpServers":{"db":{"command":"my-db"}}}"#).unwrap();
+        let in_desktop = || std::fs::read_to_string(&path).unwrap().contains("my-db");
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+
+        // 只是扫描有哪些可以导入：条目还是用户的，停用同名服务器不会删它
+        let found = McpService::discover_from_app(&AppType::GrokBuild, &IndexMap::new()).unwrap();
+        assert_eq!(found, ["db"]);
+        mcp::remove_server_from_grokbuild("db").unwrap();
+        assert!(in_desktop());
+
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::GrokBuild).unwrap(),
+            1
+        );
+        McpService::toggle_app(&state, "db", AppType::GrokBuild, false).unwrap();
+        assert!(!in_desktop());
     }
 }
