@@ -190,6 +190,21 @@ describe("Antigravity gateway model rows", () => {
     expect(ids()).toEqual(["a", "c"]);
   });
 
+  it("suggests the direct Helium ID without rewriting a relay alias", () => {
+    render(<Harness models={["gemini-4-helium"]} />);
+    const id = screen.getByDisplayValue("gemini-4-helium");
+    const hint = "provider.form.agy.effortHeliumIdHint";
+    expect(screen.getByText(hint)).toBeVisible();
+    expect(id).toHaveAccessibleDescription(
+      "provider.form.agy.defaultModel " + hint,
+    );
+    expect(ids()).toEqual(["gemini-4-helium"]);
+
+    fireEvent.change(id, { target: { value: "gemini-helium" } });
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    expect(ids()).toEqual(["gemini-helium"]);
+  });
+
   it("edits display name and limits in the expanded options", () => {
     render(<Harness models={["a"]} />);
     fireEvent.click(
