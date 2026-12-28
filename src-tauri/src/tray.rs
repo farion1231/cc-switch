@@ -765,6 +765,8 @@ impl TrayTexts {
                 problem_attach_failed:
                     "{app}: não foi possível reconectar {mode} na inicialização; voltou para direto",
                 problem_switch_failed: "{app} não alternou: {reason}",
+                problem_desktop_not_synced:
+                    "{app} alternou, mas o aplicativo desktop não: {reason}",
                 problem_more: "Mais {count} problemas — abra o CC Switch para vê-los",
                 tooltip_problem: "CC Switch · Requer atenção: {problem}",
                 feedback_switched: "{app} alternou para {name}. Reinicie {app} para aplicar",

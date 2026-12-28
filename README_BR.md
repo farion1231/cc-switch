@@ -100,6 +100,11 @@ A plataforma também oferece simultaneidade de nível empresarial, console admin
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>Agradecemos à WahoAI por patrocinar este projeto! Troque de provedor sem trocar sua chave de API. Compare preços, taxas de sucesso e tempo até o primeiro token entre provedores para o mesmo modelo. Importe sua configuração do Claude Code, Codex ou Gemini CLI para o CC Switch com um clique. Cadastre-se pelo <a href="https://www.wahoai.com/s/2/en">link do CC Switch</a> e ganhe 10% de desconto na primeira recarga do seu saldo pessoal. O código é aplicado automaticamente no checkout. Oferta termina em 27 de janeiro de 2027 às 17:29 (UTC+8).</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Agradecemos à OpenModel por patrocinar este projeto! A OpenModel oferece descontos específicos para cada cliente de até 90% para Codex e 60% para Claude Code nos modelos suportados, ajudando desenvolvedores a reduzir custos de API sem mudar a forma de trabalho. Basta conectar sua chave de API da OpenModel e continuar usando Codex ou Claude Code normalmente — os clientes suportados são detectados automaticamente e as rotas com desconto são aplicadas sem parâmetros extras nem roteamento manual. Você também pode configurar o comportamento de fallback por chave de API, escolhendo se deseja continuar com o preço padrão ou parar quando uma rota com desconto estiver temporariamente indisponível. Usuários do CC Switch podem se cadastrar por <a href="https://www.openmodel.ai?ref=cc-switch">este link</a> e usar o código promocional <strong>"cc-switch"</strong> para obter 10% de desconto na primeira recarga.</td>
 </tr>
@@ -144,11 +149,6 @@ A TeamoRouter também oferece recursos empresariais, incluindo faturamento centr
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Agradecemos à RunAPI por patrocinar este projeto! A RunAPI é um gateway de API de modelos de IA de alto desempenho e confiável — uma chave de API dá acesso a mais de 150 modelos populares, incluindo OpenAI, Claude, Gemini, DeepSeek e Grok, com preços a partir de 10% da tarifa oficial e excelente estabilidade. Funciona perfeitamente com Claude Code, OpenClaw e outras ferramentas. Benefício exclusivo para usuários do CC Switch: cadastre-se por <a href="https://runapi.site/register?aff=iOKB">este link</a> e aproveite 10% de desconto na primeira recarga!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Agradecemos à OspreyAI por patrocinar este projeto! A ACS OspreyAI é uma plataforma tudo-em-um de API multimodelo para desenvolvedores e empresas. Uma única chave de API dá acesso a modelos líderes chineses e internacionais, incluindo Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek e Tencent Hunyuan. A plataforma é compatível com OpenAI, Anthropic e outros protocolos de API populares, e funciona com ferramentas de IA populares como Claude Code, Codex, OpenCode, Pi e Hermes. Modelos internacionais custam 20–40% menos que os preços oficiais, e modelos chineses 30–50% menos. Recargas unificadas, faturamento unificado, monitoramento de uso e alternância flexível de modelos a tornam adequada para desenvolvimento de aplicativos de IA, produção de conteúdo e fluxos de trabalho automatizados. Crie uma conta por <a href="https://open.ospreyai.cn">este link</a> para obter um desconto e se conectar rapidamente aos principais modelos da China e do exterior.</td>
 </tr>
 
 <tr>

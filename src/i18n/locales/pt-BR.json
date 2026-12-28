@@ -272,7 +272,7 @@
         "displayName": "Nome de exibição",
         "limitsHelp": "O agy só conhece a janela de contexto dos modelos Gemini, GPT e Claude. Outros modelos (como DeepSeek, Kimi ou Qwen) precisam de uma janela de contexto, ou cada turno do agy falha; com apenas a janela de contexto, eles recebem 4096 tokens de saída. Defina a janela de contexto junto com o limite de saída, pelo menos duas vezes maior. Escolher um modelo da lista preenche os valores conhecidos.",
         "effortVariants": "Níveis de Raciocínio",
-        "effortVariantsHelp": "Os níveis que você escolher se tornam opções de raciocínio entre as quais você pode alternar no menu de modelos do agy. Eles entram em vigor no modo de Roteamento e Agregação. Na conexão direta, apenas Gemini 4 (Argon, Carbon, Hydrogen, Neon) os suporta: xhigh somente para Hydrogen e Neon no protocolo nativo Gemini, e max não é suportado. Escolher um modelo da lista os preenche.",
+        "effortVariantsHelp": "Os níveis que você escolher se tornam opções de raciocínio entre as quais você pode alternar no menu de modelos do agy. Eles entram em vigor no modo de Roteamento e Agregação. Conexões diretas suportam níveis apenas para Gemini 4 (Argon, Carbon, Hydrogen, Neon), gemini-helium e gemini-3.8-flash. xhigh exige o protocolo nativo Gemini e está disponível apenas para Hydrogen, Neon e Helium. Conexões diretas não suportam max. Escolher um modelo da lista os preenche.",
         "imageInput": "Suporta entrada de imagem",
         "imageInputHelp": "O agy só permite que modelos cujo ID contém gemini, claude ou gpt leiam imagens; outros modelos falham com \"not supported by the current model\". Ative isto se o modelo upstream consegue ver imagens. É ativado automaticamente quando você escolhe na lista um modelo conhecido por ver imagens.",
         "imageInputGenaiOnly": "Com o protocolo compatível com OpenAI, o agy não envia imagens para upstream, então esta opção só funciona com o protocolo nativo Gemini.",
@@ -282,7 +282,8 @@
         "contextRequired": "O agy não reconhece este modelo: defina uma janela de contexto, ou cada turno do agy falha",
         "caCertPath": "Certificado CA (opcional)",
         "caCertPathHelp": "Se o endpoint usa um certificado autoassinado ou interno, informe o caminho do arquivo PEM.",
-        "caCertDirectOnly": "Com um certificado CA definido, este cartão só pode se conectar diretamente; não pode ser a rota nem entrar na Agregação."
+        "caCertDirectOnly": "Com um certificado CA definido, este cartão só pode se conectar diretamente; não pode ser a rota nem entrar na Agregação.",
+        "effortHeliumIdHint": "Para conexões diretas, use gemini-helium para alternar os níveis de raciocínio."
       },
       "gemini": {
         "model": "Modelo",
@@ -328,6 +329,14 @@
         "bindOnce": "Vincular a uma conta da Central de Contas",
         "bindOnceHelp": "Este cartão é anterior à atualização e não tem conta vinculada. Você pode vinculá-lo uma vez; após salvar, o vínculo não pode ser alterado. Adicione e exclua contas na Central de Contas.",
         "deleteHint": "Adicione e exclua contas oficiais na Central de Contas"
+      },
+      "grokDesktopAccount": {
+        "default": "Não vincular o aplicativo desktop",
+        "defaultDescription": "Manter o login do aplicativo desktop ao alternar para este cartão",
+        "help": "Alternar para este cartão também alterna o Grok Build Desktop para a conta selecionada. Feche o aplicativo desktop antes de alternar.",
+        "label": "Conta vinculada do Grok Build Desktop",
+        "manage": "Gerenciar contas do Grok Build Desktop",
+        "cardHint": "Desktop: {{account}}"
       }
     },
     "duplicateLiveIdsLoadFailed": "Falha ao ler os identificadores dos provedores da configuração. Corrija a configuração e tente novamente",
@@ -388,7 +397,7 @@
     "switchSuccess": "Alternância realizada com sucesso!",
     "codexRestartRequired": "Alternância realizada com sucesso. Reinicie o cliente para aplicar as alterações.",
     "geminiRestartRequired": "Alternado com êxito. Reinicie o Gemini CLI para aplicar as alterações.",
-    "grokBuildRestartRequired": "Alternância realizada com sucesso. Reinicie o Grok Build para aplicar as alterações.",
+    "grokBuildRestartRequired": "Alternância realizada com sucesso. Reinicie o Grok Build CLI para aplicar as alterações.",
     "claudeDesktopRestartRequired": "Alternância realizada com sucesso. Reinicie o Claude Desktop para aplicar as alterações.",
     "addToConfigSuccess": "Adicionado à configuração",
     "removeFromConfigSuccess": "Removido da configuração",
@@ -436,7 +445,16 @@
       "migrationFinished": "{{count}} sessões antigas migradas. Reinicie o Codex para continuá-las.",
       "migrationFailed": "Falha ao migrar sessões antigas: {{error}}. O CC Switch tentará novamente na próxima inicialização."
     },
-    "agyRestartRequired": "Alternado. Novas sessões agy já usam isso imediatamente; reinicie o aplicativo desktop Antigravity para que tenha efeito lá"
+    "agyRestartRequired": "Alternado. Novas sessões agy já usam isso imediatamente; reinicie o aplicativo desktop Antigravity para que tenha efeito lá",
+    "grokBuildDesktop": {
+      "restartRequired": "As configurações do Grok Build Desktop foram atualizadas. Reinicie-o para aplicá-las.",
+      "running": "O Grok Build Desktop está em execução, então a conta dele não foi alternada. Feche-o e clique em Tentar novamente.",
+      "notInitialized": "O Grok Build Desktop ainda não tem dados para a nova Agents Window, então não foi sincronizado. Abra a Agents Window por lá uma vez e clique em Tentar novamente. Se isso continuar aparecendo, a nova janela ainda não está disponível para sua conta.",
+      "hasOwnKeys": "O Grok Build Desktop já tem chaves de API definidas por você, então nada foi alterado nele. Para usar este provedor, limpe-as primeiro no aplicativo desktop.",
+      "unsupportedCard": "Este provedor não pode ser sincronizado com o Grok Build Desktop. Ele precisa de uma API no formato OpenAI acessível publicamente e de uma chave de API, não pode usar uma URL de solicitação completa, e o nome do modelo não pode começar com claude- ou gemini-.",
+      "synced": "O Grok Build Desktop está sincronizado.",
+      "failed": "O Grok Build Desktop não foi sincronizado: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Excluir provedor",
@@ -507,7 +525,7 @@
       "confirmDesktopRestartHelp": "Quando desativado, clicar em \"Reiniciar aplicativo\" nas notificações pula o diálogo de confirmação e reinicia imediatamente os aplicativos de desktop em execução."
     },
     "authCenter": {
-      "description": "Gerencie assinaturas OAuth injetadas pelo serviço de roteamento (GitHub Copilot, ChatGPT e xAI — usadas como provedores no modo de Roteamento, exceto a vinculação de login oficial do Codex), a alternância oficial entre várias contas do Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy e Qoder (para a edição selecionada na página Aplicativos), bem como o login oficial do DeepSeek Harness (conta única).",
+      "description": "Gerencie assinaturas OAuth injetadas pelo serviço de roteamento (GitHub Copilot, ChatGPT e xAI — usadas como provedores no modo de Roteamento, exceto a vinculação de login oficial do Codex), a alternância oficial entre várias contas do Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy e Qoder (para a edição selecionada na página Aplicativos), bem como o login oficial do DeepSeek Harness (conta única).",
       "beta": "Beta"
     },
     "advanced": {
@@ -1150,7 +1168,7 @@
     "restartFailed": "Falha ao reiniciar o aplicativo, por favor feche e reabra manualmente.",
     "devModeRestartHint": "Modo de Desenvolvedor: Reinicialização automática não suportada, por favor reinicie o aplicativo manualmente.",
     "globalProxy": {
-      "hint": "Fazer proxy de todas as solicitações (API, download de habilidades, etc.). Quando o roteamento local está ativado, o tráfego do aplicativo também é roteado através deste proxy. Deixe em branco para conexão direta.",
+      "hint": "Fazer proxy de todas as solicitações (API, download de habilidades, etc.). Quando o roteamento local está ativado, o tráfego do aplicativo também é roteado através deste proxy. Deixe em branco para seguir o proxy HTTP(S) do sistema, ou conectar diretamente se não houver nenhum. Se o sistema usar apenas um proxy SOCKS ou automático (PAC), informe um endereço de proxy HTTP(S) aqui.",
       "username": "Nome de usuário (opcional)",
       "password": "Senha (opcional)",
       "test": "Testar Conexão",
@@ -1484,7 +1502,13 @@
     "keyFieldsHint": "O modelo padrão (models.default) e a tabela de modelos à qual ele aponta seguem o provedor; todo o resto são configurações globais do Grok Build e se aplicam a todos os provedores após salvar.",
     "inactiveFieldsHint": "Salvado neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para copiar seu TOML e colá-lo acima, se precisar.",
     "inactiveFieldCopied": "Copiado",
-    "routeOnlySettingsHint": "As configurações abaixo só se aplicam no modo de roteamento."
+    "routeOnlySettingsHint": "As configurações abaixo só se aplicam no modo de roteamento.",
+    "desktopSync": {
+      "label": "Sincronizar com o Grok Build Desktop",
+      "description": "Ao alternar para este provedor, sua URL e chave de API também são gravadas no aplicativo desktop e passam a valer depois que você o reiniciar. As solicitações do desktop, incluindo a chave, passam pelos servidores do Grok Build, e o plano Plus não pode usar isso. Chaves adicionadas posteriormente no aplicativo desktop podem ser substituídas na próxima alternância. Quando desativado, apenas o Grok Build CLI é alternado.",
+      "chip": "Sincroniza o desktop",
+      "chipTitle": "Alternar para este provedor também grava sua URL e chave de API no Grok Build Desktop."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Pesquisar títulos, pastas, primeiras/últimas mensagens ou IDs de sessão",
@@ -1853,7 +1877,7 @@
       "alltokens_si": "O AllTokens SI é construído sobre estabilidade e honestidade: uma plataforma empresarial de retransmissão de tokens de IA e colaboração em equipe. Membros, chaves, uso e saldo ficam todos em um único console da empresa, e permissões e limites de gastos claros mantêm o uso da equipe rastreável e sob controle.",
       "openmodel": "O OpenModel oferece descontos específicos por cliente de até 90% para Codex e 60% para Claude Code nos modelos compatíveis. Usuários do CC Switch que se cadastrarem por este link e usarem o código promocional \"cc-switch\" ganham 10% de desconto na primeira recarga!",
       "buytoken": "O BuyToken oferece acesso por retransmissão para Claude Code, Codex, DeepSeek e muito mais, com concorrência de nível empresarial e emissão rápida de notas fiscais, feito para ser um serviço estável e de longa duração. Usuários do CC Switch que se cadastrarem por este link ganham ¥3 em crédito de teste e 10% de desconto na primeira recarga!",
-      "ospreyai": "O ACS OspreyAI é uma plataforma de API multimodelo completa para desenvolvedores e empresas. Uma única chave de API dá acesso a modelos chineses e internacionais líderes, incluindo Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek e Tencent Hunyuan. A plataforma é compatível com OpenAI, Anthropic e outros protocolos de API populares, e funciona com ferramentas de IA conhecidas como Claude Code, Codex, OpenCode, Pi e Hermes. Modelos internacionais custam de 20% a 40% menos que os preços oficiais, e modelos chineses de 30% a 50% menos. Recargas unificadas, cobrança unificada, acompanhamento de uso e troca flexível de modelos a tornam adequada para desenvolvimento de aplicativos de IA, produção de conteúdo e fluxos de trabalho automatizados. Crie uma conta por este link para obter desconto e se conectar rapidamente aos principais modelos da China e do exterior."
+      "wahoai": "O WahoAI funciona com Claude Code, Codex e Gemini CLI. Compare preços entre provedores para o mesmo modelo e alterne entre eles sem trocar sua chave de API. Cadastre-se pelo link do CC Switch e ganhe 10% de desconto na primeira recarga do seu saldo pessoal; o código é aplicado automaticamente no checkout. Oferta termina em 27 de janeiro de 2027 às 17:29 (UTC+8)."
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1998,7 +2022,8 @@
       "maxOutputTokens": "Tokens de saída máximos",
       "contextPlaceholder": "ex.: 128000",
       "outputPlaceholder": "ex.: 32000"
-    }
+    },
+    "fetchModelsAccessDenied": "O servidor retornou uma página de acesso negado (HTTP {{status}}) ao buscar modelos. Verifique a URL da API e as restrições de acesso."
   },
   "copilot": {
     "automaticFormat": "Selecionado automaticamente pelo roteamento",
@@ -2731,7 +2756,13 @@
       "off": "Desativado",
       "editLogging": "Alterar “Registrar uso de solicitações”",
       "codexHelpTitle": "O que faz a manutenção de uso do Codex?",
-      "lastSynced": "última sincronização: {{time}}"
+      "lastSynced": "última sincronização: {{time}}",
+      "grokDesktopTitle": "Uso do Grok Build Desktop",
+      "grokDesktopHelpTitle": "Como o uso do desktop é registrado?",
+      "grokDesktopHelp": "O CC Switch adiciona um hook em ~/.cursor/hooks.json que salva o modelo e a contagem de tokens após cada turno, e lê o uso de subagentes dos logs do aplicativo desktop. Ele nunca salva a conversa. Seus próprios hooks não são afetados, e desativar esta opção remove o hook.",
+      "grokDesktopNote": "Contado a partir do momento em que isso é ativado. O uso de subagentes pode estar incompleto, e subagentes executados com sua própria chave de API não são contados.",
+      "grokDesktopBlocked": "O formato de ~/.cursor/hooks.json não é reconhecido, então ele foi deixado como está e o uso do desktop não pode ser registrado.",
+      "grokDesktopFailed": "Não foi possível alterar esta configuração: {{error}}"
     },
     "empty": {
       "title": "Ainda não há dados de uso",
@@ -2768,7 +2799,28 @@
     "settings": {
       "title": "Configurações de uso",
       "pricingSummary": "Defina preços por modelo por milhão de tokens ou sincronize-os de models.dev / modelinfo.dev",
-      "managePricing": "Gerenciar preços…"
+      "managePricing": "Gerenciar preços…",
+      "exportSummary": "Salve os resultados do filtro atual ou todo o histórico como um arquivo do Excel ou CSV"
+    },
+    "export": {
+      "button": "Exportar…",
+      "title": "Exportar dados de uso",
+      "description": "Exporte estatísticas de uso e registros de solicitações do banco de dados local de uso. Escolha um formato e um escopo, depois selecione onde salvar o arquivo.",
+      "formatLabel": "Formato do arquivo",
+      "formatExcel": "Planilha do Excel (.xlsx)",
+      "formatExcelHint": "Visão geral, registros de solicitações, estatísticas por provedor, estatísticas por modelo, estatísticas diárias e informações da exportação.",
+      "formatCsv": "Arquivo CSV (.csv)",
+      "formatCsvHint": "Apenas linhas do registro de solicitações, UTF-8 com BOM para compatibilidade com o Excel.",
+      "scopeLabel": "Escopo da exportação",
+      "scopeFiltered": "Registros correspondentes aos filtros atuais",
+      "scopeAll": "Todos os registros históricos disponíveis",
+      "scopeAllHint": "Ignora os filtros atuais de aplicativo, provedor, modelo, status e período.",
+      "currentFilters": "Filtros atuais",
+      "privacyNote": "Exportado apenas localmente. Chaves de API, prompts e corpos das solicitações nunca são incluídos. A coluna de mensagem de erro contém o texto original retornado pelo provedor, com credenciais removidas.",
+      "action": "Exportar",
+      "exporting": "Exportando…",
+      "success": "{{count}} registros de solicitações exportados para {{path}}",
+      "failed": "Falha na exportação: {{error}}"
     }
   },
   "usageScript": {
@@ -2892,7 +2944,8 @@
       "piSseUnsupported": "O Pi não oferece suporte a servidores MCP SSE. Use HTTP (HTTP com streaming) em vez disso",
       "piInvalidName": "Os nomes de servidores MCP do Pi só podem conter letras, dígitos, _ e -: {{id}}",
       "piNameConflict": "O Pi trata nomes de servidores que diferem apenas por - e _ como o mesmo servidor: {{id}} entra em conflito com {{other}} existente",
-      "saveFailed": "Falha ao salvar"
+      "saveFailed": "Falha ao salvar",
+      "agySseUnsupported": "O Antigravity não oferece suporte a servidores MCP SSE. Use HTTP (HTTP com streaming) em vez disso"
     },
     "presets": {
       "fetch": {
@@ -4040,7 +4093,8 @@
     "wslFlag": "Flag",
     "otherInstalls": "Mais {{count}} instalação(ões)",
     "otherInstallsUpdatable": "Mais {{count}} instalação(ões), {{updatable}} podem ser atualizadas",
-    "installsFound": "{{count}} instalações encontradas"
+    "installsFound": "{{count}} instalações encontradas",
+    "grokBuildDesktopHelp": "O Grok Build Desktop se atualiza sozinho e não pode ser instalado ou desinstalado aqui. Ele compartilha a entrada Grok Build na barra lateral com o Grok Build CLI; a chave na linha do Grok Build acima controla se ele aparece. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar nele a URL e a chave de API. MCP e plugins também são sincronizados, e as Skills são compartilhadas com a CLI. Cópias não configuradas com o instalador podem mostrar \"Não detectado\"; isso não afeta a configuração."
   },
   "appPage": {
     "moreActions": "Mais ações para {{name}}",
@@ -4362,7 +4416,8 @@
       "badgeAhead": "Rápido",
       "badgeFast": "Muito rápido",
       "runsOutIn": "Esgota em ~{{time}}"
-    }
+    },
+    "percent": "{{value}}%"
   },
   "appMatrix": {
     "clearSearch": "Limpar pesquisa",
@@ -4473,7 +4528,8 @@
       "batchAdded": "{{count}} servidores MCP adicionados",
       "batchAddedReplaced": "{{count}} servidores MCP adicionados, {{replaced}} substituídos",
       "resynced": "Configuração de {{count}} aplicativos regravada a partir destas chaves",
-      "resyncPartial": "Não foi possível gravar em {{count}} aplicativos: {{apps}}"
+      "resyncPartial": "Não foi possível gravar em {{count}} aplicativos: {{apps}}",
+      "authIgnored": "{{app}} ignora alguns campos de autenticação: {{ids}}"
     },
     "import": {
       "title": "Importação concluída",
@@ -4588,7 +4644,9 @@
       "tags": "Tags",
       "tagsPlaceholder": "Separadas por vírgula, ex.: docs, web",
       "homepage": "Página Inicial",
-      "docs": "Documentação"
+      "docs": "Documentação",
+      "authIgnoredTitle": "{{apps}} ignora alguns campos de autenticação",
+      "authIgnoredBody": "{{fields}} não serão usados lá; todo o resto ainda é gravado. Se o servidor exigir autenticação, faça login no aplicativo ou adicione cabeçalhos estáticos."
     },
     "resync": "Regravar a configuração de todos os aplicativos a partir destas chaves"
   },
@@ -4889,7 +4947,7 @@
       "helpTitle": "Como as contas {{service}} são usadas",
       "copilotHelp": "Usado por predefinições do GitHub Copilot no Claude Code, Claude Desktop e Codex, e pelo vínculo de login oficial do Copilot CLI. Provedores sem conta escolhida usam a conta Padrão.",
       "chatgptHelp": "Usado por predefinições do ChatGPT no Claude Code e Claude Desktop, e pelo vínculo de login oficial do Codex. Provedores sem conta escolhida usam a conta Padrão.",
-      "xaiHelp": "Usado por predefinições da xAI no Claude Code, Claude Desktop e Codex, e pelo vínculo de login oficial do Grok Build. Provedores sem conta escolhida usam a conta Padrão.",
+      "xaiHelp": "Usado por predefinições da xAI no Claude Code, Claude Desktop e Codex, e pelo vínculo de login oficial do Grok Build CLI. Provedores sem conta escolhida usam a conta Padrão.",
       "agyHelp": "O login oficial compartilhado do Antigravity Desktop e da CLI (agy). Apenas uma conta pode estar conectada por vez. Ao alternar, o CC Switch grava a conta selecionada e limpa o estado obsoleto do escopo desktop para que, ao reabrir o Antigravity, ela seja usada. Adicionar conta obtém um link de login via agy para você autorizar no navegador (versões mais antigas do agy usam o terminal como alternativa; se o agy não estiver instalado mas o aplicativo Desktop estiver, ele abre o Desktop para você fazer login lá). A cota é consultada pelo /usage do próprio agy, então só é possível verificar a conta conectada no momento; as outras contas mostram a última cota em cache.",
       "codebuddyHelp": "O login oficial do CodeBuddy (tanto do site chinês quanto do internacional). Para alternar de conta, escolha \"Alternar o CodeBuddy para esta conta\" no menu … da conta ou adicione o cartão \"Login oficial do CodeBuddy\", vinculado a ela, na lista de provedores. \"Adicionar conta\" abre um terminal executando o codebuddy e adiciona a conta aqui quando você terminar; se o CodeBuddy já estiver conectado, ele é desconectado por enquanto e pode ser restaurado se você desistir. O CodeBuddy atualiza os próprios tokens.",
       "qoderHelp": "O login oficial do {{app}}. As edições chinesa e internacional têm contas próprias cada uma. Para alternar de conta, escolha \"Alternar o {{app}} para esta conta\" no menu … da conta ou adicione o cartão oficial vinculado a ela na lista de provedores. \"Adicionar conta\" faz login pelo navegador e mantém a conta atual do {{app}} como está. Excluir uma conta remove apenas o login salvo no CC Switch; o {{app}} continua conectado.",
@@ -4897,7 +4955,8 @@
       "claudeHelpTerminal": "Contas oficiais de assinatura do Claude Code (Pro / Max / Team). A pasta de configuração do Claude foi substituída nas Configurações, então alternar cartões não altera o login do Claude Code. Escolha uma conta em um cartão oficial e use Abrir Terminal no cartão.",
       "claudeHelpWsl": "Contas oficiais de assinatura do Claude Code (Pro / Max / Team). Ainda não suportado enquanto a pasta de configuração do Claude estiver no WSL.",
       "claudeHelp": "Contas oficiais de assinatura do Claude Code (Pro / Max / Team). Escolha uma conta em um cartão oficial do Claude: após alternar para o cartão, o login do Claude Code muda para ela na hora. Para usar várias contas ao mesmo tempo, use Abrir Terminal no cartão. Os tokens de login ficam neste computador e nunca são enviados, atualizados ou desconectados. A primeira alternância salva a conta com que o Claude Code está conectado agora; alternar encerra o Controle Remoto e reconstrói o cache de prompts.",
-      "stepcodeHelp": "Logins oficiais do Step Plan para o Step Code (sites China e Global). Para alternar de conta, escolha \"Alternar o Step Code para esta conta\" no menu … da conta ou ative um cartão \"Step Plan (Conta oficial)\" na lista de provedores. \"Adicionar conta\" abre o navegador para login OAuth e adiciona a conta aqui quando você terminar."
+      "stepcodeHelp": "Logins oficiais do Step Plan para o Step Code (sites China e Global). Para alternar de conta, escolha \"Alternar o Step Code para esta conta\" no menu … da conta ou ative um cartão \"Step Plan (Conta oficial)\" na lista de provedores. \"Adicionar conta\" abre o navegador para login OAuth e adiciona a conta aqui quando você terminar.",
+      "grokbuildDesktopHelp": "Logins oficiais do Grok Build Desktop, separados das contas xAI do Grok Build CLI. O CC Switch não consegue fazer login por ele; só pode salvar a conta que está conectada agora. Para alternar de conta, feche o aplicativo desktop e escolha \"Alternar o Grok Build Desktop para esta conta\" no menu \"…\" da conta, ou vincule a conta a um cartão oficial do Grok Build. Os snapshots só funcionam neste computador e não são sincronizados na nuvem."
     },
     "addAccount": "Adicionar conta",
     "accountMenu": "Mais ações para {{login}}",
@@ -5087,6 +5146,29 @@
       "current": "Em uso pelo Step Code",
       "removeNote": "Remove apenas a cópia do CC Switch. O Step Code continua conectado.",
       "localOnly": "As cópias de conta ficam só neste computador e não são sincronizadas. Adicione as contas novamente em outro computador."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "Salva em {{date}}",
+      "alreadyBody": "Para adicionar outra conta: feche o Grok Build Desktop, clique em \"Entrar com outra conta\" (isso só limpa o login neste computador e não desconecta no servidor), faça login quando o aplicativo desktop reabrir, depois volte e clique em \"Adicionar conta\".",
+      "alreadyTitle": "A conta conectada atual já está salva (snapshot atualizado)",
+      "empty": "Nenhuma conta do Grok Build Desktop ainda. Faça login no aplicativo desktop primeiro e clique em \"Adicionar conta\" para salvar a sessão atual.",
+      "importNow": "Importar",
+      "localOnly": "Os snapshots só funcionam neste computador (os tokens são protegidos pelo armazenamento seguro do sistema operacional) e não são sincronizados na nuvem.",
+      "notImportedTitle": "O aplicativo desktop está conectado como {{login}}, que ainda não foi salvo aqui.",
+      "openApp": "Abrir Grok Build Desktop",
+      "prepareNewLogin": "Entrar com outra conta",
+      "preparedNewLogin": "Conta atual salva e login do aplicativo desktop limpo neste computador. Entre com outra conta no Grok Build Desktop e depois volte e clique em \"Adicionar conta\".",
+      "removeNote": "Remove apenas o snapshot armazenado no CC Switch; o Grok Build Desktop continua conectado.",
+      "runningBody": "Feche o Grok Build Desktop manualmente antes de alternar de conta ou entrar com outra conta; caso contrário, o Desktop sobrescreverá a sessão ao sair.",
+      "runningTitle": "O Grok Build Desktop está em execução",
+      "signedOutBody": "Faça login no Grok Build Desktop e depois volte e clique em \"Adicionar conta\" para salvá-la.",
+      "signedOutTitle": "O Grok Build Desktop está desconectado no momento",
+      "statusLoadFailed": "Não foi possível ler as contas do Grok Build Desktop. Tente novamente.",
+      "unrecognizedBody": "A sessão atual ainda não pode ser identificada e será guardada como está antes de alternar de conta para que nada seja perdido.",
+      "unrecognizedTitle": "Sessão ativa do Grok Build Desktop não reconhecida",
+      "switched": "Conta do Grok Build Desktop alternada. Reabra o aplicativo desktop para que tenha efeito.",
+      "notInstalledTitle": "Grok Build Desktop não detectado",
+      "notInstalledBody": "Nenhuma instalação ou login foi encontrado neste computador. Instale-o e faça login, depois volte e clique em \"Adicionar conta\"."
     }
   },
   "kimi": {
