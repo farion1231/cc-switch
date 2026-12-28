@@ -584,7 +584,11 @@ fn edit_provider(text: &str, id: &str, replacement: Option<&Value>) -> Result<St
         let line = lines[header];
         let (_, tail) = line.split_once(':').ok_or_else(manual_edit)?;
         let tail = tail.split('#').next().unwrap_or_default().trim();
-        if !matches!(tail, "" | "null" | "~") {
+        // omp writes an empty flow mapping (`providers: {}`) on first run. It parses
+        // as an empty providers map, so treat it like a null header and normalize it
+        // to block style below instead of demanding a manual edit.
+        let empty_flow = tail == "{}";
+        if !matches!(tail, "" | "null" | "~") && !empty_flow {
             return Err(manual_edit());
         }
         let end = ((header + 1)..lines.len())
@@ -1207,6 +1211,32 @@ mod tests {
             );
             assert!(edit_provider(&removed, "p", Some(&provider())).is_ok());
         }
+    }
+
+    #[test]
+    fn normalizes_omp_fresh_install_empty_flow_header() {
+        // omp's first run writes a flow-style empty map. This used to hit
+        // omp.errors.manualEdit even though the document parses fine (#10696).
+        for text in [
+            "providers: {}\n",
+            "providers: {} # comment\n",
+            "# keep\nother: 1\nproviders: {}\n",
+        ] {
+            let added = edit_provider(text, "p", Some(&provider())).unwrap();
+            assert_eq!(providers(&parse(&added).unwrap()).unwrap().len(), 1);
+            assert!(
+                !added.contains("providers: {}"),
+                "header should be normalized to block style: {added}"
+            );
+            let removed = edit_provider(&added, "p", None).unwrap();
+            assert!(
+                parse(&removed).unwrap()["providers"].is_mapping(),
+                "{removed}"
+            );
+            assert!(edit_provider(&removed, "p", Some(&provider())).is_ok());
+        }
+        // A flow mapping that actually holds entries stays rejected.
+        assert!(edit_provider("providers: {p: {apiKey: k}}\n", "q", Some(&provider())).is_err());
     }
 
     #[test]

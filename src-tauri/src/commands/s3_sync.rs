@@ -49,8 +49,12 @@ impl SyncBackend for S3Backend {
     async fn check_connection(settings: &S3SyncSettings) -> Result<(), AppError> {
         s3_sync_service::check_connection(settings).await
     }
-    async fn upload(db: &Database, settings: &mut S3SyncSettings) -> Result<Value, AppError> {
-        s3_sync_service::upload(db, settings).await
+    async fn upload(
+        db: &Database,
+        settings: &mut S3SyncSettings,
+        allow_plaintext_overwrite: bool,
+    ) -> Result<Value, AppError> {
+        s3_sync_service::upload(db, settings, allow_plaintext_overwrite).await
     }
     async fn download(db: &Database, settings: &mut S3SyncSettings) -> Result<Value, AppError> {
         s3_sync_service::download(db, settings).await
@@ -69,8 +73,11 @@ pub async fn s3_test_connection(
 }
 
 #[tauri::command]
-pub async fn s3_sync_upload(state: State<'_, AppState>) -> Result<Value, String> {
-    sync_support::sync_upload::<S3Backend>(&state).await
+pub async fn s3_sync_upload(
+    state: State<'_, AppState>,
+    #[allow(non_snake_case)] allowPlaintextOverwrite: Option<bool>,
+) -> Result<Value, String> {
+    sync_support::sync_upload::<S3Backend>(&state, allowPlaintextOverwrite.unwrap_or(false)).await
 }
 
 #[tauri::command]

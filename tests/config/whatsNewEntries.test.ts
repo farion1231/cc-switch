@@ -5,8 +5,7 @@ import {
   type WhatsNewLanguage,
 } from "@/lib/whatsNew";
 
-// 规则见 src/whats-new/README.md：弹窗只放几句话，详细内容去官网看
-const MAX_ITEMS = 4;
+// 规则见 src/whats-new/README.md：条数不限，每条一句话，详细内容去官网看
 const MAX_LENGTH: Record<WhatsNewLanguage, number> = {
   zh: 40,
   "zh-TW": 40,
@@ -40,9 +39,6 @@ function problemsOf(path: string, data: unknown): string[] {
   }
   if (!Array.isArray(entry.items)) {
     return [...problems, `${name}: "items" must be an array`];
-  }
-  if (entry.items.length > MAX_ITEMS) {
-    problems.push(`${name}: at most ${MAX_ITEMS} items`);
   }
   entry.items.forEach((item: unknown, index) => {
     const where = `${name} items[${index}]`;

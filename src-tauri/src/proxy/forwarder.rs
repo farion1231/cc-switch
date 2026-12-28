@@ -9,6 +9,7 @@ mod headers;
 mod managed_auth;
 mod opencode;
 mod request_body;
+mod request_compression;
 mod response_check;
 mod send;
 
@@ -40,10 +41,13 @@ use super::{
     types::{
         CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig,
     },
+    upstream_stream_mode::{self, UpstreamStreamMode, UpstreamWire},
     ProxyError,
 };
 use crate::commands::{CodexOAuthState, CopilotAuthState, XaiOAuthState};
 use crate::provider_kind::{is_copilot_url, ProviderKind};
+#[cfg(test)]
+use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::proxy::providers::copilot_auth::{CopilotAuthError, CopilotAuthManager};
 use crate::proxy::providers::copilot_model_map::{
     transport_for, CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
@@ -77,6 +81,7 @@ pub enum CodexUpstreamFormat {
     NativeResponses,
     ChatCompletions,
     Anthropic,
+    GeminiNative,
 }
 
 pub struct ForwardResult {
@@ -211,6 +216,8 @@ pub struct RequestForwarder {
     privacy_filter: PrivacyFilterConfig,
     #[cfg(test)]
     test_copilot_auth: Option<Arc<RwLock<CopilotAuthManager>>>,
+    #[cfg(test)]
+    pub(super) test_codex_oauth: Option<(Arc<CodexOAuthManager>, String)>,
     pub(crate) copilot_auto_sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
 }
 
@@ -375,6 +382,8 @@ impl RequestForwarder {
             privacy_filter: PrivacyFilterConfig::default(),
             #[cfg(test)]
             test_copilot_auth: None,
+            #[cfg(test)]
+            test_codex_oauth: None,
             copilot_auto_sessions: Arc::new(
                 super::copilot_auto_session::AutoSessionManager::default(),
             ),
@@ -951,10 +960,14 @@ impl RequestForwarder {
                     };
 
                     // 检测是否需要触发整流器（上游为 Anthropic Messages 的供应商）
-                    let is_anthropic_provider = uses_anthropic_rectifiers(
+                    let provider_type =
                         matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-                            .then(|| ClaudeAdapter::new().provider_type(provider)),
-                    );
+                            .then(|| ClaudeAdapter::new().provider_type(provider));
+                    let is_anthropic_provider = uses_anthropic_rectifiers(provider_type);
+                    // OpenRouter 的 /v1/messages 同样是 Anthropic Messages 透传：
+                    // budget/disabled 整流（关键词匹配 + 可整流才重试）一并放行，
+                    // 签名整流仍只走 uses_anthropic_rectifiers 的原门控。
+                    let thinking_rectifier_provider = thinking_rectifiers_allowed(provider_type);
                     let mut signature_rectifier_non_retryable_client_error = false;
 
                     if self.media_retry_should_trigger(
@@ -1279,9 +1292,10 @@ impl RequestForwarder {
                         }
                     }
 
-                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商）；
+                    // 检测是否需要触发 budget 整流器（上游为 Anthropic Messages 的供应商，
+                    // 以及透传该协议的 OpenRouter）；
                     // 上游拒绝关思考（#8887、#9671）也走这条重试路径
-                    if is_anthropic_provider {
+                    if thinking_rectifier_provider {
                         let error_message = extract_error_message(&e);
                         let budget_hit = should_rectify_thinking_budget(
                             error_message.as_deref(),
@@ -1518,8 +1532,31 @@ impl RequestForwarder {
         } = *attempt;
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
+
+        // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
+        // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
+        let stream_mode = UpstreamStreamMode::for_provider(provider)
+            .filter(|_| upstream_stream_mode::is_conversation_endpoint(app_type, endpoint));
+        let client_streaming = upstream_stream_mode::client_wants_streaming(endpoint, &body);
+        let mut body = body;
+        let stream_mode_endpoint;
+        let endpoint: &str = match stream_mode {
+            Some(mode) => {
+                stream_mode_endpoint =
+                    upstream_stream_mode::rewrite_request(mode, app_type, endpoint, &mut body);
+                &stream_mode_endpoint
+            }
+            None => endpoint,
+        };
+
         // 使用适配器提取 base_url
         let mut base_url = adapter.extract_base_url(provider)?;
+        #[cfg(test)]
+        if provider.is_codex_oauth() {
+            if let Some((_, test_base_url)) = &self.test_codex_oauth {
+                base_url = test_base_url.clone();
+            }
+        }
 
         let is_full_url = provider
             .meta
@@ -1545,11 +1582,16 @@ impl RequestForwarder {
                 && super::providers::should_convert_codex_responses_to_anthropic(
                     provider, endpoint,
                 );
+        let mut codex_responses_to_gemini_native =
+            matches!(app_type, AppType::Codex | AppType::GrokBuild)
+                && super::providers::should_convert_codex_responses_to_gemini_native(
+                    provider, endpoint,
+                );
         let mut copilot_endpoint_override: Option<String> = None;
         let codex_official_auth_passthrough = matches!(app_type, AppType::Codex)
             && super::providers::is_codex_official_provider(provider);
         let codex_stack_request = self.stack_request && matches!(app_type, AppType::Codex);
-        let mut quota_token = None;
+        let mut quota_request = None;
 
         if codex_official_auth_passthrough {
             // 暂停使用官方登录时 Codex 带的是占位 Key，没有官方凭据可透传：本地拒绝并说明
@@ -1604,7 +1646,7 @@ impl RequestForwarder {
                 })?;
                 let request_model = body.get("model").and_then(|value| value.as_str());
                 super::codex_quota_protection::admit(token, headers, request_model).await?;
-                quota_token = Some(token);
+                quota_request = Some((token, request_model.map(str::to_owned)));
             }
         }
 
@@ -1650,21 +1692,22 @@ impl RequestForwarder {
         // injection site below). It has to be derived here: `mapped_body` is moved
         // by the format conversion further down.
         //
-        // Only that upstream consumes it, and only when the client neither sent
+        // Only OpenCode and Command Code consume it, and only when the client neither sent
         // `x-opencode-session` nor supplied a session id, so guard the work: the
         // digest serialises the system prompt plus the first user message, which
         // routinely carry files and images and can reach megabytes. The host check
         // uses `base_url` - none of the URL-construction branches below rewrites the
         // authority (the only one that replaces the host wholesale is Copilot's
-        // dynamic endpoint, which points at GitHub, never opencode.ai).
+        // dynamic endpoint, which points at GitHub, never at either gateway).
         let base_url_host = base_url
             .parse::<http::Uri>()
             .ok()
             .and_then(|u| u.authority().map(|a| a.to_string()));
-        let opencode_conversation_fingerprint = if !self.session_client_provided
+        let gateway_conversation_fingerprint = if !self.session_client_provided
             && !headers.contains_key("x-opencode-session")
             && native_session_header(headers).is_none()
-            && is_opencode_upstream(base_url_host.as_deref())
+            && (is_opencode_upstream(base_url_host.as_deref())
+                || is_command_code_upstream(base_url_host.as_deref()))
         {
             conversation_fingerprint(&mapped_body)
         } else {
@@ -1836,12 +1879,15 @@ impl RequestForwarder {
             copilot_endpoint_override = Some(transport.endpoint);
             codex_responses_to_chat = matches!(transport.protocol, CopilotProtocol::Chat);
             codex_responses_to_anthropic = false;
+            codex_responses_to_gemini_native = false;
         }
 
         let codex_upstream_format = if matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && super::providers::is_codex_responses_endpoint(endpoint)
         {
-            Some(if codex_responses_to_anthropic {
+            Some(if codex_responses_to_gemini_native {
+                CodexUpstreamFormat::GeminiNative
+            } else if codex_responses_to_anthropic {
                 CodexUpstreamFormat::Anthropic
             } else if codex_responses_to_chat {
                 CodexUpstreamFormat::ChatCompletions
@@ -1933,6 +1979,19 @@ impl RequestForwarder {
                 .as_ref()
                 .and_then(|meta| meta.impersonate_claude_code)
                 == Some(true);
+        // Gemini Native embeds the model id in the request URL, so resolve the
+        // provider's upstream model before building `effective_endpoint` and `url`.
+        if codex_responses_to_gemini_native {
+            if !self.keeps_resolved_model() {
+                super::providers::apply_codex_upstream_model(provider, &mut mapped_body);
+            }
+            if split_endpoint_and_query(endpoint).0.ends_with("/compact") {
+                super::providers::transform_codex_gemini::prepare_standalone_compaction(
+                    &mut mapped_body,
+                )?;
+            }
+        }
+
         let (effective_endpoint, passthrough_query) =
             if let Some(copilot_endpoint) = copilot_endpoint_override.as_deref() {
                 rewrite_codex_endpoint_for_copilot(endpoint, copilot_endpoint)
@@ -1940,6 +1999,8 @@ impl RequestForwarder {
                 rewrite_codex_responses_endpoint_to_chat(endpoint)
             } else if codex_responses_to_anthropic {
                 rewrite_codex_responses_endpoint_to_anthropic(endpoint)
+            } else if codex_responses_to_gemini_native {
+                rewrite_codex_responses_endpoint_to_gemini_native(endpoint, &mapped_body)
             } else if needs_transform && adapter.name() == "Claude" {
                 let api_format = resolved_claude_api_format
                     .as_deref()
@@ -1974,7 +2035,9 @@ impl RequestForwarder {
                 "/chat/completions" | "/responses" | "/responses/compact"
             );
 
-        let url = if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native")) {
+        let url = if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native"))
+            || codex_responses_to_gemini_native
+        {
             super::gemini_url::resolve_gemini_native_url(
                 &base_url,
                 &effective_endpoint,
@@ -2026,7 +2089,10 @@ impl RequestForwarder {
         let mut codex_anthropic_one_m = false;
 
         // 转换请求体（如果需要）
-        privacy_dirty |= codex_responses_to_chat || codex_responses_to_anthropic || needs_transform;
+        privacy_dirty |= codex_responses_to_chat
+            || codex_responses_to_anthropic
+            || codex_responses_to_gemini_native
+            || needs_transform;
         let mut request_body = if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
@@ -2064,6 +2130,17 @@ impl RequestForwarder {
                 super::providers::codex_chat_common::fill_gemini_thought_signature_fallback(
                     &mut chat_body,
                 );
+            // Gemini 经 Chat 网关时工具参数落到只认字符串 enum 的旧字段，布尔 enum 会让整轮 400
+            // （#9168 / #10032）。只对 Gemini 模型改写，其他模型的工具定义逐字节不变。
+            let gemini_schema_tools =
+                super::providers::transform_codex_chat_gemini_schema::adapt_chat_tools_for_gemini(
+                    &mut chat_body,
+                );
+            if gemini_schema_tools > 0 {
+                log::debug!(
+                    "[Codex] Dropped non-string enums from {gemini_schema_tools} tool schema(s) for a Gemini model"
+                );
+            }
             if signature_fallbacks > 0 {
                 log::debug!(
                     "[Codex] Filled {signature_fallbacks} missing Gemini thought signature(s) with the skip placeholder"
@@ -2130,6 +2207,14 @@ impl RequestForwarder {
                 &codex_anthropic_cache_config(&self.optimizer_config),
             );
             anthropic_body
+        } else if codex_responses_to_gemini_native {
+            super::providers::transform_codex_gemini::responses_request_to_gemini_with_shadow(
+                mapped_body,
+                Some(self.gemini_shadow.as_ref()),
+                Some(&provider.id),
+                self.session_client_provided
+                    .then_some(self.session_id.as_str()),
+            )?
         } else if needs_transform {
             if adapter.name() == "Claude" {
                 let api_format = resolved_claude_api_format
@@ -2171,6 +2256,7 @@ impl RequestForwarder {
         if matches!(app_type, AppType::Codex)
             && !codex_responses_to_chat
             && !codex_responses_to_anthropic
+            && !codex_responses_to_gemini_native
         {
             if codex_official_auth_passthrough {
                 if super::providers::codex_compaction::scrub_ccswitch_state_for_official(
@@ -2182,14 +2268,27 @@ impl RequestForwarder {
                         provider.id
                     );
                 }
-            } else if super::providers::codex_compaction::prepare_native_third_party_request(
-                &mut request_body,
-            ) {
-                privacy_dirty = true;
-                log::debug!(
-                    "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
-                    provider.id
+            } else {
+                if super::providers::codex_compaction::prepare_native_third_party_request(
+                    &mut request_body,
+                ) {
+                    privacy_dirty = true;
+                    log::debug!(
+                        "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
+
+                // 只去掉编号，内容没变，不用再过一遍隐私过滤。
+                let stripped = super::providers::codex_compaction::strip_converted_reasoning_ids(
+                    &mut request_body,
                 );
+                if stripped > 0 {
+                    log::debug!(
+                        "[Codex] Dropped {stripped} converted reasoning id(s) for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
             }
 
             // Kimi 会在工具调用后再吐一条空助手消息，下一轮又拒收这段历史；DeepSeek 同样
@@ -2252,6 +2351,7 @@ impl RequestForwarder {
         if matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && !codex_responses_to_chat
             && !codex_responses_to_anthropic
+            && !codex_responses_to_gemini_native
             && (!provider.is_github_copilot() || is_copilot_codex_responses)
         {
             privacy_dirty |= apply_native_responses_request_compat(
@@ -2268,18 +2368,36 @@ impl RequestForwarder {
             provider,
             codex_responses_to_chat,
             codex_responses_to_anthropic,
-        ) && super::providers::strip_codex_openai_only_request_fields(&mut request_body)
-        {
-            log::debug!(
-                "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
-                provider.id
-            );
+            codex_responses_to_gemini_native,
+        ) {
+            if super::providers::strip_codex_openai_only_request_fields(&mut request_body) {
+                log::debug!(
+                    "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
+                    provider.id
+                );
+            }
+            // 本地压缩的 `tools: []` + `tool_choice: "auto"` 会被严格的上游拒绝（#10850）。
+            // 官方和 ChatGPT 托管账号不进这里；带工具的请求逐字节不变。
+            if super::providers::is_codex_responses_endpoint(endpoint)
+                && super::providers::codex_compaction::drop_auto_tool_choice_without_tools(
+                    &mut request_body,
+                )
+            {
+                log::debug!(
+                    "[Codex] Dropped tool_choice from a request without tools (provider={})",
+                    provider.id
+                );
+            }
         }
 
-        // Stack 请求发往拒收托管 `web_search` 的原生 Responses 上游：去掉这个工具，和 Chat、
-        // Anthropic 转换丢掉托管工具是同一件事。只对 Stack 请求、只对名单上的上游生效；
+        // Stack 请求发往禁用或拒收托管 `web_search` 的原生 Responses 上游时，去掉这个工具，
+        // 和 Chat、Anthropic 转换丢掉托管工具是同一件事。仅检查 Stack 成员的配置和兼容性规则；
         // 路由请求和其他 Stack 请求逐字节不变。
-        if codex_stack_request && !codex_responses_to_chat && !codex_responses_to_anthropic {
+        if codex_stack_request
+            && !codex_responses_to_chat
+            && !codex_responses_to_anthropic
+            && !codex_responses_to_gemini_native
+        {
             let request_model = request_body
                 .get("model")
                 .and_then(|model| model.as_str())
@@ -2362,15 +2480,31 @@ impl RequestForwarder {
             &filtered_body,
             self.session_client_provided,
         );
-        let request_is_streaming =
-            is_streaming_request(&effective_endpoint, &filtered_body, headers);
+        // 选了模式时以它为准：客户端的 `Accept: text/event-stream` 头会原样带给
+        // 上游，不能让它把强制非流式的请求又算成流式（超时按流式首包算）。
+        let request_is_streaming = match stream_mode {
+            Some(mode) => mode.upstream_streaming(),
+            None => is_streaming_request(&effective_endpoint, &filtered_body, headers),
+        };
+        // 还原响应要读正文，压缩过的上游响应省得再解一遍。
         let force_identity_encoding = needs_transform
             || codex_responses_to_chat
             || codex_responses_to_anthropic
-            || request_is_streaming;
+            || codex_responses_to_gemini_native
+            || request_is_streaming
+            || stream_mode.is_some();
+        let stream_mode_wire = stream_mode.and_then(|_| {
+            stream_mode_wire(
+                app_type,
+                resolved_claude_api_format.as_deref(),
+                codex_upstream_format,
+                &effective_endpoint,
+            )
+        });
 
         // Codex OAuth 需要注入的 ChatGPT-Account-Id（在动态 token 获取期间填充）
         let mut codex_oauth_account_id: Option<String> = None;
+        let mut codex_oauth_retry_ctx: Option<(String, String)> = None;
         let mut should_send_codex_oauth_session_headers = false;
 
         // 获取认证头（提前准备，用于内联替换），同时保留仅用于日志脱敏的
@@ -2388,10 +2522,12 @@ impl RequestForwarder {
 
             // Codex OAuth 特殊处理：从 CodexOAuthManager 获取真实 access_token
             if auth.strategy == AuthStrategy::CodexOAuth {
-                let (token, account_id) = self.codex_oauth_access_token(provider).await?;
-                auth = AuthInfo::new(token, AuthStrategy::CodexOAuth);
+                let resolved = self.codex_oauth_access_token(provider).await?;
+                codex_oauth_retry_ctx =
+                    Some((resolved.local_account_id, resolved.access_token.clone()));
+                auth = AuthInfo::new(resolved.access_token, AuthStrategy::CodexOAuth);
                 should_send_codex_oauth_session_headers = true;
-                codex_oauth_account_id = account_id;
+                codex_oauth_account_id = resolved.chatgpt_account_id;
             }
 
             // xAI OAuth: resolve a managed account token immediately before
@@ -2474,25 +2610,31 @@ impl RequestForwarder {
         // 2) Session header: without `x-opencode-session` the gateway answers
         //    400 MissingSessionID. Pass it through when the client already sends
         //    one, otherwise send the most stable identity we have
-        //    (`pick_opencode_session`) - a native client header, the client's
+        //    (`pick_gateway_session`) - a native client header, the client's
         //    session id, the conversation fingerprint, or the generated id.
+        let gateway_session = || {
+            pick_gateway_session(
+                native_session_header(headers),
+                self.session_client_provided
+                    .then_some(self.session_id.as_str()),
+                gateway_conversation_fingerprint.as_deref(),
+                &self.session_id,
+            )
+        };
         if is_opencode_upstream(upstream_host.as_deref())
             && !headers.contains_key("x-opencode-session")
         {
-            let client_id = self
-                .session_client_provided
-                .then_some(self.session_id.as_str());
-            if let Some(session) = pick_opencode_session(
-                native_session_header(headers),
-                client_id,
-                opencode_conversation_fingerprint.as_deref(),
-                &self.session_id,
-            ) {
+            if let Some(session) = gateway_session() {
                 if let Ok(value) = http::HeaderValue::from_str(&session) {
                     auth_headers.push((http::HeaderName::from_static("x-opencode-session"), value));
                 }
             }
         }
+        // Command Code has the same rule under another name, filled in below once
+        // the outbound headers are final.
+        let command_code_session = is_command_code_upstream(upstream_host.as_deref())
+            .then(gateway_session)
+            .flatten();
 
         let should_send_anthropic_headers = adapter.name() == "Claude"
             && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
@@ -2510,11 +2652,9 @@ impl RequestForwarder {
             codex_official_auth_passthrough,
             codex_impersonate_claude_code,
             codex_responses_to_anthropic,
-            codex_responses_to_chat,
-            codex_stack_request,
+            codex_responses_to_gemini_native,
             codex_unmanaged_upstream: matches!(app_type, AppType::Codex)
                 && !provider.is_codex_oauth(),
-            effective_endpoint: &effective_endpoint,
             force_identity_encoding,
             is_copilot,
             custom_user_agent,
@@ -2566,6 +2706,16 @@ impl RequestForwarder {
             is_copilot,
         );
 
+        if matches!(app_type, AppType::Agy) {
+            apply_agy_row_headers(
+                &mut ordered_headers,
+                crate::proxy::providers::agy::upstream_headers(provider),
+            );
+        }
+
+        // After the user's own header overrides, so a session id set there wins.
+        fill_command_code_session(&mut ordered_headers, command_code_session);
+
         // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
         if let Some(ref account_id) = codex_oauth_account_id {
             if let Ok(value) = http::HeaderValue::from_str(account_id) {
@@ -2599,14 +2749,34 @@ impl RequestForwarder {
             short_value_hash(Some(&filtered_body))
         );
 
-        // 序列化后释放工作副本；只有带着上游签发状态的流式请求，判流内拒绝时还要用请求体。
-        let opaque_state_request = (matches!(app_type, AppType::Codex | AppType::GrokBuild)
+        // 序列化后释放工作副本；仅在两条互斥的恢复路径上保留 `filtered_body`：
+        // - Claude→Responses 带可选采样参数时，400/422 拒参可同路由去参重试一次；
+        // - Codex/GrokBuild 带上游签发状态的流式请求，判流内拒绝时还要用请求体。
+        let (mut optional_param_retry, opaque_state_request) = if adapter.name() == "Claude"
+            && resolved_claude_api_format.as_deref() == Some("openai_responses")
+            && (filtered_body.get("temperature").is_some() || filtered_body.get("top_p").is_some())
+        {
+            (Some((filtered_body, ordered_headers.clone())), None)
+        } else if matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && !codex_responses_to_chat
             && !codex_responses_to_anthropic
             && request_is_streaming
             && self.rectifier_config.enabled
-            && carries_opaque_state(&filtered_body))
-        .then_some(filtered_body);
+            && carries_opaque_state(&filtered_body)
+        {
+            (None, Some(filtered_body))
+        } else {
+            (None, None)
+        };
+
+        let codex_oauth_retry = codex_oauth_retry_ctx.map(|(account_id, failed_token)| {
+            (
+                account_id,
+                failed_token,
+                ordered_headers.clone(),
+                body_bytes.clone(),
+            )
+        });
 
         let preserve_exact_header_case = should_preserve_exact_header_case(
             adapter.name(),
@@ -2615,7 +2785,7 @@ impl RequestForwarder {
             is_copilot,
         );
 
-        let response = self
+        let mut response = self
             .send_upstream(
                 &url,
                 &target_for_log,
@@ -2629,10 +2799,108 @@ impl RequestForwarder {
             )
             .await?;
 
+        if response.status() == http::StatusCode::UNAUTHORIZED {
+            if let Some((local_account_id, failed_token, mut retry_headers, retry_body)) =
+                codex_oauth_retry
+            {
+                if let Some((new_token, new_account_id)) = self
+                    .refresh_codex_oauth_token_after_401(&local_account_id, &failed_token)
+                    .await?
+                {
+                    let bearer = http::HeaderValue::from_str(&format!("Bearer {new_token}"))
+                        .map_err(|e| {
+                            ProxyError::AuthError(format!(
+                                "Invalid refreshed Codex OAuth token header: {e}"
+                            ))
+                        })?;
+                    let account_header = new_account_id
+                        .as_deref()
+                        .and_then(|id| http::HeaderValue::from_str(id).ok());
+
+                    retry_headers.insert(http::header::AUTHORIZATION, bearer.clone());
+                    if let Some(ref account_value) = account_header {
+                        retry_headers.insert("chatgpt-account-id", account_value.clone());
+                    }
+                    if let Some((_, ref mut opt_headers)) = optional_param_retry {
+                        opt_headers.insert(http::header::AUTHORIZATION, bearer);
+                        if let Some(ref account_value) = account_header {
+                            opt_headers.insert("chatgpt-account-id", account_value.clone());
+                        }
+                    }
+
+                    reject_proxy_placeholder_for_managed_account_upstream(&url, &retry_headers)?;
+                    log::info!(
+                        "[CodexOAuth] 上游 401 已失效旧 access_token 并刷新重试一次（account={local_account_id}）"
+                    );
+                    response = self
+                        .send_upstream(
+                            &url,
+                            &target_for_log,
+                            method,
+                            retry_headers,
+                            extensions,
+                            retry_body,
+                            request_is_streaming,
+                            preserve_exact_header_case,
+                            auto_deadline,
+                        )
+                        .await?;
+                }
+            }
+        }
+
         // Official responses (errors included) carry the account's usage headers;
         // they feed the next request's quota check without an extra lookup.
-        if let Some(token) = quota_token {
-            super::codex_quota_protection::observe_response(token, headers, response.headers());
+        if let Some((token, request_model)) = &quota_request {
+            super::codex_quota_protection::observe_response(
+                token,
+                headers,
+                request_model.as_deref(),
+                response.headers(),
+            );
+        }
+
+        // Some Responses gateways reject optional sampling fields; strip the
+        // named field and retry the same route once before normal response handling.
+        if let Some((mut retry_body, retry_headers)) = optional_param_retry {
+            if matches!(response.status().as_u16(), 400 | 422) {
+                let err = upstream_error(response, auto_deadline).await?;
+                let field = match &err {
+                    ProxyError::UpstreamError { status, body } => {
+                        rejected_optional_sampling_param(*status, body.as_deref())
+                    }
+                    _ => None,
+                }
+                .filter(|field| {
+                    retry_body
+                        .as_object_mut()
+                        .is_some_and(|object| object.remove(*field).is_some())
+                });
+                let Some(field) = field else {
+                    return Err(err);
+                };
+                log::warn!(
+                    "[{tag}] upstream rejected optional parameter {field}; retrying once without it"
+                );
+                let retry_bytes = serde_json::to_vec(&retry_body).map_err(|error| {
+                    ProxyError::Internal(format!(
+                        "Failed to serialize optional-parameter retry body: {error}"
+                    ))
+                })?;
+                response = self
+                    .send_upstream(
+                        &url,
+                        &target_for_log,
+                        method,
+                        retry_headers,
+                        extensions,
+                        retry_bytes,
+                        request_is_streaming,
+                        preserve_exact_header_case,
+                        auto_deadline,
+                    )
+                    .await?;
+            }
         }
 
         // 检查响应状态
@@ -2666,6 +2934,15 @@ impl RequestForwarder {
                     auto_deadline,
                 )
                 .await?;
+            if let Some(wire) = stream_mode_wire {
+                response = upstream_stream_mode::restore_client_shape(
+                    response,
+                    client_streaming,
+                    wire,
+                    Some(self.non_streaming_timeout),
+                )
+                .await?;
+            }
             if let Some(route) = auto_route {
                 if route.compaction {
                     let sessions = self.copilot_auto_sessions.clone();
@@ -2680,7 +2957,7 @@ impl RequestForwarder {
             }
             Ok((response, resolved_claude_api_format, outbound_model))
         } else {
-            Err(upstream_error(response).await?)
+            Err(upstream_error(response, auto_deadline).await?)
         }
     }
 
@@ -2732,6 +3009,37 @@ impl RequestForwarder {
     }
 }
 
+/// 选了上游流式模式的对话请求实际发出的协议，决定成功响应怎么还原。
+fn stream_mode_wire(
+    app_type: &AppType,
+    resolved_claude_api_format: Option<&str>,
+    codex_upstream_format: Option<CodexUpstreamFormat>,
+    effective_endpoint: &str,
+) -> Option<UpstreamWire> {
+    if let Some(api_format) = resolved_claude_api_format {
+        return UpstreamWire::from_claude_api_format(api_format);
+    }
+    if let Some(format) = codex_upstream_format {
+        return Some(match format {
+            CodexUpstreamFormat::NativeResponses => UpstreamWire::OpenAiResponses,
+            CodexUpstreamFormat::ChatCompletions => UpstreamWire::OpenAiChat,
+            CodexUpstreamFormat::Anthropic => UpstreamWire::AnthropicMessages,
+            CodexUpstreamFormat::GeminiNative => UpstreamWire::GeminiNative,
+        });
+    }
+    match app_type {
+        AppType::Gemini => Some(UpstreamWire::GeminiNative),
+        AppType::Codex | AppType::GrokBuild
+            if split_endpoint_and_query(effective_endpoint)
+                .0
+                .ends_with("/chat/completions") =>
+        {
+            Some(UpstreamWire::OpenAiChat)
+        }
+        _ => None,
+    }
+}
+
 /// 检测 Provider 是否为 Bedrock（通过 CLAUDE_CODE_USE_BEDROCK 环境变量判断）
 fn is_bedrock_provider(provider: &Provider) -> bool {
     provider
@@ -2760,6 +3068,14 @@ fn uses_anthropic_rectifiers(provider_type: Option<ProviderType>) -> bool {
         provider_type,
         Some(ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::GitHubCopilot)
     )
+}
+
+/// budget/disabled 整流的供应商门控：除签名整流的原门控外，额外放行 OpenRouter。
+/// OpenRouter 以 Anthropic Messages 透传 `/v1/messages`，其常开思考模型拒绝
+/// `thinking: disabled`（如返回 "Reasoning is mandatory … cannot be disabled"），
+/// 与原生 Anthropic 供应商走同一条关键词匹配 + 可整流才重试的路径。
+fn thinking_rectifiers_allowed(provider_type: Option<ProviderType>) -> bool {
+    uses_anthropic_rectifiers(provider_type) || provider_type == Some(ProviderType::OpenRouter)
 }
 
 #[cfg(test)]

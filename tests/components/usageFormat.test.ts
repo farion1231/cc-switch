@@ -24,7 +24,6 @@ import {
   getLocaleFromLanguage,
   joinNames,
   joinClauses,
-  sumSpeedTotals,
   USD_DISPLAY,
 } from "@/components/usage/format";
 
@@ -246,14 +245,14 @@ describe("usage format helpers", () => {
     expect(formatTokensPerSecond(null)).toBeNull();
   });
 
-  it("estimates speed for session-log requests from the whole duration", () => {
+  it("estimates speed for session-log requests, minus the first token when it can be inferred", () => {
     expect(SPEED_ESTIMATE_MIN_OUTPUT_TOKENS).toBe(200);
     const session = {
       outputTokens: 1_800,
       latencyMs: 20_000,
       dataSource: "session_log",
     };
-    // 1800 token / 20 s，等首字的时间也算在内
+    // 推不出首字：1800 token / 20 s，等首字的时间也算在内
     expect(getEstimatedTokensPerSecond(session)).toBe(90);
     expect(formatEstimatedTokensPerSecond(session)).toBe("90");
     // 估算的不算精确速度
@@ -261,21 +260,46 @@ describe("usage format helpers", () => {
     expect(
       getEstimatedTokensPerSecond({ ...session, dataSource: "codex_session" }),
     ).toBe(90);
+    // 推出了首字的 Claude Code / Codex：1800 token / (20 − 5) s，仍不当成精确速度
+    const withFirstToken = { ...session, firstTokenMs: 5_000 };
+    expect(getEstimatedTokensPerSecond(withFirstToken)).toBe(120);
     expect(
       getEstimatedTokensPerSecond({
-        ...session,
-        dataSource: "kimi_session",
-        firstTokenMs: 4_000,
+        ...withFirstToken,
+        dataSource: "codex_session",
       }),
-    ).toBe(90);
-    // 推出了首字的会话日志：仍按整段耗时估，不当成精确速度
-    const withFirstToken = { ...session, firstTokenMs: 4_000 };
-    expect(getEstimatedTokensPerSecond(withFirstToken)).toBe(90);
+    ).toBe(120);
     expect(getOutputTokensPerSecond(withFirstToken)).toBeNull();
-    expect(sumSpeedTotals([withFirstToken])).toEqual({
-      outputTokens: 0,
-      generationMs: 0,
-    });
+    // 减完只剩不到 100ms：不可信，退回整段耗时
+    expect(
+      getEstimatedTokensPerSecond({ ...session, firstTokenMs: 19_950 }),
+    ).toBe(90);
+  });
+
+  it.each(["agy_session", "kimi_session"])(
+    "keeps the first-token wait in the estimated speed of %s",
+    (dataSource) => {
+      // Antigravity 的首字含整段隐藏思考，减了会虚高；其他来源没核实过
+      expect(
+        getEstimatedTokensPerSecond({
+          outputTokens: 1_800,
+          latencyMs: 20_000,
+          firstTokenMs: 19_000,
+          dataSource,
+        }),
+      ).toBe(90);
+    },
+  );
+
+  it("still requires a plausible whole duration when a first token is known", () => {
+    expect(
+      getEstimatedTokensPerSecond({
+        outputTokens: 199,
+        latencyMs: 20_000,
+        firstTokenMs: 5_000,
+        dataSource: "session_log",
+      }),
+    ).toBeNull();
   });
 
   it("formats first-token time in seconds", () => {
@@ -314,22 +338,8 @@ describe("usage format helpers", () => {
   });
 
   it("aggregates speed as total output over total generation time, not a mean of rates", () => {
-    const logs = [
-      // 1000 token / 10 s = 100 tok/s
-      { outputTokens: 1_000, latencyMs: 11_000, firstTokenMs: 1_000 },
-      // 200 token / 0.5 s = 400 tok/s（逐条平均会被它拉高）
-      { outputTokens: 200, latencyMs: 1_500, firstTokenMs: 1_000 },
-      // 不计：输出不到 100
-      { outputTokens: 50, latencyMs: 1_100, firstTokenMs: 1_000 },
-      // 不计：没有首字
-      { outputTokens: 5_000, latencyMs: 9_000 },
-    ];
-    const totals = sumSpeedTotals(logs);
-    expect(totals).toEqual({ outputTokens: 1_200, generationMs: 10_500 });
-    const tps = getAggregateTokensPerSecond(
-      totals.outputTokens,
-      totals.generationMs,
-    );
+    // 1000 token / 10 s 和 200 token / 0.5 s：逐条平均是 250，总量相除是 114.29
+    const tps = getAggregateTokensPerSecond(1_200, 10_500);
     expect(tps).toBeCloseTo(114.29, 2);
     expect(getAggregateTokensPerSecond(0, 0)).toBeNull();
     expect(getAggregateTokensPerSecond(500, 0)).toBeNull();
@@ -387,6 +397,19 @@ describe("display currency", () => {
     expect(
       resolveMoneyDisplay({ currency: "KRW", exchangeRates: { KRW: 0 } }),
     ).toEqual({ currency: "KRW", rate: 1325 });
+  });
+
+  it("converts baht with preset or saved rates", () => {
+    expect(resolveMoneyDisplay({ currency: "THB" })).toEqual({
+      currency: "THB",
+      rate: 33.5,
+    });
+    const thb = resolveMoneyDisplay({
+      currency: "THB",
+      exchangeRates: { THB: 34 },
+    });
+    expect(thb).toEqual({ currency: "THB", rate: 34 });
+    expect(formatMoney(2, 2, thb)).toBe("฿68.00");
   });
 
   it("falls back to USD and the preset rate for unusable settings", () => {

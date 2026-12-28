@@ -1,6 +1,7 @@
 use serde_json::{json, Map, Value};
 
-// 穷举上游可能的 reasoning 回传字段，优先级：reasoning_content > reasoning(字符串/对象) > reasoning_details。
+// 穷举上游可能的 reasoning 回传字段，优先级：reasoning_content > reasoning(字符串/对象) > reasoning_text > reasoning_details。
+// reasoning_text 是 GitHub Copilot `/chat/completions` 的思考字段（#10242）。
 // 不依赖 provider meta 的 outputFormat 声明，因此对各家 Chat 兼容接口都能兜底提取。
 pub(crate) fn extract_reasoning_field_text(value: &Value) -> Option<String> {
     for key in ["reasoning_content", "reasoning"] {
@@ -18,6 +19,12 @@ pub(crate) fn extract_reasoning_field_text(value: &Value) -> Option<String> {
                     return Some(text.to_string());
                 }
             }
+        }
+    }
+
+    if let Some(text) = value.get("reasoning_text").and_then(|v| v.as_str()) {
+        if !text.is_empty() {
+            return Some(text.to_string());
         }
     }
 

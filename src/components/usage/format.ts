@@ -38,6 +38,7 @@ export const DISPLAY_CURRENCIES = [
   "TWD",
   "TRY",
   "KRW",
+  "THB",
 ] as const;
 
 export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
@@ -46,12 +47,22 @@ export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
  * 用户没填汇率、也还没自动取到时用的起点，按 2026-07~09 的报价取整。
  * KRW 按 2026-10-23 的参考报价取整（1 USD ≈ 1325 KRW）。
  * https://wise.com/au/currency-converter/usd-to-krw-rate/history/23-10-2026
+ * THB 按 2026-11-06 的美联储 H.10 报价取整（1 USD ≈ 33.5 THB）。
+ * https://fred.stlouisfed.org/series/DEXTHUS
  * 改这里只影响手填和自动都没值的用户。
  */
 export const DEFAULT_EXCHANGE_RATES: Record<
   Exclude<DisplayCurrency, "USD">,
   number
-> = { CNY: 6.8, EUR: 0.87, JPY: 158, TWD: 32, TRY: 48, KRW: 1325 };
+> = {
+  CNY: 6.8,
+  EUR: 0.87,
+  JPY: 158,
+  TWD: 32,
+  TRY: 48,
+  KRW: 1325,
+  THB: 33.5,
+};
 
 /** 汇率来源：自动获取（每日更新）或手动填写 */
 export const RATE_SOURCES = ["auto", "manual"] as const;
@@ -162,6 +173,7 @@ const CURRENCY_SYMBOL: Record<DisplayCurrency, string> = {
   TWD: "NT$",
   TRY: "₺",
   KRW: "₩",
+  THB: "฿",
 };
 
 /** 日元和韩元面额大，同一处少显示两位小数：$0.0012 → ¥0.19 */
@@ -355,8 +367,8 @@ export function getOutputTokensPerSecond(
 }
 
 /**
- * 估算速度的输出门槛。会话日志导入的请求没有首字计时，耗时是按日志时间戳估的、
- * 含首字等待；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
+ * 估算速度的输出门槛。会话日志导入的请求，耗时是按日志时间戳估的、含首字等待，
+ * 只有一部分减得掉；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
  */
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
 
@@ -375,7 +387,6 @@ export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
 /**
  * 这条请求能不能估速度（和后端 `speed_estimate_eligible_sql` 同口径）：会话日志导入、
  * 成功请求、输出不少于 200 token、估算耗时不短于 1 秒、估算速度不超过 10,000 tok/s。
- * 推出了首字的也照样按整段耗时算。
  */
 export function isSpeedEstimateEligible(
   log: OutputTokensPerSecondInput,
@@ -393,20 +404,61 @@ export function isSpeedEstimateEligible(
   );
 }
 
-/** 单条估算速度（tok/s）= 输出 token ÷ (估算耗时 / 1000)，含首字等待；不满足条件返回 null。 */
+/**
+ * 估算速度能减首字的来源：Claude Code 和 Codex 的首字从思考开始算，减掉的只是等待。
+ * 🔴 别的来源没核实过之前不要加：Antigravity 的首字含整段隐藏思考，而输出 token
+ * 也含思考，减了会虚高几十倍。
+ */
+const FIRST_TOKEN_DEDUCTIBLE_SOURCES: readonly unknown[] = [
+  "session_log",
+  "codex_session",
+];
+
+/**
+ * 估算的生成时间（毫秒）= 估算耗时 − 推出来的首字（和后端 `speed_estimate_generation_sql`
+ * 同口径）。推不出首字、来源不能减、或减完不合理时返回 null，由调用方改用整段耗时。
+ */
+function getEstimatedGenerationMs(
+  log: OutputTokensPerSecondInput,
+): number | null {
+  if (!FIRST_TOKEN_DEDUCTIBLE_SOURCES.includes(log.dataSource)) return null;
+  const outputTokens = parseFiniteNumber(log.outputTokens);
+  const latencyMs = parseFiniteNumber(log.latencyMs);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
+  if (
+    outputTokens == null ||
+    latencyMs == null ||
+    firstTokenMs == null ||
+    firstTokenMs < 0
+  ) {
+    return null;
+  }
+  const generationMs = latencyMs - firstTokenMs;
+  return generationMs >= SPEED_MIN_GENERATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * generationMs
+    ? generationMs
+    : null;
+}
+
+/**
+ * 单条估算速度（tok/s）= 输出 token ÷ 估算的生成时间；减不掉首字的用整段耗时，
+ * 含首字等待、偏低。不满足条件返回 null。
+ */
 export function getEstimatedTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
   if (!isSpeedEstimateEligible(log)) return null;
   const outputTokens = parseFiniteNumber(log.outputTokens) as number;
-  const latencyMs = parseFiniteNumber(log.latencyMs) as number;
-  const tps = outputTokens / (latencyMs / 1000);
+  const durationMs =
+    getEstimatedGenerationMs(log) ??
+    (parseFiniteNumber(log.latencyMs) as number);
+  const tps = outputTokens / (durationMs / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
 }
 
 /**
  * 汇总速度 = Σ输出 ÷ Σ生成时间（只算满足条件的请求），不是逐条平均——
- * 逐条平均会被短请求带歪。分子分母都来自后端汇总（或 [sumSpeedTotals]）。
+ * 逐条平均会被短请求带歪。分子分母都来自后端汇总。
  */
 export function getAggregateTokensPerSecond(
   outputTokens: unknown,
@@ -417,21 +469,6 @@ export function getAggregateTokensPerSecond(
   if (output == null || ms == null || output <= 0 || ms <= 0) return null;
   const tps = output / (ms / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
-}
-
-/** 前端已有明细时的汇总：只累加满足条件的请求。 */
-export function sumSpeedTotals(logs: readonly OutputTokensPerSecondInput[]): {
-  outputTokens: number;
-  generationMs: number;
-} {
-  let outputTokens = 0;
-  let generationMs = 0;
-  for (const log of logs) {
-    if (!isSpeedEligible(log)) continue;
-    outputTokens += parseFiniteNumber(log.outputTokens) as number;
-    generationMs += getGenerationMs(log) as number;
-  }
-  return { outputTokens, generationMs };
 }
 
 /** tok/s 的显示：≥ 1 取整，否则一位小数；null 原样返回（界面显示「—」）。 */

@@ -50,3 +50,14 @@ export function languageFromLocale(locale: string): Language {
   const match = LANGUAGES.find((language) => language.id === primary);
   return match ? match.id : "en";
 }
+
+/**
+ * 把页面 `<html lang>` 设为界面语言的 BCP 47 标签（简中 zh-CN，其余同 id）。
+ * index.html / tray-panel.html 里写死的 zh-CN 只是首帧占位；读屏软件（如
+ * NVDA）按这个属性选朗读语音，不同步会把英文界面当中文读（#10097）。
+ * 认不出的值不动。
+ */
+export function syncDocumentLanguage(language: unknown): void {
+  if (typeof document === "undefined" || !isLanguage(language)) return;
+  document.documentElement.lang = language === "zh" ? "zh-CN" : language;
+}

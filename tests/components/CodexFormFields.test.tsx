@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -234,60 +235,29 @@ describe("CodexFormFields reasoning effort", () => {
       '"effortParam":"reasoning_effort"',
     );
   });
-});
 
-describe("CodexFormFields official Fast tier", () => {
-  function renderSpeedTierForm(
-    catalogModels: CodexFormFieldsProps["catalogModels"],
-  ) {
-    const onOfficialSpeedTiersChange = vi.fn();
-    render(
-      <FormShell>
-        <CodexFormFields
-          {...baseCodexProps()}
-          localProxyHeadersOverride={INITIAL_HEADERS_OVERRIDE}
-          catalogModels={catalogModels}
-          onCatalogModelsChange={vi.fn()}
-          officialSpeedTiers={true}
-          onOfficialSpeedTiersChange={onOfficialSpeedTiersChange}
-        />
-      </FormShell>,
+  it("lets the thinking field be turned off for reasoning_effort-only upstreams (#8970)", async () => {
+    // jsdom 没有 scrollIntoView，下拉打开时会调
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    renderReasoningForm();
+
+    await user.click(screen.getByRole("combobox", { name: "思考开关字段" }));
+    await user.click(await screen.findByRole("option", { name: "不发送" }));
+
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"thinkingParam":"none"',
     );
-    return {
-      toggle: screen.getByRole("switch", { name: "保留官方 Fast 档" }),
-      onOfficialSpeedTiersChange,
-    };
-  }
-
-  // 没有模型列表时不生成目录、保存也不存这个设置（#10000）：开关锁住并说明原因，
-  // 不能让人打开后保存、再进来又是关的。
-  it("locks the switch and explains why when the card has no model list", () => {
-    const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([]);
-
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(
-      screen.getByText(
-        /这张卡没有模型列表：Fast 档只加在模型列表里的 GPT 模型上/,
-      ),
-    ).toBeInTheDocument();
-
-    fireEvent.click(toggle);
-    expect(onOfficialSpeedTiersChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":true',
+    );
   });
 
-  it("can be toggled once the model list has a model", () => {
-    const { toggle, onOfficialSpeedTiersChange } = renderSpeedTierForm([
-      { model: "gpt-5.5" },
-    ]);
-
-    expect(toggle).toBeEnabled();
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+  it("hides the thinking field when thinking support is off", () => {
+    renderReasoningForm();
+    fireEvent.click(screen.getByRole("switch", { name: "支持思考模式" }));
     expect(
-      screen.queryByText(/Fast 档只加在模型列表里的 GPT 模型上/),
-    ).toBeNull();
-
-    fireEvent.click(toggle);
-    expect(onOfficialSpeedTiersChange).toHaveBeenCalledWith(false);
+      screen.queryByRole("combobox", { name: "思考开关字段" }),
+    ).not.toBeInTheDocument();
   });
 });

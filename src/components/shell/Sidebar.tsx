@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
-import { orderAppIds } from "@/config/appConfig";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { GlobalPage, SettingsSection, View } from "@/lib/navigation";
 import { isAppPage } from "@/lib/navigation";
 import { SkillsIcon } from "@/components/BrandIcons";
@@ -32,6 +32,11 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
+import {
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewListed,
+} from "@/config/features";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -45,6 +50,7 @@ import { useSidebarStatus, type AppNavStatus } from "@/hooks/useSidebarStatus";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import type { TourAnchor } from "@/components/OnboardingTour";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { APP_DISPLAY_NAME, AppGlyph } from "./AppGlyph";
 
@@ -56,6 +62,8 @@ interface SidebarProps {
   activeApp: AppId;
   view: View;
   visibleApps: VisibleApps;
+  /** 首次运行还在选功能：按还没保存的勾选显示；不传就按设置里的 */
+  previewDisabledFeatures?: string[];
   settingsSection: SettingsSection;
   onSelectApp: (app: AppId) => void;
   onSelectPage: (page: GlobalPage | "settings") => void;
@@ -68,7 +76,7 @@ interface SidebarProps {
 type DirectoryProps = SidebarProps & { collapsed: boolean };
 
 /**
- * 主导航（v7）：顶条 44 → 应用列表（唯一滚动的区域）→ 全局 6 项（贴底）→ 底栏「应用 · 设置」。
+ * 主导航（v7）：顶条 44 → 应用列表（唯一滚动的区域）→ 全局 7 项（贴底）→ 底栏「应用 · 设置」。
  * 进入设置后整条侧栏换成设置目录。收起时按界面密度收成紧凑 / 舒适图标轨（见 useSidebarCollapsed）；
  * 展开 / 收起时宽度一步到位，边缘的滑动由盖板的 transform 动画画出（见 useSidebarCollapsed），文字不换行、被裁掉而不是挤成两行。
  * 收起时各行只剩图标，名字由 HoverTip 从右侧报；展开时文字可见，不再挂提示。
@@ -213,6 +221,7 @@ function MainDirectory({
   activeApp,
   view,
   visibleApps,
+  previewDisabledFeatures,
   onSelectApp,
   onSelectPage,
   appsUpdateAvailable = false,
@@ -228,11 +237,10 @@ function MainDirectory({
     todayRequests,
     todayHitRate,
     authNeedsAttention,
-  } = useSidebarStatus();
-  // 顺序跟应用页拖出来的一致
-  const apps = orderAppIds(settings?.appOrder).filter(
-    (app) => visibleApps[app],
-  );
+  } = useSidebarStatus({ usage: isFeatureEnabled(settings, "usage") });
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
+  // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
+  const apps = orderedApps.filter((app) => visibleApps[app]);
   const onAppPage = isAppPage(view);
 
   // 选了的项里是 0 的不写（没配定价时金额总是 0）；命中率在今天还没有请求时不写；
@@ -266,7 +274,7 @@ function MainDirectory({
       : undefined;
   const todayTrailing = todayValues.length > 1 ? todayValues : todayText;
 
-  const globals: {
+  const allGlobals: {
     page: GlobalPage;
     label: string;
     icon: IconComponent;
@@ -293,6 +301,18 @@ function MainDirectory({
       trailingLabel: todayText,
     },
   ];
+  // 关掉的功能（设置 → 通用）不出现在侧栏。授权中心关着时，有账号要重新登录、或者正从别处
+  // 跳到了这一页，入口仍然出现
+  const globals = allGlobals.filter(
+    (item) =>
+      isViewListed(
+        previewDisabledFeatures
+          ? { disabledFeatures: previewDisabledFeatures }
+          : settings,
+        item.page,
+      ) ||
+      (item.page === "auth" && (authNeedsAttention || view === "auth")),
+  );
 
   const isGlobalSelected = (page: GlobalPage) =>
     view === page || (page === "skills" && view === "skillsDiscovery");
@@ -309,6 +329,7 @@ function MainDirectory({
         <div
           role="group"
           aria-label={t("nav.appsGroup")}
+          data-tour="apps"
           className="flex shrink-0 flex-col"
         >
           {apps.map((app) => (
@@ -342,6 +363,7 @@ function MainDirectory({
             trailing={item.trailing}
             trailingLabel={item.trailingLabel}
             alert={item.alert}
+            tourAnchor={`nav-${item.page}` as TourAnchor}
             onClick={() => onSelectPage(item.page)}
           />
         ))}
@@ -372,6 +394,7 @@ function MainDirectory({
             appsUpdateAvailable ? t("nav.appsHasUpdate") : t("nav.appsTitle")
           }
           dot={appsUpdateAvailable}
+          tourAnchor="nav-apps"
           onClick={() => onSelectPage("apps")}
         />
         <NavItem
@@ -383,6 +406,7 @@ function MainDirectory({
           title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
           dot={hasUpdate}
           dotTone="success"
+          tourAnchor="nav-settings"
           onClick={() => onSelectPage("settings")}
         />
       </div>
@@ -543,6 +567,7 @@ function NavItem({
   dot = false,
   dotTone = "neutral",
   endDot = false,
+  tourAnchor,
   onClick,
 }: {
   collapsed: boolean;
@@ -564,6 +589,8 @@ function NavItem({
   dotTone?: "neutral" | "success";
   /** 圆点放在行尾（设置目录里的「关于」），而不是图标角上 */
   endDot?: boolean;
+  /** 使用教程圈这一项时找它用 */
+  tourAnchor?: TourAnchor;
   onClick: () => void;
 }) {
   const ring = selected ? "border-selected" : "border-sidebar";
@@ -614,6 +641,7 @@ function NavItem({
           onClick={onClick}
           aria-label={title ?? accessibleName}
           aria-current={selected ? "page" : undefined}
+          data-tour={tourAnchor}
           className={cn(
             "mx-auto flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
             selected && "bg-selected hover:bg-selected",
@@ -644,6 +672,7 @@ function NavItem({
         onClick={onClick}
         aria-label={trailingLabel ? accessibleName : undefined}
         aria-current={selected ? "page" : undefined}
+        data-tour={tourAnchor}
         className={cn(
           "flex h-nav-row shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
           // 底栏两项按各自文字分宽度：「Apps」这类短词不必占满一半，长词（Optionen、Настройки）才放得下
@@ -713,6 +742,7 @@ function SettingsDirectory({
 }: DirectoryProps) {
   const { t } = useTranslation();
   const { hasUpdate } = useUpdate();
+  const { data: settings } = useSettingsQuery();
   const { data: version } = useQuery({
     queryKey: ["app-version"],
     queryFn: () => getVersion(),
@@ -749,7 +779,9 @@ function SettingsDirectory({
         aria-label={t("nav.settings")}
         className={cn("flex min-h-0 flex-1 flex-col", collapsed && "mt-2")}
       >
-        {SETTINGS_ITEMS.map(({ section, icon }) => (
+        {SETTINGS_ITEMS.filter(({ section }) =>
+          isSettingsSectionListed(settings, section),
+        ).map(({ section, icon }) => (
           <NavItem
             key={section}
             collapsed={collapsed}

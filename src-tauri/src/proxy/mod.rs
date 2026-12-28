@@ -8,6 +8,7 @@ pub mod cache_injector;
 pub mod circuit_breaker;
 mod classifier_guard;
 mod codex_models_passthrough;
+mod codex_preturn_reroute;
 pub(crate) mod codex_quota_protection;
 pub(crate) mod content_encoding;
 pub mod copilot_auto_session;
@@ -43,10 +44,13 @@ pub(crate) mod tool_media;
 pub(crate) mod types;
 pub(crate) mod upstream_guard;
 pub(crate) mod upstream_pool;
+pub(crate) mod upstream_stream_mode;
 pub mod usage;
 
 #[cfg(test)]
 mod tests_issue_7271;
+#[cfg(test)]
+mod tests_upstream_stream_mode;
 
 pub use circuit_breaker::CircuitBreakerConfig;
 pub use error::ProxyError;

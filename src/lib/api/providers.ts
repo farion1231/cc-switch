@@ -38,6 +38,10 @@ export interface SwitchResult {
   codexHistorySplit?: CodexHistorySplitHint;
 }
 
+export interface ProviderMutationResult {
+  clientConfigChanged: boolean;
+}
+
 export interface OpenTerminalOptions {
   cwd?: string;
   /** 启动时跳过权限确认：Claude Code 与 agy 加 `--dangerously-skip-permissions`，Codex 加 `--dangerously-bypass-approvals-and-sandbox` */
@@ -114,7 +118,7 @@ export const providersApi = {
     appId: AppId,
     addToLive?: boolean,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     return await invoke("add_provider", {
       provider,
       app: appId,
@@ -128,7 +132,7 @@ export const providersApi = {
     appId: AppId,
     originalId?: string,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     return await invoke("update_provider", {
       provider,
       app: appId,
@@ -157,7 +161,7 @@ export const providersApi = {
     });
   },
 
-  async delete(id: string, appId: AppId): Promise<boolean> {
+  async delete(id: string, appId: AppId): Promise<ProviderMutationResult> {
     return await invoke("delete_provider", { id, app: appId });
   },
 
@@ -166,7 +170,7 @@ export const providersApi = {
     return await invoke("get_unreadable_providers", { app: appId });
   },
 
-  /** Kimi「添加」：写进 config.toml 但不改默认模型（「切换」才改） */
+  /** 将供应商写入对应应用的 live 配置而不改默认模型（kimi、copilot、qoder：「添加」走这里，「切换」走 switch） */
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },
@@ -227,6 +231,15 @@ export const providersApi = {
     });
   },
 
+  async onOfficialCardsUpdated(
+    handler: (event: { appType: AppId }) => void,
+  ): Promise<UnlistenFn> {
+    return await listen("official-account-cards-updated", (event) => {
+      const payload = event.payload as { appType: AppId };
+      handler(payload);
+    });
+  },
+
   /**
    * 打开指定提供商的终端
    * 任何提供商都可以打开终端，不受是否为当前激活提供商的限制
@@ -263,6 +276,20 @@ export const providersApi = {
    */
   async getOpenCodeLiveProviderIds(): Promise<string[]> {
     return await invoke("get_opencode_live_provider_ids");
+  },
+
+  /**
+   * 从 ZCode live 配置导入供应商到数据库
+   */
+  async importZCodeFromLive(): Promise<number> {
+    return await invoke("import_zcode_providers_from_live");
+  },
+
+  /**
+   * 获取 ZCode live 配置中的供应商 ID 列表
+   */
+  async getZCodeLiveProviderIds(): Promise<string[]> {
+    return await invoke("get_zcode_live_provider_ids");
   },
 
   /** OpenCode 顶层 model（`<provider>/<model>`），没写时为 null */

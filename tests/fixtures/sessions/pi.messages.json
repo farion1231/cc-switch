@@ -26,6 +26,16 @@
     ]
   },
   {
+    "role": "system",
+    "turnId": "t0",
+    "blocks": [
+      {
+        "type": "event",
+        "kind": "cold_storage"
+      }
+    ]
+  },
+  {
     "role": "user",
     "ts": 1791014405000,
     "id": "f1d2e3a4",

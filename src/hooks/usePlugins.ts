@@ -1,7 +1,9 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { extractErrorMessage } from "@/utils/errorUtils";
 import {
+  PLUGIN_CLI_NOT_INSTALLED,
   pluginsApi,
   type PluginActionOutcome,
   type PluginApp,
@@ -73,14 +75,10 @@ export const isPluginWriteBusy = (app: PluginApp, key: string) =>
 export const hasPendingPluginWrites = (app: PluginApp) =>
   (pending.get(app) ?? 0) > 0;
 
-/** 本次运行里已经在后台预读过已安装列表的应用。 */
-const prefetched = new Set<PluginApp>();
-
 /** 只给测试用：用例之间清掉模块级状态。 */
 export function resetPluginWriteState() {
   pending.clear();
   reconcileTargets.clear();
-  prefetched.clear();
   busyByApp.clear();
   emitBusy();
 }
@@ -103,22 +101,11 @@ export const installedPluginsQuery = (app: PluginApp) => ({
   staleTime: 15_000,
   retry: false,
   refetchOnMount: idleOnly(app),
-  // 用户可能在终端里用 CLI 改过：切回窗口时重读（便宜的那条）
-  refetchOnWindowFocus: idleOnly(app),
+  // 用户可能在终端里用 CLI 改过：切回窗口时重读（CLI 未装时不反复重探）
+  refetchOnWindowFocus: (query: { state: { error: unknown } }) =>
+    !hasPendingPluginWrites(app) &&
+    extractErrorMessage(query.state.error) !== PLUGIN_CLI_NOT_INSTALLED,
 });
-
-/**
- * 在后台读好另一个应用的已安装列表，切过去不用等。每个应用一次运行只预读一次：应用多了以后
- * 每次打开页面都给每个应用起一个 CLI 太重，之后切过去时本地缓存先显示、再在后台刷新。
- */
-export function prefetchInstalledOnce(
-  queryClient: QueryClient,
-  app: PluginApp,
-) {
-  if (prefetched.has(app)) return;
-  prefetched.add(app);
-  void queryClient.prefetchQuery(installedPluginsQuery(app));
-}
 
 export const pluginCatalogQuery = (app: PluginApp) => ({
   queryKey: pluginKeys.catalog(app),

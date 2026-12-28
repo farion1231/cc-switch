@@ -3,6 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiKeySection } from "@/components/providers/forms/shared/ApiKeySection";
 
+const { openExternal } = vi.hoisted(() => ({
+  openExternal: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("@/lib/api", () => ({ settingsApi: { openExternal } }));
+
 const { copyText } = vi.hoisted(() => ({
   copyText: vi.fn(() => Promise.resolve()),
 }));
@@ -44,6 +49,17 @@ describe("ApiKeySection", () => {
     expect(
       screen.getByText("providerForm.partnerPromotion.kimi"),
     ).toBeInTheDocument();
+  });
+
+  it("opens the API Key website via settingsApi.openExternal", async () => {
+    openExternal.mockClear();
+    renderSection();
+
+    const link = screen.getByRole("link", { name: /providerForm\.getApiKey/ });
+    expect(link).not.toHaveAttribute("target");
+    await userEvent.click(link);
+
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/keys");
   });
 
   it("hides the promotion when the API Key link is hidden", () => {

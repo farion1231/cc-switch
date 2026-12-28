@@ -15,15 +15,20 @@ import type {
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const m = vi.hoisted(() => ({
+  discoverableMounted: vi.fn(),
+  reposMounted: vi.fn(),
   scanUnmanaged: vi.fn(),
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   uninstall: vi.fn(),
+  removeMissing: vi.fn(),
+  missing: [] as string[],
   importSkills: vi.fn(),
   installFromZip: vi.fn(),
   deleteBackup: vi.fn(),
   restoreBackup: vi.fn(),
   checkUpdates: vi.fn(),
+  checkSelectedUpdates: vi.fn(),
   updateSkill: vi.fn(),
   resync: vi.fn(),
   refetchBackups: vi.fn(),
@@ -85,6 +90,11 @@ vi.mock("@/hooks/useSkills", () => ({
     isPending: false,
   }),
   useUninstallSkill: () => ({ mutateAsync: m.uninstall, isPending: false }),
+  useMissingSkills: () => ({ data: m.missing }),
+  useRemoveMissingSkills: () => ({
+    mutateAsync: m.removeMissing,
+    isPending: false,
+  }),
   useScanUnmanagedSkills: () => ({
     data: [
       {
@@ -110,16 +120,28 @@ vi.mock("@/hooks/useSkills", () => ({
     isFetching: m.checking,
     dataUpdatedAt: 0,
   }),
+  useCheckSelectedSkillUpdates: () => ({
+    mutateAsync: m.checkSelectedUpdates,
+    isPending: false,
+  }),
   useUpdateSkill: () => ({
     mutateAsync: m.updateSkill,
     isPending: false,
   }),
   useResyncSkillsToApps: () => ({ mutateAsync: m.resync, isPending: false }),
   useIsResyncingSkills: () => false,
-  useDiscoverableSkills: () => ({ data: [], refetch: vi.fn() }),
+  useDiscoverableSkills: () => {
+    m.discoverableMounted();
+    return { data: [], refetch: vi.fn() };
+  },
+  useIsFetchingDiscoverableSkills: () => false,
   useRefreshDiscoverableSkills: () => vi.fn(),
+  useRefreshSkillRepos: () => vi.fn(),
   useDiscoverableSkillsFailures: () => ({ data: [] }),
-  useSkillRepos: () => ({ data: [], refetch: vi.fn() }),
+  useSkillRepos: () => {
+    m.reposMounted();
+    return { data: [], refetch: vi.fn() };
+  },
   useSkillRepoTokens: () => ({ data: { hosts: [], secureStorage: true } }),
   useSkillRepoTokenActions: () => ({
     setToken: vi.fn(),
@@ -177,7 +199,10 @@ async function openMenu(trigger: string, item: string) {
 
 describe("UnifiedSkillsPanel", () => {
   beforeEach(() => {
+    m.discoverableMounted.mockReset();
+    m.reposMounted.mockReset();
     m.installed = [];
+    m.missing = [];
     m.backups = [];
     m.updates = [];
     m.repoFailures = [];
@@ -198,6 +223,9 @@ describe("UnifiedSkillsPanel", () => {
       .mockReset()
       .mockImplementation(async ({ ids }) => ({ succeeded: ids, failed: [] }));
     m.uninstall.mockReset().mockResolvedValue({});
+    m.removeMissing
+      .mockReset()
+      .mockImplementation(async (ids: string[]) => ids);
     m.importSkills.mockReset().mockResolvedValue([]);
     m.deleteBackup.mockReset();
     m.restoreBackup.mockReset();
@@ -205,6 +233,9 @@ describe("UnifiedSkillsPanel", () => {
     m.checkUpdates
       .mockReset()
       .mockResolvedValue({ data: { updates: [], failures: [] } });
+    m.checkSelectedUpdates
+      .mockReset()
+      .mockResolvedValue({ updates: [], failures: [] });
     m.installFromZip.mockReset();
     m.resync.mockReset().mockResolvedValue([]);
     m.updateSkill
@@ -218,6 +249,13 @@ describe("UnifiedSkillsPanel", () => {
     ]) {
       fn.mockReset();
     }
+  });
+
+  it("does not mount discoverable or repo queries while staying on Installed", () => {
+    m.installed = [makeSkill()];
+    renderPanel();
+    expect(m.discoverableMounted).not.toHaveBeenCalled();
+    expect(m.reposMounted).not.toHaveBeenCalled();
   });
 
   it("always shows the Pi column and toggles it like the other apps", async () => {
@@ -249,6 +287,21 @@ describe("UnifiedSkillsPanel", () => {
     m.installed = [makeSkill()];
     renderPanel();
     expect(columns()).toHaveLength(2);
+  });
+
+  it("explains in the Step Code column that it also loads other skill folders", async () => {
+    m.visibleApps = ["claude", "stepcode"];
+    m.installed = [makeSkill()];
+    renderPanel();
+    const [claudeColumn, stepcodeColumn] = columns();
+    const help = { name: "skillsPage.stepcodeHelpTitle" };
+
+    await userEvent.click(claudeColumn);
+    expect(screen.queryByRole("button", help)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(stepcodeColumn);
+    expect(screen.getByRole("button", help)).toBeInTheDocument();
   });
 
   it("distinguishes an empty list from a search miss", async () => {
@@ -589,6 +642,84 @@ describe("UnifiedSkillsPanel", () => {
     );
   });
 
+  it("offers to remove only the records whose files are gone", async () => {
+    m.installed = [
+      makeSkill(),
+      makeSkill({ id: "owner/repo:beta", name: "Beta", directory: "beta" }),
+    ];
+    // 查询结果可能比列表旧：已经不在列表里的 ID 不算
+    m.missing = ["owner/repo:beta", "owner/repo:already-removed"];
+    renderPanel();
+
+    expect(screen.getAllByText("skillsPage.missing.badge")).toHaveLength(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.missing.review" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Beta")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Alpha Skill")).toBeNull();
+    expect(m.removeMissing).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      within(dialog).getByRole("button", {
+        name: "skillsPage.missing.confirmButton",
+      }),
+    );
+    await waitFor(() =>
+      expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:beta"]),
+    );
+    expect(m.uninstall).not.toHaveBeenCalled();
+    await waitFor(() => expect(m.toastSuccess).toHaveBeenCalled());
+  });
+
+  it("keeps Skills without files out of the normal uninstall in a mixed selection", async () => {
+    m.installed = [
+      makeSkill(),
+      makeSkill({ id: "owner/repo:beta", name: "Beta", directory: "beta" }),
+    ];
+    m.missing = ["owner/repo:beta"];
+    renderPanel();
+
+    for (const box of screen.getAllByRole("checkbox", {
+      name: "skillsPage.selectAria",
+    })) {
+      await userEvent.click(box);
+    }
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.bulk.uninstall" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("skillsPage.missing.uninstallNote");
+    await userEvent.click(
+      within(dialog).getByRole("button", {
+        name: "skillsPage.confirm.uninstallManyButton",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith("owner/repo:alpha-skill"),
+    );
+    expect(m.uninstall).toHaveBeenCalledTimes(1);
+    expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:beta"]);
+  });
+
+  it("removes only the record when uninstalling a row whose files are gone", async () => {
+    m.installed = [makeSkill()];
+    m.missing = ["owner/repo:alpha-skill"];
+    renderPanel();
+
+    await openMenu("skillsPage.rowMoreAria", "skillsPage.uninstallEllipsis");
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "skillsPage.missing.confirmButton",
+      }),
+    );
+    await waitFor(() =>
+      expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:alpha-skill"]),
+    );
+    expect(m.uninstall).not.toHaveBeenCalled();
+  });
+
   it("filters to Skills with updates from the status filter and updates them after confirming", async () => {
     m.installed = [
       makeSkill({ id: "a", name: "A" }),
@@ -602,29 +733,36 @@ describe("UnifiedSkillsPanel", () => {
     // 可更新的数量只说一次（工具栏按钮）；行上的「可更新」就是这一行的更新按钮
     expect(screen.getAllByText("skills.updateAvailable")).toHaveLength(1);
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    // 已知有更新时「检查更新」直接变成「全部更新」，不用先筛选
+    // 已知有更新时工具栏出现「全部更新」，页头仍保留统一的「检查更新」
     expect(
       screen.getAllByRole("button", { name: "skillsPage.updateAllCount" }),
     ).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: "skills.checkUpdates" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "skills.checkUpdates" }),
+    ).toBeInTheDocument();
 
-    await openMenu("skillsPage.filter.all", "skillsPage.filter.updates");
+    await openMenu("skillsPage.filter.button", "skillsPage.filter.updates");
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    // 筛选按钮在工具栏，选中行时也一直看得见
+    // 搜索框、筛选按钮与激活标签在多选时都保持可见，支持连续搜索勾选
     await userEvent.click(
       screen.getByRole("checkbox", { name: "skillsPage.selectAria" }),
     );
     expect(screen.getByText("skillsPage.bulk.selected")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "skillsPage.filter.updates" }),
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("skillsPage.filter.updates")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
     ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "common.cancel" }),
     );
+    expect(screen.getByText("skillsPage.filter.updates")).toBeInTheDocument();
 
-    await openMenu("skillsPage.filter.updates", "skillsPage.filter.all");
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.clearFilters" }),
+    );
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
 
     await userEvent.click(
@@ -848,6 +986,95 @@ describe("UnifiedSkillsPanel", () => {
     expect(m.updateSkill).toHaveBeenCalledWith("a");
   });
 
+  describe("updating the selected Skills", () => {
+    const updateSelected = async (pickIndexes: number[]) => {
+      const picks = screen.getAllByRole("checkbox", {
+        name: "skillsPage.selectAria",
+      });
+      for (const pickIndex of pickIndexes) {
+        await userEvent.click(picks[pickIndex]);
+      }
+      const selectionBar = screen.getByText("skillsPage.bulk.selected")
+        .parentElement as HTMLElement;
+      await userEvent.click(
+        within(selectionBar).getByRole("button", { name: "skills.update" }),
+      );
+    };
+
+    beforeEach(() => {
+      m.installed = [
+        makeSkill({ id: "a", name: "A" }),
+        makeSkill({ id: "b", name: "B" }),
+      ];
+    });
+
+    it("checks Skills that have no known update, then updates the outdated ones", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [{ id: "b", name: "B", remoteHash: "y" }],
+        failures: [],
+      });
+      renderPanel();
+
+      await updateSelected([0, 1]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(2));
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["b"]);
+      expect(m.updateSkill.mock.calls).toEqual([["a"], ["b"]]);
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it("updates without another check when every selected Skill has a known update", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledWith("a"));
+      expect(m.checkSelectedUpdates).not.toHaveBeenCalled();
+    });
+
+    it("says there are no updates only after checking", async () => {
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastInfo).toHaveBeenCalledWith(
+          "skillsPage.toast.noUpdatesInSelection",
+          expect.anything(),
+        ),
+      );
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["a"]);
+      expect(m.updateSkill).not.toHaveBeenCalled();
+    });
+
+    it("warns instead of saying there are no updates when the repository could not be read", async () => {
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [],
+        failures: [
+          {
+            owner: "owner",
+            name: "repo",
+            branch: "main",
+            error: "network down",
+          },
+        ],
+      });
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastWarning).toHaveBeenCalledWith(
+          "skills.updatesIncomplete",
+          expect.anything(),
+        ),
+      );
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not call everything up to date when a repository could not be read", async () => {
     m.installed = [makeSkill()];
     const failure = {
@@ -951,7 +1178,8 @@ describe("UnifiedSkillsPanel", () => {
 
   it("imports with apps chosen from where each Skill was found", async () => {
     m.installed = [makeSkill()];
-    m.visibleApps = ["claude", "codex", "grokbuild", "pi"];
+    m.visibleApps = ["claude", "codex", "grokbuild", "zcode", "pi"];
+
     m.importSkills.mockResolvedValueOnce([makeSkill({ id: "shared" })]);
     renderPanel();
     await userEvent.click(
@@ -963,6 +1191,10 @@ describe("UnifiedSkillsPanel", () => {
     // Pi 按目录判断，导入时不提供勾选
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText("Pi")).not.toBeInTheDocument();
+    // 手动加勾的应用也要带进去（ZCode 曾被漏写，勾了不生效）
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "ZCode" }),
+    );
     await userEvent.click(
       within(dialog).getByRole("button", { name: "skillsPage.import.submit" }),
     );
@@ -986,6 +1218,9 @@ describe("UnifiedSkillsPanel", () => {
           workbuddy: false,
           agy: false,
           copilot: false,
+          zcode: true,
+          qoder: false,
+          stepcode: false,
         },
       },
     ]);

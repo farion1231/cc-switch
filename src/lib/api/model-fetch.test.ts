@@ -22,6 +22,7 @@ describe("Genesis model discovery", () => {
       customUserAgent: undefined,
       apiFormat: undefined,
       requestHeaders: undefined,
+      includeNonChatModels: undefined,
     });
   });
 
@@ -37,6 +38,54 @@ describe("Genesis model discovery", () => {
       expect.objectContaining({
         modelsUrl: "https://example.com/custom-models",
       }),
+    );
+  });
+});
+
+describe("Tencent Token Plan model discovery", () => {
+  it.each([
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic",
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic/",
+    "https://api.lkeap.cloud.tencent.com/plan/v3",
+    "https://tokenhub.tencentmaas.com/plan/anthropic",
+    "https://tokenhub.tencentmaas.com/plan/anthropic/",
+  ])("maps %s to tokenhub /plan/v3/models", async (baseUrl) => {
+    await fetchModelsForConfig(baseUrl, "test-key");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "fetch_models_for_config",
+      expect.objectContaining({
+        baseUrl,
+        modelsUrl: "https://tokenhub.tencentmaas.com/plan/v3/models",
+      }),
+    );
+  });
+
+  it("does not override tokenhub /plan/v3 endpoint", async () => {
+    const baseUrl = "https://tokenhub.tencentmaas.com/plan/v3";
+    await fetchModelsForConfig(baseUrl, "test-key");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "fetch_models_for_config",
+      expect.objectContaining({
+        baseUrl,
+        modelsUrl: undefined,
+      }),
+    );
+  });
+});
+
+describe("non-chat model filtering", () => {
+  it("passes includeNonChatModels through to the backend", async () => {
+    await fetchModelsForConfig(
+      "https://example.com/v1",
+      "test-key",
+      undefined,
+      undefined,
+      undefined,
+      { includeNonChatModels: true },
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      "fetch_models_for_config",
+      expect.objectContaining({ includeNonChatModels: true }),
     );
   });
 });

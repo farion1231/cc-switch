@@ -19,6 +19,7 @@ use super::{
     default_owner, identity, update_state, Ctx, Journal, Outcome, Step, COMMIT_DEADLINE, SWITCH,
 };
 use crate::error::AppError;
+use crate::services::claude_account::{create_private_dir, layout};
 
 /// 一次切换要用到的、在刷新锁里读好的东西。
 struct Plan {
@@ -43,6 +44,19 @@ enum Mode {
 /// 把账号 `target`（目录 `target_dir`）移进默认槽位。
 pub fn check_out(ctx: &Ctx<'_>, target: &str, target_dir: &Path) -> Result<Outcome, AppError> {
     run(ctx, target, target_dir, Mode::Switch)
+}
+
+/// 切换的后续步骤失败时换回原来的号 `previous`（收回在 `dir`，[`Outcome::Switched`] 的
+/// `previous`）。`dir` 是暂存槽位（原来的号不是账号）时，换回后删掉暂存。
+pub fn check_back(ctx: &Ctx<'_>, previous: &str, dir: &Path) -> Result<(), AppError> {
+    check_out(ctx, previous, dir)?;
+    if layout::is_stash_dir(ctx.data_dir, dir) {
+        if let Err(error) = super::discard_stash(ctx, dir) {
+            // 登录已经换回来了，暂存删不掉只是多留一份
+            log::warn!("[ClaudeAccount] 换回后删除暂存的登录失败: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// 账号 `target` 刚重新登录（新登录在 `target_dir`）、默认槽位里又正是它：用新登录换掉默认槽位
@@ -148,34 +162,23 @@ fn plan(
     }))
 }
 
-/// 把默认槽位里原来的号收回它的账号槽位；还没收录的先收录。原来就是 T（重新登录）时不收回：
-/// 旧登录由新登录顶替。
+/// 把默认槽位里原来的号收回它的账号槽位；还没收录的号收进它的暂存槽位（不收录成账号）。
+/// 原来就是 T（重新登录）时不收回：旧登录由新登录顶替。
 fn park_previous(ctx: &Ctx<'_>, plan: &Plan) -> Result<Outcome, AppError> {
     let (Some(live), Some(owner)) = (plan.live.as_ref(), plan.live_owner.as_ref()) else {
-        return Ok(Outcome::Switched {
-            adopted: None,
-            previous: None,
-        });
+        return Ok(Outcome::Switched { previous: None });
     };
     if owner.key == plan.journal.target {
-        return Ok(Outcome::Switched {
-            adopted: None,
-            previous: None,
-        });
+        return Ok(Outcome::Switched { previous: None });
     }
-    let mut adopted = None;
-    let park_dir = match ctx.accounts.dir_of(&owner.key) {
-        Some(dir) => dir,
+    let (park_dir, stashed) = match ctx.accounts.dir_of(&owner.key) {
+        Some(dir) => (dir, false),
         None => {
-            let profile = plan
-                .live_profile
-                .as_ref()
-                .and_then(|doc| doc.get("oauthAccount"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let dir = ctx.adopter.adopt(owner, &profile)?;
-            adopted = Some(owner.key.clone());
-            dir
+            // 资料（`oauthAccount`）由下面的 park 写进去，之后切回时靠它认人
+            let dir = layout::stash_dir(ctx.data_dir, &owner.key);
+            create_private_dir(&dir)?;
+            log::info!("[ClaudeAccount] 原来的登录不是 CC Switch 的账号，暂存起来，不收录");
+            (dir, true)
         }
     };
     park(
@@ -185,9 +188,11 @@ fn park_previous(ctx: &Ctx<'_>, plan: &Plan) -> Result<Outcome, AppError> {
         &owner.key,
         &Slot::Account(park_dir.clone()),
     )?;
-    update_state(ctx.data_dir, |state| note_expiry(state, &owner.key, live))?;
+    // 暂存的号不在账号列表里，不用记过期时间
+    if !stashed {
+        update_state(ctx.data_dir, |state| note_expiry(state, &owner.key, live))?;
+    }
     Ok(Outcome::Switched {
-        adopted,
         previous: Some((owner.key.clone(), park_dir)),
     })
 }

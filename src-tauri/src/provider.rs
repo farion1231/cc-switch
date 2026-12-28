@@ -28,6 +28,32 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
+/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+#[derive(Debug, Clone, Copy)]
+pub struct BillingRates {
+    pub(crate) multiplier: rust_decimal::Decimal,
+    pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
+}
+
+impl From<rust_decimal::Decimal> for BillingRates {
+    fn from(multiplier: rust_decimal::Decimal) -> Self {
+        Self {
+            multiplier,
+            peak: None,
+        }
+    }
+}
+
+pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
+    BillingRates {
+        multiplier: billing_multiplier(provider),
+        peak: crate::proxy::usage::peak_pricing::schedule_of(
+            &provider.settings_config,
+            provider.meta.as_ref().and_then(|meta| meta.peak_pricing),
+        ),
+    }
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -51,7 +77,7 @@ pub struct Provider {
     /// 备注信息
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// 供应商元数据（不写入 live 配置，仅存于 ~/.cc-switch/config.json）
+    /// 供应商元数据（不写入 live 配置，仅存于 SQLite `~/.cc-switch/cc-switch.db` 的 `providers.meta`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<ProviderMeta>,
     /// 图标名称（如 "openai", "anthropic"）
@@ -205,6 +231,11 @@ impl Provider {
         }
 
         let (base_url, api_key) = match app_type {
+            AppType::Qoder => {
+                let key = str_at(settings.get("apiKey"));
+                let key = crate::qoder_config::resolve_credential(&key);
+                (str_at(settings.get("baseUrl")), key)
+            }
             // Codex keeps its key in `auth.OPENAI_API_KEY` and its base URL
             // inside a TOML `config` string, not in an `env` map.
             AppType::Codex => {
@@ -315,6 +346,14 @@ impl Provider {
                     str_at(options.and_then(|o| o.get("apiKey"))),
                 )
             }
+            // ZCode nests credentials under `options` (baseURL/apiKey), same as OpenCode.
+            AppType::ZCode => {
+                let options = settings.get("options");
+                (
+                    str_at(options.and_then(|o| o.get("baseURL"))),
+                    str_at(options.and_then(|o| o.get("apiKey"))),
+                )
+            }
             // Claude and Claude Desktop both use the Anthropic-style env map, keeping
             // the OpenRouter/Google key fallbacks the JS-script path relies on.
             // Listed explicitly (not `_`) so a new AppType fails to compile here.
@@ -338,11 +377,14 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            AppType::StepCode => (
+                crate::stepcode_config::provider_base_url(settings).unwrap_or_default(),
+                crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
+            ),
         };
 
-        // Normalize like the JS-script path (extract_base_url_from_provider) so a
-        // future delegation from services/provider/usage.rs is behavior-preserving
-        // and `{{baseUrl}}/path` concatenation never produces a double slash.
+        // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)
+        // never produces a double slash on `{{baseUrl}}/path` concatenation.
         (base_url.trim_end_matches('/').to_string(), api_key)
     }
 }
@@ -408,9 +450,39 @@ pub struct UsageScript {
     pub team_project_id: Option<String>,
 }
 
+/// 档名能确定周期时沿用默认规则；来源可以提供真实周期，或标明档名是推断的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaceWindow {
+    #[default]
+    ByTier,
+    Unknown,
+    Seconds(u64),
+}
+
+impl PaceWindow {
+    pub fn is_by_tier(&self) -> bool {
+        *self == Self::ByTier
+    }
+}
+
+/// `remaining` 字段的语义来源；缺省表示账户余额。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemainingKind {
+    /// OpenRouter `/key` 回退返回的 Key 当期剩余额度，不是账户余额。
+    KeyLimit,
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
+    #[serde(
+        rename = "paceWindow",
+        default,
+        skip_serializing_if = "PaceWindow::is_by_tier"
+    )]
+    pub pace_window: PaceWindow,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "planName")]
     pub plan_name: Option<String>,
@@ -428,6 +500,9 @@ pub struct UsageData {
     pub used: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "remainingKind")]
+    pub remaining_kind: Option<RemainingKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
 }
@@ -547,12 +622,6 @@ pub struct LocalProxyRequestOverrides {
     pub body: Option<serde_json::Value>,
 }
 
-impl LocalProxyRequestOverrides {
-    pub fn is_empty(&self) -> bool {
-        self.headers.is_empty() && self.body.is_none()
-    }
-}
-
 /// 供应商元数据
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
@@ -593,6 +662,9 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
+    #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
+    pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,
@@ -683,6 +755,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
+    /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
+    /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
+    #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
+    pub upstream_stream_mode: Option<String>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
@@ -903,6 +980,19 @@ pub struct UniversalProvider {
     pub sort_index: Option<usize>,
 }
 
+// 统一供应商没填模型时的默认型号，与前端 `UniversalProviderFormModal` 的占位和预览保持一致
+const UNIVERSAL_DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
+const UNIVERSAL_DEFAULT_CLAUDE_HAIKU_MODEL: &str = "claude-haiku-5-5";
+const UNIVERSAL_DEFAULT_CLAUDE_OPUS_MODEL: &str = "claude-opus-5-5";
+const UNIVERSAL_DEFAULT_CODEX_MODEL: &str = "gpt-6.2-sol";
+const UNIVERSAL_DEFAULT_CODEX_EFFORT: &str = "high";
+const UNIVERSAL_DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
+
+/// 表单清空输入框后存的是空字符串，与没填同等对待
+fn filled(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
 impl UniversalProvider {
     /// 创建新的统一供应商
     pub fn new(
@@ -937,18 +1027,20 @@ impl UniversalProvider {
         }
 
         let models = self.models.claude.as_ref();
-        let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "claude-sonnet-4-20250514".to_string());
+        let main = models.and_then(|m| filled(&m.model));
+        let model = main.unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_MODEL);
+        // 各档没填时跟主模型走，主模型也没填才用本档默认
         let haiku = models
-            .and_then(|m| m.haiku_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.haiku_model))
+            .or(main)
+            .unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_HAIKU_MODEL);
         let sonnet = models
-            .and_then(|m| m.sonnet_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.sonnet_model))
+            .unwrap_or(model);
         let opus = models
-            .and_then(|m| m.opus_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.opus_model))
+            .or(main)
+            .unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_OPUS_MODEL);
 
         let settings_config = serde_json::json!({
             "env": {
@@ -985,11 +1077,11 @@ impl UniversalProvider {
 
         let models = self.models.codex.as_ref();
         let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "gpt-4o".to_string());
+            .and_then(|m| filled(&m.model))
+            .unwrap_or(UNIVERSAL_DEFAULT_CODEX_MODEL);
         let reasoning_effort = models
-            .and_then(|m| m.reasoning_effort.clone())
-            .unwrap_or_else(|| "high".to_string());
+            .and_then(|m| filled(&m.reasoning_effort))
+            .unwrap_or(UNIVERSAL_DEFAULT_CODEX_EFFORT);
 
         // Codex/OpenAI 的 base_url 既可能是纯 origin（需要补 /v1），也可能包含自定义前缀（不应强行补版本）
         let base_trimmed = self.base_url.trim_end_matches('/');
@@ -1049,8 +1141,8 @@ requires_openai_auth = true"#
 
         let models = self.models.gemini.as_ref();
         let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "gemini-2.5-pro".to_string());
+            .and_then(|m| filled(&m.model))
+            .unwrap_or(UNIVERSAL_DEFAULT_GEMINI_MODEL);
 
         let settings_config = serde_json::json!({
             "env": {
@@ -1182,6 +1274,107 @@ pub struct OpenCodeModelLimit {
     /// 输出 token 限制
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<u64>,
+}
+
+// ============================================================================
+// ZCode 供应商配置结构
+// ============================================================================
+
+/// ZCode 供应商的 settings_config 结构
+///
+/// ZCode (zcode.z.ai) 的个人供应商规则位于 `~/.zcode/v2/provider_config.json`，
+/// 通过 `kind` 字段指定供应商类型（anthropic / openai-compatible / openai），
+/// 凭据嵌套在 `options`（baseURL / apiKey），与 OpenCode 结构类似。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeProviderConfig {
+    /// 供应商显示名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    /// 供应商类型："anthropic" | "openai-compatible" | "openai"
+    #[serde(default)]
+    pub kind: String,
+
+    /// 供应商选项（API 密钥、基础 URL 等）
+    #[serde(default)]
+    pub options: ZCodeProviderOptions,
+
+    /// 是否启用（可为 true/false/null）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+
+    /// 来源标记（如 "custom"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+
+    /// 模型定义映射（IndexMap 保持用户配置的模型顺序，写入 modelOrder 时不变）
+    #[serde(default)]
+    pub models: IndexMap<String, ZCodeModel>,
+
+    /// 捕获所有未明确定义的顶层字段，确保 import/live-sync 不会丢失
+    /// ZCode 配置中的额外属性。
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 供应商选项
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeProviderOptions {
+    /// API 基础 URL
+    #[serde(rename = "baseURL", skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+
+    /// API 密钥
+    #[serde(rename = "apiKey", skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+
+    /// 额外选项（headers 等）
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 模型定义
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModel {
+    /// 模型限制（上下文和输出 token 数）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ZCodeModelLimit>,
+
+    /// 模型输入/输出模态
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<ZCodeModelModalities>,
+
+    /// reasoning 能力描述
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Value>,
+
+    /// 额外字段
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 模型限制
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModelLimit {
+    /// 上下文 token 限制
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+
+    /// 输出 token 限制
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<u64>,
+}
+
+/// ZCode 模型输入/输出模态
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModelModalities {
+    /// 输入模态（如 ["text"]）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input: Vec<String>,
+
+    /// 输出模态（如 ["text"]）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1591,8 +1784,79 @@ mod tests {
                 .settings_config
                 .pointer("/env/GEMINI_MODEL")
                 .and_then(|item| item.as_str()),
-            Some("gemini-2.5-pro")
+            Some("gemini-4-hydrogen")
         );
+    }
+
+    #[test]
+    fn universal_provider_blank_models_fall_back_like_missing_ones() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Universal".to_string(),
+            "newapi".to_string(),
+            "https://api.example.com".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.claude = true;
+        universal.apps.codex = true;
+        universal.apps.gemini = true;
+        let blank = || Some("  ".to_string());
+        universal.models.claude = Some(ClaudeModelConfig {
+            model: Some(String::new()),
+            haiku_model: blank(),
+            sonnet_model: blank(),
+            opus_model: blank(),
+        });
+        universal.models.codex = Some(CodexModelConfig {
+            model: Some(String::new()),
+            reasoning_effort: blank(),
+        });
+        universal.models.gemini = Some(GeminiModelConfig {
+            model: Some(String::new()),
+        });
+
+        let claude = universal.to_claude_provider().expect("claude provider");
+        let env = &claude.settings_config["env"];
+        assert_eq!(env["ANTHROPIC_MODEL"], "claude-sonnet-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "claude-haiku-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "claude-sonnet-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "claude-opus-5-5");
+
+        let codex = universal.to_codex_provider().expect("codex provider");
+        let config = codex.settings_config["config"].as_str().expect("config");
+        assert!(config.contains("model = \"gpt-6.2-sol\""));
+        assert!(config.contains("model_reasoning_effort = \"high\""));
+
+        let gemini = universal.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini.settings_config["env"]["GEMINI_MODEL"],
+            "gemini-4-hydrogen"
+        );
+    }
+
+    #[test]
+    fn universal_provider_blank_claude_tiers_follow_main_model() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Universal".to_string(),
+            "newapi".to_string(),
+            "https://api.example.com".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.claude = true;
+        universal.models.claude = Some(ClaudeModelConfig {
+            model: Some("relay-main".to_string()),
+            haiku_model: Some(String::new()),
+            sonnet_model: None,
+            opus_model: Some("relay-opus".to_string()),
+        });
+
+        let claude = universal.to_claude_provider().expect("claude provider");
+        let env = &claude.settings_config["env"];
+        assert_eq!(env["ANTHROPIC_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "relay-opus");
     }
 
     #[test]

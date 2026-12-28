@@ -330,6 +330,7 @@ fn sync_file(
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &entry.request_id, &entry.model, None, None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
@@ -337,7 +338,7 @@ fn sync_file(
     Ok(result)
 }
 
-fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
+pub(crate) fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
     find_model_pricing(conn, model)
         .map(|pricing| {
             let cost =

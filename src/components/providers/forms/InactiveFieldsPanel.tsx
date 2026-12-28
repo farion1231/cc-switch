@@ -1,4 +1,5 @@
 import { toast } from "@/lib/toast";
+import { copyText } from "@/lib/clipboard";
 import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 
 /** 点一个字段做什么：加入上方的编辑框，或复制它的值（可以照抄的 TOML）。 */
@@ -40,9 +41,9 @@ export function InactiveFieldsPanel({
                   action.onAdd(field);
                   return;
                 }
-                void navigator.clipboard
-                  ?.writeText(String(field.value))
-                  .then(() => toast.success(action.copiedText));
+                void copyText(String(field.value))
+                  .then(() => toast.success(action.copiedText))
+                  .catch(() => undefined);
               }}
               className="rounded border border-border px-2 py-0.5 font-mono text-xs text-fg-1 hover:bg-subtle"
             >

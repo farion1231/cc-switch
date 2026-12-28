@@ -170,10 +170,10 @@ pub async fn get_session_image(
 
 /// 在文件管理器中显示某个已存在的文件或目录（决策 D3）；不提供「用默认程序打开」。
 #[tauri::command]
-pub async fn reveal_session_path(path: String) -> Result<bool, String> {
+pub async fn reveal_session_path(handle: tauri::AppHandle, path: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = content::resolve_reveal_path(&path)?;
-        tauri_plugin_opener::reveal_item_in_dir(&path)
+        crate::host_open::reveal_path(&handle, &path)
             .map_err(|_| "无法在文件管理器中显示该路径".to_string())?;
         Ok(true)
     })
@@ -230,7 +230,10 @@ pub async fn launch_session_terminal(
         crate::commands::terminal_launch::open_agy_resume_terminal(&provider, &conversation, cwd)?;
         return Ok(true);
     }
-    let command = command.clone();
+    let command = with_resume_proxy(
+        &command,
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
     let cwd = cwd.clone();
     let custom_config = custom_config.clone();
 
@@ -256,6 +259,33 @@ pub async fn launch_session_terminal(
     .map_err(|e| format!("Failed to launch terminal: {e}"))??;
 
     Ok(true)
+}
+
+/// 把设置里的全局代理加在恢复命令前面（`NAME=值 命令`，用户 shell 的 alias / 函数照常生效）。
+///
+/// 这条命令会原样显示在终端里，所以带用户名、密码的代理不加，免得凭据露在屏幕和历史里；
+/// 规则同「打开终端」：agy（Go）也传 SOCKS5，其余只传 http(s) 并让本机地址直连。
+fn with_resume_proxy(command: &str, proxy_url: Option<&str>) -> String {
+    let Some(url) = proxy_url else {
+        return command.to_string();
+    };
+    if url::Url::parse(url.trim())
+        .is_ok_and(|parsed| !parsed.username().is_empty() || parsed.password().is_some())
+    {
+        log::info!("全局代理带凭据，恢复会话的命令里不加代理");
+        return command.to_string();
+    }
+    let go_client = command.trim_start().starts_with("agy ");
+    let vars =
+        crate::services::claude_account::login::global_proxy_env(url, go_client, |_| go_client);
+    if vars.is_empty() {
+        return command.to_string();
+    }
+    let assignments: Vec<String> = vars
+        .iter()
+        .map(|(name, value)| format!("{name}={}", session_manager::terminal::shell_escape(value)))
+        .collect();
+    format!("{} {command}", assignments.join(" "))
 }
 
 #[tauri::command]

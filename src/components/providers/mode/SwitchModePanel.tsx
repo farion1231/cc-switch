@@ -4,7 +4,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
@@ -30,7 +30,12 @@ import {
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -38,10 +43,15 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderList } from "@/components/providers/ProviderList";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
 import {
+  dismissCodexStaleRevision,
+  readDismissedCodexStaleRevision,
+} from "@/components/providers/mode/codexStaleDismiss";
+import {
   blockedFromRouting,
   queueMoveSortUpdates,
 } from "@/components/providers/presentation";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { isFeatureEnabled } from "@/config/features";
 import { ModeTabs, MODE_TONE } from "./ModeTabs";
 import { ModeDialog, type ModeDialogState } from "./ModeDialog";
 import {
@@ -52,6 +62,7 @@ import {
 } from "./StackSubagentFields";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { StackSettingsSheet } from "./StackSettingsSheet";
+import { ClaudeStackSettingsSheet } from "./ClaudeStackSettingsSheet";
 import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { useDesktopConfigMessages } from "./useDesktopConfigMessages";
 import { type AppIdWith, appHas } from "@/config/appSpecs";
@@ -90,7 +101,7 @@ interface SwitchModePanelProps extends ListCallbacks {
   onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
 }
 
-/** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
+/** Gemini CLI、Grok Build 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
 const modesFor = (app: AppIdWith<"routeMode">): AppMode[] =>
   appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
 
@@ -117,9 +128,18 @@ export function SwitchModePanel({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const appName = APP_DISPLAY_NAME[app];
-  const modes = modesFor(app);
+  const { data: settings } = useSettingsQuery();
+  const routingOn = isFeatureEnabled(settings, "routing");
 
   const { data: modeView } = useAppMode(app);
+  // 关掉的模式不给入口；正在生效的那种一直留着，免得界面说的和实际不一样
+  const modes = modesFor(app).filter(
+    (mode) =>
+      mode === "direct" ||
+      mode === modeView?.mode ||
+      isFeatureEnabled(settings, mode === "route" ? "routing" : "stack"),
+  );
+  const hasTabs = modes.length > 1;
   const active: AppMode =
     modeView && modes.includes(modeView.mode) ? modeView.mode : "direct";
   const directId = modeView?.directProviderId ?? null;
@@ -137,7 +157,6 @@ export function SwitchModePanel({
 
   const { data: proxyStatus } = useProxyStatusQuery();
   const serviceRunning = proxyStatus?.running ?? false;
-  const { data: settings } = useSettingsQuery();
   const pauseOfficialLogin = useCodexPauseOfficialLogin();
   // Claude Desktop 没有故障转移和路由设置（没有 proxy_config 行）
   const hasFailover = appHas(app, "localProxy");
@@ -151,16 +170,22 @@ export function SwitchModePanel({
   const adoptCatalog = useAdoptCodexStackCatalog();
   const modeActions = useModeActions(app);
   const desktopMessages = useDesktopConfigMessages(app === "claude-desktop");
+  const { data: agyAdminGatewayPath } = useQuery({
+    queryKey: ["agyAdminGatewayPath"],
+    queryFn: () => settingsApi.getAgyAdminGatewayPath(),
+    refetchInterval: 5000,
+    enabled: app === "agy",
+  });
 
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份提示（后端的 staleRevision）：目录或登录又变了就是新的一份，重新显示。
-  const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
-  useEffect(() => {
-    setStaleDismissed(null);
-  }, [app, active, directId, routeId, stack?.staleClients?.auth]);
+  // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
+  // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
+  const [staleDismissed, setStaleDismissed] = useState<string | null>(
+    readDismissedCodexStaleRevision,
+  );
   const staleRevision = stack?.staleRevision ?? "";
 
   // 供应商还没加载完时先等着，到了再弹
@@ -224,9 +249,24 @@ export function SwitchModePanel({
     try {
       const result = await proxyApi.setProxyRoute(app, provider.id);
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
-      toast.success(routeSwitchNotification(result, app, provider.name, t), {
-        closeButton: true,
-      });
+      const message = routeSwitchNotification(result, app, provider.name, t);
+      if (
+        DESKTOP_CAPABLE_APPS.has(app) &&
+        routeSwitchNeedsRestart(result, app)
+      ) {
+        showDesktopRestartableToast({
+          app,
+          message,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+        });
+      } else {
+        toast.success(message, {
+          closeButton: true,
+        });
+      }
     } catch (error) {
       toast.error(
         t("mode.toast.failed", {
@@ -311,6 +351,8 @@ export function SwitchModePanel({
             }),
           };
 
+  const statusText = hasTabs ? `${status.lead} ${status.value}` : status.value;
+
   const handleFailoverChange = (enabled: boolean) => {
     if (enabled && !settings?.failoverConfirmed) {
       setConfirmFailover(true);
@@ -342,6 +384,11 @@ export function SwitchModePanel({
     pick: string,
     subagent?: StackSubagentValue,
   ) => {
+    // 只有「需要路由」对话框会走到这里：按钮上写明了会先打开路由功能
+    if (!routingOn) {
+      await settingsApi.setFeatureEnabled("routing", true);
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    }
     // 框里改了子代理设置就先存（聚合还没生效时后端只存不写），进入聚合时随契约一起写进去
     if (
       subagent &&
@@ -417,6 +464,20 @@ export function SwitchModePanel({
             {message}
           </span>
         ))}
+      </Notice>,
+    );
+  }
+  // 管理员下发的系统级配置优先于 CC Switch 写的文件，直连、路由、聚合和 Google 登录都受影响
+  if (app === "agy" && agyAdminGatewayPath) {
+    notices.push(
+      <Notice
+        key="agyAdminGateway"
+        tone="warning"
+        title={t("mode.notice.agyAdminGateway")}
+      >
+        <span className="block break-words">
+          {t("mode.notice.agyAdminGatewayBody", { path: agyAdminGatewayPath })}
+        </span>
       </Notice>,
     );
   }
@@ -499,7 +560,10 @@ export function SwitchModePanel({
       <CodexStaleClientsNotice
         key="stale"
         staleClients={stack.staleClients}
-        onDismiss={() => setStaleDismissed(staleRevision)}
+        onDismiss={() => {
+          dismissCodexStaleRevision(staleRevision);
+          setStaleDismissed(staleRevision);
+        }}
       />,
     );
   }
@@ -565,10 +629,10 @@ export function SwitchModePanel({
     <>
       {statusSlot &&
         createPortal(
-          <HoverTip content={`${status.lead} ${status.value}`}>
+          <HoverTip content={statusText}>
             <span
               tabIndex={0}
-              aria-label={`${status.lead} ${status.value}`}
+              aria-label={statusText}
               className={cn(
                 badgeVariants({ variant: "outline" }),
                 "max-w-full gap-1 border-border bg-surface px-2.5 py-1 text-body font-normal",
@@ -589,12 +653,17 @@ export function SwitchModePanel({
                     : "bg-fg-3",
                 )}
               />
-              <span className="shrink-0 text-fg-2">
-                {t(`mode.names.${active}`)}
-              </span>
-              <span aria-hidden="true" className="text-fg-3">
-                ·
-              </span>
+              {/* 只剩直连时不用写是哪种模式 */}
+              {hasTabs && (
+                <>
+                  <span className="shrink-0 text-fg-2">
+                    {t(`mode.names.${active}`)}
+                  </span>
+                  <span aria-hidden="true" className="text-fg-3">
+                    ·
+                  </span>
+                </>
+              )}
               <span className="min-w-0 truncate font-medium text-fg-1">
                 {active === "stack" ? nameOf(routeId) : status.value}
               </span>
@@ -602,32 +671,36 @@ export function SwitchModePanel({
           </HoverTip>,
           statusSlot,
         )}
-      <ModeTabs
-        modes={modes}
-        active={active}
-        view={view}
-        onView={setView}
-        failover={
-          hasFailover && view === "route" && active === "route"
-            ? {
-                enabled: failoverOn,
-                disabled: setFailover.isPending,
-                onChange: handleFailoverChange,
-              }
-            : undefined
-        }
-        onOpenRouteSettings={
-          hasFailover && view === "route" && active === "route"
-            ? () => setRouteSettingsOpen(true)
-            : undefined
-        }
-        onOpenStackSettings={
-          app === "codex" && view === "stack" && active === "stack"
-            ? () => setStackSettingsOpen(true)
-            : undefined
-        }
-        searchSlotRef={setSearchSlot}
-      />
+      {hasTabs && (
+        <ModeTabs
+          modes={modes}
+          active={active}
+          view={view}
+          onView={setView}
+          failover={
+            hasFailover && view === "route" && active === "route"
+              ? {
+                  enabled: failoverOn,
+                  disabled: setFailover.isPending,
+                  onChange: handleFailoverChange,
+                }
+              : undefined
+          }
+          onOpenRouteSettings={
+            hasFailover && view === "route" && active === "route"
+              ? () => setRouteSettingsOpen(true)
+              : undefined
+          }
+          onOpenStackSettings={
+            // Claude Code 的档位绑定可以在进入聚合之前先设好
+            view === "stack" &&
+            (app === "claude" || (app === "codex" && active === "stack"))
+              ? () => setStackSettingsOpen(true)
+              : undefined
+          }
+          searchSlotRef={setSearchSlot}
+        />
+      )}
       <div
         ref={scrollRef}
         id="main-content"
@@ -646,7 +719,8 @@ export function SwitchModePanel({
           isLoading={isLoading}
           onSwitch={(provider) => void onSwitch(provider)}
           switchMode={switchMode}
-          searchSlot={searchSlot}
+          // 没有模式行时，搜索框由列表自己放在第一个分组标题那一行
+          searchSlot={hasTabs ? searchSlot : undefined}
         />
       </div>
 
@@ -654,6 +728,7 @@ export function SwitchModePanel({
         app={app}
         state={dialog}
         active={active}
+        routingOn={routingOn}
         providers={providerList}
         directId={directId}
         eligibleIds={eligibleIds}
@@ -699,9 +774,10 @@ export function SwitchModePanel({
         <StackSettingsSheet
           open={stackSettingsOpen}
           onOpenChange={setStackSettingsOpen}
-          // 默认那家不发布 `ccs-*` 模型
+          // 官方默认供应商使用已发布的不带前缀的模型。
           models={(stack?.subagentModels ?? []).filter(
-            (model) => model.providerId !== routeId,
+            (model) =>
+              model.providerId !== routeId || !model.id.startsWith("ccs-"),
           )}
           // 官方做默认那家时，合并目录里有官方的 codex-auto-review，自动审批默认用它
           routeOfficial={
@@ -709,6 +785,13 @@ export function SwitchModePanel({
             (routeId === CODEX_OFFICIAL_PROVIDER_ID ||
               providers[routeId]?.category === "official")
           }
+        />
+      )}
+
+      {app === "claude" && (
+        <ClaudeStackSettingsSheet
+          open={stackSettingsOpen}
+          onOpenChange={setStackSettingsOpen}
         />
       )}
 
