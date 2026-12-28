@@ -5,6 +5,7 @@ import { toast } from "@/lib/toast";
 import {
   Check,
   ChartColumn,
+  History,
   ChevronDown,
   ChevronRight,
   ListFilter,
@@ -58,6 +59,7 @@ import { usageApi } from "@/lib/api/usage";
 import { getUsageRangePresetLabel, resolveUsageRange } from "@/lib/usageRange";
 import { cn } from "@/lib/utils";
 import { UsageHero } from "./UsageHero";
+import { QuotaHistoryPanel } from "./QuotaHistoryPanel";
 import { UsageTrendChart } from "./UsageTrendChart";
 import { RequestLogTable } from "./RequestLogTable";
 import { ProviderStatsTable } from "./ProviderStatsTable";
@@ -309,6 +311,7 @@ export function UsageDashboard({
   const logPageSize = Number(logPageSizeChoice);
   // 定价对话框：抽屉里和空状态都能打开，新装的人往往先配好 models.dev 同步再开始用
   const [pricingOpen, setPricingOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [refreshIntervalMs, setRefreshIntervalMs] = useState(() =>
     normalizeRefreshInterval(savedRefreshIntervalMs),
   );
@@ -564,6 +567,16 @@ export function UsageDashboard({
             )}
           />
           {syncButtonLabel}
+        </button>
+      </HoverTip>
+      <HoverTip content={t("usage.quotaHistory.title")}>
+        <button
+          type="button"
+          aria-label={t("usage.quotaHistory.title")}
+          className="inline-flex w-8 items-center justify-center border-s border-border text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={() => setQuotaOpen(true)}
+        >
+          <History aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </HoverTip>
       <HoverTip content={t("usage.settings.title")}>
@@ -1015,6 +1028,13 @@ export function UsageDashboard({
       />
       {filterRow}
       {body}
+      <FullScreenPanel
+        isOpen={quotaOpen}
+        title={t("usage.quotaHistory.title")}
+        onClose={() => setQuotaOpen(false)}
+      >
+        <QuotaHistoryPanel />
+      </FullScreenPanel>
 
       <RequestDetailPanel
         requestId={detailRequestId}

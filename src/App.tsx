@@ -51,6 +51,7 @@ import { hermesApi } from "@/lib/api/hermes";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
+import { QuotaRecorder } from "@/components/usage/QuotaRecorder";
 import {
   useTrayAppPageSeen,
   useTrayNavigation,
@@ -2051,6 +2052,7 @@ function App() {
       value={useAppWindowControls ? <WindowControls /> : null}
     >
       <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
+        <QuotaRecorder />
         <Sidebar
           activeApp={activeApp}
           view={currentView}

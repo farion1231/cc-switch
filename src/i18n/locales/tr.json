@@ -2333,6 +2333,25 @@
     "regionLabel": "Bölge"
   },
   "usage": {
+    "quotaHistory": {
+      "title": "Abonelik kota geçmişi",
+      "account": "Abonelik hesabı",
+      "record": "Bu hesabı kaydet",
+      "noAccount": "Önce Yetkilendirme Merkezi’ne bir ChatGPT veya Claude hesabı ekleyin.",
+      "help": "Etkinleştirildiğinde uygulama çalışırken her 15 dakikada bir sorgular ve elle yenilemeleri de kaydeder. Son 14 gün yalnızca bu cihazda saklanır.",
+      "manual": "Yalnızca elle sorgulama açık. Kaydı açtıktan sonra Yetkilendirme Merkezi’nde kotayı yenileyin. Son 14 gün yalnızca bu cihazda saklanır.",
+      "waiting": "İlk başarılı 5 saatlik veya haftalık kota sorgusu bekleniyor.",
+      "clear": "Tüm geçmişi temizle",
+      "confirm": "Tüm hesaplarda kayıt durdurulsun ve yerel kota geçmişi silinsin mi? İstek günlükleri korunur.",
+      "storageError": "Kota geçmişi kaydedilemedi. Boş alanı kontrol edin.",
+      "remaining": "Kalan kota",
+      "time": "Sorgu zamanı",
+      "reset": "Haftalık sıfırlama",
+      "estimate": "Haftalık tahmini token sayısı",
+      "minimum": "Tahmin için haftalık sıfırlama zamanı değişmeden en az 5 yüzde puanlık düşüş gerekir. Kota artarsa yeni bir aralık başlar.",
+      "tokens": "Bu hesabın bu aralıkta kullandığı token sayısı",
+      "caveat": "Token sayısı tüketilen orana bölünür. Model seçimi, önbellek ve diğer cihazlar tahmini etkiler."
+    },
     "export": {
       "button": "Dışa aktar…",
       "title": "Kullanım verilerini dışa aktar",

@@ -2401,6 +2401,25 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "quotaHistory": {
+      "title": "Subscription quota history",
+      "account": "Subscription account",
+      "record": "Record this account",
+      "noAccount": "Add a ChatGPT or Claude account in the Auth Center first.",
+      "help": "When enabled, checks run every 15 minutes while the app is running. Manual refreshes are also logged. The last 14 days are stored locally.",
+      "manual": "Manual checks only. After enabling recording, refresh quota in the Auth Center. The last 14 days are stored locally.",
+      "waiting": "Waiting for a successful 5-hour or weekly quota check.",
+      "clear": "Clear all history",
+      "confirm": "Stop recording all accounts and clear local quota history? Request logs will be kept.",
+      "storageError": "Could not save quota history. Check local storage space.",
+      "remaining": "Remaining quota",
+      "time": "Checked at",
+      "reset": "Weekly reset",
+      "estimate": "Estimated tokens per week",
+      "minimum": "Estimates need a drop of at least 5 percentage points with the same weekly reset time. A rise starts a new interval.",
+      "tokens": "Tokens used by this account during this interval",
+      "caveat": "Tokens divided by the fraction consumed. Model mix, caching and other devices affect this estimate."
+    },
     "export": {
       "button": "Export…",
       "title": "Export usage data",

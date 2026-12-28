@@ -2401,6 +2401,25 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "quotaHistory": {
+      "title": "Verlauf des Abo-Kontingents",
+      "account": "Abo-Konto",
+      "record": "Dieses Konto aufzeichnen",
+      "noAccount": "Zuerst ein ChatGPT- oder Claude-Konto im Anmeldezentrum hinzufügen.",
+      "help": "Bei aktivierter Aufzeichnung prüft die laufende App alle 15 Minuten das Kontingent und erfasst auch manuelle Abfragen. Die letzten 14 Tage bleiben lokal gespeichert.",
+      "manual": "Nur manuelle Abfragen. Nach Aktivierung das Kontingent im Anmeldezentrum aktualisieren. Die letzten 14 Tage bleiben lokal gespeichert.",
+      "waiting": "Warten auf die erste erfolgreiche Abfrage des 5-Stunden- oder Wochenkontingents.",
+      "clear": "Gesamten Verlauf löschen",
+      "confirm": "Aufzeichnung für alle Konten beenden und lokalen Kontingentverlauf löschen? Anfrageprotokolle bleiben erhalten.",
+      "storageError": "Verlauf konnte nicht gespeichert werden. Lokalen Speicherplatz prüfen.",
+      "remaining": "Verbleibendes Kontingent",
+      "time": "Abfragezeit",
+      "reset": "Wöchentliche Rücksetzung",
+      "estimate": "Geschätzte Token pro Woche",
+      "minimum": "Eine Schätzung erfordert einen Rückgang um mindestens 5 Prozentpunkte bei gleichem Rücksetzzeitpunkt. Bei einem Anstieg beginnt ein neuer Zeitraum.",
+      "tokens": "Von diesem Konto im Zeitraum verbrauchte Token",
+      "caveat": "Token geteilt durch den verbrauchten Anteil. Modellwahl, Caching und andere Geräte beeinflussen die Schätzung."
+    },
     "export": {
       "button": "Exportieren …",
       "title": "Nutzungsdaten exportieren",
