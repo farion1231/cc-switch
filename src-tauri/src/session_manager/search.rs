@@ -1359,6 +1359,7 @@ fn check_reader_format(conn: &Connection) -> Result<(), IndexError> {
 
 pub struct SessionIndex {
     pub(super) conn: Connection,
+    path: Option<PathBuf>,
     generation: Arc<()>,
 }
 
@@ -1386,11 +1387,18 @@ impl SessionIndex {
         conn.busy_timeout(WRITE_BUSY_TIMEOUT)
             .map_err(IndexError::open_failed)?;
         refuse_newer(format_version(&conn).map_err(IndexError::open_failed)?)?;
-        conn.pragma_update(None, "journal_mode", "WAL")
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
             .map_err(IndexError::open_failed)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            retry_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))
+                .map_err(IndexError::open_failed)?;
+        }
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(IndexError::open_failed)?;
-        Self::init(conn, schema, || lease_for(path, access).map(Some))
+        Self::init(conn, Some(path.to_path_buf()), schema, || {
+            lease_for(path, access).map(Some)
+        })
     }
 
     pub(super) fn open_reader(path: &Path) -> rusqlite::Result<Self> {
@@ -1401,6 +1409,7 @@ impl SessionIndex {
         conn.busy_timeout(READ_BUSY_TIMEOUT)?;
         Ok(Self {
             conn,
+            path: Some(path.to_path_buf()),
             generation: Arc::new(()),
         })
     }
@@ -1408,7 +1417,7 @@ impl SessionIndex {
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, IndexError> {
         let conn = Connection::open_in_memory().map_err(IndexError::open_failed)?;
-        Self::init(conn, SCHEMA, || Ok(None))
+        Self::init(conn, None, SCHEMA, || Ok(None))
     }
 
     /// 两层版本策略（spec「设计 4」）。不需要改动时不写库、不取租约；需要时先用 `take_lease`
@@ -1418,6 +1427,7 @@ impl SessionIndex {
     /// 然后补齐缺的表、列、索引。
     fn init(
         conn: Connection,
+        path: Option<PathBuf>,
         schema: &[KnownTable],
         take_lease: impl FnOnce() -> Result<Option<ProcessLease>, IndexError>,
     ) -> Result<Self, IndexError> {
@@ -1448,6 +1458,7 @@ impl SessionIndex {
         }
         Ok(Self {
             conn,
+            path,
             generation: Arc::new(()),
         })
     }
@@ -1651,16 +1662,19 @@ impl SessionIndex {
                     row.get::<_, Option<String>>(2)?,
                 ))
             })?;
-            rows.filter_map(Result::ok)
-                .filter(|(key, parent)| {
-                    complete_providers.contains(&key.0)
-                        && !keep.contains(key)
-                        && !parent.as_ref().is_some_and(|parent| {
-                            incomplete_parents.contains(&(key.0.clone(), parent.clone()))
-                        })
-                })
-                .map(|(key, _)| key)
-                .collect()
+            let mut stale = Vec::new();
+            for row in rows {
+                let (key, parent) = row?;
+                if complete_providers.contains(&key.0)
+                    && !keep.contains(&key)
+                    && !parent.as_ref().is_some_and(|parent| {
+                        incomplete_parents.contains(&(key.0.clone(), parent.clone()))
+                    })
+                {
+                    stale.push(key);
+                }
+            }
+            stale
         };
         for (provider_id, source_path) in stale {
             self.remove_source(&provider_id, &source_path)?;
@@ -2988,10 +3002,16 @@ fn hold_index<'a>(
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
-    let exclusive = if slot.lock_recover().is_none() {
+    let needs_open = {
+        let guard = slot.lock_recover();
+        guard
+            .as_ref()
+            .is_none_or(|existing| existing.path.as_deref() != Some(path))
+    };
+    let exclusive = if needs_open {
         drop(shared.take());
-        // Initial schema setup may rebuild tables. Ordinary writes and
-        // compaction keep sharing the lifetime guard with independent readers.
+        // Initial schema setup or switching config_dir may rebuild/reopen tables.
+        // Ordinary writes and compaction keep sharing the lifetime guard with independent readers.
         Some(
             INDEX_LIFETIME
                 .write()
@@ -3006,7 +3026,12 @@ fn hold_index<'a>(
         exclusive,
     };
     gate()?;
-    if held.slot.is_none() {
+    if held
+        .slot
+        .as_ref()
+        .is_none_or(|existing| existing.path.as_deref() != Some(path))
+    {
+        *held.slot = None;
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -3177,8 +3202,34 @@ fn release_idle_connection_in(
     *guard = None;
 }
 
+/// 只读预检当前索引库的格式版本：库文件存在且版本高于本程序时返回 [`IndexError::Newer`]，
+/// 其余情况返回 `Ok(())`。供 `sync_session_index` 入口立即向前端汇报高版本库。
+pub fn check_index_format() -> Result<(), IndexError> {
+    let path = index_path();
+    if !path.exists() {
+        return Ok(());
+    }
+    let _lifetime = INDEX_LIFETIME
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let found = SessionIndex::open_reader(&path).and_then(|index| format_version(&index.conn));
+    if let Ok(found) = found {
+        refuse_newer(found)?;
+    }
+    Ok(())
+}
+
+/// 通知后台正文同步在退出前尽快让出写锁，并清除待重跑标记。
+pub(super) fn request_shutdown() {
+    SHUTDOWN.store(true, Ordering::SeqCst);
+    RERUN.store(false, Ordering::SeqCst);
+}
+
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
 /// 库内清空正文（关闭「搜索消息正文」时调用），见 [`clear_in`]
-pub fn clear() -> Result<(), String> {
+pub fn clear() -> Result<(), IndexError> {
+    RERUN.store(false, Ordering::SeqCst);
     for task in SEARCH_REQUESTS.lock_recover().active.values() {
         task.cancel();
     }
@@ -3190,7 +3241,6 @@ pub fn clear() -> Result<(), String> {
             lease_wait: CLEAR_LEASE_WAIT,
         },
     )
-    .map_err(|error| error.to_string())
 }
 
 /// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`
@@ -3311,7 +3361,7 @@ fn clear_leftover_content_in(
 fn has_content(path: &Path) -> Result<bool, IndexError> {
     let conn = SessionIndex::open_reader(path)?.conn;
     refuse_newer(format_version(&conn)?)?;
-    for table in ["indexed_sources", "message_body"] {
+    for table in ["indexed_sources", "message_body", "tool_body", "agent_body"] {
         if schema::table_exists(&conn, table)?
             && conn.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
@@ -3587,7 +3637,7 @@ pub fn start_sync<F>(on_status: F) -> IndexStatus
 where
     F: Fn(IndexStatus) + Send + 'static,
 {
-    if !enabled() {
+    if !enabled() || SHUTDOWN.load(Ordering::SeqCst) {
         return status();
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -3616,7 +3666,7 @@ fn background_sync_in(
     due: bool,
     spawn: impl FnOnce(),
 ) -> bool {
-    if !(due || rerun.load(Ordering::SeqCst)) || !is_enabled() {
+    if SHUTDOWN.load(Ordering::SeqCst) || !(due || rerun.load(Ordering::SeqCst)) || !is_enabled() {
         return false;
     }
     if running
@@ -3787,6 +3837,9 @@ impl Interrupts {
     /// 心跳最多每 [`HEARTBEAT_READ_INTERVAL`] 读一次，没到间隔时当作没有新鲜的心跳；
     /// 截止时间每次都查。
     fn check(&self) -> Option<Interrupt> {
+        if SHUTDOWN.load(Ordering::SeqCst) {
+            return Some(Interrupt::Deadline);
+        }
         let now = (self.clock)();
         if self.yield_to_app
             && self
@@ -5353,7 +5406,7 @@ mod tests {
             INSERT INTO message_text(text) VALUES ('stale'); PRAGMA user_version=1;",
         )
         .unwrap();
-        let mut index = SessionIndex::init(conn, SCHEMA, || Ok(None)).unwrap();
+        let mut index = SessionIndex::init(conn, None, SCHEMA, || Ok(None)).unwrap();
         assert_eq!(
             index
                 .conn
@@ -12083,5 +12136,42 @@ mod tests {
             v5_pages as f64 * 100.0 / v4_pages as f64
         );
         assert!(v5_pages * 4 <= v4_pages * 3, "v5 must be at most 75% of v4");
+    }
+
+    #[test]
+    fn hold_index_reopens_when_target_path_changes() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let path_a = dir_a.path().join("session-index.db");
+        let path_b = dir_b.path().join("session-index.db");
+        let slot = Mutex::new(None);
+
+        with_open_index(
+            &slot,
+            &path_a,
+            APP_ACCESS,
+            || Ok(()),
+            |index| index.replace_source("codex", "/a.jsonl", fp(1), &rows(&["alpha needle"])),
+        )
+        .unwrap();
+        // 切换目标路径后，槽内旧连接应自动关闭并重开到新路径，不写入旧库
+        with_open_index(
+            &slot,
+            &path_b,
+            APP_ACCESS,
+            || Ok(()),
+            |index| index.replace_source("codex", "/b.jsonl", fp(1), &rows(&["beta needle"])),
+        )
+        .unwrap();
+
+        let reader_a = SessionIndex::open_reader(&path_a).unwrap();
+        let reader_b = SessionIndex::open_reader(&path_b).unwrap();
+        assert!(reader_a.search("beta", None, 10).unwrap().is_empty());
+        assert_eq!(reader_a.search("alpha", None, 10).unwrap().len(), 1);
+        assert!(reader_b.search("alpha", None, 10).unwrap().is_empty());
+        assert_eq!(reader_b.search("beta", None, 10).unwrap().len(), 1);
     }
 }

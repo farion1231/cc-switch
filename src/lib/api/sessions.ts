@@ -80,7 +80,7 @@ export const sessionsApi = {
     }
   },
 
-  /** 删除正文索引文件（关闭「搜索消息正文」时） */
+  /** 清空正文索引内容，保留索引文件与会话列表元数据（关闭「搜索消息正文」时） */
   async clearContentIndex(): Promise<boolean> {
     return await invoke("clear_session_index");
   },

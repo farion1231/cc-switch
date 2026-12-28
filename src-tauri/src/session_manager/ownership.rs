@@ -53,6 +53,10 @@ static IS_APP: AtomicBool = AtomicBool::new(false);
 /// 删掉之后不会被一个正在进行的写入补回来
 static HEARTBEAT_STOPPED: Mutex<bool> = Mutex::new(false);
 
+/// 记录最近一次写入心跳的索引路径：运行时若切换了 `app_config_dir_override`，
+/// 退出时也能把旧目录的心跳一并清掉，不留 30 秒残留
+static LAST_HEARTBEAT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
 /// 格式版本更高的库只提示一次
 static NEWER_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -421,11 +425,10 @@ fn app_owner_loop(on_status: Arc<dyn Fn(IndexStatus) + Send + Sync>) {
         }
         let now = Instant::now();
         let due = background_sync_due(started, last_sync, now);
-        if due {
+        let on_status = Arc::clone(&on_status);
+        if search::start_background_sync(due, move |status| on_status(status)) && due {
             last_sync = Some(now);
         }
-        let on_status = Arc::clone(&on_status);
-        search::start_background_sync(due, move |status| on_status(status));
     }
 }
 
@@ -441,19 +444,28 @@ fn app_beat() -> Beat {
         }
         beat = write();
     }
+    if beat == Beat::Written {
+        *LAST_HEARTBEAT_PATH.lock_recover() = Some(path);
+    }
     if beat == Beat::Newer && !NEWER_LOGGED.swap(true, Ordering::SeqCst) {
         log::warn!("会话索引由更新版本的 CC Switch 创建，本版本不写心跳，也不在后台同步");
     }
     beat
 }
 
-/// 正常退出时调用：删除心跳并停止刷新。
+/// 正常退出时调用：先通知后台同步尽快让出写锁，再删除心跳并停止刷新。
 pub fn stop_app_heartbeat() {
     if !is_app() {
         return;
     }
-    if remove_heartbeat_in(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &search::index_path()) {
+    search::request_shutdown();
+    let current = search::index_path();
+    let previous = LAST_HEARTBEAT_PATH.lock_recover().take();
+    if remove_heartbeat_in(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &current) {
         log::info!("已删除 CC Switch 心跳");
+    }
+    if let Some(prev) = previous.filter(|prev| prev != &current) {
+        let _ = remove_heartbeat_in(&INDEX_LIFETIME, &HEARTBEAT_STOPPED, &prev);
     }
 }
 

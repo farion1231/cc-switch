@@ -164,4 +164,50 @@ fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
     let error = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap_err();
     assert!(error.contains('8'), "{error}");
     assert_eq!(std::fs::read(&index).unwrap(), before);
+
+    // 高版本库上调用 check_index_format 返回 Newer，clear_session_index 友好返回 Ok(false) 不报错
+    assert!(matches!(
+        session_manager::search::check_index_format(),
+        Err(session_manager::search::IndexError::Newer { found: 8, .. })
+    ));
+    let cleared = tauri::async_runtime::block_on(clear_session_index()).unwrap();
+    assert!(!cleared);
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+}
+
+#[test]
+#[serial_test::serial]
+fn delete_session_removes_its_row_from_persisted_session_meta() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let _home = crate::commands::startup_tests::TestHome::new();
+    let root = crate::config::get_claude_settings_path()
+        .parent()
+        .unwrap()
+        .join("projects/del-meta");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("del-meta.jsonl");
+    let record = json!({"type":"user", "uuid":"u1", "sessionId":"del-meta",
+        "cwd":"/work/del", "timestamp":"2026-06-15T04:00:00Z",
+        "message":{"role":"user", "content":"即将删除的会话"}});
+    std::fs::write(&file, format!("{record}\n")).unwrap();
+
+    let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
+    assert!(scanned.iter().any(|s| s.session_id == "del-meta"));
+    session_manager::meta::wait_for_app_snapshots();
+
+    let deleted = tauri::async_runtime::block_on(delete_session(
+        "claude".into(),
+        "del-meta".into(),
+        file.to_string_lossy().into_owned(),
+    ))
+    .unwrap();
+    assert!(deleted);
+
+    let persisted = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    assert!(
+        !persisted.iter().any(|s| s.session_id == "del-meta"),
+        "deleted session must not linger in session_meta"
+    );
 }

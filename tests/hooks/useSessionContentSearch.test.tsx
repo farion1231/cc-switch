@@ -269,6 +269,13 @@ describe("useSessionContentSearch failure reporting", () => {
     // 重试不再查询也不再同步：升级之前结果不会变
     expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(syncBefore);
     expect(sessionsApi.searchContent).toHaveBeenCalledTimes(searchBefore);
+
+    // 清空搜索词后仍记住高版本库，不因列表刷新再次触发无效同步
+    vi.mocked(sessionsApi.searchContent).mockResolvedValue({
+      hits: [],
+      status: { running: false, processed: 0, total: 0 },
+    });
+    expect(result.current.content.indexNewer).toBe(true);
   });
 
   it("does not flag an ordinary failure as a newer index", async () => {

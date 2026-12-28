@@ -19,6 +19,7 @@ import {
 } from "@/utils/errorUtils";
 import { generateUUID } from "@/utils/uuid";
 import { openclawKeys } from "@/hooks/useOpenClaw";
+import { sessionContentKeys } from "@/hooks/useSessionContentSearch";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { proxyKeys } from "@/lib/query/proxy";
@@ -613,6 +614,7 @@ export const useDeleteSessionMutation = () => {
       });
 
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      void queryClient.invalidateQueries({ queryKey: sessionContentKeys.all });
 
       toast.success(
         deletedTitle

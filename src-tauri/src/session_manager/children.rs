@@ -46,8 +46,7 @@ pub(crate) fn discover(sessions: &[SessionMeta]) -> ChildDiscovery {
 /// `(provider_id, 父会话的 source_path, agent)` 对应的转录路径；找不到（含 `agent` 不合法、
 /// 来源不支持子来源）时为 `None`。返回的路径与 [`discover`] 给出的 `source_path` 同形，
 /// 读取前仍要经来源校验。
-// `show --agent`（T09）接入前只有测试在用
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub(crate) fn transcript_path(
     provider_id: &str,
     parent_path: &str,

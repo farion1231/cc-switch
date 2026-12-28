@@ -397,8 +397,6 @@ pub(super) fn drop_everything(conn: &Connection) -> rusqlite::Result<()> {
 /// 只读路径读一张已知表时用的列清单：库里有的列照常取，缺的列用默认值代替
 /// （`NULL AS title` 这样），列的顺序与 `table.columns` 相同。表本身不存在时返回 `None`，
 /// 由调用方按「没有数据」处理。不改动库。
-// 读 session_meta 的代码（T05）接入前只有测试在用
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn select_list(
     conn: &Connection,
     table: &KnownTable,

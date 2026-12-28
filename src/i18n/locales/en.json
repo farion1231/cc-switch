@@ -1530,6 +1530,7 @@
     "listRefreshed": "Session list refreshed",
     "savedListRefreshing": "Refreshing the session list. Showing the list saved last time",
     "savedListRefreshFailed": "Couldn't refresh the session list. Showing the list saved last time",
+    "listLoadFailed": "Couldn't load the session list",
     "selectMany": "Select multiple",
     "preferredTerminal": "Preferred terminal",
     "whereMenu": "Where sessions are stored",

@@ -186,7 +186,12 @@ export function useSessionContentSearch({
         extractErrorMessage(search.error) || "Unknown search error"
       : null;
 
-  const indexNewer = enabled && (syncNewer || isIndexNewer(error));
+  const searchNewer = isIndexNewer(error);
+  useEffect(() => {
+    if (searchNewer) setSyncNewer(true);
+  }, [searchNewer]);
+
+  const indexNewer = enabled && (syncNewer || searchNewer);
   indexNewerRef.current = indexNewer;
 
   return {

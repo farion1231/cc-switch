@@ -271,6 +271,48 @@ fn filter_condition(filter: &MetaFilter) -> (String, Vec<Value>) {
     (clauses.join(" AND "), values)
 }
 
+/// 会话被删除后同步从持久化 `session_meta` 中移除对应行，避免删后立即退出或重扫失败时
+/// 已删会话在冷启动占位列表里重新出现。库不存在或格式版本更高时静默跳过。
+pub(super) fn forget_session(provider_id: &str, session_id: &str, source_path: &str) {
+    forget_session_in(
+        &INDEX,
+        &search::index_path(),
+        provider_id,
+        session_id,
+        source_path,
+    );
+}
+
+fn forget_session_in(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    provider_id: &str,
+    session_id: &str,
+    source_path: &str,
+) {
+    if !path.exists() {
+        return;
+    }
+    if let Err(error) = search::with_open_index(
+        slot,
+        path,
+        APP_ACCESS,
+        || Ok(()),
+        |index| {
+            index.idempotent_write(|conn| {
+                conn.execute(
+                    "DELETE FROM session_meta
+                     WHERE provider_id = ?1 AND session_id = ?2 AND source_path = ?3",
+                    params![provider_id, session_id, source_path],
+                )?;
+                Ok(())
+            })
+        },
+    ) {
+        log::warn!("从会话列表元数据移除已删会话失败: {error}");
+    }
+}
+
 /// GUI 的快照同步写入：以 GUI 的写入权写（不取租约；打开库时需要迁移才取），写完才返回，
 /// 失败只记日志，不影响扫描结果的返回。正文同步自己触发的扫描走这里（它本来就在后台线程里）；
 /// GUI 的列表读取走 [`APP_SNAPSHOTS`]，不等快照。

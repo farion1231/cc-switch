@@ -310,6 +310,7 @@ pub fn delete_session(
     if deleted {
         cache::global().remove(provider_id, source_path);
         search::forget_source(provider_id, source_path);
+        meta::forget_session(provider_id, session_id, source_path);
     }
     Ok(deleted)
 }

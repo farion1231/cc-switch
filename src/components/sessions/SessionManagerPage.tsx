@@ -24,6 +24,7 @@ import {
 import { useSessionSearch } from "@/hooks/useSessionSearch";
 import {
   getContentHitKey,
+  sessionContentKeys,
   useSessionContentSearch,
 } from "@/hooks/useSessionContentSearch";
 import { useSettings } from "@/hooks/useSettings";
@@ -699,6 +700,7 @@ export function SessionManagerPage({
       });
 
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      void queryClient.invalidateQueries({ queryKey: sessionContentKeys.all });
 
       if (deletedKeys.length > 0) {
         toast.success(
@@ -742,10 +744,12 @@ export function SessionManagerPage({
   };
 
   const refreshList = async () => {
-    await refetch();
-    toast.success(
-      t("sessionManager.listRefreshed", { defaultValue: "已刷新会话列表" }),
-    );
+    const result = await refetch();
+    if (!result.isError) {
+      toast.success(
+        t("sessionManager.listRefreshed", { defaultValue: "已刷新会话列表" }),
+      );
+    }
   };
 
   const reloadMessages = async () => {
@@ -1154,6 +1158,18 @@ export function SessionManagerPage({
           })}
           action={archiveLabels.all}
           onAction={() => setArchiveFilter("all")}
+        />
+      );
+    }
+    if (!showingSavedList && listFailed && !listFetching) {
+      return (
+        <EmptyState
+          title={t("sessionManager.listLoadFailed", {
+            defaultValue: "加载会话列表失败",
+          })}
+          hint={extractErrorMessage(listError) || undefined}
+          action={t("common.retry", { defaultValue: "重试" })}
+          onAction={() => void refetch()}
         />
       );
     }

@@ -1530,6 +1530,7 @@
     "listRefreshed": "セッション一覧を更新しました",
     "savedListRefreshing": "セッション一覧を更新しています。前回保存した一覧を表示中です",
     "savedListRefreshFailed": "セッション一覧を更新できませんでした。前回保存した一覧を表示しています",
+    "listLoadFailed": "セッション一覧を読み込めませんでした",
     "selectMany": "複数選択",
     "preferredTerminal": "優先ターミナル",
     "whereMenu": "セッションの保存場所",
