@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -10,7 +10,8 @@ import UsageScriptModal from "@/components/UsageScriptModal";
 import { subscriptionApi } from "@/lib/api/subscription";
 import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
-import { resetScriptUsage } from "@/lib/query/queries";
+import { acceptScriptGeneration, resetScriptUsage } from "@/lib/query/queries";
+import { toast } from "@/lib/toast";
 import zh from "@/i18n/locales/zh.json";
 import type { Provider, UsageData, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -501,6 +502,56 @@ describe("Native Qwen Token Plan", () => {
     );
   });
 
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false],
+  ])(
+    "drops an old browser preview without a query entry (saved=%s, restore=%s)",
+    async (saved, restore) => {
+      const old = { success: true, data: [usage(10)] };
+      vi.spyOn(subscriptionApi, "qwenPlanDisconnect").mockResolvedValue();
+      const login = vi
+        .spyOn(subscriptionApi, "qwenPlanLogin")
+        .mockResolvedValue();
+      let finish!: (value: typeof old) => void;
+      const preview = vi
+        .spyOn(subscriptionApi, "qwenPlanUsage")
+        .mockReturnValue(
+          new Promise<typeof old>((resolve) => {
+            finish = resolve;
+          }),
+        );
+      const { client } = dialog(
+        saved
+          ? legacy
+          : { ...legacy, accessKeyId: "mock-id", secretAccessKey: "mock-sk" },
+      );
+      if (!saved)
+        await userEvent.click(screen.getByText(zh.usageScript.qwenUseBrowser));
+      await userEvent.click(await screen.findByText(zh.usageScript.qwenLogin));
+      await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+      expect(login).toHaveBeenCalledWith(
+        "claude",
+        provider.id,
+        expect.any(String),
+      );
+      const key = usageKeys.script(provider.id, "claude");
+      expect(client.getQueryState(key)).toBeUndefined();
+      await act(async () => {
+        if (restore) acceptScriptGeneration(client, 1);
+        else resetScriptUsage(client, provider.id, "claude");
+        finish(old);
+      });
+      expect(
+        await screen.findByText(zh.usageScript.qwenLogin),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("meter")).toBeNull();
+      expect(client.getQueryData(key)).toBeUndefined();
+    },
+  );
+
   it("does not publish an old browser preview after switching to AccessKey", async () => {
     const old = { success: true, data: [usage(10)] };
     const latest = { success: true, data: [usage(60)] };
@@ -516,46 +567,59 @@ describe("Native Qwen Token Plan", () => {
     await screen.findByText(zh.usageScript.qwenConnected);
     await userEvent.click(screen.getByText(zh.subscription.refresh));
     await waitFor(() => expect(preview).toHaveBeenCalledOnce());
-    resetScriptUsage(client, provider.id, "claude");
-    client.setQueryData(key, latest);
-    finish(old);
+    await act(async () => {
+      resetScriptUsage(client, provider.id, "claude");
+      client.setQueryData(key, latest);
+      finish(old);
+    });
     await screen.findByText(zh.subscription.refresh);
     expect(client.getQueryData(key)).toEqual(latest);
   });
 
-  it("keeps a manual preview out of the saved card even if another read finishes first", async () => {
-    const quota = {
-      tool: "qwen_token_plan",
-      credentialStatus: "valid" as const,
-      credentialMessage: null,
-      success: true,
-      tiers: [{ name: "monthly", utilization: 17, resetsAt: null }],
-      extraUsage: null,
-      error: null,
-      queriedAt: null,
-    };
-    let finish!: (value: typeof quota) => void;
-    const preview = vi
-      .spyOn(subscriptionApi, "getCodingPlanQuota")
-      .mockReturnValue(
-        new Promise<typeof quota>((resolve) => {
-          finish = resolve;
-        }),
+  it.each(["restore", "rotation", "newer result"])(
+    "keeps a late manual preview out of the saved card after %s",
+    async (change) => {
+      const quota = {
+        tool: "qwen_token_plan",
+        credentialStatus: "valid" as const,
+        credentialMessage: null,
+        success: true,
+        tiers: [{ name: "monthly", utilization: 17, resetsAt: null }],
+        extraUsage: null,
+        error: null,
+        queriedAt: null,
+      };
+      let finish!: (value: typeof quota) => void;
+      const preview = vi
+        .spyOn(subscriptionApi, "getCodingPlanQuota")
+        .mockReturnValue(
+          new Promise<typeof quota>((resolve) => {
+            finish = resolve;
+          }),
+        );
+      const { client } = dialog({
+        ...legacy,
+        accessKeyId: "mock-id",
+        secretAccessKey: "mock-secret",
+      });
+      const success = vi.spyOn(toast, "success");
+      await userEvent.click(screen.getByText(zh.usageScript.testScript));
+      await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+      expect(preview.mock.calls[0][4]).toBe("qwen_token_plan");
+      const key = usageKeys.script(provider.id, "claude");
+      const saved = { success: true, data: [usage(42)] };
+      if (change === "restore") acceptScriptGeneration(client, 1);
+      if (change === "rotation")
+        resetScriptUsage(client, provider.id, "claude");
+      if (change !== "rotation") client.setQueryData(key, saved);
+      finish(quota);
+      await screen.findByText(zh.usageScript.testScript);
+      expect(client.getQueryData(key)).toEqual(
+        change === "rotation" ? undefined : saved,
       );
-    const { client } = dialog({
-      ...script,
-      accessKeyId: "mock-id",
-      secretAccessKey: "mock-secret",
-    });
-    await userEvent.click(screen.getByText(zh.usageScript.testScript));
-    await waitFor(() => expect(preview).toHaveBeenCalledOnce());
-    const key = usageKeys.script(provider.id, "claude");
-    const saved = { success: true, data: [usage(42)] };
-    client.setQueryData(key, saved);
-    finish(quota);
-    await screen.findByText(zh.usageScript.testScript);
-    expect(client.getQueryData(key)).toEqual(saved);
-  });
+      expect(success).not.toHaveBeenCalled();
+    },
+  );
 
   it("clears saved RAM credentials on choosing browser sign-in", async () => {
     const { onSave } = dialog({

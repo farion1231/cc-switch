@@ -826,6 +826,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
         );
+        if (
+          (isQwen || savedQwen) &&
+          scriptUsageScope(queryClient, key) !== scope
+        )
+          return;
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -939,6 +944,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         );
       }
     } catch (error: any) {
+      if (isQwen && scriptUsageScope(queryClient, key) !== scope) return;
       // 后端命令 Err(String) 时 invoke 以裸字符串 reject（如瞬时网络失败），
       // 直接读 .message 会得到 undefined。
       toast.error(

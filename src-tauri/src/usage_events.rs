@@ -39,17 +39,34 @@ pub fn init(handle: AppHandle) {
     }
 }
 
-/// Ordered with script publications under the card lock. The frontend must
+/// Ordered with script publications under the publication guard. The frontend must
 /// discard its last successful snapshot even if the next request fails.
-pub(crate) fn notify_script_invalidated(app: &crate::app_config::AppType, id: &str) {
+pub(crate) fn notify_script_invalidated(
+    app: &crate::app_config::AppType,
+    id: &str,
+    generation: u64,
+    sequence: u64,
+) {
+    notify_invalidation(serde_json::json!({
+        "kind": "script_invalidated",
+        "generation": generation,
+        "sequence": sequence,
+        "appType": app.as_str(),
+        "providerId": id,
+    }));
+}
+
+pub(crate) fn notify_scripts_invalidated(generation: u64) {
+    notify_invalidation(serde_json::json!({
+        "kind": "scripts_invalidated",
+        "generation": generation,
+    }));
+}
+
+fn notify_invalidation(payload: serde_json::Value) {
     let Some(handle) = APP_HANDLE.get() else {
         return;
     };
-    let payload = serde_json::json!({
-        "kind": "script_invalidated",
-        "appType": app.as_str(),
-        "providerId": id,
-    });
     if handle.emit("usage-cache-updated", payload).is_err() {
         log::warn!("Failed to notify the frontend of script cache invalidation");
     }

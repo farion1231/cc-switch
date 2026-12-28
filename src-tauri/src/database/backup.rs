@@ -194,6 +194,17 @@ impl Database {
         };
         self.read_cache.invalidate_all();
         result?;
+        // SQL import, remote sync and backup restore all commit here. Revoke
+        // old reads before releasing the connection, even if reconfiguration
+        // or post-import sync subsequently fails. Never wait for a card lock.
+        let cache = self
+            .usage_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade();
+        if let Some(cache) = cache {
+            cache.invalidate_all();
+        }
         Self::configure_connection(destination)
     }
 

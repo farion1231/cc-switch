@@ -618,7 +618,7 @@ pub async fn queryProviderUsage(
         .qwen
         .revision(&(app_type.clone(), providerId.clone()));
     let guard = revision.clone().lock_owned().await;
-    let version = *guard;
+    let version = guard.version;
     // Retain the exact row used for the read so the tray can compare its
     // own snapshot without re-reading a newer (or tentative) identity.
     let providers = state
@@ -638,25 +638,22 @@ pub async fn queryProviderUsage(
         guard,
     )
     .await;
-    // Publish under the same card lock: a completed, now obsolete read
-    // must not repopulate the tray or the frontend cache after a save.
-    let _guard = crate::services::qwen_token_plan::lock_for_publish(revision, version).await?;
-    if let Ok(snapshot) = &inner {
-        let payload = serde_json::json!({
-            "kind": "script",
-            "appType": app_type.as_str(),
-            "providerId": &providerId,
-            "data": snapshot,
-        });
-        if let Err(e) = app_handle.emit("usage-cache-updated", payload) {
-            log::error!("emit usage-cache-updated (script) 失败: {e}");
-        }
-        state
-            .usage_cache
-            .put_provider_script(app_type, providerId, provider, snapshot.clone());
-        crate::tray::schedule_tray_refresh(&app_handle);
-    }
-    inner
+    state
+        .usage_cache
+        .publish_script(
+            (app_type, providerId),
+            provider,
+            revision,
+            version,
+            inner,
+            |payload| {
+                if let Err(e) = app_handle.emit("usage-cache-updated", payload) {
+                    log::error!("emit usage-cache-updated (script) 失败: {e}");
+                }
+                crate::tray::schedule_tray_refresh(&app_handle);
+            },
+        )
+        .await
 }
 
 /// Resolve `(base_url, api_key)` for native usage queries, delegating to the
@@ -781,7 +778,7 @@ async fn query_provider_usage_inner(
                 let card = (app_type, provider_id.to_owned());
                 return match state.usage_cache.qwen.query(&card, provider, guard).await {
                     Ok(usage) => Ok(usage),
-                    Err("qwenNetwork") => Err("qwenNetwork".to_string()),
+                    Err(key @ ("qwenNetwork" | "qwenCancelled")) => Err(key.to_string()),
                     Err(key) => Ok(crate::provider::UsageResult {
                         success: false,
                         data: None,

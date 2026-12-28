@@ -62,7 +62,7 @@ use crate::error::AppError;
 use rusqlite::{hooks::Action, Connection};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 // DAO 方法通过 impl Database 提供，无需额外导出
 
@@ -144,6 +144,8 @@ impl RecoverPoisoned for Option<crate::services::usage_stats::LogCountCache> {
 pub struct Database {
     pub(crate) conn: Arc<Mutex<Connection>>,
     pub(crate) read_cache: Arc<read_cache::ProxyReadCache>,
+    // Clones replace the same connection. Do not keep logins alive after AppState drops.
+    pub(crate) usage_cache: Arc<Mutex<Weak<crate::services::UsageCache>>>,
     // 不看启用：只是按应用个数定数组长度
     pub(crate) route_revisions: Arc<[AtomicU64; AppType::ALL.len()]>,
     /// 请求日志总数缓存，见 `services::usage_stats::LogCountCache`
@@ -317,6 +319,7 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
             log_count_cache: Arc::new(Mutex::new(None)),
             read_cache,
+            usage_cache: Default::default(),
             route_revisions: Arc::default(),
         };
 
@@ -405,6 +408,7 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
             log_count_cache: Arc::new(Mutex::new(None)),
             read_cache,
+            usage_cache: Default::default(),
             route_revisions: Arc::default(),
         };
         db.create_tables()?;

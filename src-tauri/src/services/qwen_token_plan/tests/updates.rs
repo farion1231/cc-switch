@@ -8,6 +8,8 @@ use crate::test_support::TempUserHome;
 use serial_test::serial;
 
 mod admission;
+mod restore;
+mod sync;
 
 const APP: AppType = AppType::Codex;
 const ID: &str = "plan";
@@ -126,9 +128,9 @@ async fn manual_rotations_supersede_only_the_changed_card() {
         );
     }
     for next in [manual("mock-b", "mock-s"), manual("mock-b", "mock-t")] {
-        let version = *revision.lock().await;
+        let version = revision.version();
         ProviderService::update(&state, APP, None, next).unwrap();
-        assert_eq!(*revision.lock().await, version + 1);
+        assert_eq!(revision.version(), version + 1);
         assert!(matches!(
             lock_for_publish(revision.clone(), version).await,
             Err(CANCELLED)
@@ -136,7 +138,7 @@ async fn manual_rotations_supersede_only_the_changed_card() {
         assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
         cache_plan(&state, APP, &saved(&state));
         for ((app, id), rev) in siblings.iter().zip(&other) {
-            assert_eq!(*rev.lock().await, 0);
+            assert_eq!(rev.version(), 0);
             assert!(cache.with_script(app, id, |_, _| ()).is_some());
         }
     }
@@ -154,7 +156,7 @@ async fn manual_inflight_first_read_cannot_overwrite_newer_result_after_aba() {
     let old = async {
         let revision = cache.qwen.revision(&card);
         let (_, guard) = cache.qwen.saved_provider(&state.db, &card).await.unwrap();
-        let version = *guard;
+        let version = guard.version;
         drop(guard);
         paused.await.unwrap();
         let _guard = lock_for_publish(revision, version).await?;
@@ -218,7 +220,7 @@ async fn manual_mode_changes_invalidate_without_a_browser_session() {
         manual("", "mock-s"),
         manual("  ", "\t"),
     ] {
-        let before = *rev.lock().await;
+        let before = rev.version();
         cache_plan(&state, APP, &saved(&state));
         ProviderService::update(&state, APP, None, p).unwrap();
         assert!(matches!(
@@ -691,7 +693,7 @@ async fn staged_row_cannot_evict_a_session_or_publish_stale_usage() {
     let (_home, state) = setup(true);
     let card = (APP, ID.to_string());
     let revision = state.usage_cache.qwen.revision(&card);
-    let version = *revision.lock().await;
+    let version = revision.version();
     let reader = state.clone();
     let waiting = Arc::new(AtomicUsize::new(0));
     let observed = waiting.clone();

@@ -4,9 +4,10 @@
 //! 进程重启即空，由下一次自动查询或托盘悬停触发的刷新重新填充。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
-use super::qwen_token_plan::{usage_binding, Binding};
+use super::qwen_token_plan::{lock_for_publish, usage_binding, Binding, Revision};
 use crate::app_config::AppType;
 use crate::provider::{Provider, UsageResult};
 use crate::services::subscription::SubscriptionQuota;
@@ -20,6 +21,7 @@ struct ScriptSnapshot {
 #[derive(Default)]
 pub struct UsageCache {
     pub(crate) qwen: super::qwen_token_plan::Sessions,
+    script_sequence: AtomicU64,
     subscription: RwLock<HashMap<AppType, SubscriptionQuota>>,
     codex_oauth: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 绑了账号的 Claude 官方卡，按授权中心的账号 id 存（和 Codex 托管账号一样不进应用级缓存）
@@ -138,6 +140,42 @@ impl UsageCache {
         }
     }
 
+    // Order emitted results and invalidations even after the last reader
+    // drops the weakly held card revision. Compared per card in the bridge.
+    pub(super) fn next_script_sequence(&self) -> u64 {
+        self.script_sequence.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    // The row belongs to the read, not a second DB lookup at publication time.
+    // Resolve the binding before taking the publication locks (OMP can read .env).
+    pub(crate) async fn publish_script(
+        &self,
+        card: (AppType, String),
+        provider: Option<&Provider>,
+        revision: Revision<'_>,
+        version: u64,
+        result: Result<UsageResult, String>,
+        notify: impl FnOnce(serde_json::Value),
+    ) -> Result<UsageResult, String> {
+        let binding = provider.and_then(|p| usage_binding(&card.0, p));
+        let publication = lock_for_publish(revision, version).await?;
+        let snapshot = result?;
+        let mut payload = serde_json::json!({
+            "kind": "script",
+            "generation": publication.generation.id,
+            "sequence": self.next_script_sequence(),
+            "appType": card.0.as_str(),
+            "providerId": &card.1,
+            "data": &snapshot,
+        });
+        if let Some(reset) = publication.generation.resets.get(&card) {
+            payload["resetSequence"] = (*reset).into();
+        }
+        self.store_script(card, binding, snapshot.clone());
+        notify(payload);
+        Ok(snapshot)
+    }
+
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
         self.put_provider_script(app_type, provider_id, None, result);
     }
@@ -150,9 +188,13 @@ impl UsageCache {
         result: UsageResult,
     ) {
         let binding = provider.and_then(|p| usage_binding(&app_type, p));
+        self.store_script((app_type, provider_id), binding, result);
+    }
+
+    fn store_script(&self, card: (AppType, String), binding: Option<Binding>, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
             w.insert(
-                (app_type, provider_id),
+                card,
                 ScriptSnapshot {
                     result,
                     queried_at: chrono::Utc::now().timestamp_millis(),
@@ -240,12 +282,16 @@ impl UsageCache {
 
     /// Drop all process-local usage snapshots after a database/provider restore.
     pub fn invalidate_all(&self) {
-        self.qwen.clear();
+        {
+            let generation = self.qwen.clear();
+            self.script
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            crate::usage_events::notify_scripts_invalidated(generation.id);
+        }
         if let Ok(mut subscriptions) = self.subscription.write() {
             subscriptions.clear();
-        }
-        if let Ok(mut scripts) = self.script.write() {
-            scripts.clear();
         }
         if let Ok(mut accounts) = self.codex_oauth.write() {
             accounts.clear();

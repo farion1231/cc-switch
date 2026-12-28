@@ -67,9 +67,9 @@ pub async fn qwen_plan_disconnect(
     flow_id: Option<Uuid>,
 ) -> Result<(), String> {
     let card = (AppType::from_str(&app)?, provider_id);
-    let mut guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
+    let guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
     if state.usage_cache.qwen.remove(&card, flow_id) {
-        *guard += 1;
+        guard.advance();
         state.usage_cache.invalidate_script(&card.0, &card.1);
         crate::tray::schedule_tray_refresh(&app_handle);
     }
@@ -97,9 +97,11 @@ pub async fn qwen_plan_usage(
 ) -> Result<UsageResult, String> {
     let card = (AppType::from_str(&app)?, provider_id);
     let sessions = &state.usage_cache.qwen;
+    let revision = sessions.revision(&card);
     let (provider, guard) = sessions.saved_provider(&state.db, &card).await?;
-    sessions
-        .query(&card, &provider, guard)
-        .await
-        .map_err(str::to_owned)
+    let version = guard.version;
+    let result = sessions.query(&card, &provider, guard).await;
+    let _publication =
+        crate::services::qwen_token_plan::lock_for_publish(revision, version).await?;
+    result.map_err(str::to_owned)
 }

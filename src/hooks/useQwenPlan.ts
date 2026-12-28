@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { usageKeys } from "@/lib/query/usage";
-import { scriptUsageScope } from "@/lib/query/queries";
+import { onScriptReset, scriptUsageScope } from "@/lib/query/queries";
 import { subscriptionApi } from "@/lib/api/subscription";
 import type { AppId } from "@/lib/api/types";
 import type { QuotaTier } from "@/types/subscription";
@@ -42,20 +42,27 @@ export function useQwenPlan(
 
   useEffect(() => {
     if (!active) return;
-    const current = ++generation.current;
-    setError("");
-    setConnected(false);
-    setBusy(false);
-    setPreview(undefined);
-    void subscriptionApi.qwenPlanConnected(app, providerId).then(
-      (linked) => {
-        if (generation.current === current) setConnected(linked);
-      },
-      () => {
-        if (generation.current === current) setError("qwenUnsupported");
-      },
-    );
+    const refresh = () => {
+      const current = ++generation.current;
+      pending.current = undefined;
+      draft.current = undefined;
+      setError("");
+      setConnected(false);
+      setBusy(false);
+      setPreview(undefined);
+      void subscriptionApi.qwenPlanConnected(app, providerId).then(
+        (linked) => {
+          if (generation.current === current) setConnected(linked);
+        },
+        () => {
+          if (generation.current === current) setError("qwenUnsupported");
+        },
+      );
+    };
+    refresh();
+    const unsubscribe = onScriptReset(cache, providerId, app, refresh);
     return () => {
+      unsubscribe();
       generation.current++;
       const flow = pending.current ?? draft.current;
       pending.current = undefined;
@@ -65,7 +72,7 @@ export function useQwenPlan(
           .qwenPlanDisconnect(app, providerId, flow)
           .catch(() => {});
     };
-  }, [active, app, providerId]);
+  }, [active, app, providerId, cache]);
 
   async function check(login = false) {
     const { current, isCurrent } = beginOperation();
@@ -95,7 +102,7 @@ export function useQwenPlan(
       setPreview(tiers);
       toast.success(t("usageScript.testSuccess"));
     } catch (cause) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || cause === "qwenCancelled") return;
       if (cause === "qwenSignInRequired") {
         setConnected(false);
         if (saved)

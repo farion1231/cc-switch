@@ -11,6 +11,7 @@ import { providersApi } from "@/lib/api/providers";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { AppId } from "@/lib/api/types";
+import { APP_IDS } from "@/config/appSpecs";
 import type { Provider, UsageResult, SessionMeta } from "@/types";
 import { usageKeys } from "@/lib/query/usage";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -122,13 +123,90 @@ export type LastGoodUsage = LastGoodSnapshot<UsageResult>;
 // Card and footer share the same query. Clear their fallback synchronously,
 // even if React batches a reset and the next account's first network error.
 const scriptResets = new WeakMap<Query, symbol>();
+interface ScriptState {
+  generation: number;
+  cards: Map<string, { sequence?: number; reset?: symbol }>;
+  listeners: Set<(hash?: string) => void>;
+}
+const scriptStates = new WeakMap<QueryClient, ScriptState>();
+function scriptState(client: QueryClient): ScriptState {
+  let state = scriptStates.get(client);
+  if (!state) {
+    state = { generation: 0, cards: new Map(), listeners: new Set() };
+    scriptStates.set(client, state);
+  }
+  return state;
+}
+
+export function onScriptReset(
+  client: QueryClient,
+  providerId: string,
+  app: AppId,
+  refresh: () => void,
+) {
+  const hash = hashKey(usageKeys.script(providerId, app));
+  const { listeners } = scriptState(client);
+  const listener = (changed?: string) => {
+    if (!changed || changed === hash) refresh();
+  };
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+// Either the restore event or the first result from the restored DB may
+// arrive first. Advance exactly once, and ignore older queued events.
+export function acceptScriptGeneration(
+  client: QueryClient,
+  generation = 0,
+  card?: {
+    providerId: string;
+    appType: AppId;
+    sequence: number;
+    resetSequence?: number;
+  },
+) {
+  const state = scriptState(client);
+  if (generation < state.generation) return false;
+  const restored = generation > state.generation;
+  if (restored) {
+    state.generation = generation;
+    state.cards.clear();
+    for (const entry of client
+      .getQueryCache()
+      .findAll({ queryKey: usageKeys.all })) {
+      const key = entry.queryKey;
+      if (key.length === 3 && APP_IDS.includes(key[2] as AppId)) {
+        resetScriptEntry(entry);
+      }
+    }
+    state.listeners.forEach((notify) => notify());
+  }
+  // Delivery can lag a credential rotation within the same database.
+  // Compare event order only for the affected app and provider.
+  if (card?.sequence != null) {
+    const hash = hashKey(usageKeys.script(card.providerId, card.appType));
+    const previous = state.cards.get(hash);
+    if (card.sequence <= (previous?.sequence ?? 0)) return false;
+    state.cards.set(hash, { ...previous, sequence: card.sequence });
+    // A new result can overtake the reset. Cancel the old invoke before
+    // applying this result, even if its IPC reply is already in the queue.
+    if (!restored && (card.resetSequence ?? 0) > (previous?.sequence ?? 0)) {
+      resetScriptUsage(client, card.providerId, card.appType);
+    }
+  }
+  return true;
+}
 
 export function scriptUsageScope(
   client: QueryClient,
   key: ReturnType<typeof usageKeys.script>,
 ) {
-  const entry = client.getQueryCache().get(hashKey(key));
-  return entry && (scriptResets.get(entry) ?? entry);
+  const hash = hashKey(key);
+  const entry = client.getQueryCache().get(hash);
+  // A dialog can start a preview before a query for this card exists.
+  if (entry) return scriptResets.get(entry) ?? entry;
+  const state = scriptState(client);
+  return state.cards.get(hash)?.reset ?? state.generation;
 }
 
 export function resetScriptUsage(
@@ -136,10 +214,15 @@ export function resetScriptUsage(
   providerId: string,
   appId: AppId,
 ) {
-  const entry = client
-    .getQueryCache()
-    .get(hashKey(usageKeys.script(providerId, appId)));
-  if (!entry) return;
+  const hash = hashKey(usageKeys.script(providerId, appId));
+  const entry = client.getQueryCache().get(hash);
+  if (entry) resetScriptEntry(entry);
+  const { cards, listeners } = scriptState(client);
+  cards.set(hash, { ...cards.get(hash), reset: Symbol() });
+  listeners.forEach((notify) => notify(hash));
+}
+
+function resetScriptEntry(entry: Query) {
   scriptResets.set(entry, Symbol());
   // Cancel any outstanding invoke and clear stale data without querying a
   // disabled/deleted card. The save path already refetches active queries.

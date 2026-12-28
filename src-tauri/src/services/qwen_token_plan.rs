@@ -15,7 +15,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 use tokio::time::{sleep, timeout, Instant};
@@ -420,7 +421,31 @@ fn plan_usage(usage: &Value) -> Result<UsageResult> {
 // key. The key is only hashed locally, never sent to any account API.
 type Card = (AppType, String);
 type Fingerprint = [u8; 32];
-pub(crate) type CardGuard = tokio::sync::OwnedMutexGuard<u64>;
+
+// Editors serialize through rollback. Native refreshes can already own the
+// native/DB lock, so they advance the same counter without waiting on serial.
+#[derive(Default)]
+struct CardState {
+    serial: Arc<AsyncMutex<()>>,
+    version: AtomicU64,
+}
+
+pub(crate) struct CardGuard {
+    _serial: tokio::sync::OwnedMutexGuard<()>,
+    card: Arc<CardState>,
+    pub(crate) version: u64,
+    generation: u64,
+}
+
+impl CardGuard {
+    fn current(&self, generation: u64) -> bool {
+        self.generation == generation && self.version == self.card.version.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn advance(&self) {
+        self.card.version.fetch_add(1, Ordering::AcqRel);
+    }
+}
 
 fn fingerprint(app: &AppType, provider: &Provider) -> Result<Fingerprint> {
     let (url, key) = provider.resolve_usage_credentials(app);
@@ -479,13 +504,52 @@ pub(crate) fn browser_mode(script: &crate::provider::UsageScript, base_url: &str
     qwen_plan(script, base_url) && manual_credentials(script).is_none()
 }
 
+#[derive(Default)]
+pub(super) struct ScriptGeneration {
+    pub(super) id: u64,
+    // Remember only cards invalidated in this database. A new result can
+    // reach the webview before the reset event, even after the last reader
+    // released the card's weakly registered revision.
+    pub(super) resets: HashMap<Card, u64>,
+}
+
 // Serialize a card's provider writes with short snapshot reads. Native and
 // editor saves take different locks, and OpenCode has no switch lock at all.
 // A query keeps the Arc (not the lock) across I/O to detect later invalidation.
 #[derive(Default)]
 pub(crate) struct Sessions {
     entries: Mutex<HashMap<Card, Session>>,
-    revisions: Mutex<HashMap<Card, Weak<AsyncMutex<u64>>>>,
+    revisions: Mutex<HashMap<Card, Weak<CardState>>>,
+    // Sample before reading the DB. Only hold a read guard across a short
+    // synchronous publication, never while acquiring a card/DB lock or doing I/O.
+    generation: RwLock<ScriptGeneration>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Revision<'a> {
+    card: Arc<CardState>,
+    sessions: &'a Sessions,
+    generation: u64,
+}
+
+impl Revision<'_> {
+    fn version(&self) -> u64 {
+        self.card.version.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn lock_owned(self) -> CardGuard {
+        CardGuard {
+            _serial: self.card.serial.clone().lock_owned().await,
+            version: self.version(),
+            card: self.card,
+            generation: self.generation,
+        }
+    }
+}
+
+pub(crate) struct Publication<'a> {
+    _card: CardGuard,
+    pub(super) generation: RwLockReadGuard<'a, ScriptGeneration>,
 }
 
 // A draft may start while usage is disabled. Enabling a different auth
@@ -522,11 +586,52 @@ fn binding(app: &AppType, provider: &Provider) -> Option<Binding> {
 }
 
 pub(crate) async fn lock_for_publish(
-    revision: Arc<AsyncMutex<u64>>,
+    revision: Revision<'_>,
     version: u64,
-) -> Result<CardGuard> {
-    let guard = revision.lock_owned().await;
-    (*guard == version).then_some(guard).ok_or(CANCELLED)
+) -> Result<Publication<'_>> {
+    let sessions = revision.sessions;
+    let card = revision.lock_owned().await;
+    let generation = sessions.generation();
+    if card.version != version || !card.current(generation.id) {
+        return Err(CANCELLED);
+    }
+    Ok(Publication {
+        _card: card,
+        generation,
+    })
+}
+
+// A live write can save and then restore the same row. Defer just that card's
+// synchronous DAO callbacks until the editor knows the final outcome. A write
+// on a different thread, database or card still reconciles at its own commit.
+tokio::task_local! {
+    static EDITING: Arc<CardState>;
+}
+
+type SavedRow = std::result::Result<Option<Provider>, crate::error::AppError>;
+
+fn observed(cache: &super::UsageCache, card: &Card, state: &Arc<CardState>) -> bool {
+    Arc::strong_count(state) > 1
+        || cache.qwen.session_fingerprint(card).is_some()
+        || cache.with_script(&card.0, &card.1, |_, _| ()).is_some()
+}
+
+// Standalone writes (including universal children and native list refreshes)
+// already own the DB connection. Never wait for an editor or take another
+// connection here. The row readers run only for cards with live usage state.
+pub(crate) fn observe_write(
+    cache: Arc<super::UsageCache>,
+    card: Card,
+) -> Option<impl FnOnce(SavedRow, SavedRow)> {
+    let state = cache.qwen.revision(&card).card;
+    if EDITING
+        .try_with(|active| Arc::ptr_eq(active, &state))
+        .unwrap_or(false)
+        || !observed(&cache, &card, &state)
+    {
+        return None;
+    }
+    Some(move |previous, saved| reconcile(&cache, &card, &state, previous, saved))
 }
 
 pub(super) fn with_provider_change<T>(
@@ -536,42 +641,56 @@ pub(super) fn with_provider_change<T>(
 ) -> T {
     let cache = &state.usage_cache;
     let revision = cache.qwen.revision(&card);
-    let mut version = futures::executor::block_on(revision.lock());
+    let _serial = futures::executor::block_on(revision.card.serial.lock());
     // No existing session, cached result or in-flight query to reconcile.
     // Keep the lock so a first login still waits for the stable row.
-    if Arc::strong_count(&revision) == 1
-        && cache.qwen.session_fingerprint(&card).is_none()
-        && cache.with_script(&card.0, &card.1, |_, _| ()).is_none()
-    {
-        return change();
+    if !observed(cache, &card, &revision.card) {
+        return EDITING.sync_scope(revision.card.clone(), change);
     }
     // Usage reads the saved row, even if a pending live operation still needs
     // recovery. Errors can restore the old row or leave the new one in place.
     let read = || state.db.get_provider_by_id(&card.1, &card.0);
+    let previous = read();
+    let result = EDITING.sync_scope(revision.card.clone(), change);
+    reconcile(cache, &card, &revision.card, previous, read());
+    result
+}
+
+fn reconcile(
+    cache: &super::UsageCache,
+    card: &Card,
+    state: &CardState,
+    previous: SavedRow,
+    saved: SavedRow,
+) {
     let identity = |p: &Provider| binding(&card.0, p);
-    let previous = read().map(|row| row.as_ref().and_then(identity));
-    let result = change();
-    let Ok(saved) = read() else {
-        return result;
-    };
+    let previous = previous.map(|row| row.as_ref().and_then(identity));
+    let Ok(saved) = saved else { return };
     let after = saved.as_ref().and_then(identity);
     let changed = match previous {
         Ok(before) if before == after => false,
         Ok(Some(Binding::Browser(_) | Binding::Manual(..))) => true,
         Ok(_) => {
             matches!(after, Some(Binding::Browser(_) | Binding::Manual(..)))
-                || cache.qwen.session_fingerprint(&card).is_some()
+                || cache.qwen.session_fingerprint(card).is_some()
         }
         // Unreadable rows can still be deleted. Only confirmed absence is conclusive.
         Err(_) => saved.is_none(),
     };
     if changed {
-        *version += 1;
+        // Exclude concurrent publication, but supersede only this card.
+        let mut generation = cache
+            .qwen
+            .generation
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        state.version.fetch_add(1, Ordering::AcqRel);
         cache.invalidate_script(&card.0, &card.1);
-        cache.qwen.invalidate_changed(&card, after);
-        crate::usage_events::notify_script_invalidated(&card.0, &card.1);
+        cache.qwen.invalidate_changed(card, after);
+        let sequence = cache.next_script_sequence();
+        generation.resets.insert(card.clone(), sequence);
+        crate::usage_events::notify_script_invalidated(&card.0, &card.1, generation.id, sequence);
     }
-    result
 }
 
 impl Sessions {
@@ -586,15 +705,25 @@ impl Sessions {
             .is_none_or(|fp| binding(app, provider) == Some(Binding::Browser(fp)))
     }
 
-    pub(crate) fn revision(&self, card: &Card) -> Arc<AsyncMutex<u64>> {
+    fn generation(&self) -> RwLockReadGuard<'_, ScriptGeneration> {
+        self.generation.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn revision(&self, card: &Card) -> Revision<'_> {
+        let generation = self.generation().id;
         let mut revisions = self.revisions.lock().unwrap_or_else(|e| e.into_inner());
         revisions.retain(|_, r| r.strong_count() > 0);
-        if let Some(revision) = revisions.get(card).and_then(Weak::upgrade) {
-            return revision;
+        let slot = revisions.entry(card.clone()).or_default();
+        let card = slot.upgrade().unwrap_or_else(|| {
+            let revision = Arc::new(CardState::default());
+            *slot = Arc::downgrade(&revision);
+            revision
+        });
+        Revision {
+            card,
+            sessions: self,
+            generation,
         }
-        let revision = Arc::new(AsyncMutex::new(0));
-        revisions.insert(card.clone(), Arc::downgrade(&revision));
-        revision
     }
 
     pub(crate) async fn saved_provider(
@@ -604,17 +733,27 @@ impl Sessions {
     ) -> Result<(Provider, CardGuard)> {
         let guard = self.revision(card).lock_owned().await;
         let provider = db
-            .get_provider_by_id(&card.1, &card.0)
+            .get_provider_by_id_uncached(&card.1, &card.0)
             .ok()
             .flatten()
             .ok_or(UNSUPPORTED)?;
+        if !guard.current(self.generation().id) {
+            return Err(CANCELLED);
+        }
         Ok((provider, guard))
     }
 
-    pub fn clear(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.clear();
-        }
+    // Keep the card locks: a save may still be in progress. The write guard
+    // orders the cache flush and reset event with all script publications.
+    pub(super) fn clear(&self) -> RwLockWriteGuard<'_, ScriptGeneration> {
+        let mut generation = self.generation.write().unwrap_or_else(|e| e.into_inner());
+        generation.id += 1;
+        generation.resets.clear();
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        generation
     }
 
     pub fn remove(&self, card: &Card, flow: Option<Uuid>) -> bool {
@@ -692,22 +831,28 @@ impl Sessions {
         card: &Card,
         provider: &Provider,
         flow: Uuid,
-        mut guard: CardGuard,
+        guard: CardGuard,
         open: impl FnOnce(&str) -> bool,
     ) -> Result<()> {
         let fingerprint = fingerprint(&card.0, provider)?;
         let (cancel, mut rx) = watch::channel(());
-        self.entries.lock().map_err(|_| INVALID)?.insert(
-            card.clone(),
-            Session {
-                flow,
-                fingerprint,
-                cancel,
-                auth: None,
-                expires: None,
-            },
-        );
-        *guard += 1;
+        {
+            let generation = self.generation();
+            if !guard.current(generation.id) {
+                return Err(CANCELLED);
+            }
+            self.entries.lock().map_err(|_| INVALID)?.insert(
+                card.clone(),
+                Session {
+                    flow,
+                    fingerprint,
+                    cancel,
+                    auth: None,
+                    expires: None,
+                },
+            );
+            guard.advance();
+        }
         drop(guard);
         let auth = tokio::select! {
             biased;

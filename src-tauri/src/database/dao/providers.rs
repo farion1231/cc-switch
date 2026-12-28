@@ -88,6 +88,7 @@ impl Database {
                 .map_err(|e| AppError::Database(e.to_string()))?
         };
         let mut affected = Vec::new();
+        let mut committed = Vec::new();
         for (id, meta_text, settings_text, category, bound) in rows {
             if !bound.is_some_and(|bound| account_ids.iter().any(|id| id.trim() == bound)) {
                 continue;
@@ -116,6 +117,7 @@ impl Database {
                     AppError::Config(format!("供应商 {id} 的 settings_config 必须是对象"))
                 })?
                 .insert("auth".to_string(), serde_json::json!({}));
+            committed.push(self.watch_provider_usage(&tx, &AppType::Codex, &id));
             tx.execute(
                 "UPDATE providers SET meta = ?1, settings_config = ?2, category = ?3
                  WHERE app_type = 'codex' AND id = ?4",
@@ -130,6 +132,9 @@ impl Database {
             affected.push(id);
         }
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        for update in committed {
+            update(&conn);
+        }
         Ok(affected)
     }
 
@@ -375,12 +380,20 @@ impl Database {
             })
     }
 
-    fn get_provider_by_id_uncached(
+    pub(crate) fn get_provider_by_id_uncached(
         &self,
         id: &str,
         app_type: &AppType,
     ) -> Result<Option<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::provider_on_conn(&conn, id, app_type)
+    }
+
+    fn provider_on_conn(
+        conn: &rusqlite::Connection,
+        id: &str,
+        app_type: &AppType,
+    ) -> Result<Option<Provider>, AppError> {
         let result = conn.query_row(
             &format!("{PROVIDER_SELECT} WHERE id = ?1 AND app_type = ?2"),
             params![id, app_type],
@@ -391,6 +404,38 @@ impl Database {
             Ok(provider) => Ok(Some(provider)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(AppError::Database(e.to_string())),
+        }
+    }
+
+    // Compare committed rows on the same connection, including for refreshes
+    // that bypass ProviderService. Failed writes simply drop the callback.
+    fn watch_provider_usage(
+        &self,
+        conn: &rusqlite::Connection,
+        app: &AppType,
+        id: &str,
+    ) -> impl FnOnce(&rusqlite::Connection) {
+        let cache = self
+            .usage_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade();
+        let update = cache
+            .and_then(|cache| {
+                crate::services::qwen_token_plan::observe_write(cache, (app.clone(), id.to_owned()))
+            })
+            .map(|update| {
+                (
+                    update,
+                    Self::provider_on_conn(conn, id, app),
+                    app.clone(),
+                    id.to_owned(),
+                )
+            });
+        move |conn| {
+            if let Some((update, previous, app, id)) = update {
+                update(previous, Self::provider_on_conn(conn, &id, &app));
+            }
         }
     }
 
@@ -417,6 +462,7 @@ impl Database {
 
     pub fn save_provider(&self, app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
         let mut conn = lock_conn!(self.conn);
+        let committed = self.watch_provider_usage(&conn, app_type, &provider.id);
         let tx = conn
             .transaction()
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -538,6 +584,7 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        committed(&conn);
         Ok(())
     }
 
@@ -548,12 +595,20 @@ impl Database {
         ids: &[String],
     ) -> Result<(), AppError> {
         if !ids.is_empty() {
+            let conn = lock_conn!(self.conn);
+            let committed: Vec<_> = ids
+                .iter()
+                .map(|id| self.watch_provider_usage(&conn, app_type, id))
+                .collect();
             let ids =
                 serde_json::to_string(ids).map_err(|source| AppError::JsonSerialize { source })?;
-            lock_conn!(self.conn).execute(
+            conn.execute(
                 "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
                 params![app_type, ids],
             )?;
+            for update in committed {
+                update(&conn);
+            }
         }
         Ok(())
     }
@@ -566,6 +621,8 @@ impl Database {
         provider: &Provider,
     ) -> Result<(), AppError> {
         let mut conn = lock_conn!(self.conn);
+        let removed = self.watch_provider_usage(&conn, app_type, original_id);
+        let added = self.watch_provider_usage(&conn, app_type, &provider.id);
         let tx = conn
             .transaction()
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -621,16 +678,21 @@ impl Database {
             params![original_id, app_type],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
-        tx.commit().map_err(|e| AppError::Database(e.to_string()))
+        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        removed(&conn);
+        added(&conn);
+        Ok(())
     }
 
     pub fn delete_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let committed = self.watch_provider_usage(&conn, app_type, id);
         conn.execute(
             "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
             params![id, app_type],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        committed(&conn);
         Ok(())
     }
 
@@ -663,6 +725,7 @@ impl Database {
         settings_config: &serde_json::Value,
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let committed = self.watch_provider_usage(&conn, app_type, provider_id);
         conn.execute(
             "UPDATE providers SET settings_config = ?1 WHERE id = ?2 AND app_type = ?3",
             params![
@@ -674,6 +737,7 @@ impl Database {
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        committed(&conn);
         Ok(())
     }
 
