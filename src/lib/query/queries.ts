@@ -1,5 +1,12 @@
 import { useRef } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  hashKey,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
@@ -111,6 +118,33 @@ export interface LastGoodSnapshot<T> {
 
 /** 脚本路径 UsageResult 的快照类型（历史别名）。 */
 export type LastGoodUsage = LastGoodSnapshot<UsageResult>;
+
+// Card and footer share the same query. Clear their fallback synchronously,
+// even if React batches a reset and the next account's first network error.
+const scriptResets = new WeakMap<Query, symbol>();
+
+export function scriptUsageScope(
+  client: QueryClient,
+  key: ReturnType<typeof usageKeys.script>,
+) {
+  const entry = client.getQueryCache().get(hashKey(key));
+  return entry && (scriptResets.get(entry) ?? entry);
+}
+
+export function resetScriptUsage(
+  client: QueryClient,
+  providerId: string,
+  appId: AppId,
+) {
+  const entry = client
+    .getQueryCache()
+    .get(hashKey(usageKeys.script(providerId, appId)));
+  if (!entry) return;
+  scriptResets.set(entry, Symbol());
+  // Cancel any outstanding invoke and clear stale data without querying a
+  // disabled/deleted card. The save path already refetches active queries.
+  entry.reset();
+}
 
 /** 在最近一次成功后多久内，失败仍继续展示该成功值。 */
 export const KEEP_LAST_GOOD_MS = 10 * 60 * 1000; // 10 分钟
@@ -252,8 +286,10 @@ export const useUsageQuery = (
       ? autoQueryInterval * 60 * 1000 // 与刷新间隔保持一致
       : 5 * 60 * 1000; // 默认 5 分钟
 
+  const client = useQueryClient();
+  const queryKey = usageKeys.script(providerId, appId);
   const query = useQuery<UsageResult>({
-    queryKey: usageKeys.script(providerId, appId),
+    queryKey,
     queryFn: async () => usageApi.query(providerId, appId),
     enabled: enabled && !!providerId,
     refetchInterval:
@@ -273,16 +309,19 @@ export const useUsageQuery = (
   });
 
   // Keep-last-good：失败时在 10 分钟窗口内继续展示上一次成功值（见 resolveDisplayUsage）。
-  // 每个 hook 实例各持一份 ref（按卡片维度）；ref 写入是幂等的（同份成功重复写无副作用）。
-  const lastGoodRef = useRef<LastGoodUsage | null>(null);
+  const scope = scriptUsageScope(client, queryKey);
+  const previous = useRef<{
+    scope: typeof scope;
+    snapshot: LastGoodUsage | null;
+  }>({ scope, snapshot: null });
   const { data, lastQueriedAt, lastGood } = resolveDisplayUsage(
     query.data,
     query.dataUpdatedAt,
-    lastGoodRef.current,
+    previous.current.scope === scope ? previous.current.snapshot : null,
     Date.now(),
     { rejected: query.isError },
   );
-  lastGoodRef.current = lastGood;
+  previous.current = { scope, snapshot: lastGood };
 
   return {
     ...query,

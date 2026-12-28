@@ -7,6 +7,9 @@ import {
 } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
+import { useUsageQuery } from "@/lib/query/queries";
+import { usageKeys } from "@/lib/query/usage";
+import { usageApi } from "@/lib/api/usage";
 import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { emitTauriEvent } from "../msw/tauriMocks";
 
@@ -27,6 +30,64 @@ function makeQuota(overrides: Partial<AgyAccountQuota> = {}): AgyAccountQuota {
 describe("useUsageCacheBridge", () => {
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("drops only the rotated card's pending read and last good quota before a transient failure", async () => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const key = usageKeys.script("plan", "codex");
+    const siblings = [
+      usageKeys.script("other", "codex"),
+      usageKeys.script("plan", "claude"),
+    ];
+    const old = { success: true, data: [{ remaining: 71, unit: "%" }] };
+    for (const card of [key, ...siblings]) client.setQueryData(card, old);
+    let finish!: (result: typeof old) => void;
+    vi.spyOn(usageApi, "query").mockReturnValueOnce(
+      new Promise<typeof old>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { result, unmount } = renderHook(
+      () => {
+        useUsageCacheBridge();
+        return useUsageQuery("plan", "codex");
+      },
+      { wrapper },
+    );
+    expect(result.current.data).toEqual(old);
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = result.current.refetch();
+    });
+    expect(usageApi.query).toHaveBeenCalledOnce();
+    const card = { appType: "codex", providerId: "plan" };
+    const failure = { success: false, error: "Network error: timed out" };
+    act(() => {
+      emitTauriEvent("usage-cache-updated", {
+        kind: "script_invalidated",
+        ...card,
+      });
+      expect(client.getQueryData(key)).toBeUndefined();
+      emitTauriEvent("usage-cache-updated", {
+        kind: "script",
+        ...card,
+        data: failure,
+      });
+    });
+    await act(async () => {
+      finish(old);
+      await pending;
+    });
+    await waitFor(() => expect(result.current.data).toEqual(failure));
+    expect(client.getQueryData(key)).toEqual(failure);
+    for (const sibling of siblings)
+      expect(client.getQueryData(sibling)).toEqual(old);
+    unmount();
+    client.clear();
   });
 
   it("hydrates agy_oauth account quota cache with queriedAt as updatedAt only when payload succeeds", async () => {

@@ -619,12 +619,22 @@ pub async fn queryProviderUsage(
         .revision(&(app_type.clone(), providerId.clone()));
     let guard = revision.clone().lock_owned().await;
     let version = *guard;
+    // Retain the exact row used for the read so the tray can compare its
+    // own snapshot without re-reading a newer (or tentative) identity.
+    let providers = state
+        .db
+        .get_provider_rows(&app_type)
+        .map_err(|e| format!("Failed to get providers: {e}"))?;
+    let provider = providers
+        .get(&providerId)
+        .map_err(|e| format!("Failed to get providers: {e}"))?;
     let inner = query_provider_usage_inner(
         &state,
         &copilot_state,
         &xai_state,
         app_type.clone(),
         &providerId,
+        provider,
         guard,
     )
     .await;
@@ -643,7 +653,7 @@ pub async fn queryProviderUsage(
         }
         state
             .usage_cache
-            .put_script(app_type, providerId, snapshot.clone());
+            .put_provider_script(app_type, providerId, provider, snapshot.clone());
         crate::tray::schedule_tray_refresh(&app_handle);
     }
     inner
@@ -699,16 +709,9 @@ async fn query_provider_usage_inner(
     xai_state: &XaiOAuthState,
     app_type: AppType,
     provider_id: &str,
+    provider: Option<&Provider>,
     guard: crate::services::qwen_token_plan::CardGuard,
 ) -> Result<crate::provider::UsageResult, String> {
-    // 从数据库读取供应商信息，检查特殊模板类型
-    let providers = state
-        .db
-        .get_provider_rows(&app_type)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
-    let provider = providers
-        .get(provider_id)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());

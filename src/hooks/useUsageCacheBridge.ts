@@ -3,10 +3,12 @@ import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
 import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { usageKeys } from "@/lib/query/usage";
+import { resetScriptUsage } from "@/lib/query/queries";
 import { subscriptionKeys } from "@/lib/query/subscription";
 import { useTauriEvent } from "./useTauriEvent";
 
 type UsageCacheUpdatedPayload =
+  | { kind: "script_invalidated"; appType: AppId; providerId: string }
   | {
       kind: "script";
       appType: AppId;
@@ -57,7 +59,9 @@ export function useUsageCacheBridge() {
   const queryClient = useQueryClient();
 
   useTauriEvent<UsageCacheUpdatedPayload>("usage-cache-updated", (payload) => {
-    if (payload.kind === "script") {
+    if (payload.kind === "script_invalidated") {
+      resetScriptUsage(queryClient, payload.providerId, payload.appType);
+    } else if (payload.kind === "script") {
       queryClient.setQueryData<UsageResult>(
         usageKeys.script(payload.providerId, payload.appType),
         payload.data,

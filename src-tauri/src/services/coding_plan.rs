@@ -2116,30 +2116,40 @@ fn qwen_acs3_sign(
 struct QwenCachedToken {
     token: String,
     obtained_at: std::time::Instant,
-    secret_fingerprint: String,
 }
 
-fn qwen_token_cache(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, QwenCachedToken>> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, QwenCachedToken>>,
-    > = std::sync::OnceLock::new();
+// Match the trimmed signing inputs. Frame the ID so different splits of the
+// same bytes cannot alias. This fingerprint never leaves the process.
+pub(super) fn qwen_access_key_fingerprint(ak: &str, sk: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let ak = ak.trim();
+    Sha256::new()
+        .chain_update((ak.len() as u64).to_be_bytes())
+        .chain_update(ak.as_bytes())
+        .chain_update(sk.trim().as_bytes())
+        .finalize()
+        .into()
+}
+
+type QwenTokenCache = std::collections::HashMap<([u8; 32], String), QwenCachedToken>;
+
+fn qwen_token_cache() -> &'static std::sync::Mutex<QwenTokenCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<QwenTokenCache>> =
+        std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// 缓存键用 AK 的哈希 + region；SK 只保存哈希指纹，用于凭据变更失效。
-fn qwen_cache_key(access_key_id: &str, region: &str) -> String {
-    format!("{}|{region}", volc_sha256_hex(access_key_id.as_bytes()))
+// A late exchange or 401 for a previous secret must not replace or evict
+// another card's token, even when both cards have the same AccessKey ID.
+fn qwen_cache_key(ak: &str, sk: &str, region: &str) -> ([u8; 32], String) {
+    (qwen_access_key_fingerprint(ak, sk), region.to_owned())
 }
 
 fn qwen_cache_get(access_key_id: &str, secret_access_key: &str, region: &str) -> Option<String> {
-    let key = qwen_cache_key(access_key_id, region);
-    let secret_fingerprint = volc_sha256_hex(secret_access_key.as_bytes());
+    let key = qwen_cache_key(access_key_id, secret_access_key, region);
     let mut cache = qwen_token_cache().lock().ok()?;
     let entry = cache.get(&key)?;
-    if entry.obtained_at.elapsed() >= QWEN_TOKEN_TTL
-        || entry.secret_fingerprint != secret_fingerprint
-    {
+    if entry.obtained_at.elapsed() >= QWEN_TOKEN_TTL {
         cache.remove(&key);
         return None;
     }
@@ -2150,19 +2160,18 @@ fn qwen_cache_put(access_key_id: &str, secret_access_key: &str, region: &str, to
     if let Ok(mut cache) = qwen_token_cache().lock() {
         cache.retain(|_, entry| entry.obtained_at.elapsed() < QWEN_TOKEN_TTL);
         cache.insert(
-            qwen_cache_key(access_key_id, region),
+            qwen_cache_key(access_key_id, secret_access_key, region),
             QwenCachedToken {
                 token: token.to_string(),
                 obtained_at: std::time::Instant::now(),
-                secret_fingerprint: volc_sha256_hex(secret_access_key.as_bytes()),
             },
         );
     }
 }
 
-fn qwen_cache_invalidate(access_key_id: &str, region: &str, rejected: &str) {
+fn qwen_cache_invalidate(ak: &str, sk: &str, region: &str, rejected: &str) {
     if let Ok(mut cache) = qwen_token_cache().lock() {
-        let key = qwen_cache_key(access_key_id, region);
+        let key = qwen_cache_key(ak, sk, region);
         if cache.get(&key).is_some_and(|entry| entry.token == rejected) {
             cache.remove(&key);
         }
@@ -2574,7 +2583,7 @@ async fn query_qwen_token_plan_at(
                 });
             }
             QwenGateway::NotLogined => {
-                qwen_cache_invalidate(access_key_id, region, &token);
+                qwen_cache_invalidate(access_key_id, secret_access_key, region, &token);
                 if refreshed {
                     return Ok(expired_key_error(
                         "Console token rejected (NotLogined). Check the AccessKey has modelstudio:GenerateCLIAccessToken permission and the account is authorised in the Bailian workspace."
@@ -2588,7 +2597,7 @@ async fn query_qwen_token_plan_at(
                     .to_string(),
             )),
             QwenGateway::Auth(d) => {
-                qwen_cache_invalidate(access_key_id, region, &token);
+                qwen_cache_invalidate(access_key_id, secret_access_key, region, &token);
                 return Ok(expired_key_error(d));
             }
             QwenGateway::Transient(d) => return Err(format!("Token Plan usage: {d}")),
@@ -4805,17 +4814,40 @@ mod tests {
     }
 
     #[test]
+    fn qwen_cache_late_token_and_rejection_do_not_displace_rotated_secret() {
+        let ak = "mock-concurrent-rotation";
+        let region = "cn-beijing";
+        qwen_cache_put(ak, "mock-new", region, "fresh");
+        qwen_cache_put(ak, "mock-old", region, "late");
+        assert_eq!(
+            qwen_cache_get(ak, "mock-new", region).as_deref(),
+            Some("fresh")
+        );
+        assert_eq!(
+            qwen_cache_get(ak, "mock-old", region).as_deref(),
+            Some("late")
+        );
+        qwen_cache_invalidate(ak, "mock-old", region, "late");
+        assert!(qwen_cache_get(ak, "mock-old", region).is_none());
+        assert_eq!(
+            qwen_cache_get(ak, "mock-new", region).as_deref(),
+            Some("fresh")
+        );
+        assert!(qwen_cache_get(ak, "mock-new", "other-region").is_none());
+    }
+
+    #[test]
     fn qwen_cache_is_invalidated_by_secret_rotation() {
         let access_key = "LTAI-cache-isolation-test";
         let region = "cn-beijing-cache-isolation-test";
-        qwen_cache_invalidate(access_key, region, "old-token");
+        qwen_cache_invalidate(access_key, "old-secret", region, "old-token");
         qwen_cache_put(access_key, "old-secret", region, "old-token");
         assert_eq!(
             qwen_cache_get(access_key, "old-secret", region).as_deref(),
             Some("old-token")
         );
         assert!(qwen_cache_get(access_key, "new-secret", region).is_none());
-        qwen_cache_invalidate(access_key, region, "old-token");
+        qwen_cache_invalidate(access_key, "old-secret", region, "old-token");
     }
 
     #[test]

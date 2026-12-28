@@ -3,7 +3,13 @@ import { Play, Wand2, Eye, EyeOff, Save, ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Provider, UsageScript, UsageData, createUsageScript } from "@/types";
+import {
+  Provider,
+  UsageScript,
+  UsageData,
+  type UsageResult,
+  createUsageScript,
+} from "@/types";
 import { usageApi, settingsApi, type AppId } from "@/lib/api";
 import {
   copilotCliSignedInAccount,
@@ -12,6 +18,8 @@ import {
 } from "@/lib/api/copilot";
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
+import { usageKeys } from "@/lib/query/usage";
+import { scriptUsageScope } from "@/lib/query/queries";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -607,19 +615,25 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
     script.codingPlanProvider === "qwen_token_plan";
   const [useAccessKey, setUseAccessKey] = useState(
-    () => isQwen && Boolean(script.accessKeyId || script.secretAccessKey),
+    () =>
+      isQwen &&
+      Boolean(script.accessKeyId?.trim() || script.secretAccessKey?.trim()),
   );
   const qwenBrowser = isQwen && !useAccessKey;
+  const savedQwen =
+    savedScript?.enabled &&
+    savedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
+    (savedScript.codingPlanProvider ??
+      detectCodingPlanProvider(providerCredentials.baseUrl)) ===
+      "qwen_token_plan";
   const qwen = useQwenPlan(
     appId,
     provider.id,
     isOpen && script.enabled && qwenBrowser,
     Boolean(
-      savedScript?.enabled &&
-        savedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
-        savedScript.codingPlanProvider === "qwen_token_plan" &&
-        !savedScript.accessKeyId &&
-        !savedScript.secretAccessKey,
+      savedQwen &&
+        !savedScript.accessKeyId?.trim() &&
+        !savedScript.secretAccessKey?.trim(),
     ),
   );
 
@@ -705,6 +719,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       await qwen.check();
       return;
     }
+    // Draft tests run outside the saved card's revision lock. Never publish
+    // a manual preview, or a different template's preview over a Qwen card.
+    const key = usageKeys.script(provider.id, appId);
+    const scope = scriptUsageScope(queryClient, key);
+    const cachePreview = (result: UsageResult) => {
+      if (!isQwen && !savedQwen && scriptUsageScope(queryClient, key) === scope)
+        queryClient.setQueryData(key, result);
+    };
     setTesting(true);
     try {
       // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
@@ -773,7 +795,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["usage", provider.id, appId], result);
+          cachePreview(result);
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -826,7 +848,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             used: tier.utilization,
             unit: "%",
           }));
-          queryClient.setQueryData(["usage", provider.id, appId], {
+          cachePreview({
             success: true,
             data: usageData,
           });
@@ -869,7 +891,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           closeButton: true,
         });
         // 更新缓存
-        queryClient.setQueryData(["usage", provider.id, appId], {
+        cachePreview({
           success: true,
           data: [
             {
@@ -911,7 +933,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         });
 
         // 🔧 测试成功后，更新主界面列表的用量查询缓存
-        queryClient.setQueryData(["usage", provider.id, appId], result);
+        cachePreview(result);
       } else {
         toast.error(
           `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,

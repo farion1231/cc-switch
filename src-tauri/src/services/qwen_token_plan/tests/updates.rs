@@ -77,6 +77,232 @@ fn setup(current: bool) -> (TempUserHome, AppState) {
     (home, state)
 }
 
+fn manual(ak: &str, sk: &str) -> Provider {
+    let mut p = codex("original");
+    let usage = usage_mut(&mut p);
+    usage.access_key_id = Some(ak.into());
+    usage.secret_access_key = Some(sk.into());
+    p
+}
+
+fn usage_mut(p: &mut Provider) -> &mut UsageScript {
+    p.meta.as_mut().unwrap().usage_script.as_mut().unwrap()
+}
+
+fn cache_plan(state: &AppState, app: AppType, p: &Provider) {
+    state.usage_cache.put_provider_script(
+        app,
+        p.id.clone(),
+        Some(p),
+        plan_usage(&json!({"per1MonthPercentage":0.3})).unwrap(),
+    );
+}
+
+fn manual_setup(current: bool) -> (TempUserHome, AppState) {
+    let (home, state) = setup(current);
+    let card = (APP, ID.to_owned());
+    assert!(state.usage_cache.qwen.remove(&card, None));
+    let p = manual("mock-a", "mock-s");
+    state.db.save_provider(&APP, &p).unwrap();
+    cache_plan(&state, APP, &p);
+    (home, state)
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_rotations_supersede_only_the_changed_card() {
+    let (_home, state) = manual_setup(false);
+    let cache = &state.usage_cache;
+    let revision = cache.qwen.revision(&(APP, ID.into()));
+    let siblings = [(APP, "other".to_owned()), (AppType::Claude, ID.to_owned())];
+    let other = siblings.each_ref().map(|card| cache.qwen.revision(card));
+    for (app, id) in &siblings {
+        cache.put_script(
+            app.clone(),
+            id.clone(),
+            plan_usage(&json!({"per1MonthPercentage":0.2})).unwrap(),
+        );
+    }
+    for next in [manual("mock-b", "mock-s"), manual("mock-b", "mock-t")] {
+        let version = *revision.lock().await;
+        ProviderService::update(&state, APP, None, next).unwrap();
+        assert_eq!(*revision.lock().await, version + 1);
+        assert!(matches!(
+            lock_for_publish(revision.clone(), version).await,
+            Err(CANCELLED)
+        ));
+        assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
+        cache_plan(&state, APP, &saved(&state));
+        for ((app, id), rev) in siblings.iter().zip(&other) {
+            assert_eq!(*rev.lock().await, 0);
+            assert!(cache.with_script(app, id, |_, _| ()).is_some());
+        }
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_inflight_first_read_cannot_overwrite_newer_result_after_aba() {
+    let (_home, state) = manual_setup(false);
+    let card = (APP, ID.to_owned());
+    let cache = &state.usage_cache;
+    cache.invalidate_script(&APP, ID);
+    // Pause a cache miss after reading the row, without a login or a cached result.
+    let (resume, paused) = tokio::sync::oneshot::channel();
+    let old = async {
+        let revision = cache.qwen.revision(&card);
+        let (_, guard) = cache.qwen.saved_provider(&state.db, &card).await.unwrap();
+        let version = *guard;
+        drop(guard);
+        paused.await.unwrap();
+        let _guard = lock_for_publish(revision, version).await?;
+        cache.put_script(
+            APP,
+            ID.into(),
+            plan_usage(&json!({"per1MonthPercentage":0.1})).unwrap(),
+        );
+        Ok::<_, &'static str>(())
+    };
+    tokio::pin!(old);
+    assert!(futures::poll!(&mut old).is_pending());
+    ProviderService::update(&state, APP, None, manual("mock-b", "mock-s")).unwrap();
+    ProviderService::update(&state, APP, None, manual("mock-a", "mock-s")).unwrap();
+    let latest = plan_usage(&json!({"per1MonthPercentage":0.9})).unwrap();
+    cache.put_script(APP, ID.into(), latest.clone());
+    resume.send(()).unwrap();
+    assert_eq!(old.await, Err(CANCELLED));
+    assert_eq!(
+        cache.with_script(&APP, ID, |r, _| json!(r)),
+        Some(json!(latest))
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_equivalent_saves_keep_cache_and_reader() {
+    let (_home, state) = manual_setup(false);
+    let rev = state.usage_cache.qwen.revision(&(APP, ID.into()));
+    let mut equivalent = manual(" mock-a ", "\tmock-s\n");
+    usage_mut(&mut equivalent).coding_plan_provider = None;
+    equivalent.notes = Some("Updated".into());
+    for p in [saved(&state), equivalent] {
+        ProviderService::update(&state, APP, None, p).unwrap();
+        assert!(lock_for_publish(rev.clone(), 0).await.is_ok());
+        assert!(state
+            .usage_cache
+            .with_provider_script(&APP, ID, &saved(&state), |_, _| ())
+            .is_some());
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_mode_changes_invalidate_without_a_browser_session() {
+    let (_home, state) = manual_setup(false);
+    let cache = &state.usage_cache;
+    let rev = cache.qwen.revision(&(APP, ID.into()));
+    let mut disabled = manual("mock-a", "mock-s");
+    usage_mut(&mut disabled).enabled = false;
+    let mut other = codex("original");
+    usage_mut(&mut other).template_type = Some("custom".into());
+    for p in [
+        disabled,
+        manual("mock-a", "mock-s"),
+        other,
+        manual("mock-a", "mock-s"),
+        codex("original"),
+        manual("mock-a", "mock-s"),
+        manual("mock-a", ""),
+        manual("", "mock-s"),
+        manual("  ", "\t"),
+    ] {
+        let before = *rev.lock().await;
+        cache_plan(&state, APP, &saved(&state));
+        ProviderService::update(&state, APP, None, p).unwrap();
+        assert!(matches!(
+            lock_for_publish(rev.clone(), before).await,
+            Err(CANCELLED)
+        ));
+        assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_same_id_add_and_import_cannot_bypass_the_card_lock() {
+    let (_home, state) = manual_setup(true);
+    let cache = &state.usage_cache;
+    let rev = cache.qwen.revision(&(APP, ID.into()));
+    ProviderService::add(&state, APP, manual("mock-b", "mock-s"), false).unwrap();
+    assert!(matches!(
+        lock_for_publish(rev.clone(), 0).await,
+        Err(CANCELLED)
+    ));
+    cache_plan(&state, APP, &saved(&state));
+    ProviderService::add_without_switching(&state, APP, manual("mock-a", "mock-s")).unwrap();
+    assert!(matches!(lock_for_publish(rev, 1).await, Err(CANCELLED)));
+    assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_pi_metadata_rotation_and_delete_cancel_old_reads() {
+    let (_home, state) = manual_setup(false);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let mut p = manual("mock-a", "mock-s");
+    p.settings_config = json!({"baseUrl": PLAN_HOST, "apiKey": "mock", "api": "openai-completions", "models": [{"id":"a"}]});
+    usage_mut(&mut p).coding_plan_provider = None;
+    state.db.save_provider(&AppType::Pi, &p).unwrap();
+    let cache = &state.usage_cache;
+    let rev = cache.qwen.revision(&(AppType::Pi, ID.into()));
+    cache_plan(&state, AppType::Pi, &p);
+    let usage = usage_mut(&mut p);
+    usage.secret_access_key = Some("mock-t".into());
+    ProviderService::update_pi_usage_script(&state, AppType::Pi, ID, usage.clone()).unwrap();
+    assert!(matches!(
+        lock_for_publish(rev.clone(), 0).await,
+        Err(CANCELLED)
+    ));
+    assert!(cache.with_script(&AppType::Pi, ID, |_, _| ()).is_none());
+    cache_plan(&state, AppType::Pi, &p);
+    ProviderService::delete(&state, AppType::Pi, ID).unwrap();
+    assert!(matches!(lock_for_publish(rev, 1).await, Err(CANCELLED)));
+    assert!(cache.with_script(&AppType::Pi, ID, |_, _| ()).is_none());
+    assert!(cache.with_script(&APP, ID, |_, _| ()).is_some());
+}
+
+#[tokio::test]
+#[serial]
+async fn manual_failed_validation_persistence_and_rollback_keep_the_saved_binding() {
+    for failure in ["validation", "write", "mark", "pending"] {
+        let (_home, state) = manual_setup(true);
+        let cache = &state.usage_cache;
+        let rev = cache.qwen.revision(&(APP, ID.into()));
+        let mut next = manual("mock-a", "mock-t");
+        match failure {
+            "validation" => next.settings_config["auth"] = Value::Null,
+            "write" => reject_write(&state, "Plan"),
+            point => failpoint::crash_at(Some(point)),
+        }
+        let result = ProviderService::update(&state, APP, None, next);
+        failpoint::crash_at(None);
+        let error = result.unwrap_err().to_string();
+        if matches!(failure, "mark" | "pending") {
+            assert!(error.contains(&format!("injected crash at {failure}")));
+        }
+        let kept = failure != "pending";
+        assert_eq!(
+            binding(&APP, &saved(&state)) == binding(&APP, &manual("mock-a", "mock-s")),
+            kept
+        );
+        assert_eq!(lock_for_publish(rev, 0).await.is_ok(), kept);
+        assert_eq!(cache.with_script(&APP, ID, |_, _| ()).is_some(), kept);
+        if !kept {
+            operation::settle(&state.db, APP.as_str()).unwrap();
+        }
+    }
+}
+
 fn saved(state: &AppState) -> Provider {
     state.db.get_provider_by_id(ID, &APP).unwrap().unwrap()
 }

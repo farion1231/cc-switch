@@ -39,6 +39,23 @@ pub fn init(handle: AppHandle) {
     }
 }
 
+/// Ordered with script publications under the card lock. The frontend must
+/// discard its last successful snapshot even if the next request fails.
+pub(crate) fn notify_script_invalidated(app: &crate::app_config::AppType, id: &str) {
+    let Some(handle) = APP_HANDLE.get() else {
+        return;
+    };
+    let payload = serde_json::json!({
+        "kind": "script_invalidated",
+        "appType": app.as_str(),
+        "providerId": id,
+    });
+    if handle.emit("usage-cache-updated", payload).is_err() {
+        log::warn!("Failed to notify the frontend of script cache invalidation");
+    }
+    crate::tray::schedule_tray_refresh(handle);
+}
+
 /// 通知前端有新的使用日志写入。
 ///
 /// 调用方**不**需要持有 AppHandle，可以从任意线程/任意写入路径调用。

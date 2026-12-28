@@ -6,9 +6,16 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
+use super::qwen_token_plan::{usage_binding, Binding};
 use crate::app_config::AppType;
-use crate::provider::UsageResult;
+use crate::provider::{Provider, UsageResult};
 use crate::services::subscription::SubscriptionQuota;
+
+struct ScriptSnapshot {
+    result: UsageResult,
+    queried_at: i64,
+    binding: Option<Binding>,
+}
 
 #[derive(Default)]
 pub struct UsageCache {
@@ -24,7 +31,7 @@ pub struct UsageCache {
     /// 授权中心的 Kimi 账号（每张 Kimi 官方卡就是一个账号），按账号 id（= 供应商 id）存
     kimi_account: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 脚本型用量结果与写入时间戳（Unix 毫秒），供托盘面板固定时间进度基点
-    script: RwLock<HashMap<(AppType, String), (UsageResult, i64)>>,
+    script: RwLock<HashMap<(AppType, String), ScriptSnapshot>>,
 }
 
 impl UsageCache {
@@ -132,10 +139,25 @@ impl UsageCache {
     }
 
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
+        self.put_provider_script(app_type, provider_id, None, result);
+    }
+
+    pub(crate) fn put_provider_script(
+        &self,
+        app_type: AppType,
+        provider_id: String,
+        provider: Option<&Provider>,
+        result: UsageResult,
+    ) {
+        let binding = provider.and_then(|p| usage_binding(&app_type, p));
         if let Ok(mut w) = self.script.write() {
             w.insert(
                 (app_type, provider_id),
-                (result, chrono::Utc::now().timestamp_millis()),
+                ScriptSnapshot {
+                    result,
+                    queried_at: chrono::Utc::now().timestamp_millis(),
+                    binding,
+                },
             );
         }
     }
@@ -161,11 +183,35 @@ impl UsageCache {
     ) -> Option<R> {
         self.script.read().ok().and_then(|r| {
             r.get(&(app_type.clone(), provider_id.to_string()))
-                .map(|(result, ts)| f(result, *ts))
+                .map(|snapshot| f(&snapshot.result, snapshot.queried_at))
         })
     }
 
+    pub(crate) fn with_provider_script<R>(
+        &self,
+        app: &AppType,
+        provider_id: &str,
+        provider: &Provider,
+        f: impl FnOnce(&UsageResult, i64) -> R,
+    ) -> Option<R> {
+        let binding = usage_binding(app, provider);
+        let scripts = self.script.read().ok()?;
+        // Keep the tray's lookup key. The row is only an identity check.
+        let snapshot = scripts.get(&(app.clone(), provider_id.to_owned()))?;
+        (snapshot.binding == binding).then(|| f(&snapshot.result, snapshot.queried_at))
+    }
+
     pub fn invalidate_script(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, true);
+    }
+
+    // A disabled tray row can be stale or pending rollback. Only the
+    // committed change under the card lock may evict an account-bound quota.
+    pub(crate) fn invalidate_unbound_script(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, false);
+    }
+
+    fn remove_script(&self, app_type: &AppType, provider_id: &str, include_bound: bool) {
         // 热路径会对每个禁用脚本的 provider 在托盘重建时调用一次：先走读锁
         // `contains_key` 快速放行"本来就不在缓存里"的常见情况，避免无谓的写锁升级。
         let key = (app_type.clone(), provider_id.to_string());
@@ -173,7 +219,9 @@ impl UsageCache {
             return;
         }
         if let Ok(mut w) = self.script.write() {
-            w.remove(&key);
+            if include_bound || w.get(&key).is_some_and(|s| s.binding.is_none()) {
+                w.remove(&key);
+            }
         }
     }
 

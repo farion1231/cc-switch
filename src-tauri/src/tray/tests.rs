@@ -426,6 +426,35 @@ fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider
     .unwrap()
 }
 
+#[test]
+fn qwen_manual_tray_ignores_stale_or_tentative_rows_without_evicting_the_saved_quota() {
+    let cache = UsageCache::new();
+    let card = |secret: &str, enabled: bool| {
+        let mut p = script_provider("token_plan", None);
+        p.settings_config = serde_json::json!({"env": {
+            "ANTHROPIC_BASE_URL": "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+            "ANTHROPIC_AUTH_TOKEN": "mock-inference"
+        }});
+        let script = p.meta.as_mut().unwrap().usage_script.as_mut().unwrap();
+        script.enabled = enabled;
+        script.access_key_id = Some("mock-id".into());
+        script.secret_access_key = Some(secret.into());
+        p
+    };
+    let saved = card("mock-new", true);
+    cache.put_provider_script(
+        AppType::Claude,
+        saved.id.clone(),
+        Some(&saved),
+        usage_result(true, vec![usage_data(Some(TIER_MONTHLY), 42.0)]),
+    );
+    let view = |p: &Provider| usage_view(&cache, &en(), &AppType::Claude, p, &p.id);
+    assert!(view(&card("mock-old", true)).is_none());
+    assert!(view(&card("mock-new", false)).is_none());
+    assert!(usage_view(&cache, &en(), &AppType::Claude, &saved, "different-id").is_none());
+    assert!(view(&saved).is_some());
+}
+
 /// #10106：预设新建的 Copilot 反代卡不存用量配置（入口已隐藏），卡片照样显示额度；
 /// 托盘（含聚合成员）也要按 Copilot 路径取，并受「自动查询额度」开关约束。
 #[test]
@@ -1235,6 +1264,7 @@ fn grok_bound_card_tray_quota_comes_from_the_account_cache_only() {
         &texts,
         &AppType::GrokBuild,
         "grok-bound",
+        &grok_official_provider(Some("user-1"), None),
         Some(&source)
     )
     .is_none());
@@ -1282,8 +1312,18 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
     }
 
     let cache = UsageCache::new();
-    let source = tray_usage_source(&AppType::Codex, &xai_oauth_provider(Some("xai-1"), None));
-    let view = || cached_usage_view(&cache, &en(), &AppType::Codex, "codex-xai", source.as_ref());
+    let provider = xai_oauth_provider(Some("xai-1"), None);
+    let source = tray_usage_source(&AppType::Codex, &provider);
+    let view = || {
+        cached_usage_view(
+            &cache,
+            &en(),
+            &AppType::Codex,
+            "codex-xai",
+            &provider,
+            source.as_ref(),
+        )
+    };
     assert_eq!(view(), None);
     cache.put_xai_account(
         "xai-1".to_string(),
@@ -1445,8 +1485,16 @@ fn codex_oauth_card_tray_quota_follows_its_account() {
     );
     let app = AppType::ClaudeDesktop;
     let view = || {
-        let source = tray_usage_source(&app, &codex_oauth_proxy_provider(None, None));
-        cached_usage_view(&cache, &en(), &app, "claude-codex", source.as_ref())
+        let provider = codex_oauth_proxy_provider(None, None);
+        let source = tray_usage_source(&app, &provider);
+        cached_usage_view(
+            &cache,
+            &en(),
+            &app,
+            "claude-codex",
+            &provider,
+            source.as_ref(),
+        )
     };
     let Some(QuotaView::Lines { lines, .. }) = view() else {
         panic!("missing Codex OAuth quota");
@@ -4000,6 +4048,7 @@ fn token_plan_pace_uses_the_window_from_the_same_script_snapshot() {
         &en(),
         &AppType::GrokBuild,
         "kimi",
+        &script_provider("token_plan", None),
         Some(&TrayUsageSource::Script),
     )
     .unwrap();

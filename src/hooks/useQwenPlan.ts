@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { usageKeys } from "@/lib/query/usage";
+import { scriptUsageScope } from "@/lib/query/queries";
 import { subscriptionApi } from "@/lib/api/subscription";
 import type { AppId } from "@/lib/api/types";
 import type { QuotaTier } from "@/types/subscription";
@@ -25,6 +26,19 @@ export function useQwenPlan(
   const draft = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const queryKey = usageKeys.script(providerId, app);
+
+  // The dialog can outlive a provider edit. A preview or disconnect begun
+  // before the save must not cancel or overwrite a newer manual query.
+  function beginOperation() {
+    const current = ++generation.current;
+    const scope = scriptUsageScope(cache, queryKey);
+    return {
+      current,
+      isCurrent: () =>
+        generation.current === current &&
+        (!saved || scriptUsageScope(cache, queryKey) === scope),
+    };
+  }
 
   useEffect(() => {
     if (!active) return;
@@ -54,7 +68,7 @@ export function useQwenPlan(
   }, [active, app, providerId]);
 
   async function check(login = false) {
-    const current = ++generation.current;
+    const { current, isCurrent } = beginOperation();
     setBusy(true);
     setError("");
     setPreview(undefined);
@@ -63,25 +77,25 @@ export function useQwenPlan(
         const flow = crypto.randomUUID();
         pending.current = flow;
         await subscriptionApi.qwenPlanLogin(app, providerId, flow);
-        if (generation.current !== current) return;
+        if (!isCurrent()) return;
         pending.current = undefined;
         if (!saved) draft.current = flow;
         setConnected(true);
       }
       const result = await subscriptionApi.qwenPlanUsage(app, providerId);
-      if (generation.current !== current) return;
+      if (!isCurrent()) return;
       const tiers = qwenTiers(result.data ?? []);
       if (!result.success || !tiers.length)
         throw result.error || "qwenInvalidResponse";
       if (saved) {
-        await cache.cancelQueries({ queryKey });
-        if (generation.current !== current) return;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!isCurrent()) return;
         cache.setQueryData(queryKey, result);
       }
       setPreview(tiers);
       toast.success(t("usageScript.testSuccess"));
     } catch (cause) {
-      if (generation.current !== current) return;
+      if (!isCurrent()) return;
       if (cause === "qwenSignInRequired") {
         setConnected(false);
         if (saved)
@@ -97,20 +111,20 @@ export function useQwenPlan(
   }
 
   async function disconnect() {
-    const current = ++generation.current;
+    const { current, isCurrent } = beginOperation();
     const flow = pending.current;
     setBusy(true);
     try {
       await subscriptionApi.qwenPlanDisconnect(app, providerId, flow);
-      if (generation.current !== current) return;
+      if (!isCurrent()) return;
       pending.current = undefined;
       draft.current = undefined;
       setConnected(false);
       setPreview(undefined);
       setError("");
       if (saved) {
-        await cache.cancelQueries({ queryKey });
-        if (generation.current !== current) return;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!isCurrent()) return;
         cache.setQueryData(queryKey, {
           success: false,
           error: "qwenSignInRequired",

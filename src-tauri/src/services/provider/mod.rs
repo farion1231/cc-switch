@@ -6456,10 +6456,13 @@ impl ProviderService {
         }
         let mut provider = provider;
         Self::prepare_new_provider(&app_type, &mut provider)?;
-        // 和切换互斥：等着的切换不能看到只存了一半的行
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
-        state.db.save_provider(&app_type, &provider)?;
-        Ok(true)
+        let card = (app_type.clone(), provider.id.clone());
+        super::qwen_token_plan::with_provider_change(state, card, || {
+            // 和切换互斥：等着的切换不能看到只存了一半的行
+            let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+            state.db.save_provider(&app_type, &provider)?;
+            Ok(true)
+        })
     }
 
     /// Add a new provider
@@ -6473,6 +6476,15 @@ impl ProviderService {
     }
 
     pub fn add_with_outcome(
+        state: &AppState,
+        app_type: AppType,
+        provider: Provider,
+        add_to_live: bool,
+    ) -> Result<ProviderMutationResult, AppError> {
+        Self::add_from_editor_with_outcome(state, app_type, provider, add_to_live, None)
+    }
+
+    fn add_inner(
         state: &AppState,
         app_type: AppType,
         provider: Provider,
@@ -6833,7 +6845,9 @@ impl ProviderService {
         add_to_live: bool,
         editor: Option<EditorSave>,
     ) -> Result<ProviderMutationResult, AppError> {
-        match (app_type, editor) {
+        // Some "add" paths upsert a caller-supplied ID, including Codex.
+        let card = (app_type.clone(), provider.id.clone());
+        super::qwen_token_plan::with_provider_change(state, card, || match (app_type, editor) {
             (AppType::Claude, Some(editor)) => {
                 Self::add_claude_from_editor(state, provider, editor)
             }
@@ -6849,8 +6863,8 @@ impl ProviderService {
                     EditorSaveKind::Add,
                 )
             }
-            (app_type, _) => Self::add_with_outcome(state, app_type, provider, add_to_live),
-        }
+            (app_type, _) => Self::add_inner(state, app_type, provider, add_to_live),
+        })
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存

@@ -2,7 +2,9 @@
 //! @qianwenai/qianwen-cli 1.15.0, auth login and subscription tokenplan status.
 //! No browser cookies, inference keys or persisted account credentials.
 
-use super::coding_plan::{detect_provider_id, parse_qwen_token_plan_tiers};
+use super::coding_plan::{
+    detect_provider_id, parse_qwen_token_plan_tiers, qwen_access_key_fingerprint,
+};
 use crate::app_config::AppType;
 use crate::provider::{Provider, UsageData, UsageResult};
 use crate::proxy::http_client::no_redirect_for_url;
@@ -453,21 +455,28 @@ struct Session {
     expires: Option<DateTime<Utc>>,
 }
 
-pub(crate) fn browser_mode(script: &crate::provider::UsageScript, base_url: &str) -> bool {
+fn qwen_plan(script: &crate::provider::UsageScript, base_url: &str) -> bool {
     script.template_type.as_deref() == Some("token_plan")
         && script
             .coding_plan_provider
             .as_deref()
             .or_else(|| detect_provider_id(base_url))
             == Some("qwen_token_plan")
-        && script
-            .access_key_id
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
-        && script
-            .secret_access_key
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
+}
+
+fn manual_credentials(script: &crate::provider::UsageScript) -> Option<(&str, &str)> {
+    let ak = script.access_key_id.as_deref().unwrap_or_default().trim();
+    let sk = script
+        .secret_access_key
+        .as_deref()
+        .unwrap_or_default()
+        .trim();
+    // A partial pair fails validation in the signing path, never fall back to a login.
+    (!ak.is_empty() || !sk.is_empty()).then_some((ak, sk))
+}
+
+pub(crate) fn browser_mode(script: &crate::provider::UsageScript, base_url: &str) -> bool {
+    qwen_plan(script, base_url) && manual_credentials(script).is_none()
 }
 
 // Serialize a card's provider writes with short snapshot reads. Native and
@@ -482,10 +491,20 @@ pub(crate) struct Sessions {
 // A draft may start while usage is disabled. Enabling a different auth
 // method instead must revoke that draft even if the inference key is unchanged.
 #[derive(PartialEq, Eq)]
-enum Binding {
+pub(super) enum Binding {
     Disabled(Fingerprint),
     Browser(Fingerprint),
+    Manual(Fingerprint, Fingerprint),
     Other(Fingerprint),
+}
+
+// Only signed-in and manual Qwen snapshots are account-specific here.
+pub(super) fn usage_binding(app: &AppType, provider: &Provider) -> Option<Binding> {
+    let script = provider.meta.as_ref()?.usage_script.as_ref()?;
+    if !script.enabled || script.template_type.as_deref() != Some("token_plan") {
+        return None;
+    }
+    binding(app, provider).filter(|b| matches!(b, Binding::Browser(_) | Binding::Manual(..)))
 }
 
 fn binding(app: &AppType, provider: &Provider) -> Option<Binding> {
@@ -493,7 +512,10 @@ fn binding(app: &AppType, provider: &Provider) -> Option<Binding> {
     let fingerprint = credential_fingerprint(&url, &key).ok()?;
     let script = provider.meta.as_ref().and_then(|m| m.usage_script.as_ref());
     Some(match script.filter(|s| s.enabled) {
-        Some(s) if browser_mode(s, &url) => Binding::Browser(fingerprint),
+        Some(s) if qwen_plan(s, &url) => match manual_credentials(s) {
+            Some((ak, sk)) => Binding::Manual(fingerprint, qwen_access_key_fingerprint(ak, sk)),
+            None => Binding::Browser(fingerprint),
+        },
         Some(_) => Binding::Other(fingerprint),
         None => Binding::Disabled(fingerprint),
     })
@@ -535,18 +557,19 @@ pub(super) fn with_provider_change<T>(
     let after = saved.as_ref().and_then(identity);
     let changed = match previous {
         Ok(before) if before == after => false,
-        Ok(Some(Binding::Browser(_))) => true,
+        Ok(Some(Binding::Browser(_) | Binding::Manual(..))) => true,
         Ok(_) => {
-            matches!(after, Some(Binding::Browser(_)))
+            matches!(after, Some(Binding::Browser(_) | Binding::Manual(..)))
                 || cache.qwen.session_fingerprint(&card).is_some()
         }
         // Unreadable rows can still be deleted. Only confirmed absence is conclusive.
-        Err(_) => saved.is_none() && cache.qwen.session_fingerprint(&card).is_some(),
+        Err(_) => saved.is_none(),
     };
     if changed {
         *version += 1;
         cache.invalidate_script(&card.0, &card.1);
         cache.qwen.invalidate_changed(&card, after);
+        crate::usage_events::notify_script_invalidated(&card.0, &card.1);
     }
     result
 }
