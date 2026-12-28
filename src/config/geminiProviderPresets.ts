@@ -520,27 +520,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "subrouter",
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    // open.ospreyai.cn/api/pricing（2026-12-20）：在售的 Gemini 型号都带 gemini 端点类型
-    settingsConfig: {
-      env: {
-        GOOGLE_GEMINI_BASE_URL: "https://open.ospreyai.cn",
-        GEMINI_API_KEY: "",
-        GEMINI_MODEL: "gemini-4-carbon",
-      },
-    },
-    baseURL: "https://open.ospreyai.cn",
-    model: "gemini-4-carbon",
-    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    description: "OspreyAI",
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "88API",
     websiteUrl: "https://88api.net",
     apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",

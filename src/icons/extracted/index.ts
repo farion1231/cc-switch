@@ -38,7 +38,6 @@ import _modelflare from "./modelflare.jpg";
 import _modelgo from "./modelgo.svg?url";
 import _nekocode from "./nekocode-icon.png";
 import _openmodel from "./openmodel.jpg";
-import _ospreyai from "./ospreyai.png";
 import _pateway from "./pateway.jpg";
 import _pipellm from "./pipellm.png";
 import _qiniu from "./qiniu.png";
@@ -207,7 +206,6 @@ export const iconUrls: Record<string, string> = {
   modelgo: _modelgo,
   nekocode: _nekocode,
   openmodel: _openmodel,
-  ospreyai: _ospreyai,
   pateway: _pateway,
   pipellm: _pipellm,
   qiniu: _qiniu,

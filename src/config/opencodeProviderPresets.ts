@@ -462,27 +462,6 @@ const grooRouteProModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
-const claudeDashIdModels = (): OpenCodeProviderConfig["models"] => ({
-  "claude-fable-5-1": {
-    name: "Claude Fable 5.1",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-opus-5-5": {
-    name: "Claude Opus 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-sonnet-5-5": {
-    name: "Claude Sonnet 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-});
-
 const api88Models = (): OpenCodeProviderConfig["models"] => ({
   "claude-opus-5-5": {
     name: "Claude Opus 5.5",
@@ -1551,32 +1530,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "OspreyAI",
-      options: {
-        baseURL: "https://open.ospreyai.cn/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",

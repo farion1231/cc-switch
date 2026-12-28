@@ -147,11 +147,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 OspreyAI에 감사드립니다! ACS OspreyAI는 개발자와 기업을 위한 원스톱 멀티 모델 API 플랫폼입니다. API 키 하나로 Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek, Tencent Hunyuan 등 국내외 선도 모델에 접속할 수 있습니다. OpenAI, Anthropic 등 주요 API 프로토콜과 호환되며 Claude Code, Codex, OpenCode, Pi, Hermes 같은 인기 AI 도구와 함께 사용할 수 있습니다. 해외 모델은 공식 가격보다 20~40%, 중국 모델은 30~50% 저렴합니다. 통합 충전, 통합 청구, 사용량 추적, 유연한 모델 전환을 제공하여 AI 앱 개발, 콘텐츠 제작, 자동화 워크플로에 적합합니다. <a href="https://open.ospreyai.cn">이 링크</a>로 계정을 만들면 할인을 받고 국내외 선도 모델에 빠르게 연결할 수 있습니다.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF"><img src="assets/partners/logos/shengsuanyun.png" alt="Shengsuanyun" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Shengsuanyun에 감사드립니다! Shengsuanyun은 AI Native 팀을 위한 슈퍼 팩토리로, 산업 수준의 AI 작업 병렬 실행 플랫폼입니다. 모델 마켓플레이스는 Claude, ChatGPT, Gemini 등 국내외 LLM 및 멀티미디어 모델 기능을 직접 공급으로 통합합니다. 역공학이나 희석은 일절 없으며, 플랫폼 전체 모델 SLA 가용성은 99.7%에 달하고 <a href="https://watch.shengsuanyun.com/status/shengsuanyun">모니터링 대시보드</a>는 전 항목이 정상으로 표시됩니다. 또한 세밀한 팀 비용 및 권한 관리, 스마트 라우팅, 보안 보호, BYOK(Bring Your Own Key) 호스팅을 위한 엔터프라이즈급 맞춤형 게이트웨이도 제공합니다. 플랫폼은 종량제와 토큰 요금제(출시 예정) 방식으로 과금하며 세금계산서 발행이 가능합니다. 신규 사용자는 <a href="https://www.shengsuanyun.com/?from=CH_4HHXMRYF">이 링크</a>로 가입하면 ¥10 크레딧과 첫 충전 10% 보너스를 받을 수 있습니다.</td>
 </tr>
