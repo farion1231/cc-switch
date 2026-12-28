@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -324,7 +325,7 @@ export function useProviderActions(
             defaultMessage = "切换成功，请重启 Gemini CLI 以生效";
           } else if (activeApp === "grokbuild") {
             messageKey = "notifications.grokBuildRestartRequired";
-            defaultMessage = "切换成功，请重启 Grok Build 以生效";
+            defaultMessage = "切换成功，请重启 Grok Build CLI 以生效";
           } else if (activeApp === "claude-desktop") {
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
@@ -363,7 +364,7 @@ export function useProviderActions(
               requireRunning: false,
             });
           } else {
-            toast.success(message, toastOptions);
+            showSuccessWithDesktopRestart(activeApp, message, t, toastOptions);
           }
         } else if (splitExtras?.description) {
           // 没弹「切换成功」时单独提醒一句，仍然只是一行

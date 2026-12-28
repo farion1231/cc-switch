@@ -211,6 +211,13 @@ fn host_usage_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+/// 这个会话有没有 2.0 的 `usage.json`：有就由本模块按它记账，桌面端 hook 的记录要跳过。
+pub(crate) fn host_session_has_usage_file(session_id: &str) -> bool {
+    host_usage_roots()
+        .iter()
+        .any(|root| root.join(session_id).join("usage.json").is_file())
+}
+
 /// 固定深度收集：`<sessions>/<session-id>/usage.json`。跳过 symlink（不跟随）。
 fn collect_host_usage_files_in(sessions_dir: &Path, files: &mut Vec<PathBuf>) {
     let entries = match fs::read_dir(sessions_dir) {

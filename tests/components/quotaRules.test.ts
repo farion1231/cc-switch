@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
+import i18next, { type TFunction } from "i18next";
+import de from "@/i18n/locales/de.json";
+import en from "@/i18n/locales/en.json";
+import ja from "@/i18n/locales/ja.json";
+import ko from "@/i18n/locales/ko.json";
+import ru from "@/i18n/locales/ru.json";
+import tr from "@/i18n/locales/tr.json";
+import zhTW from "@/i18n/locales/zh-TW.json";
+import zh from "@/i18n/locales/zh.json";
 import {
   balanceLine,
   barPercent,
@@ -23,6 +31,7 @@ const t = ((key: string, options?: Record<string, unknown>) => {
   const templates: Record<string, string> = {
     "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
     "quota.tierUsedUp": "{{labelSp}}已用完",
+    "quota.percent": "{{value}}%",
     "quota.left": "剩余 {{value}}%",
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
@@ -660,4 +669,35 @@ describe("live quota line helpers", () => {
       ["不会过期", "2 次"],
     ]);
   });
+});
+
+describe("percentage spelling per language", () => {
+  // 上色靠在句子里找 emphasis：德语「88 %」、土耳其语「%88」，写法对不上就会整句变色
+  it.each(Object.entries({ de, en, ja, ko, ru, tr, "zh-TW": zhTW, zh }))(
+    "%s: every sentence contains the colored percentage",
+    (lng, messages) => {
+      const i18n = i18next.createInstance();
+      void i18n.init({
+        lng,
+        resources: { [lng]: { translation: messages } },
+        interpolation: { escapeValue: false },
+        initImmediate: false,
+      });
+      const tier = { name: "five_hour", utilization: 12, resetsAt: null };
+      for (const display of ["left", "used"] as const) {
+        for (const compact of [false, true]) {
+          const line = tierLine(i18n.t, tier, "Fable 5", {
+            short: "Fable 5",
+            display,
+            compact,
+          });
+          const shown = display === "left" ? "88" : "12";
+          expect(line.emphasis).toMatch(new RegExp(`^%?${shown} ?%?$`));
+          expect(line.text).toContain(line.emphasis);
+          expect(line.value).toContain(line.emphasis);
+          expect(line.short).toContain(line.emphasis);
+        }
+      }
+    },
+  );
 });

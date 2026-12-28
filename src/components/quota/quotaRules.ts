@@ -437,7 +437,8 @@ export function tierLine(
     display,
     ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
-    emphasis: left <= 0 ? undefined : `${shown}%`,
+    // 百分比的写法随语言变（德语「88 %」、土耳其语「%88」），要和下面几句里的一字不差才找得到
+    emphasis: left <= 0 ? undefined : t("quota.percent", { value: shown }),
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)

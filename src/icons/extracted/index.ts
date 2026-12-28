@@ -37,6 +37,7 @@ import _layso from "./layso.svg?url";
 import _modelflare from "./modelflare.jpg";
 import _modelgo from "./modelgo.svg?url";
 import _nekocode from "./nekocode-icon.png";
+import _wahoai from "./wahoai.svg?url";
 import _openmodel from "./openmodel.jpg";
 import _pateway from "./pateway.jpg";
 import _pipellm from "./pipellm.png";
@@ -205,6 +206,7 @@ export const iconUrls: Record<string, string> = {
   modelflare: _modelflare,
   modelgo: _modelgo,
   nekocode: _nekocode,
+  wahoai: _wahoai,
   openmodel: _openmodel,
   pateway: _pateway,
   pipellm: _pipellm,
