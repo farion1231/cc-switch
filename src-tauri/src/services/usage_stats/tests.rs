@@ -5742,3 +5742,39 @@ fn request_logs_fill_missing_effort_for_agy_only() -> Result<(), AppError> {
     assert_eq!(effort("gemini-missing")?, None);
     Ok(())
 }
+
+#[test]
+fn request_logs_show_codex_persistent_mode_for_disabled_effort() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, app, effort) in [
+            ("codex-routed", "codex", "disabled"),
+            ("codex-session", "codex", "persistent"),
+            ("codex-off", "codex", "none"),
+            ("claude", "claude", "disabled"),
+        ] {
+            conn.execute(
+                "INSERT INTO proxy_request_logs
+                     (request_id, provider_id, app_type, model, request_model, input_tokens,
+                      latency_ms, status_code, created_at, reasoning_effort)
+                 VALUES (?1, 'p', ?2, 'gpt-6.3-astra', 'gpt-6.3-astra', 1, 1, 200, 1, ?3)",
+                rusqlite::params![id, app, effort],
+            )?;
+        }
+    }
+    let logs = db.get_request_logs(&LogFilters::default(), 0, 20)?;
+    assert_eq!(logs.data.len(), 4);
+    for log in logs.data {
+        let expected = match log.request_id.as_str() {
+            "codex-routed" | "codex-session" => "persistent",
+            "codex-off" => "none",
+            _ => "disabled",
+        };
+        let detail = db.get_request_detail(&log.request_id)?.expect("row exists");
+        for effort in [log.reasoning_effort, detail.reasoning_effort] {
+            assert_eq!(effort.as_deref(), Some(expected), "{}", log.request_id);
+        }
+    }
+    Ok(())
+}

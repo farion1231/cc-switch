@@ -1,5 +1,11 @@
 import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
+import { APP_IDS } from "@/config/appSpecs";
+import {
+  disabledFeaturesAfter,
+  isFeatureSwitchedOn,
+  type FeatureId,
+} from "@/config/features";
 import type { Provider, Settings } from "@/types";
 import {
   addProvider,
@@ -325,8 +331,47 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
-    setSettings(settings);
+    // 和后端一样：启用名单、功能开关只能经各自的命令改，整份保存带来的值不算
+    setSettings({
+      ...settings,
+      managedApps: getSettings().managedApps,
+      disabledFeatures: getSettings().disabledFeatures,
+    });
     return success(true);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/set_feature_enabled`, async ({ request }) => {
+    const { feature, enabled } = await withJson<{
+      feature: FeatureId;
+      enabled: boolean;
+    }>(request);
+    const current = getSettings();
+    if (isFeatureSwitchedOn(current, feature) === enabled)
+      return success(false);
+    setSettings({
+      disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
+    });
+    return success(true);
+  }),
+
+  // 不是全新安装：前端改走 set_app_managed / set_feature_enabled
+  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/get_apps_in_use`, () => success([])),
+
+  http.post(`${TAURI_ENDPOINT}/set_app_managed`, async ({ request }) => {
+    const { app, managed } = await withJson<{ app: string; managed: boolean }>(
+      request,
+    );
+    const current = getSettings().managedApps ?? [...APP_IDS];
+    if (current.includes(app) === managed) {
+      return success({ changed: false, exitedRouteMode: false });
+    }
+    setSettings({
+      managedApps: APP_IDS.filter((id) =>
+        id === app ? managed : current.includes(id),
+      ),
+    });
+    return success({ changed: true, exitedRouteMode: false });
   }),
 
   http.post(
@@ -413,6 +458,22 @@ export const handlers = [
       enabledProviderIds: [],
       defaultProviderId: null,
     }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_omp_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_stepcode_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+      defaultModel: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/set_stepcode_default_model`, () =>
+    success(true),
   ),
 
   // Proxy status (for SettingsPage / ProxyPanel hooks)
@@ -735,4 +796,42 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
+  // Step Code 官方账号（Step Plan）
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_live`, () =>
+    success({
+      status: "missing",
+      accountId: null,
+      login: null,
+      profile: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_import_current`, () =>
+    success({
+      id: "stepcode-mock-account",
+      provider: "stepcode_oauth",
+      login: "step-user",
+      avatar_url: null,
+      authenticated_at: Math.floor(Date.now() / 1000),
+      is_default: true,
+      github_domain: "step_plan",
+      requires_reauth: false,
+      reauth_required: false,
+      account_kind: "step_plan",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_switch_provider`, () =>
+    success("stepcode-mock-account"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_quota`, () =>
+    success({
+      tool: "stepcode",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: Date.now(),
+    }),
+  ),
 ];

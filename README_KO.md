@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI를 위한 올인원 관리 도구
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI, Step Code를 위한 올인원 관리 도구
 
 **API 공급자를 한 번의 클릭으로 전환하고 MCP, Skills, 프롬프트를 한곳에서 관리하세요. 더 이상 JSON / TOML / YAML 설정 파일을 손으로 편집하지 않아도 됩니다.**
 
@@ -87,6 +87,11 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 <tr>
 <td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL"><img src="assets/partners/logos/fenno-banner.png" alt="Fenno.ai" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Fenno.ai에 감사드립니다! Fenno.ai는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, 현재 Codex 릴레이에 집중하고 있습니다. OpenAI 및 Anthropic 프로토콜과 호환되어 Codex, Claude Code, OpenCode 등 주요 코딩 도구에서 유연하게 사용할 수 있습니다. 하루 수천억 토큰 규모의 엔터프라이즈급 워크로드를 안정적으로 지원하며, 국내외 법인을 위한 기업(B2B) 정산 및 세금계산서 발행을 제공합니다. Fenno.ai는 CC Switch 사용자에게 전용 혜택을 드립니다. <a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL">이 링크</a>로 $50 상당의 크레딧(7일간 유효)이 제공되는 $1.99 체험 요금제에 가입하세요. 또한 최대 20%의 추천 보상을 받을 수 있으니, 더 많이 초대할수록 더 많이 받습니다!</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 LAYSO AI에 감사드립니다! LAYSO AI는 안정성과 가성비가 뛰어난 AI API 제공업체로, Claude Code, Codex, Gemini, DeepSeek, Kimi, GLM 등 100개 이상의 주요 AI 모델을 지원합니다. GPT는 최저 0.025배 배율, 중국 모델은 공식 가격의 25%부터 이용할 수 있으며, GPT 컨텍스트에 추가 2배 과금이 없습니다. 기업 전용 회선, 스마트 라우팅, 세금계산서 발행 서비스도 제공합니다. LAYSO AI는 CC Switch 사용자를 위한 전용 혜택을 제공합니다. <a href="https://www.layso.ai/?aff=ccswitch">이 링크</a>로 가입한 신규 사용자는 첫 충전 결제 시 프로모션 코드 <strong>"ccswitch"</strong>를 입력하면 10% 할인을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -236,7 +241,7 @@ Claude Code, Codex, Gemini CLI 같은 AI 코딩 도구는 저마다 설정 형�
 
 **CC Switch**는 이 모든 것을 하나의 데스크톱 앱으로 모았습니다. 프리셋을 고르고 키를 입력한 뒤 한 번의 클릭으로 전환하세요. 전환 시에는 엔드포인트, 키, 모델 같은 연결 정보만 교체하므로 직접 추가한 플러그인, 훅, MCP, 주석은 그대로 유지됩니다.
 
-- **하나의 앱, 열아홉 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI
+- **하나의 앱, 스무 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI, Step Code
 - **더 이상 수동 편집 불필요** — AWS Bedrock, NVIDIA NIM, 커뮤니티 릴레이를 포함한 90개 이상의 공급자 프리셋
 - **직접 연결, 라우팅, 통합 중 원하는 대로** — 직접 연결은 도구를 공급자에 곧바로 연결합니다. 라우팅은 요청을 내 컴퓨터를 거쳐 전달하면서 API 형식을 변환하고 자동으로 장애 조치하므로 Claude Code에서 GPT를, Codex에서 Claude를 사용할 수 있습니다. 통합은 여러 공급자의 모델을 Claude Code, Claude Desktop, Codex, Antigravity의 하나의 모델 목록에 모으고, 각 요청은 선택한 모델의 공급자로 전달됩니다
 - **MCP, Skills, 프롬프트 중앙 관리** — MCP 서버와 Skills를 한 번만 추가하고 어떤 도구에 동기화할지 선택하세요. 프롬프트는 도구별로 따로 관리됩니다
@@ -364,6 +369,7 @@ paru -S cc-switch-bin
 | CodeBuddy CLI | 공존 | – | – | 추가 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **전환**: 한 번에 하나의 공급자만 활성화됩니다. **공존**: 여러 공급자가 동시에 도구 자체의 설정에 기록되며, 도구 안에서 하나를 선택합니다. GitHub Copilot CLI의 자체 모델 카드(BYOK)는 공존 방식이고, 공식 로그인 카드는 터미널 열기만 가능합니다. 이 카드는 도구 설정에 기록하지 않으며, 카드에서 연 터미널이 이 카드의 설정으로 도구를 실행합니다.
 - **로컬 라우팅**: CC Switch가 내 컴퓨터에서 요청을 전달하고 API 형식을 변환합니다. 아래 [로컬 라우팅 및 장애 조치](#로컬-라우팅-및-장애-조치)를 참고하세요. Claude Desktop에도 직접 연결 / 라우팅 두 가지 모드가 있으며 같은 로컬 라우팅을 거치지만 장애 조치는 하지 않습니다. "모델 매핑" 공급자(Claude가 아닌 모델)는 라우팅 모드에서만 사용할 수 있습니다.
@@ -434,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch는 어떤 AI 도구를 지원하나요?</strong></summary>
 
-CC Switch는 열아홉 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
+CC Switch는 스무 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
 
 </details>
 

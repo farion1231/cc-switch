@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI 的全方位管理工具
+### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI 與 Step Code 的全方位管理工具
 
 **一鍵切換 API 供應商，集中管理 MCP、Skills 與提示詞，不必再手動編輯 JSON / TOML / YAML 設定檔。**
 
@@ -87,6 +87,11 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 <tr>
 <td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL"><img src="assets/partners/logos/fenno-banner.png" alt="Fenno.ai" width="150"></a></td>
 <td>感謝 Fenno.ai 贊助本專案！Fenno.ai 是一家穩定、高效的 API 中轉服務商，目前專注於 Codex 中轉。它相容 OpenAI 與 Anthropic 協定，可靈活用於 Codex、Claude Code、OpenCode 等主流程式開發工具，穩定支撐每日數千億 Token 的企業級負載，並支援境內外主體的企業（B2B）結算與發票。Fenno.ai 為 CC Switch 用戶提供專屬福利：透過<a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL">此連結</a>訂閱 $1.99 體驗方案，即可獲得價值 $50 的額度（有效期 7 天），並可賺取最高 20% 的推薦獎勵，邀請越多賺越多！</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>感謝 LAYSO AI 贊助本專案！LAYSO AI 是一家高穩定、高性價比的 AI API 服務商，支援 Claude Code、Codex、Gemini、DeepSeek、Kimi、GLM 等 100+ 主流 AI 模型。GPT 最低 0.025x 倍率，中國模型 2.5 折起，GPT 上下文不額外雙倍計費，提供企業專線、智慧路由及開立發票服務。LAYSO AI 為 CC Switch 使用者提供專屬福利，透過<a href="https://www.layso.ai/?aff=ccswitch">此連結</a>註冊，新使用者首次儲值付款時填寫優惠碼 <strong>「ccswitch」</strong>，即可享 9 折優惠！</td>
 </tr>
 
 <tr>
@@ -236,7 +241,7 @@ Claude Code、Codex、Gemini CLI 等 AI 程式開發工具各有自己的設定�
 
 **CC Switch** 把這一切整合進單一桌面應用程式：選擇預設、輸入金鑰，一鍵切換。切換時只會替換連線資訊——端點、金鑰與模型——因此你自己加入的外掛、Hook、MCP 與註解都會原封不動。
 
-- **一個應用程式，十九種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI
+- **一個應用程式，二十種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI 與 Step Code
 - **告別手動編輯** — 90+ 個供應商預設，包含 AWS Bedrock、NVIDIA NIM 與社群中轉服務
 - **直連、路由或聚合，隨你選擇** — 直連讓工具直接連到供應商；路由則讓請求經由你的電腦轉發，轉換 API 格式並自動故障轉移，讓你能在 Claude Code 中使用 GPT、在 Codex 中使用 Claude；聚合會把多個供應商的模型放進 Claude Code、Claude Desktop、Codex 或 Antigravity 的同一份模型清單，每個請求都會送往你所選模型所屬的供應商
 - **集中管理 MCP、Skills 與提示詞** — MCP 伺服器和 Skills 只需新增一次，再選擇要同步到哪些工具；提示詞則依各工具分別維護
@@ -364,6 +369,7 @@ paru -S cc-switch-bin
 | CodeBuddy CLI | 共存 | – | – | 新增 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。GitHub Copilot CLI 的自帶模型卡（BYOK）是共存式，官方登入卡只能開啟終端機：卡片不寫入工具設定，從卡片開啟的終端機會依這張卡啟動工具。
 - **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 也有直連 / 路由兩種模式，經由同一個本地路由轉發，但不做故障轉移；「模型映射」的供應商（非 Claude 模型）只能在路由模式下使用。
@@ -434,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch 支援哪些 AI 工具？</strong></summary>
 
-CC Switch 支援十九個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
+CC Switch 支援二十個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**、**Step Code**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
 
 </details>
 

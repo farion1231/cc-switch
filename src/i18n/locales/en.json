@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
     "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
-    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyBackup": "If you already had these tools configured, CC Switch automatically saves your existing setup as a provider named “default” so none of your configuration is lost.",
     "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Manage apps & sidebar",
-      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "body": "Detect, install, and update supported CLI tools here. The switches on the right turn apps on or off: an app that is off leaves the sidebar and tray, and CC Switch stops reading and writing its config. Drag installed rows to reorder them.",
       "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "Accounts & subscriptions",
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    },
+    "setup": {
+      "appsTitle": "Apps to manage",
+      "appsBody": "This sidebar list shows the apps CC Switch manages. Select one to see its providers on the right. Check the ones you use: the rest stay hidden, and CC Switch doesn't read or write their config.",
+      "appsCallout": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on every app and feature.",
+      "featuresTitle": "Features to turn on",
+      "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: its entry is hidden, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
+      "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",
+      "installed": "Installed",
+      "detecting": "Looking for installed apps…",
+      "noneDetected": "No installed apps were found, so all are checked. Keep only the ones you use.",
+      "showOthers": "Show other apps ({{count}})",
+      "allFeatures": "Select all",
+      "providersOnly": "Switching providers only",
+      "providersOnlyLeaves": "“{{action}}” also turns routing off, which returns the apps using it to direct.",
+      "modesBody": "Some apps let you switch how requests are sent at the top of the page. Uncheck Routing or Aggregation if you don't need them. You can change this anytime in Settings → General.",
+      "modesCallout": "Skipping the tutorial at this step keeps the apps and features you already chose.",
+      "providersPending": "This app has no providers yet. When you finish the tutorial and save, CC Switch imports the setup your apps already have as provider cards. Then click Switch or Add on the right of a card to use it.",
+      "finishCallout": "The apps, features and connection modes you chose take effect once you save.",
+      "finish": "Save and get started",
+      "failed": "Failed to save the initial setup",
+      "featureDesc": {
+        "mcp": "Imports the MCP servers your apps already have, then manages and syncs them across apps.",
+        "skills": "Installs and manages Skills and syncs them to each app's skills folder.",
+        "prompts": "Manages each app's prompt file (such as CLAUDE.md or AGENTS.md).",
+        "plugins": "Installs and turns on or off each app's official plugins.",
+        "sessions": "Browses, searches and resumes past sessions of your apps.",
+        "auth": "Signs in to and manages official accounts. Not needed if you only use API keys.",
+        "usage": "Counts token usage and cost from session logs.",
+        "routing": "Sends requests through this computer, with failover and format conversion. Some providers need it.",
+        "stack": "Puts models from several providers in the client's model list. Needs Routing."
+      }
     }
   },
   "apiKeyInput": {
@@ -411,7 +443,7 @@
     "deleteProviderMessage": "Are you sure you want to delete provider \"{{name}}\"? This action cannot be undone.",
     "removeProvider": "Remove Provider",
     "removeProviderMessage": "Are you sure you want to remove provider \"{{name}}\" from the configuration?\n\nAfter removal, this provider will no longer be active, but the configuration data will be retained in CC Switch. You can re-add it at any time.",
-    "piDefaultProviderWarning": "Pi's global default currently points to this provider. If you continue, Pi will try another available model; use /model to choose one or /login to sign in to another provider.",
+    "piDefaultProviderWarning": "{{app}}'s global default currently points to this provider. If you continue, {{app}} will try another available model; use /model to choose one or /login to sign in to another provider.",
     "failover": {
       "title": "Enable Failover",
       "message": "Failover is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend configuring provider priorities in the failover queue first.",
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "Off",
       "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars.",
       "sidebarAndHeader": "Sidebar and header",
-      "visibleApps": "Apps shown in the sidebar",
+      "visibleApps": "Enabled apps",
       "goToApps": "Open Apps",
       "updates": "New versions of your apps",
       "checkToolUpdates": "Check for new versions of your apps at launch",
@@ -1003,6 +1035,7 @@
     "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
+    "browsePlaceholderStepcode": "e.g., /home/<your-username>/.stepcode",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
@@ -1199,6 +1232,26 @@
         "invalidResponse": "Service returned invalid data",
         "unavailable": "Service could not provide data"
       }
+    },
+    "features": {
+      "title": "Features",
+      "help": "Turn off the features you don't use: the entry is hidden, and CC Switch stops reading or writing any app's files for it. For Accounts, only the entry is hidden and signed-in accounts keep working. Your data is kept, and you can turn it back on at any time.",
+      "turnedOn": "{{name}} turned on",
+      "turnedOff": "{{name}} turned off",
+      "offDesc": {
+        "mcp": "MCP servers already written to your apps stay as they are. Turning it back on writes them again from your selections.",
+        "skills": "Skills already installed in your apps stay as they are. Turning it back on syncs them again.",
+        "prompts": "CC Switch no longer reads or writes your apps' prompt files. Their content stays as it is.",
+        "plugins": "This only hides the entry. Plugins installed in your apps are not affected.",
+        "sessions": "CC Switch no longer reads your apps' session records. The session files are not affected.",
+        "auth": "This only hides the entry. Signed-in accounts keep working. The entry comes back when a ChatGPT, xAI or GitHub Copilot account needs to sign in again.",
+        "usage": "CC Switch no longer imports usage from session logs. Requests that go through routing are still recorded.",
+        "routing": "The Local routing settings and the connection mode tabs are hidden. Routing targets, failover queues and aggregation lists are kept.",
+        "stack": "Provider pages no longer show Aggregation. The aggregation lists are kept for when you turn it back on."
+      },
+      "willLeaveRoute": "Turning this off returns the apps using it to direct.",
+      "leftRoute": "Back to direct: {{apps}}.",
+      "stackNeedsRouting": "Turn on Routing first."
     }
   },
   "apps": {
@@ -1215,7 +1268,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -1797,6 +1851,7 @@
       "fluxa": "FluxA and Baidu AI Cloud jointly launched AgenticPlan, letting AI agents buy, manage and use models, APIs and tools on their own. It includes Baidu Qianfan TokenPlan at up to 40% off with flagship models such as DeepSeek V4, GLM 5.2 and Kimi, plus bonus FluxA AgentMarket API credits that unlock 13,000+ paid APIs for search, data scraping, social media, finance, crypto, image generation and video.",
       "88api": "88API is a one-stop multi-model API platform run by a Hong Kong company, giving unified access to text, image, speech and video models. It accepts major international payment methods, can issue invoices and provides enterprise-grade stable service. Sign up through the exclusive link to receive bonus credits!",
       "modelflare": "Modelflare is a stable, lower-cost AI model gateway: one key reaches GPT, Claude, Gemini, Grok, and other leading models. Exclusive for CC Switch users: use the code \"CCSWITCH\" on your first top-up for 10% off!",
+      "layso": "LAYSO AI is a highly stable, cost-effective AI API provider with 100+ mainstream models: GPT from a 0.025x multiplier, Chinese models from 25% of the official price, and no extra 2x billing for GPT context. Exclusive promo code for CC Switch users: \"ccswitch\" gives new users 10% off their first top-up!",
       "modelgo": "Up to $25 bonus on your first top-up, plus 50% off DeepSeek V4.1 Flash 1214",
       "alltokens": "AllTokens is built on stability and honesty, aiming to make every AI call stable, genuine, and trustworthy: reliable service, transparent billing, and one platform for GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi, and other leading models, with pay-as-you-go pricing and spending caps. Get $1 in free trial credit when you sign up!",
       "alltokens_si": "AllTokens SI is built on stability and honesty: an enterprise AI token relay and team collaboration platform. Members, keys, usage, and balance all live in one company console, and clear permissions and spending limits keep team usage traceable and under control.",
@@ -1893,10 +1948,6 @@
     "quickSetModels": "Quick Set",
     "quickSetSuccess": "Model name applied to all roles",
     "advancedOptionsToggle": "Advanced Options",
-    "categoryOfficial": "Official",
-    "categoryCnOfficial": "Opensource Official",
-    "categoryAggregation": "Aggregation",
-    "categoryThirdParty": "Third Party",
     "fetchModels": "Fetch Models",
     "fetchingModels": "Fetching...",
     "searchModelPlaceholder": "Search models...",
@@ -2097,6 +2148,7 @@
     "authJsonStorageHint": "In Routing mode this shows the stored auth, not the live auth.json.",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex config.toml configuration content",
+    "managedRouteHint": "Official provider routing fields (model_provider, openai_base_url and generated model_providers tables) are managed by CC Switch. Changes to fields that cannot be saved will be reported when you save. Other settings remain editable.",
     "configTomlStorageHint": "In Routing mode this shows the stored config, not the live config.toml.",
     "proxyTakeoverStorageNotice": "💡 This app is in Routing mode. You are editing the stored provider config; the live config is temporarily managed by the routing service.",
     "enableRemoteCompaction": "Enable remote compaction",
@@ -2125,6 +2177,7 @@
     "promptCacheRoutingDisabled": "Disabled",
     "promptCacheRoutingHint": "Auto: send prompt_cache_key only to known-compatible upstreams. On: for other compatible gateways. Off: avoid 400s from strict gateways that reject unknown fields.",
     "contextWindow1M": "1M Context Window",
+    "contextWindow500K": "500K Context Window",
     "autoCompactLimit": "Auto Compact Limit",
     "defaultModelLabel": "Default Model",
     "defaultModelPlaceholder": "e.g. gpt-6.2-sol",
@@ -2293,7 +2346,8 @@
       "github": "Sign in with a GitHub account",
       "xai": "Sign in with an xAI account",
       "google": "Sign in with a Google account",
-      "qoder": "Sign in with a Qoder account"
+      "qoder": "Sign in with a Qoder account",
+      "stepcode": "Sign in with a StepFun Step Plan account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",
@@ -3879,7 +3933,7 @@
     "prompts": "Prompts",
     "sessions": "Sessions",
     "apps": "Apps",
-    "appsTitle": "Apps: install, upgrade, choose which show in the sidebar",
+    "appsTitle": "Apps: install, upgrade, choose which are enabled",
     "appsHasUpdate": "Apps · updates available",
     "settings": "Settings",
     "settingsHasUpdate": "Settings · a new CC Switch version is available",
@@ -3893,10 +3947,16 @@
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
+    "enableApp": "Enable {{name}}",
+    "hiddenInSidebar": "Hidden from the sidebar. Click to show it again",
+    "appEnabled": "{{name}} enabled",
+    "appDisabled": "{{name}} disabled",
+    "appDisabledDesc": "CC Switch no longer reads or writes its config. Existing data and config files are kept as they are.",
+    "appDisabledRouteDesc": "It was switched from Routing back to Direct first. CC Switch no longer reads or writes its config. Existing data and config files are kept as they are.",
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Not checked for updates yet",
     "helpTitle": "Apps",
-    "helpBody": "Install and upgrade command-line apps here, and choose which ones show in the sidebar.",
+    "helpBody": "Install and upgrade command-line apps here, and choose which ones are enabled.",
     "checking": "Checking…",
     "checkUpdates": "Check for updates",
     "moreActions": "More actions",
@@ -3935,8 +3995,8 @@
     "sectionNotInstalled": "Not installed · {{count}}",
     "dragHandle": "Drag to reorder {{name}}",
     "columnVersion": "Version",
-    "columnVisible": "Show",
-    "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
+    "columnVisible": "Enabled",
+    "visibleHelp": "When off, CC Switch stops managing the app: it no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions, and CC Switch stops reading and writing its config files and importing its session usage. Its providers, MCP servers and other data stay, and its own config files are left as they are; turn it back on to resume syncing. An app in Routing mode is switched back to Direct first.",
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
@@ -3972,6 +4032,8 @@
     "installUpdateUnverified": "Could not verify the installation at {{path}} after the update.",
     "installVersionUnchanged": "{{path}} still reports version {{version}}.",
     "notRunnable": "Can't run",
+    "detectionFailed": "Detection failed",
+    "detectionFailedHint": "Could not determine installation status. Retry, or quit the app completely and reopen it.",
     "installSourceUnknown": "Unknown source",
     "desktopInstallation": "Desktop app",
     "detectedInstalled": "Installed",
@@ -4125,7 +4187,9 @@
       "routeAndUse": "Start routing and use it",
       "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
       "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
-      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model.",
+      "needsRouteFeatureOff": "Routing is turned off. Continuing turns it on first.",
+      "turnOnRouteAndUse": "Turn on routing and use it"
     },
     "help": {
       "title": "How the connection modes differ",
@@ -4259,6 +4323,8 @@
     "failed": "Quota unavailable",
     "reason": {
       "loginExpired": "Sign-in expired",
+      "codexLoginExpired": "Codex login expired",
+      "codexLoginExpiredDetail": "This card uses Codex's own login, which is separate from the logins saved in Accounts. Send a message in Codex to refresh it. If it is still expired, sign in again in Codex (or run codex login). You can also switch to the card of a login saved in Accounts",
       "tokenRefreshPending": "Token refresh pending",
       "geminiCliDiscontinued": "Google no longer serves Gemini CLI to personal accounts. Use Antigravity or an API key instead"
     },
@@ -4583,6 +4649,8 @@
     "piColumnTitle": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available",
     "piHelpTitle": "How Pi counts as enabled",
     "piHelp": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available.",
+    "stepcodeHelpTitle": "Which skills Step Code actually loads",
+    "stepcodeHelp": "Step Code also reads ~/.claude/skills and ~/.agents/skills, so skills in those folders stay available even when unchecked here. To stop loading them, add this line at the top of ~/.stepcode/config.toml: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Show only ones enabled in {{app}}",
       "showAll": "Show all Skills"
@@ -4832,7 +4900,8 @@
       "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
-      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache."
+      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
+      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish."
     },
     "addAccount": "Add account",
     "accountMenu": "More actions for {{login}}",
@@ -4899,6 +4968,8 @@
       "pasteLabel": "Authorization code or callback URL",
       "pasteSubmit": "Submit",
       "pasteSubmitted": "Submitted, completing sign-in…",
+      "loginVerificationRequired": "Google wants this account verified first, so retrying won't help. Sign in with it in the Antigravity desktop app, or run agy login in a terminal and open the link it prints. Once verified, come back and click \"Import current account\".",
+      "loginFailedDetail": "agy reported: {{detail}}",
       "pendingNoteDesktop": "No agy CLI detected — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
       "reopenTerminal": "Reopen terminal",
       "openDesktop": "Open Antigravity",
@@ -5004,6 +5075,22 @@
       "dragHandle": "Reorder {{service}}",
       "toggleLabel": "Show {{service}}",
       "allHidden": "All services are hidden. Use Customize to show them again."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan region",
+      "regionCn": "Step Plan (China)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Sign-in expired, sign in again",
+      "imported": "Added {{login}}.",
+      "uncollected": "Step Code is signed in as {{login}}, which isn't in this list yet.",
+      "importCurrent": "Add current account",
+      "platformSignIn": "Step Code is using a Step Platform or API key sign-in. Sign out in Step Code before switching to a saved Step Plan account.",
+      "invalid": "CC Switch couldn't read or recognize Step Code's sign-in. Check the sign-in in Step Code before switching accounts.",
+      "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
+      "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
+      "current": "In use by Step Code",
+      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
+      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer."
     }
   },
   "kimi": {
@@ -5117,9 +5204,9 @@
       "statusLoading": "Loading accounts…",
       "expired": "This account's sign-in has expired. Sign in again in the Auth Center before adding it.",
       "adding": "Adding…",
-      "added": "Added {{name}}. CodeBuddy is now signed in to this account; a running CodeBuddy switches automatically, and new sessions use it too.",
+      "added": "Added {{name}}. CodeBuddy is now signed in to this account; a running CodeBuddy switches automatically. Quit CodeBuddy before switching between the China and Global versions. If it was still running, quit it now, switch to another account, then switch back.",
       "addFailed": "Couldn't add: {{error}}",
-      "switched": "CodeBuddy is now signed in to {{name}}. A running CodeBuddy switches automatically, and new sessions use it too.",
+      "switched": "CodeBuddy is now signed in to {{name}}; a running CodeBuddy switches automatically. Quit CodeBuddy before switching between the China and Global versions. If it was still running, quit it now, switch to another account, then switch back.",
       "switchFailed": "Couldn't switch: {{error}}",
       "removeHint": "CodeBuddy can only be signed in to one account at a time. Add another official card to switch.",
       "accountRemoved": "This account has been removed from the Auth Center",
@@ -5256,6 +5343,46 @@
       "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "No API key providers yet",
+      "description": "Use the + button in the top-right corner to add a preset or custom provider."
+    },
+    "provider": {
+      "enabled": "Enabled in Step Code",
+      "enableFailed": "Could not enable this provider in Step Code",
+      "removed": "Removed from Step Code"
+    },
+    "current": {
+      "readFailed": "Could not read Step Code's provider configuration",
+      "stateUnavailableHint": "Provider changes are disabled until CC Switch can read Step Code's provider configuration."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code configuration exceeds the 1 MiB limit.",
+      "externalChange": "Step Code configuration changed outside CC Switch. Refresh and try again.",
+      "invalidMcp": "Invalid Step Code MCP TOML. Check [mcp_servers] in ~/.stepcode/config.toml.",
+      "invalidJson": "Invalid Step Code models.json. The root and providers must be JSON objects.",
+      "invalidProvider": "Invalid Step Code provider. Check required fields, API format and field types.",
+      "duplicateProvider": "This Step Code provider key already exists.",
+      "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
+      "unavailableDefaultModel": "Step Code uses its built-in account for this model ID. Choose a different default model.",
+      "renameProvider": "Step Code provider keys cannot be renamed.",
+      "providerMissing": "This Step Code provider is no longer saved."
+    },
+    "official": {
+      "presetName": "Step Plan (Official Account)",
+      "accountDeleted": "This account has been removed from the Auth Center",
+      "accountDeletedChip": "Account removed",
+      "unbound": "No official account linked. Please sign in from the Auth Center",
+      "statusLoading": "Loading accounts…",
+      "expired": "This account's sign-in has expired. Sign in again in the Auth Center before activating it.",
+      "switching": "Switching…",
+      "switched": "Step Code is now signed in to {{name}}.",
+      "switchFailed": "Couldn't switch: {{error}}",
+      "removeHint": "Step Code uses one active Step Plan account at a time. Switch to another card to change it.",
+      "noSubscription": "No Step Plan quota available"
     }
   }
 }

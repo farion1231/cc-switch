@@ -516,6 +516,9 @@ export interface Settings {
   // User has finished or skipped the onboarding tour (shown once to every user,
   // including those who dismissed the old welcome dialog)
   onboardingTourSeen?: boolean;
+  // User has finished or skipped the tour since it started letting them choose
+  // apps and features (shown once more to users who saw the earlier tour)
+  setupTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -539,6 +542,12 @@ export interface Settings {
 
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
+  // CC Switch 管理哪些应用（应用 ID）。没有这个字段＝全部管理；不在名单里的应用界面不显示，
+  // 后端也不读写它的客户端文件。只读：改它要调 settingsApi.setAppManaged，整份保存带回去的值会被后端忽略
+  managedApps?: string[];
+  // 关掉的功能（功能 ID，见 src/config/features.ts）。没有这个字段＝全部开着。只读：改它要调
+  // settingsApi.setFeatureEnabled，整份保存带回去的值会被后端忽略
+  disabledFeatures?: string[];
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
   // Auth Center section IDs explicitly hidden by the user
@@ -589,6 +598,8 @@ export interface Settings {
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
   qoderCnConfigDir?: string;
+  // 覆盖 Step Code 配置根目录（可选）
+  stepcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -933,6 +944,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  stepcode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

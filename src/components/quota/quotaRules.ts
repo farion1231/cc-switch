@@ -842,8 +842,12 @@ export function expiredLine(
 /** 查询失败那一行的 key：额度列靠它判断这次重查有没有成功 */
 export const FAILED_LINE_KEY = "failed";
 
-/** 查询失败：第一行红字，第二行灰字写原因 */
-export function failedLines(t: TFunction, reason?: string | null): QuotaLine[] {
+/** 查询失败：第一行红字，第二行灰字写原因；`detail` 是悬停时代替原因显示的完整说明 */
+export function failedLines(
+  t: TFunction,
+  reason?: string | null,
+  detail?: string,
+): QuotaLine[] {
   const lines: QuotaLine[] = [
     {
       key: FAILED_LINE_KEY,
@@ -853,7 +857,8 @@ export function failedLines(t: TFunction, reason?: string | null): QuotaLine[] {
     },
   ];
   const text = reason?.trim();
-  if (text) lines.push({ key: "reason", left: -2, tone: "muted", text });
+  if (text)
+    lines.push({ key: "reason", left: -2, tone: "muted", text, detail });
   return lines;
 }
 

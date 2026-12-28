@@ -244,7 +244,8 @@ export type AppType =
   | "workbuddy"
   | "codebuddy"
   | "zcode"
-  | "qoder";
+  | "qoder"
+  | "stepcode";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -265,6 +266,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "codebuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
@@ -277,12 +279,12 @@ export function omitsCacheWrites(appType: string): boolean {
   return NO_CACHE_WRITE_APP_TYPES.has(appType);
 }
 
-// Sessions for `pi`, `omp`, `mcode`, `kimi`, `workbuddy` and `codebuddy` can
-// mix providers/APIs with inconsistent cache-write reporting, while the
-// dashboard aggregates only by app type. Treat cache-write coverage as partial.
+// These apps can mix providers that report cache writes inconsistently.
+// The dashboard groups sessions by app, so coverage is partial.
 const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "pi",
   "omp",
+  "stepcode",
   "mcode",
   "kimi",
   "workbuddy",

@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "CC Switch へようこそ",
     "bodyDefault": "CC Switch は Claude Code、Codex、Gemini CLI などの AI コーディングツールのプロバイダーをワンクリックで切り替え、MCP・Skills・プラグイン・セッションをまとめて管理できるツールです。",
-    "bodyBackup": "すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存しているため、既存の設定は失われません。",
+    "bodyBackup": "すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存するため、既存の設定は失われません。",
     "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替え時に変更されるのはエンドポイント・キー・モデルだけで、設定ファイル内のほかの設定はそのまま残るため、安心して行き来できます。"
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "アプリ管理とサイドバー",
-      "body": "対応 CLI ツールの検出・インストール・アップデートをまとめて管理できます。右側のスイッチでサイドバーへの表示を切り替え、インストール済みアプリはドラッグで並び替えられます。",
+      "body": "対応 CLI ツールの検出・インストール・アップデートをまとめて管理できます。右側のスイッチでアプリの有効・無効を切り替えます。無効にしたアプリはサイドバーとトレイに表示されなくなり、CC Switch はその設定を読み書きしなくなります。インストール済みアプリはドラッグで並び替えられます。",
       "callout": "右上からツール更新の確認や「⋯」メニューでの競合診断、手動インストール／アンインストールコマンドの確認ができます。"
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "アカウント管理",
       "body": "Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek などのサブスクリプションログインとクォータを一元管理します。",
       "callout": "自動ブラウザ起動をオフにするとリンクをコピーして別プロファイルでログインできます。右上の「すべて更新」で全アカウントの残量を再取得します。"
+    },
+    "setup": {
+      "appsTitle": "管理するアプリ",
+      "appsBody": "サイドバーのこの列は CC Switch が管理するアプリです。選ぶと右側にそのアプリのプロバイダーが表示されます。使うものにチェックを入れてください。チェックしていないアプリは表示されず、CC Switch がその設定を読み書きすることもありません。",
+      "appsCallout": "あとから「アプリ」ページでいつでも変更できます。この手順でチュートリアルをスキップすると、すべてのアプリと機能がオンになります。",
+      "featuresTitle": "オンにする機能",
+      "featuresBody": "サイドバーの下のほうにあるのは、各アプリで共通して使う機能です。使わないものはオフにできます。オフにすると入口が消え、CC Switch はその機能のためにアプリのファイルを読み書きしなくなります（「アカウント」は入口を隠すだけです）。",
+      "featuresCallout": "あとから「設定 → 一般」でいつでも変更できます。この手順でチュートリアルをスキップすると、選んだアプリはそのままで、すべての機能がオンになります。",
+      "installed": "インストール済み",
+      "detecting": "インストール済みのアプリを検出しています…",
+      "noneDetected": "インストール済みのアプリが見つからなかったため、すべてチェックしています。使うものだけ残してください。",
+      "showOthers": "その他のアプリを表示（{{count}}）",
+      "allFeatures": "すべて選択",
+      "providersOnly": "プロバイダー切り替えのみ",
+      "providersOnlyLeaves": "「{{action}}」を選ぶとルーティングもオフになり、使用中のアプリは直接接続に戻ります。",
+      "modesBody": "一部のアプリでは、ページ上部でリクエストの接続方式を切り替えられます。ルーティングや集約を使わない場合はチェックを外してください。あとから「設定 → 一般」でいつでも変更できます。",
+      "modesCallout": "この手順でチュートリアルをスキップすると、これまでに選んだアプリと機能はそのまま保持されます。",
+      "providersPending": "このアプリにはまだプロバイダーがありません。チュートリアルの最後に保存すると、各アプリの既存の設定がプロバイダーのカードとして取り込まれます。カード右側の「切り替え」または「追加」で使い始められます。",
+      "finishCallout": "選んだアプリ・機能・接続モードは、保存すると有効になります。",
+      "finish": "保存して使い始める",
+      "failed": "初期設定を保存できませんでした",
+      "featureDesc": {
+        "mcp": "各アプリにある MCP サーバーをインポートし、まとめて管理・同期します。",
+        "skills": "Skills をインストール・管理し、各アプリのスキルフォルダーに同期します。",
+        "prompts": "各アプリのプロンプトファイル（CLAUDE.md、AGENTS.md など）を管理します。",
+        "plugins": "各アプリの公式プラグインをインストールし、オン・オフを切り替えます。",
+        "sessions": "各アプリの過去のセッションを閲覧・検索・再開します。",
+        "auth": "公式アカウントのログインと管理。API キーだけを使うならオフにできます。",
+        "usage": "セッションログからトークン使用量と費用を集計します。",
+        "routing": "リクエストをこのパソコン経由で送ります。フェイルオーバーと形式変換に対応し、一部のプロバイダーには必須です。",
+        "stack": "複数のプロバイダーのモデルをクライアントのモデル一覧にまとめます。ルーティングが必要です。"
+      }
     }
   },
   "apiKeyInput": {
@@ -411,7 +443,7 @@
     "deleteProviderMessage": "プロバイダー「{{name}}」を削除してもよろしいですか？この操作は元に戻せません。",
     "removeProvider": "プロバイダーを解除",
     "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは CC Switch に保持されます。いつでも再追加できます。",
-    "piDefaultProviderWarning": "Pi のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、Pi は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
+    "piDefaultProviderWarning": "{{app}} のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、{{app}} は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
     "failover": {
       "title": "フェイルオーバーの有効化",
       "message": "フェイルオーバーは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\nフェイルオーバーキューでプロバイダーの優先順位を先に設定することをお勧めします。",
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "オフ",
       "quotaPaceDisplayHelp": "周期に対する消費ペースのバッジ（余裕・適正・速め・速すぎ）とバー上の時間目安ラインを表示する場所を選びます。",
       "sidebarAndHeader": "サイドバーとヘッダー",
-      "visibleApps": "サイドバーに表示するアプリ",
+      "visibleApps": "有効にするアプリ",
       "goToApps": "「アプリ」を開く",
       "updates": "各アプリの新しいバージョン",
       "checkToolUpdates": "起動時に各アプリの新しいバージョンを確認",
@@ -1003,6 +1035,7 @@
     "browsePlaceholderMcode": "例: /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
+    "browsePlaceholderStepcode": "例: /home/<your-username>/.stepcode",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
@@ -1199,6 +1232,26 @@
         "invalidResponse": "サービスが無効なデータを返しました",
         "unavailable": "サービスからデータを取得できません"
       }
+    },
+    "features": {
+      "title": "機能",
+      "help": "使わない機能はオフにできます。入口が消え、CC Switch はその機能のために各アプリのファイルを読み書きしなくなります。「アカウント」は入口を隠すだけで、ログイン済みのアカウントは引き続き使えます。データはそのまま残り、いつでもオンに戻せます。",
+      "turnedOn": "「{{name}}」をオンにしました",
+      "turnedOff": "「{{name}}」をオフにしました",
+      "offDesc": {
+        "mcp": "各アプリに書き込み済みの MCP はそのまま残ります。オンに戻すと、選択に従って書き込み直します。",
+        "skills": "各アプリにインストール済みの Skills はそのまま残ります。オンに戻すと再同期します。",
+        "prompts": "CC Switch は各アプリのプロンプトファイルを読み書きしなくなります。ファイルの内容はそのまま残ります。",
+        "plugins": "入口を隠すだけです。各アプリにインストール済みのプラグインには影響しません。",
+        "sessions": "CC Switch は各アプリのセッション記録を読み取らなくなります。セッションファイルには影響しません。",
+        "auth": "入口を隠すだけです。ログイン済みのアカウントは引き続き使えます。ChatGPT、xAI、GitHub Copilot のアカウントで再ログインが必要になると、入口が再び表示されます。",
+        "usage": "CC Switch はセッションログから使用量を取り込まなくなります。ルーティングを通るリクエストは引き続き記録されます。",
+        "routing": "「ローカルルーティング」の設定と接続モードの切り替えを隠しました。ルーティング先、フェイルオーバーのキュー、集約のリストは残っています。",
+        "stack": "プロバイダーのページに「集約」は表示されません。集約のリストは残っており、オンに戻すと続きから使えます。"
+      },
+      "willLeaveRoute": "オフにすると、この機能を使用中のアプリは直接接続に戻ります。",
+      "leftRoute": "{{apps}} を直接接続に戻しました。",
+      "stackNeedsRouting": "先に「ルーティング」をオンにしてください。"
     }
   },
   "apps": {
@@ -1215,7 +1268,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -1797,6 +1851,7 @@
       "fluxa": "FluxA と Baidu AI Cloud が共同で提供する AgenticPlan は、AI エージェントがモデル・API・ツールを自ら購入し、管理し、利用できるようにします。百度千帆 TokenPlan を最大 40% オフで含み、DeepSeek V4・GLM 5.2・Kimi などの主力モデルを利用可能。さらに FluxA AgentMarket の API クレジットが付き、検索・データ取得・ソーシャルメディア・金融・暗号資産・画像生成・動画など 13,000 以上の有料 API を利用できます。",
       "88api": "88API は香港企業が運営するワンストップのマルチモデル API プラットフォームで、統一インターフェースからテキスト・画像・音声・動画モデルを利用できます。主要な国際決済方法に対応し、請求書の発行も可能で、エンタープライズ級の安定したサービスを提供します。専用リンクから登録すると特典クレジットがもらえます！",
       "modelflare": "Modelflare は安定・低コストの AI モデルゲートウェイで、1 つのキーで GPT、Claude、Gemini、Grok などの主要モデルを利用できます。CC Switch ユーザー限定特典：初回チャージ時にクーポンコード \"CCSWITCH\" を入力すると 10% オフ！",
+      "layso": "LAYSO AI は安定性とコストパフォーマンスに優れた AI API プロバイダーです。100 以上の主要モデルに対応し、GPT は最低 0.025 倍の倍率、中国系モデルは公式価格の 25% から、GPT のコンテキストに追加の 2 倍課金はありません。CC Switch ユーザー専用プロモコード「ccswitch」で、新規ユーザーは初回チャージが 10% オフ！",
       "modelgo": "初回チャージで最大 25 ドルのボーナス、DeepSeek V4.1 Flash 1214 が 50% オフ",
       "alltokens": "AllTokens は「安定を基に、誠実を本に」を掲げ、すべての AI 呼び出しを安定的で正直、安心して任せられるものにすることを目指しています。信頼できるサービスと透明な課金で、GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi などの主要モデルを 1 つのプラットフォームで利用でき、従量課金と利用上限の設定に対応しています。登録で 1 ドル分のお試しクレジットを進呈！",
       "alltokens_si": "AllTokens SI は「安定を基に、誠実を本に」を掲げる、企業向けの AI トークン中継・チーム協業プラットフォームです。メンバー、キー、使用量、残高を企業コンソールで一元管理し、明確な権限と利用上限の設定により、チームの利用を追跡可能で安心して管理できます。",
@@ -1893,10 +1948,6 @@
     "quickSetModels": "一括設定",
     "quickSetSuccess": "モデル名をすべての役割に適用しました",
     "advancedOptionsToggle": "詳細オプション",
-    "categoryOfficial": "公式",
-    "categoryCnOfficial": "オープンソース公式",
-    "categoryAggregation": "アグリゲーター",
-    "categoryThirdParty": "サードパーティ",
     "fetchModels": "モデル一覧を取得",
     "fetchingModels": "取得中...",
     "searchModelPlaceholder": "モデルを検索...",
@@ -2097,6 +2148,7 @@
     "authJsonStorageHint": "ルーティングモード中は保存済みの auth を表示しており、実際の auth.json ではありません。",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex の config.toml 設定内容",
+    "managedRouteHint": "公式プロバイダーのルーティング項目（model_provider、openai_base_url、生成された model_providers テーブル）は CC Switch が管理します。保存できない変更は保存時に通知されます。他の設定は編集できます。",
     "configTomlStorageHint": "ルーティングモード中は保存済みの config を表示しており、実際の config.toml ではありません。",
     "proxyTakeoverStorageNotice": "💡 このアプリはルーティングモードです。ここで編集しているのは保存済みのプロバイダー設定で、実際の live 設定は一時的にルーティングサービスが管理しています。",
     "enableRemoteCompaction": "リモート圧縮を有効化",
@@ -2125,6 +2177,7 @@
     "promptCacheRoutingDisabled": "無効",
     "promptCacheRoutingHint": "自動：互換性が確認済みの上流にだけ prompt_cache_key を送ります。オン：その他の互換ゲートウェイ向け。オフ：未知のフィールドで 400 を返す厳格なゲートウェイを避けます。",
     "contextWindow1M": "1M コンテキストウィンドウ",
+    "contextWindow500K": "500K コンテキストウィンドウ",
     "autoCompactLimit": "自動圧縮しきい値",
     "defaultModelLabel": "デフォルトモデル",
     "defaultModelPlaceholder": "例: gpt-6.2-sol",
@@ -2293,7 +2346,8 @@
       "github": "GitHub アカウントでログイン",
       "xai": "xAI アカウントでログイン",
       "google": "Google アカウントでログイン",
-      "qoder": "Qoder アカウントでログイン"
+      "qoder": "Qoder アカウントでログイン",
+      "stepcode": "StepFun Step Plan アカウントでサインイン"
     },
     "versionCount": "{{domain}} · {{n}} バージョン",
     "matchedVersion": "一致：{{name}}",
@@ -3879,7 +3933,7 @@
     "prompts": "プロンプト",
     "sessions": "セッション",
     "apps": "アプリ",
-    "appsTitle": "アプリ：インストール、アップグレード、サイドバーに表示するもの",
+    "appsTitle": "アプリ：インストール、アップグレード、有効にするもの",
     "appsHasUpdate": "アプリ · 更新があります",
     "settings": "設定",
     "settingsHasUpdate": "設定 · CC Switch の新しいバージョンがあります",
@@ -3893,10 +3947,16 @@
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
+    "enableApp": "{{name}} を有効にする",
+    "hiddenInSidebar": "サイドバーから隠されています。クリックで再表示",
+    "appEnabled": "{{name}} を有効にしました",
+    "appDisabled": "{{name}} を無効にしました",
+    "appDisabledDesc": "CC Switch はその設定を読み書きしなくなります。既存のデータと設定ファイルはそのまま残ります。",
+    "appDisabledRouteDesc": "先にルーティングから直接接続へ戻しました。CC Switch はその設定を読み書きしなくなります。既存のデータと設定ファイルはそのまま残ります。",
     "lastChecked": "最終確認 {{time}}",
     "neverChecked": "まだ更新を確認していません",
     "helpTitle": "アプリ",
-    "helpBody": "ここでコマンドラインアプリをインストール・アップグレードし、サイドバーに表示するものを選びます。",
+    "helpBody": "ここでコマンドラインアプリをインストール・アップグレードし、有効にするものを選びます。",
     "checking": "確認中…",
     "checkUpdates": "更新を確認",
     "moreActions": "その他の操作",
@@ -3935,8 +3995,8 @@
     "sectionNotInstalled": "未インストール · {{count}}",
     "dragHandle": "ドラッグして {{name}} の順序を変更",
     "columnVersion": "バージョン",
-    "columnVisible": "表示",
-    "visibleHelp": "オフにすると、このアプリはサイドバー、トレイメニュー、MCP / Skills のアプリ列、プロンプトとセッションのアプリ選択に表示されなくなります。表示しないだけで、プロバイダーや MCP などの設定はそのまま残り、アプリ自身の設定ファイルも変更されません。",
+    "columnVisible": "有効",
+    "visibleHelp": "オフにすると、CC Switch はこのアプリを管理しなくなります。サイドバー、トレイメニュー、MCP / Skills のアプリ列、プロンプトとセッションのアプリ選択に表示されなくなり、CC Switch はその設定ファイルを読み書きせず、セッション使用量も取り込みません。プロバイダーや MCP などのデータはそのまま残り、アプリ自身の設定ファイルも変更されません。オンに戻すと同期を再開します。ルーティングモードのアプリは先に直接接続へ戻されます。",
     "desktopHelp": "「インストール」から Claude Desktop の利用可能なインストール方法を確認できます。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
@@ -3972,6 +4032,8 @@
     "installUpdateUnverified": "更新後に {{path}} のインストールを確認できませんでした。",
     "installVersionUnchanged": "{{path}} は引き続き {{version}} と報告しています。",
     "notRunnable": "実行できません",
+    "detectionFailed": "検出に失敗しました",
+    "detectionFailedHint": "インストール状態を確認できません。再試行するか、アプリを完全に終了してから開き直してください。",
     "installSourceUnknown": "インストール元不明",
     "desktopInstallation": "デスクトップアプリ",
     "detectedInstalled": "インストール済み",
@@ -4125,7 +4187,9 @@
       "routeAndUse": "ルーティングを開始して使う",
       "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
       "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
-      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。"
+      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。",
+      "needsRouteFeatureOff": "「ルーティング」は現在オフです。続けると先にオンにします。",
+      "turnOnRouteAndUse": "ルーティングをオンにして使う"
     },
     "help": {
       "title": "接続モードの違い",
@@ -4259,6 +4323,8 @@
     "failed": "残量を取得できません",
     "reason": {
       "loginExpired": "ログインの期限切れ",
+      "codexLoginExpired": "Codex ログイン期限切れ",
+      "codexLoginExpiredDetail": "このカードは Codex 自身のログインを使っており、「アカウント」に登録したアカウントとは別です。Codex でメッセージを 1 件送信すると更新されます。期限切れのままなら Codex でログインし直してください（または codex login を実行）。「アカウント」に登録したアカウントのカードに切り替えることもできます",
       "tokenRefreshPending": "トークンの更新待ち",
       "geminiCliDiscontinued": "Google は個人アカウント向けの Gemini CLI の提供を終了しました。Antigravity か API キーをご利用ください"
     },
@@ -4583,6 +4649,8 @@
     "piColumnTitle": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます",
     "piHelpTitle": "Pi の有効の判定",
     "piHelp": "Pi は ~/.agents/skills も読み込むため、未選択でもそのパスにあるスキルはそのまま利用できます。",
+    "stepcodeHelpTitle": "Step Code が実際に読み込むスキル",
+    "stepcodeHelp": "Step Code は ~/.claude/skills と ~/.agents/skills も読み込むため、ここで未選択でも、この 2 つのフォルダーにあるスキルはそのまま利用できます。読み込ませたくない場合は、~/.stepcode/config.toml の先頭に次の行を追加してください：skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "{{app}} で有効なものだけ表示",
       "showAll": "すべての Skill を表示"
@@ -4832,7 +4900,8 @@
       "workbuddyHelp": "{{app}} デスクトップ版の公式ログインです。CC Switch は {{app}} に代わってログインできず、{{app}} が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
-      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。"
+      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。",
+      "stepcodeHelp": "Step Code の公式 Step Plan サインイン（中国版・グローバル版の両方）。アカウントを切り替えるには、アカウントの「…」メニューから「Step Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧で「Step Plan（公式アカウント）」カードを有効にします。「アカウントを追加」はブラウザで OAuth ログインを開き、完了後に自動で追加します。"
     },
     "addAccount": "アカウントを追加",
     "accountMenu": "{{login}} のその他の操作",
@@ -4899,6 +4968,8 @@
       "pasteLabel": "認証コードまたはコールバック URL",
       "pasteSubmit": "送信",
       "pasteSubmitted": "送信しました。ログインを完了しています…",
+      "loginVerificationRequired": "Google がこのアカウントの確認を求めているため、再試行してもログインできません。Antigravity デスクトップアプリでこのアカウントにログインするか、ターミナルで agy login を実行して表示されたリンクを開き、確認を済ませてから、ここで「現在のアカウントを取り込む」をクリックしてください。",
+      "loginFailedDetail": "agy のエラー：{{detail}}",
       "pendingNoteDesktop": "agy CLI が見つからないため、デスクトップアプリでのログインに切り替えました：追加したいアカウントで Antigravity デスクトップアプリにログインしてください（現在のログインには影響しません）。完了すると自動的に取り込まれます。同じアカウントでの再ログインは新しいアカウントとして扱われません。先にデスクトップアプリでログアウトしてください。",
       "reopenTerminal": "ターミナルを再度開く",
       "openDesktop": "Antigravity を開く",
@@ -5004,6 +5075,22 @@
       "dragHandle": "{{service}} の順序を変更",
       "toggleLabel": "{{service}} を表示",
       "allHidden": "すべてのサービスが非表示です。「カスタマイズ」から再表示できます。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan リージョン",
+      "regionCn": "Step Plan（中国）",
+      "regionOversea": "Step Plan（グローバル）",
+      "expiredNote": "サインインの有効期限が切れました。再度サインインしてください",
+      "imported": "{{login}} を追加しました。",
+      "uncollected": "Step Code は {{login}} でサインインしていますが、まだこの一覧に追加されていません。",
+      "importCurrent": "現在のアカウントを追加",
+      "platformSignIn": "Step Code は Step Platform または API キーでサインインしています。保存済みの Step Plan アカウントに切り替える前に、Step Code でサインアウトしてください。",
+      "invalid": "CC Switch は Step Code のサインイン情報を読み取れないか、形式を認識できませんでした。アカウントを切り替える前に Step Code でサインイン状態を確認してください。",
+      "statusLoadFailed": "Step Code アカウントを読み取れませんでした。再試行してください。",
+      "empty": "Step Code アカウントがまだありません。「アカウントを追加」からサインインするか、現在のサインインを追加してください。",
+      "current": "Step Code で使用中",
+      "removeNote": "CC Switch 内のコピーのみ削除します。Step Code はサインインしたままです。",
+      "localOnly": "アカウントのコピーはこのコンピューターにのみ保存され、同期されません。別のコンピューターでは再度追加してください。"
     }
   },
   "kimi": {
@@ -5117,9 +5204,9 @@
       "statusLoading": "アカウントを読み込み中…",
       "expired": "このアカウントのログインは期限切れです。認証センターで再ログインしてから追加してください",
       "adding": "追加しています…",
-      "added": "{{name}} を追加しました。CodeBuddy はこのアカウントでログイン中です。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "added": "{{name}} を追加しました。CodeBuddy はこのアカウントでログイン中です。実行中の CodeBuddy も自動で切り替わります。中国版とグローバル版を切り替えるときは、先に CodeBuddy を終了してください。終了せずに切り替えた場合は、終了してから別のアカウントに切り替え、もう一度このアカウントに戻してください。",
       "addFailed": "追加に失敗しました：{{error}}",
-      "switched": "CodeBuddy を {{name}} に切り替えました。実行中の CodeBuddy も自動で切り替わり、新しいセッションもこのアカウントを使います。",
+      "switched": "CodeBuddy を {{name}} に切り替えました。実行中の CodeBuddy も自動で切り替わります。中国版とグローバル版を切り替えるときは、先に CodeBuddy を終了してください。終了せずに切り替えた場合は、終了してから別のアカウントに切り替え、もう一度このアカウントに戻してください。",
       "switchFailed": "切り替えに失敗しました：{{error}}",
       "removeHint": "CodeBuddy は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "accountRemoved": "このアカウントは認証センターから削除されました",
@@ -5256,6 +5343,46 @@
       "collectFirst": "Qoder は未登録の {{name}} でログイン中です。切り替えるとこのログインが上書きされるため、先に認証センターで登録してください。",
       "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "statusLoading": "アカウントを読み込み中…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "API キープロバイダーはまだありません",
+      "description": "右上の + から、プリセットまたはカスタムプロバイダーを追加できます。"
+    },
+    "provider": {
+      "enabled": "Step Code で有効にしました",
+      "enableFailed": "Step Code でこのプロバイダーを有効にできませんでした",
+      "removed": "Step Code から削除しました"
+    },
+    "current": {
+      "readFailed": "Step Code のプロバイダー設定を読み込めません",
+      "stateUnavailableHint": "CC Switch が Step Code のプロバイダー設定を読み込むまで、プロバイダーの変更は無効です。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code の設定が 1 MiB の上限を超えています。",
+      "externalChange": "Step Code の設定が外部で変更されました。更新して再試行してください。",
+      "invalidMcp": "Step Code の MCP TOML が無効です。~/.stepcode/config.toml の [mcp_servers] を確認してください。",
+      "invalidJson": "Step Code の models.json が無効です。ルートと providers は JSON オブジェクトである必要があります。",
+      "invalidProvider": "Step Code のプロバイダ設定が無効です。必須項目、API 形式、値の型を確認してください。",
+      "duplicateProvider": "この Step Code プロバイダキーは既に存在します。",
+      "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
+      "unavailableDefaultModel": "このモデル ID では Step Code の組み込みアカウントが使われます。別のデフォルトモデルを選択してください。",
+      "renameProvider": "Step Code プロバイダキーは変更できません。",
+      "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
+    },
+    "official": {
+      "presetName": "Step Plan（公式アカウント）",
+      "accountDeleted": "このアカウントは認証センターから削除されました",
+      "accountDeletedChip": "アカウント削除済み",
+      "unbound": "公式アカウントが連携されていません。認証センターからサインインしてください",
+      "statusLoading": "アカウントを読み込み中…",
+      "expired": "このアカウントのサインイン期限が切れています。認証センターで再サインインしてから有効にしてください。",
+      "switching": "切り替え中…",
+      "switched": "Step Code を {{name}} に切り替えました。",
+      "switchFailed": "切り替えに失敗しました: {{error}}",
+      "removeHint": "Step Code で同時に有効にできる Step Plan アカウントは 1 つだけです。別のカードに切り替えて変更してください。",
+      "noSubscription": "利用可能な Step Plan クォータがありません"
     }
   }
 }
