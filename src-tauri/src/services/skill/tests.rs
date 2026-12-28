@@ -1142,7 +1142,7 @@ fn archive_entries(spec: &[(&str, Option<&str>)]) -> Vec<ArchiveEntry> {
 }
 
 fn selected_paths(spec: &[(&str, Option<&str>)]) -> Vec<String> {
-    SkillService::select_skill_entries(archive_entries(spec))
+    SkillService::select_skill_entries(archive_entries(spec), false)
         .into_iter()
         .map(|entry| entry.path.to_string_lossy().replace('\\', "/"))
         .collect()
@@ -1204,10 +1204,12 @@ fn select_skill_entries_keeps_symlinks_that_point_into_skills() {
     let kept = selected_paths(&[
         ("skills/a/SKILL.md", None),
         (".claude/skills/a", Some("../../skills/a")),
+        ("catalog", Some("skills")),
+        ("skills/unrelated.md", None),
         ("docs/src", Some("../src")),
         ("src/main.rs", None),
     ]);
-    assert_eq!(kept, ["skills/a/SKILL.md", ".claude/skills/a"]);
+    assert_eq!(kept, ["skills/a/SKILL.md", ".claude/skills/a", "catalog"]);
 }
 
 #[test]
@@ -1355,9 +1357,13 @@ fn selective_extraction_finds_the_same_skills_as_a_full_extraction() {
         ("skills/a/nested/SKILL.md", "---\nname: nested\n---\n"),
         (".claude/skills/b/SKILL.md", "---\nname: b\n---\n"),
         ("lib/shared/util.md", "util"),
+        ("packages/tool/SKILL.md", "---\nname: tool\n---\n"),
+        ("packages/run.py", "run"),
+        ("Extras/Guide.md", "guide"),
         ("src/main.rs", "fn main() {}"),
         ("docs/readme.md", "docs"),
         ("deep/nested/keep.md", "nested"),
+        ("deep/waypoint/keep.md", "waypoint"),
         ("real/data/f.md", "lexical"),
         ("deep/real/data/f.md", "physical"),
     ];
@@ -1365,9 +1371,17 @@ fn selective_extraction_finds_the_same_skills_as_a_full_extraction() {
         ("skills/a/shared", "../../lib/shared"),
         (".agents/skills/a", "../../skills/a"),
         ("docs/src", "../src"),
+        // common 既是另一个技能的目录别名，也是 a 访问普通脚本的途径。
+        ("common", "packages"),
+        ("skills/a/run.py", "../../common/run.py"),
+        // 只有大小写不敏感的文件系统能解析这个链接。
+        ("skills/a/guide.md", "../../extras/guide.md"),
         // 目标先穿过另一条 symlink 再 `..`：词法解析与落盘后的解析必须一致
         ("alias", "deep/nested"),
         ("skills/a/data", "../../alias/../real/data"),
+        // 反向发现的别名也可能经由另一条链接再走 ..。
+        ("pass", "deep/waypoint"),
+        ("shortcut", "pass/../packages/tool"),
     ];
 
     let mut buf = Vec::new();
@@ -1406,6 +1420,10 @@ fn selective_extraction_finds_the_same_skills_as_a_full_extraction() {
     assert_eq!(
         discovered_skill_files(&selective),
         discovered_skill_files(&full)
+    );
+    assert_eq!(
+        selective.join("Extras/Guide.md").is_file(),
+        full.join("extras/guide.md").is_file()
     );
 }
 

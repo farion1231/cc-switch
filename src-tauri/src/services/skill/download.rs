@@ -1,6 +1,7 @@
 //! 下载仓库归档并在预算内解压；在解压出的仓库里定位技能目录。
 
 use super::*;
+use std::borrow::Cow;
 
 impl SkillService {
     /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
@@ -702,7 +703,15 @@ impl SkillService {
         // 第一遍只读条目头和 symlink 目标，不解压文件内容；下载的是整仓归档，
         // 只有技能目录及其 symlink 依赖需要落盘。
         let entries = Self::scan_repo_archive(&mut archive, &root_name, &mut total_bytes)?;
-        let entries = Self::select_skill_entries(entries);
+        // 用已有的临时目录探测所在卷的大小写规则，不在条目数检查前创建文件。
+        let ignore_case = dest.file_name().is_some_and(|name| {
+            let mut other = name.to_ascii_uppercase();
+            if other == name {
+                other = name.to_ascii_lowercase();
+            }
+            other != name && Self::paths_alias(dest, &dest.with_file_name(other))
+        });
+        let entries = Self::select_skill_entries(entries, ignore_case);
 
         // 归档字节完全由第三方控制（仓库可经 deeplink 添加），所以解压必须限量，
         // 否则一个几 MB 的压缩炸弹就能塞满磁盘。webdav_sync/archive.rs 早有同款
@@ -826,56 +835,76 @@ impl SkillService {
     /// 都要跟：技能内指向外部的链接需要目标内容才能物化；外部指向技能的链接
     /// （如 `.claude/skills/x -> ../../skills/x`）物化后会被扫描成独立目录，
     /// 丢掉它会改变发现结果。
-    pub(super) fn select_skill_entries(entries: Vec<ArchiveEntry>) -> Vec<ArchiveEntry> {
+    pub(super) fn select_skill_entries(
+        entries: Vec<ArchiveEntry>,
+        ignore_case: bool,
+    ) -> Vec<ArchiveEntry> {
+        // 只规范化匹配用的键；解压和物化仍使用归档里的原始路径。
+        fn key(path: &Path, ignore_case: bool) -> Cow<'_, Path> {
+            if ignore_case {
+                Cow::Owned(PathBuf::from(path.to_string_lossy().to_lowercase()))
+            } else {
+                Cow::Borrowed(path)
+            }
+        }
+
         let mut keep = KeptTree::default();
         for entry in &entries {
-            // 不区分大小写：扫描在 Windows / macOS 上按文件系统规则匹配 SKILL.md
             if entry
                 .path
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
             {
-                keep.insert(entry.path.parent().unwrap_or(Path::new("")));
+                let parent = entry.path.parent().unwrap_or(Path::new(""));
+                keep.insert(&key(parent, ignore_case));
             }
         }
 
-        let mut pending: Vec<(&Path, PathBuf, Vec<PathBuf>)> = entries
+        let mut pending: Vec<_> = entries
             .iter()
             .filter_map(|entry| match &entry.kind {
                 ArchiveEntryKind::Symlink(target) => {
-                    Self::symlink_target_in_repo(&entry.path, target)
-                        .map(|(resolved, waypoints)| (entry.path.as_path(), resolved, waypoints))
+                    let link = key(&entry.path, ignore_case);
+                    let target = key(Path::new(target), ignore_case);
+                    let (resolved, waypoints) = Self::symlink_target_in_repo(&link, &target)?;
+                    Some((link, resolved, waypoints))
                 }
                 _ => None,
             })
             .collect();
+        // 别名只需复制已选中的内容，不能因此把目标目录整棵拉进来。但它可能
+        // 同时是另一个技能访问普通文件的途径，所以先保留在 pending 里。
+        let mut aliases = KeptTree::default();
         for _ in 0..MAX_SYMLINK_HOPS {
-            let before = pending.len();
+            let mut changed = false;
             pending.retain(|(link, target, waypoints)| {
                 if keep.covers(link) {
-                    // 指向自身祖先的链接物化时会被拒绝（会把自己复制进自己），
-                    // 跟过去只会把整个祖先目录、乃至整个仓库拉进来。
+                    // 指向自身祖先的链接物化时会被拒绝，不能把整个祖先目录拉进来。
                     if !link.starts_with(target) {
                         keep.insert(target);
                         waypoints.iter().for_each(|w| keep.insert(w));
                     }
-                    false
-                } else if keep.covers(target) {
-                    keep.insert(link);
-                    waypoints.iter().for_each(|w| keep.insert(w));
-                    false
-                } else {
-                    true
+                    changed = true;
+                    return false;
                 }
+                if !aliases.covers(link) && (keep.covers(target) || aliases.covers(target)) {
+                    aliases.insert(link);
+                    waypoints.iter().for_each(|w| keep.insert(w));
+                    changed = true;
+                }
+                true
             });
-            if pending.len() == before {
+            if !changed {
                 break;
             }
         }
 
         entries
             .into_iter()
-            .filter(|entry| keep.covers(&entry.path))
+            .filter(|entry| {
+                let path = key(&entry.path, ignore_case);
+                keep.covers(&path) || aliases.covers(&path)
+            })
             .collect()
     }
 
@@ -890,7 +919,7 @@ impl SkillService {
     /// Unix 上可能物化失败而被跳过；真有仓库这样写再放宽。
     pub(super) fn symlink_target_in_repo(
         link: &Path,
-        target: &str,
+        target: &Path,
     ) -> Option<(PathBuf, Vec<PathBuf>)> {
         let parent: Vec<Component> = link.parent()?.components().collect();
         let mut resolved = PathBuf::new();
