@@ -2690,6 +2690,15 @@ impl RequestForwarder {
             );
         }
 
+        if matches!(app_type, AppType::Codex) {
+            apply_codex_provider_header_overrides(
+                &mut ordered_headers,
+                provider,
+                codex_official_auth_passthrough,
+                is_copilot,
+            );
+        }
+
         apply_local_proxy_header_overrides(
             &mut ordered_headers,
             provider
