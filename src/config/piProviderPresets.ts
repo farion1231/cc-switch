@@ -1697,7 +1697,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1715,7 +1714,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun Step Plan",
@@ -1737,7 +1735,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
   },
   {
     name: "ModelScope",

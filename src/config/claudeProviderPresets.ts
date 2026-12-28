@@ -1950,7 +1950,6 @@ export const providerPresets: ProviderPreset[] = [
     category: "cn_official",
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1972,7 +1971,6 @@ export const providerPresets: ProviderPreset[] = [
     category: "cn_official",
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",

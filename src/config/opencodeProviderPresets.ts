@@ -3228,7 +3228,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3260,7 +3259,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3305,7 +3303,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     templateValues: {
       apiKey: {
         label: "API Key",

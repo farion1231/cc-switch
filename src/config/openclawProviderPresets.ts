@@ -4290,7 +4290,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -4327,7 +4326,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",

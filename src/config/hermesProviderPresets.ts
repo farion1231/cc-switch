@@ -2350,7 +2350,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     suggestedDefaults: {
       model: { default: "step-5", provider: "stepfun" },
     },
