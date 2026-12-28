@@ -53,6 +53,7 @@ import {
   OMO_BUILTIN_AGENTS,
   OMO_BUILTIN_CATEGORIES,
   OMO_SLIM_BUILTIN_AGENTS,
+  parseOmoOtherFieldsObject,
   type OmoAgentDef,
   type OmoCategoryDef,
 } from "@/types/omo";
@@ -329,6 +330,63 @@ export function mergeCustomModelsIntoStore(
     }
   }
   return updated;
+}
+
+function SlimPresetSelect({
+  otherFieldsStr,
+  onOtherFieldsStrChange,
+}: Pick<OmoFormFieldsProps, "otherFieldsStr" | "onOtherFieldsStrChange">) {
+  const { t } = useTranslation();
+  let fields;
+  try {
+    fields = parseOmoOtherFieldsObject(otherFieldsStr);
+  } catch {
+    // JSON 还在编辑中，不用旧值覆盖草稿。
+    return null;
+  }
+  const presets = fields?.presets;
+  if (!presets || typeof presets !== "object" || Array.isArray(presets)) {
+    return null;
+  }
+  const names = Object.entries(presets)
+    .filter(
+      ([name, value]) =>
+        name.trim() &&
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value),
+    )
+    .map(([name]) => name);
+  if (!names.length) return null;
+
+  const current = typeof fields?.preset === "string" ? fields.preset : "";
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="omo-slim-preset">{t("omo.slimPreset")}</Label>
+      <Select
+        value={current}
+        onValueChange={(preset) =>
+          onOtherFieldsStrChange(JSON.stringify({ ...fields, preset }, null, 2))
+        }
+      >
+        <SelectTrigger id="omo-slim-preset" className="w-full">
+          <span className="truncate">
+            {current && !names.includes(current)
+              ? t("omo.currentValueUnavailable", { value: current })
+              : current || t("omo.selectSlimPreset")}
+          </span>
+        </SelectTrigger>
+        <SelectContent className="max-h-72">
+          {names.map((name) => (
+            <SelectItem key={name} value={name}>
+              {name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-badge text-fg-2">{t("omo.slimPresetHint")}</p>
+    </div>
+  );
 }
 
 export function OmoFormFields({
@@ -1269,6 +1327,13 @@ export function OmoFormFields({
           </span>
         )}
       </div>
+
+      {isSlim && (
+        <SlimPresetSelect
+          otherFieldsStr={otherFieldsStr}
+          onOtherFieldsStrChange={onOtherFieldsStrChange}
+        />
+      )}
 
       {renderModelSection({
         title: t("omo.mainAgents", { defaultValue: "Main Agents" }),
