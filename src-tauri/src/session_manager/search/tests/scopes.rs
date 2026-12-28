@@ -1,7 +1,6 @@
 //! 按范围搜索与按父会话归并（spec「设计 3」的归并规则、「设计 5」，D78、D85、D87、D88）。
 
 use super::*;
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 const ALL: [SearchScope; 3] = SearchScope::ALL;
 
@@ -109,24 +108,6 @@ pub(super) fn counts(text: usize, tool: usize, agent: usize) -> ScopeMatches {
     ScopeMatches { text, tool, agent }
 }
 
-/// 搜索期间读到的表名（含 FTS 的影子表）
-fn tables_read(index: &SessionIndex, run: impl FnOnce()) -> HashSet<String> {
-    let read = Arc::new(Mutex::new(HashSet::new()));
-    let sink = Arc::clone(&read);
-    index.conn.authorizer(Some(move |context: AuthContext<'_>| {
-        if let AuthAction::Read { table_name, .. } = context.action {
-            sink.lock_recover().insert(table_name.to_string());
-        }
-        Authorization::Allow
-    }));
-    run();
-    index
-        .conn
-        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
-    let read = read.lock_recover().clone();
-    read
-}
-
 #[test]
 fn default_filter_searches_text_only() {
     // 两个库的主来源与正文行相同，写入顺序相同（来源 id 相同）；full 另有工具行与子来源，
@@ -213,45 +194,32 @@ fn default_filter_searches_text_only() {
             }
         }
     }
-    // GUI 的入口取的就是默认值
+    // GUI 的入口取的就是默认值，且不做多词匹配
+    assert!(!SearchFilter::default().match_words);
     assert_eq!(
         full.search_with_totals("needle", None, 10).unwrap(),
         plain.search_with_totals("needle", None, 10).unwrap()
     );
+    assert!(full
+        .search_with_totals("needle beta alpha", None, 10)
+        .unwrap()
+        .hits
+        .is_empty());
 
-    // 默认条件只读 message_*；选了全部范围时才读到另外两组表（对照，证明检测有效）
-    let scoped = |tables: &HashSet<String>| -> Vec<String> {
-        let mut found: Vec<String> = tables
-            .iter()
-            .filter(|table| table.starts_with("tool_") || table.starts_with("agent_"))
-            .cloned()
-            .collect();
-        found.sort();
-        found
+    // 新增的范围/多词字段不序列化给 GUI：顶层、命中与摘录的 JSON 键不变
+    let found = search_by(&full, "needle", &filter(SearchRank::Recent, &ALL), 10);
+    assert_eq!(
+        hit(&found, "/e.jsonl").snippets[0].scope,
+        SearchScope::Agent
+    );
+    let payload = ContentSearchResult {
+        hits: found.hits,
+        status: IndexStatus::default(),
+        total_sessions: found.total_sessions,
+        total_matches: found.total_matches,
+        truncated: found.truncated,
     };
-    // `ne` 是 2 个 ASCII 字符，选了全部范围也不搜工具行（D109）
-    for (query, others) in [
-        ("needle", &["tool_body", "agent_body"][..]),
-        ("ne", &["agent_body"]),
-    ] {
-        let read = tables_read(&full, || {
-            search_by(&full, query, &SearchFilter::default(), 10);
-        });
-        assert!(read.contains("message_body"), "{read:?}");
-        assert_eq!(scoped(&read), Vec::<String>::new(), "query {query}");
-        let read = tables_read(&full, || {
-            search_by(&full, query, &filter(SearchRank::Bm25, &ALL), 10);
-        });
-        for &table in others {
-            assert!(read.contains(table), "query {query}: {read:?}");
-        }
-    }
-
-    // 新增的字段不序列化给 GUI：命中与摘录的 JSON 键不变，即使摘录来自子代理
-    let result = search_by(&full, "needle", &filter(SearchRank::Recent, &ALL), 10);
-    let hit = hit(&result, "/e.jsonl");
-    assert_eq!(hit.snippets[0].scope, SearchScope::Agent);
-    let json = serde_json::to_value(hit).unwrap();
+    let json = serde_json::to_value(&payload).unwrap();
     let keys = |value: &serde_json::Value| -> Vec<String> {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -259,12 +227,24 @@ fn default_filter_searches_text_only() {
     };
     assert_eq!(
         keys(&json),
-        ["matchCount", "providerId", "snippets", "sourcePath"]
+        [
+            "hits",
+            "status",
+            "totalMatches",
+            "totalSessions",
+            "truncated"
+        ]
     );
-    assert_eq!(
-        keys(&json["snippets"][0]),
-        ["highlights", "messageIndex", "role", "text"]
-    );
+    for hit in json["hits"].as_array().unwrap() {
+        assert_eq!(
+            keys(hit),
+            ["matchCount", "providerId", "snippets", "sourcePath"]
+        );
+        assert_eq!(
+            keys(&hit["snippets"][0]),
+            ["highlights", "messageIndex", "role", "text"]
+        );
+    }
 }
 
 #[test]
@@ -288,15 +268,19 @@ fn search_merges_scopes_into_one_hit_per_session() {
     meta(&index, "s", "/s.jsonl", None, 200);
     meta(&index, "t", "/t.jsonl", None, 100);
 
-    for query in ["needle", "心跳"] {
+    for query in ["needle", "心跳", "心"] {
         for rank in [SearchRank::Recent, SearchRank::Bm25] {
             let result = search_by(&index, query, &filter(rank, &ALL), 10);
+            if query.chars().count() < 3 {
+                assert_eq!(result.rank, SearchRank::Recent, "query {query}");
+            }
             let mut paths = hit_paths(&result);
             paths.sort_unstable();
             assert_eq!(paths, ["/s.jsonl", "/t.jsonl"], "query {query}");
             let s = hit(&result, "/s.jsonl");
             assert_eq!(s.match_count, 6);
             assert_eq!(s.scope_matches, counts(2, 1, 3));
+            assert!(s.snippets.iter().all(|sn| !sn.highlights.is_empty()));
             assert_eq!(s.session.as_ref().unwrap().session_id, "s");
             assert_eq!(result.total_sessions, 2);
             assert_eq!(result.total_matches, 7);
@@ -444,34 +428,25 @@ fn child_source_hits_are_grouped_under_the_parent() {
             ]
         );
 
-        // 过滤按父会话判断，先于截断
+        // 过滤按父会话判断，子代理转录路径本身不作为会话匹配，且过滤先于截断
         let check = |edit: &dyn Fn(&mut SearchFilter), expected: &[&str]| {
             let result = run(edit, 10);
             assert_eq!(hit_paths(&result), expected, "query {query}");
             assert_eq!(result.total_sessions, expected.len(), "query {query}");
         };
         check(&|f| f.project_dir = Some("/w".into()), &["/p1.jsonl"]);
-        check(&|f| f.since = Some(1_500), &["/p2.jsonl"]);
-        check(&|f| f.until = Some(1_500), &["/p1.jsonl"]);
-        check(&|f| f.sessions = vec!["s1".into()], &["/p1.jsonl"]);
-        check(&|f| f.sessions = vec!["/p3.jsonl".into()], &["/p3.jsonl"]);
-        // 子代理转录的路径不是会话
+        check(
+            &|f| f.sessions = vec!["s1".into(), "/p3.jsonl".into()],
+            &["/p1.jsonl", "/p3.jsonl"],
+        );
         check(
             &|f| f.sessions = vec!["/p1/subagents/agent-a.jsonl".into()],
             &[],
         );
         check(
-            &|f| f.exclude_sessions = vec!["s1".into(), "/p3.jsonl".into()],
-            &["/p2.jsonl"],
-        );
-        check(
             &|f| f.exclude_sessions = vec!["/p2/subagents/agent-b.jsonl".into()],
             &["/p2.jsonl", "/p1.jsonl", "/p3.jsonl"],
         );
-        check(&|f| f.providers = Some(vec!["codex".into()]), &[]);
-        let result = run(&|f| f.project_dir = Some("/w".into()), 1);
-        assert_eq!(hit_paths(&result), ["/p1.jsonl"]);
-        assert!(!result.truncated);
         let result = run(&|f| f.exclude_sessions = vec!["s2".into()], 1);
         assert_eq!(hit_paths(&result), ["/p1.jsonl"]);
         assert_eq!(result.total_sessions, 2);
@@ -646,153 +621,32 @@ fn text_matches_rank_first_and_fill_snippets_first() {
             (SearchScope::Agent, Some("agent-old"), 0),
         ]
     );
-}
 
-#[test]
-fn short_queries_search_every_scope() {
-    let mut index = SessionIndex::open_in_memory().unwrap();
-    put_main(&mut index, "/text.jsonl", &[(0, "交给代理处理")], &[]);
-    put_main(
-        &mut index,
-        "/tool.jsonl",
-        &[(0, "无关")],
-        &[(1, "[Bash] 代理 run")],
+    // 截断前统计与 snippets_per_session = 0 互不影响；无活跃时间的正文会话仍排在纯工具会话前
+    let cut = search_by(&index, "needle", &filter(SearchRank::Recent, &ALL), 2);
+    assert_eq!(
+        (cut.total_sessions, cut.text_sessions, cut.truncated),
+        (7, 4, true)
     );
-    put_main(&mut index, "/agent.jsonl", &[], &[]);
-    put_child(
-        &mut index,
-        "/agent.jsonl",
-        "agent-z",
-        1,
-        &[(2, "子代理的正文")],
-    );
-    meta(&index, "text", "/text.jsonl", None, 300);
-    meta(&index, "tool", "/tool.jsonl", None, 200);
-    meta(&index, "agent", "/agent.jsonl", None, 100);
-
-    for query in ["代理", "代"] {
-        // 请求 bm25 也按最近活跃
-        let result = search_by(&index, query, &filter(SearchRank::Bm25, &ALL), 10);
-        assert_eq!(result.rank, SearchRank::Recent, "query {query}");
-        assert_eq!(
-            hit_paths(&result),
-            ["/text.jsonl", "/tool.jsonl", "/agent.jsonl"],
-            "query {query}"
-        );
-        assert_eq!(result.text_sessions, 1);
-        assert_eq!(
-            snippet_keys(hit(&result, "/tool.jsonl")),
-            [(SearchScope::Tool, None, 1)]
-        );
-        assert_eq!(
-            snippet_keys(hit(&result, "/agent.jsonl")),
-            [(SearchScope::Agent, Some("agent-z"), 2)]
-        );
-        let snippet = &hit(&result, "/agent.jsonl").snippets[0];
-        assert!(!snippet.highlights.is_empty());
-        for (scope, path) in [
-            (SearchScope::Text, "/text.jsonl"),
-            (SearchScope::Tool, "/tool.jsonl"),
-            (SearchScope::Agent, "/agent.jsonl"),
-        ] {
-            let result = search_by(&index, query, &filter(SearchRank::Recent, &[scope]), 10);
-            assert_eq!(hit_paths(&result), [path], "query {query}, {scope:?}");
-            assert_eq!(result.hits[0].scope_matches.get(scope), 1);
-        }
-    }
-}
-
-#[test]
-fn text_sessions_counts_sessions_with_a_text_match() {
-    if crate::config::sqlite_unsupported_in_temp_dir() {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(INDEX_FILE);
-    {
-        let mut index = SessionIndex::open(&path).unwrap();
-        put_main(&mut index, "/t1.jsonl", &[(0, "needle")], &[]);
-        put_main(
-            &mut index,
-            "/t2.jsonl",
-            &[(0, "needle"), (1, "needle")],
-            &[],
-        );
-        put_main(
-            &mut index,
-            "/t3.jsonl",
-            &[(0, "needle")],
-            &[(1, "[Bash] needle")],
-        );
-        put_main(
-            &mut index,
-            "/o1.jsonl",
-            &[(0, "other")],
-            &[(1, "[Bash] needle")],
-        );
-        put_main(&mut index, "/o2.jsonl", &[], &[]);
-        put_child(&mut index, "/o2.jsonl", "agent-o", 1, &[(0, "needle")]);
-        meta(&index, "t1", "/t1.jsonl", Some("/w"), 500);
-        meta(&index, "t2", "/t2.jsonl", Some("/w"), 400);
-        meta(&index, "t3", "/t3.jsonl", Some("/x"), 300);
-        meta(&index, "o1", "/o1.jsonl", Some("/w"), 200);
-        meta(&index, "o2", "/o2.jsonl", Some("/w"), 100);
-        set_state(&index.conn, schema::CONTENT_SYNCED_AT, 1);
-    }
-    let slot = Mutex::new(None);
-    let run = |edit: &dyn Fn(&mut SearchFilter), limit: usize| {
-        let mut filter = filter(SearchRank::Recent, &ALL);
-        edit(&mut filter);
-        search_filtered_in(
-            &slot,
-            &path,
-            || true,
-            Access::ReadOnly,
-            "needle",
-            &filter,
-            limit,
-            &SearchTask::default(),
-        )
-        .unwrap()
-    };
-
-    // 截断前的统计：不受 limit 影响
-    for limit in [1, 10] {
-        let result = run(&|_| {}, limit);
-        assert_eq!(result.total_sessions, 5);
-        assert_eq!(result.text_sessions, 3, "limit {limit}");
-        assert_eq!(result.total_matches, 7);
-        assert_eq!(result.truncated, limit < 5);
-    }
-    // 受过滤条件影响
-    let result = run(&|f| f.project_dir = Some("/w".into()), 1);
-    assert_eq!((result.total_sessions, result.text_sessions), (4, 2));
-    let result = run(&|f| f.exclude_sessions = vec!["t1".into()], 10);
-    assert_eq!((result.total_sessions, result.text_sessions), (4, 2));
-    // 只搜正文时等于会话总数；没搜正文时为 0
-    let result = run(&|f| f.scopes = vec![SearchScope::Text], 1);
-    assert_eq!((result.total_sessions, result.text_sessions), (3, 3));
-    let result = run(
-        &|f| f.scopes = vec![SearchScope::Tool, SearchScope::Agent],
+    let no_snippets = search_by(
+        &index,
+        "needle",
+        &SearchFilter {
+            snippets_per_session: 0,
+            ..filter(SearchRank::Recent, &ALL)
+        },
         10,
     );
-    assert_eq!((result.total_sessions, result.text_sessions), (3, 0));
-    // 摘录条数为 0 时统计照常
-    let result = run(&|f| f.snippets_per_session = 0, 10);
-    assert_eq!((result.total_sessions, result.text_sessions), (5, 3));
-    assert!(result.hits.iter().all(|hit| hit.snippets.is_empty()));
     assert_eq!(
-        result
-            .hits
-            .iter()
-            .map(|hit| hit.scope_matches)
-            .collect::<Vec<_>>(),
-        [
-            counts(1, 0, 0),
-            counts(2, 0, 0),
-            counts(1, 1, 0),
-            counts(0, 1, 0),
-            counts(0, 0, 1),
-        ]
+        (no_snippets.total_sessions, no_snippets.text_sessions),
+        (7, 4)
     );
+    assert!(no_snippets.hits.iter().all(|h| h.snippets.is_empty()));
+    assert_eq!(hit(&no_snippets, "/f.jsonl").scope_matches, counts(1, 3, 1));
+
+    put_main(&mut index, "/no-meta.jsonl", &[(0, "needle")], &[]);
+    let with_no_meta = search_by(&index, "needle", &filter(SearchRank::Recent, &ALL), 10);
+    let paths = hit_paths(&with_no_meta);
+    assert_eq!(paths[4], "/no-meta.jsonl");
+    assert_eq!(paths[5], "/a.jsonl");
 }

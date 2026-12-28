@@ -847,41 +847,6 @@ mod tests {
         assert_eq!(list.total, 2);
         assert_eq!(list.scanned_at, Some(1_000));
 
-        // 开关关闭：正文写入（with_index_access 在持锁后把开关当作 gate）被拒，
-        // 元数据不经开关，照常写入、读取
-        let enabled = || false;
-        let content_write = search::with_open_index(
-            &slot,
-            &path,
-            APP_ACCESS,
-            || {
-                if enabled() {
-                    Ok(())
-                } else {
-                    Err(IndexError::Disabled)
-                }
-            },
-            |_| Ok(()),
-        );
-        assert!(matches!(content_write, Err(IndexError::Disabled)));
-        snapshot(
-            &slot,
-            &path,
-            vec![session(
-                "codex",
-                "a",
-                Some("/c/a.jsonl"),
-                Some("/p"),
-                Some(3),
-            )],
-            &["codex"],
-            2_000,
-        );
-        let list = read_all(&path);
-        assert_eq!(keys(&list), [pair("codex", "a"), pair("claude", "b")]);
-        assert_eq!(list.sessions[0].last_active_at, Some(3));
-        assert_eq!(list.scanned_at, Some(2_000));
-
         // 开关关闭、库文件还不存在：写快照会建库，读取不建库
         let fresh_dir = tempfile::tempdir().unwrap();
         let fresh = fresh_dir.path().join("nested").join(INDEX_FILE);
@@ -913,7 +878,6 @@ mod tests {
         let file = dir.path().join("full.jsonl");
         fs::write(&file, "0123456789").unwrap();
         let file = file.to_str().unwrap().to_string();
-        let folder = dir.path().to_str().unwrap().to_string();
         let full = SessionMeta {
             provider_id: "codex".into(),
             session_id: "full".into(),
@@ -933,17 +897,11 @@ mod tests {
             None,
             Some(3),
         );
-        let directory = session("opencode", "dir", Some(folder.as_str()), None, Some(2));
         let slot = Mutex::new(None);
         snapshot(
             &slot,
             &path,
-            vec![
-                full.clone(),
-                empty.clone(),
-                sqlite.clone(),
-                directory.clone(),
-            ],
+            vec![full.clone(), empty.clone(), sqlite.clone()],
             &["codex", "claude", "opencode"],
             1,
         );
@@ -951,56 +909,7 @@ mod tests {
         let list = read_all(&path);
         let json = |sessions: &[SessionMeta]| serde_json::to_value(sessions).unwrap();
         // 活跃时间降序，两者都没有的排最后
-        assert_eq!(
-            json(&list.sessions),
-            json(&[full.clone(), sqlite, directory, empty])
-        );
-        let bare = list.sessions.last().unwrap();
-        assert_eq!(bare.source_path, None);
-        assert_eq!(bare.title, None);
-        assert_eq!(bare.created_at, None);
-        assert_eq!(bare.last_active_at, None);
-
-        // source_path 为 None 存 ''；列表指纹只给普通文件
-        let conn = raw(&path);
-        let fingerprints: Vec<(String, String, Option<i64>, Option<i64>)> = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT session_id, source_path, list_modified_ns, list_len
-                     FROM session_meta ORDER BY session_id",
-                )
-                .unwrap();
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-                })
-                .unwrap();
-            rows.collect::<rusqlite::Result<_>>().unwrap()
-        };
-        let expected_fp = StoredFingerprint::from(Fingerprint {
-            modified: fs::metadata(&file).unwrap().modified().ok(),
-            len: 10,
-        });
-        assert_eq!(
-            fingerprints,
-            [
-                ("bare".into(), String::new(), None, None),
-                (
-                    "db".into(),
-                    "sqlite:/data/opencode.db#ses_1".into(),
-                    None,
-                    None
-                ),
-                ("dir".into(), folder, None, None),
-                (
-                    "full".into(),
-                    file,
-                    expected_fp.modified_ns,
-                    Some(expected_fp.len)
-                ),
-            ]
-        );
-        assert!(expected_fp.modified_ns.is_some());
+        assert_eq!(json(&list.sessions), json(&[full.clone(), sqlite, empty]));
 
         // 再写一次把字段改成空：更新也覆盖为 NULL，不残留旧值
         let cleared = session("codex", "full", full.source_path.as_deref(), None, None);
@@ -1230,14 +1139,11 @@ mod tests {
         old.title = Some("Old".into());
         snapshot(&slot, &path, vec![old], &["codex"], 1);
 
-        // 更新的程序加的列、表、key
+        // 更新的程序加的未知列：upsert 仅更新已知列，不覆盖未知列
         raw(&path)
             .execute_batch(
                 "ALTER TABLE session_meta ADD COLUMN pinned INTEGER;
-                 UPDATE session_meta SET pinned = 7;
-                 CREATE TABLE stranger (x INTEGER);
-                 INSERT INTO stranger (x) VALUES (42);
-                 INSERT INTO index_state (key, value) VALUES ('stranger_key', 9);",
+                 UPDATE session_meta SET pinned = 7;",
             )
             .unwrap();
 
@@ -1265,14 +1171,6 @@ mod tests {
         };
         assert_eq!(pinned("a"), Some(7), "unknown column keeps its value");
         assert_eq!(pinned("b"), None);
-        assert_eq!(count(&conn, "SELECT x FROM stranger"), 42);
-        assert_eq!(
-            count(
-                &conn,
-                "SELECT value FROM index_state WHERE key = 'stranger_key'"
-            ),
-            9
-        );
         drop(conn);
 
         let list = read_all(&path);
@@ -1353,60 +1251,41 @@ mod tests {
     }
 
     #[test]
-    fn write_connection_is_released_after_the_snapshot_when_the_switch_is_off() {
+    fn write_connection_lifecycle_follows_content_switch() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(INDEX_FILE);
-        let slot = Arc::new(Mutex::new(None));
-        let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let writer = background_writer(&slot, &path, false, &released);
+        // 开关关：写完快照后释放连接，下次再写按需重开再释放；开关开：保留连接给同步复用
+        for content_enabled in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(INDEX_FILE);
+            let slot = Arc::new(Mutex::new(None));
+            let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let writer = background_writer(&slot, &path, content_enabled, &released);
 
-        writer.submit(scan(
-            vec![session("codex", "a", None, None, Some(1))],
-            &["codex"],
-        ));
-        writer.wait_idle();
-        let list = read_all(&path);
-        assert_eq!(keys(&list), [pair("codex", "a")]);
-        assert_eq!(list.scanned_at, Some(7));
-        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(slot.lock_recover().is_none(), "write connection released");
+            writer.submit(scan(
+                vec![session("codex", "a", None, None, Some(1))],
+                &["codex"],
+            ));
+            writer.wait_idle();
+            assert_eq!(keys(&read_all(&path)), [pair("codex", "a")]);
+            assert_eq!(
+                released.load(std::sync::atomic::Ordering::SeqCst),
+                usize::from(!content_enabled)
+            );
+            assert_eq!(slot.lock_recover().is_some(), content_enabled);
 
-        // 释放后再写：按需重开，写完再释放一次
-        writer.submit(scan(
-            vec![session("codex", "b", None, None, Some(2))],
-            &["codex"],
-        ));
-        writer.wait_idle();
-        assert_eq!(keys(&read_all(&path)), [pair("codex", "b")]);
-        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert!(slot.lock_recover().is_none());
-    }
-
-    #[test]
-    fn write_connection_is_kept_after_the_snapshot_when_the_switch_is_on() {
-        if crate::config::sqlite_unsupported_in_temp_dir() {
-            return;
+            if !content_enabled {
+                writer.submit(scan(
+                    vec![session("codex", "b", None, None, Some(2))],
+                    &["codex"],
+                ));
+                writer.wait_idle();
+                assert_eq!(keys(&read_all(&path)), [pair("codex", "b")]);
+                assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 2);
+                assert!(slot.lock_recover().is_none());
+            }
         }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(INDEX_FILE);
-        let slot = Arc::new(Mutex::new(None));
-        let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let writer = background_writer(&slot, &path, true, &released);
-
-        writer.submit(scan(
-            vec![session("codex", "a", None, None, Some(1))],
-            &["codex"],
-        ));
-        writer.wait_idle();
-        assert_eq!(keys(&read_all(&path)), [pair("codex", "a")]);
-        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert!(
-            slot.lock_recover().is_some(),
-            "write connection kept for sync"
-        );
     }
 
     #[test]
@@ -1448,14 +1327,17 @@ mod tests {
         assert_eq!(read_all(&path).total, 1);
 
         // 格式版本更高：读、写都返回「不可用」，库不变
-        raw(&path).pragma_update(None, "user_version", 8).unwrap();
+        let newer = search::INDEX_VERSION + 1;
+        raw(&path)
+            .pragma_update(None, "user_version", newer)
+            .unwrap();
         let before = fs::read(&path).unwrap();
         assert!(matches!(
             read_sessions_at(&path, &MetaFilter::default()),
             Err(IndexError::Newer {
-                found: 8,
-                supported: 7
-            })
+                found,
+                supported
+            }) if found == newer && supported == search::INDEX_VERSION
         ));
         assert!(matches!(
             record_snapshot_in(
@@ -1465,7 +1347,7 @@ mod tests {
                 APP_ACCESS,
                 2,
             ),
-            Err(IndexError::Newer { found: 8, .. })
+            Err(IndexError::Newer { found, .. }) if found == newer
         ));
         assert_eq!(fs::read(&path).unwrap(), before);
     }

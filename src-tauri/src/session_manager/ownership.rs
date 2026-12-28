@@ -514,28 +514,6 @@ mod tests {
         assert_eq!(write_heartbeat_in(&stopped, path, at), Beat::Written);
     }
 
-    /// 库的可见状态：格式版本、表结构、各表行数、元数据、心跳
-    fn snapshot(path: &Path) -> (i64, Vec<String>, [i64; 3], Option<i64>) {
-        let conn = SessionIndex::open_reader(path).unwrap().conn;
-        let version = search::format_version(&conn).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT ifnull(sql, name) FROM sqlite_master ORDER BY name")
-            .unwrap();
-        let schema = stmt
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<String>>>()
-            .unwrap();
-        let counts = [
-            "SELECT count(*) FROM indexed_sources",
-            "SELECT count(*) FROM message_body",
-            "SELECT count(*) FROM session_meta",
-        ]
-        .map(|sql| conn.query_row(sql, [], |row| row.get(0)).unwrap());
-        drop(stmt);
-        (version, schema, counts, read_heartbeat(path).unwrap())
-    }
-
     fn lease_is_free(path: &Path) -> bool {
         WriterLease::acquire(&index_lock::lock_path(path), Duration::ZERO)
             .unwrap()
@@ -543,71 +521,37 @@ mod tests {
     }
 
     #[test]
-    fn first_background_sync_runs_about_thirty_seconds_after_start() {
+    fn background_sync_due_follows_initial_and_periodic_intervals() {
         let started = Instant::now();
-        let at = |secs| started + Duration::from_secs(secs);
-        assert!(!background_sync_due(started, None, at(0)));
-        assert!(!background_sync_due(started, None, at(20)));
-        assert!(background_sync_due(started, None, at(30)));
-        assert!(background_sync_due(started, None, at(40)));
-    }
-
-    #[test]
-    fn later_background_syncs_keep_the_ten_minute_interval() {
-        let started = Instant::now();
-        let first = started + Duration::from_secs(30);
-        let at = |secs| first + Duration::from_secs(secs);
-        assert!(!background_sync_due(started, Some(first), at(10)));
-        assert!(!background_sync_due(started, Some(first), at(599)));
-        assert!(background_sync_due(started, Some(first), at(600)));
-    }
-
-    #[test]
-    fn write_decision_gives_up_within_the_given_wait() {
-        if crate::config::sqlite_unsupported_in_temp_dir() {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let path = index_in(&dir);
-        populated_index(&path);
-        let _held = WriterLease::acquire(&index_lock::lock_path(&path), Duration::ZERO)
-            .unwrap()
-            .unwrap();
-        let started = Instant::now();
-        let decision = decide_write_at(&path, Duration::ZERO, now_ms, || {}).unwrap();
-        assert!(matches!(
-            decision,
-            WriteDecision::ReadOnly(ReadOnlyReason::Busy)
+        assert!(!background_sync_due(
+            started,
+            None,
+            started + FIRST_BACKGROUND_SYNC_DELAY - Duration::from_secs(1)
         ));
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "waited {:?}",
-            started.elapsed()
-        );
-    }
-
-    #[test]
-    fn write_decision_wait_is_capped_at_five_seconds() {
-        assert_eq!(
-            Duration::from_secs(60).min(WRITER_LEASE_WAIT),
-            Duration::from_secs(5)
-        );
-        assert_eq!(
-            Duration::from_secs(1).min(WRITER_LEASE_WAIT),
-            Duration::from_secs(1)
-        );
-        assert_eq!(WRITER_LEASE_WAIT, Duration::from_secs(5));
+        let first = started + FIRST_BACKGROUND_SYNC_DELAY;
+        assert!(background_sync_due(started, None, first));
+        assert!(!background_sync_due(
+            started,
+            Some(first),
+            first + BACKGROUND_SYNC_INTERVAL - Duration::from_secs(1)
+        ));
+        assert!(background_sync_due(
+            started,
+            Some(first),
+            first + BACKGROUND_SYNC_INTERVAL
+        ));
     }
 
     #[test]
     fn heartbeat_freshness_is_symmetric_around_now() {
+        let ttl = HEARTBEAT_TTL.as_millis() as i64;
         let now = 1_000_000 * SECOND;
         assert!(is_fresh(now, now));
-        assert!(is_fresh(now - 29 * SECOND, now));
-        assert!(!is_fresh(now - 30 * SECOND, now));
+        assert!(is_fresh(now - (ttl - SECOND), now));
+        assert!(!is_fresh(now - ttl, now));
         // 时钟回拨：看起来在未来的心跳，超过过期时间同样不算新鲜
-        assert!(is_fresh(now + 29 * SECOND, now));
-        assert!(!is_fresh(now + 31 * SECOND, now));
+        assert!(is_fresh(now + (ttl - SECOND), now));
+        assert!(!is_fresh(now + ttl + SECOND, now));
         assert!(!is_fresh(i64::MIN, i64::MAX));
     }
 
@@ -621,7 +565,6 @@ mod tests {
         populated_index(&path);
         let now = now_ms();
         set_heartbeat(&path, now - 5 * SECOND);
-        let before = snapshot(&path);
         let bytes = fs_bytes(&path);
 
         let decision = decide_write_at(
@@ -638,8 +581,7 @@ mod tests {
         assert_eq!(decision.access(), Access::ReadOnly);
         drop(decision);
 
-        // 没有打开写连接：版本、表结构、数据、文件内容都不变，租约也没被占着
-        assert_eq!(snapshot(&path), before);
+        // 没有打开写连接：库文件字节完全不变，租约也没被占着
         assert_eq!(fs_bytes(&path), bytes);
         assert!(lease_is_free(&path));
     }
@@ -696,13 +638,18 @@ mod tests {
             );
         }
 
-        // 另一个写者持有租约且等满上限仍不释放：按只读处理，不报错
+        // 另一个写者持有租约：0 等待立即返回 Busy，有限等待按上限返回 Busy
         let held = WriterLease::acquire(&index_lock::lock_path(&path), Duration::ZERO)
             .unwrap()
             .unwrap();
+        let fast = decide_write_at(&path, Duration::ZERO, || now, || {}).unwrap();
+        assert!(matches!(
+            fast,
+            WriteDecision::ReadOnly(ReadOnlyReason::Busy)
+        ));
         let started = Instant::now();
-        let decision = decide_write_at(&path, Duration::from_millis(200), || now, || {}).unwrap();
-        assert!(started.elapsed() >= Duration::from_millis(200));
+        let decision = decide_write_at(&path, Duration::from_millis(100), || now, || {}).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(90));
         assert!(matches!(
             decision,
             WriteDecision::ReadOnly(ReadOnlyReason::Busy)
@@ -853,8 +800,14 @@ mod tests {
         assert!(remove_heartbeat_in(&RwLock::new(()), &stopped, &path));
         assert_eq!(read_heartbeat(&path).unwrap(), None);
         // 其余内容不动
-        let (_, _, counts, _) = snapshot(&path);
-        assert_eq!(counts, [1, 1, 1]);
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        for table in ["indexed_sources", "message_body", "session_meta"] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "{table}");
+        }
+        drop(conn);
         // 退出之后不再写心跳
         assert_eq!(write_heartbeat_in(&stopped, &path, now), Beat::Skipped);
         assert_eq!(read_heartbeat(&path).unwrap(), None);
