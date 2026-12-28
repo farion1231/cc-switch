@@ -1,5 +1,5 @@
 import { HelpTip } from "@/components/ui/help-tip";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Save, Plus, Globe } from "lucide-react";
@@ -35,6 +35,24 @@ export function PricingEditModal({
   const { t } = useTranslation();
   const updatePricing = useUpdateModelPricing();
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const shouldFocusModelId = isNew && !model.modelId;
+  const shouldFocusDisplayName = !isNew || Boolean(model.modelId);
+  const modelIdRef = useRef<HTMLInputElement>(null);
+  const displayNameRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // 从 Radix 抽屉（Sheet）同帧切入时，commit 阶段 FocusScope 尚未清理，
+    // 原生 autoFocus 会被吞掉并落回 body；在 effect 阶段补一次聚焦。
+    const target = shouldFocusModelId
+      ? modelIdRef.current
+      : shouldFocusDisplayName
+        ? displayNameRef.current
+        : null;
+    if (target && document.activeElement !== target) {
+      target.focus();
+    }
+  }, [open, shouldFocusModelId, shouldFocusDisplayName]);
 
   const [formData, setFormData] = useState({
     modelId: model.modelId,
@@ -153,6 +171,7 @@ export function PricingEditModal({
           <div className="space-y-2">
             <Label htmlFor="modelId">{t("usage.modelId", "模型 ID")}</Label>
             <Input
+              ref={modelIdRef}
               id="modelId"
               value={formData.modelId}
               onChange={(e) =>
@@ -161,7 +180,7 @@ export function PricingEditModal({
               placeholder={t("usage.modelIdPlaceholder", {
                 defaultValue: "例如: claude-sonnet-5-5",
               })}
-              autoFocus
+              autoFocus={shouldFocusModelId}
               required
             />
           </div>
@@ -172,6 +191,7 @@ export function PricingEditModal({
             {t("usage.displayName", "显示名称")}
           </Label>
           <Input
+            ref={displayNameRef}
             id="displayName"
             value={formData.displayName}
             onChange={(e) =>
@@ -180,7 +200,7 @@ export function PricingEditModal({
             placeholder={t("usage.displayNamePlaceholder", {
               defaultValue: "例如: Claude 3.5 Sonnet",
             })}
-            autoFocus={!isNew}
+            autoFocus={shouldFocusDisplayName}
             required
           />
         </div>

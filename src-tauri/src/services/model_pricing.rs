@@ -265,7 +265,13 @@ fn upsert_pricing(
     transaction: &Transaction<'_>,
     entry: &ModelPricingInfo,
 ) -> Result<usize, AppError> {
-    transaction
+    let removed_case_dup = transaction
+        .execute(
+            "DELETE FROM model_pricing WHERE model_id = ?1 COLLATE NOCASE AND model_id <> ?1",
+            params![entry.model_id],
+        )
+        .map_err(|error| AppError::Database(format!("清理大小写重复模型定价失败: {error}")))?;
+    let upserted = transaction
         .execute(
             "INSERT INTO model_pricing (
                 model_id, display_name, input_cost_per_million, output_cost_per_million,
@@ -291,7 +297,8 @@ fn upsert_pricing(
                 entry.cache_creation_cost_per_million
             ],
         )
-        .map_err(|error| AppError::Database(format!("更新模型定价失败: {error}")))
+        .map_err(|error| AppError::Database(format!("更新模型定价失败: {error}")))?;
+    Ok(removed_case_dup + upserted)
 }
 
 fn apply_file_to_database(
@@ -578,11 +585,15 @@ fn persist_pricing_batch_unlocked(
         .map(|entry| entry.model_id.clone())
         .collect::<BTreeSet<_>>();
     for entry in entries {
+        file_models.retain(|existing_id, _| !existing_id.eq_ignore_ascii_case(&entry.model_id));
         file_models.insert(entry.model_id.clone(), entry.clone());
     }
     file.models = file_models.into_values().collect();
-    file.deleted_model_ids
-        .retain(|model_id| !updated_ids.contains(model_id));
+    file.deleted_model_ids.retain(|model_id| {
+        !updated_ids
+            .iter()
+            .any(|updated_id| updated_id.eq_ignore_ascii_case(model_id))
+    });
 
     let mut conn = lock_conn!(db.conn);
     let transaction = conn.transaction()?;
@@ -606,9 +617,13 @@ pub fn update_model_pricing(db: &Database, entry: ModelPricingInfo) -> Result<us
         let file = load_or_create_file_unlocked()?;
         persist_pricing_batch_unlocked(db, file, std::slice::from_ref(&entry))?
     };
-    if changed > 0 {
-        let model_id = entry.model_id;
-        if let Err(error) = db.backfill_missing_usage_costs_for_model(&model_id) {
+    let model_id = entry.model_id;
+    match db.backfill_missing_usage_costs_for_model(&model_id) {
+        Ok(updated) if updated > 0 => {
+            crate::usage_events::notify_log_recorded();
+        }
+        Ok(_) => {}
+        Err(error) => {
             log::warn!("模型定价更新后回填历史用量成本失败 (model_id={model_id}): {error}");
         }
     }
@@ -1184,5 +1199,181 @@ mod tests {
         let err =
             decode_models_dev_body(Some("gzip"), compressed, "models.dev").expect_err("too large");
         assert!(err.contains("Failed to decompress models.dev response"));
+    }
+
+    #[test]
+    #[serial]
+    fn update_model_pricing_backfills_raw_prefixed_and_colon_tagged_logs() {
+        with_test_home(|db, _path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                for (req_id, model) in [
+                    ("req-raw-slash", "kimi/kimi-1218-preview"),
+                    ("req-raw-colon", "qwen3:32b"),
+                ] {
+                    conn.execute(
+                        "INSERT INTO proxy_request_logs (
+                            request_id, provider_id, app_type, model, request_model,
+                            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                            input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                            cache_creation_cost_usd, total_cost_usd, latency_ms,
+                            status_code, created_at, data_source
+                        ) VALUES (
+                            ?1, 'test-provider', 'kimi', ?2, ?2,
+                            1000000, 500000, 0, 0,
+                            '0', '0', '0', '0', '0', 100, 200, 1, 'kimi_session'
+                        )",
+                        params![req_id, model],
+                    )
+                    .expect("insert unpriced raw model log");
+                }
+            }
+
+            crate::usage_events::take_test_notify_count();
+            update_model_pricing(
+                db,
+                ModelPricingInfo {
+                    model_id: "kimi/kimi-1218-preview".to_string(),
+                    display_name: "Kimi 1218 Preview".to_string(),
+                    input_cost_per_million: "1".to_string(),
+                    output_cost_per_million: "4".to_string(),
+                    cache_read_cost_per_million: "0".to_string(),
+                    cache_creation_cost_per_million: "0".to_string(),
+                },
+            )
+            .expect("save slash pricing");
+            assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+
+            update_model_pricing(
+                db,
+                ModelPricingInfo {
+                    model_id: "qwen3:32b".to_string(),
+                    display_name: "Qwen3 32B".to_string(),
+                    input_cost_per_million: "2".to_string(),
+                    output_cost_per_million: "6".to_string(),
+                    cache_read_cost_per_million: "0".to_string(),
+                    cache_creation_cost_per_million: "0".to_string(),
+                },
+            )
+            .expect("save colon pricing");
+            assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+
+            let conn = db.conn.lock().expect("lock test database");
+            let slash_total: String = conn
+                .query_row(
+                    "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = 'req-raw-slash'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("query slash total");
+            let colon_total: String = conn
+                .query_row(
+                    "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = 'req-raw-colon'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("query colon total");
+            assert_eq!(slash_total, "3.000000");
+            assert_eq!(colon_total, "5.000000");
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn update_model_pricing_replaces_case_variant_zero_cost_row_and_backfills() {
+        with_test_home(|db, path| {
+            {
+                let conn = db.conn.lock().expect("lock test database");
+                conn.execute(
+                    "INSERT INTO model_pricing (
+                        model_id, display_name, input_cost_per_million, output_cost_per_million,
+                        cache_read_cost_per_million, cache_creation_cost_per_million
+                    ) VALUES ('custom-case-flash', 'Zero', '0', '0', '0', '0')",
+                    [],
+                )
+                .expect("insert lowercase zero-cost row");
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                        cache_creation_cost_usd, total_cost_usd, latency_ms,
+                        status_code, created_at, data_source
+                    ) VALUES (
+                        'req-case-dup', 'test-provider', 'claude', 'Custom-Case-Flash', 'Custom-Case-Flash',
+                        1000000, 0, 0, 0, '0', '0', '0', '0', '0', 100, 200, 1, 'proxy'
+                    )",
+                    [],
+                )
+                .expect("insert unpriced mixed-case log");
+            }
+
+            // 先写一条小写覆盖记录到文件，确保文件侧也做大小写去重
+            update_model_pricing(
+                db,
+                ModelPricingInfo {
+                    model_id: "custom-case-flash".to_string(),
+                    display_name: "Zero".to_string(),
+                    input_cost_per_million: "0".to_string(),
+                    output_cost_per_million: "0".to_string(),
+                    cache_read_cost_per_million: "0".to_string(),
+                    cache_creation_cost_per_million: "0".to_string(),
+                },
+            )
+            .expect("seed lowercase override");
+
+            crate::usage_events::take_test_notify_count();
+            update_model_pricing(
+                db,
+                ModelPricingInfo {
+                    model_id: "Custom-Case-Flash".to_string(),
+                    display_name: "Custom Case Flash".to_string(),
+                    input_cost_per_million: "1.5".to_string(),
+                    output_cost_per_million: "3".to_string(),
+                    cache_read_cost_per_million: "0".to_string(),
+                    cache_creation_cost_per_million: "0".to_string(),
+                },
+            )
+            .expect("replace with mixed-case pricing");
+            assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+
+            let conn = db.conn.lock().expect("lock test database");
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM model_pricing WHERE model_id = 'custom-case-flash' COLLATE NOCASE",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("count case-insensitive rows");
+            assert_eq!(count, 1);
+            let stored_id: String = conn
+                .query_row(
+                    "SELECT model_id FROM model_pricing WHERE model_id = 'custom-case-flash' COLLATE NOCASE",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("query stored id");
+            assert_eq!(stored_id, "Custom-Case-Flash");
+            let total_cost: String = conn
+                .query_row(
+                    "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = 'req-case-dup'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("query backfilled cost");
+            assert_eq!(total_cost, "1.500000");
+            drop(conn);
+
+            let file: ModelPricingFile =
+                serde_json::from_slice(&fs::read(path).expect("read pricing file"))
+                    .expect("parse pricing file");
+            let matching_file_rows: Vec<_> = file
+                .models
+                .iter()
+                .filter(|entry| entry.model_id.eq_ignore_ascii_case("custom-case-flash"))
+                .collect();
+            assert_eq!(matching_file_rows.len(), 1);
+            assert_eq!(matching_file_rows[0].model_id, "Custom-Case-Flash");
+        });
     }
 }
