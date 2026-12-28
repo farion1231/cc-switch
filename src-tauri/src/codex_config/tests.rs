@@ -1657,12 +1657,8 @@ wire_api = "responses"
 
 #[test]
 fn deepseek_host_native_catalog_mirrors_official_entries() {
-    // DeepSeek publishes an official Codex models.json (freeform
-    // apply_patch + GPT-5 harness + low/high/max reasoning levels). For a
-    // deepseek.com native provider the generated catalog must mirror it
-    // verbatim instead of the stripped neutral template — the harness
-    // tells the model to use apply_patch, so stripping the tool while
-    // keeping the harness would be self-inconsistent.
+    // The DeepSeek native provider carries the bundled harness and tool
+    // declarations into the generated catalog.
     let settings = json!({
         "modelCatalog": {
             "models": [
@@ -1694,9 +1690,11 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         flash
             .get("base_instructions")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-5")),
-        "official GPT-5 harness must survive verbatim"
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the official Flash harness must survive catalog generation"
     );
+    assert_eq!(flash["tool_mode"], json!("code_mode_only"));
+    assert_eq!(flash["minimal_client_version"], json!("0.164.0"));
     let efforts: Vec<&str> = flash["supported_reasoning_levels"]
         .as_array()
         .expect("official reasoning levels array")
@@ -1704,9 +1702,7 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         .filter_map(|level| level.get("effort").and_then(|v| v.as_str()))
         .collect();
     assert_eq!(efforts, vec!["low", "high", "max"]);
-    // DeepSeek has no tool_search support; `true` makes Codex defer MCP
-    // tools behind tool search, so none can ever be called (#6647).
-    assert_eq!(flash.get("supports_search_tool"), Some(&json!(false)));
+    assert_eq!(flash.get("supports_search_tool"), Some(&json!(true)));
     assert_eq!(
         flash.get("web_search_tool_type").and_then(|v| v.as_str()),
         Some("text")
@@ -1723,8 +1719,10 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         Some(&json!(["text", "image"]))
     );
     assert!(
-        flash.get("model_messages").is_some(),
-        "official entries are mirrored verbatim, incl. model_messages"
+        flash["model_messages"]["instructions_template"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the updated Flash instructions template must survive catalog generation"
     );
     // No explicit contextWindow on the row: the official 1m window must
     // survive instead of being clobbered by the 128k default.
@@ -1743,6 +1741,7 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         pro.get("slug").and_then(|v| v.as_str()),
         Some("deepseek-v4-pro")
     );
+    assert_eq!(pro.get("supports_search_tool"), Some(&json!(false)));
     // Explicit user context window override wins…
     assert_eq!(
         pro.get("context_window").and_then(|v| v.as_u64()),
@@ -2028,7 +2027,7 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
     for (model, host) in [
         ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
         ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
-        ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
+        ("LongCat-2.5", "https://api.longcat.chat/openai/v1"),
         // Use an alias to exercise host detection independently of the
         // MiMo model-prefix fallback.
         ("custom-model", "https://api.xiaomimimo.com/v1"),
@@ -3678,7 +3677,8 @@ fn third_party_route_rows_share_the_stack_comp_hash() {
 
 /// #8676：共用 `comp_hash` 的行切换时不压缩，所以按工具协议分组。镜像官方条目的第三方
 /// GPT 行（路由那家和 Stack 成员）保留 code mode，自成一组；direct 行仍是原来的值。
-/// 除 `comp_hash` 外，GPT 行和直连目录里的同一行一致。
+/// GPT 行和直连目录里的同一行一致，`comp_hash` 也一样：聚合切回直连时不会先用直连不认识的
+/// `ccs-` 模型压缩（#10926）。
 #[test]
 fn stack_rows_share_history_only_within_one_tool_protocol() {
     let gpt_settings = json!({ "modelCatalog": { "models": [{ "model": "gpt-6-sol" }] } });
@@ -3724,17 +3724,78 @@ fn stack_rows_share_history_only_within_one_tool_protocol() {
     let mirrored = &direct["models"][0];
     assert_eq!(mirrored["tool_mode"], "code_mode_only");
     for gpt in &models[..2] {
-        assert_eq!(
-            gpt["comp_hash"], "cc-switch-code_mode_only",
-            "{}",
-            gpt["slug"]
-        );
-        for key in ["tool_mode", "supports_search_tool", "model_messages"] {
+        assert_eq!(gpt["comp_hash"], "3000", "{}", gpt["slug"]);
+        for key in [
+            "comp_hash",
+            "tool_mode",
+            "supports_search_tool",
+            "model_messages",
+        ] {
             assert_eq!(gpt[key], mirrored[key], "{} {key}", gpt["slug"]);
         }
     }
     assert!(models[2].get("tool_mode").is_none());
     assert_eq!(models[2]["comp_hash"], "cc-switch");
+}
+
+/// 官方各型号的 `comp_hash` 不同时，第三方路由的 GPT 组仍共用一个值（默认那家的），组内
+/// 切换不压缩（#8485）。官方路由的原生行不动，成员仍用自己的组名，不和官方行同值。
+#[test]
+fn stack_code_mode_group_takes_one_official_comp_hash_only_on_third_party_routes() {
+    let mut official = official_gpt_rows();
+    for row in &mut official {
+        if row["slug"] == "gpt-6" {
+            row["comp_hash"] = json!("3100");
+        }
+    }
+    let settings = |model: &str| json!({ "modelCatalog": { "models": [{ "model": model }] } });
+    let (sol, six) = (settings("gpt-6-sol"), settings("gpt-6"));
+    let ds = settings("deepseek-v4-pro");
+    let row = |settings| CodexCatalogRow {
+        settings,
+        config_text: "",
+        profile: CodexCatalogToolProfile::NativeResponses,
+    };
+    let hashes = |route, member| {
+        let catalog = with_official_models(official.clone(), || {
+            plan_codex_stack_catalog(
+                route,
+                &[CodexStackCatalogMember {
+                    key: "relay",
+                    provider_name: "Relay",
+                    row: row(member),
+                }],
+                false,
+            )
+            .unwrap()
+        });
+        catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["comp_hash"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let third_party = |settings| CodexStackRoute::ThirdParty(row(settings));
+    assert_eq!(hashes(third_party(&sol), &six), ["3000", "3000"]);
+    assert_eq!(hashes(third_party(&six), &sol), ["3100", "3100"]);
+    assert_eq!(hashes(third_party(&ds), &six), ["cc-switch", "3100"]);
+    let native = official
+        .iter()
+        .filter(|row| row["slug"] == "gpt-6-sol")
+        .cloned()
+        .collect();
+    assert_eq!(
+        hashes(
+            CodexStackRoute::Official {
+                native,
+                config_text: "",
+            },
+            &six
+        ),
+        ["3000", "cc-switch-code_mode_only"]
+    );
 }
 
 #[test]
@@ -4599,4 +4660,68 @@ fn read_limited_string_rejects_oversized_file() {
         result.is_err(),
         "file larger than MAX_CODEX_CATALOG_BYTES must be rejected"
     );
+}
+
+#[test]
+fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off() {
+    let settings = json!({ "modelCatalog": { "models": [{ "model": "gemini-4-hydrogen" }] } });
+    for (profile, expected) in [
+        (CodexCatalogToolProfile::GeminiNative, true),
+        (CodexCatalogToolProfile::Anthropic, false),
+        (CodexCatalogToolProfile::NativeResponses, false),
+    ] {
+        let entry = &codex_model_catalog_from_settings(&settings, "", profile)
+            .unwrap()
+            .unwrap()["models"][0];
+        assert_eq!(
+            entry["supports_search_tool"],
+            json!(expected),
+            "{profile:?}"
+        );
+        assert_eq!(entry["shell_type"], json!("shell_command"));
+        assert!(entry.get("apply_patch_tool_type").is_none());
+
+        let single = codex_single_model_catalog("gemini-4-hydrogen", "", profile).unwrap();
+        assert_eq!(single["models"][0]["supports_search_tool"], json!(expected));
+    }
+
+    let route = json!({ "modelCatalog": { "models": [{ "model": "route-model" }] } });
+    let empty = json!({});
+    let member = |key, config_text, profile| CodexStackCatalogMember {
+        key,
+        provider_name: key,
+        row: CodexCatalogRow {
+            settings: &empty,
+            config_text,
+            profile,
+        },
+    };
+    let stacked = plan_codex_stack_catalog(
+        CodexStackRoute::ThirdParty(CodexCatalogRow {
+            settings: &route,
+            config_text: "model = \"route-model\"\n",
+            profile: CodexCatalogToolProfile::NativeResponses,
+        }),
+        &[
+            member(
+                "gem",
+                "model = \"gemini-4-hydrogen\"\n",
+                CodexCatalogToolProfile::GeminiNative,
+            ),
+            member(
+                "anth",
+                "model = \"claude-opus-5-6\"\n",
+                CodexCatalogToolProfile::Anthropic,
+            ),
+        ],
+        false,
+    )
+    .unwrap();
+    let flags: Vec<bool> = stacked["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["supports_search_tool"].as_bool().unwrap())
+        .collect();
+    assert_eq!(flags, vec![false, true, false]);
 }

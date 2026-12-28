@@ -202,6 +202,9 @@ export function GrokBuildProviderForm({
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialData?.meta?.billingMultiplier ?? "",
   );
+  const [peakPricing, setPeakPricing] = useState(
+    initialData?.meta?.peakPricing,
+  );
   const [headersOverride, setHeadersOverride] = useState(
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -284,19 +287,6 @@ export function GrokBuildProviderForm({
   }, [isSubmitting, onSubmittingChange]);
 
   // Grok Build 预设已不含 cn_official（国产官方直连无法在 Grok CLI 使用）
-  const presetCategoryLabels = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
-
   const speedTestEndpoints = useMemo(() => {
     const urls = new Set<string>();
     const add = (url?: string) => {
@@ -477,6 +467,7 @@ export function GrokBuildProviderForm({
       codexChatReasoning,
       customUserAgent: customUserAgent.trim() || undefined,
       billingMultiplier: billingMultiplier.trim() || undefined,
+      peakPricing,
       localProxyRequestOverrides: requestOverrides.overrides,
       upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
       maxOutputTokens:
@@ -506,9 +497,7 @@ export function GrokBuildProviderForm({
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={grokPresetEntries}
-      presetCategoryLabels={presetCategoryLabels}
       onPresetChange={handlePresetChange}
-      category={category}
     />
   );
 
@@ -605,6 +594,8 @@ export function GrokBuildProviderForm({
                 customUserAgent={customUserAgent}
                 billingMultiplier={billingMultiplier}
                 onBillingMultiplierChange={setBillingMultiplier}
+                peakPricing={peakPricing}
+                onPeakPricingChange={setPeakPricing}
                 onCustomUserAgentChange={setCustomUserAgent}
                 localProxyHeadersOverride={headersOverride}
                 onLocalProxyHeadersOverrideChange={setHeadersOverride}

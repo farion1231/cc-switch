@@ -153,7 +153,8 @@ fn native_auth(app: &AppType, settings: &Value) -> Result<Value, AppError> {
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => return Err(unsupported()),
+        | AppType::Qoder
+        | AppType::StepCode => return Err(unsupported()),
     })
 }
 
@@ -192,7 +193,8 @@ fn inline_key(app: &AppType, settings: &Value) -> Result<Option<String>, AppErro
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => return Err(unsupported()),
+        | AppType::Qoder
+        | AppType::StepCode => return Err(unsupported()),
     })
 }
 

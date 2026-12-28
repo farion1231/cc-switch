@@ -1984,4 +1984,100 @@ describe("AppsPage install commands", () => {
       platform.mockRestore();
     }
   });
+
+  it("keeps update for a selected npm copy when only the PATH default is manual", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const winget = {
+        path: "C:/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe",
+        source: "winget",
+        version: "2.1.0",
+      };
+      const npm = {
+        path: "C:/npm/claude.cmd",
+        source: "npm",
+        version: "2.1.0",
+        is_path_default: false,
+      };
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) =>
+          result.name === "claude"
+            ? {
+                ...result,
+                env_type: "windows",
+                version: "2.1.0",
+                latest_version: "2.1.5",
+                manual_update_only: true,
+              }
+            : result,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "claude"
+                ? {
+                    unmanaged: true,
+                    installs: [candidate(null, winget), candidate(null, npm)],
+                  }
+                : {},
+            ),
+          ),
+      );
+      mocks.getToolInstallationUpdates.mockImplementation(
+        async (tool: string) =>
+          tool === "claude"
+            ? [winget, npm].map((install) => ({
+                installation: {
+                  is_path_default: true,
+                  ...install,
+                  real_path: install.path,
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                },
+                real_path: install.path,
+                package_version: null,
+                latest_version: "2.1.5",
+                update_blocked_by_node: null,
+                plan:
+                  install === npm
+                    ? {
+                        tool: "claude",
+                        source: "npm",
+                        command: "npm i -g @anthropic-ai/claude-code@latest",
+                        path: npm.path,
+                        real_path: npm.path,
+                      }
+                    : null,
+              }))
+            : [],
+      );
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        path: npm.path,
+        selected_path: npm.path,
+        selected_real_path: npm.path,
+        disabled_paths: [],
+        selection: "explicit",
+      });
+
+      await renderApps();
+
+      const row = card("Claude Code");
+      expect(
+        await row.findByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeEnabled();
+      expect(
+        row.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
+  });
 });

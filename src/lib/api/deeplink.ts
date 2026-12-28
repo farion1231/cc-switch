@@ -24,7 +24,8 @@ export interface DeepLinkImportRequest {
     | "dsh"
     | "omp"
     | "workbuddy"
-    | "zcode";
+    | "zcode"
+    | "stepcode";
   name?: string;
   enabled?: boolean;
 

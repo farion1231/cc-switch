@@ -1,4 +1,5 @@
-//! OpenCode gateway session affinity (`x-opencode-session`).
+//! Session ids for gateways that reject requests without one: OpenCode
+//! (`x-opencode-session`) and Command Code (`commandcode-session-id`).
 
 use super::*;
 
@@ -11,12 +12,29 @@ use super::*;
 /// headers the gateway recognises, Claude Desktop does not - the proxy fills
 /// the gap (see the injection site in `forward`).
 pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
-    upstream_host
+    host_is_in_domain(upstream_host, "opencode.ai")
+}
+
+/// Whether the upstream is Command Code's Provider API (`commandcode.ai`).
+///
+/// Since 2026-12-23 it answers GOAT / Pro / Max plan requests that carry no
+/// session id with `400 session_id_required`
+/// (<https://commandcode.ai/docs/provider>).
+pub(super) fn is_command_code_upstream(upstream_host: Option<&str>) -> bool {
+    host_is_in_domain(upstream_host, "commandcode.ai")
+}
+
+/// Whether `authority` (with or without a port) is `domain` or a subdomain of it.
+fn host_is_in_domain(authority: Option<&str>, domain: &str) -> bool {
+    authority
         .map(|host| {
             let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
             host.trim_matches(['[', ']']).to_ascii_lowercase()
         })
-        .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+        .is_some_and(|host| {
+            host.strip_suffix(domain)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+        })
 }
 
 /// Derive a session id that stays **stable within one conversation**: a digest
@@ -55,14 +73,19 @@ pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
 /// A stable session header the client already sends and the gateway recognises
 /// natively (Claude Code, Codex). Checked before deriving an id of our own.
 pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
-    [
-        "x-claude-code-session-id",
-        "session-id",
-        "session_id",
-        "x-session-id",
-    ]
-    .iter()
-    .find_map(|name| {
+    first_non_blank_header(
+        headers,
+        &[
+            "x-claude-code-session-id",
+            "session-id",
+            "session_id",
+            "x-session-id",
+        ],
+    )
+}
+
+fn first_non_blank_header<'a>(headers: &'a http::HeaderMap, names: &[&str]) -> Option<&'a str> {
+    names.iter().find_map(|name| {
         headers
             .get(*name)?
             .to_str()
@@ -72,10 +95,37 @@ pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
     })
 }
 
-/// Pick the value for `x-opencode-session`, most stable identity first: a native
+/// Every header Command Code reads a session id from
+/// (<https://commandcode.ai/docs/provider#headers-accepted>).
+pub(super) const COMMAND_CODE_SESSION_HEADERS: &[&str] = &[
+    "commandcode-session-id",
+    "x-claude-code-session-id",
+    "session-id",
+    "session_id",
+    "x-session-affinity",
+    "x-deepseek-harness-session-id",
+    "agent-session-id",
+    "x-session-id",
+];
+
+/// Add `commandcode-session-id` when the finished outbound headers carry no
+/// session id Command Code recognises. Claude Code and Codex send their own, so
+/// their requests stay untouched. What still needs one is Claude Desktop's
+/// availability probe, and Codex converted to Anthropic, whose session headers
+/// are stripped on the way out.
+pub(super) fn fill_command_code_session(outbound: &mut http::HeaderMap, session: Option<String>) {
+    if first_non_blank_header(outbound, COMMAND_CODE_SESSION_HEADERS).is_some() {
+        return;
+    }
+    if let Some(value) = session.and_then(|id| http::HeaderValue::from_str(&id).ok()) {
+        outbound.insert("commandcode-session-id", value);
+    }
+}
+
+/// Pick the session id to send, most stable identity first: a native
 /// session header the client already sends, the client-provided session id, the
 /// conversation fingerprint, then the generated id.
-pub(super) fn pick_opencode_session<'a>(
+pub(super) fn pick_gateway_session<'a>(
     native: Option<&'a str>,
     client_provided: Option<&'a str>,
     fingerprint: Option<&'a str>,
