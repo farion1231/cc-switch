@@ -32,6 +32,7 @@ const ERROR_TAIL_LINES: usize = 16;
 const ERROR_TAIL_CHARS: usize = 1200;
 
 /// 一份转录的工具行，按消息下标升序（不读外部全文；单测与无来源场景使用）。
+#[cfg(test)]
 pub fn tool_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
     tool_rows_with_source(messages, None)
 }

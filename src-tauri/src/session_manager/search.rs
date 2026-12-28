@@ -3063,9 +3063,12 @@ fn hold_index<'a>(
     );
     let needs_open = {
         let guard = slot.lock_recover();
-        guard
-            .as_ref()
-            .is_none_or(|existing| existing.path.as_deref() != Some(path))
+        guard.as_ref().is_none_or(|existing| {
+            existing
+                .path
+                .as_deref()
+                .is_some_and(|opened| opened != path)
+        })
     };
     let exclusive = if needs_open {
         drop(shared.take());
@@ -3085,11 +3088,12 @@ fn hold_index<'a>(
         exclusive,
     };
     gate()?;
-    if held
-        .slot
-        .as_ref()
-        .is_none_or(|existing| existing.path.as_deref() != Some(path))
-    {
+    if held.slot.as_ref().is_none_or(|existing| {
+        existing
+            .path
+            .as_deref()
+            .is_some_and(|opened| opened != path)
+    }) {
         *held.slot = None;
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
