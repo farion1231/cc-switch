@@ -57,6 +57,7 @@
     "https://ark.cn-beijing.volces.com/api/v3": null,
     "https://opencode.ai/zen/go/v1": "opencode_go",
     "https://opencode.ai/inference/go/anthropic": "opencode_go",
+    "https://opencode.ai/inference/go/openai/v1": "opencode_go",
     "https://opencode.ai/zen/v1": null,
     "https://api.commandcode.ai/provider": "command_code",
     "https://api.commandcode.ai/provider/v1": "command_code",
@@ -69,6 +70,19 @@
     "https://token-plan-cn.xiaomimimo.com/anthropic": "mimo",
     "https://token-plan-cn.xiaomimimo.com/v1": "mimo",
     "https://api.xiaomimimo.com/anthropic": null,
+    "https://api.openkodo.ai": "openkodo",
+    "https://api.openkodo.ai/v1": "openkodo",
+    "https://api.openkodo.dev/v1": "openkodo",
+    "https://openkodo.ai": null,
+    "https://relay.example.com/api.openkodo.ai/v1": null,
+    "https://api.stepfun.com/step_plan": "stepfun",
+    "https://api.stepfun.com/step_plan/v1": "stepfun",
+    "https://api.stepfun.ai/step_plan": "stepfun",
+    "https://api.stepfun.ai/step_plan/v1": "stepfun",
+    "HTTPS://API.STEPFUN.AI/STEP_PLAN/v1": "stepfun",
+    "https://api.stepfun.com/v1": null,
+    "https://api.stepfun.ai/v1": null,
+    "https://api.stepfun.com.evil.example/step_plan/v1": null,
     "https://api.openai.com/v1": null,
     "https://api.kimi.com:443/coding/v1": "kimi",
     "https://opencode.ai./zen/go": "opencode_go",
@@ -111,6 +125,28 @@
     "wss://api.deepseek.com/v1": "deepseek",
     "https://api.openai.com/v1": null
   },
+  "peakPricingByUrl": {
+    "https://api.deepseek.com/anthropic": true,
+    "HTTPS://API.DEEPSEEK.COM": true,
+    "https://dashscope.aliyuncs.com/apps/anthropic": true,
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1": true,
+    "https://api.minimax.cn/v1": true,
+    "https://api.minimaxi.com/anthropic": true,
+    "https://api.minimax.io/anthropic": true,
+    "https://api.cline.bot/api/v1": true,
+    "https://ollama.com": true,
+    "https://api.commandcode.ai/provider/v1": true,
+    "https://opencode.ai/zen/go": true,
+    "https://opencode.ai/inference/go/anthropic": true,
+    "https://opencode.ai/zen/v1": false,
+    "https://opencode.ai/inference/v1": false,
+    "https://aihubmix.com/v1": false,
+    "https://ark.cn-beijing.volces.com/api/v3": false,
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic": false,
+    "http://localhost:11434": false,
+    "https://ollama.com.example.com/v1": false,
+    "https://relay.example.com/api.deepseek.com": false
+  },
   "kimiMonthlyTiers": [
     "kimi_monthly_total",
     "kimi_monthly_code"
@@ -149,7 +185,8 @@
     "workbuddy": null,
     "codebuddy": null,
     "zcode": null,
-    "qoder": null
+    "qoder": null,
+    "stepcode": null
   },
   "userAgentValid": {
     "": true,
@@ -193,7 +230,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -225,7 +263,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -257,7 +296,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -289,7 +329,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -321,7 +362,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -356,7 +398,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -391,7 +434,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -423,7 +467,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     },
     {
@@ -456,7 +501,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "stepcode": false
       }
     }
   ],
@@ -482,7 +528,8 @@
         "workbuddy",
         "codebuddy",
         "zcode",
-        "qoder"
+        "qoder",
+        "stepcode"
       ]
     },
     {
@@ -504,6 +551,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "stepcode",
         "grokbuild",
         "opencode",
         "openclaw",
@@ -525,6 +573,7 @@
         "codex",
         "zcode",
         "qoder",
+        "stepcode",
         "gemini",
         "grokbuild",
         "opencode",
@@ -558,6 +607,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "stepcode",
         "claude-desktop",
         "codex",
         "gemini",
@@ -571,5 +621,16 @@
         "dsh"
       ]
     }
+  ],
+  "features": [
+    "mcp",
+    "skills",
+    "prompts",
+    "plugins",
+    "sessions",
+    "auth",
+    "usage",
+    "routing",
+    "stack"
   ]
 }

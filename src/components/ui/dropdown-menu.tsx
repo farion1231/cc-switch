@@ -150,7 +150,7 @@ const DropdownMenuContent = React.forwardRef<
           sideOffset={sideOffset}
           className={cn(
             MENU_CONTENT_CLASS,
-            "overflow-hidden",
+            "max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto overflow-x-hidden",
             OVERLAY_MOTION_CLASS,
             className,
           )}

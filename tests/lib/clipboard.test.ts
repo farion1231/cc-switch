@@ -13,6 +13,7 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 }));
 
 import { copyText } from "@/lib/clipboard";
+import { copyText as copyPromptText } from "@/components/prompts/promptUtils";
 
 const writeTextMock = vi.fn();
 
@@ -61,5 +62,17 @@ describe("copyText", () => {
     invokeMock.mockRejectedValue(new Error("native failed"));
     writeTextMock.mockRejectedValue(new Error("web failed"));
     await expect(copyText("x")).rejects.toThrow("web failed");
+  });
+
+  it("routes promptUtils copyText through the native clipboard helper", async () => {
+    await expect(copyPromptText("prompt body")).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("copy_text_to_clipboard", {
+      text: "prompt body",
+    });
+    expect(writeTextMock).not.toHaveBeenCalled();
+
+    invokeMock.mockRejectedValueOnce(new Error("native failed"));
+    writeTextMock.mockRejectedValueOnce(new Error("web failed"));
+    await expect(copyPromptText("prompt body")).resolves.toBe(false);
   });
 });

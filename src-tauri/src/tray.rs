@@ -1,9 +1,9 @@
 //! 托盘菜单（v7）
 //!
 //! 结构：问题区（出问题才有）→ 反馈行（托盘里刚做完要重启才生效的操作）→ 打开 CC Switch →
-//! 切换式应用的子菜单（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build；在「应用」页
-//! 隐藏的不列）→ 轻量模式 → 打开官方网站 / 退出 CC Switch。累加式应用（OpenCode / OpenClaw /
-//! Hermes / Pi / MiniMax Code）不进托盘；托盘里不切模式、不启停路由服务。
+//! 切换式和累加式应用的子菜单（共 19 个，`TRAY_APPS`；在「应用」页隐藏的不列，累加式应用
+//! 使用 `TrayMode::Additive`）→ 轻量模式 → 打开官方网站 / 退出 CC Switch。
+//! 托盘里不切模式、不启停路由服务。
 //!
 //! 分三层：`collect_*` 从数据库和设备状态读出快照，`build_menu_model` 把快照变成纯数据的菜单
 //! 模型（单测覆盖这一层），`attach_*` 把模型挂到 Tauri 原生菜单上。
@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::provider::{PaceWindow, Provider};
+use crate::provider::{PaceWindow, Provider, RemainingKind};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
@@ -39,14 +39,17 @@ pub const TRAY_ID: &str = "cc-switch";
 /// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
 /// Antigravity 沿用供应商卡片切换。
 pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
+    // 不看启用：这是候选清单，实际列哪些由 `shown_tray_apps` 按启用和显示过滤
     std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+/// 托盘实际显示的应用：应用页里启用着、也没从侧栏隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
     let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     AppType::ordered(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .filter(|app| {
+            TRAY_APPS.contains(app) && settings.manages(app) && visible_apps.is_visible(app)
+        })
         .collect()
 }
 
@@ -66,7 +69,7 @@ static TRAY_SECTION_SUBMENUS: LazyLock<Mutex<HashMap<AppType, Submenu<tauri::Wry
 
 // ─── 文案 ────────────────────────────────────────────────────────────────────
 
-/// 托盘菜单文本（四语）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
+/// 托盘菜单文本（八语：zh/zh-TW/en/de/ja/ko/ru/tr）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
 ///
 /// 模板占位：`{app}` `{name}` `{port}` `{mode}` `{reason}` `{count}` `{value}` `{when}`；
 /// 档名用 `{label}`，中文模板用 `{labelSp}`（档名以字母数字结尾时自动补一个空格）。
@@ -110,6 +113,7 @@ pub struct TrayTexts {
     pub problem_service_down: &'static str,
     pub problem_attach_failed: &'static str,
     pub problem_switch_failed: &'static str,
+    pub problem_desktop_not_synced: &'static str,
     pub problem_more: &'static str,
     /// 出问题时托盘图标的悬停提示：`{problem}` 是问题区第一条
     pub tooltip_problem: &'static str,
@@ -144,6 +148,8 @@ pub struct TrayTexts {
     pub tier_used: &'static str,
     pub tier_used_up: &'static str,
     pub balance: &'static str,
+    pub remaining_limit: &'static str,
+    pub key_used: &'static str,
     pub plan_expired: &'static str,
     pub used_amount: &'static str,
     pub quota_failed: &'static str,
@@ -157,6 +163,8 @@ pub struct TrayTexts {
     pub date_format: &'static str,
     /// 按档的额度写已用百分比（设置里「额度显示」选了已用）；不是文案，跟着文案一起传下去
     pub quota_used: bool,
+    /// 是否展示额度时间进度提示（设置里「显示额度消耗节奏」，默认开）
+    pub show_quota_pace: bool,
 }
 
 /// 将系统区域标识映射为托盘支持的语言码。
@@ -238,6 +246,7 @@ impl TrayTexts {
                 problem_attach_failed:
                     "{app}: {mode} couldn't reconnect at startup; back to direct",
                 problem_switch_failed: "{app} didn't switch: {reason}",
+                problem_desktop_not_synced: "{app} switched, but its desktop app didn't: {reason}",
                 problem_more: "{count} more issues — open CC Switch to see them",
                 tooltip_problem: "CC Switch · Needs attention: {problem}",
                 feedback_switched: "{app} switched to {name}. Restart {app} to apply",
@@ -270,6 +279,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% used",
                 tier_used_up: "{label} used up",
                 balance: "Balance {value}",
+                remaining_limit: "Key left {value}",
+                key_used: "Used {value}",
                 plan_expired: "Plan expired",
                 used_amount: "Used {value}",
                 quota_failed: "Quota unavailable",
@@ -280,6 +291,7 @@ impl TrayTexts {
                 reset_at_time: "{label} quota resets at {when}",
                 date_format: "%b %-d",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ko" => Self {
                 show_main: "CC Switch 열기",
@@ -308,6 +320,7 @@ impl TrayTexts {
                 problem_service_down: "라우팅 서비스가 실행 중이 아닙니다 (포트 {port})",
                 problem_attach_failed: "{app}: 이전 {mode} 연결에 실패하여 직접 연결로 돌아갔습니다",
                 problem_switch_failed: "{app} 전환 실패: {reason}",
+                problem_desktop_not_synced: "{app}은(는) 전환되었지만 데스크톱 앱은 전환되지 않음: {reason}",
                 problem_more: "문제 {count}개 더 있음 — CC Switch에서 확인하세요",
                 tooltip_problem: "CC Switch · 확인 필요: {problem}",
                 feedback_switched: "{app}의 공급자가 {name}(으)로 전환되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
@@ -339,6 +352,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% 사용",
                 tier_used_up: "{label} 소진됨",
                 balance: "잔액 {value}",
+                remaining_limit: "남은 한도 {value}",
+                key_used: "사용됨 {value}",
                 plan_expired: "요금제 만료됨",
                 used_amount: "{value} 사용",
                 quota_failed: "할당량 조회 실패",
@@ -349,6 +364,7 @@ impl TrayTexts {
                 reset_at_time: "{when}에 {label} 할당량 초기화",
                 date_format: "%-m월 %-d일",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "de" => Self {
                 show_main: "CC Switch öffnen",
@@ -378,6 +394,7 @@ impl TrayTexts {
                 problem_attach_failed:
                     "{app}: {mode} konnte beim Start nicht wieder verbunden werden; zurück auf Direkt",
                 problem_switch_failed: "{app} wurde nicht umgeschaltet: {reason}",
+                problem_desktop_not_synced: "{app} umgeschaltet, die Desktop-App aber nicht: {reason}",
                 problem_more: "{count} weitere Probleme – zum Ansehen CC Switch öffnen",
                 tooltip_problem: "CC Switch · Erfordert Aufmerksamkeit: {problem}",
                 feedback_switched: "{app} auf {name} umgeschaltet. {app} neu starten, um es zu übernehmen",
@@ -410,6 +427,8 @@ impl TrayTexts {
                 tier_used: "{label}: {value} % verbraucht",
                 tier_used_up: "{label}: aufgebraucht",
                 balance: "Guthaben {value}",
+                remaining_limit: "Restlimit {value}",
+                key_used: "Verbraucht {value}",
                 plan_expired: "Tarif abgelaufen",
                 used_amount: "{value} verbraucht",
                 quota_failed: "Kontingent unbekannt",
@@ -420,6 +439,7 @@ impl TrayTexts {
                 reset_at_time: "Kontingent {label} wird um {when} zurückgesetzt",
                 date_format: "%-d.%-m.",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ru" => Self {
                 show_main: "Открыть CC Switch",
@@ -448,6 +468,7 @@ impl TrayTexts {
                 problem_service_down: "Служба маршрутизации не запущена (порт {port})",
                 problem_attach_failed: "{app}: не удалось переподключить {mode} при запуске; включено прямое подключение",
                 problem_switch_failed: "{app} не переключился: {reason}",
+                problem_desktop_not_synced: "{app} переключён, а настольное приложение — нет: {reason}",
                 problem_more: "Ещё проблем: {count} — откройте CC Switch, чтобы посмотреть",
                 tooltip_problem: "CC Switch · Требует внимания: {problem}",
                 feedback_switched: "{app} переключён на {name}. Перезапустите {app}, чтобы применить",
@@ -479,6 +500,8 @@ impl TrayTexts {
                 tier_used: "{label}: использовано {value}%",
                 tier_used_up: "{label}: исчерпано",
                 balance: "Баланс {value}",
+                remaining_limit: "Осталось {value}",
+                key_used: "Потрачено {value}",
                 plan_expired: "Срок плана истёк",
                 used_amount: "Использовано {value}",
                 quota_failed: "Квота недоступна",
@@ -489,6 +512,7 @@ impl TrayTexts {
                 reset_at_time: "Квота {label} сбросится в {when}",
                 date_format: "%d.%m",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "tr" => Self {
                 show_main: "CC Switch'i aç",
@@ -517,6 +541,7 @@ impl TrayTexts {
                 problem_service_down: "Yönlendirme hizmeti çalışmıyor (port {port})",
                 problem_attach_failed: "{app}: {mode} başlangıçta yeniden bağlanamadı; doğrudan bağlantıya dönüldü",
                 problem_switch_failed: "{app} geçiş yapamadı: {reason}",
+                problem_desktop_not_synced: "{app} geçiş yaptı, masaüstü uygulaması yapamadı: {reason}",
                 problem_more: "{count} sorun daha var — görmek için CC Switch'i açın",
                 tooltip_problem: "CC Switch · İlgilenilmesi gerekiyor: {problem}",
                 feedback_switched: "{app}, {name} sağlayıcısına geçti. Uygulamak için {app} uygulamasını yeniden başlatın",
@@ -548,6 +573,8 @@ impl TrayTexts {
                 tier_used: "{label} %{value} kullanıldı",
                 tier_used_up: "{label} tükendi",
                 balance: "Bakiye {value}",
+                remaining_limit: "Kalan limit {value}",
+                key_used: "Kullanılan {value}",
                 plan_expired: "Planın süresi doldu",
                 used_amount: "Kullanılan: {value}",
                 quota_failed: "Kota bilgisi alınamıyor",
@@ -558,6 +585,7 @@ impl TrayTexts {
                 reset_at_time: "{label} kotası {when} saatinde sıfırlanır",
                 date_format: "%d.%m",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ja" => Self {
                 show_main: "CC Switch を開く",
@@ -586,6 +614,7 @@ impl TrayTexts {
                 problem_service_down: "ルーティングサービスが動いていません（ポート {port}）",
                 problem_attach_failed: "{app}：前回の{mode}に再接続できず、直接接続に戻りました",
                 problem_switch_failed: "{app} を切り替えられませんでした：{reason}",
+                problem_desktop_not_synced: "{app} は切り替わりましたが、デスクトップアプリは切り替わっていません：{reason}",
                 problem_more:
                     "ほかに {count} 件の問題があります。CC Switch を開いて確認してください",
                 tooltip_problem: "CC Switch · 対応が必要：{problem}",
@@ -619,6 +648,8 @@ impl TrayTexts {
                 tier_used: "{label} 使用済み {value}%",
                 tier_used_up: "{label} 使い切り",
                 balance: "残高 {value}",
+                remaining_limit: "残り上限 {value}",
+                key_used: "使用済み {value}",
                 plan_expired: "プラン期限切れ",
                 used_amount: "使用 {value}",
                 quota_failed: "残量を取得できません",
@@ -629,6 +660,7 @@ impl TrayTexts {
                 reset_at_time: "{label}の枠は {when} にリセット",
                 date_format: "%-m月%-d日",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "zh-TW" => Self {
                 show_main: "開啟 CC Switch",
@@ -657,6 +689,7 @@ impl TrayTexts {
                 problem_service_down: "路由服務沒在執行（連接埠 {port}）",
                 problem_attach_failed: "{app}：上次的{mode}沒能接上，已回到直連",
                 problem_switch_failed: "{app} 沒切換成功：{reason}",
+                problem_desktop_not_synced: "{app} 已切換，桌面版沒有跟著切換：{reason}",
                 problem_more: "還有 {count} 個問題，開啟 CC Switch 查看",
                 tooltip_problem: "CC Switch · 需要處理：{problem}",
                 feedback_switched: "{app} 已切換到 {name}，重新啟動 {app} 後生效",
@@ -688,6 +721,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "餘額 {value}",
+                remaining_limit: "Key 剩餘 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "方案已過期",
                 used_amount: "已使用 {value}",
                 quota_failed: "額度查詢失敗",
@@ -698,6 +733,7 @@ impl TrayTexts {
                 reset_at_time: "{labelSp}額度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
                 quota_used: false,
+                show_quota_pace: true,
             },
             _ => Self {
                 show_main: "打开 CC Switch",
@@ -726,6 +762,7 @@ impl TrayTexts {
                 problem_service_down: "路由服务没在运行（端口 {port}）",
                 problem_attach_failed: "{app}：上次的{mode}没能接上，已回到直连",
                 problem_switch_failed: "{app} 没切换成功：{reason}",
+                problem_desktop_not_synced: "{app} 已切换，桌面端没有跟着切换：{reason}",
                 problem_more: "还有 {count} 个问题，打开 CC Switch 查看",
                 tooltip_problem: "CC Switch · 需要处理：{problem}",
                 feedback_switched: "{app} 已切换到 {name}，重启 {app} 后生效",
@@ -757,6 +794,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "余额 {value}",
+                remaining_limit: "Key 剩余 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "套餐已过期",
                 used_amount: "已使用 {value}",
                 quota_failed: "额度查询失败",
@@ -767,6 +806,7 @@ impl TrayTexts {
                 reset_at_time: "{labelSp}额度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
                 quota_used: false,
+                show_quota_pace: true,
             },
         }
     }
@@ -780,6 +820,7 @@ impl TrayTexts {
         };
         Self {
             quota_used: settings.quota_shows_used(),
+            show_quota_pace: settings.tray_shows_quota_pace(),
             ..Self::from_language(language)
         }
     }
@@ -988,8 +1029,10 @@ fn tier_window_seconds(group: TierGroup, tier_name: &str, resets_at: Option<&str
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
     text: String,
-    /// 剩余百分比；余额没有总额时是 `INFINITY`，套餐过期是负数。
-    left: f64,
+    /// 剩余百分比（0–100）；余额、套餐过期、纯已用等没有进度条的为空。
+    left: Option<f64>,
+    /// 是否处于预警 / 用完态（剩余低于 `WARN_BELOW_PERCENT`、余额 ≤ 0、或套餐已过期）。
+    warn: bool,
     /// 档名（重置说明用；余额等没有档名）。
     label: Option<&'static str>,
     /// 托盘面板用的紧凑短档名（`5h`、`7d`、`30d`、`Gemini`、`Claude` 等）。
@@ -997,7 +1040,7 @@ struct QuotaLine {
     resets_at: Option<String>,
     /// 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位为空。
     window_seconds: Option<u64>,
-    /// 要上色的那段数值（还有余额时的金额，照卡片 `balanceLine` 的 `emphasis`）；其余为空。
+    /// 关键数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额）；其余为空。
     emphasis: Option<String>,
 }
 
@@ -1049,7 +1092,8 @@ fn tier_line(
     };
     QuotaLine {
         text,
-        left,
+        left: Some(left),
+        warn: left < WARN_BELOW_PERCENT,
         label: Some(label),
         short_label: Some(short_label),
         resets_at,
@@ -1179,7 +1223,8 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
     if data.is_valid == Some(false) {
         return Some(QuotaLine {
             text: texts.plan_expired.to_string(),
-            left: -1.0,
+            left: None,
+            warn: true,
             label: None,
             short_label: None,
             resets_at: None,
@@ -1224,25 +1269,61 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         ));
     }
     if let Some(remaining) = data.remaining {
-        // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
-        // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
-        let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
+        if data.remaining_kind == Some(RemainingKind::KeyLimit) {
+            let left = total.filter(|total| *total > 0.0).map(|total| {
+                if remaining <= 0.0 {
+                    0.0
+                } else {
+                    (remaining / total * 100.0).clamp(0.0, 100.0)
+                }
+            });
+            let warn = remaining <= 0.0 || left.is_some_and(|pct| pct < WARN_BELOW_PERCENT);
+            let (value, text) = if texts.quota_used {
+                if let Some(used) = data.used.or_else(|| total.map(|total| total - remaining)) {
+                    let value = amount(used, unit);
+                    let text = fill(texts.key_used, &[("value", &value)]);
+                    (value, text)
+                } else {
+                    let value = amount(remaining, unit);
+                    let text = fill(texts.remaining_limit, &[("value", &value)]);
+                    (value, text)
+                }
+            } else {
+                let value = amount(remaining, unit);
+                let text = fill(texts.remaining_limit, &[("value", &value)]);
+                (value, text)
+            };
+            let emphasis = (!warn && left.is_some_and(|pct| pct > 0.0)).then_some(value);
+            return Some(QuotaLine {
+                text,
+                left,
+                warn,
+                label: None,
+                short_label: None,
+                resets_at: None,
+                window_seconds: None,
+                emphasis,
+            });
+        }
+        // 余额不提示「快用完」，只有用完（≤ 0）才算（和卡片 `quotaRules.balanceLine` 一致）；
+        // 用完也照写金额（欠费就是负数，#8812），不画进度条，并保留金额给面板统一右置内联展示。
         let value = amount(remaining, unit);
         let text = fill(texts.balance, &[("value", &value)]);
-        let emphasis = (remaining > 0.0).then_some(value);
         return Some(QuotaLine {
             text,
-            left,
+            left: None,
+            warn: remaining <= 0.0,
             label: None,
             short_label: None,
             resets_at: None,
             window_seconds: None,
-            emphasis,
+            emphasis: Some(value),
         });
     }
     data.used.map(|used| QuotaLine {
         text: fill(texts.used_amount, &[("value", &amount(used, unit))]),
-        left: f64::INFINITY,
+        left: None,
+        warn: false,
         label: None,
         short_label: None,
         resets_at: None,
@@ -1293,7 +1374,7 @@ fn format_script_result(
 fn worst_left(lines: &[QuotaLine]) -> f64 {
     lines
         .iter()
-        .map(|line| line.left)
+        .filter_map(|line| line.left)
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -1337,10 +1418,11 @@ fn quota_note(
     };
     let worst = lines
         .iter()
-        .filter(|line| line.left < WARN_BELOW_PERCENT)
+        .filter(|line| line.left.is_some_and(|left| left < WARN_BELOW_PERCENT))
         .min_by(|a, b| {
             a.left
-                .partial_cmp(&b.left)
+                .unwrap()
+                .partial_cmp(&b.left.unwrap())
                 .unwrap_or(std::cmp::Ordering::Equal)
         })?;
     let label = worst.label?;
@@ -1392,6 +1474,21 @@ fn xai_oauth_account_id(provider: &Provider) -> Option<String> {
         })
 }
 
+/// Codex OAuth 卡（Claude Code、Claude Desktop 等经路由用授权中心 ChatGPT 账号的卡）的额度
+/// 属于哪个账号：绑定的账号，没绑时同卡片（`CodexOauthQuotaFooter`）用授权中心的默认账号。
+/// 卡片查到的额度由 `get_codex_oauth_quota` 按解析出的账号写进托盘缓存（#10548）。
+fn codex_oauth_account_id(provider: &Provider) -> Option<String> {
+    if !provider.is_codex_oauth() {
+        return None;
+    }
+    trimmed_managed_account_id(provider, "codex_oauth").or_else(|| {
+        crate::proxy::providers::codex_oauth_auth::labels_on_disk(
+            &crate::config::get_app_config_dir(),
+        )
+        .1
+    })
+}
+
 /// Claude 官方卡绑了授权中心的账号（同前端 ProviderCard 的 `claudeBoundAccountId`）。
 fn claude_bound_account_id(app_type: &AppType, provider: &Provider) -> Option<String> {
     if *app_type != AppType::Claude || !is_official_account(app_type, provider) {
@@ -1432,6 +1529,8 @@ enum TrayUsageSource {
     XaiAccount(String),
     /// 绑了授权中心账号的 Antigravity 官方卡：按账号取（同前端 `AgyAccountQuotaFooter`）。
     AgyAccount(String),
+    /// Kimi 官方卡：每张卡就是授权中心里的一个账号（同前端 `KimiAccountQuotaFooter`）。
+    KimiAccount(String),
     /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
     Subscription,
     Script,
@@ -1459,18 +1558,28 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
             None => TrayUsageSource::Subscription,
         });
     }
+    // Kimi 官方卡：卡片恒显示额度、没有用量查询开关，账号 id 就是供应商 id（#10958）。
+    if *app_type == AppType::Kimi
+        && crate::kimi_config::is_official_provider(&provider.settings_config)
+    {
+        return Some(TrayUsageSource::KimiAccount(provider.id.clone()));
+    }
     // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
     // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
     if is_copilot_proxy(app_type, provider) {
         return Some(TrayUsageSource::Script);
     }
-    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
+    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI / Codex OAuth）按账号取额度
     let bound = match app_type {
         // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样（#9899）
         _ if provider.is_xai_oauth() => {
             xai_oauth_account_id(provider).map(TrayUsageSource::XaiAccount)
         }
         AppType::Codex => managed_codex_account_id(provider).map(TrayUsageSource::ManagedCodex),
+        // 其他应用里的 Codex OAuth 卡（含聚合成员）按 ChatGPT 账号取，同卡片（#10548）
+        _ if provider.is_codex_oauth() => {
+            codex_oauth_account_id(provider).map(TrayUsageSource::ManagedCodex)
+        }
         // Grok 官方卡绑了授权中心的 xAI 账号（同前端 ProviderCard 的 `grokBoundAccountId`）
         AppType::GrokBuild => crate::services::provider::grok_direct::bound_account(provider)
             .map(TrayUsageSource::XaiAccount),
@@ -1486,6 +1595,11 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
             .map(|script| script.enabled)
             .unwrap_or(true);
         return enabled.then_some(source);
+    }
+    // Codex OAuth 卡的额度只属于授权中心的 ChatGPT 账号，卡片也没有用量查询入口：一个账号都
+    // 没有时不显示，不读所在应用的客户端订阅或脚本缓存。
+    if provider.is_codex_oauth() && *app_type != AppType::Codex {
+        return None;
     }
     // xAI OAuth 的额度属于 SuperGrok 账号，不是所在应用的客户端登录：授权中心里一个账号都
     // 没有时退回脚本路径，不读应用级订阅缓存。
@@ -1538,6 +1652,7 @@ fn cached_usage_view(
         TrayUsageSource::ClaudeAccount(id) => usage_cache.with_claude_account(id, subscription),
         TrayUsageSource::XaiAccount(id) => usage_cache.with_xai_account(id, subscription),
         TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
+        TrayUsageSource::KimiAccount(id) => usage_cache.with_kimi_account(id, subscription),
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
         TrayUsageSource::Script => {
             usage_cache.with_script(app_type, provider_id, |result, queried_at| {
@@ -1608,7 +1723,10 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
         AppType::Codex | AppType::GrokBuild => {
             managed_oauth
                 || full_url
-                || matches!(api_format, Some("openai_chat" | "anthropic"))
+                || matches!(
+                    api_format,
+                    Some("openai_chat" | "anthropic" | "gemini_native")
+                )
                 || provider
                     .settings_config
                     .get("config")
@@ -1617,6 +1735,7 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
                     .is_some_and(|wire_api| {
                         crate::codex_config::is_chat_wire_api(&wire_api)
                             || crate::codex_config::is_anthropic_wire_api(&wire_api)
+                            || crate::codex_config::is_gemini_native_wire_api(&wire_api)
                     })
         }
         _ => false,
@@ -1702,6 +1821,8 @@ enum TrayProblem {
     AttachFailed { app: AppType, stack: bool },
     /// 托盘里的切换没成功。
     SwitchFailed { app: AppType, reason: String },
+    /// 切换成功了，但这个应用的桌面端没跟上（Grok Build Desktop）。
+    DesktopNotSynced { app: AppType, reason: String },
 }
 
 /// 对供应商列表排序：sort_index → created_at → name
@@ -1764,6 +1885,7 @@ struct TrayAccountLabels {
     agy: HashMap<String, String>,
     workbuddy: HashSet<String>,
     codebuddy: HashSet<String>,
+    stepcode: HashSet<String>,
 }
 
 impl TrayAccountLabels {
@@ -1776,6 +1898,7 @@ impl TrayAccountLabels {
             AppType::Copilot => self.copilot.labels.contains_key(id),
             AppType::WorkBuddy => self.workbuddy.contains(id),
             AppType::Codebuddy => self.codebuddy.contains(id),
+            AppType::StepCode => self.stepcode.contains(id),
             _ => false,
         }
     }
@@ -1794,6 +1917,7 @@ impl TrayAccountLabels {
             ),
             workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
             codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
+            stepcode: crate::services::stepcode_account::account_ids_on_disk(data_dir),
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status
@@ -1948,6 +2072,7 @@ fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
         AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -1989,6 +2114,8 @@ fn added_provider_ids(
         AppType::Omp => {
             crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
         }
+        AppType::StepCode => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // 两个版本共用卡片，按当前版本的 settings.json 现算
@@ -2178,6 +2305,8 @@ static ATTACH_FAILURES: Mutex<Vec<(AppType, bool)>> = Mutex::new(Vec::new());
 struct SwitchFailure {
     app: AppType,
     reason: String,
+    /// 应用本身切过去了，只是桌面端没跟上
+    desktop_only: bool,
 }
 
 static SWITCH_FAILURES: Mutex<Vec<SwitchFailure>> = Mutex::new(Vec::new());
@@ -2223,11 +2352,16 @@ pub fn tray_app_page_seen(app: tauri::AppHandle, app_type: String) {
 }
 
 fn record_switch_failure(app: &AppType, reason: String) {
+    push_switch_failure(app, reason, false);
+}
+
+fn push_switch_failure(app: &AppType, reason: String, desktop_only: bool) {
     let mut failures = SWITCH_FAILURES.lock_recover();
     failures.retain(|failure| failure.app != *app);
     failures.push(SwitchFailure {
         app: app.clone(),
         reason,
+        desktop_only,
     });
 }
 
@@ -2269,9 +2403,12 @@ fn collect_problems(
         let failures = SWITCH_FAILURES.lock_recover();
         for failure in failures.iter() {
             if visible.iter().any(|(app, _)| *app == failure.app) {
-                problems.push(TrayProblem::SwitchFailed {
-                    app: failure.app.clone(),
-                    reason: failure.reason.clone(),
+                let app = failure.app.clone();
+                let reason = failure.reason.clone();
+                problems.push(if failure.desktop_only {
+                    TrayProblem::DesktopNotSynced { app, reason }
+                } else {
+                    TrayProblem::SwitchFailed { app, reason }
                 });
             }
         }
@@ -2503,6 +2640,13 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
                 ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
             ],
         ),
+        TrayProblem::DesktopNotSynced { app, reason } => fill(
+            texts.problem_desktop_not_synced,
+            &[
+                ("app", app.display_name()),
+                ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
+            ],
+        ),
     }
 }
 
@@ -2513,6 +2657,7 @@ fn problem_id(problem: &TrayProblem) -> String {
         TrayProblem::ServiceDown { .. } => "nav:settings:routing".to_string(),
         TrayProblem::AttachFailed { app, .. } => format!("nav:app:{}:attach", app.as_str()),
         TrayProblem::SwitchFailed { app, .. } => format!("nav:app:{}:failed", app.as_str()),
+        TrayProblem::DesktopNotSynced { app, .. } => format!("nav:app:{}:desktop", app.as_str()),
     }
 }
 
@@ -2707,6 +2852,11 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
     }
 }
 
+/// 除了直连还有别的模式可选。没有路由模式的应用、或者路由功能关着时，写「直连」没有信息量。
+fn has_modes(app: &AppType) -> bool {
+    app.spec().route_mode && crate::scope::Feature::Routing.enabled()
+}
+
 fn app_children(
     texts: &TrayTexts,
     snapshot: &AppSnapshot,
@@ -2716,8 +2866,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量（托盘里的应用现在都有路由模式）
-        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
+        TrayMode::Direct if !has_modes(&snapshot.app) => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -2975,6 +3124,8 @@ pub struct PanelModel {
     pub lightweight: bool,
     /// 有应用在用路由服务时「退出」的后果，写在退出按钮的提示里。
     pub quit_hint: Option<String>,
+    /// 用量统计功能开着（设置 → 通用）。关着时面板不显示「用量」页。
+    pub usage_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3019,6 +3170,9 @@ pub struct PanelQuota {
     /// 百分比是否按「已用」展示（同设置 `quota_shows_used`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shows_used: bool,
+    /// 是否隐藏时间进度提示（同设置 `show_quota_pace == false`）；默认显示时不序列化。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_pace: bool,
     /// 这份额度快照的查询时间戳（Unix 毫秒），前端用它固定已过时间避免旧数据漂移。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queried_at: Option<i64>,
@@ -3039,7 +3193,7 @@ pub struct PanelQuotaLine {
     /// 这一档的周期总秒数（供前端绘制时间进度闸刀）；非周期档位为空。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_seconds: Option<u64>,
-    /// `text` 里要上绿色的那段数值（还有余额时的金额）；其余为空。
+    /// `text` 里要突出的数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额）；其余为空。
     pub emphasis: Option<String>,
 }
 
@@ -3081,8 +3235,8 @@ fn panel_quota(
                 .map(|line| PanelQuotaLine {
                     text: line.text.clone(),
                     short_label: line.short_label.map(str::to_string),
-                    left: line.left.is_finite().then(|| line.left.clamp(0.0, 100.0)),
-                    warn: line.left < WARN_BELOW_PERCENT,
+                    left: line.left.map(|left| left.clamp(0.0, 100.0)),
+                    warn: line.warn,
                     resets_at: line.resets_at.clone(),
                     window_seconds: line.window_seconds,
                     emphasis: line.emphasis.clone(),
@@ -3091,6 +3245,7 @@ fn panel_quota(
             note: None,
             reset_credits: *reset_credits,
             shows_used: texts.quota_used,
+            hide_pace: !texts.show_quota_pace,
             queried_at: *queried_at,
         },
         QuotaView::Failed(_) => PanelQuota {
@@ -3098,6 +3253,7 @@ fn panel_quota(
             note: quota_note(texts, view, now),
             reset_credits: None,
             shows_used: texts.quota_used,
+            hide_pace: !texts.show_quota_pace,
             queried_at: None,
         },
     }
@@ -3215,7 +3371,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             current: snapshot.current().map(|p| p.name.clone()),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
-                    TrayMode::Direct if !snapshot.app.spec().route_mode => "",
+                    TrayMode::Direct if !has_modes(&snapshot.app) => "",
                     TrayMode::Route | TrayMode::Failover => texts.mode_route,
                     TrayMode::Stack => texts.mode_stack,
                     _ => texts.header_direct,
@@ -3262,6 +3418,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         quit_hint: status
             .routing_in_use
             .then(|| texts.quit_stops_routing.to_string()),
+        usage_enabled: crate::scope::Feature::Usage.enabled(),
     })
 }
 
@@ -3950,9 +4107,29 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
     let provider_id = provider_id.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         match handle_provider_click(&app_handle, &app_type, &provider_id) {
-            Ok(ClickOutcome::Switched { mode, name }) => {
+            Ok(ClickOutcome::Switched {
+                mode,
+                name,
+                desktop,
+            }) => {
                 clear_app_problems(&app_type);
-                if let Some(feedback) = switch_feedback(&app_type, mode, name) {
+                let restart_desktop = desktop.as_ref().is_some_and(|n| n.restart_only());
+                if let Some(reason) = desktop
+                    .filter(|notice| !notice.restart_only())
+                    .and_then(|notice| notice.detail)
+                {
+                    push_switch_failure(&app_type, reason, true);
+                }
+                // 路由模式下切换不用重启 CLI，但桌面端照样要重启才生效
+                let feedback = if restart_desktop {
+                    Some(TrayFeedback::Switched {
+                        app: app_type.clone(),
+                        name,
+                    })
+                } else {
+                    switch_feedback(&app_type, mode, name)
+                };
+                if let Some(feedback) = feedback {
                     record_feedback(&app_handle, feedback);
                 }
                 emit_switched(&app_handle, &app_type, &provider_id);
@@ -3983,7 +4160,12 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
 
 enum ClickOutcome {
     /// 切过去了；`mode` 是点击时的模式，决定要不要出反馈行。
-    Switched { mode: TrayMode, name: String },
+    Switched {
+        mode: TrayMode,
+        name: String,
+        /// Grok Build Desktop 没跟上、或要重启
+        desktop: Option<crate::services::grokbuild_desktop_account::DesktopSyncNotice>,
+    },
     /// 已经在用 / 已添加 / 故障转移开着（只读）：什么都不做。
     Unchanged,
     /// 直连下点了需要路由的那家：不直接切。
@@ -4027,16 +4209,26 @@ fn handle_provider_click(
     if mode == TrayMode::Direct && provider_needs_routing(app_type, &provider) {
         return Ok(ClickOutcome::NeedsRoute);
     }
+    let mut desktop = None;
     if *app_type == AppType::Agy {
         // 绑了号的官方卡先把 agy 的登录切过去（同主界面切换）
         let accounts = app.state::<crate::commands::AgyAccountState>();
         crate::services::provider::agy_direct::switch_with_login(state, &accounts.0, provider_id)?;
     } else {
+        // 路由模式下的官方卡不动桌面端（同主界面切换）
+        let sync_desktop = *app_type == AppType::GrokBuild
+            && !(crate::mode::current::is_proxy(app_type) && provider.has_official_category());
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+        if sync_desktop {
+            desktop = crate::commands::sync_grok_desktop(app, |accounts| {
+                crate::services::grokbuild_desktop_account::sync_after_switch(&provider, accounts)
+            });
+        }
     }
     Ok(ClickOutcome::Switched {
         mode,
         name: provider.name,
+        desktop,
     })
 }
 
@@ -4068,6 +4260,7 @@ fn add_provider_from_tray(
     Ok(ClickOutcome::Switched {
         mode: TrayMode::Additive,
         name: provider.name.clone(),
+        desktop: None,
     })
 }
 
@@ -4083,9 +4276,6 @@ fn emit_switched(app: &tauri::AppHandle, app_type: &AppType, provider_id: &str) 
         "autoFailoverEnabled": auto_failover,
         "providerId": provider_id
     });
-    if let Err(e) = app.emit("proxy-flags-changed", event_data.clone()) {
-        log::error!("发射 proxy-flags-changed 事件失败: {e}");
-    }
     if let Err(e) = app.emit("provider-switched", event_data) {
         log::error!("发射 provider-switched 事件失败: {e}");
     }
@@ -4324,6 +4514,8 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             Err(e) => Err(e),
                         }
                     }
+                    // 累加式应用没有「在用的那家」，走不到这里；展开列表只读主界面查过的结果
+                    TrayUsageSource::KimiAccount(_) => Ok(()),
                     TrayUsageSource::Subscription => crate::commands::get_subscription_quota(
                         app_clone, state, app_str, None, None,
                     )

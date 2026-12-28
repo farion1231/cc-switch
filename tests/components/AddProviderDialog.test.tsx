@@ -38,13 +38,11 @@ vi.mock("@/components/ui/dialog", () => ({
 }));
 
 let mockFormValues: ProviderFormValues;
-let mockFormReady = true;
 let mockHasPresetSelector = false;
 // 表单把预设投影到配置文件上之后交给对话框的底（Codex、Gemini CLI、Grok Build）。
 let mockProjectedBase: Record<string, unknown> | null = null;
 // 投影成那份底的草稿（预设或模板）。
 let mockProjectedDraft: Record<string, unknown> | undefined;
-let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
 let submittingCallbacks: Array<(submitting: boolean) => void> = [];
 let stackLayoutCallbacks: Array<(stackLayout: boolean) => void> = [];
 // 对话框是否把「统一供应商」入口交给表单：只有 `showUniversalTab` 为真时才传。
@@ -56,7 +54,6 @@ let universalProps: {
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     onSubmit,
-    onSubmitReadyChange,
     onSubmittingChange,
     onStackLayoutChange,
     onManageAuthAccounts,
@@ -65,7 +62,6 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     onManageUniversalProviders,
   }: {
     onSubmit: (values: ProviderFormValues) => void;
-    onSubmitReadyChange?: (isReady: boolean) => void;
     onSubmittingChange?: (submitting: boolean) => void;
     onStackLayoutChange?: (stackLayout: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
@@ -82,12 +78,6 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     useEffect(() => {
       if (mockHasPresetSelector) return registerSelector?.();
     }, [registerSelector]);
-    useEffect(() => {
-      if (onSubmitReadyChange) {
-        submitReadyCallbacks.push(onSubmitReadyChange);
-        onSubmitReadyChange(mockFormReady);
-      }
-    }, [onSubmitReadyChange]);
     useEffect(() => {
       if (onSubmittingChange) {
         submittingCallbacks.push(onSubmittingChange);
@@ -136,11 +126,9 @@ vi.mock("@/components/providers/AuthSettingsPanel", () => ({
 describe("AddProviderDialog", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mockFormReady = true;
     mockHasPresetSelector = false;
     mockProjectedBase = null;
     mockProjectedDraft = undefined;
-    submitReadyCallbacks = [];
     submittingCallbacks = [];
     stackLayoutCallbacks = [];
     mockFormValues = {
@@ -573,50 +561,6 @@ context_window = 500000
     expect(handleSubmit.mock.calls[0][0]).not.toHaveProperty(
       "piActivateModelId",
     );
-  });
-
-  it("重新打开 Pi 表单后忽略上一轮的就绪回调", async () => {
-    const props = {
-      onOpenChange: vi.fn(),
-      appId: "pi" as const,
-      onSubmit: vi.fn(),
-    };
-    const { rerender } = render(<AddProviderDialog open {...props} />);
-
-    const addButton = await screen.findByRole("button", { name: "common.add" });
-    await waitFor(() => expect(addButton).toBeEnabled());
-    const staleCallback = submitReadyCallbacks.at(-1);
-    expect(staleCallback).toBeDefined();
-
-    rerender(<AddProviderDialog open={false} {...props} />);
-    mockFormReady = false;
-    rerender(<AddProviderDialog open {...props} />);
-    const reopenedButton = await screen.findByRole("button", {
-      name: "common.add",
-    });
-    await waitFor(() => expect(reopenedButton).toBeDisabled());
-
-    act(() => staleCallback?.(true));
-    expect(reopenedButton).toBeDisabled();
-  });
-
-  // Oh My Pi 用 Pi 的表单：标识与模型都在表单里，必填项对话框看不见，按钮必须等表单报告就绪。
-  it("Oh My Pi 添加表单报告未就绪时禁用添加按钮", async () => {
-    mockFormReady = false;
-    render(
-      <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="omp"
-        onSubmit={vi.fn()}
-      />,
-    );
-
-    const addButton = await screen.findByRole("button", { name: "common.add" });
-    await waitFor(() => expect(addButton).toBeDisabled());
-
-    act(() => submitReadyCallbacks.at(-1)?.(true));
-    await waitFor(() => expect(addButton).toBeEnabled());
   });
 
   // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），

@@ -5,7 +5,7 @@
 //!
 //! 与 Chat Completions 的主要差异：
 //! - tool_use/tool_result 从 message content 中"提升"为顶层 input item
-//! - system prompt 使用 `instructions` 字段而非 system role message
+//! - system prompt 默认写入 `instructions` 字段；对于不缓存顶层 `instructions` 的模型，则提升为 `input[0]` 处的首个 `developer` 消息
 //! - usage 字段命名与 Anthropic 一致 (input_tokens/output_tokens)
 
 use crate::proxy::{

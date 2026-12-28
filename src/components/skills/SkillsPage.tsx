@@ -39,7 +39,6 @@ import type {
   InstalledSkill,
   SkillRepo,
   SkillRepoFailure,
-  SkillsShDiscoverableSkill,
 } from "@/lib/api/skills";
 import {
   formatSkillError,
@@ -65,7 +64,7 @@ type InstallRunner = <T extends { id: string }>(
   failures: Array<{ id: string; app: AppId; error: unknown }>;
 }>;
 
-const SKILLSSH_PAGE_SIZE = 20;
+const SKILLSSH_SEARCH_LIMIT = 200;
 const POPOVER_CLASS =
   "z-[110] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md outline-none";
 
@@ -222,10 +221,6 @@ export function SkillsPage({
     "all",
   );
   const [skillsShQuery, setSkillsShQuery] = useState("");
-  const [skillsShOffset, setSkillsShOffset] = useState(0);
-  const [skillsShPages, setSkillsShPages] = useState<
-    Map<number, SkillsShDiscoverableSkill[]>
-  >(() => new Map());
   const [installing, setInstalling] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Record<string, string>>({});
 
@@ -250,78 +245,68 @@ export function SkillsPage({
     isFetching: fetchingSkillsSh,
     isPlaceholderData: placeholderSkillsSh,
     isError: skillsShError,
-    dataUpdatedAt: skillsShUpdatedAt,
+    isPaused: pausedSkillsSh,
     refetch: refetchSkillsSh,
-  } = useSearchSkillsSh(skillsShQuery, SKILLSSH_PAGE_SIZE, skillsShOffset);
+  } = useSearchSkillsSh(skillsShQuery, SKILLSSH_SEARCH_LIMIT);
   const installMutation = useInstallSkill();
   const { setRepoEnabled } = useSkillRepoActions();
 
-  // 按 offset 存每一页：同一页后台重拉（窗口聚焦/重连）时原地替换，不重复追加；
-  // 带上 skillsShUpdatedAt 确保返回相同数据时也同步更新。
-  useEffect(() => {
-    if (skillsShResult && !placeholderSkillsSh) {
-      setSkillsShPages((prev) => {
-        const next = skillsShOffset === 0 ? new Map() : new Map(prev);
-        next.set(skillsShOffset, skillsShResult.skills);
-        return next;
-      });
-    }
-  }, [skillsShResult, skillsShOffset, placeholderSkillsSh, skillsShUpdatedAt]);
-
-  const accumulated = useMemo(() => {
+  // 切换查询时 keepPreviousData 会先给出上一次查询的结果，不能展示；上游偶尔重复返回同一 id，按 key 去重
+  const skillsShSkills = useMemo(() => {
+    if (!skillsShResult || placeholderSkillsSh) return [];
     const seen = new Set<string>();
-    const merged: SkillsShDiscoverableSkill[] = [];
-    const offsets = [...skillsShPages.keys()].sort((a, b) => a - b);
-    for (const offset of offsets) {
-      for (const item of skillsShPages.get(offset) ?? []) {
-        if (seen.has(item.key)) continue;
-        seen.add(item.key);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [skillsShPages]);
+    return skillsShResult.skills.filter((item) => {
+      if (seen.has(item.key)) return false;
+      seen.add(item.key);
+      return true;
+    });
+  }, [skillsShResult, placeholderSkillsSh]);
 
   const isSkillsSh = source === "skillssh";
   const enabledRepos = repos.filter((repo) => repo.enabled);
-  const refetchPageZeroRef = useRef(false);
+  // 已有定稿结果（哪怕为空）时列表不切回加载态，空结果也算定稿
+  const skillsShHasResult = Boolean(skillsShResult) && !placeholderSkillsSh;
 
+  const skillsShQueryRef = useRef(skillsShQuery);
+  skillsShQueryRef.current = skillsShQuery;
+  const mountedRef = useRef(true);
   useEffect(() => {
-    if (skillsShOffset === 0 && refetchPageZeroRef.current) {
-      refetchPageZeroRef.current = false;
-      void refetchSkillsSh();
-    }
-  }, [skillsShOffset, refetchSkillsSh]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // 页头刷新：不先清空已展示的列表，强制重拉（不吃 5 分钟缓存）；失败时列表不变，要明确提示
+  const refreshSkillsSh = () => {
+    if (skillsShQuery.length < 2 || fetchingSkillsSh || pausedSkillsSh) return;
+    const requested = skillsShQuery;
+    void refetchSkillsSh().then((result) => {
+      // 期间切了查询或离开了页面，结果不再属于当前视图，不能拿来提示；
+      // 空状态已内联显示错误，不重复弹 toast
+      if (
+        mountedRef.current &&
+        skillsShQueryRef.current === requested &&
+        result.isError &&
+        skillsShSkills.length > 0
+      ) {
+        toast.warning(t("skills.skillssh.error"));
+      }
+    });
+  };
 
   const submitSkillsSh = () => {
     const trimmed = query.trim();
     if (trimmed.length < 2) return;
-    if (trimmed === skillsShQuery && skillsShOffset === 0) return;
-    setSkillsShOffset(0);
-    setSkillsShPages(new Map());
+    if (trimmed === skillsShQuery) {
+      if (skillsShError) refreshSkillsSh();
+      return;
+    }
     setSkillsShQuery(trimmed);
   };
 
-  // 第一页失败时 query key 没变，光把 offset 设回 0 什么都不会发生，要显式重新请求
   const retrySkillsSh = () => {
-    setSkillsShPages(new Map());
-    if (skillsShOffset === 0) {
-      void refetchSkillsSh();
-    } else {
-      refetchPageZeroRef.current = true;
-      setSkillsShOffset(0);
-    }
-  };
-
-  // 页头刷新：不先清空已展示的列表；翻过页时回到第一页并强制重拉（不吃 5 分钟缓存）
-  const refreshSkillsSh = () => {
-    if (skillsShQuery.length < 2) return;
-    if (skillsShOffset === 0) {
-      void refetchSkillsSh();
-    } else {
-      refetchPageZeroRef.current = true;
-      setSkillsShOffset(0);
-    }
+    void refetchSkillsSh();
   };
 
   const refreshSkillsShRef = useRef(refreshSkillsSh);
@@ -331,10 +316,16 @@ export function SkillsPage({
     if (!isSkillsSh || !onSkillsShRefreshChange) return;
     onSkillsShRefreshChange({
       canRefresh: skillsShQuery.length >= 2,
-      refreshing: fetchingSkillsSh,
+      refreshing: fetchingSkillsSh || pausedSkillsSh,
       refresh: () => refreshSkillsShRef.current(),
     });
-  }, [isSkillsSh, skillsShQuery, fetchingSkillsSh, onSkillsShRefreshChange]);
+  }, [
+    isSkillsSh,
+    skillsShQuery,
+    fetchingSkillsSh,
+    pausedSkillsSh,
+    onSkillsShRefreshChange,
+  ]);
 
   // ─── 已安装 / 目录名占用 ────────────────────────────────────────────
   const installedByKey = useMemo(() => {
@@ -402,7 +393,7 @@ export function SkillsPage({
 
   const skillsShRows: DiscoverRow[] = useMemo(
     () =>
-      accumulated.map((item) => ({
+      skillsShSkills.map((item) => ({
         key: item.key,
         name: item.name,
         directory: item.directory,
@@ -421,7 +412,7 @@ export function SkillsPage({
           readmeUrl: item.readmeUrl,
         },
       })),
-    [accumulated],
+    [skillsShSkills],
   );
 
   const statusOf = (row: DiscoverRow) => {
@@ -467,6 +458,11 @@ export function SkillsPage({
     getItemKey: (index) => visibleRows[index]?.key ?? index,
     overscan: 8,
   });
+
+  // 换查询后回到列表顶部，避免命中缓存时还停在上一次滚到的位置
+  useEffect(() => {
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }, [skillsShQuery]);
 
   // ─── 安装 ───────────────────────────────────────────────────────────
   const names = (apps: AppId[]) =>
@@ -534,14 +530,14 @@ export function SkillsPage({
           count: installTargets.length,
         });
 
+  // 断网时 TanStack Query 会把请求挂起（isPaused），恢复联网后自动继续；
+  // 空结果后台重拉时保持「未找到」，只有首次加载或错误态重试才显示加载
   const loadingList = isSkillsSh
-    ? (loadingSkillsSh || fetchingSkillsSh) && accumulated.length === 0
+    ? skillsShSkills.length === 0 &&
+      (loadingSkillsSh ||
+        ((fetchingSkillsSh || pausedSkillsSh) &&
+          (!skillsShHasResult || skillsShError)))
     : loadingDiscoverable || (fetchingDiscoverable && !discoverable?.length);
-
-  const hasMoreSkillsSh =
-    isSkillsSh &&
-    skillsShResult &&
-    accumulated.length < skillsShResult.totalCount;
 
   const renderEmpty = () => {
     let title = "";
@@ -717,12 +713,10 @@ export function SkillsPage({
           </>
         )}
         {!loadingList &&
-          (isSkillsSh ? accumulated.length > 0 : repoRows.length > 0) && (
+          (isSkillsSh ? skillsShSkills.length > 0 : repoRows.length > 0) && (
             <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
               {isSkillsSh
-                ? formatSkillCount(
-                    skillsShResult?.totalCount ?? accumulated.length,
-                  )
+                ? formatSkillCount(skillsShSkills.length)
                 : visibleRows.length === repoRows.length
                   ? formatSkillCount(repoRows.length)
                   : t("skillsPage.countFiltered", {
@@ -967,24 +961,8 @@ export function SkillsPage({
             )}
           </div>
         </div>
-        {isSkillsSh && accumulated.length > 0 && (
+        {isSkillsSh && skillsShSkills.length > 0 && (
           <div className="mt-3 flex shrink-0 flex-col items-center gap-2">
-            {hasMoreSkillsSh && (
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                disabled={fetchingSkillsSh}
-                onClick={() =>
-                  setSkillsShOffset((prev) => prev + SKILLSSH_PAGE_SIZE)
-                }
-              >
-                {fetchingSkillsSh && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                )}
-                {t("skills.skillssh.loadMore")}
-              </Button>
-            )}
             <span className="text-caption text-fg-3">
               {t("skills.skillssh.poweredBy")}
             </span>

@@ -149,6 +149,7 @@ impl SkillService {
             return Ok(Some(ssot_path));
         }
 
+        // 不看启用：卸载前找这个 Skill 还在哪个目录里有一份可备份的，只读
         for app in AppType::all() {
             if matches!(
                 app,
@@ -159,6 +160,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             ) && !skill.apps.is_enabled_for(&app)
             {
                 continue;

@@ -87,9 +87,11 @@ pub fn claude_floor_top(key: &str) -> bool {
 pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     // AtlasCloud、Soshow 等不接受实验性 beta 头。
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
-    // DeepSeek 等严格校验工具 schema，带着 Artifact 工具每个请求都 400。
+    // Claude Code 2.1.265–2.1.267 的 Artifact 工具 schema 会被 DeepSeek 等拒绝，每个请求都
+    // 400，2.1.268 已修。表单不再提供开关，已有的卡仍靠这里在切走时清掉。
     "CLAUDE_CODE_DISABLE_ARTIFACT",
-    // 第三方地址下默认关闭，只有上游转发 tool_reference 块时才能打开。
+    // Claude Code 2.1.304 起第三方地址也默认开启。上游不认搜索字段、又不回
+    // 400/422 的（如 llama.cpp 回 500）要写 "false" 关掉，所以跟着供应商走。
     "ENABLE_TOOL_SEARCH",
     // 官方文档写明给代理、网关、第三方用的兼容选项。
     "CLAUDE_CODE_DISABLE_THINKING",

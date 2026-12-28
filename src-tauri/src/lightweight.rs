@@ -45,29 +45,26 @@ pub fn exit_lightweight_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
     if let Some(window) = app.get_webview_window("main") {
         crate::tray::reveal_main_window(&window, "lightweight-exit");
-        LIGHTWEIGHT_MODE.store(false, Ordering::Release);
-        crate::session_manager::cache::global().set_enabled(true);
-        persist_lightweight_mode(false);
-        crate::tray::refresh_tray_menu(app);
-        log::info!("退出轻量模式");
-        return Ok(());
-    }
+    } else {
+        let window_config = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .ok_or("主窗口配置未找到")?;
 
-    let window_config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .ok_or("主窗口配置未找到")?;
-
-    WebviewWindowBuilder::from_config(app, window_config)
-        .map_err(|e| format!("加载主窗口配置失败: {e}"))?
-        .build()
-        .map_err(|e| format!("创建主窗口失败: {e}"))?;
-
-    if let Some(window) = app.get_webview_window("main") {
-        // 重建会重新注册平台的窗口状态恢复钩子。
+        let builder = WebviewWindowBuilder::from_config(app, window_config)
+            .map_err(|e| format!("加载主窗口配置失败: {e}"))?;
+        // Create the main window as a regular app. An accessory window created
+        // over another app's fullscreen Space can be stranded there on activation.
+        #[cfg(target_os = "macos")]
+        crate::tray::apply_tray_policy(app, true);
+        let window = builder.build().map_err(|e| {
+            #[cfg(target_os = "macos")]
+            crate::tray::apply_tray_policy(app, false);
+            format!("创建主窗口失败: {e}")
+        })?;
         crate::tray::reveal_main_window(&window, "lightweight-recreated");
     }
 

@@ -336,6 +336,10 @@ fn sync_file(
             input_cost_usd=excluded.input_cost_usd,output_cost_usd=excluded.output_cost_usd,cache_read_cost_usd=excluded.cache_read_cost_usd,cache_creation_cost_usd=excluded.cache_creation_cost_usd,total_cost_usd=excluded.total_cost_usd",
             rusqlite::params![request,record.provider,AppType::Qoder.as_str(),record.model,record.usage.input_tokens,record.usage.output_tokens,record.usage.cache_read_tokens,record.usage.cache_creation_tokens,
                 amounts[0],amounts[1],amounts[2],amounts[3],amounts[4],record.session,source,record.created,INPUT_TOKEN_SEMANTICS_FRESH])?;
+        // 自带模型扣的是 Qoder 的额度，不计费用
+        if record.custom {
+            Database::apply_session_peak_pricing(&tx, &request, &record.model, None, None)?;
+        }
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;

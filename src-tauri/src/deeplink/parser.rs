@@ -127,6 +127,7 @@ fn parse_provider_deeplink(
             | "omp"
             | "workbuddy"
             | "zcode"
+            | "stepcode"
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"
@@ -166,7 +167,7 @@ fn parse_provider_deeplink(
     // DSH 的 `model` 可以是逗号分隔的模型列表，第一个是默认模型。
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode" | "stepcode"
     ) && !has_link_model(model.as_deref())
     {
         return Err(AppError::InvalidInput(format!(
@@ -303,9 +304,10 @@ fn parse_prompt_deeplink(
             | "pi"
             | "mcode"
             | "copilot"
+            | "stepcode"
     ) {
         return Err(AppError::InvalidInput(format!(
-            "Invalid app type: must be 'claude', 'codex', 'gemini', 'agy', 'copilot', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', or 'mcode', got '{app}'"
+            "Invalid app type: must be 'claude', 'codex', 'gemini', 'agy', 'copilot', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'mcode', or 'stepcode', got '{app}'"
         )));
     }
 
@@ -399,9 +401,10 @@ fn parse_mcp_deeplink(
                 | "codebuddy"
                 | "zcode"
                 | "qoder"
+                | "stepcode"
         ) {
             return Err(AppError::InvalidInput(format!(
-                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', or 'qoder', got '{trimmed}'"
+                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', 'qoder', or 'stepcode', got '{trimmed}'"
             )));
         }
     }
