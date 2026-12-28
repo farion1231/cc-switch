@@ -2375,6 +2375,26 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "export": {
+      "button": "Export…",
+      "title": "Export usage data",
+      "description": "Export usage statistics and request logs from the local usage database. Choose a format and scope, then pick where to save the file.",
+      "formatLabel": "File format",
+      "formatExcel": "Excel workbook (.xlsx)",
+      "formatExcelHint": "Overview, request logs, provider statistics, model statistics, daily statistics, and export information.",
+      "formatCsv": "CSV file (.csv)",
+      "formatCsvHint": "Request log rows only, UTF-8 with BOM for Excel compatibility.",
+      "scopeLabel": "Export scope",
+      "scopeFiltered": "Records matching current filters",
+      "scopeAll": "All available historical records",
+      "scopeAllHint": "Ignores the current app, provider, model, status, and time filters.",
+      "currentFilters": "Current filters",
+      "privacyNote": "Exported locally only. API keys, prompts, and request bodies are never included. The error message column holds the original error text returned by the provider, with credentials removed.",
+      "action": "Export",
+      "exporting": "Exporting…",
+      "success": "Exported {{count}} request records to {{path}}",
+      "failed": "Export failed: {{error}}"
+    },
     "subtitle": "View AI model usage and cost statistics",
     "presetToday": "Today",
     "preset1d": "Last 24 hours",
@@ -2766,6 +2786,7 @@
     "settings": {
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
+      "exportSummary": "Save the current filter results or all history as an Excel or CSV file",
       "managePricing": "Manage pricing…"
     }
   },
