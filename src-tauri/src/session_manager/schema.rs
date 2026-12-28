@@ -141,7 +141,12 @@ pub(super) static SCHEMA: &[KnownTable] = &[
             column("parent_path", "TEXT", "NULL"),
             column("agent", "TEXT", "NULL"),
         ],
-        indexes: &[],
+        indexes: &[KnownIndex {
+            name: "indexed_sources_parent",
+            create: "CREATE INDEX IF NOT EXISTS indexed_sources_parent
+                 ON indexed_sources (provider_id, parent_path)
+                 WHERE parent_path IS NOT NULL;",
+        }],
         content: true,
     },
     // 正文只存一份原文；id 与两张 FTS 表的 rowid 相同

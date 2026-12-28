@@ -463,7 +463,7 @@ impl Drop for PanicExit<'_> {
 /// 把一次完整扫描的结果写成元数据快照（不看开关）。`access` 为 [`Access::ReadOnly`] 时
 /// 表示本次不写（调用方没有写入权）：不打开写连接、不碰磁盘，返回 `Ok(false)`；
 /// 写入成功返回 `Ok(true)`。失败时由调用方决定怎么报，扫描结果照常可用。
-// GUI 走 record_app_snapshot；CLI（T09）按写入判定传入自己的写入权
+// GUI 走 record_app_snapshot；CLI 按写入判定传入自己的写入权
 pub(crate) fn record_snapshot(scan: &SessionScan, access: Access) -> Result<bool, IndexError> {
     record_snapshot_in(&INDEX, &search::index_path(), scan, access, now_ms())
 }
@@ -550,7 +550,15 @@ fn write_snapshot(
                  last_active_at = excluded.last_active_at,
                  resume_command = excluded.resume_command,
                  list_modified_ns = excluded.list_modified_ns,
-                 list_len = excluded.list_len",
+                 list_len = excluded.list_len
+             WHERE title IS NOT excluded.title
+                OR summary IS NOT excluded.summary
+                OR project_dir IS NOT excluded.project_dir
+                OR created_at IS NOT excluded.created_at
+                OR last_active_at IS NOT excluded.last_active_at
+                OR resume_command IS NOT excluded.resume_command
+                OR list_modified_ns IS NOT excluded.list_modified_ns
+                OR list_len IS NOT excluded.list_len",
         )?;
         for row in rows {
             let meta = row.meta;

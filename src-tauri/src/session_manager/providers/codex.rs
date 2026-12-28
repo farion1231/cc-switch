@@ -2443,6 +2443,43 @@ struct ThreadHead {
     origin: ThreadOrigin,
 }
 
+struct CachedThreadHead {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    head: Option<ThreadHead>,
+}
+
+/// 子代理 rollout 头信息缓存：按 `(modified, len)` 复用上次解析出的 [`ThreadHead`]，
+/// 避免每轮后台空刷新把所有历史 `.jsonl.zst` 子代理都重新打开并解压 64 KiB。
+static THREAD_HEAD_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, CachedThreadHead>>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// 带 `(mtime, len)` 缓存的 [`read_thread_head`]；读失败不缓存，下轮重试。
+fn read_thread_head_cached(path: &Path) -> std::io::Result<Option<ThreadHead>> {
+    let meta = std::fs::metadata(path)?;
+    let modified = meta.modified().ok();
+    let len = meta.len();
+    {
+        let cache = THREAD_HEAD_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(entry) = cache.get(path) {
+            if entry.modified == modified && entry.len == len {
+                return Ok(entry.head.clone());
+            }
+        }
+    }
+    let head = read_thread_head(path)?;
+    let mut cache = THREAD_HEAD_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    cache.insert(
+        path.to_path_buf(),
+        CachedThreadHead {
+            modified,
+            len,
+            head: head.clone(),
+        },
+    );
+    Ok(head)
+}
+
 /// 只读开头时的缓冲：[`codex_rollout_file::open_reader`] 的 1 MiB 缓冲会让每份压缩文件
 /// 先解压 1 MiB，发现一轮要读几百份，实测（本机 915 份）耗时约翻倍
 const HEAD_READER_CAPACITY: usize = 64 * 1024;
@@ -2587,22 +2624,29 @@ fn subagent_rollouts_in(
     // 不在列表里的子代理：线程 id → 父线程 id
     let mut parent_of: HashMap<String, Option<String>> = HashMap::new();
     let mut subagents = Vec::new();
-    for path in rollout_files(roots, status) {
+    let files = rollout_files(roots, status);
+    for path in &files {
         if listed_paths.contains(path.to_string_lossy().as_ref()) {
             continue;
         }
-        let Some(head) = status.record(read_thread_head(&path)) else {
+        let Some(head) = status.record(read_thread_head_cached(path)) else {
             continue;
         };
         let Some(ThreadOrigin::Subagent(parent)) = head.as_ref().map(|head| head.origin.clone())
         else {
             continue;
         };
-        let Some(id) = thread_id(head.as_ref(), &path) else {
+        let Some(id) = thread_id(head.as_ref(), path) else {
             continue;
         };
         parent_of.entry(id.clone()).or_insert(parent);
-        subagents.push((path, id));
+        subagents.push((path.clone(), id));
+    }
+    // 完整扫描结束时丢掉已从磁盘消失的旧缓存项，防止内存随历史删除无限增长
+    if !status.incomplete {
+        let live: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let mut cache = THREAD_HEAD_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        cache.retain(|path, _| live.contains(path.as_path()));
     }
 
     let mut seen = HashSet::new();
@@ -2651,7 +2695,7 @@ pub(crate) fn subagent_rollout_path(parent_path: &Path, agent: &str) -> Option<P
 /// [`subagent_rollout_path`] 的实现，根目录可替换（测试用）。中间一层的子代理按文件名里的
 /// 线程 id 找文件，再用它的 `session_meta` 核对。
 fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) -> Option<PathBuf> {
-    let parent_head = read_thread_head(parent_path).ok()?;
+    let parent_head = read_thread_head_cached(parent_path).ok()?;
     if parent_head
         .as_ref()
         .is_some_and(|head| head.origin != ThreadOrigin::Root)
@@ -2667,7 +2711,7 @@ fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) 
             .iter()
             .filter(|path| infer_session_id_from_filename(path).as_deref() == Some(thread))
             .find_map(|path| {
-                let head = read_thread_head(path).ok().flatten()?;
+                let head = read_thread_head_cached(path).ok().flatten()?;
                 match &head.origin {
                     ThreadOrigin::Subagent(parent)
                         if thread_id(Some(&head), path).as_deref() == Some(thread) =>
@@ -2683,7 +2727,7 @@ fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) 
         .iter()
         .filter(|path| rollout_agent(path).as_deref() == Some(agent))
         .find(|path| {
-            let Some(head) = read_thread_head(path).ok().flatten() else {
+            let Some(head) = read_thread_head_cached(path).ok().flatten() else {
                 return false;
             };
             let ThreadOrigin::Subagent(first_parent) = &head.origin else {

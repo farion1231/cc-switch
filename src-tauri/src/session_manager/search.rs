@@ -541,6 +541,9 @@ struct TableGroup {
     body: &'static str,
     text: &'static str,
     short: &'static str,
+    insert_body_sql: &'static str,
+    insert_text_sql: &'static str,
+    insert_short_sql: &'static str,
     /// `short` 收录的词项；写入与查询都看它
     short_terms: ShortTerms,
 }
@@ -550,6 +553,9 @@ const TEXT_TABLES: TableGroup = TableGroup {
     body: "message_body",
     text: "message_text",
     short: "message_short",
+    insert_body_sql: "INSERT INTO message_body (id, role, text) VALUES (?1, ?2, ?3)",
+    insert_text_sql: "INSERT INTO message_text (rowid, normalized) VALUES (?1, ?2)",
+    insert_short_sql: "INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)",
     short_terms: ShortTerms::All,
 };
 /// 范围 tool：主来源的工具行。工具行几乎全是 ASCII，1–2 个 ASCII 字符基本命中全部会话，没有
@@ -558,6 +564,9 @@ const TOOL_TABLES: TableGroup = TableGroup {
     body: "tool_body",
     text: "tool_text",
     short: "tool_short",
+    insert_body_sql: "INSERT INTO tool_body (id, role, text) VALUES (?1, ?2, ?3)",
+    insert_text_sql: "INSERT INTO tool_text (rowid, normalized) VALUES (?1, ?2)",
+    insert_short_sql: "INSERT INTO tool_short (rowid, grams) VALUES (?1, ?2)",
     short_terms: ShortTerms::NonAscii,
 };
 /// 范围 agent：子来源的正文行
@@ -565,6 +574,9 @@ const AGENT_TABLES: TableGroup = TableGroup {
     body: "agent_body",
     text: "agent_text",
     short: "agent_short",
+    insert_body_sql: "INSERT INTO agent_body (id, role, text) VALUES (?1, ?2, ?3)",
+    insert_text_sql: "INSERT INTO agent_text (rowid, normalized) VALUES (?1, ?2)",
+    insert_short_sql: "INSERT INTO agent_short (rowid, grams) VALUES (?1, ?2)",
     short_terms: ShortTerms::All,
 };
 /// 全部三组；删除、清空、整理都按它覆盖九张表
@@ -1463,23 +1475,39 @@ impl SessionIndex {
         })
     }
 
+    /// 一次性加载 `indexed_sources` 全表指纹，供一轮同步做 O(1) 内存比对，避免逐来源加锁点查。
+    fn load_fingerprints(&self) -> rusqlite::Result<HashMap<(String, String), StoredFingerprint>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT provider_id, source_path, modified_ns, len FROM indexed_sources",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                StoredFingerprint {
+                    modified_ns: row.get(2)?,
+                    len: row.get(3)?,
+                },
+            ))
+        })?;
+        rows.collect()
+    }
+
     pub fn stored_fingerprint(
         &self,
         provider_id: &str,
         source_path: &str,
     ) -> rusqlite::Result<Option<StoredFingerprint>> {
         self.conn
-            .query_row(
+            .prepare_cached(
                 "SELECT modified_ns, len FROM indexed_sources
                  WHERE provider_id = ?1 AND source_path = ?2",
-                params![provider_id, source_path],
-                |row| {
-                    Ok(StoredFingerprint {
-                        modified_ns: row.get(0)?,
-                        len: row.get(1)?,
-                    })
-                },
-            )
+            )?
+            .query_row(params![provider_id, source_path], |row| {
+                Ok(StoredFingerprint {
+                    modified_ns: row.get(0)?,
+                    len: row.get(1)?,
+                })
+            })
             .optional()
     }
 
@@ -1651,7 +1679,7 @@ impl SessionIndex {
         keep: &HashSet<(String, String)>,
         complete_providers: &HashSet<String>,
         incomplete_parents: &HashSet<(String, String)>,
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<usize> {
         let stale: Vec<(String, String)> = {
             let mut stmt = self
                 .conn
@@ -1676,10 +1704,11 @@ impl SessionIndex {
             }
             stale
         };
+        let removed = stale.len();
         for (provider_id, source_path) in stale {
             self.remove_source(&provider_id, &source_path)?;
         }
-        Ok(())
+        Ok(removed)
     }
 
     /// 按会话聚合的正文命中。`providers` 为 None 时不按应用过滤。
@@ -2197,6 +2226,42 @@ fn top_snippet_rows(
                     SearchRank::Recent => "m.rowid DESC",
                     SearchRank::Bm25 => "m.rank, m.rowid",
                 };
+                // 常规会话数（<= 64）逐来源下推 FTS5 原生 docid 区间 `[lo, hi)`，
+                // 避免 `(m.rowid >> 24) IN (...)` 阻断下推导致全倒排表重复扫描
+                if chunk.len() <= 64 {
+                    let lo_idx = bound.len() + 1;
+                    let hi_idx = bound.len() + 2;
+                    let sql = format!(
+                        "SELECT m.rowid FROM {table} m
+                         WHERE {condition} AND m.rowid >= ?{lo_idx} AND m.rowid < ?{hi_idx}
+                         ORDER BY {row_order} LIMIT {per_session}"
+                    );
+                    let mut stmt = conn.prepare(&sql)?;
+                    let mut args = bound.clone();
+                    args.push(0i64.into());
+                    args.push(0i64.into());
+                    let lo_slot = args.len() - 2;
+                    let hi_slot = args.len() - 1;
+                    for &i in chunk {
+                        task.check()?;
+                        let id = order[i]
+                            .main_id
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                        args[lo_slot] = (id << ROW_SHIFT).into();
+                        args[hi_slot] = ((id + 1) << ROW_SHIFT).into();
+                        let mut rows = stmt.query(params_from_iter(args.iter()))?;
+                        let mut picked = Vec::new();
+                        loop {
+                            task.check()?;
+                            let Some(row) = rows.next()? else { break };
+                            picked.push(row.get::<_, i64>(0)?);
+                        }
+                        if !picked.is_empty() {
+                            top.insert(i, picked);
+                        }
+                    }
+                    continue;
+                }
                 let sql = format!(
                     "SELECT rowid FROM (
                          SELECT m.rowid AS rowid, ROW_NUMBER() OVER (
@@ -2481,15 +2546,7 @@ fn aggregate_sql(
     };
     let active = meta::ACTIVE_AT;
     let sql = format!(
-        "WITH meta_rows AS ({meta_rows}),
-         meta AS (
-             SELECT * FROM (
-                 SELECT meta_rows.*, {active} AS active, ROW_NUMBER() OVER (
-                     PARTITION BY provider_id, source_path
-                     ORDER BY {active} IS NULL, {active} DESC, session_id) AS pick
-                 FROM meta_rows)
-             WHERE pick = 1),
-         scope_hits AS ({scope_hits}),
+        "WITH scope_hits AS ({scope_hits}),
          hits AS (
              SELECT provider_id, session_path AS source_path,
                     MIN(order_id) AS order_id,
@@ -2502,7 +2559,19 @@ fn aggregate_sql(
                     MIN(CASE WHEN scope = {tool} THEN best END) AS tool_best,
                     MIN(CASE WHEN scope = {agent} THEN best END) AS agent_best
              FROM scope_hits
-             GROUP BY provider_id, session_path{having})
+             GROUP BY provider_id, session_path{having}),
+         meta_rows AS ({meta_rows}),
+         meta AS (
+             SELECT * FROM (
+                 SELECT meta_rows.*, {active} AS active, ROW_NUMBER() OVER (
+                     PARTITION BY provider_id, source_path
+                     ORDER BY {active} IS NULL, {active} DESC, session_id) AS pick
+                 FROM meta_rows
+                 WHERE EXISTS (
+                     SELECT 1 FROM hits h
+                     WHERE h.provider_id = meta_rows.provider_id
+                       AND h.source_path = meta_rows.source_path))
+             WHERE pick = 1)
          SELECT h.main_id, h.provider_id, h.source_path,
                 h.text_matches, h.tool_matches, h.agent_matches,
                 meta.session_id, meta.title, meta.summary, meta.project_dir,
@@ -2563,42 +2632,41 @@ fn write_rows(
     groups: &[(TableGroup, &[MessageRow])],
 ) -> rusqlite::Result<()> {
     let existing: Option<i64> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM indexed_sources WHERE provider_id = ?1 AND source_path = ?2",
-            params![provider_id, source_path],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![provider_id, source_path], |row| row.get(0))
         .optional()?;
     let id = match existing {
         Some(id) => {
             delete_rows(conn, id)?;
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE indexed_sources SET modified_ns = ?1, len = ?2, parent_path = ?3, agent = ?4
                  WHERE id = ?5",
-                params![
-                    fingerprint.modified_ns,
-                    fingerprint.len,
-                    parent_path,
-                    agent,
-                    id
-                ],
-            )?;
+            )?
+            .execute(params![
+                fingerprint.modified_ns,
+                fingerprint.len,
+                parent_path,
+                agent,
+                id
+            ])?;
             id
         }
         None => {
-            conn.execute(
+            conn.prepare_cached(
                 "INSERT INTO indexed_sources
                      (provider_id, source_path, modified_ns, len, parent_path, agent)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    provider_id,
-                    source_path,
-                    fingerprint.modified_ns,
-                    fingerprint.len,
-                    parent_path,
-                    agent
-                ],
-            )?;
+            )?
+            .execute(params![
+                provider_id,
+                source_path,
+                fingerprint.modified_ns,
+                fingerprint.len,
+                parent_path,
+                agent
+            ])?;
             conn.last_insert_rowid()
         }
     };
@@ -2606,18 +2674,9 @@ fn write_rows(
         if rows.is_empty() {
             continue;
         }
-        let mut body_insert = conn.prepare(&format!(
-            "INSERT INTO {} (id, role, text) VALUES (?1, ?2, ?3)",
-            group.body
-        ))?;
-        let mut text_insert = conn.prepare(&format!(
-            "INSERT INTO {} (rowid, normalized) VALUES (?1, ?2)",
-            group.text
-        ))?;
-        let mut short_insert = conn.prepare(&format!(
-            "INSERT INTO {} (rowid, grams) VALUES (?1, ?2)",
-            group.short
-        ))?;
+        let mut body_insert = conn.prepare_cached(group.insert_body_sql)?;
+        let mut text_insert = conn.prepare_cached(group.insert_text_sql)?;
+        let mut short_insert = conn.prepare_cached(group.insert_short_sql)?;
         for row in *rows {
             let rowid = (id << ROW_SHIFT) + row.index as i64;
             let normalized = row.text.to_lowercase();
@@ -4128,21 +4187,28 @@ fn sync_round_in<'p>(
     }) {
         log::warn!("设置会话正文索引的合并参数失败: {e}");
     }
-    if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
-        index.retain_sources(
+    let (removed, fingerprints) = match with_index_in(slot, path, is_enabled, |index| {
+        let removed = index.retain_sources(
             &seen,
             &scan.complete_providers,
             &children.incomplete_parents,
-        )
+        )?;
+        let fingerprints = index.load_fingerprints()?;
+        Ok((removed, fingerprints))
     }) {
-        log::warn!("清理会话正文索引失败: {e}");
-    }
+        Ok((removed, fingerprints)) => (removed, Some(fingerprints)),
+        Err(e) => {
+            log::warn!("清理或预加载会话正文索引失败: {e}");
+            (0, None)
+        }
+    };
 
     let mut writer = SourceWriter {
         slot,
         path,
         is_enabled,
         write,
+        fingerprints,
         batch_span: bulk.then_some(limits.batch_span),
         batch_bytes: limits.batch_bytes,
         batch: None,
@@ -4202,14 +4268,16 @@ fn sync_round_in<'p>(
         }) {
             log::warn!("记录会话正文同步完成时间失败: {e}");
         }
-        if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
-            if bulk {
-                index.leave_bulk_mode()
-            } else {
-                index.checkpoint()
+        if bulk || changed > 0 || removed > 0 {
+            if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
+                if bulk {
+                    index.leave_bulk_mode()
+                } else {
+                    index.checkpoint()
+                }
+            }) {
+                log::warn!("整理会话正文索引失败: {e}");
             }
-        }) {
-            log::warn!("整理会话正文索引失败: {e}");
         }
     } else if bulk {
         // 标记留着，下一轮接着做；其间零星的写入用平时的合并参数。开关刚被关掉时也要改回，
@@ -4310,6 +4378,9 @@ struct SourceWriter<'a, 'w> {
     path: &'a Path,
     is_enabled: &'a dyn Fn() -> bool,
     write: &'a mut WriteOne<'w>,
+    /// 本轮同步开始时一次性预加载的 `indexed_sources` 指纹表；命中时 O(1) 内存查找，
+    /// 避免空刷新对每个来源逐个拿锁查询 SQLite
+    fingerprints: Option<HashMap<(String, String), StoredFingerprint>>,
     /// 批量模式下一批的时长；平时为 `None`
     batch_span: Option<Duration>,
     /// 批量模式下一批留着的行的正文字节上限
@@ -4323,9 +4394,14 @@ struct SourceWriter<'a, 'w> {
 }
 
 impl<'a> SourceWriter<'a, '_> {
-    /// 库里存的指纹；读不出来按没收录过处理。有打开着的批时就用它拿着的连接读
+    /// 库里存的指纹；优先查本轮预加载的内存表，不可用时回退走连接查询
     fn stored_fingerprint(&mut self, source: &RoundSource) -> Option<StoredFingerprint> {
         let (provider_id, source_path) = (&source.provider_id, &source.source_path);
+        if let Some(map) = &self.fingerprints {
+            return map
+                .get(&(provider_id.clone(), source_path.clone()))
+                .copied();
+        }
         match &mut self.batch {
             Some(batch) => batch
                 .held
@@ -4639,19 +4715,12 @@ fn sync_sources<'a, 'p>(
     };
     let stopped = AtomicBool::new(false);
     let end = std::thread::scope(|scope| {
-        // 0 容量：交出去时已有工作线程接手，任务不在队列里积压
+        // 0 容量：交出去时已有工作线程接手，任务不在队列里积压；
+        // 直到真的遇到需要解析的文件来源时才懒启动工作线程，空刷新零线程开销
         let (jobs, job_rx) = mpsc::sync_channel::<(usize, ParseFn<'p>)>(0);
-        let job_rx = Arc::new(Mutex::new(job_rx));
+        let mut job_rx = Some(Arc::new(Mutex::new(job_rx)));
         let (done_tx, done) = mpsc::channel::<ParseDone>();
-        for _ in 0..workers {
-            let job_rx = Arc::clone(&job_rx);
-            let done_tx = done_tx.clone();
-            let stopped = &stopped;
-            scope.spawn(move || parse_worker(&job_rx, &done_tx, stopped));
-        }
-        // 工作线程都退出后，派发与收结果都会报错，协调线程不会卡住
-        drop(job_rx);
-        drop(done_tx);
+        let mut done_tx = Some(done_tx);
 
         let mut next = 0;
         // 比过指纹、在等预算或空闲工作线程的来源
@@ -4706,6 +4775,14 @@ fn sync_sources<'a, 'p>(
                 if !just_checked {
                     if let Some(end) = halt() {
                         break 'round end;
+                    }
+                }
+                if let (Some(rx), Some(tx)) = (job_rx.take(), done_tx.take()) {
+                    for _ in 0..workers {
+                        let rx = Arc::clone(&rx);
+                        let tx = tx.clone();
+                        let stopped = &stopped;
+                        scope.spawn(move || parse_worker(&rx, &tx, stopped));
                     }
                 }
                 let ParseJob {
