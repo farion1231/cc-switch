@@ -1167,7 +1167,7 @@
     "restartFailed": "Der Neustart der Anwendung ist fehlgeschlagen, bitte schließen Sie sie manuell und öffnen Sie sie erneut.",
     "devModeRestartHint": "Entwicklungsmodus: Automatischer Neustart wird nicht unterstützt, bitte starten Sie die Anwendung manuell neu.",
     "globalProxy": {
-      "hint": "Alle Anfragen über den Proxy leiten (API, Skills-Download usw.). Ist das lokale Routing aktiviert, läuft auch der App-Verkehr über diesen Proxy. Leer lassen für eine direkte Verbindung.",
+      "hint": "Alle Anfragen über den Proxy leiten (API, Skills-Download usw.). Ist das lokale Routing aktiviert, läuft auch der App-Verkehr über diesen Proxy. Bleibt das Feld leer, wird der HTTP(S)-Proxy des Systems verwendet, ohne Systemproxy wird direkt verbunden. Nutzt das System nur einen SOCKS-Proxy oder eine automatische Proxy-Konfiguration (PAC), hier eine HTTP(S)-Proxy-Adresse eintragen.",
       "username": "Benutzername (optional)",
       "password": "Passwort (optional)",
       "test": "Verbindung testen",

@@ -1167,7 +1167,7 @@
     "restartFailed": "Application restart failed, please manually close and reopen.",
     "devModeRestartHint": "Dev Mode: Automatic restart not supported, please manually restart the application.",
     "globalProxy": {
-      "hint": "Proxy all requests (API, Skills download, etc.). When local routing is enabled, app traffic is also routed through this proxy. Leave empty for direct connection.",
+      "hint": "Proxy all requests (API, Skills download, etc.). When local routing is enabled, app traffic is also routed through this proxy. Leave empty to follow the system HTTP(S) proxy, or connect directly if there is none. If your system only uses a SOCKS or automatic (PAC) proxy, enter an HTTP(S) proxy address here.",
       "username": "Username (optional)",
       "password": "Password (optional)",
       "test": "Test Connection",

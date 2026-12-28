@@ -1167,7 +1167,7 @@
     "restartFailed": "Uygulama yeniden başlatılamadı. Lütfen manuel olarak kapatıp yeniden açın.",
     "devModeRestartHint": "Geliştirici Modu: Otomatik yeniden başlatma desteklenmiyor, lütfen uygulamayı manuel olarak yeniden başlatın.",
     "globalProxy": {
-      "hint": "Tüm istekleri proxy olarak gönderin (API, Beceri indirme vb.). Yerel yönlendirme etkinleştirildiğinde uygulama trafiği de bu proxy üzerinden yönlendirilir. Doğrudan bağlantı için boş bırakın.",
+      "hint": "Tüm istekleri proxy olarak gönderin (API, Beceri indirme vb.). Yerel yönlendirme etkinleştirildiğinde uygulama trafiği de bu proxy üzerinden yönlendirilir. Boş bırakılırsa sistemin HTTP(S) proxy'si kullanılır, yoksa doğrudan bağlanılır. Sisteminizde yalnızca SOCKS veya otomatik proxy (PAC) açıksa buraya bir HTTP(S) proxy adresi girin.",
       "username": "Kullanıcı adı (isteğe bağlı)",
       "password": "Şifre (isteğe bağlı)",
       "test": "Bağlantıyı Test Et",
