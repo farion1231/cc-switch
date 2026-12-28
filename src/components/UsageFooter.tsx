@@ -58,6 +58,22 @@ function toQuotaTier(data: UsageData): QuotaTier {
   };
 }
 
+// 自定义脚本可在 extra 中传短文本；没有明确指定 cardText 时仍按原样显示备注。
+function customCardText(extra?: string) {
+  if (!extra?.trimStart().startsWith("{")) return;
+  try {
+    const { cardText, note } = JSON.parse(extra);
+    if (typeof cardText === "string" && cardText.trim()) {
+      return {
+        text: cardText.trim(),
+        note: typeof note === "string" ? note : undefined,
+      };
+    }
+  } catch {
+    // 普通备注也可能以左花括号开头。
+  }
+}
+
 /** 脚本用量的一个套餐 → 一行（名字和明细进悬停说明） */
 function planLine(
   t: TFunction,
@@ -233,15 +249,29 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     );
   }
 
-  const lines = usageDataList
-    .map((data, index) => planLine(t, data, index, display))
-    .filter((line): line is QuotaLine => line !== null);
-  if (lines.length === 0) return null;
+  const custom = provider.meta?.usage_script?.templateType === "custom";
+  const rows = usageDataList.flatMap((data, index) => {
+    const card = custom ? customCardText(data.extra) : undefined;
+    const plan = card ? { ...data, extra: card.note } : data;
+    const line = planLine(t, plan, index, display);
+    if (!line) return [];
+
+    // 只替换可见文字，保留原始数值、告警和排序依据。失效提示优先。
+    if (card && data.isValid !== false) {
+      if (data.remaining !== undefined) {
+        line.detail = [line.text, line.detail].filter(Boolean).join(" · ");
+      }
+      line.text = card.text;
+      line.emphasis = undefined;
+    }
+    return [{ label: data.planName || "—", line, note: plan.extra }];
+  });
+  if (rows.length === 0) return null;
 
   if (inline) {
     return (
       <QuotaLines
-        lines={lines}
+        lines={rows.map((row) => row.line)}
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
@@ -253,18 +283,10 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     <QuotaBars
       className="mt-3"
       title={t("usage.planUsage")}
-      rows={usageDataList.flatMap((data, index) => {
-        const line = planLine(t, data, index, display);
-        return line
-          ? [
-              {
-                label: data.planName || "—",
-                line: { ...line, value: line.text },
-                note: data.extra,
-              },
-            ]
-          : [];
-      })}
+      rows={rows.map((row) => ({
+        ...row,
+        line: { ...row.line, value: row.line.text },
+      }))}
       queriedAt={lastQueriedAt}
       loading={loading}
       onRefresh={refresh}
