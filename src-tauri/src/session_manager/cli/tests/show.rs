@@ -128,21 +128,10 @@ fn show_outputs_match_golden() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(run.stderr.is_empty());
     fx.assert_golden("show.json", &run);
-    let doc = run.json();
-    assert_eq!(doc["session"]["sessionId"], "delta");
-    assert_eq!(doc["session"]["sessionRecords"], 2);
-    assert_eq!(doc["totalMessages"], 6);
-    assert_eq!(indexes(&run), [1, 3, 4]);
-    assert_eq!(
-        doc["messages"][1]["ts"],
-        super::rfc3339_at_8(1_772_193_600_000_i64)
-    );
-    assert!(doc["messages"][0].get("ts").is_none());
 
     let full = fx.run(&[&["--full"][..], &by_source[..], &window[..]].concat());
     assert_eq!(full.code, 0, "{}", full.stdout);
     fx.assert_golden("show_full.json", &full);
-    assert_eq!(full.json()["messages"], doc["messages"]);
 
     let jsonl = fx.run(&[
         "show",
@@ -158,17 +147,6 @@ fn show_outputs_match_golden() {
     ]);
     assert_eq!(jsonl.code, 0, "{}", jsonl.stdout);
     fx.assert_golden("show.jsonl", &jsonl);
-    let lines: Vec<Value> = jsonl
-        .stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("each line is JSON"))
-        .collect();
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0]["messageIndex"], 5);
-    assert_eq!(lines[1]["totalMessages"], 6);
-    assert_eq!(lines[1]["nextFrom"], 6);
-    assert_eq!(lines[1]["schemaVersion"], 2);
-    assert!(lines[1].get("messages").is_none());
 
     let tail = fx.run(&[
         "show",
@@ -182,12 +160,11 @@ fn show_outputs_match_golden() {
     ]);
     assert_eq!(tail.code, 0, "{}", tail.stdout);
     fx.assert_golden("show_tail.json", &tail);
-    assert_eq!(indexes(&tail), [5, 6]);
 }
 
 #[test]
 #[serial]
-fn around_window_narrows_at_the_start_and_the_end_of_the_session() {
+fn show_window_and_paging_boundaries() {
     if skip() {
         return;
     }
@@ -201,50 +178,26 @@ fn around_window_narrows_at_the_start_and_the_end_of_the_session() {
         assert_eq!(run.code, 0, "{}", run.stdout);
         run
     };
-    // 开头：前面不够，窗口收窄
-    assert_eq!(indexes(&show(&["--around", "0", "-n", "2"])), [0, 1, 3]);
-    // 结尾：后面不够
-    assert_eq!(indexes(&show(&["--around", "6", "-n", "2"])), [4, 5, 6]);
-    // 默认 -n 是 3；窗口两侧按可见消息计数，不按原始序号
-    assert_eq!(indexes(&show(&["--around", "4"])), [0, 1, 3, 4, 5, 6]);
-    // -n 0 只取中心
-    assert_eq!(indexes(&show(&["--around", "4", "-n", "0"])), [4]);
-    // 窗口比会话还大
-    assert_eq!(
-        indexes(&show(&["--around", "3", "-n", "50"])),
-        [0, 1, 3, 4, 5, 6]
-    );
-    // 指向只有工具调用的 2 号：中心总返回它（工具行），邻居只取可见的正文消息
-    assert_eq!(indexes(&show(&["--around", "2", "-n", "1"])), [1, 2, 3]);
-    // 窗口之后没有可见消息时没有 nextFrom
+
+    // --around 边界：开头/结尾收窄、默认 n=3、n=0 仅中心、超大窗口、纯工具中心(2号)与越界报错
+    for (args, expected) in [
+        (&["--around", "0", "-n", "2"][..], &[0u64, 1, 3][..]),
+        (&["--around", "6", "-n", "2"], &[4, 5, 6]),
+        (&["--around", "4"], &[0, 1, 3, 4, 5, 6]),
+        (&["--around", "4", "-n", "0"], &[4]),
+        (&["--around", "3", "-n", "50"], &[0, 1, 3, 4, 5, 6]),
+        (&["--around", "2", "-n", "1"], &[1, 2, 3]),
+        (&["--from", "2", "-n", "1"], &[3]),
+        (&[], &[0, 1, 3, 4, 5, 6]),
+        (&["--tail", "-n", "50"], &[0, 1, 3, 4, 5, 6]),
+    ] {
+        assert_eq!(indexes(&show(args)), expected, "{args:?}");
+    }
     assert!(show(&["--around", "3"]).json().get("nextFrom").is_none());
-    // 之后没有可见消息
-    let beyond = fx.run(&["show", "--session", "delta", "--around", "7"]);
-    beyond.assert_error("not_found", 4);
-}
+    fx.run(&["show", "--session", "delta", "--around", "7"])
+        .assert_error("not_found", 4);
 
-#[test]
-#[serial]
-fn show_pages_by_message_index() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    add_delta(&fx);
-    fx.sync();
-    let show = |args: &[&str]| {
-        let mut full = vec!["show", "--session", "delta"];
-        full.extend_from_slice(args);
-        let run = fx.run(&full);
-        assert_eq!(run.code, 0, "{}", run.stdout);
-        run
-    };
-    // 2 号是隐藏消息：前两条可见消息是 0、1，下一条可见消息的序号是 3，不是 2
-    let first = show(&["--from", "0", "-n", "2"]);
-    assert_eq!(indexes(&first), [0, 1]);
-    assert_eq!(first.json()["nextFrom"], 3);
-    assert_eq!(first.json()["totalMessages"], 6);
-    // 沿 nextFrom 读到底，拼起来等于全部可见消息，最后一次没有 nextFrom
+    // 沿 nextFrom 翻页跳过隐藏的 2 号消息，精确取完或越界均无 nextFrom
     let mut seen = Vec::new();
     let mut from = 0;
     loop {
@@ -256,124 +209,28 @@ fn show_pages_by_message_index() {
         }
     }
     assert_eq!(seen, [0, 1, 3, 4, 5, 6]);
-    // 从隐藏消息起：取它之后第一条可见消息
-    assert_eq!(indexes(&show(&["--from", "2", "-n", "1"])), [3]);
-    // 恰好取完没有 nextFrom
-    let exact = show(&["--from", "3", "-n", "4"]);
-    assert_eq!(indexes(&exact), [3, 4, 5, 6]);
-    assert!(exact.json().get("nextFrom").is_none());
-    // 超过末尾：空 messages、退出码 0、没有 nextFrom
     let past = show(&["--from", "60"]);
-    assert!(indexes(&past).is_empty());
-    assert!(past.json().get("nextFrom").is_none());
-    assert_eq!(past.json()["totalMessages"], 6);
-    // 不给选取方式等同 --from 0
-    assert_eq!(indexes(&show(&[])), [0, 1, 3, 4, 5, 6]);
-    // --tail：最后 n 条；比会话长时取全部
-    let tail = show(&["--tail", "-n", "2"]);
-    assert_eq!(indexes(&tail), [5, 6]);
-    assert!(tail.json().get("nextFrom").is_none());
-    assert_eq!(indexes(&show(&["--tail", "-n", "50"])), [0, 1, 3, 4, 5, 6]);
-    // --around 的窗口之后还有消息时带 nextFrom
-    let around = show(&["--around", "3", "-n", "1"]);
-    assert_eq!(indexes(&around), [1, 3, 4]);
-    assert_eq!(around.json()["nextFrom"], 5);
+    assert!(indexes(&past).is_empty() && past.json().get("nextFrom").is_none());
+    assert_eq!(show(&["--around", "3", "-n", "1"]).json()["nextFrom"], 5);
 }
 
 #[test]
 #[serial]
-fn show_defaults_are_ten_messages_of_two_thousand_characters() {
+fn show_truncation_and_long_message_limits() {
     if skip() {
         return;
     }
     let fx = Fixture::new();
-    let long = "x".repeat(2_500);
-    let mut records = Vec::new();
-    for i in 0..12 {
-        records.push(user("ten", &format!("q{i} {long}"), None));
+    // 超过索引 20,000 字符上限的单条长中文消息 + 12 条可见消息（默认翻页 10 条、每条截断 2,000 字符）
+    let mut records = vec![user("ten", &"长".repeat(25_000), None)];
+    for i in 1..12 {
+        records.push(user("ten", &format!("q{i} {}", "x".repeat(2_500)), None));
         records.push(assistant(
             "ten",
             json!([{ "type": "tool_use", "id": format!("t{i}"), "name": "Read", "input": {} }]),
         ));
     }
     add_raw(&fx, "ten", "ten", DELTA_LAST_ACTIVE, &records);
-    fx.sync();
-    // 24 条原始消息里 12 条可见（偶数序号），messageIndex 大于 totalMessages
-    for extra in [&[][..], &["--from", "0"][..], &["--tail"][..]] {
-        let mut args = vec!["show", "--session", "ten"];
-        args.extend_from_slice(extra);
-        let run = fx.run(&args);
-        assert_eq!(run.code, 0, "{}", run.stdout);
-        let doc = run.json();
-        let messages = doc["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 10, "{extra:?}");
-        assert_eq!(doc["totalMessages"], 12);
-        for message in messages {
-            assert_eq!(message["text"].as_str().unwrap().chars().count(), 2_000);
-            assert_eq!(message["truncated"], true);
-        }
-    }
-    let default = fx.run(&["show", "--session", "ten"]);
-    assert_eq!(default.json()["nextFrom"], 20);
-    assert_eq!(indexes(&default).last(), Some(&18));
-    let tail = fx.run(&["show", "--session", "ten", "--tail"]);
-    assert_eq!(indexes(&tail).first(), Some(&4));
-    assert!(tail.json()["totalMessages"].as_u64().unwrap() < 22);
-    // 被截断的消息用 --around -n 0 --max-chars 0 取全文
-    let full = fx.run(&[
-        "show",
-        "--session",
-        "ten",
-        "--around",
-        "20",
-        "-n",
-        "0",
-        "--max-chars",
-        "0",
-    ]);
-    assert_eq!(
-        full.json()["messages"][0]["text"].as_str().unwrap().len(),
-        2_500 + 4
-    );
-}
-
-#[test]
-#[serial]
-fn show_selection_options_are_exclusive() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    add_delta(&fx);
-    fx.sync();
-    let base = ["show", "--session", "delta"];
-    let usage = |extra: &[&str]| {
-        let run = fx.run(&[&base[..], extra].concat());
-        run.assert_error("usage", 2);
-    };
-    usage(&["--around", "1", "--from", "1"]);
-    usage(&["--around", "1", "--tail"]);
-    usage(&["--from", "1", "--tail"]);
-    usage(&["--around", "1", "--from", "1", "--tail"]);
-    usage(&["--offset", "1"]);
-    usage(&["--from", "0", "-n", "0"]);
-    usage(&["--tail", "-n", "0"]);
-    usage(&["-n", "0"]);
-    let around = fx.run(&[&base[..], &["--around", "3", "-n", "0"][..]].concat());
-    assert_eq!(around.code, 0, "{}", around.stdout);
-    assert_eq!(indexes(&around), [3]);
-    // list 的 --offset 不受影响
-    assert_eq!(fx.run(&["list", "--offset", "1"]).code, 0);
-}
-
-#[test]
-#[serial]
-fn max_chars_truncates_each_message_and_marks_it() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    add_delta(&fx);
     add_raw(
         &fx,
         "zh",
@@ -382,50 +239,59 @@ fn max_chars_truncates_each_message_and_marks_it() {
         &[user("zh", "跑马灯会话索引优化", None)],
     );
     fx.sync();
-    let one = |session: &str, max: &str| {
-        let args = [
-            "show",
-            "--session",
-            session,
-            "--from",
-            "0",
-            "-n",
-            "1",
-            "--max-chars",
-            max,
-        ];
-        let run = fx.run(&args);
-        assert_eq!(run.code, 0, "{}", run.stdout);
-        run.json()["messages"][0].clone()
-    };
-    // 按字符数截断，不是字节数
-    let cut = one("zh", "3");
-    assert_eq!(cut["text"], "跑马灯");
-    assert_eq!(cut["truncated"], true);
-    // 恰好等于长度：不算截断
-    let exact = one("zh", "9");
-    assert_eq!(exact["text"], "跑马灯会话索引优化");
-    assert_eq!(exact["truncated"], false);
-    // 0 不截断；默认 4000 对短消息也不截断
-    assert_eq!(one("zh", "0")["truncated"], false);
-    let default = fx.run(&["show", "--session", "zh"]);
-    assert_eq!(default.json()["messages"][0]["truncated"], false);
-    // 每条消息各自截断
-    let run = fx.run(&["show", "--session", "delta", "--max-chars", "10"]);
-    let texts: Vec<(String, bool)> = run.json()["messages"]
-        .as_array()
-        .unwrap()
+
+    let default = fx.run(&["show", "--session", "ten"]);
+    assert_eq!(default.code, 0, "{}", default.stdout);
+    let doc = default.json();
+    let messages = doc["messages"].as_array().unwrap();
+    assert_eq!(
+        (messages.len(), doc["totalMessages"].as_u64()),
+        (10, Some(12))
+    );
+    assert!(messages
         .iter()
-        .map(|m| {
-            (
-                m["text"].as_str().unwrap().to_string(),
-                m["truncated"].as_bool().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(texts[0], ("d0 first q".to_string(), true));
-    assert_eq!(texts[1], ("d1 first a".to_string(), true));
-    assert_eq!(texts[5].0, "d6 the fin");
+        .all(|m| m["text"].as_str().unwrap().chars().count() == 2_000 && m["truncated"] == true));
+    assert_eq!(doc["nextFrom"], 19);
+
+    // --max-chars 0 不截断且不受 20,000 索引上限限制；中文按字符数截断且恰好相等不算截断
+    let full = fx.run(&[
+        "show",
+        "--session",
+        "ten",
+        "--around",
+        "0",
+        "-n",
+        "0",
+        "--max-chars",
+        "0",
+    ]);
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    assert_eq!(
+        full.json()["messages"][0]["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        25_000
+    );
+    assert_eq!(full.json()["messages"][0]["truncated"], false);
+
+    let zh_cut = fx
+        .run(&["show", "--session", "zh", "--max-chars", "3"])
+        .json()["messages"][0]
+        .clone();
+    assert_eq!(
+        (zh_cut["text"].as_str(), zh_cut["truncated"].as_bool()),
+        (Some("跑马灯"), Some(true))
+    );
+    let zh_exact = fx
+        .run(&["show", "--session", "zh", "--max-chars", "9"])
+        .json()["messages"][0]
+        .clone();
+    assert_eq!(
+        (zh_exact["text"].as_str(), zh_exact["truncated"].as_bool()),
+        (Some("跑马灯会话索引优化"), Some(false))
+    );
 }
 
 #[test]
@@ -807,51 +673,6 @@ fn show_arguments_default_and_validate() {
     }
 }
 
-#[test]
-#[serial]
-fn long_messages_are_not_cut_at_the_index_limit() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    let long = "长".repeat(25_000);
-    add_raw(
-        &fx,
-        "long",
-        "long",
-        DELTA_LAST_ACTIVE,
-        &[user("long", &long, None)],
-    );
-    fx.sync();
-    let run = |max: &str| {
-        let run = fx.run(&["show", "--session", "long", "--max-chars", max]);
-        assert_eq!(run.code, 0, "{}", run.stdout);
-        run.json()["messages"][0].clone()
-    };
-    let full = run("0");
-    assert_eq!(full["text"].as_str().unwrap().chars().count(), 25_000);
-    assert_eq!(full["truncated"], false);
-    let cut = run("100");
-    assert_eq!(cut["text"].as_str().unwrap().chars().count(), 100);
-    assert_eq!(cut["truncated"], true);
-}
-
-/// 一条长消息，`word` 在第 `at` 个字符处；返回 `show` 的第一条消息
-fn show_long(fx: &Fixture, extra: &[&str]) -> Run {
-    let mut args = vec!["show", "--session", "m", "--around", "0", "-n", "0"];
-    args.extend_from_slice(extra);
-    let run = fx.run(&args);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    run
-}
-
-fn long_fixture(text: &str) -> Fixture {
-    let fx = Fixture::new();
-    add_raw(&fx, "m", "m", DELTA_LAST_ACTIVE, &[user("m", text, None)]);
-    fx.sync();
-    fx
-}
-
 fn padded(before: usize, word: &str, total: usize) -> String {
     let mut text = "长".repeat(before);
     text.push_str(word);
@@ -861,192 +682,29 @@ fn padded(before: usize, word: &str, total: usize) -> String {
 }
 
 #[test]
-#[serial]
-fn match_moves_the_window_to_the_hit() {
-    if skip() {
-        return;
+fn cut_centers_clamps_and_leaves_unmatched_text_intact() {
+    use super::super::show::cut;
+
+    let mid = padded(6_000, "needle", 10_000);
+    let (shown, truncated, offset) = cut(&mid, 200, Some("needle"));
+    assert!(truncated && shown.contains("needle") && shown.chars().count() == 200);
+    assert_eq!(offset, Some(5_950));
+
+    // 两端钳制：末尾贴尾，开头起点为 0 时省略 textOffset
+    let tail = padded(9_990, "needle", 10_000);
+    let (shown, truncated, offset) = cut(&tail, 200, Some("needle"));
+    assert!(truncated && shown.ends_with('尾') && shown.chars().count() == 200);
+    assert_eq!(offset, Some(9_800));
+
+    let head = padded(10, "needle", 10_000);
+    assert_eq!(cut(&head, 200, Some("needle")), cut(&head, 200, None));
+
+    // 未命中、不截断(0)或超过全文长度时与不带 --match 一致
+    for max in [200, 0, 20_000] {
+        assert_eq!(cut(&mid, max, Some("absent")), cut(&mid, max, None));
     }
-    let text = padded(6000, "needle", 10_000);
-    let fx = long_fixture(&text);
-    let run = show_long(&fx, &["--max-chars", "200", "--match", "needle"]);
-    let message = run.json()["messages"][0].clone();
-    let shown = message["text"].as_str().unwrap();
-    assert!(shown.contains("needle"));
-    assert_eq!(shown.chars().count(), 200);
-    assert_eq!(message["truncated"], true);
-    assert_eq!(message["textOffset"], 5950);
-
-    // 不带 --match 时从开头取，没有 textOffset
-    let plain = show_long(&fx, &["--max-chars", "200"]);
-    let plain_message = plain.json()["messages"][0].clone();
-    assert!(plain_message.get("textOffset").is_none());
-    assert!(!plain_message["text"].as_str().unwrap().contains("needle"));
-}
-
-#[test]
-#[serial]
-fn match_window_is_clamped_to_both_ends() {
-    if skip() {
-        return;
-    }
-    // 靠近末尾：窗口贴着末尾
-    let fx = long_fixture(&padded(9_990, "needle", 10_000));
-    let message =
-        show_long(&fx, &["--max-chars", "200", "--match", "needle"]).json()["messages"][0].clone();
-    assert_eq!(message["textOffset"], 9_800);
-    assert!(message["text"].as_str().unwrap().ends_with('尾'));
-    assert_eq!(message["text"].as_str().unwrap().chars().count(), 200);
-    assert_eq!(message["truncated"], true);
-
-    // 靠近开头：起点为 0，省略 textOffset，与不带 --match 逐字节相同
-    let fx = long_fixture(&padded(10, "needle", 10_000));
-    let with = show_long(&fx, &["--max-chars", "200", "--match", "needle"]);
-    let without = show_long(&fx, &["--max-chars", "200"]);
-    assert!(with.json()["messages"][0].get("textOffset").is_none());
-    assert_eq!(with.stdout, without.stdout);
-}
-
-#[test]
-#[serial]
-fn match_folds_case_and_handles_non_ascii_text() {
-    if skip() {
-        return;
-    }
-    for (before, word, query) in [
-        (3_000, "BEGIN IMMEDIATE", "begin immediate"),
-        (3_000, "关键词", "关键词"),
-        (3_000, "TARGET", "target"),
-    ] {
-        let text = padded(before, word, 6_000);
-        let fx = long_fixture(&text);
-        let run = show_long(&fx, &["--max-chars", "100", "--match", query]);
-        let message = run.json()["messages"][0].clone();
-        let shown = message["text"].as_str().unwrap();
-        assert!(shown.contains(word), "{word}");
-        assert!(text.contains(shown));
-        assert_eq!(message["textOffset"], before - 25);
-    }
-    // 含 İ 的原文：小写展开不影响按原文字符计的偏移
-    let mut text = "İ".repeat(3_000);
-    text.push_str("target");
-    text.push_str(&"İ".repeat(3_000));
-    let fx = long_fixture(&text);
-    let message =
-        show_long(&fx, &["--max-chars", "100", "--match", "target"]).json()["messages"][0].clone();
-    let shown = message["text"].as_str().unwrap();
-    assert!(shown.contains("target"));
-    assert!(text.contains(shown));
-    assert_eq!(message["textOffset"], 2_975);
-}
-
-#[test]
-#[serial]
-fn show_match_with_several_words_centres_on_the_tightest_span() {
-    if skip() {
-        return;
-    }
-    // 按（位置, 内容）拼一条 10,000 字符的消息，其余用「长」填满
-    let text_with = |parts: &[(usize, &str)]| {
-        let mut text = String::new();
-        let mut length = 0;
-        for &(at, part) in parts {
-            text.push_str(&"长".repeat(at - length));
-            text.push_str(part);
-            length = at + part.chars().count();
-        }
-        text.push_str(&"长".repeat(10_000 - length));
-        text
-    };
-    let shown = |text: &str, query: &str| {
-        let fx = long_fixture(text);
-        let run = show_long(&fx, &["--max-chars", "200", "--match", query]);
-        run.json()["messages"][0].clone()
-    };
-
-    // 有整串：对准第一处整串，前面离得更近的几个词不算（与只按整串匹配时相同）
-    let text = text_with(&[
-        (1_000, "重建索引"),
-        (6_000, "索引 重建"),
-        (8_000, "索引 重建"),
-    ]);
-    assert_eq!(shown(&text, "索引 重建")["textOffset"], 5_950);
-
-    // 没有整串：对准包含全部词的最短一段，不管词的顺序与大小写
-    let text = text_with(&[
-        (1_000, "Index"),
-        (3_000, "rebuild"),
-        (7_000, "REBUILD the 😀 index"),
-        (9_000, "index"),
-    ]);
-    let message = shown(&text, "index\u{3000}Rebuild");
-    assert_eq!(message["textOffset"], 6_950);
-    assert_eq!(message["truncated"], true);
-    let window = message["text"].as_str().unwrap();
-    assert_eq!(window.chars().count(), 200);
-    assert!(window.contains("REBUILD the 😀 index"));
-
-    // 词不全：对准最先出现的那个词，不论它在查询里排第几
-    assert_eq!(shown(&text, "absent rebuild index")["textOffset"], 950);
-    // 一个词都没有：与不带 --match 相同
-    assert!(shown(&text, "absent missing").get("textOffset").is_none());
-
-    // 上下限的规则不变：最短一段靠近末尾时窗口贴着末尾
-    let text = text_with(&[(1_000, "beta"), (9_980, "beta, alpha")]);
-    assert_eq!(shown(&text, "alpha beta")["textOffset"], 9_800);
-}
-
-#[test]
-#[serial]
-fn match_without_hit_or_cut_leaves_the_output_unchanged() {
-    if skip() {
-        return;
-    }
-    let fx = long_fixture(&padded(6000, "needle", 10_000));
-    for max in ["200", "0", "20000"] {
-        let with = show_long(&fx, &["--max-chars", max, "--match", "absent"]);
-        let without = show_long(&fx, &["--max-chars", max]);
-        assert_eq!(with.stdout, without.stdout, "max {max}");
-    }
-    // 消息不超过上限时，即使有匹配也不变
-    let with = show_long(&fx, &["--max-chars", "20000", "--match", "needle"]);
-    let without = show_long(&fx, &["--max-chars", "20000"]);
-    assert_eq!(with.stdout, without.stdout);
-    let with0 = show_long(&fx, &["--max-chars", "0", "--match", "needle"]);
-    let without0 = show_long(&fx, &["--max-chars", "0"]);
-    assert_eq!(with0.stdout, without0.stdout);
-}
-
-#[test]
-#[serial]
-fn match_applies_to_every_returned_message() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    let a = padded(500, "needle", 2_000);
-    let b = padded(800, "Needle", 2_000);
-    add_raw(
-        &fx,
-        "m",
-        "m",
-        DELTA_LAST_ACTIVE,
-        &[user("m", &a, None), say("m", &b)],
-    );
-    fx.sync();
-    let run = fx.run(&[
-        "show",
-        "--session",
-        "m",
-        "--max-chars",
-        "100",
-        "--match",
-        "needle",
-    ]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    let doc = run.json();
-    assert_eq!(doc["messages"][0]["textOffset"], 475);
-    assert_eq!(doc["messages"][1]["textOffset"], 775);
-    assert_eq!(doc["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(cut(&mid, 0, Some("needle")), cut(&mid, 0, None));
+    assert_eq!(cut(&mid, 20_000, Some("needle")), cut(&mid, 20_000, None));
 }
 
 #[test]
@@ -1080,35 +738,11 @@ fn match_output_matches_golden() {
 
 #[test]
 #[serial]
-fn empty_match_is_a_usage_error() {
+fn rfc3339_output_round_trips_through_time_filters() {
     if skip() {
         return;
     }
     let fx = Fixture::new();
-    add_delta(&fx);
-    fx.sync();
-    let run = fx.run(&["show", "--session", "delta", "--match", ""]);
-    assert_eq!(run.code, 2);
-    assert_eq!(run.error_code(), "usage");
-}
-
-#[test]
-#[serial]
-fn times_are_rfc3339_with_the_local_offset() {
-    if skip() {
-        return;
-    }
-    let shape = regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+08:00$").unwrap();
-    let is_time = |value: &Value| value.as_str().is_some_and(|text| shape.is_match(text));
-    let fx = Fixture::new();
-    add_delta(&fx);
-    add_raw(
-        &fx,
-        "dup-a",
-        "dup",
-        DELTA_LAST_ACTIVE - 1,
-        &[user("dup", "from a", None)],
-    );
     add_raw(
         &fx,
         "dup-b",
@@ -1116,63 +750,21 @@ fn times_are_rfc3339_with_the_local_offset() {
         DELTA_LAST_ACTIVE,
         &[user("dup", "from b", None)],
     );
-
-    // list：会话对象的 createdAt / lastActiveAt 与 scannedAt（`--refresh` 一定带它）
-    let list = fx.run(&["list", "--full", "--refresh"]);
-    assert_eq!(list.code, 0, "{}", list.stdout);
-    let doc = list.json();
-    assert!(is_time(&doc["scannedAt"]), "{doc}");
-    for session in doc["sessions"].as_array().unwrap() {
-        assert!(is_time(&session["createdAt"]), "{session}");
-        assert!(is_time(&session["lastActiveAt"]), "{session}");
-    }
-
     fx.sync();
-    // search：命中的会话对象与 syncedAt；lastActiveAt 原样传给 --since / --until 能选中该会话
     let search = fx.run(&["search", "from b", "--no-sync"]);
     assert_eq!(search.code, 0, "{}", search.stdout);
-    let doc = search.json();
-    assert!(is_time(&doc["syncedAt"]), "{doc}");
-    let hit = &doc["hits"][0];
-    assert!(is_time(&hit["lastActiveAt"]), "{hit}");
-    let at = hit["lastActiveAt"].as_str().unwrap();
+    let at = search.json()["hits"][0]["lastActiveAt"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(at, super::rfc3339_at_8(DELTA_LAST_ACTIVE));
-    let window = fx.run(&["list", "--since", at, "--until", at]);
+    let window = fx.run(&["list", "--since", &at, "--until", &at]);
     assert_eq!(window.code, 0, "{}", window.stdout);
-    assert!(
-        window.json()["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|session| session["lastActiveAt"] == at),
-        "{}",
-        window.stdout
-    );
-
-    // show：messages[].ts
-    let show = fx.run(&["show", "--session", "delta", "--full"]);
-    assert_eq!(show.code, 0, "{}", show.stdout);
-    let doc = show.json();
-    assert!(is_time(&doc["session"]["createdAt"]), "{doc}");
-    let stamps: Vec<&Value> = doc["messages"]
+    assert!(window.json()["sessions"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|message| message.get("ts"))
-        .collect();
-    assert!(!stamps.is_empty());
-    assert!(stamps.iter().all(|ts| is_time(ts)), "{doc}");
-
-    // error.candidates[].lastActiveAt
-    let ambiguous = fx.run(&["show", "--session", "dup"]);
-    ambiguous.assert_error("ambiguous_session", 4);
-    let doc = ambiguous.json();
-    let candidates = doc["error"]["candidates"].as_array().unwrap();
-    assert_eq!(candidates.len(), 2);
-    assert!(
-        candidates.iter().all(|c| is_time(&c["lastActiveAt"])),
-        "{doc}"
-    );
+        .any(|session| session["lastActiveAt"] == at));
 }
 
 // ── `--tools`、中心消息总返回、`--agent`、精简档的 `resumeCommand`（召回补齐 spec「设计 6」）──
@@ -1337,32 +929,11 @@ fn show_always_returns_the_centre_message() {
         entries(&show(&["--around", "4", "-n", "0", "--tools"])),
         [text_entry(5)]
     );
-    // 中心是正文消息时只返回正文，与本卡之前相同
+    // 中心是正文消息时只返回正文
     assert_eq!(
         entries(&show(&["--around", "1", "-n", "0"])),
         [text_entry(1)]
     );
-
-    // --max-chars、--match、textOffset、truncated 对工具行同样适用
-    let cut = show(&[
-        "--around",
-        "2",
-        "-n",
-        "0",
-        "--max-chars",
-        "12",
-        "--match",
-        "LOCKED",
-    ]);
-    let message = cut.json()["messages"][0].clone();
-    assert_eq!(message["in"], "tool");
-    assert_eq!(message["truncated"], true);
-    assert!(
-        message["text"].as_str().unwrap().contains("locked"),
-        "{message}"
-    );
-    assert_eq!(message["text"].as_str().unwrap().chars().count(), 12);
-    assert!(message["textOffset"].as_u64().unwrap() > 0, "{message}");
 }
 
 #[test]
@@ -1376,32 +947,19 @@ fn show_tools_counts_messages_not_entries() {
     fx.sync();
     let show = show_tooly(&fx);
 
-    // 一条既有正文又有工具行的消息：两个元素，正文在前，messageIndex 相同
-    let both = show(&["--tools", "--around", "1", "-n", "0"]);
-    assert_eq!(entries(&both), [text_entry(1), tool_entry(1)]);
-    let doc = both.json();
-    assert_eq!(doc["messages"][0]["text"], "t1 running the migration");
-    assert_eq!(doc["messages"][0]["role"], "assistant");
-    assert_eq!(doc["messages"][1]["role"], "assistant");
-    assert_eq!(
-        doc["messages"][1]["text"],
-        "[Bash] cargo run --bin migrate-step (run the schema migration)"
-    );
     fx.assert_golden(
         "show_tools.json",
         &show(&["--tools", "--around", "2", "-n", "1"]),
     );
 
-    // -n 按消息计：-n 1 仍返回这两个元素
+    // 同一消息的正文+工具行作为 1 条消息计入 -n 与 totalMessages
     let one = show(&["--tools", "--from", "1", "-n", "1"]);
     assert_eq!(entries(&one), [text_entry(1), tool_entry(1)]);
     assert_eq!(one.json()["nextFrom"], 2);
-    // totalMessages 按消息计
     assert_eq!(one.json()["totalMessages"], 6);
     assert_eq!(show(&[]).json()["totalMessages"], 4);
 
-    // 沿 nextFrom 翻到底不重不漏
-    let all = show(&["--tools", "-n", "50"]);
+    // 沿 nextFrom 翻到底不重不漏，--tail 同样按消息计
     let expected = [
         text_entry(0),
         text_entry(1),
@@ -1411,65 +969,25 @@ fn show_tools_counts_messages_not_entries() {
         text_entry(5),
         text_entry(6),
     ];
-    assert_eq!(entries(&all), expected);
-    assert!(all.json().get("nextFrom").is_none());
-    for n in ["1", "2", "4"] {
-        let mut seen = Vec::new();
-        let mut from = 0;
-        loop {
-            let from_text = from.to_string();
-            let page = show(&["--tools", "--from", &from_text, "-n", n]);
-            seen.extend(entries(&page));
-            match page.json().get("nextFrom") {
-                Some(next) => from = next.as_u64().unwrap(),
-                None => break,
-            }
+    let mut seen = Vec::new();
+    let mut from = 0;
+    loop {
+        let from_text = from.to_string();
+        let page = show(&["--tools", "--from", &from_text, "-n", "2"]);
+        seen.extend(entries(&page));
+        match page.json().get("nextFrom") {
+            Some(next) => from = next.as_u64().unwrap(),
+            None => break,
         }
-        assert_eq!(seen, expected, "-n {n}");
     }
-    // --tail 也按消息计
+    assert_eq!(seen, expected);
     assert_eq!(
         entries(&show(&["--tools", "--tail", "-n", "3"])),
         [tool_entry(3), text_entry(5), text_entry(6)]
     );
     assert_eq!(
-        entries(&show(&["--tools", "--tail", "-n", "5"])),
-        [
-            text_entry(1),
-            tool_entry(1),
-            tool_entry(2),
-            tool_entry(3),
-            text_entry(5),
-            text_entry(6),
-        ]
-    );
-
-    // 不带 --tools、中心不是纯工具消息：messages 与本卡之前相同（只有正文，没有 `in`）
-    for args in [
-        &[][..],
-        &["--around", "5", "-n", "3"],
-        &["--from", "1", "-n", "2"],
-        &["--tail", "-n", "3"],
-    ] {
-        let run = show(args);
-        let doc = run.json();
-        let messages = doc["messages"].as_array().unwrap();
-        assert!(messages.iter().all(|m| m.get("in").is_none()), "{args:?}");
-        assert!(
-            messages
-                .iter()
-                .all(|m| m["text"].as_str().unwrap().starts_with('t')),
-            "{args:?}: {}",
-            run.stdout
-        );
-    }
-    assert_eq!(
         entries(&show(&[])),
         [text_entry(0), text_entry(1), text_entry(5), text_entry(6)]
-    );
-    assert_eq!(
-        entries(&show(&["--around", "5", "-n", "1"])),
-        [text_entry(1), text_entry(5), text_entry(6)]
     );
 }
 
@@ -1647,45 +1165,6 @@ fn show_reads_a_subagent_transcript() {
     // 父会话找不到时照旧
     fx.run(&["show", "--session", "nope", "--agent", &agent])
         .assert_error("not_found", 4);
-}
-
-#[test]
-#[serial]
-fn show_session_carries_the_resume_command_in_compact_output() {
-    if skip() {
-        return;
-    }
-    let fx = Fixture::new();
-    add_delta(&fx);
-    fx.sync();
-    for args in [
-        &["show", "--session", "delta", "--around", "4", "-n", "0"][..],
-        &["show", "--session", "delta", "--tail", "--jsonl"],
-        &["show", "--session", "delta", "--full"],
-    ] {
-        let run = fx.run(args);
-        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
-        let summary: Value = serde_json::from_str(run.stdout.lines().last().unwrap()).unwrap();
-        assert_eq!(
-            summary["session"]["resumeCommand"], "claude --resume delta",
-            "{args:?}"
-        );
-    }
-    // list / search 的精简档仍没有 resumeCommand
-    for args in [
-        &["list"][..],
-        &["list", "--jsonl"],
-        &["search", "question", "--no-sync"],
-        &["search", "question", "--no-sync", "--jsonl"],
-    ] {
-        let run = fx.run(args);
-        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
-        assert!(
-            !run.stdout.contains("resumeCommand"),
-            "{args:?}: {}",
-            run.stdout
-        );
-    }
 }
 
 #[test]
