@@ -2914,9 +2914,36 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
             }
         ]
     );
+    // 只是桌面端没跟上：单独一种，不写成「没切换成功」。
+    push_switch_failure(&AppType::Codex, "own keys".to_string(), true);
+    assert_eq!(
+        collect_problems(None, &rerouted),
+        [TrayProblem::DesktopNotSynced {
+            app: AppType::Codex,
+            reason: "own keys".to_string()
+        }]
+    );
     assert!(clear_app_problems(&AppType::Codex));
     assert!(!clear_app_problems(&AppType::Codex));
     assert!(collect_problems(None, &rerouted).is_empty());
+}
+
+#[test]
+fn a_desktop_that_did_not_follow_the_switch_gets_its_own_row() {
+    let problem = TrayProblem::DesktopNotSynced {
+        app: AppType::GrokBuild,
+        reason: "own keys".to_string(),
+    };
+    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru"] {
+        let text = problem_text(&TrayTexts::from_language(lang), &problem);
+        assert!(
+            text.contains("Grok Build") && text.contains("own keys"),
+            "{text}"
+        );
+        assert!(!text.contains('{'), "{text}");
+    }
+    let nav = parse_nav_id(&problem_id(&problem)).unwrap();
+    assert_eq!(nav.app.as_deref(), Some("grokbuild"));
 }
 
 fn additive(added: Option<Vec<&str>>) -> AppSnapshot {

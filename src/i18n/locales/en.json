@@ -317,6 +317,14 @@
       "grokAccount": {
         "xaiAccount": "xAI account"
       },
+      "grokDesktopAccount": {
+        "default": "Don't link the desktop app",
+        "defaultDescription": "Keep the desktop app's sign-in when switching to this card",
+        "help": "Switching to this card also switches Grok Build Desktop to the selected account. Close the desktop app before switching.",
+        "label": "Linked Grok Build Desktop account",
+        "manage": "Manage Grok Build Desktop accounts",
+        "cardHint": "Desktop: {{account}}"
+      },
       "officialManaged": {
         "addDescription": "Official accounts are configured and managed centrally in the Auth Center. Each added account automatically appears as an individual card on the provider page for quick switching.",
         "manageAccounts": "Go to Auth Center to manage accounts",
@@ -388,7 +396,7 @@
     "switchSuccess": "Switch successful!",
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
-    "grokBuildRestartRequired": "Switched successfully. Restart Grok Build to apply changes.",
+    "grokBuildRestartRequired": "Switched successfully. Restart Grok Build CLI to apply changes.",
     "claudeDesktopRestartRequired": "Switched successfully. Restart Claude Desktop to apply changes.",
     "addToConfigSuccess": "Added to config",
     "removeFromConfigSuccess": "Removed from config",
@@ -436,7 +444,16 @@
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
     },
-    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there"
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop's settings were updated. Restart it to apply them.",
+      "running": "Grok Build Desktop is running, so its account wasn't switched. Close it, then click Retry.",
+      "notInitialized": "Grok Build Desktop has no data for the new Agents Window yet, so it wasn't synced. Open the Agents Window there once, then click Retry. If this still appears, the new window isn't available for your account yet.",
+      "hasOwnKeys": "Grok Build Desktop already has API keys you set yourself, so nothing was changed there. To use this provider, clear them in the desktop app first.",
+      "unsupportedCard": "This provider can't be synced to Grok Build Desktop. It needs a publicly reachable OpenAI-format API and an API key, can't use a full request URL, and the model name can't start with claude- or gemini-.",
+      "synced": "Grok Build Desktop is synced.",
+      "failed": "Grok Build Desktop wasn't synced: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -507,7 +524,7 @@
       "confirmDesktopRestartHelp": "When disabled, clicking \"Restart app\" in notifications skips the confirmation dialog and restarts running desktop apps immediately."
     },
     "authCenter": {
-      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding), official multi-account switching for Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page), as well as official sign-in for DeepSeek Harness (single account).",
+      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding), official multi-account switching for Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page), as well as official sign-in for DeepSeek Harness (single account).",
       "beta": "Beta"
     },
     "advanced": {
@@ -1483,7 +1500,13 @@
     "keyFieldsHint": "The default model (models.default) and the model table it points to follow the provider; everything else is Grok Build global settings and applies to every provider after saving.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
     "inactiveFieldCopied": "Copied",
-    "routeOnlySettingsHint": "The settings below only apply in routing mode."
+    "routeOnlySettingsHint": "The settings below only apply in routing mode.",
+    "desktopSync": {
+      "label": "Sync to Grok Build Desktop",
+      "description": "When you switch to this provider, its URL and API key are also written to the desktop app and apply after you restart it. Desktop requests, including the key, go through Grok Build's servers, and the Plus plan can't use this. Keys you add in the desktop app later may be replaced the next time you switch. When this is off, only Grok Build CLI is switched.",
+      "chip": "Syncs desktop",
+      "chipTitle": "Switching to this provider also writes its URL and API key to Grok Build Desktop."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",
@@ -4016,6 +4039,7 @@
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "grokBuildDesktopHelp": "Grok Build Desktop updates itself and can't be installed or uninstalled here. It shares the Grok Build entry in the sidebar with Grok Build CLI; the switch on the Grok Build row above controls whether it shows. Switch its account in the Auth Center, or turn on syncing in a provider to write its URL and API key there. MCP and plugins are synced too, and Skills are shared with the CLI. Copies not set up with the installer may show \"Not detected\"; this doesn't affect configuration.",
     "dshDesktopHelp": "DeepSeek Harness Desktop updates itself (along with its bundled dsh CLI) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.dsh with DeepSeek Harness CLI, and shares the same DeepSeek Harness entry in the sidebar, which the switch on the DeepSeek Harness row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "opencodeDesktopHelp": "OpenCode Desktop updates itself (along with its bundled opencode-cli) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.config/opencode with OpenCode CLI, and shares the same OpenCode entry in the sidebar, which the switch on the OpenCode row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
@@ -4909,7 +4933,7 @@
       "helpTitle": "How {{service}} accounts are used",
       "copilotHelp": "Used by GitHub Copilot presets in Claude Code, Claude Desktop and Codex, and by Copilot CLI's official-login binding. Providers without a chosen account use the Default one.",
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
-      "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build's official-login binding. Providers without a chosen account use the Default one.",
+      "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build CLI's official-login binding. Providers without a chosen account use the Default one.",
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "qoderHelp": "The official sign-in for {{app}}. The China and international editions each have their own accounts. To switch accounts, choose \"Switch {{app}} to this account\" in the account's … menu, or add the official card linked to it in the provider list. \"Add account\" signs in through your browser and leaves {{app}}'s current account as it is. Deleting an account only removes the sign-in saved in CC Switch; {{app}} stays signed in.",
@@ -4917,6 +4941,7 @@
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
+      "grokbuildDesktopHelp": "Official sign-ins for Grok Build Desktop, separate from Grok Build CLI's xAI accounts. CC Switch can't sign in for it; it can only save the account that is signed in now. To switch accounts, close the desktop app, then choose \"Switch Grok Build Desktop to this account\" from the account's \"…\" menu, or link the account to a Grok Build official card. Snapshots only work on this computer and aren't cloud synced.",
       "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish."
     },
     "addAccount": "Add account",
@@ -5082,6 +5107,29 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "Saved {{date}}",
+      "alreadyBody": "To add another account: close Grok Build Desktop, click \"Sign in with another account\" (this only clears the sign-in on this computer and doesn't sign out on the server), sign in when the desktop app reopens, then come back and click \"Add account\".",
+      "alreadyTitle": "Current signed-in account is already saved (snapshot updated)",
+      "empty": "No Grok Build Desktop accounts yet. Sign in inside the Desktop app first, then click \"Add account\" to save the current session.",
+      "importNow": "Import",
+      "localOnly": "Snapshots only work on this computer (tokens are protected by OS key storage) and do not cloud sync.",
+      "notImportedTitle": "The desktop app is signed in as {{login}}, which isn't saved here yet.",
+      "openApp": "Open Grok Build Desktop",
+      "prepareNewLogin": "Sign in with another account",
+      "preparedNewLogin": "Saved the current account and cleared the desktop app's sign-in on this computer. Sign in with another account in Grok Build Desktop, then come back and click \"Add account\".",
+      "removeNote": "Only removes the snapshot stored in CC Switch; Grok Build Desktop stays signed in.",
+      "runningBody": "Please close Grok Build Desktop manually before switching accounts or signing in with another account; otherwise Desktop will overwrite the session on exit.",
+      "runningTitle": "Grok Build Desktop is running",
+      "signedOutBody": "Sign in inside Grok Build Desktop, then return and click \"Add account\" to save it.",
+      "signedOutTitle": "Grok Build Desktop is currently signed out",
+      "statusLoadFailed": "Unable to read Grok Build Desktop accounts. Please retry.",
+      "unrecognizedBody": "The current session cannot be identified yet and will be stashed verbatim before switching accounts so nothing is lost.",
+      "unrecognizedTitle": "Unrecognized active Grok Build Desktop session",
+      "switched": "Switched Grok Build Desktop account. Reopen the desktop app for it to take effect.",
+      "notInstalledTitle": "Grok Build Desktop not detected",
+      "notInstalledBody": "No installation or sign-in was found on this computer. Install it and sign in, then come back and click \"Add account\"."
     },
     "sections": {
       "button": "Customize",

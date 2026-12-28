@@ -317,6 +317,14 @@
       "grokAccount": {
         "xaiAccount": "xAI hesabı"
       },
+      "grokDesktopAccount": {
+        "default": "Masaüstü uygulamasını bağlama",
+        "defaultDescription": "Bu karta geçince masaüstü uygulamasındaki oturum değişmez",
+        "help": "Bu karta geçtiğinizde Grok Build Desktop da seçili hesaba geçer. Geçmeden önce masaüstü uygulamasını kapatın.",
+        "label": "Bağlı Grok Build Desktop hesabı",
+        "manage": "Grok Build Desktop hesaplarını yönet",
+        "cardHint": "Masaüstü: {{account}}"
+      },
       "officialManaged": {
         "addDescription": "Resmi hesaplar Auth Center üzerinden merkezi olarak yapılandırılır ve yönetilir. Eklenen her hesap hızlı geçiş için sağlayıcı sayfasında ayrı bir kart olarak otomatik görünür.",
         "manageAccounts": "Hesapları yönetmek için Auth Center'a git",
@@ -388,7 +396,7 @@
     "switchSuccess": "Geçiş başarılı!",
     "codexRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için istemciyi yeniden başlatın.",
     "geminiRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için Gemini CLI'yi yeniden başlatın.",
-    "grokBuildRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için Grok Build'yi yeniden başlatın.",
+    "grokBuildRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için Grok Build CLI'yı yeniden başlatın.",
     "claudeDesktopRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için Claude Desktop'yi yeniden başlatın.",
     "addToConfigSuccess": "Yapılandırmaya eklendi",
     "removeFromConfigSuccess": "Yapılandırmadan kaldırıldı",
@@ -436,7 +444,16 @@
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
-    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın"
+    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop ayarları güncellendi. Uygulamak için masaüstü uygulamasını yeniden başlatın.",
+      "running": "Grok Build Desktop çalıştığı için oradaki hesap değiştirilmedi. Uygulamayı kapatın, ardından \"Yeniden dene\"ye tıklayın.",
+      "notInitialized": "Grok Build Desktop'ta yeni Agents Window'a ait veri henüz olmadığı için eşitlenmedi. Orada Agents Window'u bir kez açın, ardından \"Yeniden dene\"ye tıklayın. Bu ileti yine görünürse yeni pencere hesabınızda henüz kullanılamıyor demektir.",
+      "hasOwnKeys": "Grok Build Desktop'ta kendi eklediğiniz API anahtarları olduğu için orada hiçbir şey değiştirilmedi. Bu sağlayıcıyı kullanmak için önce masaüstü uygulamasında bunları silin.",
+      "unsupportedCard": "Bu sağlayıcı Grok Build Desktop ile eşitlenemez. İnternetten erişilebilen OpenAI biçiminde bir API ve API anahtarı gerekir; tam istek URL'si kullanılamaz ve model adı claude- veya gemini- ile başlayamaz.",
+      "synced": "Grok Build Desktop eşitlendi.",
+      "failed": "Grok Build Desktop eşitlenemedi: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -507,7 +524,7 @@
       "confirmDesktopRestartHelp": "Devre dışı bırakıldığında, bildirimlerde \"Uygulamayı yeniden başlat\"a tıklamak onay penceresini atlar ve çalışan masaüstü uygulamasını hemen yeniden başlatır."
     },
     "authCenter": {
-      "description": "Yönlendirme hizmetinin kimlik bilgilerini enjekte ettiği OAuth aboneliklerini (GitHub Copilot, ChatGPT ve xAI — Codex'in resmî oturum açma entegrasyonu hariç Yönlendirme modunda sağlayıcı olarak kullanılır), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy ile Qoder (Uygulamalar sayfasında seçilen sürüm için) resmî çoklu hesap geçişlerini ve DeepSeek Harness resmî oturum açmasını (tek hesap) yönetin.",
+      "description": "Yönlendirme hizmetinin kimlik bilgilerini enjekte ettiği OAuth aboneliklerini (GitHub Copilot, ChatGPT ve xAI — Codex'in resmî oturum açma entegrasyonu hariç Yönlendirme modunda sağlayıcı olarak kullanılır), Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy ile Qoder (Uygulamalar sayfasında seçilen sürüm için) resmî çoklu hesap geçişlerini ve DeepSeek Harness resmî oturum açmasını (tek hesap) yönetin.",
       "beta": "beta"
     },
     "advanced": {
@@ -1415,7 +1432,13 @@
     "keyFieldsHint": "Sağlayıcıyı takip etmek için varsayılan model (models.default) ve işaret ettiği model tablosu; geri kalan her şey Grok Build genel ayarlarıdır ve kaydettikten sonra her sağlayıcı için geçerlidir.",
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. TOML'yi kopyalamak ve ihtiyacınız varsa yukarıya yapıştırmak için birine tıklayın.",
     "inactiveFieldCopied": "Kopyalandı",
-    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir."
+    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
+    "desktopSync": {
+      "label": "Grok Build Desktop ile eşitle",
+      "description": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı masaüstü uygulamasına da yazılır ve uygulama yeniden başlatılınca geçerli olur. Masaüstü istekleri, anahtar dahil, Grok Build sunucularından geçer; Plus planında kullanılamaz. Sonradan masaüstü uygulamasında eklediğiniz anahtarlar bir sonraki geçişte değiştirilebilir. Kapalıyken yalnızca Grok Build CLI değiştirilir.",
+      "chip": "Masaüstüyle eşitlenir",
+      "chipTitle": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı Grok Build Desktop'a da yazılır."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Başlıkları, klasörleri, ilk/son mesajları veya oturum kimliklerini arayın",
@@ -3987,6 +4010,7 @@
     "wslFlag": "Bayrak",
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
+    "grokBuildDesktopHelp": "Grok Build Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğunda Grok Build CLI ile aynı Grok Build girişini paylaşır; görünüp görünmeyeceğini yukarıdaki Grok Build satırındaki anahtar belirler. Oturum açılan hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını da yazdırabilirsiniz. MCP ve eklentiler de eşitlenir, Skills ise CLI ile ortaktır. Yükleyiciyle kurulmamış kopyalar \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "opencodeDesktopHelp": "OpenCode Desktop, birlikte gelen opencode-cli ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.config/opencode altındaki yapılandırma, MCP, Skills ve istem ayarlarını OpenCode CLI ile ve kenar çubuğundaki aynı OpenCode girişini paylaşır; bu girişi yukarıdaki OpenCode satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
@@ -4841,7 +4865,7 @@
       "helpTitle": "{{service}} hesapları nasıl kullanılır?",
       "copilotHelp": "Claude Code, Claude Desktop ve Codex'deki GitHub Copilot ön ayarları ve Copilot CLI'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
-      "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build'in resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
+      "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build CLI'nın resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota agy'nin kendi /usage komutuyla sorgulanır, bu yüzden yalnızca şu anda oturum açmış hesap kontrol edilebilir; diğer hesaplar önbellekteki son kotayı gösterir.",
       "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
       "qoderHelp": "{{app}} için resmî oturum. Çin ve uluslararası sürümlerin hesapları ayrıdır. Hesap değiştirmek için hesabın … menüsünden \"{{app}} için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı resmî kartı ekleyin. \"Hesap ekle\" oturumu tarayıcıda açar ve {{app}} uygulamasının geçerli hesabını değiştirmez. Hesabı silmek yalnızca CC Switch'te kayıtlı oturumu kaldırır; {{app}} oturumu açık kalır.",
@@ -4849,6 +4873,7 @@
       "claudeHelpWsl": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü WSL'deyken henüz desteklenmiyor.",
       "claudeHelp": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Resmi bir Claude kartında hesap seçin: karta geçtiğinizde Claude Code'un oturumu hemen o hesaba değişir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın. Oturum belirteçleri bu bilgisayarda kalır; hiçbir zaman yüklenmez, yenilenmez veya oturumu kapatılmaz. İlk geçişte Claude Code'un o an oturum açtığı hesap kaydedilir; geçiş yapmak Remote Control'ü sonlandırır ve istem önbelleğini yeniden oluşturur.",
       "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "grokbuildDesktopHelp": "Grok Build Desktop'ın resmi oturumları; Grok Build CLI'nın xAI hesaplarından ayrıdır. CC Switch onun yerine oturum açamaz, yalnızca o anda açık olan hesabı kaydeder. Hesap değiştirmek için masaüstü uygulamasını kapatın, ardından hesabın \"…\" menüsünden \"Grok Build Desktop için bu hesaba geç\" seçeneğini kullanın veya hesabı bir Grok Build resmi kartına bağlayın. Anlık görüntüler yalnızca bu bilgisayarda geçerlidir ve bulutla eşitlenmez.",
       "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler."
     },
     "addAccount": "Hesap ekle",
@@ -5014,6 +5039,29 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} tarihinde kaydedildi",
+      "alreadyBody": "Başka bir hesap eklemek için Grok Build Desktop'ı kapatın ve \"Başka bir hesapla giriş yap\" seçeneğine tıklayın (yalnızca bu bilgisayardaki oturumu temizler, sunucudan çıkış yapmaz). Yeniden açılan masaüstü uygulamasında giriş yapın, sonra buraya dönüp \"Hesap ekle\"ye tıklayın.",
+      "alreadyTitle": "Geçerli giriş yapılan hesap zaten kayıtlı (anlık görüntü güncellendi)",
+      "empty": "Henüz Grok Build Desktop hesabı yok. Önce Desktop uygulamasında giriş yapın, ardından geçerli oturumu kaydetmek için \"Hesap ekle\"ye tıklayın.",
+      "importNow": "İçe aktar",
+      "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (belirteçler işletim sistemi anahtar deposuyla korunur) ve bulutla eşzamanlanmaz.",
+      "notImportedTitle": "Masaüstü uygulamasında {{login}} hesabı açık, ancak henüz buraya kaydedilmedi.",
+      "openApp": "Grok Build Desktop'ı Aç",
+      "prepareNewLogin": "Başka bir hesapla giriş yap",
+      "preparedNewLogin": "Geçerli hesap kaydedildi ve masaüstü uygulamasının bu bilgisayardaki oturumu temizlendi. Grok Build Desktop'ta başka bir hesapla giriş yapın, sonra buraya dönüp \"Hesap ekle\"ye tıklayın.",
+      "removeNote": "Yalnızca CC Switch içindeki anlık görüntüyü kaldırır; Grok Build Desktop oturumu açık kalır.",
+      "runningBody": "Hesap değiştirmeden veya başka bir hesapla giriş yapmadan önce lütfen Grok Build Desktop'ı manuel olarak kapatıp tekrar deneyin; aksi halde Desktop çıkarken eski oturumu üzerine yazar.",
+      "runningTitle": "Grok Build Desktop çalışıyor",
+      "signedOutBody": "Grok Build Desktop içinde giriş yaptıktan sonra geri dönüp \"Hesap ekle\"ye tıklayın.",
+      "signedOutTitle": "Grok Build Desktop şu anda çıkış yapmış durumda",
+      "statusLoadFailed": "Grok Build Desktop hesapları okunamadı. Lütfen tekrar deneyin.",
+      "unrecognizedBody": "Geçerli oturum henüz tanınamıyor; veri kaybını önlemek için hesap değiştirmeden önce olduğu gibi geçici olarak saklanacak.",
+      "unrecognizedTitle": "Etkin Grok Build Desktop oturumu tanınamadı",
+      "switched": "Grok Build Desktop hesabı değiştirildi. Etkili olması için masaüstü uygulamasını yeniden açın.",
+      "notInstalledTitle": "Grok Build Desktop algılanmadı",
+      "notInstalledBody": "Bu bilgisayarda kurulum veya oturum kaydı bulunamadı. Uygulamayı kurup oturum açın, sonra buraya dönüp \"Hesap ekle\"ye tıklayın."
     },
     "sections": {
       "button": "Özelleştir",

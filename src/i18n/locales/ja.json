@@ -317,6 +317,14 @@
       "grokAccount": {
         "xaiAccount": "xAI アカウント"
       },
+      "grokDesktopAccount": {
+        "default": "デスクトップ版と連携しない",
+        "defaultDescription": "このカードに切り替えても、デスクトップ版のログインは変わりません",
+        "help": "このカードに切り替えると、Grok Build Desktop も選択したアカウントに切り替わります。切り替える前にデスクトップ版を終了してください。",
+        "label": "連携する Grok Build Desktop アカウント",
+        "manage": "Grok Build Desktop アカウントを管理",
+        "cardHint": "デスクトップ版：{{account}}"
+      },
       "officialManaged": {
         "addDescription": "公式アカウントは認証センターで一元設定・管理されます。アカウントを追加すると、プロバイダーページに個別のカードとして自動的に表示され、すぐに切り替えられます。",
         "manageAccounts": "認証センターでアカウントを管理",
@@ -388,7 +396,7 @@
     "switchSuccess": "切り替え成功！",
     "codexRestartRequired": "切り替えました。反映するにはクライアントを再起動してください",
     "geminiRestartRequired": "切り替えました。反映するには Gemini CLI を再起動してください",
-    "grokBuildRestartRequired": "切り替えました。反映するには Grok Build を再起動してください",
+    "grokBuildRestartRequired": "切り替えました。反映するには Grok Build CLI を再起動してください",
     "claudeDesktopRestartRequired": "切り替えました。反映するには Claude Desktop を再起動してください",
     "addToConfigSuccess": "設定に追加しました",
     "removeFromConfigSuccess": "設定から削除しました",
@@ -436,7 +444,16 @@
       "migrationFinished": "古いセッションを {{count}} 件移行しました。Codex を再起動すると続けられます。",
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
-    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます"
+    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop の設定を更新しました。再起動すると反映されます。",
+      "running": "Grok Build Desktop が起動中のため、ログイン中のアカウントは切り替わっていません。終了してから「再試行」をクリックしてください。",
+      "notInitialized": "Grok Build Desktop に新しい Agents Window のデータがまだないため、同期していません。デスクトップ版で Agents Window を一度開いてから「再試行」をクリックしてください。それでも表示される場合、お使いのアカウントでは新しいウィンドウをまだ利用できません。",
+      "hasOwnKeys": "Grok Build Desktop にはご自身で設定した API キーがあるため、変更していません。このプロバイダーを使うには、先にデスクトップ版でキーを削除してください。",
+      "unsupportedCard": "このプロバイダーは Grok Build Desktop に同期できません。インターネットからアクセスできる OpenAI 形式の API と API キーが必要です。完全なリクエスト URL と、claude- または gemini- で始まるモデルは使えません。",
+      "synced": "Grok Build Desktop を同期しました。",
+      "failed": "Grok Build Desktop を同期できませんでした：{{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
@@ -507,7 +524,7 @@
       "confirmDesktopRestartHelp": "オフにすると、通知内の「アプリを再起動」をクリックした際に確認ダイアログを省略し、実行中のデスクトップアプリをすぐに再起動します。"
     },
     "authCenter": {
-      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
+      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1483,7 +1500,13 @@
     "keyFieldsHint": "デフォルトモデル（models.default）とそれが指すモデルテーブルはプロバイダーに合わせて切り替わります。それ以外は Grok Build のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
     "inactiveFieldCopied": "コピーしました",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
+    "desktopSync": {
+      "label": "Grok Build Desktop に同期",
+      "description": "このプロバイダーに切り替えると、URL と API キーをデスクトップ版にも書き込みます。デスクトップ版の再起動後に反映されます。デスクトップ版のリクエストはキーも含めて Grok Build のサーバーを経由し、Plus プランでは使えません。後からデスクトップ版で追加したキーは、次の切り替え時に置き換えられることがあります。オフの場合は Grok Build CLI だけが切り替わります。",
+      "chip": "デスクトップ版に同期",
+      "chipTitle": "このプロバイダーに切り替えると、URL と API キーを Grok Build Desktop にも書き込みます。"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "タイトル・ディレクトリ・最初と最後のメッセージ・セッション ID で検索",
@@ -4016,6 +4039,7 @@
     "desktopHelp": "「インストール」から Claude Desktop の利用可能なインストール方法を確認できます。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
+    "grokBuildDesktopHelp": "Grok Build Desktop は自動で更新されるため、ここではインストールやアンインストールはできません。サイドバーでは Grok Build CLI と同じ Grok Build の項目を共有し、表示するかどうかは上の Grok Build 行のスイッチで切り替えます。ログインアカウントは認証センターで切り替えられ、プロバイダーで同期をオンにすると URL と API キーも書き込まれます。MCP とプラグインも同期され、Skills は CLI と共用です。インストーラーを使わずに導入した場合は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "dshDesktopHelp": "DeepSeek Harness デスクトップアプリは同梱の dsh CLI とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.dsh 以下の設定・MCP・Skills・プロンプトを DeepSeek Harness CLI と共有し、サイドバーの DeepSeek Harness 項目も共通です。この項目の表示は、上の DeepSeek Harness の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "opencodeDesktopHelp": "OpenCode デスクトップアプリは同梱の opencode-cli とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.config/opencode 以下の設定・MCP・Skills・プロンプトを OpenCode CLI と共有し、サイドバーの OpenCode 項目も共通です。この項目の表示は、上の OpenCode の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
@@ -4909,7 +4933,7 @@
       "helpTitle": "{{service}} アカウントの使い方",
       "copilotHelp": "Claude Code、Claude Desktop、Codex の GitHub Copilot プリセットと、Copilot CLI の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "chatgptHelp": "Claude Code、Claude Desktop の ChatGPT プリセットと、Codex の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
-      "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
+      "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build CLI の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」を選ぶと選択したアカウントが書き込まれ、デスクトップアプリ側の状態がクリアされ、Antigravity を開き直すと反映されます。「アカウントを追加」は agy 経由でログインリンクを取得し、ブラウザで認証を完了します（古いバージョンの agy はターミナルを開きます。agy が未インストールでもデスクトップアプリがあれば、デスクトップアプリが開くのでそこでログインしてください）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
       "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はターミナルで codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
       "qoderHelp": "{{app}} の公式ログイン。中国版と国際版でアカウントは別々です。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた公式カードを追加します。「アカウントを追加」はブラウザでログインし、{{app}} の現在のアカウントには影響しません。アカウントを削除しても CC Switch に保存したログイン情報が消えるだけで、{{app}} はログアウトしません。",
@@ -4917,6 +4941,7 @@
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
       "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。",
+      "grokbuildDesktopHelp": "Grok Build Desktop の公式ログインです。Grok Build CLI の xAI アカウントとは別に管理されます。CC Switch が代わりにログインすることはできず、現在ログイン中のアカウントを取り込みます。アカウントを切り替えるには、デスクトップ版を終了してからアカウントの「…」で「Grok Build Desktop をこのアカウントに切り替え」を選ぶか、Grok Build の公式カードに連携してください。スナップショットはこの PC でのみ有効で、クラウド同期されません。",
       "stepcodeHelp": "Step Code の公式 Step Plan サインイン（中国版・グローバル版の両方）。アカウントを切り替えるには、アカウントの「…」メニューから「Step Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧で「Step Plan（公式アカウント）」カードを有効にします。「アカウントを追加」はブラウザで OAuth ログインを開き、完了後に自動で追加します。"
     },
     "addAccount": "アカウントを追加",
@@ -5082,6 +5107,29 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} 保存",
+      "alreadyBody": "別のアカウントを追加するには、Grok Build Desktop を終了し、「別のアカウントでサインイン」をクリックします（この PC のログインだけを消去し、サーバー側からはサインアウトしません）。再び開いたデスクトップ版でサインインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "alreadyTitle": "現在サインイン中のアカウントはすでに保存されています（スナップショットを更新しました）",
+      "empty": "Grok Build Desktop アカウントがまだありません。先にデスクトップアプリでサインインしてから「アカウントを追加」をクリックしてください。",
+      "importNow": "取り込む",
+      "localOnly": "スナップショットはこの PC でのみ有効で（トークンは OS のキーで保護されています）、クラウド同期されません。",
+      "notImportedTitle": "デスクトップ版は現在 {{login}} でサインインしていますが、まだここに取り込まれていません。",
+      "openApp": "Grok Build Desktop を開く",
+      "prepareNewLogin": "別のアカウントでサインイン",
+      "preparedNewLogin": "現在のアカウントを保存し、この PC にあるデスクトップ版のログインを消去しました。Grok Build Desktop で別のアカウントにサインインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "removeNote": "CC Switch 内のスナップショットのみ削除します。Grok Build Desktop からはサインアウトされません。",
+      "runningBody": "アカウントを切り替えるか別のアカウントでサインインする前に、Grok Build Desktop を手動で終了して再試行してください。起動中のままだと終了時に元のセッションが上書きされます。",
+      "runningTitle": "Grok Build Desktop が起動中です",
+      "signedOutBody": "Grok Build Desktop でサインインしてから戻って「アカウントを追加」をクリックしてください。",
+      "signedOutTitle": "Grok Build Desktop は現在サインアウトしています",
+      "statusLoadFailed": "Grok Build Desktop アカウントを読み込めませんでした。再試行してください。",
+      "unrecognizedBody": "現在のセッションのアカウントを識別できません。切り替え前に紛失防止のためそのまま一時退避されます。",
+      "unrecognizedTitle": "Grok Build Desktop のアクティブなセッションを識別できません",
+      "switched": "Grok Build Desktop アカウントを切り替えました。デスクトップアプリを再起動すると反映されます。",
+      "notInstalledTitle": "Grok Build Desktop が検出されません",
+      "notInstalledBody": "この PC にインストールまたはログインの記録が見つかりません。インストールしてログインした後、ここに戻って「アカウントを追加」をクリックしてください。"
     },
     "sections": {
       "button": "カスタマイズ",

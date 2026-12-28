@@ -54,6 +54,14 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface GrokBuildDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -189,6 +197,10 @@ export const settingsApi = {
 
   async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getGrokBuildDesktopStatus(): Promise<GrokBuildDesktopStatus> {
+    return await invoke("get_grokbuild_desktop_status");
   },
 
   async getDshDesktopStatus(): Promise<DesktopAppStatus> {

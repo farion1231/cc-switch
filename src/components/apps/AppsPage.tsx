@@ -377,6 +377,15 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+    refetch: refetchGrokBuildDesktopStatus,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const {
     data: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
     refetch: refetchDshDesktopStatus,
@@ -637,7 +646,7 @@ export function AppsPage() {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh" | "opencode";
+    app: "agy" | "dsh" | "opencode" | "grokbuild";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -723,6 +732,14 @@ export function AppsPage() {
     helpKey: "appsPage.opencodeDesktopHelp",
     status: opencodeDesktopStatus,
     isPending: isOpencodeDesktopStatusPending,
+  });
+
+  const grokBuildDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "grokbuild",
+    title: "Grok Build Desktop",
+    helpKey: "appsPage.grokBuildDesktopHelp",
+    status: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -858,7 +875,11 @@ export function AppsPage() {
                     (section !== "installed" ||
                       opencodeDesktopStatus?.installed)
                   ? opencodeDesktopSubRow
-                  : undefined
+                  : row.tool === "grok" &&
+                      (section !== "installed" ||
+                        grokBuildDesktopStatus?.installed)
+                    ? grokBuildDesktopSubRow
+                    : undefined
         }
       />
     );
@@ -921,6 +942,7 @@ export function AppsPage() {
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
                   refetchOpencodeDesktopStatus(),
+                  refetchGrokBuildDesktopStatus(),
                 ])
               }
             >
