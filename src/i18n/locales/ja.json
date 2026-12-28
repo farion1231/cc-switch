@@ -1803,6 +1803,12 @@
     "copilotDeleteHint": "セッションストアの整合性を保つため、このセッションは GitHub Copilot CLI で削除してください"
   },
   "providerForm": {
+    "outboundLabel": "送信プロキシ",
+    "outboundGlobal": "全体設定に従う（既定）",
+    "outboundDirect": "常に直接接続",
+    "outboundCustom": "カスタムプロキシ URL",
+    "outboundHint": "ルーティングと集約モードの転送リクエストにのみ適用されます。",
+    "outboundInvalid": "有効な HTTP、HTTPS、SOCKS5、SOCKS5H プロキシ URL を入力してください。",
     "billingMultiplier": "プロバイダーの料金倍率",
     "billingMultiplierHelp": "このプロバイダーの全モデルの参考価格にこの値を掛けて、ローカルルーティング経由のリクエストにかかった費用を見積もります。0.5 は半額、空欄は 1 倍です。今後のリクエストにのみ適用されます。ルーティングを使わない直結モードでは、セッション記録から取り込んだ使用量は引き続き 1 倍で集計されます。",
     "billingMultiplierInvalid": "0 から 1000 までの数値を入力するか、空欄のまま 1 倍にしてください。",

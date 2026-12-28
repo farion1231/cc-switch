@@ -1735,6 +1735,12 @@
     "copilotDeleteHint": "Oturum deposunun tutarlı kalması için bu oturumu GitHub Copilot CLI içinde silin"
   },
   "providerForm": {
+    "outboundLabel": "Giden proxy",
+    "outboundGlobal": "Genel ayarı kullan (varsayılan)",
+    "outboundDirect": "Doğrudan bağlan",
+    "outboundCustom": "Özel proxy adresi",
+    "outboundHint": "Yalnızca yönlendirme ve toplama modlarında iletilen istekler için geçerlidir.",
+    "outboundInvalid": "Geçerli bir HTTP, HTTPS, SOCKS5 veya SOCKS5H proxy adresi girin.",
     "billingMultiplier": "Sağlayıcı maliyet çarpanı",
     "billingMultiplierHelp": "Bu sağlayıcıdaki her modelin referans fiyatı, yerel yönlendirmeden geçen isteklerin maliyetini tahmin etmek için bu değerle çarpılır. 0.5 yarı fiyat demektir; 1× için boş bırakın. Yalnızca sonraki istekleri etkiler; doğrudan modda (yönlendirme kapalı) oturum kayıtlarından içe aktarılan kullanım yine 1× olarak sayılır.",
     "billingMultiplierInvalid": "0 ile 1000 arasında bir sayı girin veya 1× için boş bırakın.",

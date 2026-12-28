@@ -257,15 +257,45 @@ pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
         .unwrap_or_else(|| (None, fallback_client()))
 }
 
+pub(crate) fn provider_upstream(
+    target: &str,
+    policy: Option<&crate::provider::OutboundProxy>,
+) -> Result<(Option<String>, Client), String> {
+    use crate::provider::OutboundProxy;
+    match policy {
+        None => Ok(upstream_for_url(target)),
+        Some(OutboundProxy::Direct) => Ok((None, try_direct_client()?)),
+        Some(OutboundProxy::Custom { url }) => {
+            let proxy = url::Url::parse(url).map_err(|_| "Invalid provider proxy URL")?;
+            if proxy.host().is_none() || proxy_points_to_loopback(url) {
+                return Err("Invalid provider proxy destination".into());
+            }
+            if is_loopback_url(target) {
+                return Ok((None, try_direct_client()?));
+            }
+            let client = build_client(Some(proxy.as_str()))?;
+            Ok((Some(proxy.to_string()), client))
+        }
+    }
+}
+
 fn direct_client() -> Client {
-    DIRECT_CLIENT
-        .get_or_init(|| {
-            base_builder().no_proxy().build().unwrap_or_else(|e| {
-                log::warn!("[GlobalProxy] Failed to build direct client: {e}");
-                Client::new()
-            })
-        })
-        .clone()
+    try_direct_client().unwrap_or_else(|e| {
+        log::warn!("[GlobalProxy] Failed to build direct client: {e}");
+        Client::new()
+    })
+}
+
+fn try_direct_client() -> Result<Client, String> {
+    if let Some(client) = DIRECT_CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = base_builder()
+        .no_proxy()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = DIRECT_CLIENT.set(client.clone());
+    Ok(DIRECT_CLIENT.get().cloned().unwrap_or(client))
 }
 
 /// 地址的主机是不是本机：`localhost`、`*.localhost`、`127.0.0.0/8`、`::1`
@@ -665,6 +695,26 @@ mod tests {
     use super::test_support::spawn_ok_server;
     use super::*;
     use crate::proxy::error::{classify_reqwest_error, NetworkErrorKind};
+
+    #[test]
+    fn provider_proxy_is_scoped_to_each_attempt() {
+        use crate::provider::OutboundProxy;
+        let target = "https://example.com";
+        let custom = OutboundProxy::Custom {
+            url: "http://127.0.0.1:7890".into(),
+        };
+        let selected = |url, policy| provider_upstream(url, policy).unwrap().0;
+        assert_eq!(
+            selected(target, Some(&custom)).as_deref(),
+            Some("http://127.0.0.1:7890/")
+        );
+        assert_eq!(selected(target, Some(&OutboundProxy::Direct)), None);
+        assert_eq!(selected("http://localhost:8080", Some(&custom)), None);
+        let invalid = OutboundProxy::Custom {
+            url: "invalid".into(),
+        };
+        assert!(provider_upstream(target, Some(&invalid)).is_err());
+    }
 
     #[test]
     fn test_mask_url() {

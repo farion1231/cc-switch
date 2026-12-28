@@ -1803,6 +1803,12 @@
     "copilotDeleteHint": "Delete this session in GitHub Copilot CLI so its session store stays consistent"
   },
   "providerForm": {
+    "outboundLabel": "Outbound proxy",
+    "outboundGlobal": "Follow global settings (default)",
+    "outboundDirect": "Force direct connection",
+    "outboundCustom": "Custom proxy URL",
+    "outboundHint": "Only applies to forwarded requests in routing and stack modes.",
+    "outboundInvalid": "Enter a valid HTTP, HTTPS, SOCKS5 or SOCKS5H proxy URL.",
     "billingMultiplier": "Provider cost multiplier",
     "billingMultiplierHelp": "Every model's reference price for this provider is multiplied by this value to estimate what requests through local routing cost. 0.5 means half price; leave blank for 1×. Only affects future requests; in direct mode (routing off), usage imported from session logs is still counted at 1×.",
     "billingMultiplierInvalid": "Enter a number from 0 to 1000, or leave blank for 1×.",

@@ -2787,8 +2787,13 @@ impl RequestForwarder {
             is_copilot,
         );
 
+        let outbound_proxy = provider
+            .meta
+            .as_ref()
+            .and_then(|m| m.outbound_proxy.as_ref());
         let mut response = self
             .send_upstream(
+                outbound_proxy,
                 &url,
                 &target_for_log,
                 method,
@@ -2836,6 +2841,7 @@ impl RequestForwarder {
                     );
                     response = self
                         .send_upstream(
+                            outbound_proxy,
                             &url,
                             &target_for_log,
                             method,
@@ -2891,6 +2897,7 @@ impl RequestForwarder {
                 })?;
                 response = self
                     .send_upstream(
+                        outbound_proxy,
                         &url,
                         &target_for_log,
                         method,

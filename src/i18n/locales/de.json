@@ -1803,6 +1803,12 @@
     "copilotDeleteHint": "Löschen Sie diese Sitzung in GitHub Copilot CLI, damit dessen Sitzungsspeicher konsistent bleibt"
   },
   "providerForm": {
+    "outboundLabel": "Ausgehender Proxy",
+    "outboundGlobal": "Globale Einstellung (Standard)",
+    "outboundDirect": "Direktverbindung erzwingen",
+    "outboundCustom": "Eigene Proxy-URL",
+    "outboundHint": "Gilt nur für weitergeleitete Anfragen im Routing- und Stack-Modus.",
+    "outboundInvalid": "Gültige HTTP-, HTTPS-, SOCKS5- oder SOCKS5H-Proxy-URL eingeben.",
     "billingMultiplier": "Kostenfaktor des Anbieters",
     "billingMultiplierHelp": "Der Referenzpreis jedes Modells dieses Anbieters wird mit diesem Wert multipliziert, um die Kosten von Anfragen über das lokale Routing zu schätzen. 0,5 bedeutet halber Preis; leer lassen für 1×. Gilt nur für künftige Anfragen; im Direktmodus (Routing aus) wird aus Sitzungsprotokollen importierte Nutzung weiter mit 1× gezählt.",
     "billingMultiplierInvalid": "Gib eine Zahl von 0 bis 1000 ein oder lass das Feld für 1× leer.",

@@ -564,6 +564,7 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
     let error = tokio::time::timeout(
         Duration::from_secs(12),
         forwarder.send_upstream(
+            None,
             &format!("http://{addr}/v1/messages"),
             "stalled upstream",
             &http::Method::POST,
@@ -6753,6 +6754,7 @@ mod system_proxy_quit {
     ) -> Result<ProxyResponse, ProxyError> {
         forwarder
             .send_upstream(
+                None,
                 url,
                 "upstream",
                 &http::Method::POST,
@@ -6950,6 +6952,7 @@ mod request_compression {
     ) -> ProxyResponse {
         forwarder
             .send_maybe_compressed(
+                None,
                 compress,
                 &upstream.url,
                 "upstream",
@@ -7127,6 +7130,7 @@ mod request_compression {
         // `send_upstream` 按地址判断：本机上游不在名单里
         forwarder
             .send_upstream(
+                None,
                 &upstream.url,
                 "upstream",
                 &http::Method::POST,

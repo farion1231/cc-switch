@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import {
@@ -440,6 +441,81 @@ function CodexConfigEditorWithName({
 }
 
 export function ProviderForm(props: ProviderFormProps) {
+  const { t } = useTranslation();
+  const initial = props.initialData?.meta?.outboundProxy;
+  const [mode, setMode] = useState<"global" | "direct" | "custom">(
+    initial?.mode ?? "global",
+  );
+  const [address, setAddress] = useState(
+    initial?.mode === "custom" ? initial.url : "",
+  );
+  if (!appHas(props.appId, "routeMode") && !appHas(props.appId, "stack")) {
+    return <AppProviderForm {...props} />;
+  }
+
+  const submit = (values: ProviderFormValues) => {
+    if (mode === "global" && !initial && !values.meta?.outboundProxy) {
+      return props.onSubmit(values);
+    }
+    const meta = { ...values.meta };
+    if (mode === "custom") {
+      const url = address.trim();
+      try {
+        const parsed = new URL(url);
+        if (
+          !/^(https?|socks5h?):\/\//i.test(url) ||
+          !parsed.hostname ||
+          parsed.search ||
+          parsed.hash ||
+          !["", "/"].includes(parsed.pathname)
+        ) {
+          throw new Error();
+        }
+      } catch {
+        toast.error(t("providerForm.outboundInvalid"));
+        return;
+      }
+      meta.outboundProxy = { mode, url };
+    } else if (mode === "direct") {
+      meta.outboundProxy = { mode };
+    } else {
+      delete meta.outboundProxy;
+    }
+    return props.onSubmit({ ...values, meta });
+  };
+
+  return (
+    <>
+      <AppProviderForm {...props} onSubmit={submit} />
+      <div className="mt-4 space-y-2">
+        <Label htmlFor="outbound-mode">{t("providerForm.outboundLabel")}</Label>
+        <select
+          id="outbound-mode"
+          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+          value={mode}
+          onChange={(event) => setMode(event.target.value as typeof mode)}
+        >
+          <option value="global">{t("providerForm.outboundGlobal")}</option>
+          <option value="direct">{t("providerForm.outboundDirect")}</option>
+          <option value="custom">{t("providerForm.outboundCustom")}</option>
+        </select>
+        {mode === "custom" && (
+          <Input
+            aria-label={t("providerForm.outboundCustom")}
+            placeholder="http://127.0.0.1:7890"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+        )}
+        <p className="text-xs text-muted-foreground">
+          {t("providerForm.outboundHint")}
+        </p>
+      </div>
+    </>
+  );
+}
+
+function AppProviderForm(props: ProviderFormProps) {
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
   if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;

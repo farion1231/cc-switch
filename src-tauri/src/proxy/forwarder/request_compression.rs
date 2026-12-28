@@ -29,6 +29,7 @@ impl RequestForwarder {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_upstream(
         &self,
+        policy: Option<&crate::provider::OutboundProxy>,
         url: &str,
         target_for_log: &str,
         method: &http::Method,
@@ -41,6 +42,7 @@ impl RequestForwarder {
     ) -> Result<ProxyResponse, ProxyError> {
         let compress = method == http::Method::POST && accepts_zstd_request(url);
         self.send_maybe_compressed(
+            policy,
             compress,
             url,
             target_for_log,
@@ -59,6 +61,7 @@ impl RequestForwarder {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_maybe_compressed(
         &self,
+        policy: Option<&crate::provider::OutboundProxy>,
         compress: bool,
         url: &str,
         target_for_log: &str,
@@ -72,6 +75,7 @@ impl RequestForwarder {
     ) -> Result<ProxyResponse, ProxyError> {
         let send = |headers: http::HeaderMap, body: Vec<u8>| {
             self.send_once(
+                policy,
                 url,
                 target_for_log,
                 method,

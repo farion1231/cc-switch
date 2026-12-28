@@ -1803,6 +1803,12 @@
     "dshMergedNote": "DeepSeek Harness의 Web과 Desktop은 동일한 세션 기록을 공유합니다. 이 기록은 여기에 통합하여 표시됩니다."
   },
   "providerForm": {
+    "outboundLabel": "아웃바운드 프록시",
+    "outboundGlobal": "전역 설정 따르기(기본값)",
+    "outboundDirect": "항상 직접 연결",
+    "outboundCustom": "사용자 지정 프록시 URL",
+    "outboundHint": "라우팅 및 집계 모드에서 전달되는 요청에만 적용됩니다.",
+    "outboundInvalid": "올바른 HTTP, HTTPS, SOCKS5 또는 SOCKS5H 프록시 URL을 입력하세요.",
     "billingMultiplier": "공급자 비용 배율",
     "billingMultiplierHelp": "이 공급자의 모든 모델 기준 가격에 이 값을 곱해 로컬 라우팅을 거친 요청의 비용을 추정합니다. 0.5는 반값이며 비워 두면 1배입니다. 이후 요청에만 적용됩니다. 라우팅을 끈 직접 연결 모드에서는 세션 기록에서 가져온 사용량이 계속 1배로 집계됩니다.",
     "billingMultiplierInvalid": "0부터 1000까지의 숫자를 입력하거나 1배를 쓰려면 비워 두세요.",
