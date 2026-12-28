@@ -5,6 +5,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
+import UsageFooter from "@/components/UsageFooter";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import { subscriptionApi } from "@/lib/api/subscription";
 import { usageApi } from "@/lib/api/usage";
@@ -82,10 +83,11 @@ function usage(used = 91.2345): UsageData {
 }
 
 function card(
-  item: UsageData | UsageData[],
+  item: UsageData | UsageData[] | { error: string },
   quotaDisplay = "left",
   enabled = true,
   quotaPaceDisplay = "all",
+  saved = script,
 ) {
   const client = createTestQueryClient();
   client.setQueryDefaults(["settings"], { staleTime: Infinity });
@@ -93,30 +95,32 @@ function card(
   client.setQueryDefaults(usageKeys.script(provider.id, "claude"), {
     staleTime: Infinity,
   });
-  client.setQueryData(usageKeys.script(provider.id, "claude"), {
-    success: true,
-    data: Array.isArray(item) ? item : [item],
-  });
-  return render(
+  client.setQueryData(
+    usageKeys.script(provider.id, "claude"),
+    "error" in item
+      ? { success: false, error: item.error }
+      : { success: true, data: Array.isArray(item) ? item : [item] },
+  );
+  const onConfigureUsage = vi.fn();
+  const row = { ...provider, meta: { usage_script: { ...saved, enabled } } };
+  const view = render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <ProviderCard
-          provider={{
-            ...provider,
-            meta: { usage_script: { ...script, enabled } },
-          }}
+          provider={row}
           appId="claude"
           isCurrent
           presentation={{ chips: [], buttons: [] }}
           onEdit={vi.fn()}
           onDelete={vi.fn()}
-          onConfigureUsage={vi.fn()}
+          onConfigureUsage={onConfigureUsage}
           onOpenWebsite={vi.fn()}
           onDuplicate={vi.fn()}
         />
       </QueryClientProvider>
     </I18nextProvider>,
   );
+  return { ...view, client, row, onConfigureUsage };
 }
 
 function dialog(saved = script, connected = false) {
@@ -140,6 +144,79 @@ function dialog(saved = script, connected = false) {
 }
 
 describe("Native Qwen Token Plan", () => {
+  const legacy = { ...script, codingPlanProvider: undefined };
+
+  it("localizes a legacy plan login error and opens usage settings on the original card", async () => {
+    const login = vi
+      .spyOn(subscriptionApi, "qwenPlanLogin")
+      .mockResolvedValue();
+    const { row, client, onConfigureUsage, rerender } = card(
+      { error: "qwenSignInRequired" },
+      "left",
+      true,
+      "all",
+      legacy,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: zh.usageScript.qwenLogin }),
+    );
+    expect(onConfigureUsage).toHaveBeenCalledWith(row);
+    expect(login).not.toHaveBeenCalled();
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <UsageFooter
+            provider={row}
+            providerId={row.id}
+            appId="claude"
+            usageEnabled
+          />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    expect(
+      screen.getByText(zh.usageScript.qwenSignInRequired),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("qwenSignInRequired")).toBeNull();
+  });
+
+  it.each([
+    [99.99, "left", "剩余 <0.1%"],
+    [100, "left", "剩余 0%"],
+    [42.34, "left", "剩余 57.7%"],
+    [42.34, "used", "已用 42.3%"],
+  ] as const)("formats legacy usage %s in %s mode", (used, mode, label) => {
+    card(usage(used), mode, true, "all", {
+      ...legacy,
+      accessKeyId: "mock-ak",
+      secretAccessKey: "mock-sk",
+    });
+    expect(
+      screen.getByTitle(new RegExp(zh.quota.clickToRefresh)),
+    ).toHaveTextContent(label);
+  });
+
+  it.each(["kimi", "unknown", ""])(
+    "does not offer Qwen login for an explicit %j selection",
+    (id) => {
+      const { unmount } = card(
+        { error: "qwenSignInRequired" },
+        "left",
+        true,
+        "all",
+        {
+          ...script,
+          codingPlanProvider: id,
+        },
+      );
+      expect(screen.queryByText(zh.usageScript.qwenLogin)).toBeNull();
+      unmount();
+      dialog({ ...script, codingPlanProvider: id });
+      expect(screen.queryByText(zh.usageScript.qwenLogin)).toBeNull();
+      expect(subscriptionApi.qwenPlanConnected).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([false, true])(
     "keeps a new authorization only after saving (save=%s)",
     async (save) => {

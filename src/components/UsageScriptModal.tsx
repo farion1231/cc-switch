@@ -49,7 +49,9 @@ import {
 } from "@/config/constants";
 import {
   CODING_PLAN_PROVIDERS,
+  codingPlanBaseUrl,
   detectCodingPlanProvider,
+  effectiveCodingPlanProvider,
 } from "@/config/codingPlanProviders";
 import { detectBalanceProvider } from "@/config/balanceProviders";
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
@@ -446,6 +448,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     : 5;
 
   const savedScript = provider.meta?.usage_script;
+  const savedPlan = effectiveCodingPlanProvider(appId, provider);
+  const planBaseUrl = codingPlanBaseUrl(appId, provider.settingsConfig);
   const [script, setScript] = useState<UsageScript>(() => {
     if (isCopilotCliOfficial) {
       return createUsageScript({
@@ -478,18 +482,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
       if (
         normalizedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
-        !normalizedScript.codingPlanProvider
+        normalizedScript.codingPlanProvider == null
       ) {
         return {
           ...normalizedScript,
-          codingPlanProvider:
-            detectCodingPlanProvider(providerCredentials.baseUrl) || "kimi",
+          codingPlanProvider: savedPlan ?? "kimi",
         };
       }
       return normalizedScript;
     }
 
-    const autoDetected = detectCodingPlanProvider(providerCredentials.baseUrl);
+    const autoDetected = detectCodingPlanProvider(planBaseUrl);
     if (autoDetected) {
       return createUsageScript({ codingPlanProvider: autoDetected });
     }
@@ -599,7 +602,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return TEMPLATE_TYPES.GENERAL;
       }
       // 新配置：如果 URL 匹配 Coding Plan 供应商，自动选择 Coding Plan 模板
-      if (detectCodingPlanProvider(providerCredentials.baseUrl)) {
+      if (detectCodingPlanProvider(planBaseUrl)) {
         return TEMPLATE_TYPES.TOKEN_PLAN;
       }
       // 新配置：如果 URL 匹配官方余额查询供应商，自动选择 Balance 模板
@@ -620,12 +623,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       Boolean(script.accessKeyId?.trim() || script.secretAccessKey?.trim()),
   );
   const qwenBrowser = isQwen && !useAccessKey;
-  const savedQwen =
-    savedScript?.enabled &&
-    savedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
-    (savedScript.codingPlanProvider ??
-      detectCodingPlanProvider(providerCredentials.baseUrl)) ===
-      "qwen_token_plan";
+  const savedQwen = savedScript?.enabled && savedPlan === "qwen_token_plan";
   const qwen = useQwenPlan(
     appId,
     provider.id,
@@ -814,9 +812,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           script.codingPlanProvider === "volcengine" ||
           script.codingPlanProvider === "qwen_token_plan";
         const isZhipuTeam = script.codingPlanProvider === "zhipu_team";
-        const baseUrl = isZenMux
-          ? (script.baseUrl ?? "")
-          : (providerCredentials.baseUrl ?? "");
+        const baseUrl = isZenMux ? (script.baseUrl ?? "") : (planBaseUrl ?? "");
         const apiKey = isZenMux
           ? (script.apiKey ?? "")
           : (providerCredentials.apiKey ?? "");
@@ -826,7 +822,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey,
           needsAksk ? script.accessKeyId : undefined,
           needsAksk ? script.secretAccessKey : undefined,
-          isZhipuTeam || needsAksk ? script.codingPlanProvider : undefined,
+          script.codingPlanProvider,
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
         );
@@ -1024,10 +1020,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         });
       } else if (presetName === TEMPLATE_TYPES.TOKEN_PLAN) {
         // Coding Plan 模板不需要脚本，使用 Rust 原生查询
-        const autoDetected = detectCodingPlanProvider(
-          providerCredentials.baseUrl,
-        );
-        const provider = script.codingPlanProvider || autoDetected || "kimi";
+        const provider =
+          script.codingPlanProvider ??
+          detectCodingPlanProvider(planBaseUrl) ??
+          "kimi";
         // ZenMux 保留手填 baseUrl/apiKey；火山和千问保留账号 AK/SK；智谱团队保留组织/项目 ID；其余清除。
         const isZenMux = provider === "zenmux";
         const needsAksk =

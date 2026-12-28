@@ -9,7 +9,8 @@
  * 新增供应商时改这一处即可（UsageScriptModal 下拉 + useProviderActions
  * 新建自动注入 + 托盘识别全部复用）。
  */
-import { createUsageScript } from "@/types";
+import { createUsageScript, type Provider } from "@/types";
+import { copilotByokConfigOf } from "@/config/copilotConfig";
 import { TEMPLATE_TYPES } from "@/config/constants";
 import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
 import { extractGrokBuildBaseUrl } from "@/utils/grokBuildConfig";
@@ -135,6 +136,8 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "Qwen Token Plan (千问AI平台)",
     pattern: urlHostPattern(
       String.raw`(?:token-plan\.maas\.qianwenaiapi\.com|token-plan\.cn-beijing\.maas\.aliyuncs\.com)`,
+      "",
+      { exact: true },
     ),
   },
 ] as const;
@@ -216,6 +219,56 @@ export function extractBaseUrlForUsageDetection(
       return null;
   }
   return typeof raw === "string" ? raw : null;
+}
+
+// Saved plans also exist on clients without automatic script injection.
+// Match Provider::resolve_usage_credentials, including model fallback order.
+export function codingPlanBaseUrl(
+  appId: string,
+  settings: Provider["settingsConfig"],
+) {
+  const nonempty = (value: unknown) =>
+    typeof value === "string" && value.length ? value : null;
+  const models = Array.isArray(settings?.models) ? settings.models : [];
+  switch (appId) {
+    case "agy":
+      return extractBaseUrlForUsageDetection("gemini", settings);
+    case "qoder":
+      return nonempty(settings?.baseUrl);
+    case "copilot":
+      return copilotByokConfigOf(settings).provider.baseUrl;
+    case "codebuddy":
+    case "workbuddy": {
+      const url =
+        nonempty(settings?.url) ??
+        (appId === "workbuddy" ? nonempty(models[0]?.url) : null);
+      return (
+        url?.replace(/\/+$/, "").replace(/\/chat\/completions$/, "") ?? null
+      );
+    }
+    case "pi":
+    case "omp":
+    case "stepcode":
+      return (
+        nonempty(settings?.baseUrl) ??
+        nonempty(models.find((model) => nonempty(model?.baseUrl))?.baseUrl)
+      );
+    default:
+      return extractBaseUrlForUsageDetection(appId, settings);
+  }
+}
+
+export function effectiveCodingPlanProvider(
+  appId: string,
+  provider: Pick<Provider, "settingsConfig" | "meta">,
+): string | null {
+  const script = provider.meta?.usage_script;
+  if (script?.templateType !== TEMPLATE_TYPES.TOKEN_PLAN) return null;
+  // Like Rust's Option::or_else, an explicit ID (even "") wins.
+  return (
+    script.codingPlanProvider ??
+    detectCodingPlanProvider(codingPlanBaseUrl(appId, provider.settingsConfig))
+  );
 }
 
 /**

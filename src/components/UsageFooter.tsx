@@ -13,6 +13,7 @@ import {
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { qwenError, qwenTiers } from "@/lib/qwenPlan";
+import { effectiveCodingPlanProvider } from "@/config/codingPlanProviders";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   balanceLine,
@@ -135,8 +136,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     provider.meta?.usage_script?.templateType === "token_plan";
 
   const isQwen =
-    isTokenPlan &&
-    provider.meta?.usage_script?.codingPlanProvider === "qwen_token_plan";
+    effectiveCodingPlanProvider(appId, provider) === "qwen_token_plan";
 
   // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
   const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
