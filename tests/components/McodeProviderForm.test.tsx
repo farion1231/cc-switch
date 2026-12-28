@@ -13,6 +13,7 @@ import { piProviderPresets } from "@/config/piProviderPresets";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { setProviders } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
@@ -229,18 +230,26 @@ describe("McodeProviderForm", () => {
     const key = screen.getByLabelText(/opencode\.providerKey/);
     const save = screen.getByRole("button", { name: "Save" });
     expect(key).toHaveValue("mini-max");
-    expect(save).toBeEnabled();
 
     fireEvent.change(key, { target: { value: "" } });
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "mcode-provider-key",
+      "opencode.providerKeyRequired",
+    );
     fireEvent.change(key, { target: { value: "-bad-" } });
-    expect(screen.getByText("opencode.providerKeyInvalid")).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "mcode-provider-key",
+      "opencode.providerKeyInvalid",
+    );
     fireEvent.change(key, { target: { value: "taken" } });
     expect(
       await screen.findByText("opencode.providerKeyDuplicate"),
     ).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(save, submit, "mcode-provider-key");
 
     fireEvent.change(key, { target: { value: "My Key!" } });
     expect(key).toHaveValue("mykey");
@@ -357,30 +366,89 @@ describe("McodeProviderForm", () => {
     ],
   ])(
     "keeps a YAML draft with %s from breaking the structured fields",
-    (_, value, message) => {
+    async (_, value, message) => {
+      const submit = vi.fn();
       render(
         <McodeProviderForm
           appId="mcode"
           providerId="existing"
           initialData={{ name: "Existing", settingsConfig: original }}
           submitLabel="Save"
-          onSubmit={vi.fn()}
+          onSubmit={submit}
           onCancel={() => {}}
         />,
       );
       const editor = screen.getByLabelText("providerForm.nativeConfig.title");
       fireEvent.change(editor, { target: { value } });
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       expect(screen.getByText(message)).toBeInTheDocument();
+      const save = screen.getByRole("button", { name: "Save" });
+      await expectSaveBlocked(save, submit, "mcode-settings-config");
       fireEvent.change(editor, {
         target: {
           value: stringifyYaml({ custom_provider: { existing: original } }),
         },
       });
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
       expect(screen.queryByText(message)).not.toBeInTheDocument();
+      fireEvent.click(save);
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     },
   );
+
+  it.each(["mcode", "dsh"] as const)(
+    "marks every field %s cannot be saved without",
+    async (appId) => {
+      const submit = vi.fn();
+      render(
+        <McodeProviderForm
+          appId={appId}
+          providerId="existing"
+          initialData={{
+            name: "Existing",
+            settingsConfig: { api: "openai-completions", models: {} },
+          }}
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={() => {}}
+        />,
+      );
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "Save" }),
+        submit,
+        "apiKey",
+        "providerForm.validation.apiKeyRequired",
+      );
+      expect(
+        screen.getByText("providerForm.validation.urlRequired"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("opencode.modelsRequired")).toBeInTheDocument();
+    },
+  );
+
+  it("lets DeepSeek Harness keep a native credential reference instead of a key", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="existing"
+        initialData={{
+          name: "Existing",
+          settingsConfig: {
+            ...original,
+            apiKeyEnv: "MY_KEY",
+            options: { ...original.options, apiKey: "" },
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText("API Key")).not.toHaveAttribute(
+      "aria-required",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  });
 
   it("keeps the JSON editor for DeepSeek Harness", () => {
     render(

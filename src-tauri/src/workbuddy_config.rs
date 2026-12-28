@@ -30,21 +30,6 @@ use std::{
 impl WorkBuddyEdition {
     pub const ALL: [Self; 2] = [Self::Cn, Self::Global];
 
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Cn => "cn",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "global" | "ai" => Some(Self::Global),
-            "cn" => Some(Self::Cn),
-            _ => None,
-        }
-    }
-
     pub const fn dir_name(self) -> &'static str {
         match self {
             Self::Cn => ".workbuddy",
@@ -376,22 +361,26 @@ pub(crate) fn all_existing_data_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(target_os = "macos")]
+fn has_mac_app(dir: &Path, edition: WorkBuddyEdition) -> bool {
+    // 改名或链接到另一版的应用包不能算作当前版本。签名和版本号由官方安装检测另行核验。
+    edition.mac_app_bundle_names().iter().any(|name| {
+        let Ok(info) = plist::Value::from_file(dir.join(name).join("Contents/Info.plist")) else {
+            return false;
+        };
+        info.as_dictionary()
+            .and_then(|dict| dict.get("CFBundleIdentifier"))
+            .and_then(plist::Value::as_string)
+            == Some(edition.mac_bundle_id())
+    })
+}
+
 /// 检测指定版本的 WorkBuddy 桌面端是否已安装（仅本地文件/注册表检查，不启动子进程）。
 pub(crate) fn is_app_installed(edition: WorkBuddyEdition) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let home = get_home_dir();
-        edition.mac_app_bundle_names().iter().any(|bundle| {
-            Path::new("/Applications")
-                .join(bundle)
-                .join("Contents/Info.plist")
-                .is_file()
-                || home
-                    .join("Applications")
-                    .join(bundle)
-                    .join("Contents/Info.plist")
-                    .is_file()
-        })
+        has_mac_app(Path::new("/Applications"), edition)
+            || has_mac_app(&get_home_dir().join("Applications"), edition)
     }
     #[cfg(windows)]
     {
@@ -1061,6 +1050,29 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_app_detection_matches_edition_even_without_version_metadata() {
+        use WorkBuddyEdition::{Cn, Global};
+        for (edition, other) in [(Cn, Global), (Global, Cn)] {
+            for name in edition.mac_app_bundle_names() {
+                let dir = tempfile::tempdir().unwrap();
+                let contents = dir.path().join(name).join("Contents");
+                fs::create_dir_all(&contents).unwrap();
+                let path = contents.join("Info.plist");
+                let write_id = |id: &str| {
+                    let mut info = plist::Dictionary::new();
+                    info.insert("CFBundleIdentifier".into(), id.into());
+                    plist::Value::Dictionary(info).to_file_xml(&path).unwrap();
+                };
+                write_id(other.mac_bundle_id());
+                assert!(!has_mac_app(dir.path(), edition));
+                write_id(edition.mac_bundle_id());
+                assert!(has_mac_app(dir.path(), edition));
+            }
+        }
+    }
+
     fn provider() -> Value {
         json!({
             "vendor": "DeepSeek",
@@ -1382,15 +1394,6 @@ mod tests {
         // 兼容旧账号表里存的 "ai" 标识
         let parsed: WorkBuddyEdition = serde_json::from_str(r#""ai""#).unwrap();
         assert_eq!(parsed, WorkBuddyEdition::Global);
-        assert_eq!(
-            WorkBuddyEdition::parse("ai"),
-            Some(WorkBuddyEdition::Global)
-        );
-        assert_eq!(
-            WorkBuddyEdition::parse("global"),
-            Some(WorkBuddyEdition::Global)
-        );
-        assert_eq!(WorkBuddyEdition::parse("cn"), Some(WorkBuddyEdition::Cn));
     }
 
     #[test]
