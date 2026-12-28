@@ -267,13 +267,6 @@ fn upsert_pricing(
     transaction: &Transaction<'_>,
     entry: &ModelPricingInfo,
 ) -> Result<usize, AppError> {
-    // Removing a re-seeded case variant alone must not trigger a full usage backfill.
-    transaction
-        .execute(
-            "DELETE FROM model_pricing WHERE model_id = ?1 COLLATE NOCASE AND model_id <> ?1",
-            params![entry.model_id],
-        )
-        .map_err(|error| AppError::Database(format!("清理大小写重复模型定价失败: {error}")))?;
     transaction
         .execute(
             "INSERT INTO model_pricing (
@@ -414,7 +407,7 @@ pub fn record_models_dev_sync_result(
             write_file_unlocked(&file)?;
             return Ok(Some(0));
         }
-        persist_pricing_batch_unlocked(db, file, &entries)?
+        persist_pricing_batch_unlocked(db, file, &entries, false)?
     };
     if changed > 0 {
         if let Err(error) = db.backfill_missing_usage_costs() {
@@ -563,26 +556,10 @@ fn append_models_dev_chunk(buf: &mut Vec<u8>, chunk: &[u8]) -> Result<(), ()> {
 fn normalize_pricing_batch(
     entries: Vec<ModelPricingInfo>,
 ) -> Result<Vec<ModelPricingInfo>, AppError> {
-    let mut normalized = BTreeMap::<String, ModelPricingInfo>::new();
+    let mut normalized = BTreeMap::new();
     for entry in entries {
         let entry = normalize_pricing(entry)?;
-        let key = entry.model_id.to_ascii_lowercase();
-        // A legacy file can contain both a manual rate and a zero-price case variant.
-        if normalized
-            .get(&key)
-            .is_some_and(|old| old.model_id != entry.model_id)
-            && [
-                &entry.input_cost_per_million,
-                &entry.output_cost_per_million,
-                &entry.cache_read_cost_per_million,
-                &entry.cache_creation_cost_per_million,
-            ]
-            .iter()
-            .all(|cost| Decimal::from_str(cost).is_ok_and(|price| price.is_zero()))
-        {
-            continue;
-        }
-        normalized.insert(key, entry);
+        normalized.insert(entry.model_id.clone(), entry);
     }
     Ok(normalized.into_values().collect())
 }
@@ -592,22 +569,38 @@ fn persist_pricing_batch_unlocked(
     db: &Database,
     mut file: ModelPricingFile,
     entries: &[ModelPricingInfo],
+    replace_case_variants: bool,
 ) -> Result<usize, AppError> {
+    let mut file_models = file
+        .models
+        .into_iter()
+        .map(|entry| (entry.model_id.clone(), entry))
+        .collect::<BTreeMap<_, _>>();
     let updated_ids = entries
         .iter()
         .map(|entry| entry.model_id.to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
-    file.models
-        .retain(|entry| !updated_ids.contains(&entry.model_id.to_ascii_lowercase()));
-    file.models.extend_from_slice(entries);
-    file.models.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+    // Only an explicit edit may replace a differently cased manual price.
+    if replace_case_variants {
+        file_models.retain(|id, _| !updated_ids.contains(&id.to_ascii_lowercase()));
+    }
+    for entry in entries {
+        file_models.insert(entry.model_id.clone(), entry.clone());
+    }
+    file.models = file_models.into_values().collect();
     file.deleted_model_ids
-        .retain(|id| !updated_ids.contains(id));
+        .retain(|model_id| !updated_ids.contains(model_id));
 
     let mut conn = lock_conn!(db.conn);
     let transaction = conn.transaction()?;
     let mut changed = 0;
     for entry in entries {
+        if replace_case_variants {
+            transaction.execute(
+                "DELETE FROM model_pricing WHERE model_id = ?1 COLLATE NOCASE AND model_id <> ?1",
+                params![entry.model_id],
+            )?;
+        }
         changed += upsert_pricing(&transaction, entry)?;
     }
     crate::mcode_config::write_and_commit(
@@ -624,7 +617,7 @@ pub fn update_model_pricing(db: &Database, entry: ModelPricingInfo) -> Result<us
     let changed = {
         let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
         let file = load_or_create_file_unlocked()?;
-        persist_pricing_batch_unlocked(db, file, std::slice::from_ref(&entry))?
+        persist_pricing_batch_unlocked(db, file, std::slice::from_ref(&entry), true)?
     };
     let model_id = entry.model_id;
     match db.backfill_missing_usage_costs_for_model(&model_id) {
@@ -909,6 +902,47 @@ mod tests {
 
     #[test]
     #[serial]
+    fn catalog_sync_and_replay_preserve_mixed_case_manual_price() {
+        with_test_home(|db, path| {
+            let manual = ModelPricingInfo {
+                model_id: "MiniMax-M9".into(),
+                input_cost_per_million: "1".into(),
+                ..sample_pricing()
+            };
+            let catalog = ModelPricingInfo {
+                model_id: "minimax-m9".into(),
+                input_cost_per_million: "5".into(),
+                ..sample_pricing()
+            };
+            update_model_pricing(db, manual.clone()).unwrap();
+            record_models_dev_sync_result(
+                db,
+                ModelCatalogSource::ModelsDev,
+                false,
+                ModelsDevSyncResult::Success {
+                    synced_at: 123,
+                    entries: vec![catalog.clone()],
+                },
+            )
+            .unwrap();
+
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.models, [manual, catalog]);
+            let input_rate = || {
+                let conn = db.conn.lock().unwrap();
+                crate::services::usage_stats::find_model_pricing_row(&conn, "minimax-m9")
+                    .unwrap()
+                    .unwrap()
+                    .0
+            };
+            assert_eq!(input_rate(), "1");
+            assert_eq!(sync_local_model_pricing(db).unwrap(), 0);
+            assert_eq!(input_rate(), "1");
+        });
+    }
+
+    #[test]
+    #[serial]
     fn batch_update_and_delete_are_persisted_to_local_file() {
         with_test_home(|db, path| {
             assert_eq!(
@@ -1016,7 +1050,8 @@ mod tests {
             };
             write_file_unlocked(&file).unwrap();
 
-            assert_eq!(sync_local_model_pricing(db).unwrap(), 1);
+            // Both original spellings survive. Replaying them again changes nothing.
+            assert_eq!(sync_local_model_pricing(db).unwrap(), 2);
             assert_eq!(sync_local_model_pricing(db).unwrap(), 0);
             let conn = db.conn.lock().unwrap();
             let rate = crate::services::usage_stats::find_model_pricing_row(&conn, "custom-model")
