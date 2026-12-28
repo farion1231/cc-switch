@@ -448,10 +448,11 @@
     "agyRestartRequired": "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效",
     "grokBuildDesktop": {
       "restartRequired": "Grok Build 桌面端的配置已更新，重启桌面端后生效。",
-      "running": "Grok Build 桌面端正在运行，它的登录账号没有切换。请先关闭桌面端，再重新切换。",
-      "notInitialized": "Grok Build 桌面端还没有启动过，这次没有同步。请先打开一次桌面端，再重新切换。",
+      "running": "Grok Build 桌面端正在运行，它的登录账号没有切换。请先关闭桌面端，再点「重试」。",
+      "notInitialized": "Grok Build 桌面端还没有新版 Agents Window 的数据，这次没有同步。请先在桌面端打开一次 Agents Window，再点「重试」。打开后仍然这样，说明你的账号还没有开放新版窗口。",
       "hasOwnKeys": "Grok Build 桌面端里已有你自己设置的 API Key，没有改动。要用这张卡，请先在桌面端里清空它们。",
       "unsupportedCard": "这张卡不能同步到 Grok Build 桌面端：需要公网可访问的 OpenAI 格式接口和 API Key，模型名不能以 claude- 或 gemini- 开头。",
+      "synced": "Grok Build 桌面端已同步。",
       "failed": "Grok Build 桌面端没有同步成功：{{error}}"
     }
   },

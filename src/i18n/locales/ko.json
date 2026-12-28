@@ -448,10 +448,11 @@
     "agyRestartRequired": "전환했습니다. 새로 실행하는 agy에는 바로 적용되며, Antigravity 데스크톱 앱은 다시 시작해야 적용됩니다",
     "grokBuildDesktop": {
       "restartRequired": "Grok Build 데스크톱 설정이 업데이트되었습니다. 데스크톱 앱을 다시 시작하면 적용됩니다.",
-      "running": "Grok Build 데스크톱이 실행 중이어서 로그인 계정이 전환되지 않았습니다. 데스크톱 앱을 종료한 뒤 다시 전환하세요.",
-      "notInitialized": "Grok Build 데스크톱을 아직 한 번도 실행하지 않아 동기화하지 않았습니다. 한 번 실행한 뒤 다시 전환하세요.",
+      "running": "Grok Build 데스크톱이 실행 중이어서 로그인 계정이 전환되지 않았습니다. 데스크톱 앱을 종료한 뒤 '다시 시도'를 클릭하세요.",
+      "notInitialized": "Grok Build 데스크톱에 새 Agents Window 데이터가 아직 없어 동기화하지 않았습니다. 데스크톱 앱에서 Agents Window를 한 번 연 뒤 '다시 시도'를 클릭하세요. 그래도 계속 표시되면 사용 중인 계정에서는 아직 새 창을 사용할 수 없는 것입니다.",
       "hasOwnKeys": "Grok Build 데스크톱에 직접 설정한 API 키가 있어 변경하지 않았습니다. 이 공급자를 사용하려면 먼저 데스크톱 앱에서 키를 지우세요.",
       "unsupportedCard": "이 공급자는 Grok Build 데스크톱에 동기화할 수 없습니다. 외부에서 접근할 수 있는 OpenAI 형식 API와 API 키가 필요하며, 모델 이름은 claude- 또는 gemini-로 시작할 수 없습니다.",
+      "synced": "Grok Build 데스크톱을 동기화했습니다.",
       "failed": "Grok Build 데스크톱을 동기화하지 못했습니다: {{error}}"
     }
   },

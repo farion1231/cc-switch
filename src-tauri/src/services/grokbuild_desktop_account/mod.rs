@@ -806,19 +806,36 @@ enum ByokStep {
     Release,
 }
 
-/// Grok Build 切到这张卡之后同步桌面端。CLI 已经切完，这里失败不回滚，只返回提示。
-pub(crate) fn sync_after_switch(
-    target: &crate::provider::Provider,
-    accounts: &GrokBuildDesktopAccountManager,
-) -> Option<DesktopSyncNotice> {
-    let byok = if target.has_official_category() {
+fn byok_step(target: &crate::provider::Provider) -> ByokStep {
+    if target.has_official_category() {
         ByokStep::Release
     } else if syncs_byok(target) {
         ByokStep::Apply
     } else {
         ByokStep::Keep
-    };
-    sync_desktop(target, accounts, desktop_account_id_for(target), byok)
+    }
+}
+
+/// 这张卡有没有要同步到桌面端的东西。
+pub(crate) fn follows_card(target: &crate::provider::Provider) -> bool {
+    syncs_byok(target) || desktop_account_id_for(target).is_some()
+}
+
+/// Grok Build 切到这张卡之后同步桌面端。CLI 已经切完，这里失败不回滚，只返回提示。
+pub(crate) fn sync_after_switch(
+    target: &crate::provider::Provider,
+    accounts: &GrokBuildDesktopAccountManager,
+) -> Option<DesktopSyncNotice> {
+    let account = desktop_account_id_for(target);
+    sync_desktop(target, accounts, account, byok_step(target))
+}
+
+/// 进出路由、换了路由目标之后同步桌面端。只管 Key：用户没有切换官方卡，登录账号不跟着动。
+pub(crate) fn sync_after_mode_change(
+    target: &crate::provider::Provider,
+    accounts: &GrokBuildDesktopAccountManager,
+) -> Option<DesktopSyncNotice> {
+    sync_desktop(target, accounts, None, byok_step(target))
 }
 
 /// 保存了正在用的卡之后同步桌面端：只处理这次改动的部分。
@@ -837,15 +854,57 @@ pub(crate) fn sync_after_save(
                     crate::grok_desktop_byok::from_provider(next),
                 ),
                 (Ok(before), Ok(after)) if before == after
-            ) =>
+            ) && wrote_key_of(next) =>
         {
             ByokStep::Keep
         }
+        // 上次没写成的也走这里：重新保存一次就是重试
         (_, true) => ByokStep::Apply,
         (true, false) => ByokStep::Release,
         (false, false) => ByokStep::Keep,
     };
     sync_desktop(next, accounts, account, byok)
+}
+
+/// 桌面端里我们写的 Key 是不是这张卡的。
+fn wrote_key_of(provider: &crate::provider::Provider) -> bool {
+    crate::grok_desktop_byok::from_provider(provider)
+        .and_then(|card| {
+            crate::grok_desktop_byok::last_written(
+                &card,
+                &crate::grok_desktop_byok::ByokPaths::live(),
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// 保存或删除（`next` 为空）了一张没在用的卡。切到没打开同步的卡时桌面端会留着上一张卡的 Key，
+/// 所以这张卡的 Key 可能还在桌面端里，要跟着换掉或收回。`current` 是正在用的卡。
+pub(crate) fn sync_after_idle_card_change(
+    previous: &crate::provider::Provider,
+    next: Option<&crate::provider::Provider>,
+    current: Option<&crate::provider::Provider>,
+    accounts: &GrokBuildDesktopAccountManager,
+) -> Option<DesktopSyncNotice> {
+    use crate::grok_desktop_byok::from_provider;
+    if !wrote_key_of(previous) {
+        return None;
+    }
+    let held = from_provider(previous).ok()?;
+    // 正在用的卡填的是同一个地址和 Key：那份算它的
+    let used_by_current = current
+        .filter(|card| syncs_byok(card))
+        .and_then(|card| from_provider(card).ok())
+        .is_some_and(|card| card.same_credentials(&held));
+    if used_by_current {
+        return None;
+    }
+    let byok = match next.filter(|next| syncs_byok(next)) {
+        Some(next) if from_provider(next).is_ok_and(|next| next == held) => ByokStep::Keep,
+        Some(_) => ByokStep::Apply,
+        None => ByokStep::Release,
+    };
+    sync_desktop(next.unwrap_or(previous), accounts, None, byok)
 }
 
 fn sync_desktop(
@@ -1344,6 +1403,85 @@ mod tests {
             None
         );
         assert_eq!(sync(&official(Some("missing")), &official(None)), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn saving_again_retries_a_sync_that_never_happened() {
+        let desktop = desktop();
+        let byok = crate::grok_desktop::grok_build_desktop_byok_path();
+        let empty = std::fs::read(&byok).unwrap();
+        let on = card("sk-a", true);
+        std::fs::remove_file(&byok).unwrap();
+        assert_eq!(
+            code(sync_after_switch(&on, &desktop.accounts)),
+            Some("not_initialized")
+        );
+        // 新窗口打开过了，卡片没有改动，重新保存就同步上
+        std::fs::write(&byok, empty).unwrap();
+        assert_eq!(sync_after_save(&on, &on, &desktop.accounts), None);
+        assert_eq!(desktop_key(), "sk-a");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_key_left_by_an_idle_card_follows_that_card() {
+        let desktop = desktop();
+        let idle = |before: &crate::provider::Provider,
+                    after: Option<&crate::provider::Provider>,
+                    current: &crate::provider::Provider| {
+            code(sync_after_idle_card_change(
+                before,
+                after,
+                Some(current),
+                &desktop.accounts,
+            ))
+        };
+        let (on, off) = (card("sk-a", true), card("sk-a", false));
+        let plain = card("sk-other", false);
+        let put = || {
+            sync_after_switch(&on, &desktop.accounts);
+            sync_after_switch(&plain, &desktop.accounts);
+            assert_eq!(desktop_key(), "sk-a");
+        };
+
+        // 关掉同步、删掉这张卡：收回
+        put();
+        assert_eq!(idle(&on, Some(&off), &plain), None);
+        assert_eq!(desktop_key(), "");
+        put();
+        assert_eq!(idle(&on, None, &plain), None);
+        assert_eq!(desktop_key(), "");
+        // 换了 Key：跟着换
+        put();
+        assert_eq!(idle(&on, Some(&card("sk-new", true)), &plain), None);
+        assert_eq!(desktop_key(), "sk-new");
+        // 桌面端里不是这张卡的 Key：不碰
+        assert_eq!(idle(&on, Some(&off), &plain), None);
+        assert_eq!(idle(&on, None, &plain), None);
+        assert_eq!(desktop_key(), "sk-new");
+        // 正在用的卡填的是同一个 Key：不能收走
+        put();
+        assert_eq!(idle(&on, Some(&off), &on), None);
+        assert_eq!(idle(&on, None, &on), None);
+        assert_eq!(desktop_key(), "sk-a");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mode_changes_move_the_key_but_never_the_login() {
+        let desktop = desktop();
+        assert_eq!(
+            sync_after_mode_change(&card("sk-a", true), &desktop.accounts),
+            None
+        );
+        assert_eq!(desktop_key(), "sk-a");
+        // 退出路由回到官方卡：收回 Key；绑定的账号（这里不存在，去切就会报错）不动
+        assert_eq!(
+            sync_after_mode_change(&official(Some("missing")), &desktop.accounts),
+            None
+        );
+        assert_eq!(desktop_key(), "");
     }
 
     #[test]

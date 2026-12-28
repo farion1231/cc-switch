@@ -448,10 +448,11 @@
     "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
     "grokBuildDesktop": {
       "restartRequired": "Grok Build Desktop ayarları güncellendi. Uygulamak için masaüstü uygulamasını yeniden başlatın.",
-      "running": "Grok Build Desktop çalıştığı için oradaki hesap değiştirilmedi. Uygulamayı kapatın, ardından yeniden geçiş yapın.",
-      "notInitialized": "Grok Build Desktop henüz hiç açılmadığı için eşitlenmedi. Bir kez açın, ardından yeniden geçiş yapın.",
+      "running": "Grok Build Desktop çalıştığı için oradaki hesap değiştirilmedi. Uygulamayı kapatın, ardından \"Yeniden dene\"ye tıklayın.",
+      "notInitialized": "Grok Build Desktop'ta yeni Agents Window'a ait veri henüz olmadığı için eşitlenmedi. Orada Agents Window'u bir kez açın, ardından \"Yeniden dene\"ye tıklayın. Bu ileti yine görünürse yeni pencere hesabınızda henüz kullanılamıyor demektir.",
       "hasOwnKeys": "Grok Build Desktop'ta kendi eklediğiniz API anahtarları olduğu için orada hiçbir şey değiştirilmedi. Bu sağlayıcıyı kullanmak için önce masaüstü uygulamasında bunları silin.",
       "unsupportedCard": "Bu sağlayıcı Grok Build Desktop ile eşitlenemez. İnternetten erişilebilen OpenAI biçiminde bir API ve API anahtarı gerekir; model adı claude- veya gemini- ile başlayamaz.",
+      "synced": "Grok Build Desktop eşitlendi.",
       "failed": "Grok Build Desktop eşitlenemedi: {{error}}"
     }
   },

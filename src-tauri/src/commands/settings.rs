@@ -110,6 +110,7 @@ pub async fn set_app_managed(
                 .await
                 .map_err(AppError::Message)?;
             change.exited_route_mode = true;
+            crate::commands::sync_grok_desktop_after_mode_change(&handle, &app_type).await;
         }
         change.changed = crate::settings::set_app_managed(&app_type, false)?;
     } else {

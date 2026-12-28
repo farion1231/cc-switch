@@ -69,6 +69,70 @@ pub(crate) fn sync_grok_desktop<R: tauri::Runtime>(
     Some(notice)
 }
 
+/// Grok Build 的一张卡；读不出来时当没有，不能因为桌面端拦住保存、删除和模式切换。
+fn grok_card(state: &AppState, id: &str) -> Option<Provider> {
+    state
+        .db
+        .get_provider_by_id(id, &AppType::GrokBuild)
+        .unwrap_or_else(|e| {
+            log::warn!("读取 Grok Build 供应商 {id} 失败，跳过桌面端: {e}");
+            None
+        })
+}
+
+/// Grok Build 正在用的卡。路由模式下的官方卡不算：它不能走路由，桌面端也不跟着动。
+fn grok_card_in_use(state: &AppState) -> Option<Provider> {
+    let app = AppType::GrokBuild;
+    let id =
+        crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::InUse)
+            .unwrap_or_else(|e| {
+            log::warn!("读取 Grok Build 当前供应商失败，跳过桌面端: {e}");
+            None
+        })?;
+    let routed = crate::mode::current::is_proxy(&app);
+    grok_card(state, &id).filter(|card| !(routed && card.has_official_category()))
+}
+
+/// Grok Build 进出路由、换路由目标之后，桌面端的 Key 跟着正在用的卡走。
+pub(crate) async fn sync_grok_desktop_after_mode_change<R: tauri::Runtime>(
+    app_handle: &tauri::AppHandle<R>,
+    app: &AppType,
+) {
+    if *app != AppType::GrokBuild {
+        return;
+    }
+    let handle = app_handle.clone();
+    let synced = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(card) = grok_card_in_use(handle.state::<AppState>().inner()) {
+            sync_grok_desktop(&handle, |accounts| {
+                grokbuild_desktop_account::sync_after_mode_change(&card, accounts)
+            });
+        }
+    })
+    .await;
+    if let Err(e) = synced {
+        log::warn!("模式切换后同步 Grok Build 桌面端的任务失败: {e}");
+    }
+}
+
+/// 提示里的「重试」：把正在用的卡再同步一次到桌面端。返回有没有同步上；没同步上时照旧发事件。
+#[tauri::command]
+pub async fn retry_grok_desktop_sync(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let card = grok_card_in_use(app_handle.state::<AppState>().inner())
+            .filter(grokbuild_desktop_account::follows_card);
+        let Some(card) = card else {
+            return false;
+        };
+        let notice = sync_grok_desktop(&app_handle, |accounts| {
+            grokbuild_desktop_account::sync_after_switch(&card, accounts)
+        });
+        notice.is_none()
+    })
+    .await
+    .map_err(|e| format!("同步 Grok Build 桌面端的任务失败: {e}"))
+}
+
 /// 库里读不出来的供应商（只给界面展示、删除）。
 #[tauri::command]
 pub async fn get_unreadable_providers(
@@ -177,28 +241,11 @@ pub async fn update_provider<R: tauri::Runtime>(
             )
             .map_err(|e| e.to_string());
         }
-        let desktop_target = if app_type == AppType::GrokBuild {
+        let desktop_change = if app_type == AppType::GrokBuild {
             let effective_id = originalId.as_deref().unwrap_or(provider.id.as_str());
-            let is_current = crate::mode::current::provider_for(
-                &state.db,
-                &AppType::GrokBuild,
-                crate::mode::current::Purpose::InUse,
-            )
-            .map_err(|e| e.to_string())?
-            .as_deref()
-                == Some(effective_id);
-            if is_current
-                && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
-                    && provider.has_official_category())
-            {
-                state
-                    .db
-                    .get_provider_by_id(effective_id, &AppType::GrokBuild)
-                    .map_err(|e| e.to_string())?
-                    .map(|previous| (previous, provider.clone()))
-            } else {
-                None
-            }
+            let current = grok_card_in_use(state.inner());
+            grok_card(state.inner(), effective_id)
+                .map(|previous| (previous, provider.clone(), current))
         } else {
             None
         };
@@ -210,9 +257,17 @@ pub async fn update_provider<R: tauri::Runtime>(
             editorSave,
         )
         .map_err(|e| e.to_string())?;
-        if let Some((previous, next)) = desktop_target.as_ref() {
-            sync_grok_desktop(&app_handle, |accounts| {
-                grokbuild_desktop_account::sync_after_save(previous, next, accounts)
+        if let Some((previous, next, current)) = desktop_change.as_ref() {
+            sync_grok_desktop(&app_handle, |accounts| match current {
+                Some(current) if current.id == previous.id => {
+                    grokbuild_desktop_account::sync_after_save(previous, next, accounts)
+                }
+                current => grokbuild_desktop_account::sync_after_idle_card_change(
+                    previous,
+                    Some(next),
+                    current.as_ref(),
+                    accounts,
+                ),
             });
         }
         Ok(updated)
@@ -259,14 +314,30 @@ pub async fn get_provider_editor_view(
 }
 
 #[tauri::command]
-pub async fn delete_provider(
+pub async fn delete_provider<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     state: State<'_, AppState>,
     app: String,
     id: String,
 ) -> Result<crate::services::provider::ProviderMutationResult, String> {
     let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
-        ProviderService::delete_with_outcome(state, app_type, &id)
+        let removed = (app_type == AppType::GrokBuild)
+            .then(|| grok_card(state, &id))
+            .flatten();
+        let outcome = ProviderService::delete_with_outcome(state, app_type, &id)?;
+        if let Some(removed) = removed {
+            let current = grok_card_in_use(state);
+            sync_grok_desktop(&app_handle, |accounts| {
+                grokbuild_desktop_account::sync_after_idle_card_change(
+                    &removed,
+                    None,
+                    current.as_ref(),
+                    accounts,
+                )
+            });
+        }
+        Ok::<_, AppError>(outcome)
     })
     .await
 }
@@ -1540,6 +1611,7 @@ mod delete_official_account_tests {
 
         for id in [&card_1, &card_2, &shared_card.id] {
             let error = tauri::async_runtime::block_on(super::delete_provider(
+                app.handle().clone(),
                 app.state(),
                 "claude".into(),
                 id.clone(),

@@ -448,10 +448,11 @@
     "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
     "grokBuildDesktop": {
       "restartRequired": "Grok Build デスクトップ版の設定を更新しました。再起動すると反映されます。",
-      "running": "Grok Build デスクトップ版が起動中のため、ログイン中のアカウントは切り替わっていません。終了してから、もう一度切り替えてください。",
-      "notInitialized": "Grok Build デスクトップ版がまだ一度も起動されていないため、同期していません。一度起動してから、もう一度切り替えてください。",
+      "running": "Grok Build デスクトップ版が起動中のため、ログイン中のアカウントは切り替わっていません。終了してから「再試行」をクリックしてください。",
+      "notInitialized": "Grok Build デスクトップ版に新しい Agents Window のデータがまだないため、同期していません。デスクトップ版で Agents Window を一度開いてから「再試行」をクリックしてください。それでも表示される場合、お使いのアカウントでは新しいウィンドウをまだ利用できません。",
       "hasOwnKeys": "Grok Build デスクトップ版にはご自身で設定した API キーがあるため、変更していません。このプロバイダーを使うには、先にデスクトップ版でキーを削除してください。",
       "unsupportedCard": "このプロバイダーは Grok Build デスクトップ版に同期できません。インターネットからアクセスできる OpenAI 形式の API と API キーが必要で、claude- または gemini- で始まるモデルは使えません。",
+      "synced": "Grok Build デスクトップ版を同期しました。",
       "failed": "Grok Build デスクトップ版を同期できませんでした：{{error}}"
     }
   },

@@ -15,7 +15,8 @@
 //!   Claude Key：那会把它发到中转地址。
 //! - 写过之后在旁边留一份状态文件，记我们写的 Key 的 SHA-256（不存明文），之后只改、只清这一份。
 //!   文件已被桌面端加密时无从比对，覆盖前先把密文备份到同目录。
-//! - 桌面端还没启动过时不写：它第一次启动会从旧库导入并盖掉我们写的内容。
+//! - 新版 Agents Window 还没打开过时不写：它第一次打开会从旧库导入并盖掉我们写的内容。这个窗口
+//!   由服务器按账号开放，只启动桌面端不一定会有这些文件。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -46,6 +47,13 @@ pub(crate) struct DesktopByok {
     api_key: String,
     base_url: String,
     model: String,
+}
+
+impl DesktopByok {
+    /// 地址和 Key 都一样（不管模型）。
+    pub(crate) fn same_credentials(&self, other: &Self) -> bool {
+        self.api_key == other.api_key && self.base_url == other.base_url
+    }
 }
 
 pub(crate) struct ByokPaths {
@@ -95,6 +103,10 @@ impl ByokState {
     fn owns_key(&self, key: &str) -> bool {
         self.key_sha256 == sha256_hex(key)
     }
+
+    fn records(&self, target: &DesktopByok) -> bool {
+        self.owns_key(&target.api_key) && self.base_url == target.base_url
+    }
 }
 
 enum ByokFile {
@@ -112,8 +124,8 @@ fn sha256_hex(text: &str) -> String {
 fn not_initialized() -> AppError {
     AppError::localized(
         ERR_NOT_INITIALIZED,
-        "Grok Build 桌面端还没有启动过，请先打开一次再切换",
-        "Grok Build Desktop hasn't been opened yet. Open it once, then switch again",
+        "没有找到新版 Agents Window 的数据。先在 Grok Build 桌面端打开一次这个窗口，再重新保存这张卡",
+        "The new Agents Window has no data yet. Open it once in Grok Build Desktop, then save this provider again",
     )
 }
 
@@ -353,14 +365,18 @@ fn write_byok(
     Ok(())
 }
 
+/// 我们上一次写进桌面端的是不是这一份。
+pub(crate) fn last_written(target: &DesktopByok, paths: &ByokPaths) -> Result<bool, AppError> {
+    let _guard = WRITE_LOCK.lock_recover();
+    Ok(read_state(paths)?.is_some_and(|state| state.records(target)))
+}
+
 /// 写入桌面端，返回有没有改动文件。所有检查都在写第一个文件之前做完。
 pub(crate) fn apply(target: &DesktopByok, paths: &ByokPaths) -> Result<bool, AppError> {
     let _guard = WRITE_LOCK.lock_recover();
     let state = read_state(paths)?;
     let file = read_byok(paths)?.ok_or_else(not_initialized)?;
-    let same_target = state
-        .as_ref()
-        .is_some_and(|state| state.owns_key(&target.api_key) && state.base_url == target.base_url);
+    let same_target = state.as_ref().is_some_and(|state| state.records(target));
     let byok = match file {
         ByokFile::Sealed(_) if state.is_none() => return Err(own_keys()),
         // 上次写的就是这一份：加密后读不出来，不必为它再覆盖一次

@@ -448,10 +448,11 @@
     "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
     "grokBuildDesktop": {
       "restartRequired": "Die Einstellungen von Grok Build Desktop wurden aktualisiert. Starten Sie die App neu, um sie zu übernehmen.",
-      "running": "Grok Build Desktop läuft, daher wurde das Konto dort nicht gewechselt. Schließen Sie die App und wechseln Sie dann erneut.",
-      "notInitialized": "Grok Build Desktop wurde noch nie geöffnet und daher nicht synchronisiert. Öffnen Sie die App einmal und wechseln Sie dann erneut.",
+      "running": "Grok Build Desktop läuft, daher wurde das Konto dort nicht gewechselt. Schließen Sie die App und klicken Sie dann auf „Erneut versuchen“.",
+      "notInitialized": "In Grok Build Desktop gibt es noch keine Daten des neuen Agents Window, daher wurde nicht synchronisiert. Öffnen Sie dort einmal das Agents Window und klicken Sie dann auf „Erneut versuchen“. Erscheint die Meldung weiterhin, ist das neue Fenster für Ihr Konto noch nicht verfügbar.",
       "hasOwnKeys": "In Grok Build Desktop sind bereits eigene API-Schlüssel hinterlegt, daher wurde dort nichts geändert. Um diesen Anbieter zu nutzen, löschen Sie sie zuerst in der Desktop-App.",
       "unsupportedCard": "Dieser Anbieter lässt sich nicht mit Grok Build Desktop synchronisieren. Nötig sind eine öffentlich erreichbare API im OpenAI-Format und ein API-Schlüssel, und der Modellname darf nicht mit claude- oder gemini- beginnen.",
+      "synced": "Grok Build Desktop ist synchronisiert.",
       "failed": "Grok Build Desktop wurde nicht synchronisiert: {{error}}"
     }
   },

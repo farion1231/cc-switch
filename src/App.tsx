@@ -57,7 +57,7 @@ import {
 } from "@/hooks/useTrayNavigation";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import {
-  grokDesktopSyncMessage,
+  showGrokDesktopSyncNotice,
   type GrokDesktopSyncNotice,
 } from "@/lib/grokDesktopSync";
 import {
@@ -753,12 +753,7 @@ function App() {
 
   // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
   useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
-    const message = grokDesktopSyncMessage(notice, t);
-    if (notice.code === "restart_required") {
-      toast.info(message, { duration: 8000 });
-    } else {
-      toast.warning(message, { duration: 10000 });
-    }
+    showGrokDesktopSyncNotice(notice, t);
   });
 
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
