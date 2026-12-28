@@ -35,7 +35,7 @@ use super::codex_items::{
 
 use super::utils::{
     extract_text, parse_timestamp_to_ms, path_basename, read_head_tail_lines, truncate_summary,
-    FileParseCache, JsonlSpan, LineSpans, ScanStatus, TITLE_MAX_CHARS,
+    walk_dir_files, FileParseCache, JsonlSpan, LineSpans, ScanStatus, TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "codex";
@@ -2237,10 +2237,10 @@ fn user_message_title(value: &Value) -> Option<String> {
     title_candidate_from_user_message(&text)
 }
 
-/// 能当摘要的正文：跳过 `<turn_aborted>…` 与只有工具调用的消息
-/// （`extract_text` 给出的整段都是 `[Tool: X]`）。以 `[` 开头的普通正文（Markdown 链接等）照常取。
+/// 能当摘要的正文：跳过注入标签块（`<turn_aborted>`、`<subagent_notification>` 等）与
+/// 只有工具调用的消息（`extract_text` 给出的整段都是 `[Tool: X]`）。以 `[` 开头的普通正文照常取。
 fn is_summary_text(text: &str) -> bool {
-    let trimmed = text.trim();
+    let trimmed = strip_leading_injected_blocks(text).trim();
     if trimmed.is_empty() || trimmed.starts_with("<turn_aborted>") {
         return false;
     }
@@ -2291,9 +2291,11 @@ fn leading_injected_tag(text: &str) -> Option<&str> {
     known.then_some(name)
 }
 
-/// 整段就是一个已知注入标签块
+/// 整段就是一个或多个已知注入标签块（中间无真实用户文本）
 fn is_injected_title_block(text: &str) -> bool {
-    leading_injected_tag(text).is_some_and(|name| text.ends_with(&format!("</{name}>")))
+    let trimmed = text.trim();
+    leading_injected_tag(trimmed).is_some()
+        && strip_leading_injected_blocks(trimmed).trim().is_empty()
 }
 
 /// 去掉开头连续的已知注入标签块，返回剩下的正文；块没有闭合标签时原样保留
@@ -2391,14 +2393,11 @@ fn infer_session_id_from_filename(path: &Path) -> Option<String> {
 }
 
 fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
-    for entry in status.entries(root) {
-        let path = entry.path();
-        if status.is_dir(&path) {
-            collect_jsonl_files_with_status(&path, files, status);
-        } else if codex_rollout_file::is_rollout_file(&path) {
+    walk_dir_files(root, status, |path| {
+        if codex_rollout_file::is_rollout_file(&path) {
             files.push(path);
         }
-    }
+    });
 }
 
 // ─── 子代理 rollout（子来源，spec「设计 3」，D80）──────────────────────────────
@@ -4743,5 +4742,20 @@ mod tests {
             .unwrap()
             .contains("line 40"));
         assert_eq!(msgs[3].content, "ok");
+    }
+
+    #[test]
+    fn injected_title_and_summary_checks_keep_real_text_and_drop_injected_wrappers() {
+        let sandwiched = "<environment_context>a</environment_context>\nReal question\n<environment_context>b</environment_context>";
+        assert!(!is_injected_title_block(sandwiched));
+        assert!(is_injected_title_block(
+            "<environment_context>a</environment_context>\n<recommended_plugins>b</recommended_plugins>"
+        ));
+        assert!(!is_summary_text(
+            "<subagent_notification>done</subagent_notification>"
+        ));
+        assert!(is_summary_text(
+            "<subagent_notification>done</subagent_notification>\nFinal answer"
+        ));
     }
 }

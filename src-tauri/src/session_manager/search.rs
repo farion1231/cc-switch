@@ -461,10 +461,22 @@ pub enum SourceRows {
 
 impl SourceRows {
     /// 主来源的行：[`message_rows`] 与 [`tool_rows`](super::tool_rows::tool_rows)
+    #[cfg(test)]
     pub fn main(messages: &[SessionMessage]) -> Self {
         Self::Main {
             text: message_rows(messages),
             tool: super::tool_rows::tool_rows(messages),
+        }
+    }
+
+    /// 主来源的行，允许被截断的失败工具结果按 `source` 懒读尾部报错行
+    pub fn main_with_source(
+        messages: &[SessionMessage],
+        source: &content::ValidatedSource,
+    ) -> Self {
+        Self::Main {
+            text: message_rows(messages),
+            tool: super::tool_rows::tool_rows_with_source(messages, Some(source)),
         }
     }
 
@@ -4759,7 +4771,7 @@ fn check_source(
             let messages = super::load_messages(&source.provider_id, &source.load_path())?;
             Ok(match parent {
                 Some((parent_path, agent)) => SourceRows::child(parent_path, agent, &messages),
-                None => SourceRows::main(&messages),
+                None => SourceRows::main_with_source(&messages, &source),
             })
         }),
     })

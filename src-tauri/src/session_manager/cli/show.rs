@@ -32,7 +32,7 @@ use super::super::model::SessionMessage;
 use super::super::search::{
     first_match_char_offset, visible_message, IndexError, MessageRow, SearchScope,
 };
-use super::super::tool_rows::tool_rows;
+use super::super::tool_rows::tool_rows_with_source;
 use super::super::{content, load_transcript, SessionMeta};
 use super::args::{ShowArgs, ShowSelect, ShowTarget};
 use super::list::{self, IdGroups};
@@ -56,12 +56,12 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
             })?,
     };
     // 校验不通过一律是 not_found，不把校验失败的原因（含路径）带出去
-    if content::validate_source(&provider_id, &source_path).is_err() {
+    let Ok(validated) = content::validate_source(&provider_id, &source_path) else {
         log::debug!("show: source of provider {provider_id} failed validation");
         return Err(CliError::not_found(format!(
             "no readable session source for provider `{provider_id}` with the given source path"
         )));
-    }
+    };
     let loaded = load_transcript(&provider_id, &source_path)
         .map_err(|error| CliError::internal(format!("failed to read the session: {error}")))?;
     let messages = &loaded.transcript.messages;
@@ -70,7 +70,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
     let mut units = units(
         messages,
         if args.tools && main_source {
-            tool_rows(messages)
+            tool_rows_with_source(messages, Some(&validated))
         } else {
             Vec::new()
         },
@@ -78,7 +78,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
     let total_messages = units.len();
     if let ShowSelect::Around(around) = args.select {
         if !args.tools && main_source {
-            insert_tool_centre(&mut units, messages, around);
+            insert_tool_centre(&mut units, messages, Some(&validated), around);
         }
     }
     let (start, end) = window(&units, args)?;
@@ -173,13 +173,18 @@ fn units(messages: &[SessionMessage], tool_rows: Vec<MessageRow>) -> Vec<Visible
 
 /// 中心消息总返回（D90）：`--around` 指向的消息不在可见消息里、但有工具行时，把它（只含工具行）
 /// 插到它的位置上，作为中心
-fn insert_tool_centre(units: &mut Vec<VisibleUnit>, messages: &[SessionMessage], around: usize) {
+fn insert_tool_centre(
+    units: &mut Vec<VisibleUnit>,
+    messages: &[SessionMessage],
+    source: Option<&content::ValidatedSource>,
+    around: usize,
+) {
     let at = units.partition_point(|unit| unit.index < around);
     if units.get(at).is_some_and(|unit| unit.index == around) || around >= messages.len() {
         return;
     }
     // 工具行要看整份转录（`Agent` 类调用与它的结果按 `call_id` 配对）
-    let Some(row) = tool_rows(messages)
+    let Some(row) = tool_rows_with_source(messages, source)
         .into_iter()
         .find(|row| row.index == around)
     else {

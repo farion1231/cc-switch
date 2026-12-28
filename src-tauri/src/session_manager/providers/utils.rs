@@ -54,6 +54,58 @@ impl ScanStatus {
     }
 }
 
+/// 递归遍历会话目录时的最大深度，防止异常嵌套或符号链接环导致栈溢出。
+const MAX_WALK_DEPTH: usize = 16;
+
+/// 带符号链接环检测与深度上限的递归目录遍历：进入子目录前将规范化路径加入祖先链，
+/// 遇到已访问过的祖先（符号链接环）或超过 [`MAX_WALK_DEPTH`] 时跳过并记 debug 日志。
+/// 仍通过 [`ScanStatus`] 追踪目录读取错误，保持 `status.incomplete` 语义不变。
+pub(crate) fn walk_dir_files<F>(root: &Path, status: &mut ScanStatus, mut on_file: F)
+where
+    F: FnMut(PathBuf),
+{
+    let mut ancestors = std::collections::HashSet::new();
+    if let Ok(canonical) = std::fs::canonicalize(root) {
+        ancestors.insert(canonical);
+    }
+    walk_dir_files_inner(root, 0, &mut ancestors, status, &mut on_file);
+}
+
+fn walk_dir_files_inner<F>(
+    dir: &Path,
+    depth: usize,
+    ancestors: &mut std::collections::HashSet<PathBuf>,
+    status: &mut ScanStatus,
+    on_file: &mut F,
+) where
+    F: FnMut(PathBuf),
+{
+    if depth >= MAX_WALK_DEPTH {
+        log::debug!(
+            "Skipping directory beyond max scan depth ({MAX_WALK_DEPTH}): {}",
+            dir.display()
+        );
+        return;
+    }
+    for entry in status.entries(dir) {
+        let path = entry.path();
+        if status.is_dir(&path) {
+            let canonical = match std::fs::canonicalize(&path) {
+                Ok(canonical) => canonical,
+                Err(_) => continue,
+            };
+            if !ancestors.insert(canonical.clone()) {
+                log::debug!("Skipping symlink cycle during scan: {}", path.display());
+                continue;
+            }
+            walk_dir_files_inner(&path, depth + 1, ancestors, status, on_file);
+            ancestors.remove(&canonical);
+        } else {
+            on_file(path);
+        }
+    }
+}
+
 /// Maximum number of characters for session titles (shared across providers).
 pub const TITLE_MAX_CHARS: usize = 80;
 

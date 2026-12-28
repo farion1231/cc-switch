@@ -27,7 +27,7 @@ use super::blocks::{
 };
 use super::utils::{
     extract_text, parse_timestamp_to_ms, path_basename, read_head_tail_lines, truncate_summary,
-    FileParseCache, JsonlSpan, LineSpans, ScanStatus, TITLE_MAX_CHARS,
+    walk_dir_files, FileParseCache, JsonlSpan, LineSpans, ScanStatus, TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "claude";
@@ -176,10 +176,7 @@ fn scan_transcript(
     loop {
         let line = match head.next() {
             Some(line) => line.into_bytes(),
-            None if may_extend_head
-                && (project_dir.is_none()
-                    || (extra_head.is_some() && first_user_message.is_none())) =>
-            {
+            None if may_extend_head && (project_dir.is_none() || first_user_message.is_none()) => {
                 // Forks can start with many file-history snapshots before the first cwd.
                 // shortcut: bound the prefix scan for large transcripts, revisit if forks outgrow it.
                 let lines = match &mut extra_head {
@@ -369,14 +366,11 @@ fn infer_session_id_from_filename(path: &Path) -> Option<String> {
 }
 
 fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
-    for entry in status.entries(root) {
-        let path = entry.path();
-        if status.is_dir(&path) {
-            collect_jsonl_files_with_status(&path, files, status);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+    walk_dir_files(root, status, |path| {
+        if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
             files.push(path);
         }
-    }
+    });
 }
 
 // ─── 子代理转录（spec「设计 3」，D79）────────────────────────────────────
@@ -429,14 +423,11 @@ pub(crate) fn subagent_transcripts(
 }
 
 fn collect_subagent_transcripts(dir: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
-    for entry in status.entries(dir) {
-        let path = entry.path();
-        if status.is_dir(&path) {
-            collect_subagent_transcripts(&path, files, status);
-        } else if is_subagent_transcript(&path) {
+    walk_dir_files(dir, status, |path| {
+        if is_subagent_transcript(&path) {
             files.push(path);
         }
-    }
+    });
 }
 
 /// 转录相对 `subagents/` 的路径去掉 `.jsonl`；路径不是合法 UTF-8 时为 `None`
@@ -1553,7 +1544,12 @@ fn is_tool_only(content: &Value) -> bool {
 
 /// 标题候选文本开头可以整块去掉的包装标签（实测会话里以 `<` 开头的标题用到的）。
 /// `pasted_content` 的闭合标签带属性：`</pasted_content id="…">`。
-const TITLE_WRAPPER_TAGS: &[&str] = &["system-reminder", "pasted_content"];
+const TITLE_WRAPPER_TAGS: &[&str] = &[
+    "system-reminder",
+    "pasted_content",
+    "ide_opened_file",
+    "ide_selection",
+];
 
 /// 去掉开头连续的包装标签块；块没有闭合标签时原样返回，不认识的标签不动。
 fn strip_leading_wrapper_blocks(text: &str) -> &str {
@@ -1567,18 +1563,24 @@ fn strip_leading_wrapper_blocks(text: &str) -> &str {
                 continue;
             }
             let close = format!("</{tag}");
-            let Some(close_at) = after_open.find(&close) else {
+            let mut search_from = 0;
+            let found = loop {
+                let Some(rel) = after_open[search_from..].find(&close) else {
+                    break None;
+                };
+                let after_close = &after_open[search_from + rel + close.len()..];
+                if after_close.starts_with(['>', ' ', '\t', '\r', '\n']) {
+                    if let Some(end) = after_close.find('>') {
+                        break Some(&after_close[end + 1..]);
+                    }
+                    break None;
+                }
+                search_from += rel + close.len();
+            };
+            let Some(after) = found else {
                 return rest;
             };
-            let after_close = &after_open[close_at + close.len()..];
-            let Some(end) = after_close
-                .starts_with(['>', ' '])
-                .then(|| after_close.find('>'))
-                .flatten()
-            else {
-                return rest;
-            };
-            rest = after_close[end + 1..].trim_start();
+            rest = after.trim_start();
             continue 'blocks;
         }
         return rest;
@@ -3788,5 +3790,55 @@ mod transcript_tests {
         }
         // 有 blocks 的消息不下发 content（前端从 blocks 推导）
         assert!(messages.iter().all(|m| m.content.is_empty()));
+    }
+
+    #[test]
+    fn scan_transcript_extends_head_after_slash_command_even_when_cwd_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("11111111-1111-1111-1111-111111111111.jsonl");
+        let mut lines = Vec::new();
+        // 第 1 行就有 cwd 且是斜杠命令，后接 12 条 isMeta 记录，真实用户提问在第 14 行（超过 HEAD_LINES=10）
+        lines.push(
+            r#"{"sessionId":"11111111-1111-1111-1111-111111111111","cwd":"/work/app","type":"user","timestamp":"2026-03-06T10:00:00Z","message":{"role":"user","content":"<command-name>/run</command-name>"}}"#,
+        );
+        for _ in 0..12 {
+            lines.push(
+                r#"{"sessionId":"11111111-1111-1111-1111-111111111111","type":"user","isMeta":true,"message":{"role":"user","content":"skill instructions"}}"#,
+            );
+        }
+        lines.push(
+            r#"{"sessionId":"11111111-1111-1111-1111-111111111111","type":"user","timestamp":"2026-03-06T10:00:05Z","message":{"role":"user","content":"Fix the session index title scan"}}"#,
+        );
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+        let meta = scan_claude_session_file(&path).unwrap().unwrap();
+        assert_eq!(
+            meta.title.as_deref(),
+            Some("Fix the session index title scan")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_scan_breaks_symlink_cycles_without_stack_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join("a.jsonl"), "{}\n").unwrap();
+        std::os::unix::fs::symlink(dir.path(), proj.join("loop")).unwrap();
+
+        let mut files = Vec::new();
+        let mut status = ScanStatus::default();
+        collect_jsonl_files_with_status(dir.path(), &mut files, &mut status);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].file_name().unwrap(), "a.jsonl");
+    }
+
+    #[test]
+    fn strip_leading_wrapper_blocks_skips_similar_tag_prefix_and_ide_wrappers() {
+        let text = "<system-reminder>note </system-reminder-extra> still inside</system-reminder>\n<ide_opened_file>src/main.rs</ide_opened_file>\nActual question";
+        assert_eq!(strip_leading_wrapper_blocks(text), "Actual question");
     }
 }
