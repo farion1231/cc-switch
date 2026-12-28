@@ -23,6 +23,7 @@ pub fn import_prompt_from_deeplink(
             request.resource
         )));
     }
+    crate::scope::Feature::Prompts.require()?;
 
     // Extract required fields
     let app_str = request

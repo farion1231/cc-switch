@@ -212,6 +212,50 @@ pub(super) fn should_force_identity_encoding(
     is_streaming_request(endpoint, body, headers)
 }
 
+/// Send the `http_headers` the selected Codex provider configures, as Codex itself
+/// would in direct mode. The shared local provider table does not carry them, since
+/// aggregation and failover pick the provider per request.
+pub(super) fn apply_codex_provider_header_overrides(
+    headers: &mut http::HeaderMap,
+    provider: &Provider,
+    official_passthrough: bool,
+    is_copilot: bool,
+) {
+    // The client sends the route's image-tool marker with every request, whichever
+    // provider (official accounts included) this one was dispatched to.
+    headers.remove(crate::live::project::codex::ACTOR_AUTHORIZATION_HEADER);
+    if official_passthrough {
+        return;
+    }
+    let Some(config) = provider
+        .settings_config
+        .get("config")
+        .and_then(Value::as_str)
+    else {
+        return;
+    };
+    let Ok(config) = config.parse::<toml::Value>() else {
+        return;
+    };
+    let Some(configured_headers) = config
+        .get("model_provider")
+        .and_then(toml::Value::as_str)
+        .and_then(|active| config.get("model_providers")?.get(active))
+        .and_then(|active| active.get("http_headers"))
+        .and_then(toml::Value::as_table)
+    else {
+        return;
+    };
+    let overrides = LocalProxyRequestOverrides {
+        headers: configured_headers
+            .iter()
+            .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
+            .collect(),
+        body: None,
+    };
+    apply_local_proxy_header_overrides(headers, Some(&overrides), is_copilot);
+}
+
 pub(super) fn apply_local_proxy_header_overrides(
     headers: &mut http::HeaderMap,
     overrides: Option<&LocalProxyRequestOverrides>,
@@ -398,6 +442,7 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) codex_official_auth_passthrough: bool,
     pub(super) codex_impersonate_claude_code: bool,
     pub(super) codex_responses_to_anthropic: bool,
+    pub(super) codex_responses_to_gemini_native: bool,
     /// A Codex request whose upstream is not a managed ChatGPT account.
     pub(super) codex_unmanaged_upstream: bool,
     pub(super) force_identity_encoding: bool,
@@ -510,7 +555,7 @@ impl OutboundHeaderPlan<'_> {
             // identity, preserving session headers used for cache affinity.
             if should_strip_codex_client_fingerprint_header(
                 key_str,
-                self.codex_responses_to_anthropic,
+                self.codex_responses_to_anthropic || self.codex_responses_to_gemini_native,
                 self.codex_official_auth_passthrough,
                 self.codex_unmanaged_upstream,
             ) {

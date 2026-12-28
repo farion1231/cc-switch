@@ -226,7 +226,7 @@ export const CodebuddyAccountSection: React.FC<
       })}
       setDefaultLabel={t("authCenter.switchAppTo", {
         defaultValue: "切换 {{app}} 到这个账号",
-        app: "CodeBuddy",
+        app: "CodeBuddy CLI",
       })}
       onSetDefault={(accountId) => {
         const login =

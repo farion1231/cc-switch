@@ -8,10 +8,14 @@ import type {
   RequestLog,
   LogFilters,
   ModelPricing,
+  ModelCatalogSource,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  UsageExportFormat,
+  UsageExportResult,
+  UsageExportScope,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
@@ -162,6 +166,18 @@ export const usageApi = {
     return invoke("get_request_detail", { requestId });
   },
 
+  /**
+   * 弹出原生保存对话框并导出用量数据；用户取消保存时返回 null。
+   * `filters` 仅在 `scope === "filtered"` 时传入，后端按当前筛选条件导出全部匹配记录。
+   */
+  exportUsageData: async (
+    format: UsageExportFormat,
+    scope: UsageExportScope,
+    filters?: LogFilters,
+  ): Promise<UsageExportResult | null> => {
+    return invoke("export_usage_data", { format, scope, filters });
+  },
+
   getModelPricing: async (): Promise<ModelPricing[]> => {
     return invoke("get_model_pricing");
   },
@@ -184,10 +200,6 @@ export const usageApi = {
     });
   },
 
-  updateModelPricingBatch: async (entries: ModelPricing[]): Promise<number> => {
-    return invoke("update_model_pricing_batch", { entries });
-  },
-
   getModelsDevSyncConfig: async (): Promise<ModelsDevSyncState> => {
     return invoke("get_models_dev_sync_config");
   },
@@ -198,11 +210,19 @@ export const usageApi = {
     return invoke("save_models_dev_sync_config", { config });
   },
 
+  // A null result means the selected catalog changed or automatic sync was disabled.
   recordModelsDevSyncResult: async (
-    syncedAt: number | null,
-    error: string | null,
-  ): Promise<void> => {
-    return invoke("record_models_dev_sync_result", { syncedAt, error });
+    expectedSource: ModelCatalogSource,
+    force: boolean,
+    result:
+      | { status: "success"; syncedAt: number; entries: ModelPricing[] }
+      | { status: "failure"; error: string },
+  ): Promise<number | null> => {
+    return invoke("record_models_dev_sync_result", {
+      expectedSource,
+      force,
+      result,
+    });
   },
 
   deleteModelPricing: async (modelId: string): Promise<void> => {

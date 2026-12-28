@@ -1,11 +1,12 @@
 //! Shared builders for the OpenAI Responses SSE envelope.
 //!
-//! The two Codex streaming converters — `streaming_codex_chat` (Chat Completions SSE →
-//! Responses SSE) and `streaming_codex_anthropic` (Anthropic Messages SSE → Responses
-//! SSE) — have completely different *input* state machines but must emit the identical
-//! Responses event stream the Codex client understands. This module owns that output
-//! envelope so the two converters cannot drift when an event's shape changes: a wire fix
-//! lands here once instead of being mirrored in both files.
+//! The three Codex streaming converters — `streaming_codex_chat` (Chat Completions SSE →
+//! Responses SSE), `streaming_codex_anthropic` (Anthropic Messages SSE → Responses SSE),
+//! and `streaming_codex_gemini` (Gemini Native SSE → Responses SSE) — have completely
+//! different *input* state machines but must emit the identical Responses event stream the
+//! Codex client understands. This module owns that output envelope so the converters cannot
+//! drift when an event's shape changes: a wire fix lands here once instead of being mirrored
+//! across all converter files.
 //!
 //! Each function is pure — it takes primitives or a caller-built `item` `Value` and
 //! returns the exact bytes the converters previously constructed inline. Item shapes that
@@ -27,7 +28,7 @@ pub(crate) fn sse_event(event: &str, data: Value) -> Bytes {
 
 /// 用单调递增的 `sequence_number` 给转换器产出的每个 SSE 事件盖章的通用流适配器。
 ///
-/// 盖在 handlers 的 Responses SSE 出口上（Chat / Anthropic 两条转换路径共用），
+/// 盖在 handlers 的 Responses SSE 出口上（Chat / Anthropic / Gemini 三条转换路径共用），
 /// 以后新增转换路径同样套一层即可，不会漏盖序号。
 pub(crate) fn stamp_sequence_numbers<S, E>(
     stream: S,
@@ -233,7 +234,21 @@ pub(crate) fn message_item(item_id: &str, text: &str) -> Value {
 /// Close an assistant message: emits `output_text.done` → `content_part.done` →
 /// `output_item.done`, and returns the completed item so the caller can record it.
 pub(crate) fn message_close(output_index: u32, item_id: &str, text: &str) -> (Vec<Bytes>, Value) {
-    let item = message_item(item_id, text);
+    message_close_with_phase(output_index, item_id, text, None)
+}
+
+/// Close an assistant message and optionally copy a Responses message `phase`
+/// (`commentary` / `final_answer`) onto the completed item.
+pub(crate) fn message_close_with_phase(
+    output_index: u32,
+    item_id: &str,
+    text: &str,
+    phase: Option<&str>,
+) -> (Vec<Bytes>, Value) {
+    let mut item = message_item(item_id, text);
+    if let Some(phase) = phase {
+        item["phase"] = Value::String(phase.to_string());
+    }
     let events = vec![
         sse_event(
             "response.output_text.done",
@@ -450,6 +465,16 @@ mod tests {
         assert_eq!(item["type"], "message");
         assert_eq!(item["status"], "completed");
         assert_eq!(item["content"][0]["text"], "hi");
+        assert!(item.get("phase").is_none());
+    }
+
+    #[test]
+    fn optional_phase_is_copied_onto_done_item() {
+        let (events, item) =
+            message_close_with_phase(1, "msg_phase", "listing", Some("commentary"));
+        assert_eq!(item["content"][0]["text"], "listing");
+        assert_eq!(item["phase"], "commentary");
+        assert!(body(&events[2]).contains("\"phase\":\"commentary\""));
     }
 
     #[test]

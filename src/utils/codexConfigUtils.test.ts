@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   codexApiFormatFromWireApi,
   isCodexAnthropicWireApi,
+  isCodexGeminiNativeWireApi,
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
   extractCodexModelName,
@@ -32,6 +33,17 @@ describe("Codex wire API helpers", () => {
     }
     expect(codexApiFormatFromWireApi("responses")).toBe("openai_responses");
     expect(codexApiFormatFromWireApi("chat_completions")).toBe("openai_chat");
+    for (const wireApi of [
+      "gemini_native",
+      "gemini-native",
+      "gemini",
+      "google_generative_ai",
+      "google-generative-ai",
+    ]) {
+      expect(isCodexGeminiNativeWireApi(wireApi)).toBe(true);
+      expect(codexApiFormatFromWireApi(wireApi)).toBe("gemini_native");
+    }
+    expect(isCodexGeminiNativeWireApi("responses")).toBe(false);
   });
 });
 
@@ -88,6 +100,18 @@ model = "gpt-5"
 experimental_bearer_token = "top-level-key"
 
 [model_providers.amazon-bedrock-runtime]
+experimental_bearer_token = "stale-table-key"
+`;
+
+    expect(extractCodexExperimentalBearerToken(input)).toBe("top-level-key");
+  });
+
+  it("treats gcp as reserved, matching the backend list", () => {
+    // Codex 0.177 reserves gcp as a built-in provider (override tables allowed).
+    const input = `model_provider = "gcp"
+experimental_bearer_token = "top-level-key"
+
+[model_providers.gcp]
 experimental_bearer_token = "stale-table-key"
 `;
 

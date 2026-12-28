@@ -1,7 +1,8 @@
 //! 认出一个账号目录登的是谁：只读非机密字段，不碰凭据。
 //!
 //! - `<config>/.claude.json` 的 `oauthAccount`：Claude Code 登录后写的账号资料
-//!   （`accountUuid`、`organizationUuid`、`emailAddress`、`organizationName`）。
+//!   （`accountUuid`、`organizationUuid`、`emailAddress`、`organizationName`，以及服务器给的
+//!   套餐显示名 `planDisplayName`）。
 //! - `claude auth status --json` 的输出：套餐（`subscriptionType`）只在这里有，
 //!   `.claude.json` 缺资料时也用它补邮箱和组织名。
 
@@ -61,6 +62,18 @@ pub fn identity_from_profile(doc: &Value) -> Option<Identity> {
     })
 }
 
+/// 服务器给的套餐显示名（如 `Ultra`）：Claude Code 拉账号资料时存进 `oauthAccount.planDisplayName`，
+/// 随资料一起刷新。不是每个套餐都有；资料也可能不是凭据那个号的，配对见 `snapshot::login_plan`。
+pub fn plan_display_name(profile: &Value) -> Option<String> {
+    profile
+        .get("oauthAccount")?
+        .get("planDisplayName")?
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
 /// 解析 `claude auth status --json` 的输出；前后可能夹着别的行，取第一个 JSON 对象。
 pub fn parse_auth_status(output: &str) -> Option<AuthStatus> {
     let start = output.find('{')?;
@@ -101,6 +114,24 @@ mod tests {
             identity_from_profile(&json!({"oauthAccount": {"emailAddress": "x@y"}})),
             None
         );
+    }
+
+    #[test]
+    fn reads_the_plan_name_claude_code_cached() {
+        let cached =
+            |name: Value| json!({"oauthAccount": {"accountUuid": "acc", "planDisplayName": name}});
+        assert_eq!(
+            plan_display_name(&cached(json!(" Ultra "))),
+            Some("Ultra".to_string())
+        );
+        // 没有、只有空白或不是字符串：当作没有，界面退回对照表
+        assert_eq!(plan_display_name(&cached(json!("  "))), None);
+        assert_eq!(plan_display_name(&cached(json!(20))), None);
+        assert_eq!(
+            plan_display_name(&json!({"oauthAccount": {"accountUuid": "acc"}})),
+            None
+        );
+        assert_eq!(plan_display_name(&json!({})), None);
     }
 
     #[test]

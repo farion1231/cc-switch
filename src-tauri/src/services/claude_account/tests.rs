@@ -158,6 +158,7 @@ async fn plan_from_the_credentials_updates_the_account() {
     let max_20x = AccountPlan {
         subscription_type: Some("max".to_string()),
         rate_limit_tier: Some("default_claude_max_20x".to_string()),
+        ..AccountPlan::default()
     };
     note_plan(tmp.path(), "acc:org", &max_20x);
     let listed = &manager.list().await[0];
@@ -181,7 +182,7 @@ async fn plan_from_the_credentials_updates_the_account() {
         "acc:org",
         &AccountPlan {
             subscription_type: Some("pro".to_string()),
-            rate_limit_tier: None,
+            ..AccountPlan::default()
         },
     );
     note_plan(tmp.path(), "other:org", &max_20x);

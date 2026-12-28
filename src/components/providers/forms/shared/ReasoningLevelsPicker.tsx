@@ -219,7 +219,12 @@ export function ReasoningLevelsPicker({
                 )
               }
             >
-              <SelectTrigger className="mt-1 h-8 w-full">
+              <SelectTrigger
+                className="mt-1 h-8 w-full"
+                aria-label={t("codexConfig.defaultReasoningLevelLabel", {
+                  defaultValue: "Default level",
+                })}
+              >
                 <SelectValue
                   placeholder={t(
                     "codexConfig.defaultReasoningLevelPlaceholder",

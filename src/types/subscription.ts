@@ -37,6 +37,9 @@ export interface ResetCredits {
  */
 export const GEMINI_CLI_DISCONTINUED = "gemini_cli_discontinued";
 
+/** 本机没有 `agy`，查不了 Antigravity 额度：后端把它写进 `not_found` 的 `credentialMessage` */
+export const AGY_CLI_MISSING = "agy_cli_missing";
+
 export interface SubscriptionQuota {
   tool: string;
   credentialStatus: CredentialStatus;
@@ -58,6 +61,8 @@ export interface SubscriptionQuota {
 export interface ClaudeAccountPlan {
   subscriptionType: string | null;
   rateLimitTier: string | null;
+  /** Claude Code 缓存的服务器套餐显示名（`.claude.json` 的 `oauthAccount.planDisplayName`，如 "Ultra"）；目前只有默认登录的套餐带它 */
+  displayName?: string | null;
 }
 
 /** 绑号卡的额度，带上这个号的套餐（读不到时缺省） */

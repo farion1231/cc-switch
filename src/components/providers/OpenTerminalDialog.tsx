@@ -356,11 +356,12 @@ export function OpenTerminalDialog({
         <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6 py-3">
           {provider && terminalIsIsolated(provider, appId) && (
             <Notice title={t("provider.openTerminalDialog.isolationTitle")}>
-              {/* Antigravity 的 Key 卡在私有目录里有自己的 config.json，和 Claude Code 一样固定用这张卡 */}
               {t(
                 appId === "copilot"
                   ? "provider.openTerminalDialog.isolationBodyCopilot"
-                  : "provider.openTerminalDialog.isolationBody",
+                  : appId === "agy"
+                    ? "provider.openTerminalDialog.isolationBodyAgy"
+                    : "provider.openTerminalDialog.isolationBody",
                 { name: provider.name },
               )}
             </Notice>

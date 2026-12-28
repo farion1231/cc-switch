@@ -13,6 +13,7 @@ import { kimiConfigToToml } from "@/components/providers/forms/helpers/kimiToml"
 import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -440,12 +441,16 @@ describe("KimiProviderForm", () => {
       '[providers."managed:kimi-code"]\ntype = "kimi"\n\n[models.x]\nmodel = "k3"\n',
       "kimi.configTomlSchema",
     ],
-  ])("blocks %s until the TOML is corrected", (_, value, message) => {
+  ])("blocks %s until the TOML is corrected", async (_, value, message) => {
     const submit = setup();
     const editor = screen.getByLabelText("providerForm.nativeConfig.title");
     fireEvent.change(editor, { target: { value } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByText(message)).toBeInTheDocument();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      submit,
+      "kimi-settings-config",
+    );
     fireEvent.change(editor, {
       target: {
         value: kimiConfigToToml(
@@ -454,24 +459,106 @@ describe("KimiProviderForm", () => {
         ),
       },
     });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     expect(screen.queryByText(message)).not.toBeInTheDocument();
-    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   });
 
-  it("requires at least one model with a positive context length", () => {
-    setup();
+  it("requires at least one model with a positive context length", async () => {
+    const submit = setup();
+    const save = screen.getByRole("button", { name: "Save" });
     expandModels();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "0" },
-    });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("kimi.contextSize"), {
-      target: { value: "262144" },
-    });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "0" },
+      },
+    );
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-context-kimi-code/k3",
+      "providerForm.validation.contextWindowRequired",
+    );
+    // 收起来以后点保存，会重新展开再跳过去
+    expandModels();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-context-kimi-code/k3",
+      "providerForm.validation.contextWindowRequired",
+    );
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "262144" },
+      },
+    );
+    expect(
+      screen.queryByText("providerForm.validation.contextWindowRequired"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "common.delete" }));
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-add-model",
+      "opencode.modelsRequired",
+    );
+  });
+
+  it("shows missing fields only after a save click and focuses the first one", async () => {
+    const submit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <KimiProviderForm
+          appId="kimi"
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    const missing = [
+      "opencode.providerKeyRequired",
+      "providerForm.fillSupplierName",
+      "providerForm.validation.apiKeyRequired",
+      "providerForm.validation.urlRequired",
+      "opencode.modelsRequired",
+    ];
+    for (const message of missing)
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "kimi-provider-key",
+      "opencode.providerKeyRequired",
+    );
+    // 一次把所有没填的都标出来
+    for (const message of missing)
+      expect(screen.getByText(message)).toBeInTheDocument();
+
+    // 补好一处，红字就地消失，再点跳到下一处
+    fireEvent.change(document.getElementById("kimi-provider-key")!, {
+      target: { value: "mine" },
+    });
+    expect(
+      screen.queryByText("opencode.providerKeyRequired"),
+    ).not.toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "name",
+      "providerForm.fillSupplierName",
+    );
+
+    // 换个预设等于重新填，之前的红字不带过去
+    fireEvent.click(
+      screen.getByRole("button", { name: kimiProviderPresets[0].name }),
+    );
+    expect(
+      screen.queryByText("providerForm.validation.apiKeyRequired"),
+    ).not.toBeInTheDocument();
   });
 
   it("adds fetched models and fills their window and capabilities from models.dev", async () => {
