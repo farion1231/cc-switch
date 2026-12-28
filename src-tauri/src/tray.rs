@@ -113,6 +113,7 @@ pub struct TrayTexts {
     pub problem_service_down: &'static str,
     pub problem_attach_failed: &'static str,
     pub problem_switch_failed: &'static str,
+    pub problem_desktop_not_synced: &'static str,
     pub problem_more: &'static str,
     /// 出问题时托盘图标的悬停提示：`{problem}` 是问题区第一条
     pub tooltip_problem: &'static str,
@@ -245,6 +246,7 @@ impl TrayTexts {
                 problem_attach_failed:
                     "{app}: {mode} couldn't reconnect at startup; back to direct",
                 problem_switch_failed: "{app} didn't switch: {reason}",
+                problem_desktop_not_synced: "{app} switched, but its desktop app didn't: {reason}",
                 problem_more: "{count} more issues — open CC Switch to see them",
                 tooltip_problem: "CC Switch · Needs attention: {problem}",
                 feedback_switched: "{app} switched to {name}. Restart {app} to apply",
@@ -318,6 +320,7 @@ impl TrayTexts {
                 problem_service_down: "라우팅 서비스가 실행 중이 아닙니다 (포트 {port})",
                 problem_attach_failed: "{app}: 이전 {mode} 연결에 실패하여 직접 연결로 돌아갔습니다",
                 problem_switch_failed: "{app} 전환 실패: {reason}",
+                problem_desktop_not_synced: "{app}은(는) 전환되었지만 데스크톱 앱은 전환되지 않음: {reason}",
                 problem_more: "문제 {count}개 더 있음 — CC Switch에서 확인하세요",
                 tooltip_problem: "CC Switch · 확인 필요: {problem}",
                 feedback_switched: "{app}의 공급자가 {name}(으)로 전환되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
@@ -391,6 +394,7 @@ impl TrayTexts {
                 problem_attach_failed:
                     "{app}: {mode} konnte beim Start nicht wieder verbunden werden; zurück auf Direkt",
                 problem_switch_failed: "{app} wurde nicht umgeschaltet: {reason}",
+                problem_desktop_not_synced: "{app} umgeschaltet, die Desktop-App aber nicht: {reason}",
                 problem_more: "{count} weitere Probleme – zum Ansehen CC Switch öffnen",
                 tooltip_problem: "CC Switch · Erfordert Aufmerksamkeit: {problem}",
                 feedback_switched: "{app} auf {name} umgeschaltet. {app} neu starten, um es zu übernehmen",
@@ -464,6 +468,7 @@ impl TrayTexts {
                 problem_service_down: "Служба маршрутизации не запущена (порт {port})",
                 problem_attach_failed: "{app}: не удалось переподключить {mode} при запуске; включено прямое подключение",
                 problem_switch_failed: "{app} не переключился: {reason}",
+                problem_desktop_not_synced: "{app} переключён, а настольное приложение — нет: {reason}",
                 problem_more: "Ещё проблем: {count} — откройте CC Switch, чтобы посмотреть",
                 tooltip_problem: "CC Switch · Требует внимания: {problem}",
                 feedback_switched: "{app} переключён на {name}. Перезапустите {app}, чтобы применить",
@@ -536,6 +541,7 @@ impl TrayTexts {
                 problem_service_down: "Yönlendirme hizmeti çalışmıyor (port {port})",
                 problem_attach_failed: "{app}: {mode} başlangıçta yeniden bağlanamadı; doğrudan bağlantıya dönüldü",
                 problem_switch_failed: "{app} geçiş yapamadı: {reason}",
+                problem_desktop_not_synced: "{app} geçiş yaptı, masaüstü uygulaması yapamadı: {reason}",
                 problem_more: "{count} sorun daha var — görmek için CC Switch'i açın",
                 tooltip_problem: "CC Switch · İlgilenilmesi gerekiyor: {problem}",
                 feedback_switched: "{app}, {name} sağlayıcısına geçti. Uygulamak için {app} uygulamasını yeniden başlatın",
@@ -608,6 +614,7 @@ impl TrayTexts {
                 problem_service_down: "ルーティングサービスが動いていません（ポート {port}）",
                 problem_attach_failed: "{app}：前回の{mode}に再接続できず、直接接続に戻りました",
                 problem_switch_failed: "{app} を切り替えられませんでした：{reason}",
+                problem_desktop_not_synced: "{app} は切り替わりましたが、デスクトップアプリは切り替わっていません：{reason}",
                 problem_more:
                     "ほかに {count} 件の問題があります。CC Switch を開いて確認してください",
                 tooltip_problem: "CC Switch · 対応が必要：{problem}",
@@ -682,6 +689,7 @@ impl TrayTexts {
                 problem_service_down: "路由服務沒在執行（連接埠 {port}）",
                 problem_attach_failed: "{app}：上次的{mode}沒能接上，已回到直連",
                 problem_switch_failed: "{app} 沒切換成功：{reason}",
+                problem_desktop_not_synced: "{app} 已切換，桌面版沒有跟著切換：{reason}",
                 problem_more: "還有 {count} 個問題，開啟 CC Switch 查看",
                 tooltip_problem: "CC Switch · 需要處理：{problem}",
                 feedback_switched: "{app} 已切換到 {name}，重新啟動 {app} 後生效",
@@ -754,6 +762,7 @@ impl TrayTexts {
                 problem_service_down: "路由服务没在运行（端口 {port}）",
                 problem_attach_failed: "{app}：上次的{mode}没能接上，已回到直连",
                 problem_switch_failed: "{app} 没切换成功：{reason}",
+                problem_desktop_not_synced: "{app} 已切换，桌面端没有跟着切换：{reason}",
                 problem_more: "还有 {count} 个问题，打开 CC Switch 查看",
                 tooltip_problem: "CC Switch · 需要处理：{problem}",
                 feedback_switched: "{app} 已切换到 {name}，重启 {app} 后生效",
@@ -1806,6 +1815,8 @@ enum TrayProblem {
     AttachFailed { app: AppType, stack: bool },
     /// 托盘里的切换没成功。
     SwitchFailed { app: AppType, reason: String },
+    /// 切换成功了，但这个应用的桌面端没跟上（Grok Build Desktop）。
+    DesktopNotSynced { app: AppType, reason: String },
 }
 
 /// 对供应商列表排序：sort_index → created_at → name
@@ -2288,6 +2299,8 @@ static ATTACH_FAILURES: Mutex<Vec<(AppType, bool)>> = Mutex::new(Vec::new());
 struct SwitchFailure {
     app: AppType,
     reason: String,
+    /// 应用本身切过去了，只是桌面端没跟上
+    desktop_only: bool,
 }
 
 static SWITCH_FAILURES: Mutex<Vec<SwitchFailure>> = Mutex::new(Vec::new());
@@ -2333,11 +2346,16 @@ pub fn tray_app_page_seen(app: tauri::AppHandle, app_type: String) {
 }
 
 fn record_switch_failure(app: &AppType, reason: String) {
+    push_switch_failure(app, reason, false);
+}
+
+fn push_switch_failure(app: &AppType, reason: String, desktop_only: bool) {
     let mut failures = SWITCH_FAILURES.lock_recover();
     failures.retain(|failure| failure.app != *app);
     failures.push(SwitchFailure {
         app: app.clone(),
         reason,
+        desktop_only,
     });
 }
 
@@ -2379,9 +2397,12 @@ fn collect_problems(
         let failures = SWITCH_FAILURES.lock_recover();
         for failure in failures.iter() {
             if visible.iter().any(|(app, _)| *app == failure.app) {
-                problems.push(TrayProblem::SwitchFailed {
-                    app: failure.app.clone(),
-                    reason: failure.reason.clone(),
+                let app = failure.app.clone();
+                let reason = failure.reason.clone();
+                problems.push(if failure.desktop_only {
+                    TrayProblem::DesktopNotSynced { app, reason }
+                } else {
+                    TrayProblem::SwitchFailed { app, reason }
                 });
             }
         }
@@ -2613,6 +2634,13 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
                 ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
             ],
         ),
+        TrayProblem::DesktopNotSynced { app, reason } => fill(
+            texts.problem_desktop_not_synced,
+            &[
+                ("app", app.display_name()),
+                ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
+            ],
+        ),
     }
 }
 
@@ -2623,6 +2651,7 @@ fn problem_id(problem: &TrayProblem) -> String {
         TrayProblem::ServiceDown { .. } => "nav:settings:routing".to_string(),
         TrayProblem::AttachFailed { app, .. } => format!("nav:app:{}:attach", app.as_str()),
         TrayProblem::SwitchFailed { app, .. } => format!("nav:app:{}:failed", app.as_str()),
+        TrayProblem::DesktopNotSynced { app, .. } => format!("nav:app:{}:desktop", app.as_str()),
     }
 }
 
@@ -4072,9 +4101,29 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
     let provider_id = provider_id.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         match handle_provider_click(&app_handle, &app_type, &provider_id) {
-            Ok(ClickOutcome::Switched { mode, name }) => {
+            Ok(ClickOutcome::Switched {
+                mode,
+                name,
+                desktop,
+            }) => {
                 clear_app_problems(&app_type);
-                if let Some(feedback) = switch_feedback(&app_type, mode, name) {
+                let restart_desktop = desktop.as_ref().is_some_and(|n| n.restart_only());
+                if let Some(reason) = desktop
+                    .filter(|notice| !notice.restart_only())
+                    .and_then(|notice| notice.detail)
+                {
+                    push_switch_failure(&app_type, reason, true);
+                }
+                // 路由模式下切换不用重启 CLI，但桌面端照样要重启才生效
+                let feedback = if restart_desktop {
+                    Some(TrayFeedback::Switched {
+                        app: app_type.clone(),
+                        name,
+                    })
+                } else {
+                    switch_feedback(&app_type, mode, name)
+                };
+                if let Some(feedback) = feedback {
                     record_feedback(&app_handle, feedback);
                 }
                 emit_switched(&app_handle, &app_type, &provider_id);
@@ -4105,7 +4154,12 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
 
 enum ClickOutcome {
     /// 切过去了；`mode` 是点击时的模式，决定要不要出反馈行。
-    Switched { mode: TrayMode, name: String },
+    Switched {
+        mode: TrayMode,
+        name: String,
+        /// Grok Build Desktop 没跟上、或要重启
+        desktop: Option<crate::services::grokbuild_desktop_account::DesktopSyncNotice>,
+    },
     /// 已经在用 / 已添加 / 故障转移开着（只读）：什么都不做。
     Unchanged,
     /// 直连下点了需要路由的那家：不直接切。
@@ -4149,30 +4203,26 @@ fn handle_provider_click(
     if mode == TrayMode::Direct && provider_needs_routing(app_type, &provider) {
         return Ok(ClickOutcome::NeedsRoute);
     }
+    let mut desktop = None;
     if *app_type == AppType::Agy {
         // 绑了号的官方卡先把 agy 的登录切过去（同主界面切换）
         let accounts = app.state::<crate::commands::AgyAccountState>();
         crate::services::provider::agy_direct::switch_with_login(state, &accounts.0, provider_id)?;
-    } else if *app_type == AppType::GrokBuild {
-        let desktop_accounts = app.state::<crate::commands::GrokBuildDesktopAccountState>();
-        let should_apply_desktop =
-            !(crate::mode::current::is_proxy(app_type) && provider.has_official_category());
-        crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
-        if should_apply_desktop {
-            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                &provider,
-                &desktop_accounts.0,
-                true,
-            ) {
-                log::warn!("托盘切换后同步 Grok Build Desktop 失败（CLI 已切换）: {err}");
-            }
-        }
     } else {
+        // 路由模式下的官方卡不动桌面端（同主界面切换）
+        let sync_desktop = *app_type == AppType::GrokBuild
+            && !(crate::mode::current::is_proxy(app_type) && provider.has_official_category());
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+        if sync_desktop {
+            desktop = crate::commands::sync_grok_desktop(app, |accounts| {
+                crate::services::grokbuild_desktop_account::sync_after_switch(&provider, accounts)
+            });
+        }
     }
     Ok(ClickOutcome::Switched {
         mode,
         name: provider.name,
+        desktop,
     })
 }
 
@@ -4204,6 +4254,7 @@ fn add_provider_from_tray(
     Ok(ClickOutcome::Switched {
         mode: TrayMode::Additive,
         name: provider.name.clone(),
+        desktop: None,
     })
 }
 

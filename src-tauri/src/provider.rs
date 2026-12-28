@@ -785,6 +785,9 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub grok_desktop_account_id: Option<String>,
+    /// Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+    #[serde(rename = "grokDesktopSync", skip_serializing_if = "Option::is_none")]
+    pub grok_desktop_sync: Option<bool>,
     /// Stack 模式下这家 Claude Code 供应商发布的模型（`mode::stack`）。`None` 是没配列表，
     /// 按模型映射（`ANTHROPIC_MODEL` 和各档）发布；空列表是用户清空了，什么都不发布。
     #[serde(

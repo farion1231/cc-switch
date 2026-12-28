@@ -10,6 +10,9 @@ use crate::commands::grokbuild_desktop_account::GrokBuildDesktopAccountState;
 use crate::error::AppError;
 use crate::provider::{ClaudeDesktopMode, Provider, ProviderMeta};
 use crate::provider_kind::ProviderKind;
+use crate::services::grokbuild_desktop_account::{
+    self, DesktopSyncNotice, GrokBuildDesktopAccountManager,
+};
 use crate::services::provider::{agy_direct, EditorSave, EditorView};
 use crate::services::{
     EndpointLatency, ProviderService, ProviderSortUpdate, SpeedtestService, SwitchResult,
@@ -50,6 +53,20 @@ pub async fn get_providers<R: tauri::Runtime>(
         Ok::<_, AppError>(providers)
     })
     .await
+}
+
+/// Grok Build 切换 / 保存之后同步桌面端。CLI 已经生效，没同步上（或要重启桌面端）只发事件，
+/// 由主界面统一弹提示；返回同一份提示给托盘用。
+pub(crate) fn sync_grok_desktop<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sync: impl FnOnce(&GrokBuildDesktopAccountManager) -> Option<DesktopSyncNotice>,
+) -> Option<DesktopSyncNotice> {
+    let accounts = app.state::<GrokBuildDesktopAccountState>();
+    let notice = sync(&accounts.0)?;
+    if let Err(e) = app.emit("grokbuild-desktop-sync", &notice) {
+        log::error!("发射 grokbuild-desktop-sync 事件失败: {e}");
+    }
+    Some(notice)
 }
 
 /// 库里读不出来的供应商（只给界面展示、删除）。
@@ -128,13 +145,9 @@ pub async fn add_provider(
         )
         .map_err(|e| e.to_string())?;
         if let Some(target) = desktop_target.as_ref() {
-            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                target,
-                &app_handle.state::<GrokBuildDesktopAccountState>().0,
-                true,
-            ) {
-                log::warn!("新增供应商后同步 Grok Build Desktop 失败（CLI 已生效）: {err}");
-            }
+            sync_grok_desktop(&app_handle, |accounts| {
+                grokbuild_desktop_account::sync_after_switch(target, accounts)
+            });
         }
         Ok(added)
     })
@@ -178,22 +191,11 @@ pub async fn update_provider<R: tauri::Runtime>(
                 && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
                     && provider.has_official_category())
             {
-                let prev_account_id = state
+                state
                     .db
                     .get_provider_by_id(effective_id, &AppType::GrokBuild)
                     .map_err(|e| e.to_string())?
-                    .and_then(|p| p.meta)
-                    .and_then(|m| m.grok_desktop_account_id)
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let next_account_id = provider
-                    .meta
-                    .as_ref()
-                    .and_then(|m| m.grok_desktop_account_id.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                Some((provider.clone(), prev_account_id != next_account_id))
+                    .map(|previous| (previous, provider.clone()))
             } else {
                 None
             }
@@ -208,14 +210,10 @@ pub async fn update_provider<R: tauri::Runtime>(
             editorSave,
         )
         .map_err(|e| e.to_string())?;
-        if let Some((target, account_changed)) = desktop_target.as_ref() {
-            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                target,
-                &app_handle.state::<GrokBuildDesktopAccountState>().0,
-                *account_changed,
-            ) {
-                log::warn!("更新供应商后同步 Grok Build Desktop 失败（CLI 已生效）: {err}");
-            }
+        if let Some((previous, next)) = desktop_target.as_ref() {
+            sync_grok_desktop(&app_handle, |accounts| {
+                grokbuild_desktop_account::sync_after_save(previous, next, accounts)
+            });
         }
         Ok(updated)
     })
@@ -362,19 +360,12 @@ pub async fn switch_provider(
         } else {
             None
         };
-        let mut result =
+        let result =
             switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())?;
         if let Some(target) = desktop_target.as_ref() {
-            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                target,
-                &handle.state::<GrokBuildDesktopAccountState>().0,
-                true,
-            ) {
-                let code =
-                    crate::services::grokbuild_desktop_account::desktop_sync_warning_code(&err);
-                log::warn!("切换供应商后同步 Grok Build Desktop 失败（CLI 已切换）: {err}");
-                result.warnings.push(format!("{code}: {err}"));
-            }
+            sync_grok_desktop(&handle, |accounts| {
+                grokbuild_desktop_account::sync_after_switch(target, accounts)
+            });
         }
         Ok(result)
     })

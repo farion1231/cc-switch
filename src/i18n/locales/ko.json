@@ -446,8 +446,14 @@
       "migrationFailed": "이전 세션을 옮기지 못했습니다: {{error}}. 다음에 CC Switch를 실행하면 자동으로 다시 시도합니다."
     },
     "agyRestartRequired": "전환했습니다. 새로 실행하는 agy에는 바로 적용되며, Antigravity 데스크톱 앱은 다시 시작해야 적용됩니다",
-    "grokBuildDesktopRunning": "Grok CLI를 전환했지만 Grok Build 데스크톱이 실행 중입니다. 데스크톱을 수동으로 종료한 뒤 다시 전환하여 동기화하세요.",
-    "grokBuildDesktopSyncFailed": "Grok CLI를 전환했지만 Grok Build 데스크톱 동기화에 실패했습니다. 데스크톱 상태를 확인한 뒤 다시 시도하세요."
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build 데스크톱 설정이 업데이트되었습니다. 데스크톱 앱을 다시 시작하면 적용됩니다.",
+      "running": "Grok Build 데스크톱이 실행 중이어서 로그인 계정이 전환되지 않았습니다. 데스크톱 앱을 종료한 뒤 다시 전환하세요.",
+      "notInitialized": "Grok Build 데스크톱을 아직 한 번도 실행하지 않아 동기화하지 않았습니다. 한 번 실행한 뒤 다시 전환하세요.",
+      "hasOwnKeys": "Grok Build 데스크톱에 직접 설정한 API 키가 있어 변경하지 않았습니다. 이 공급자를 사용하려면 먼저 데스크톱 앱에서 키를 지우세요.",
+      "unsupportedCard": "이 공급자는 Grok Build 데스크톱에 동기화할 수 없습니다. 외부에서 접근할 수 있는 OpenAI 형식 API와 API 키가 필요하며, 모델 이름은 claude- 또는 gemini-로 시작할 수 없습니다.",
+      "failed": "Grok Build 데스크톱을 동기화하지 못했습니다: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "공급자 삭제",
@@ -1494,7 +1500,11 @@
     "keyFieldsHint": "기본 모델(models.default)과 해당 모델 테이블은 공급자를 전환하면 함께 바뀝니다. 나머지는 Grok Build 전역 설정이며 저장하면 모든 공급자에 적용됩니다.",
     "inactiveFieldsHint": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하여 TOML을 복사한 뒤 필요한 경우 위에 붙여 넣으세요.",
     "inactiveFieldCopied": "복사됨",
-    "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다."
+    "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다.",
+    "desktopSync": {
+      "label": "Grok Build 데스크톱에 동기화",
+      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 데스크톱 앱의 요청은 키를 포함해 Grok Build 서버를 거치며, Plus 요금제에서는 사용할 수 없습니다. 나중에 데스크톱 앱에서 직접 추가한 키는 다음 전환 때 바뀔 수 있습니다."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "제목, 폴더, 첫 번째/마지막 메시지 또는 세션 ID 검색",

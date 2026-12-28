@@ -753,61 +753,137 @@ fn desktop_account_id_for(provider: &crate::provider::Provider) -> Option<String
         .map(str::to_string)
 }
 
-pub(crate) fn apply_provider_desktop_ex(
-    target_provider: &crate::provider::Provider,
-    desktop_accounts: &GrokBuildDesktopAccountManager,
-    sync_account: bool,
-) -> Result<(), AppError> {
-    if sync_account {
-        if let Some(desktop_id) = desktop_account_id_for(target_provider) {
-            desktop_accounts.switch_to(&desktop_id)?;
-        }
-    }
-    if crate::grok_desktop::is_desktop_detected() {
-        if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
-            crate::grok_desktop_byok::apply_byok_plan(&plan)?;
-        }
-    }
-    Ok(())
+/// 桌面端没跟上这次切换（或跟上了但要重启）时给用户看的提示：主界面弹提示，托盘多一行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DesktopSyncNotice {
+    /// 前端按它选文案，见 `src/lib/grokDesktopSync.ts`
+    pub code: &'static str,
+    /// 失败原因；只是要重启时没有
+    pub detail: Option<String>,
 }
 
-pub(crate) fn desktop_sync_warning_code(err: &AppError) -> &'static str {
-    match err {
-        AppError::Localized {
-            key: "grokbuild.desktop.running",
-            ..
-        } => "grokbuild_desktop_running",
-        _ => "grokbuild_desktop_sync_failed",
+const NOTICE_RESTART_REQUIRED: &str = "restart_required";
+
+impl DesktopSyncNotice {
+    pub(crate) fn restart_only(&self) -> bool {
+        self.code == NOTICE_RESTART_REQUIRED
     }
 }
 
-#[cfg(test)]
-pub(crate) fn apply_provider_desktop(
-    target_provider: &crate::provider::Provider,
-    desktop_accounts: &GrokBuildDesktopAccountManager,
-) -> Result<(), AppError> {
-    apply_provider_desktop_ex(target_provider, desktop_accounts, true)
-}
-
-#[cfg(test)]
-fn apply_provider_desktop_byok_with(
-    target_provider: &crate::provider::Provider,
-    is_running: fn() -> bool,
-) -> Result<(), AppError> {
-    if crate::grok_desktop::is_desktop_detected() {
-        if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
-            crate::grok_desktop_byok::apply_byok_plan_at(
-                &plan,
-                &crate::grok_desktop::grok_build_desktop_byok_path(),
-                &crate::grok_desktop::grok_build_desktop_run_modes_path(),
-                &crate::grok_desktop::grok_build_desktop_prefs_path(),
-                &crate::grok_desktop::grok_build_desktop_model_catalog_path(),
-                &crate::grok_desktop::desktop_state_db_path(),
-                is_running,
-            )?;
+impl From<AppError> for DesktopSyncNotice {
+    fn from(err: AppError) -> Self {
+        use crate::grok_desktop_byok::{ERR_NOT_INITIALIZED, ERR_OWN_KEYS, ERR_UNSUPPORTED};
+        let code = match &err {
+            AppError::Localized { key, .. } => match *key {
+                "grokbuild.desktop.running" => "running",
+                ERR_NOT_INITIALIZED => "not_initialized",
+                ERR_OWN_KEYS => "has_own_keys",
+                ERR_UNSUPPORTED => "unsupported_card",
+                _ => "failed",
+            },
+            _ => "failed",
+        };
+        Self {
+            code,
+            detail: Some(err.to_string()),
         }
     }
-    Ok(())
+}
+
+fn syncs_byok(provider: &crate::provider::Provider) -> bool {
+    !provider.has_official_category()
+        && provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.grok_desktop_sync)
+            .unwrap_or(false)
+}
+
+enum ByokStep {
+    /// 没打开同步的第三方卡：不碰桌面端
+    Keep,
+    Apply,
+    Release,
+}
+
+/// Grok Build 切到这张卡之后同步桌面端。CLI 已经切完，这里失败不回滚，只返回提示。
+pub(crate) fn sync_after_switch(
+    target: &crate::provider::Provider,
+    accounts: &GrokBuildDesktopAccountManager,
+) -> Option<DesktopSyncNotice> {
+    let byok = if target.has_official_category() {
+        ByokStep::Release
+    } else if syncs_byok(target) {
+        ByokStep::Apply
+    } else {
+        ByokStep::Keep
+    };
+    sync_desktop(target, accounts, desktop_account_id_for(target), byok)
+}
+
+/// 保存了正在用的卡之后同步桌面端：只处理这次改动的部分。
+pub(crate) fn sync_after_save(
+    previous: &crate::provider::Provider,
+    next: &crate::provider::Provider,
+    accounts: &GrokBuildDesktopAccountManager,
+) -> Option<DesktopSyncNotice> {
+    let account = desktop_account_id_for(next)
+        .filter(|id| desktop_account_id_for(previous).as_ref() != Some(id));
+    let byok = match (syncs_byok(previous), syncs_byok(next)) {
+        (true, true)
+            if matches!(
+                (
+                    crate::grok_desktop_byok::from_provider(previous),
+                    crate::grok_desktop_byok::from_provider(next),
+                ),
+                (Ok(before), Ok(after)) if before == after
+            ) =>
+        {
+            ByokStep::Keep
+        }
+        (_, true) => ByokStep::Apply,
+        (true, false) => ByokStep::Release,
+        (false, false) => ByokStep::Keep,
+    };
+    sync_desktop(next, accounts, account, byok)
+}
+
+fn sync_desktop(
+    target: &crate::provider::Provider,
+    accounts: &GrokBuildDesktopAccountManager,
+    account_id: Option<String>,
+    byok: ByokStep,
+) -> Option<DesktopSyncNotice> {
+    let account = match account_id {
+        Some(id) => accounts.switch_to(&id),
+        None => Ok(()),
+    };
+    let byok = if crate::grok_desktop::is_desktop_detected() {
+        let paths = crate::grok_desktop_byok::ByokPaths::live();
+        match byok {
+            ByokStep::Keep => Ok(false),
+            ByokStep::Apply => crate::grok_desktop_byok::from_provider(target)
+                .and_then(|desired| crate::grok_desktop_byok::apply(&desired, &paths)),
+            ByokStep::Release => crate::grok_desktop_byok::release(&paths),
+        }
+    } else {
+        Ok(false)
+    };
+    let notice = match (account, byok) {
+        (Err(err), _) | (_, Err(err)) => DesktopSyncNotice::from(err),
+        (Ok(()), Ok(true)) if (accounts.is_running)() => DesktopSyncNotice {
+            code: NOTICE_RESTART_REQUIRED,
+            detail: None,
+        },
+        _ => return None,
+    };
+    if !notice.restart_only() {
+        log::warn!(
+            "Grok Build 已切换，但桌面端没有同步: {}",
+            notice.detail.as_deref().unwrap_or_default()
+        );
+    }
+    Some(notice)
 }
 
 #[cfg(test)]
@@ -1065,109 +1141,224 @@ mod tests {
         assert_eq!(read_db_key(&db_path, "mcpService.userToolChoiceSync"), None);
     }
 
-    #[test]
-    #[serial_test::serial]
-    fn apply_provider_desktop_syncs_byok_only_when_desktop_is_detected() {
-        let test_home = tempfile::tempdir().unwrap();
-        let _env = crate::test_support::EnvVars::new()
+    struct Desktop {
+        _home: tempfile::TempDir,
+        _env: crate::test_support::EnvVars,
+        accounts: GrokBuildDesktopAccountManager,
+        running: Arc<AtomicBool>,
+    }
+
+    /// 装着桌面端、启动过一次、没设过 Key 的电脑。
+    fn desktop() -> Desktop {
+        let home = tempfile::tempdir().unwrap();
+        let env = crate::test_support::EnvVars::new()
             .remove(crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV)
-            .set("CC_SWITCH_TEST_HOME", test_home.path());
-
-        let mgr = GrokBuildDesktopAccountManager::with_hooks(
-            test_home.path().join(".cc-switch"),
-            Box::new(crate::grok_desktop::desktop_state_db_path),
-            Box::new(|| false),
-        );
-
-        let mut custom_claude = crate::provider::Provider::with_id(
-            "custom-claude-relay".into(),
-            "Relay".into(),
-            serde_json::json!({
-                "config": "[models]\ndefault = \"claude-sonnet-4-6\"\n\n[model.\"claude-sonnet-4-6\"]\nmodel = \"claude-sonnet-4-6\"\nbase_url = \"https://relay.test/v1\"\nname = \"Relay\"\napi_key = \"sk-relay\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
-            }),
-            None,
-        );
-        custom_claude.category = Some("custom".into());
-
-        // Not detected -> must not create byok.json
-        let byok_path = crate::grok_desktop::grok_build_desktop_byok_path();
-        apply_provider_desktop(&custom_claude, &mgr).unwrap();
-        assert!(!byok_path.exists());
-
-        // Create ~/.grok/build-desktop + state.vscdb -> detected, writes OpenAI-compatible BYOK & appends selected models
-        std::fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
-        const APP_USER_KEY: &str = "src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser";
-        let db_path = crate::grok_desktop::desktop_state_db_path();
-        create_test_db(
-            &db_path,
-            &[(
-                APP_USER_KEY,
-                r#"{"useOpenAIKey":false,"aiSettings":{"userAddedModels":[],"modelOverrideEnabled":[]}}"#,
-            )],
-        );
-        fn not_running() -> bool {
-            false
+            .set("CC_SWITCH_TEST_HOME", home.path());
+        for (path, body) in [
+            (
+                crate::grok_desktop::grok_build_desktop_byok_path(),
+                r#"{"openAIKey":"","useOpenAIKey":false,"secretsImported":true}"#,
+            ),
+            (
+                crate::grok_desktop::grok_build_desktop_run_modes_path(),
+                "{}",
+            ),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
         }
-        apply_provider_desktop_byok_with(&custom_claude, not_running).unwrap();
-        let raw_claude_byok = std::fs::read_to_string(&byok_path).unwrap();
-        let claude_byok_json: Value = serde_json::from_str(&raw_claude_byok).unwrap();
-        assert_eq!(claude_byok_json["useOpenAIKey"], true);
-        assert_eq!(claude_byok_json["openAIKey"], "sk-relay");
-        assert_eq!(claude_byok_json["useClaudeKey"], false);
-        assert_eq!(claude_byok_json["useGoogleKey"], false);
-        assert_eq!(claude_byok_json["openAIBaseUrl"], "https://relay.test/v1");
-        let app_user_after_claude: Value =
-            serde_json::from_str(&read_db_key(&db_path, APP_USER_KEY).unwrap()).unwrap();
-        assert_eq!(
-            app_user_after_claude["aiSettings"]["userAddedModels"],
-            serde_json::json!(["claude-sonnet-4-6"])
+        let running = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&running);
+        let accounts = GrokBuildDesktopAccountManager::with_hooks(
+            home.path().join(".cc-switch"),
+            Box::new(crate::grok_desktop::desktop_state_db_path),
+            Box::new(move || flag.load(Ordering::SeqCst)),
         );
-        assert_eq!(
-            app_user_after_claude["aiSettings"]["modelOverrideEnabled"],
-            serde_json::json!(["claude-sonnet-4-6"])
-        );
+        Desktop {
+            _home: home,
+            _env: env,
+            accounts,
+            running,
+        }
+    }
 
-        // grok-4.7 -> also writes OpenAI-compatible BYOK + appends grok-4.7
-        let mut custom_grok = crate::provider::Provider::with_id(
-            "custom-grok-relay".into(),
+    fn card(key: &str, sync: bool) -> crate::provider::Provider {
+        let mut provider = crate::provider::Provider::with_id(
+            "relay".into(),
             "Relay".into(),
-            serde_json::json!({
-                "config": "[models]\ndefault = \"grok-4.7\"\n\n[model.\"grok-4.7\"]\nmodel = \"grok-4.7\"\nbase_url = \"https://relay.test/v1\"\nname = \"Relay\"\napi_key = \"sk-relay\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
-            }),
+            serde_json::json!({ "config": format!(
+                "[models]\ndefault = \"grok-4.7\"\n\n[model.\"grok-4.7\"]\nmodel = \"grok-4.7\"\nbase_url = \"https://relay.test/v1\"\nname = \"Relay\"\napi_key = \"{key}\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
+            )}),
             None,
         );
-        custom_grok.category = Some("custom".into());
-        apply_provider_desktop_byok_with(&custom_grok, not_running).unwrap();
-        let raw_byok = std::fs::read_to_string(&byok_path).unwrap();
-        let byok_json: Value = serde_json::from_str(&raw_byok).unwrap();
-        assert_eq!(byok_json["useOpenAIKey"], true);
-        assert_eq!(byok_json["openAIKey"], "sk-relay");
-        assert_eq!(byok_json["useClaudeKey"], false);
-        assert_eq!(byok_json["openAIBaseUrl"], "https://relay.test/v1");
-        let app_user_after_grok: Value =
-            serde_json::from_str(&read_db_key(&db_path, APP_USER_KEY).unwrap()).unwrap();
-        assert_eq!(
-            app_user_after_grok["aiSettings"]["userAddedModels"],
-            serde_json::json!(["claude-sonnet-4-6", "grok-4.7"])
-        );
-        assert_eq!(
-            app_user_after_grok["aiSettings"]["modelOverrideEnabled"],
-            serde_json::json!(["claude-sonnet-4-6", "grok-4.7"])
-        );
+        provider.category = Some("custom".into());
+        provider.meta = Some(crate::provider::ProviderMeta {
+            grok_desktop_sync: sync.then_some(true),
+            ..Default::default()
+        });
+        provider
+    }
 
-        // Official card turns off BYOK switches
-        let mut official = crate::provider::Provider::with_id(
+    fn official(account: Option<&str>) -> crate::provider::Provider {
+        let mut provider = crate::provider::Provider::with_id(
             "grokbuild-official".into(),
             "Grok Official".into(),
             serde_json::json!({ "config": "" }),
             None,
         );
-        official.category = Some("official".into());
-        apply_provider_desktop_byok_with(&official, not_running).unwrap();
-        let raw_after = std::fs::read_to_string(&byok_path).unwrap();
-        let after_json: Value = serde_json::from_str(&raw_after).unwrap();
-        assert_eq!(after_json["useOpenAIKey"], false);
-        assert_eq!(after_json["useClaudeKey"], false);
-        assert_eq!(after_json["useGoogleKey"], false);
+        provider.category = Some("official".into());
+        provider.meta = Some(crate::provider::ProviderMeta {
+            grok_desktop_account_id: account.map(str::to_string),
+            ..Default::default()
+        });
+        provider
+    }
+
+    fn desktop_key() -> String {
+        let raw =
+            std::fs::read_to_string(crate::grok_desktop::grok_build_desktop_byok_path()).unwrap();
+        let byok: Value = serde_json::from_str(&raw).unwrap();
+        byok["openAIKey"].as_str().unwrap().to_string()
+    }
+
+    fn code(notice: Option<DesktopSyncNotice>) -> Option<&'static str> {
+        notice.map(|notice| notice.code)
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn switching_touches_the_desktop_only_for_cards_that_opted_in() {
+        let desktop = desktop();
+        assert_eq!(
+            sync_after_switch(&card("sk-off", false), &desktop.accounts),
+            None
+        );
+        assert_eq!(desktop_key(), "");
+
+        assert_eq!(
+            sync_after_switch(&card("sk-a", true), &desktop.accounts),
+            None
+        );
+        assert_eq!(desktop_key(), "sk-a");
+        // 换到没打开同步的卡：桌面端保持原样
+        assert_eq!(
+            sync_after_switch(&card("sk-off", false), &desktop.accounts),
+            None
+        );
+        assert_eq!(desktop_key(), "sk-a");
+
+        // 开着也照写，但要告诉用户重启
+        desktop.running.store(true, Ordering::SeqCst);
+        assert_eq!(
+            code(sync_after_switch(&card("sk-b", true), &desktop.accounts)),
+            Some("restart_required")
+        );
+        assert_eq!(desktop_key(), "sk-b");
+        // 没有要改的就不提示
+        assert_eq!(
+            sync_after_switch(&card("sk-b", true), &desktop.accounts),
+            None
+        );
+
+        assert_eq!(
+            code(sync_after_switch(&official(None), &desktop.accounts)),
+            Some("restart_required")
+        );
+        assert_eq!(desktop_key(), "");
+        assert_eq!(sync_after_switch(&official(None), &desktop.accounts), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn failures_reach_the_user_with_their_own_code() {
+        let desktop = desktop();
+        let byok = crate::grok_desktop::grok_build_desktop_byok_path();
+
+        let mut claude = card("sk-a", true);
+        let config = claude.settings_config["config"].as_str().unwrap();
+        claude.settings_config = serde_json::json!({
+            "config": config.replace("model = \"grok-4.7\"", "model = \"claude-sonnet-5-6\"")
+        });
+        assert_eq!(
+            code(sync_after_switch(&claude, &desktop.accounts)),
+            Some("unsupported_card")
+        );
+
+        std::fs::write(&byok, r#"{"sealed":"mine"}"#).unwrap();
+        assert_eq!(
+            code(sync_after_switch(&card("sk-a", true), &desktop.accounts)),
+            Some("has_own_keys")
+        );
+        std::fs::remove_file(&byok).unwrap();
+        assert_eq!(
+            code(sync_after_switch(&card("sk-a", true), &desktop.accounts)),
+            Some("not_initialized")
+        );
+        std::fs::write(&byok, "{oops").unwrap();
+        let failed = sync_after_switch(&card("sk-a", true), &desktop.accounts).unwrap();
+        assert_eq!(failed.code, "failed");
+        assert!(failed.detail.is_some());
+
+        assert_eq!(
+            code(sync_after_switch(
+                &official(Some("missing")),
+                &desktop.accounts
+            )),
+            Some("failed")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn saving_the_current_card_syncs_only_what_changed() {
+        let desktop = desktop();
+        let sync = |before: &crate::provider::Provider, after: &crate::provider::Provider| {
+            code(sync_after_save(before, after, &desktop.accounts))
+        };
+        assert_eq!(sync(&card("sk-a", false), &card("sk-b", false)), None);
+        assert_eq!(desktop_key(), "");
+        assert_eq!(sync(&card("sk-a", false), &card("sk-a", true)), None);
+        assert_eq!(desktop_key(), "sk-a");
+        assert_eq!(sync(&card("sk-a", true), &card("sk-b", true)), None);
+        assert_eq!(desktop_key(), "sk-b");
+
+        // 只改名字之类：不碰桌面端
+        let byok = crate::grok_desktop::grok_build_desktop_byok_path();
+        std::fs::write(&byok, r#"{"sealed":"b64"}"#).unwrap();
+        assert_eq!(sync(&card("sk-b", true), &card("sk-b", true)), None);
+        assert_eq!(
+            std::fs::read_to_string(&byok).unwrap(),
+            r#"{"sealed":"b64"}"#
+        );
+
+        // 关掉同步：收回我们写的 Key
+        assert_eq!(sync(&card("sk-b", true), &card("sk-b", false)), None);
+        assert_eq!(desktop_key(), "");
+
+        assert_eq!(
+            sync(&official(None), &official(Some("missing"))),
+            Some("failed")
+        );
+        assert_eq!(
+            sync(&official(Some("missing")), &official(Some("missing"))),
+            None
+        );
+        assert_eq!(sync(&official(Some("missing")), &official(None)), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn nothing_is_created_when_the_desktop_is_not_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .remove(crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV)
+            .set("CC_SWITCH_TEST_HOME", home.path());
+        let accounts = GrokBuildDesktopAccountManager::with_hooks(
+            home.path().join(".cc-switch"),
+            Box::new(crate::grok_desktop::desktop_state_db_path),
+            Box::new(|| false),
+        );
+        assert_eq!(sync_after_switch(&card("sk-a", true), &accounts), None);
+        assert!(!crate::grok_desktop::grok_build_desktop_dir().exists());
     }
 }

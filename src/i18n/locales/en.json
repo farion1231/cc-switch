@@ -446,8 +446,14 @@
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
     },
     "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there",
-    "grokBuildDesktopRunning": "Switched Grok CLI, but Grok Build Desktop is running. Close it manually and switch again to sync Desktop.",
-    "grokBuildDesktopSyncFailed": "Switched Grok CLI, but syncing Grok Build Desktop failed. Check Desktop state and try again."
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop's settings were updated. Restart it to apply them.",
+      "running": "Grok Build Desktop is running, so its account wasn't switched. Close it, then switch again.",
+      "notInitialized": "Grok Build Desktop hasn't been opened yet, so it wasn't synced. Open it once, then switch again.",
+      "hasOwnKeys": "Grok Build Desktop already has API keys you set yourself, so nothing was changed there. To use this provider, clear them in the desktop app first.",
+      "unsupportedCard": "This provider can't be synced to Grok Build Desktop. It needs a publicly reachable OpenAI-format API and an API key, and the model name can't start with claude- or gemini-.",
+      "failed": "Grok Build Desktop wasn't synced: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -1494,7 +1500,11 @@
     "keyFieldsHint": "The default model (models.default) and the model table it points to follow the provider; everything else is Grok Build global settings and applies to every provider after saving.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
     "inactiveFieldCopied": "Copied",
-    "routeOnlySettingsHint": "The settings below only apply in routing mode."
+    "routeOnlySettingsHint": "The settings below only apply in routing mode.",
+    "desktopSync": {
+      "label": "Sync to Grok Build Desktop",
+      "description": "When you switch to this provider, its URL and API key are also written to the desktop app and apply after you restart it. Desktop requests, including the key, go through Grok Build's servers, and the Plus plan can't use this. Keys you add in the desktop app later may be replaced the next time you switch."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",

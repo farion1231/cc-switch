@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
@@ -62,6 +65,7 @@ import {
 } from "@/utils/grokBuildConfig";
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { positiveInteger } from "@/lib/modelMetadata";
+import { settingsApi } from "@/lib/api";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { useFormIssues } from "./hooks/useFormIssues";
 import {
@@ -139,6 +143,18 @@ export function GrokBuildProviderForm({
   const [selectedDesktopAccountId, setSelectedDesktopAccountId] = useState<
     string | null
   >(() => initialData?.meta?.grokDesktopAccountId ?? null);
+  const [desktopSync, setDesktopSync] = useState(
+    initialData?.meta?.grokDesktopSync === true,
+  );
+  const { data: desktopStatus } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  // 没装桌面端就不出这个开关；已经打开的留着，好让人关掉
+  const showDesktopSync =
+    desktopStatus?.installed === true ||
+    initialData?.meta?.grokDesktopSync === true;
   const isOfficialAccountAdd = !initialData && category === "official";
   const { showOfficialAccountAdd } = useOfficialAccountAddStep(
     isOfficialAccountAdd,
@@ -486,6 +502,7 @@ export function GrokBuildProviderForm({
         Number.isInteger(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0
           ? parsedMaxOutputTokens
           : undefined,
+      grokDesktopSync: desktopSync || undefined,
     };
     if (!providerId && Object.keys(customEndpoints).length > 0) {
       meta.custom_endpoints = customEndpoints;
@@ -651,6 +668,33 @@ export function GrokBuildProviderForm({
                   }}
                 />
               </FormItem>
+
+              {showDesktopSync && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="grokbuild-desktop-sync">
+                      {t("grokBuild.desktopSync.label", {
+                        defaultValue: "同步到 Grok Build 桌面端",
+                      })}
+                    </Label>
+                    <p
+                      id="grokbuild-desktop-sync-description"
+                      className="m-0 text-caption text-fg-2"
+                    >
+                      {t("grokBuild.desktopSync.description", {
+                        defaultValue:
+                          "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。",
+                      })}
+                    </p>
+                  </div>
+                  <Switch
+                    id="grokbuild-desktop-sync"
+                    aria-describedby="grokbuild-desktop-sync-description"
+                    checked={desktopSync}
+                    onCheckedChange={setDesktopSync}
+                  />
+                </div>
+              )}
             </>
           )}
         </fieldset>

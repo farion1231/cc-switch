@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it, vi } from "vitest";
 import { GrokBuildProviderForm } from "@/components/providers/forms/GrokBuildProviderForm";
+import type { ProviderMeta } from "@/types";
 import { expectSaveBlocked } from "../utils/saveBlocked";
+import { settingsApi } from "@/lib/api";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
@@ -515,6 +517,79 @@ context_window = 500000
     expect(
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeInTheDocument();
+  });
+
+  const relayCard = (meta?: ProviderMeta) => ({
+    name: "Relay",
+    category: "custom" as const,
+    settingsConfig: {
+      config:
+        '[models]\ndefault = "grok-4.7"\n\n[model."grok-4.7"]\nmodel = "grok-4.7"\nbase_url = "https://relay.example.com/v1"\nname = "Relay"\napi_key = "sk"\napi_backend = "responses"\ncontext_window = 500000\n',
+    },
+    meta,
+  });
+
+  it("keeps desktop sync off until the user turns it on", async () => {
+    const status = vi
+      .spyOn(settingsApi, "getGrokBuildDesktopStatus")
+      .mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "3.36.4",
+        installPath: "/Applications/Cursor.app",
+        dataDirExists: true,
+      });
+    try {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      render(
+        <GrokBuildProviderForm
+          providerId="relay"
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={relayCard()}
+        />,
+      );
+      const toggle = await screen.findByRole("switch", {
+        name: "同步到 Grok Build 桌面端",
+      });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toHaveAccessibleDescription(/经过 Grok Build 的服务器/);
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSubmit.mock.calls[0][0].meta.grokDesktopSync).toBeUndefined();
+
+      await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSubmit.mock.calls[1][0].meta.grokDesktopSync).toBe(true);
+    } finally {
+      status.mockRestore();
+    }
+  });
+
+  it("hides desktop sync without the desktop app unless it is already on", async () => {
+    const props = {
+      providerId: "relay",
+      submitLabel: "Save",
+      onSubmit: vi.fn(),
+      onCancel: () => {},
+    };
+    const name = "同步到 Grok Build 桌面端";
+    const { unmount } = render(
+      <GrokBuildProviderForm {...props} initialData={relayCard()} />,
+    );
+    await waitFor(() => expect(screen.getByLabelText("API Key")).toBeVisible());
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    unmount();
+
+    render(
+      <GrokBuildProviderForm
+        {...props}
+        initialData={relayCard({ grokDesktopSync: true })}
+      />,
+    );
+    expect(screen.getByRole("switch", { name })).toBeChecked();
   });
 
   it("preserves and submits grokDesktopAccountId on official cards", async () => {

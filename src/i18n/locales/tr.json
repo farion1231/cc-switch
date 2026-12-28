@@ -446,8 +446,14 @@
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
     "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
-    "grokBuildDesktopRunning": "Grok CLI değiştirildi ancak Grok Build Desktop çalışıyor. Desktop'ı manuel olarak kapatıp eşitlemek için yeniden değiştirin.",
-    "grokBuildDesktopSyncFailed": "Grok CLI değiştirildi ancak Grok Build Desktop eşitlemesi başarısız oldu. Desktop durumunu kontrol edip tekrar deneyin."
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop ayarları güncellendi. Uygulamak için masaüstü uygulamasını yeniden başlatın.",
+      "running": "Grok Build Desktop çalıştığı için oradaki hesap değiştirilmedi. Uygulamayı kapatın, ardından yeniden geçiş yapın.",
+      "notInitialized": "Grok Build Desktop henüz hiç açılmadığı için eşitlenmedi. Bir kez açın, ardından yeniden geçiş yapın.",
+      "hasOwnKeys": "Grok Build Desktop'ta kendi eklediğiniz API anahtarları olduğu için orada hiçbir şey değiştirilmedi. Bu sağlayıcıyı kullanmak için önce masaüstü uygulamasında bunları silin.",
+      "unsupportedCard": "Bu sağlayıcı Grok Build Desktop ile eşitlenemez. İnternetten erişilebilen OpenAI biçiminde bir API ve API anahtarı gerekir; model adı claude- veya gemini- ile başlayamaz.",
+      "failed": "Grok Build Desktop eşitlenemedi: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -1426,7 +1432,11 @@
     "keyFieldsHint": "Sağlayıcıyı takip etmek için varsayılan model (models.default) ve işaret ettiği model tablosu; geri kalan her şey Grok Build genel ayarlarıdır ve kaydettikten sonra her sağlayıcı için geçerlidir.",
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. TOML'yi kopyalamak ve ihtiyacınız varsa yukarıya yapıştırmak için birine tıklayın.",
     "inactiveFieldCopied": "Kopyalandı",
-    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir."
+    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
+    "desktopSync": {
+      "label": "Grok Build Desktop ile eşitle",
+      "description": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı masaüstü uygulamasına da yazılır ve uygulama yeniden başlatılınca geçerli olur. Masaüstü istekleri, anahtar dahil, Grok Build sunucularından geçer; Plus planında kullanılamaz. Sonradan masaüstü uygulamasında eklediğiniz anahtarlar bir sonraki geçişte değiştirilebilir."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Başlıkları, klasörleri, ilk/son mesajları veya oturum kimliklerini arayın",

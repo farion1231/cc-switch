@@ -446,8 +446,14 @@
       "migrationFailed": "迁入旧会话失败：{{error}}。下次启动 CC Switch 会自动重试"
     },
     "agyRestartRequired": "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效",
-    "grokBuildDesktopRunning": "已切换 Grok CLI，但 Grok Build 桌面端正在运行，请手动关闭桌面端后重新切换以同步桌面端。",
-    "grokBuildDesktopSyncFailed": "已切换 Grok CLI，但同步 Grok Build 桌面端失败，请检查桌面端状态后重试。"
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build 桌面端的配置已更新，重启桌面端后生效。",
+      "running": "Grok Build 桌面端正在运行，它的登录账号没有切换。请先关闭桌面端，再重新切换。",
+      "notInitialized": "Grok Build 桌面端还没有启动过，这次没有同步。请先打开一次桌面端，再重新切换。",
+      "hasOwnKeys": "Grok Build 桌面端里已有你自己设置的 API Key，没有改动。要用这张卡，请先在桌面端里清空它们。",
+      "unsupportedCard": "这张卡不能同步到 Grok Build 桌面端：需要公网可访问的 OpenAI 格式接口和 API Key，模型名不能以 claude- 或 gemini- 开头。",
+      "failed": "Grok Build 桌面端没有同步成功：{{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "删除供应商",
@@ -1494,7 +1500,11 @@
     "keyFieldsHint": "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
     "inactiveFieldsHint": "这些是旧版存进卡里的设置，现在切换不会写出去。点一下复制 TOML，需要时粘贴到上方。",
     "inactiveFieldCopied": "已复制",
-    "routeOnlySettingsHint": "以下设置只在路由模式下生效。"
+    "routeOnlySettingsHint": "以下设置只在路由模式下生效。",
+    "desktopSync": {
+      "label": "同步到 Grok Build 桌面端",
+      "description": "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "搜索标题、目录、首末消息或会话 ID",

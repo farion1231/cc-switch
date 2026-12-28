@@ -57,6 +57,10 @@ import {
 } from "@/hooks/useTrayNavigation";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import {
+  grokDesktopSyncMessage,
+  type GrokDesktopSyncNotice,
+} from "@/lib/grokDesktopSync";
+import {
   CODEX_UNIFY_MIGRATION_FINISHED_EVENT,
   showCodexUnifyMigrationFinished,
   type CodexUnifyMigrationFinished,
@@ -746,6 +750,16 @@ function App() {
       );
     },
   );
+
+  // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
+  useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
+    const message = grokDesktopSyncMessage(notice, t);
+    if (notice.code === "restart_required") {
+      toast.info(message, { duration: 8000 });
+    } else {
+      toast.warning(message, { duration: 10000 });
+    }
+  });
 
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
   // 空正文 502，CC Switch 这边没有日志（#9221），进入路由时后端自检一次，没回来就提示。

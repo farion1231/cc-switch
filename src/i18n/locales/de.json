@@ -446,8 +446,14 @@
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
     "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
-    "grokBuildDesktopRunning": "Grok CLI wurde umgeschaltet, aber Grok Build Desktop läuft. Beenden Sie Desktop manuell und wechseln Sie erneut, um Desktop zu synchronisieren.",
-    "grokBuildDesktopSyncFailed": "Grok CLI wurde umgeschaltet, aber die Synchronisierung mit Grok Build Desktop ist fehlgeschlagen. Prüfen Sie den Desktop-Status und versuchen Sie es erneut."
+    "grokBuildDesktop": {
+      "restartRequired": "Die Einstellungen von Grok Build Desktop wurden aktualisiert. Starten Sie die App neu, um sie zu übernehmen.",
+      "running": "Grok Build Desktop läuft, daher wurde das Konto dort nicht gewechselt. Schließen Sie die App und wechseln Sie dann erneut.",
+      "notInitialized": "Grok Build Desktop wurde noch nie geöffnet und daher nicht synchronisiert. Öffnen Sie die App einmal und wechseln Sie dann erneut.",
+      "hasOwnKeys": "In Grok Build Desktop sind bereits eigene API-Schlüssel hinterlegt, daher wurde dort nichts geändert. Um diesen Anbieter zu nutzen, löschen Sie sie zuerst in der Desktop-App.",
+      "unsupportedCard": "Dieser Anbieter lässt sich nicht mit Grok Build Desktop synchronisieren. Nötig sind eine öffentlich erreichbare API im OpenAI-Format und ein API-Schlüssel, und der Modellname darf nicht mit claude- oder gemini- beginnen.",
+      "failed": "Grok Build Desktop wurde nicht synchronisiert: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -1494,7 +1500,11 @@
     "keyFieldsHint": "Das Standardmodell (models.default) und die Modelltabelle, auf die es verweist, folgen dem Anbieter; alles andere sind globale Grok-Build-Einstellungen und gilt nach dem Speichern für jeden Anbieter.",
     "inactiveFieldsHint": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechsel werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um sein TOML zu kopieren und oben einzufügen, falls Sie es benötigen.",
     "inactiveFieldCopied": "Kopiert",
-    "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus."
+    "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus.",
+    "desktopSync": {
+      "label": "Mit Grok Build Desktop synchronisieren",
+      "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben und gelten nach deren Neustart. Anfragen der Desktop-App laufen samt Schlüssel über die Server von Grok Build; mit dem Plus-Tarif funktioniert das nicht. Schlüssel, die Sie später in der Desktop-App hinzufügen, können beim nächsten Wechsel ersetzt werden."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Titel, Ordner, erste/letzte Nachrichten oder Sitzungs-IDs suchen",

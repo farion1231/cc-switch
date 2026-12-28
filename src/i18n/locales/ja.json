@@ -446,8 +446,14 @@
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
     "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
-    "grokBuildDesktopRunning": "Grok CLI を切り替えましたが、Grok Build デスクトップ版が起動中です。手動で終了してから再度切り替えて同期してください。",
-    "grokBuildDesktopSyncFailed": "Grok CLI を切り替えましたが、Grok Build デスクトップ版との同期に失敗しました。デスクトップ版の状態を確認して再試行してください。"
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build デスクトップ版の設定を更新しました。再起動すると反映されます。",
+      "running": "Grok Build デスクトップ版が起動中のため、ログイン中のアカウントは切り替わっていません。終了してから、もう一度切り替えてください。",
+      "notInitialized": "Grok Build デスクトップ版がまだ一度も起動されていないため、同期していません。一度起動してから、もう一度切り替えてください。",
+      "hasOwnKeys": "Grok Build デスクトップ版にはご自身で設定した API キーがあるため、変更していません。このプロバイダーを使うには、先にデスクトップ版でキーを削除してください。",
+      "unsupportedCard": "このプロバイダーは Grok Build デスクトップ版に同期できません。インターネットからアクセスできる OpenAI 形式の API と API キーが必要で、claude- または gemini- で始まるモデルは使えません。",
+      "failed": "Grok Build デスクトップ版を同期できませんでした：{{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
@@ -1494,7 +1500,11 @@
     "keyFieldsHint": "デフォルトモデル（models.default）とそれが指すモデルテーブルはプロバイダーに合わせて切り替わります。それ以外は Grok Build のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
     "inactiveFieldCopied": "コピーしました",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
+    "desktopSync": {
+      "label": "Grok Build デスクトップ版に同期",
+      "description": "このプロバイダーに切り替えると、URL と API キーをデスクトップ版にも書き込みます。デスクトップ版の再起動後に反映されます。デスクトップ版のリクエストはキーも含めて Grok Build のサーバーを経由し、Plus プランでは使えません。後からデスクトップ版で追加したキーは、次の切り替え時に置き換えられることがあります。"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "タイトル・ディレクトリ・最初と最後のメッセージ・セッション ID で検索",
