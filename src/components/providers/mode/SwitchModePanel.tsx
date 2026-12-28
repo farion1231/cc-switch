@@ -70,7 +70,6 @@ import { type AppIdWith, appHas } from "@/config/appSpecs";
 
 type ListCallbacks = Pick<
   React.ComponentProps<typeof ProviderList>,
-  | "onEdit"
   | "onDelete"
   | "onDuplicate"
   | "onConfigureUsage"
@@ -82,6 +81,7 @@ type ListCallbacks = Pick<
 >;
 
 interface SwitchModePanelProps extends ListCallbacks {
+  onEdit: (provider: Provider, mode?: AppMode) => void;
   app: AppIdWith<"routeMode">;
   statusSlot?: HTMLDivElement | null;
   providers: Record<string, Provider>;
@@ -161,7 +161,8 @@ export function SwitchModePanel({
   const pauseOfficialLogin = useCodexPauseOfficialLogin();
   // Claude Desktop 没有故障转移和路由设置（没有 proxy_config 行）
   const hasFailover = appHas(app, "localProxy");
-  const { data: failoverOn = false } = useAutoFailoverEnabled(app, hasFailover);
+  const { data: failoverEnabled } = useAutoFailoverEnabled(app, hasFailover);
+  const failoverOn = failoverEnabled ?? false;
   const { data: queue } = useFailoverQueue(app, hasFailover);
   const setFailover = useSetAutoFailoverEnabled();
   const addToQueue = useAddToFailoverQueue();
@@ -351,6 +352,21 @@ export function SwitchModePanel({
           };
 
   const statusText = hasTabs ? `${status.lead} ${status.value}` : status.value;
+  // 页签只决定列表的编辑布局。页头只在能确定唯一生效供应商时打开编辑器。
+  const connectedId =
+    active === "direct"
+      ? directId
+      : active === "route" &&
+          serviceRunning &&
+          modeView?.attached &&
+          (!hasFailover || failoverEnabled === false)
+        ? routeId
+        : null;
+  const connected = connectedId ? providers[connectedId] : undefined;
+  const StatusBadge = connected ? "button" : "span";
+  const editLabel = connected
+    ? t("providerCard.action.edit", { name: connected.name })
+    : undefined;
 
   const handleFailoverChange = (enabled: boolean) => {
     if (enabled && !settings?.failoverConfirmed) {
@@ -628,12 +644,21 @@ export function SwitchModePanel({
     <>
       {statusSlot &&
         createPortal(
-          <HoverTip content={statusText}>
-            <span
+          <HoverTip content={editLabel ?? statusText}>
+            <StatusBadge
+              type={connected ? "button" : undefined}
+              onClick={
+                connected
+                  ? () => listCallbacks.onEdit(connected, active)
+                  : undefined
+              }
+              aria-description={editLabel}
               tabIndex={0}
               aria-label={statusText}
               className={cn(
                 badgeVariants({ variant: "outline" }),
+                connected &&
+                  "cursor-pointer hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring",
                 "max-w-full gap-1 border-border bg-surface px-2.5 py-1 text-body font-normal",
               )}
             >
@@ -666,7 +691,7 @@ export function SwitchModePanel({
               <span className="min-w-0 truncate font-medium text-fg-1">
                 {active === "stack" ? nameOf(routeId) : status.value}
               </span>
-            </span>
+            </StatusBadge>
           </HoverTip>,
           statusSlot,
         )}

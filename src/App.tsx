@@ -1747,8 +1747,8 @@ function App() {
   };
 
   const listCallbacks = {
-    onEdit: (provider: Provider) =>
-      editProviderStore.open(provider, currentModeView),
+    onEdit: (provider: Provider, mode = currentModeView) =>
+      editProviderStore.open(provider, mode),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
     onDuplicate: handleDuplicateProvider,
