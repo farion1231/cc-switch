@@ -788,6 +788,20 @@ describe("TrayPanel window layout", () => {
     await screen.findByRole("button", { name: "Claude Code default" });
   });
 
+  it("has no Usage tab while the usage feature is turned off", async () => {
+    // 上次停在「用量」页：功能关掉后回到配置页，标签条也不显示
+    window.localStorage.setItem("cc-switch-tray-tab", "usage");
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      usageEnabled: false,
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    // 应用列表在，说明显示的是配置页
+    await screen.findByRole("button", { name: /^Claude Code default/ });
+    expect(screen.getByRole("tablist").parentElement).toHaveClass("hidden");
+  });
+
   it("labels the checked row of an additive app as added, not in use", async () => {
     vi.mocked(trayPanelApi.state).mockResolvedValue({
       ...state,

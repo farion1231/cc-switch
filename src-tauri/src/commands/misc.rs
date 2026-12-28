@@ -272,7 +272,7 @@ const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -318,6 +318,7 @@ static TOOLS: [ToolSpec; 17] = [
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
+    ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
@@ -1757,7 +1758,7 @@ pub async fn run_tool_lifecycle_action(
         .await;
     if codex && result.is_ok() {
         // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
-        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+        crate::services::provider::codex_official_models::recheck_bundled();
     }
     result
 }
@@ -3050,7 +3051,14 @@ async fn tool_installation_reports(
                 let update_plan = default_install(&installs)
                     .and_then(|install| plan_selected_tool_update(tool, install));
                 let (update, needs_confirmation) = if uses_wsl {
-                    (UpdateCommand::Static(String::new()), false)
+                    #[cfg(target_os = "windows")]
+                    let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                        .map_or(UpdateCommand::Unmanaged, |_| {
+                            UpdateCommand::Static(String::new())
+                        });
+                    #[cfg(not(target_os = "windows"))]
+                    let cmd = UpdateCommand::Static(String::new());
+                    (cmd, false)
                 } else {
                     plan_command_for(tool, &installs)
                 };
@@ -3406,6 +3414,11 @@ pub async fn get_official_workbuddy_installation(
     None
 }
 
+/// 解析并校验本机已安装的 Step Code 可执行文件（排除同名的 Smallstep CLI）。
+pub(crate) fn resolve_verified_step_binary() -> Option<PathBuf> {
+    tool_discovery::locate_verified_step_binary()
+}
+
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
 pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
     #[cfg(target_os = "windows")]
@@ -3428,6 +3441,7 @@ pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         "qodercn" => {
             crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
         }
+        "step" => crate::settings::get_override_dir(&crate::app_config::AppType::StepCode)?,
         id => {
             let app = id.parse::<crate::app_config::AppType>().ok()?;
             crate::settings::get_override_dir(&app)?

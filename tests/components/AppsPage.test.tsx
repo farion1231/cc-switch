@@ -113,11 +113,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "codex",
+          "qoder",
+          "stepcode",
+          "claude",
+        ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
-        expect(pendingIds.slice(0, 4)).toEqual([
+        expect(pendingIds.slice(0, 5)).toEqual([
           "qoder",
+          "stepcode",
           "claude",
           "claude-desktop",
           "codex",
@@ -174,6 +180,44 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(
       card("Codex").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
+  });
+
+  it("offers a first Step Code install without an anchored update command", async () => {
+    // 弹窗按浏览器标识认平台，不固定的话在 Linux、Windows 上测不到 macOS 的渠道
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      missing.add("step");
+      const versions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await versions(tools)) as ToolVersions).map((info) =>
+          info.name === "step" ? { ...info, env_type: "macos" } : info,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "step"
+                ? { unmanaged: true, command: "", anchored: false }
+                : {},
+            ),
+          ),
+      );
+      await renderApps();
+      fireEvent.click(
+        card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "settings.toolInstall curl",
+        }),
+      ).toBeEnabled();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("groups apps into installed and not installed sections", async () => {
@@ -401,6 +445,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "opencode",
     "pi",
     "qoder",
+    "stepcode",
     "workbuddy",
     "zcode",
   ];
@@ -699,7 +744,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
-    expect(codebuddy + 2).toBe(names.length - 1);
+    expect(names[codebuddy + 3]).toContain("Step Code");
+    expect(codebuddy + 3).toBe(names.length - 1);
     expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy CLI"));
@@ -1154,11 +1200,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   });
 });
 describe("AppsPage visibility column", () => {
-  it("renders the sidebar visibility switches small with the action color", async () => {
+  it("renders the enable switches small with the action color", async () => {
     vi.resetModules();
     await renderApps();
     const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(switches.length).toBeGreaterThan(0);
     for (const element of switches) {
@@ -1201,22 +1247,125 @@ describe("AppsPage visibility column", () => {
     ]);
   });
 
-  it("hides CodeBuddy from the sidebar with its own switch", async () => {
+  it("disables CodeBuddy through the backend, not by saving the whole settings", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
     await renderApps();
     const toggle = card("CodeBuddy CLI").getByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false, kimi: true }),
+    // 名单归后端管：停用前要先退出路由，整份保存带的名单会被忽略
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    const optimistic = mocks.updateSettings.mock.calls[0][0].managedApps;
+    expect(optimistic).not.toContain("codebuddy");
+    expect(optimistic).toContain("kimi");
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({ description: "appsPage.appDisabledDesc" }),
+      ),
+    );
+  });
+
+  it("says so when disabling took the app out of route mode first", async () => {
+    vi.resetModules();
+    mocks.success.mockClear();
+    mocks.setAppManaged.mockResolvedValueOnce({
+      changed: true,
+      exitedRouteMode: true,
     });
-    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false }),
+    await renderApps();
+    fireEvent.click(
+      card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({
+          description: "appsPage.appDisabledRouteDesc",
+        }),
+      ),
+    );
+  });
+
+  it("puts the switch back and reports the reason when the backend refuses", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.error.mockClear();
+    mocks.setAppManaged.mockRejectedValueOnce(new Error("refused"));
+    await renderApps();
+    fireEvent.click(
+      card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      }),
+    );
+    await waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      managedApps: undefined,
     });
+  });
+
+  it("shows a disabled app as off and enables it again", async () => {
+    vi.resetModules();
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
+    mocks.settings = { managedApps: ["claude", "codex"] };
+    const { QueryClient } = await import("@tanstack/react-query");
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      await renderApps();
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true);
+      await waitFor(() =>
+        expect(mocks.success).toHaveBeenCalledWith("appsPage.appEnabled"),
+      );
+      // 会话列表只扫启用的应用：名单变了，缓存着的列表要重扫
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["sessions"] });
+    } finally {
+      invalidate.mockRestore();
+      mocks.settings = {};
+    }
+  });
+
+  it("marks an enabled app that is hidden from the sidebar and can show it again", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { visibleApps: { codebuddy: false } };
+    try {
+      await renderApps();
+      const row = card("CodeBuddy CLI");
+      // 只是从侧栏隐藏：仍然启用着，配置照常同步
+      expect(
+        row.getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      expect(
+        card("Codex").queryByRole("button", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).toBeNull();
+      fireEvent.click(
+        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
+      );
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codebuddy: true, kimi: true }),
+      });
+    } finally {
+      mocks.settings = {};
+    }
   });
 
   it("keeps CodeBuddy on when it is the last visible app", async () => {
@@ -1243,18 +1392,20 @@ describe("AppsPage visibility column", () => {
           "workbuddy",
           "zcode",
           "qoder",
+          "stepcode",
         ].map((app) => [app, false]),
       ),
     };
     try {
       await renderApps();
       const toggle = card("CodeBuddy CLI").getByRole("switch", {
-        name: /appsPage\.showInSidebar/,
+        name: /appsPage\.enableApp/,
       });
       expect(toggle).toBeChecked();
       expect(toggle).toBeDisabled();
       fireEvent.click(toggle);
       expect(mocks.updateSettings).not.toHaveBeenCalled();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
     } finally {
       mocks.settings = {};
     }
@@ -1298,7 +1449,7 @@ describe("AppsPage visibility column", () => {
         version: "2.6.4",
         installPath: path,
       };
-      mocks.settings = { visibleApps: { claude: true, [tool]: true } };
+      mocks.setAppManaged.mockClear();
       await renderApps();
       expect(rowApps("appsPage.sectionInstalled")).toContain(tool);
       const row = card(name);
@@ -1320,11 +1471,7 @@ describe("AppsPage visibility column", () => {
       ).toBeVisible();
       await userEvent.click(toggle);
       await userEvent.click(row.getByRole("switch"));
-      expect(mocks.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          visibleApps: expect.objectContaining({ [tool]: false }),
-        }),
-      );
+      expect(mocks.setAppManaged).toHaveBeenCalledWith(tool, false);
     });
     it.each([true, false])(
       "keeps one installed row with CLI present (Desktop: %s)",

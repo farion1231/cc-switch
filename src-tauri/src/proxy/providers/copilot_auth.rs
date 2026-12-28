@@ -421,9 +421,6 @@ fn extract_copilot_reasoning_effort(
 /// Copilot 认证错误
 #[derive(Debug, thiserror::Error)]
 pub enum CopilotAuthError {
-    #[error("设备码流程未启动")]
-    DeviceFlowNotStarted,
-
     #[error("等待用户授权中")]
     AuthorizationPending,
 

@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "歡迎使用 CC Switch",
     "bodyDefault": "CC Switch 可以協助您在 Claude Code、Codex、Gemini CLI 等 AI 程式設計工具的多個供應商之間一鍵切換，並統一管理 MCP、Skills、外掛與歷史工作階段。",
-    "bodyBackup": "如果您之前已經設定過這些工具，CC Switch 已自動將現有設定儲存為名為「default」的供應商，可以放心試用，原有設定不會遺失。",
+    "bodyBackup": "如果您之前已經設定過這些工具，CC Switch 會自動將現有設定儲存為名為「default」的供應商，可以放心試用，原有設定不會遺失。",
     "bodyOfficial": "清單中還預設了「官方 (Official)」供應商，隨時可切換回官方設定。切換時 CC Switch 只改位址、Key、模型這幾項，你在設定檔裡的其他設定都會保留，可以放心來回切換。"
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "管理應用與側欄",
-      "body": "這裡集中管理各 CLI 工具的偵測、安裝與升級；右側開關可控制哪些應用顯示在側欄，已安裝的應用還能拖動行首調整順序。",
+      "body": "這裡集中管理各 CLI 工具的偵測、安裝與升級；右側開關決定是否啟用這個應用：停用後它不再出現在側欄和系統匣裡，CC Switch 也不再讀寫它的設定。已安裝的應用還能拖動行首調整順序。",
       "callout": "右上角可一鍵檢查工具更新，或在「⋯」選單裡診斷安裝衝突、檢視手動安裝與解除安裝指令。"
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "授權中心",
       "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等訂閱帳號的登入狀態與額度查詢。",
       "callout": "可關閉「自動開啟瀏覽器」改為複製連結以多帳號登入；右上角「全部重新整理」會一併更新目前所有帳號的額度。"
+    },
+    "setup": {
+      "appsTitle": "管理哪些應用",
+      "appsBody": "側欄這一列是 CC Switch 管理的應用，點選後右側顯示它的供應商。勾上你要用的：沒勾的不會出現，CC Switch 也不讀寫它的設定。",
+      "appsCallout": "之後可以在「應用」頁隨時修改。在這一步跳過教學會啟用全部應用和功能。",
+      "featuresTitle": "開啟哪些功能",
+      "featuresBody": "側欄下方這些是各應用共用的功能。用不到的可以關掉：入口會隱藏，CC Switch 也不再為它讀寫各應用的檔案（授權中心只隱藏入口）。",
+      "featuresCallout": "之後可以在「設定 → 通用」裡隨時修改。在這一步跳過教學會保留剛選的應用，並開啟全部功能。",
+      "installed": "已安裝",
+      "detecting": "正在偵測本機安裝的應用…",
+      "noneDetected": "沒有偵測到已安裝的應用，已全部勾上，可以只留下你要用的。",
+      "showOthers": "顯示其他應用（{{count}}）",
+      "allFeatures": "全選",
+      "providersOnly": "只切換供應商",
+      "providersOnlyLeaves": "選「{{action}}」會一起關閉路由，正在使用路由的應用會退回直連。",
+      "modesBody": "部分應用可以在頂部切換請求方式。用不到路由或聚合就取消勾選，之後可以在「設定 → 通用」裡隨時修改。",
+      "modesCallout": "在這一步跳過教學會保留前面選的應用和功能。",
+      "providersPending": "這個應用還沒有供應商。走完教學並儲存後，CC Switch 會把各應用現有的設定匯入成供應商卡片，點卡片右側的「切換」或「加入」即可使用。",
+      "finishCallout": "前面選的應用、功能和連線模式，儲存後才會生效。",
+      "finish": "儲存並開始使用",
+      "failed": "儲存初始設定失敗",
+      "featureDesc": {
+        "mcp": "匯入各應用裡已有的 MCP 伺服器，統一管理並同步到各應用。",
+        "skills": "安裝和管理 Skills，同步到各應用的技能目錄。",
+        "prompts": "管理各應用的提示詞檔案（如 CLAUDE.md、AGENTS.md）。",
+        "plugins": "安裝、啟停各應用的官方外掛。",
+        "sessions": "瀏覽、搜尋並恢復各應用的歷史對話。",
+        "auth": "登入和管理官方帳號；只用 API Key 可以關掉。",
+        "usage": "從對話紀錄統計 Token 用量和費用。",
+        "routing": "請求經本機轉發，支援故障轉移和格式轉換；部分供應商必須用它。",
+        "stack": "把多家供應商的模型一起放進用戶端的模型清單，需要路由。"
+      }
     }
   },
   "apiKeyInput": {
@@ -411,7 +443,7 @@
     "deleteProviderMessage": "確定要刪除供應商「{{name}}」嗎？此操作無法復原。",
     "removeProvider": "移除供應商",
     "removeProviderMessage": "確定要從設定中移除供應商「{{name}}」嗎？\n\n移除後該供應商將不再生效，但設定資料會保留在 CC Switch 中，您可以隨時重新新增。",
-    "piDefaultProviderWarning": "Pi 的全域預設目前指向此供應商。繼續後，Pi 會嘗試其他可用模型；你可以在 Pi 中使用 /model 重新選擇，或使用 /login 登入其他供應商。",
+    "piDefaultProviderWarning": "{{app}} 的全域預設目前指向此供應商。繼續後，{{app}} 會嘗試其他可用模型；你可以在其中使用 /model 重新選擇，或使用 /login 登入其他供應商。",
     "failover": {
       "title": "啟用故障轉移功能",
       "message": "故障轉移是一項進階功能，啟用前請確保您已了解其運作原理。\n\n建議先在故障轉移佇列中設定好供應商優先順序。",
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "關閉",
       "quotaPaceDisplayHelp": "控制依週期時間推算的消耗快慢標籤（寬裕/正常/偏快/極快）和進度條時間基準線顯示在哪些地方。",
       "sidebarAndHeader": "側欄與頁首",
-      "visibleApps": "在側欄顯示哪些應用",
+      "visibleApps": "啟用哪些應用",
       "goToApps": "前往「應用」",
       "updates": "各應用的新版本",
       "checkToolUpdates": "啟動時檢查各應用的新版本",
@@ -998,6 +1030,7 @@
     "browsePlaceholderMcode": "例如：/home/<您的帳號>/.minimax",
     "browsePlaceholderKimi": "例如：/home/<您的帳號>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<您的帳號>/.omp/agent",
+    "browsePlaceholderStepcode": "例如：/home/<您的帳號>/.stepcode",
     "browsePlaceholderDsh": "例如：/home/<您的帳號>/.dsh",
     "browsePlaceholderAgy": "例如：/home/<您的帳號>/.gemini",
     "browsePlaceholderCopilot": "例如：/home/<您的帳號>/.copilot",
@@ -1194,6 +1227,26 @@
         "invalidResponse": "服務回傳無效資料",
         "unavailable": "服務無法提供資料"
       }
+    },
+    "features": {
+      "title": "功能",
+      "help": "用不到的功能可以關掉：它的入口會隱藏，CC Switch 也不再為它讀寫各應用程式的檔案（授權中心只隱藏入口，已登入的帳號照常使用）。資料都留著，隨時可以重新開啟。",
+      "turnedOn": "已開啟「{{name}}」",
+      "turnedOff": "已關閉「{{name}}」",
+      "offDesc": {
+        "mcp": "已經寫進各應用程式的 MCP 保持原樣；重新開啟後按勾選重新寫入。",
+        "skills": "已經裝進各應用程式的 Skills 保持原樣；重新開啟後重新同步。",
+        "prompts": "CC Switch 不再讀寫各應用程式的提示詞檔案，檔案內容保持原樣。",
+        "plugins": "只是隱藏入口，各應用程式裡已安裝的外掛不受影響。",
+        "sessions": "CC Switch 不再讀取各應用程式的工作階段記錄，工作階段檔案不受影響。",
+        "auth": "只是隱藏入口，已登入的帳號照常使用。ChatGPT、xAI 或 GitHub Copilot 帳號需要重新登入時，入口會重新出現。",
+        "usage": "CC Switch 不再從工作階段記錄匯入用量；經路由的請求照常記帳。",
+        "routing": "「本地路由」設定和連線模式切換已隱藏；路由目標、故障轉移佇列和聚合名單都留著。",
+        "stack": "供應商頁不再顯示「聚合」；聚合名單留著，重新開啟後可以接著用。"
+      },
+      "willLeaveRoute": "關掉後，正在使用這項功能的應用會退回直連。",
+      "leftRoute": "{{apps}} 已退回直連。",
+      "stackNeedsRouting": "需要先開啟「路由」。"
     }
   },
   "apps": {
@@ -1210,7 +1263,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -1889,10 +1943,6 @@
     "quickSetModels": "一鍵設定",
     "quickSetSuccess": "已將模型名稱套用至所有角色",
     "advancedOptionsToggle": "進階選項",
-    "categoryOfficial": "官方",
-    "categoryCnOfficial": "開源官方",
-    "categoryAggregation": "聚合服務",
-    "categoryThirdParty": "第三方",
     "fetchModels": "取得模型清單",
     "fetchingModels": "正在取得...",
     "searchModelPlaceholder": "搜尋模型...",
@@ -2100,6 +2150,7 @@
     "remoteCompactionHint": "開啟後會將目前 model_providers 條目的 name 寫為 OpenAI，讓 Codex 嘗試使用遠端壓縮。",
     "apiUrlLabel": "API 請求位址",
     "contextWindow1M": "1M 上下文視窗",
+    "contextWindow500K": "500K 上下文視窗",
     "autoCompactLimit": "壓縮閾值",
     "upstreamFormatLabel": "上游格式",
     "upstreamFormatAuto": "自動（依模型能力）",
@@ -2290,7 +2341,8 @@
       "github": "用 GitHub 帳號登入",
       "xai": "用 xAI 帳號登入",
       "google": "用 Google 帳號登入",
-      "qoder": "用 Qoder 帳號登入"
+      "qoder": "用 Qoder 帳號登入",
+      "stepcode": "使用階躍星辰 Step Plan 帳號登入"
     },
     "versionCount": "{{domain}} · {{n}} 個版本",
     "matchedVersion": "符合：{{name}}",
@@ -3876,7 +3928,7 @@
     "prompts": "提示詞",
     "sessions": "工作階段",
     "apps": "應用",
-    "appsTitle": "應用：安裝、升級、在側欄顯示哪些",
+    "appsTitle": "應用：安裝、升級、啟用哪些",
     "appsHasUpdate": "應用 · 有可用更新",
     "settings": "設定",
     "settingsHasUpdate": "設定 · CC Switch 有新版本",
@@ -3890,10 +3942,16 @@
   },
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
+    "enableApp": "啟用 {{name}}",
+    "hiddenInSidebar": "已從側欄隱藏，點擊重新顯示",
+    "appEnabled": "已啟用 {{name}}",
+    "appDisabled": "已停用 {{name}}",
+    "appDisabledDesc": "CC Switch 不再讀寫它的設定；已有的資料和設定檔都原樣保留。",
+    "appDisabledRouteDesc": "已先把它從路由切回直連。CC Switch 不再讀寫它的設定；已有的資料和設定檔都原樣保留。",
     "lastChecked": "上次檢查 {{time}}",
     "neverChecked": "還沒檢查過更新",
     "helpTitle": "應用",
-    "helpBody": "在這裡安裝、升級命令列應用，並選擇在側欄顯示哪些。",
+    "helpBody": "在這裡安裝、升級命令列應用，並選擇啟用哪些。",
     "checking": "檢查中…",
     "checkUpdates": "檢查更新",
     "moreActions": "更多操作",
@@ -3931,8 +3989,8 @@
     "sectionNotInstalled": "未安裝 · {{count}}",
     "dragHandle": "拖曳調整 {{name}} 的順序",
     "columnVersion": "版本",
-    "columnVisible": "顯示",
-    "visibleHelp": "關掉後，這個應用不再出現在側欄、系統匣選單、MCP / Skills 的應用欄，以及提示詞和工作階段的應用下拉選單裡。只是不顯示：它的供應商、MCP 等設定都還在，它自己的設定檔也不會被改動。",
+    "columnVisible": "啟用",
+    "visibleHelp": "關掉後，CC Switch 不再管這個應用：它不再出現在側欄、系統匣選單、MCP / Skills 的應用欄，以及提示詞和工作階段的應用下拉選單裡，CC Switch 也不再讀寫它的設定檔、不再匯入它的工作階段用量。已有的供應商、MCP 等資料都留著，它自己的設定檔保持原樣；重新打開後恢復同步。在路由模式的應用會先切回直連。",
     "desktopHelp": "點擊「安裝」查看 Claude Desktop 的可用安裝方式。CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
@@ -4124,7 +4182,9 @@
       "routeAndUse": "開始路由並使用它",
       "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 個模型，會以 ccs- 前綴出現在 Antigravity 的模型選擇器裡。",
       "agyStackNoteOtherProtocol": "{{names}} 和預設的那家協定不同，模型暫不發布，留在名單裡。",
-      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。"
+      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。",
+      "needsRouteFeatureOff": "「路由」功能現在關著，繼續會先開啟它。",
+      "turnOnRouteAndUse": "開啟路由並使用"
     },
     "help": {
       "title": "連線模式的差別",
@@ -4584,6 +4644,8 @@
     "piColumnTitle": "Pi 會讀取 ~/.agents/skills，因此未勾選但存在於該路徑的 skills 仍可直接使用",
     "piHelpTitle": "Pi 怎麼算啟用",
     "piHelp": "Pi 會讀取 ~/.agents/skills，因此未勾選但存在於該路徑的 skills 仍可直接使用。",
+    "stepcodeHelpTitle": "Step Code 實際會載入哪些技能",
+    "stepcodeHelp": "Step Code 還會讀取 ~/.claude/skills 和 ~/.agents/skills，所以這裡沒勾選、但在這兩個目錄裡的技能仍然可用。不想載入它們，可以在 ~/.stepcode/config.toml 頂部加一行：skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]。",
     "pop": {
       "onlyApp": "只看在 {{app}} 啟用的",
       "showAll": "顯示全部 Skill"
@@ -4833,7 +4895,8 @@
       "workbuddyHelp": "{{app}} 桌面端的官方登入。CC Switch 不能替 {{app}} 登入，只能收錄 {{app}} 目前登入的帳號（整組登入檔案的快照）。要切換帳號，請在帳號的「…」裡選「將 {{app}} 切換到這個帳號」，或在供應商列表裡加入綁定它的「WorkBuddy 官方登入」卡（同一時間只有一張在「已加入」）。快照只在這台電腦上有效，不會隨雲端同步。",
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",
       "claudeHelpWsl": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。Claude 設定目錄在 WSL 裡時暫不支援，後續會跟進。",
-      "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。"
+      "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。",
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登入（中國站與海外站都在這裡）。要切換帳號，在帳號的「…」中選擇「切換 Step Code 到這個帳號」，或在供應商列表中啟用綁定了它的「Step Plan（官方帳號）」卡片。「新增帳號」會在瀏覽器中完成 OAuth 登入並自動收錄。"
     },
     "addAccount": "新增帳號",
     "accountMenu": "{{login}} 的更多操作",
@@ -4900,6 +4963,8 @@
       "pasteLabel": "授權代碼或回呼網址",
       "pasteSubmit": "送出",
       "pasteSubmitted": "已送出，正在完成登入…",
+      "loginVerificationRequired": "Google 要求先驗證這個帳號，重試也無法登入。請在 Antigravity 桌面端登入它，或在終端機執行 agy login 並開啟它給出的連結，依提示完成驗證，再回來點「收錄目前帳號」。",
+      "loginFailedDetail": "agy 回報錯誤：{{detail}}",
       "pendingNoteDesktop": "未偵測到 agy CLI，已改用桌面端登入：請在 Antigravity 桌面端登入要新增的帳號（目前登入不受影響），完成後這裡會自動收錄。同一個帳號重登不算新帳號，先在桌面端登出再登入。",
       "reopenTerminal": "重新開啟終端機",
       "openDesktop": "開啟 Antigravity",
@@ -5005,6 +5070,22 @@
       "dragHandle": "拖曳調整 {{service}} 順序",
       "toggleLabel": "顯示 {{service}}",
       "allHidden": "所有服務分組已隱藏，可在右上角「管理分組」中重新開啟。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan 區域",
+      "regionCn": "Step Plan 中國站",
+      "regionOversea": "Step Plan 海外站",
+      "expiredNote": "登入已過期，需要重新登入",
+      "imported": "已收錄 {{login}}。",
+      "uncollected": "Step Code 目前登入的是 {{login}}，尚未收錄到這裡。",
+      "importCurrent": "收錄目前帳號",
+      "platformSignIn": "Step Code 目前使用 Step Platform 或 API Key 登入。切換到已儲存的 Step Plan 帳號前，請先在 Step Code 登出。",
+      "invalid": "CC Switch 無法讀取或辨識 Step Code 的登入憑據。切換帳號前，請先在 Step Code 檢查登入狀態。",
+      "statusLoadFailed": "無法讀取 Step Code 帳號，請重試。",
+      "empty": "還沒有 Step Code 帳號。點「新增帳號」登入，或收錄 Step Code 目前登入的帳號。",
+      "current": "Step Code 使用中",
+      "removeNote": "只刪除 CC Switch 裡的副本，不會讓 Step Code 登出。",
+      "localOnly": "帳號副本只儲存在這台電腦上，不會隨雲端同步，換電腦後需要重新收錄。"
     }
   },
   "kimi": {
@@ -5257,6 +5338,46 @@
       "collectFirst": "Qoder 目前登入的 {{name}} 尚未收錄，切換會覆蓋它的登入。請先在授權中心收錄。",
       "removeHint": "Qoder 同時只能登入一個帳號，新增另一張官方卡即可切換",
       "statusLoading": "正在讀取帳號…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "尚未新增 API Key 供應商",
+      "description": "點擊右上角的 +，從預設或自訂設定新增供應商。"
+    },
+    "provider": {
+      "enabled": "已在 Step Code 中啟用",
+      "enableFailed": "無法在 Step Code 中啟用此供應商",
+      "removed": "已從 Step Code 移除"
+    },
+    "current": {
+      "readFailed": "無法讀取 Step Code 供應商設定",
+      "stateUnavailableHint": "CC Switch 讀取到 Step Code 供應商設定前，供應商變更會暫時停用。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code 設定超過 1 MiB 大小限制。",
+      "externalChange": "Step Code 設定已被其他程式修改，請重新整理後重試。",
+      "invalidMcp": "Step Code MCP TOML 格式無效，請檢查 ~/.stepcode/config.toml 中的 [mcp_servers]。",
+      "invalidJson": "Step Code models.json 無效，根節點和 providers 必須為 JSON 物件。",
+      "invalidProvider": "Step Code 供應商設定無效，請檢查必填欄位、API 格式和欄位類型。",
+      "duplicateProvider": "此 Step Code 供應商識別碼已存在。",
+      "reservedStepKey": "「step」為 Step Code 內建供應商保留識別碼，請改用其他供應商識別碼。",
+      "unavailableDefaultModel": "此模型 ID 會讓 Step Code 使用內建帳號。請選擇其他預設模型。",
+      "renameProvider": "Step Code 供應商識別碼不能重新命名。",
+      "providerMissing": "此 Step Code 供應商已不在儲存的清單中。"
+    },
+    "official": {
+      "presetName": "Step Plan（官方帳號）",
+      "accountDeleted": "此帳號已從授權中心移除",
+      "accountDeletedChip": "帳號已刪除",
+      "unbound": "未綁定官方帳號，請前往授權中心登入",
+      "statusLoading": "正在讀取帳號…",
+      "expired": "這個帳號的登入已過期，請在授權中心重新登入後再啟用",
+      "switching": "正在切換…",
+      "switched": "Step Code 已切換到 {{name}}。",
+      "switchFailed": "切換失敗：{{error}}",
+      "removeHint": "Step Code 同時只能登入一個 Step Plan 帳號，切換到其他卡片即可更換",
+      "noSubscription": "暫無 Step Plan 額度"
     }
   }
 }

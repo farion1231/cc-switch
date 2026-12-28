@@ -289,6 +289,21 @@ describe("UnifiedSkillsPanel", () => {
     expect(columns()).toHaveLength(2);
   });
 
+  it("explains in the Step Code column that it also loads other skill folders", async () => {
+    m.visibleApps = ["claude", "stepcode"];
+    m.installed = [makeSkill()];
+    renderPanel();
+    const [claudeColumn, stepcodeColumn] = columns();
+    const help = { name: "skillsPage.stepcodeHelpTitle" };
+
+    await userEvent.click(claudeColumn);
+    expect(screen.queryByRole("button", help)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(stepcodeColumn);
+    expect(screen.getByRole("button", help)).toBeInTheDocument();
+  });
+
   it("distinguishes an empty list from a search miss", async () => {
     renderPanel();
     expect(screen.getByText("skillsPage.emptyTitle")).toBeInTheDocument();
@@ -1205,6 +1220,7 @@ describe("UnifiedSkillsPanel", () => {
           copilot: false,
           zcode: true,
           qoder: false,
+          stepcode: false,
         },
       },
     ]);

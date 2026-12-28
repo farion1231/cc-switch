@@ -59,7 +59,6 @@ describe("RequestLogTable", () => {
     const { rerender } = render(
       <RequestLogTable
         range={initialRange}
-        rangeLabel="Today"
         appType="all"
         refreshIntervalMs={0}
       />,
@@ -77,12 +76,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={nextRange}
-        rangeLabel="Custom"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={nextRange} appType="all" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {
@@ -98,12 +92,7 @@ describe("RequestLogTable", () => {
   it("resets pagination when the dashboard app filter changes", async () => {
     const range: UsageRangeSelection = { preset: "today" };
     const { rerender } = render(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="all"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="all" refreshIntervalMs={0} />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
@@ -118,12 +107,7 @@ describe("RequestLogTable", () => {
     });
 
     rerender(
-      <RequestLogTable
-        range={range}
-        rangeLabel="Today"
-        appType="claude"
-        refreshIntervalMs={0}
-      />,
+      <RequestLogTable range={range} appType="claude" refreshIntervalMs={0} />,
     );
 
     await waitFor(() => {

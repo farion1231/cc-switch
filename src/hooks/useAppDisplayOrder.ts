@@ -250,6 +250,8 @@ export interface AppDisplayOrderResult {
   installedApps: AppId[];
   notInstalledApps: AppId[];
   hasInstalledGrouping: boolean;
+  /** 已经探测出结果的应用（含冷启动缓存）；还没出结果的不在里面 */
+  installedStatus: Partial<Record<AppId, boolean>>;
 }
 
 /**
@@ -470,7 +472,7 @@ export function useAppDisplayOrder(
       const [app, flag] = part.split(":") as [AppId, string];
       if (flag === "?") {
         allResolved = false;
-        break;
+        continue;
       }
       merged[app] = flag === "1";
     }
@@ -481,6 +483,7 @@ export function useAppDisplayOrder(
         installedApps: baseOrder,
         notInstalledApps: [],
         hasInstalledGrouping: false,
+        installedStatus: merged,
       };
     }
 
@@ -491,6 +494,7 @@ export function useAppDisplayOrder(
       installedApps,
       notInstalledApps,
       hasInstalledGrouping: true,
+      installedStatus: merged,
     };
   }, [baseOrder, mergedCacheKey]);
 }

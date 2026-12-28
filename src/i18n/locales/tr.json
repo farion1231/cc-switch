@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "CC Switch’e hoş geldiniz",
     "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
-    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz.",
+    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydeder; önceki ayarlarınız kaybolmaz.",
     "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yaparken yalnızca uç nokta, anahtar ve model değişir; yapılandırma dosyanızdaki diğer ayarlar olduğu gibi kalır, böylece güvenle geçiş yapabilirsiniz."
   },
   "tutorial": {
@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Uygulamalar ve kenar çubuğu",
-      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla kenar çubuğu görünürlüğünü ayarlayabilir, kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla uygulamaları etkinleştirip devre dışı bırakabilirsiniz: devre dışı bırakılan uygulama kenar çubuğundan ve tepsiden kalkar, CC Switch de yapılandırmasını artık okumaz ve yazmaz. Kurulu satırları sürükleyerek sıralayabilirsiniz.",
       "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
     },
     "usage": {
@@ -98,6 +98,38 @@
       "title": "Hesaplar ve abonelikler",
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    },
+    "setup": {
+      "appsTitle": "Yönetilecek uygulamalar",
+      "appsBody": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir. Sağda sağlayıcılarını görmek için birini seçin. Kullandıklarınızı işaretleyin: Diğerleri görünmez ve CC Switch onların yapılandırmasını okumaz veya yazmaz.",
+      "appsCallout": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
+      "featuresTitle": "Açılacak özellikler",
+      "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Girişi gizlenir ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
+      "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",
+      "installed": "Yüklü",
+      "detecting": "Yüklü uygulamalar aranıyor…",
+      "noneDetected": "Yüklü uygulama bulunamadı, bu yüzden hepsi işaretlendi. Yalnızca kullandıklarınızı bırakın.",
+      "showOthers": "Diğer uygulamaları göster ({{count}})",
+      "allFeatures": "Tümünü seç",
+      "providersOnly": "Yalnızca sağlayıcı değiştirme",
+      "providersOnlyLeaves": "“{{action}}” yönlendirmeyi de kapatır; yönlendirme kullanan uygulamalar doğrudan bağlantıya döner.",
+      "modesBody": "Bazı uygulamalarda isteklerin nasıl gönderileceğini sayfanın üstünden seçebilirsiniz. Yönlendirme veya Birleştirme gerekmiyorsa işaretini kaldırın. Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz.",
+      "modesCallout": "Öğreticiyi bu adımda atlarsanız daha önce seçtiğiniz uygulamalar ve özellikler korunur.",
+      "providersPending": "Bu uygulamada henüz sağlayıcı yok. Öğreticiyi bitirip kaydettiğinizde CC Switch, uygulamalarınızdaki mevcut yapılandırmayı sağlayıcı kartları olarak içe aktarır. Ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
+      "finishCallout": "Seçtiğiniz uygulamalar, özellikler ve bağlantı modları kaydettiğinizde geçerli olur.",
+      "finish": "Kaydet ve başla",
+      "failed": "İlk kurulum kaydedilemedi",
+      "featureDesc": {
+        "mcp": "Uygulamalarınızdaki mevcut MCP sunucularını içe aktarır, tek yerden yönetir ve uygulamalar arasında eşitler.",
+        "skills": "Skills yükler ve yönetir, her uygulamanın skills klasörüne eşitler.",
+        "prompts": "Her uygulamanın istem dosyasını (CLAUDE.md veya AGENTS.md gibi) yönetir.",
+        "plugins": "Her uygulamanın resmi eklentilerini yükler, açar veya kapatır.",
+        "sessions": "Uygulamalarınızın geçmiş oturumlarına göz atar, arar ve devam ettirir.",
+        "auth": "Resmî hesaplarda oturum açar ve onları yönetir. Yalnızca API anahtarı kullanıyorsanız gerekmez.",
+        "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar.",
+        "routing": "İstekleri bu bilgisayar üzerinden gönderir; yük devretme ve biçim dönüştürme sunar. Bazı sağlayıcılar için gereklidir.",
+        "stack": "Birden çok sağlayıcının modellerini istemcinin model listesinde toplar. Yönlendirme gerektirir."
+      }
     }
   },
   "apiKeyInput": {
@@ -411,7 +443,7 @@
     "deleteProviderMessage": "\"{{name}}\" sağlayıcısını silmek istediğinizden emin misiniz? Bu eylem geri alınamaz.",
     "removeProvider": "Sağlayıcıyı Kaldır",
     "removeProviderMessage": "\"{{name}}\" sağlayıcısını yapılandırmadan kaldırmak istediğinizden emin misiniz?\n\nKaldırma işleminden sonra bu sağlayıcı artık etkin olmayacak ancak yapılandırma verileri CC Switch’te saklanacak. İstediğiniz zaman yeniden ekleyebilirsiniz.",
-    "piDefaultProviderWarning": "Pi'nin genel varsayılanı şu anda bu sağlayıcıyı işaret ediyor. Devam ederseniz Pi mevcut başka bir modeli deneyecektir; Bir sağlayıcıyı seçmek için /model'i veya başka bir sağlayıcıda oturum açmak için /login'i kullanın.",
+    "piDefaultProviderWarning": "{{app}} genel varsayılanı şu anda bu sağlayıcıyı işaret ediyor. Devam ederseniz {{app}} mevcut başka bir modeli deneyecektir; bir sağlayıcıyı seçmek için /model'i veya başka bir sağlayıcıda oturum açmak için /login'i kullanın.",
     "failover": {
       "title": "Yedek Sağlayıcıya Geçişyi Etkinleştir",
       "message": "Yedek sağlayıcıya geçiş gelişmiş bir özelliktir. Lütfen etkinleştirmeden önce nasıl çalıştığını anladığınızdan emin olun.\n\nÖncelikle yedek sağlayıcıya geçiş kuyruğunda sağlayıcı önceliklerini yapılandırmanızı öneririz.",
@@ -460,7 +492,7 @@
       "quotaPaceDisplayOff": "Kapalı",
       "quotaPaceDisplayHelp": "Kota çubuklarında tüketim hızı rozetlerinin ve zaman işaretçilerinin nerede gösterileceğini seçin.",
       "sidebarAndHeader": "Kenar çubuğu ve başlık",
-      "visibleApps": "Kenar çubuğunda gösterilen uygulamalar",
+      "visibleApps": "Etkin uygulamalar",
       "goToApps": "Uygulamaları seç",
       "updates": "Uygulamalarınızın yeni sürümleri",
       "checkToolUpdates": "Açılışta uygulama güncellemelerini kontrol et",
@@ -998,6 +1030,7 @@
     "browsePlaceholderMcode": "örn. /home/<kullanıcı-adınız>/.minimax",
     "browsePlaceholderKimi": "örn. /home/<kullanıcı-adınız>/.kimi-code",
     "browsePlaceholderOmp": "ör. /home/<your-username>/.omp/agent",
+    "browsePlaceholderStepcode": "ör. /home/<your-username>/.stepcode",
     "browsePlaceholderDsh": "örn. /home/<kullanıcı-adınız>/.dsh",
     "browsePlaceholderAgy": "örn. /home/<kullanıcı-adınız>/.gemini",
     "browsePlaceholderCopilot": "örn. /home/<kullanıcı-adınız>/.copilot",
@@ -1194,6 +1227,26 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
+    },
+    "features": {
+      "title": "Özellikler",
+      "help": "Kullanmadığınız özellikleri kapatabilirsiniz: girişi gizlenir ve CC Switch bu özellik için hiçbir uygulamanın dosyalarını okumaz veya yazmaz. Hesaplar için yalnızca giriş gizlenir, oturum açılmış hesaplar çalışmaya devam eder. Verileriniz korunur ve istediğiniz zaman yeniden açabilirsiniz.",
+      "turnedOn": "{{name}} açıldı",
+      "turnedOff": "{{name}} kapatıldı",
+      "offDesc": {
+        "mcp": "Uygulamalarınıza daha önce yazılmış MCP sunucuları olduğu gibi kalır. Yeniden açtığınızda seçimlerinize göre tekrar yazılır.",
+        "skills": "Uygulamalarınıza daha önce yüklenmiş Skills olduğu gibi kalır. Yeniden açtığınızda tekrar eşitlenir.",
+        "prompts": "CC Switch uygulamalarınızın istem dosyalarını artık okumaz ve yazmaz. İçerikleri olduğu gibi kalır.",
+        "plugins": "Yalnızca giriş gizlenir. Uygulamalarınızda yüklü eklentiler etkilenmez.",
+        "sessions": "CC Switch uygulamalarınızın oturum kayıtlarını artık okumaz. Oturum dosyaları etkilenmez.",
+        "auth": "Yalnızca giriş gizlenir. Oturum açılmış hesaplar çalışmaya devam eder. Bir ChatGPT, xAI veya GitHub Copilot hesabında tekrar oturum açılması gerektiğinde giriş yeniden görünür.",
+        "usage": "CC Switch artık oturum günlüklerinden kullanım içe aktarmaz. Yönlendirme üzerinden geçen istekler kaydedilmeye devam eder.",
+        "routing": "Yerel yönlendirme ayarları ve bağlantı modu seçimi gizlendi. Yönlendirme hedefleri, yedek sıraları ve birleştirme listeleri korunur.",
+        "stack": "Sağlayıcı sayfalarında Birleştirme artık görünmez. Birleştirme listeleri korunur; yeniden açtığınızda kaldığınız yerden devam edersiniz."
+      },
+      "willLeaveRoute": "Kapatırsanız bu özelliği kullanan uygulamalar doğrudan bağlantıya döner.",
+      "leftRoute": "Doğrudan bağlantıya dönen uygulamalar: {{apps}}.",
+      "stackNeedsRouting": "Önce Yönlendirme'yi açın."
     }
   },
   "apps": {
@@ -1210,7 +1263,8 @@
     "agy": "Antigravity",
     "omp": "Oh My Pi",
     "copilot": "Copilot CLI",
-    "workbuddy": "WorkBuddy"
+    "workbuddy": "WorkBuddy",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -1821,10 +1875,6 @@
     "quickSetModels": "Hızlı Ayar",
     "quickSetSuccess": "Tüm rollere uygulanan model adı",
     "advancedOptionsToggle": "Gelişmiş Seçenekler",
-    "categoryOfficial": "Resmi",
-    "categoryCnOfficial": "Açık Kaynak Resmi",
-    "categoryAggregation": "Birleştirme",
-    "categoryThirdParty": "Üçüncü Taraf",
     "fetchModels": "Modelleri Getir",
     "fetchingModels": "Getiriliyor...",
     "searchModelPlaceholder": "Modelleri ara...",
@@ -2054,6 +2104,7 @@
     "promptCacheRoutingDisabled": "Devre dışı",
     "promptCacheRoutingHint": "Otomatik: prompt_cache_key'i yalnızca bilinen uyumlu yukarı akışlara gönder. Açık: diğer uyumlu ağ geçitleri için. Kapalı: Bilinmeyen alanları reddeden katı ağ geçitlerinden 400'lerden kaçının.",
     "contextWindow1M": "1 Milyon Bağlam Penceresi",
+    "contextWindow500K": "500 Bin Bağlam Penceresi",
     "autoCompactLimit": "Otomatik Sıkıştırma Limiti",
     "defaultModelLabel": "Varsayılan Model",
     "defaultModelPlaceholder": "örneğin gpt-6.2-sol",
@@ -2222,7 +2273,8 @@
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
       "google": "Google hesabıyla oturum açın",
-      "qoder": "Qoder hesabıyla oturum açın"
+      "qoder": "Qoder hesabıyla oturum açın",
+      "stepcode": "StepFun Step Plan hesabıyla oturum aç"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -3808,7 +3860,7 @@
     "prompts": "İstemler",
     "sessions": "Oturumlar",
     "apps": "Uygulamalar",
-    "appsTitle": "Uygulamalar: yükleyin, yükseltin, kenar çubuğunda hangilerinin gösterileceğini seçin",
+    "appsTitle": "Uygulamalar: yükleyin, yükseltin, hangilerinin etkin olacağını seçin",
     "appsHasUpdate": "Uygulamalar · güncellemeler mevcut",
     "settings": "Ayarlar",
     "settingsHasUpdate": "Ayarlar · yeni bir CC Switch sürümü mevcut",
@@ -3822,10 +3874,16 @@
   },
   "appsPage": {
     "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
+    "enableApp": "{{name}} uygulamasını etkinleştir",
+    "hiddenInSidebar": "Kenar çubuğundan gizlendi. Yeniden göstermek için tıklayın",
+    "appEnabled": "{{name}} etkinleştirildi",
+    "appDisabled": "{{name}} devre dışı bırakıldı",
+    "appDisabledDesc": "CC Switch yapılandırmasını artık okumaz ve yazmaz. Mevcut veriler ve yapılandırma dosyaları olduğu gibi kalır.",
+    "appDisabledRouteDesc": "Önce Yönlendirme modundan Doğrudan moda geri alındı. CC Switch yapılandırmasını artık okumaz ve yazmaz. Mevcut veriler ve yapılandırma dosyaları olduğu gibi kalır.",
     "lastChecked": "Son kontrol: {{time}}",
     "neverChecked": "Güncellemeler henüz kontrol edilmedi",
     "helpTitle": "Uygulamalar",
-    "helpBody": "Komut satırı uygulamalarını buradan yükleyip yükseltin ve kenar çubuğunda hangilerinin gösterileceğini seçin.",
+    "helpBody": "Komut satırı uygulamalarını buradan yükleyip yükseltin ve hangilerinin etkin olacağını seçin.",
     "checking": "Kontrol ediliyor…",
     "checkUpdates": "Güncellemeleri kontrol edin",
     "moreActions": "Daha fazla işlem",
@@ -3863,8 +3921,8 @@
     "sectionNotInstalled": "Yüklü değil · {{count}}",
     "dragHandle": "{{name}} öğesini yeniden sıralamak için sürükleyin",
     "columnVersion": "Sürüm",
-    "columnVisible": "Göster",
-    "visibleHelp": "Kapalıyken uygulama artık kenar çubuğunda, tepsi menüsünde, MCP / Skills uygulama sütunlarında veya İstemler ve Oturumlar'daki uygulama seçicilerde görünmez. Yalnızca gizlenir: sağlayıcıları, MCP sunucuları ve diğer ayarları yerinde kalır, kendi yapılandırma dosyalarına da dokunulmaz.",
+    "columnVisible": "Etkin",
+    "visibleHelp": "Kapalıyken CC Switch uygulamayı artık yönetmez: uygulama kenar çubuğunda, tepsi menüsünde, MCP / Skills uygulama sütunlarında veya İstemler ve Oturumlar'daki uygulama seçicilerde görünmez; CC Switch de yapılandırma dosyalarını okumaz ve yazmaz, oturum kullanımını içe aktarmaz. Sağlayıcıları, MCP sunucuları ve diğer verileri yerinde kalır, kendi yapılandırma dosyalarına da dokunulmaz; yeniden açtığınızda eşitleme sürer. Yönlendirme modundaki uygulama önce Doğrudan moda geri alınır.",
     "desktopHelp": "Claude Desktop için kullanılabilir yöntemleri görmek üzere Kur seçeneğini kullanın. CC Switch, uygulamaya yapılandırma dosyası üzerinden bağlanır.",
     "desktopUnsupported": "Bu sistemde desteklenmiyor",
     "desktopConnected": "Bağlı",
@@ -4056,7 +4114,9 @@
       "routeAndUse": "Yönlendirmeyi başlatın ve kullanın",
       "agyStackNoteMembers": "{{names}} toplam {{count}} model ekler; bunlar Antigravity model seçicisinde ccs- ön ekiyle görünür.",
       "agyStackNoteOtherProtocol": "{{names}} varsayılandan farklı bir protokol kullandığı için modelleri yayımlanmaz; listede kalırlar.",
-      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin."
+      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin.",
+      "needsRouteFeatureOff": "Yönlendirme şu anda kapalı. Devam ederseniz önce açılır.",
+      "turnOnRouteAndUse": "Yönlendirmeyi açın ve kullanın"
     },
     "help": {
       "title": "Bağlantı modları nasıl farklılık gösterir?",
@@ -4516,6 +4576,8 @@
     "piColumnTitle": "Pi ayrıca ~/.agents/skills konumunu da okur; bu nedenle işaretlenmemiş olsa bile bu yoldaki beceriler doğrudan kullanılabilir",
     "piHelpTitle": "Pi nasıl etkin olarak sayılır?",
     "piHelp": "Pi ayrıca ~/.agents/skills konumunu da okur; bu nedenle işaretlenmemiş olsa bile bu yoldaki beceriler doğrudan kullanılabilir.",
+    "stepcodeHelpTitle": "Step Code'un gerçekte yüklediği beceriler",
+    "stepcodeHelp": "Step Code ayrıca ~/.claude/skills ve ~/.agents/skills konumlarını da okur; bu nedenle burada işaretlenmemiş olsa bile bu klasörlerdeki beceriler kullanılabilir. Yüklenmelerini istemiyorsanız ~/.stepcode/config.toml dosyasının en üstüne şu satırı ekleyin: skills = [\"!**/.claude/skills/**\", \"!**/.agents/skills/**\"]",
     "pop": {
       "onlyApp": "Yalnızca {{app}}'de etkin olanları göster",
       "showAll": "Tüm Becerileri Göster"
@@ -4765,7 +4827,8 @@
       "claudeHelpTerminal": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü Ayarlar'da geçersiz kılınmış, bu yüzden kart değiştirmek Claude Code'un oturumunu değiştirmez. Resmi bir kartta hesap seçin ve karttaki Terminal aç seçeneğini kullanın.",
       "claudeHelpWsl": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü WSL'deyken henüz desteklenmiyor.",
       "claudeHelp": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Resmi bir Claude kartında hesap seçin: karta geçtiğinizde Claude Code'un oturumu hemen o hesaba değişir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın. Oturum belirteçleri bu bilgisayarda kalır; hiçbir zaman yüklenmez, yenilenmez veya oturumu kapatılmaz. İlk geçişte Claude Code'un o an oturum açtığı hesap kaydedilir; geçiş yapmak Remote Control'ü sonlandırır ve istem önbelleğini yeniden oluşturur.",
-      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -4832,6 +4895,8 @@
       "pasteLabel": "Yetkilendirme kodu veya geri çağırma URL'si",
       "pasteSubmit": "Gönder",
       "pasteSubmitted": "Gönderildi, oturum açma tamamlanıyor…",
+      "loginVerificationRequired": "Google önce bu hesabın doğrulanmasını istiyor, yeniden denemek işe yaramaz. Antigravity masaüstü uygulamasında bu hesapla oturum açın ya da terminalde agy login çalıştırıp verdiği bağlantıyı açın. Doğrulama bitince buraya dönüp \"Geçerli hesabı içe aktar\" düğmesine tıklayın.",
+      "loginFailedDetail": "agy hatası: {{detail}}",
       "pendingNoteDesktop": "agy CLI bulunamadı — masaüstü uygulaması girişine geçildi: eklenecek hesapla Antigravity masaüstü uygulamasında oturum açın (mevcut oturum etkilenmez). Tamamlandığında buraya otomatik eklenir. Aynı hesapla yeniden oturum açmak yeni hesap sayılmaz; önce masaüstü uygulamasında çıkış yapın.",
       "reopenTerminal": "Terminali yeniden aç",
       "openDesktop": "Antigravity'yi aç",
@@ -4937,6 +5002,22 @@
       "dragHandle": "{{service}} sırasını değiştir",
       "toggleLabel": "{{service}} göster",
       "allHidden": "Tüm hizmetler gizlendi. Tekrar göstermek için Özelleştir seçeneğini kullanın."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan bölgesi",
+      "regionCn": "Step Plan (Çin)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Oturum süresi doldu, yeniden oturum açın",
+      "imported": "{{login}} eklendi.",
+      "uncollected": "Step Code, {{login}} olarak oturum açmış ancak bu listede henüz yok.",
+      "importCurrent": "Mevcut hesabı ekle",
+      "platformSignIn": "Step Code, Step Platform veya API anahtarıyla oturum açmış. Kayıtlı bir Step Plan hesabına geçmeden önce Step Code'dan çıkış yapın.",
+      "invalid": "CC Switch, Step Code oturumunu okuyamadı veya tanıyamadı. Hesap değiştirmeden önce Step Code'daki oturumu kontrol edin.",
+      "statusLoadFailed": "Step Code hesapları okunamadı. Tekrar deneyin.",
+      "empty": "Henüz Step Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya Step Code'un oturum açtığı hesabı ekleyin.",
+      "current": "Step Code tarafından kullanılıyor",
+      "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır.",
+      "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda tutulur ve senkronize edilmez. Başka bir bilgisayarda hesapları tekrar ekleyin."
     }
   },
   "kimi": {
@@ -5257,6 +5338,46 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "Henüz API anahtarı sağlayıcısı yok",
+      "description": "Ön ayar veya özel sağlayıcı eklemek için sağ üstteki + düğmesini kullanın."
+    },
+    "provider": {
+      "enabled": "Step Code içinde etkinleştirildi",
+      "enableFailed": "Sağlayıcı Step Code içinde etkinleştirilemedi",
+      "removed": "Step Code içinden kaldırıldı"
+    },
+    "current": {
+      "readFailed": "Step Code sağlayıcı yapılandırması okunamadı",
+      "stateUnavailableHint": "Step Code yapılandırması okunana kadar sağlayıcı değişiklikleri devre dışıdır."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code yapılandırması 1 MiB sınırını aşıyor.",
+      "externalChange": "Step Code yapılandırması dışarıdan değiştirildi. Yenileyip tekrar deneyin.",
+      "invalidMcp": "Step Code MCP TOML geçersiz. ~/.stepcode/config.toml içindeki [mcp_servers] bölümünü kontrol edin.",
+      "invalidJson": "Geçersiz Step Code models.json. Kök ve providers birer JSON nesnesi olmalıdır.",
+      "invalidProvider": "Geçersiz Step Code sağlayıcısı. Gerekli alanları, API biçimini ve alan türlerini kontrol edin.",
+      "duplicateProvider": "Bu Step Code sağlayıcı anahtarı zaten var.",
+      "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
+      "unavailableDefaultModel": "Step Code bu model kimliği için yerleşik hesabı kullanır. Varsayılan model olarak başka bir model seçin.",
+      "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
+      "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
+    },
+    "official": {
+      "presetName": "Step Plan (Resmi Hesap)",
+      "accountDeleted": "Bu hesap Auth Center'dan kaldırıldı",
+      "accountDeletedChip": "Hesap kaldırıldı",
+      "unbound": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın",
+      "statusLoading": "Hesaplar yükleniyor…",
+      "expired": "Bu hesabın oturumu sona erdi. Etkinleştirmeden önce Yetkilendirme Merkezi'nde yeniden oturum açın.",
+      "switching": "Değiştiriliyor…",
+      "switched": "Step Code artık {{name}} hesabıyla oturum açtı.",
+      "switchFailed": "Geçiş yapılamadı: {{error}}",
+      "removeHint": "Step Code aynı anda yalnızca bir aktif Step Plan hesabı kullanır. Değiştirmek için başka bir karta geçin.",
+      "noSubscription": "Kullanılabilir Step Plan kotası yok"
     }
   }
 }

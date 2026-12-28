@@ -34,7 +34,10 @@ import {
   routeSwitchNeedsRestart,
   routeSwitchNotification,
 } from "@/utils/routeSwitchNotification";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translatePiProviderMutationError,
+} from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
@@ -487,7 +490,7 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode / Qoder)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder / Step Code)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
@@ -505,8 +508,10 @@ export function useProviderActions(
             { closeButton: true },
           );
         } catch (error) {
+          const raw = extractErrorMessage(error);
           toast.error(
-            extractErrorMessage(error) ||
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
               t("notifications.openclawDefaultModelSetFailed", {
                 defaultValue: "设置默认模型失败",
               }),
@@ -516,6 +521,30 @@ export function useProviderActions(
             queryKey: ["providers", "qoder"],
           });
           await providersApi.updateTrayMenu().catch(() => {});
+        }
+        return;
+      }
+      if (activeApp === "stepcode") {
+        try {
+          await piApi.setStepcodeDefaultModel(provider.id, modelId ?? null);
+          await queryClient.invalidateQueries({
+            queryKey: ["stepcode", "currentState"],
+          });
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          const raw = extractErrorMessage(error);
+          toast.error(
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
         }
         return;
       }

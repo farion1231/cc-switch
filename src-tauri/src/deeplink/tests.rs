@@ -230,7 +230,16 @@ fn parse_rejects_malformed_and_unsupported_deeplinks() {
 
 #[test]
 fn parse_provider_deeplink_requires_model_for_model_mandatory_apps() {
-    for app in ["pi", "mcode", "kimi", "dsh", "omp", "workbuddy", "zcode"] {
+    for app in [
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "omp",
+        "workbuddy",
+        "zcode",
+        "stepcode",
+    ] {
         let request = parse_deeplink_url(&provider_link(app, None))
             .unwrap_or_else(|err| panic!("{app} link should parse: {err}"));
         assert_eq!(request.app.as_deref(), Some(app));
@@ -319,6 +328,7 @@ fn parse_prompt_deeplink_parses_fields_and_supported_apps() {
         "pi",
         "mcode",
         "copilot",
+        "stepcode",
     ] {
         let request = parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=prompt&app={app}&name=Rules&content={content_b64}"
@@ -1125,6 +1135,14 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("zcode", "kind", Some("openai_chat"), "openai-compatible"),
         ("zcode", "kind", Some("openai_responses"), "openai"),
         ("zcode", "kind", None, "openai-compatible"),
+        ("stepcode", "api", Some("anthropic"), "anthropic-messages"),
+        (
+            "stepcode",
+            "api",
+            Some("openai_responses"),
+            "openai-responses",
+        ),
+        ("stepcode", "api", None, "openai-completions"),
     ] {
         let provider = build_from_link(app, format);
         assert_eq!(
@@ -1169,6 +1187,7 @@ fn test_api_format_rejects_unknown_values_and_unsupported_apps() {
         ("dsh", "gemini_native"),
         ("workbuddy", "anthropic"),
         ("workbuddy", "openai_responses"),
+        ("stepcode", "gemini_native"),
     ] {
         let err = parse_deeplink_url(&provider_link(app, Some(format)))
             .expect_err("unsupported apiFormat must be rejected while parsing");
@@ -1864,6 +1883,15 @@ fn additive_links_build_each_apps_minimal_card() {
             "models": [{"id": "example-model", "name": "example-model"}],
         })
     );
+    assert_eq!(
+        build_from_link("stepcode", Some("anthropic")).settings_config,
+        json!({
+            "baseUrl": "https://api.example.com/v1",
+            "apiKey": "sk-test",
+            "api": "anthropic-messages",
+            "models": [{"id": "example-model", "name": "example-model"}],
+        })
+    );
     for (format, expected) in [
         (None, "openai"),
         (Some("anthropic"), "anthropic"),
@@ -1907,6 +1935,7 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
         .set("DSH_HOME", &dsh_home)
         .set("KIMI_CODE_HOME", home.path().join("kimi"));
     let _omp_agent = crate::omp_config::test_support::TestAgentDir::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
     std::fs::create_dir_all(home.path().join(".zcode")).unwrap();
 
     // 名字带中文和下划线，检验 id 满足各家的 ASCII slug key 规则
@@ -1991,6 +2020,39 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
     let node = &crate::omp_config::get_providers().unwrap()[&id];
     assert_eq!(node["api"], "openai-responses");
     assert_eq!(node["models"][0]["id"], "example-model");
+
+    // Step Code
+    let (state, id) = import("stepcode", Some("openai_responses"));
+    assert!(state
+        .db
+        .get_provider_by_id(&id, &AppType::StepCode)
+        .unwrap()
+        .is_some());
+    let node = &crate::stepcode_config::get_providers().unwrap()[&id];
+    assert_eq!(node["api"], "openai-responses");
+    assert_eq!(node["baseUrl"], "https://api.example.com/v1");
+    assert_eq!(node["models"][0]["id"], "example-model");
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_provider_deeplink_allows_step_display_name_with_slug_uuid_id() {
+    let _home = TempUserHome::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    for display_name in ["step", "STEP", "Step"] {
+        let url = provider_link("stepcode", None)
+            .replace("name=Example", &format!("name={display_name}"));
+        let request = parse_deeplink_url(&url)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should parse: {err}"));
+        let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
+        let id = super::import_provider_from_deeplink(&state, request)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"));
+        assert!(id.starts_with("step-"), "{display_name}: {id}");
+        assert_ne!(id, "step", "{display_name}: {id}");
+        assert!(crate::stepcode_config::get_providers()
+            .unwrap()
+            .contains_key(&id));
+    }
 }
 
 #[test]
@@ -2200,4 +2262,204 @@ fn zcode_link_takes_endpoint_and_key_from_config() {
     );
     assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
     assert_eq!(flat["options"]["apiKey"], "sk-link");
+}
+
+#[test]
+fn codex_link_model_catalog_import_precedence_and_validation() {
+    // 1. 仅带 modelCatalog（地址和 Key 在 URL 参数）：不被误当成 TOML，第一项成为默认 model
+    let catalog_only = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["high", "low"],
+                    "defaultReasoningLevel": "high",
+                    "supportsParallelToolCalls": true,
+                    "baseInstructions": "must-not-be-imported-from-link"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "display_name": "DeepSeek V4 Pro",
+                    "context_window": 1000000,
+                    "reasoning_levels": ["medium", "max"]
+                },
+                {
+                    "model": "glm-5.3",
+                    "displayName": "Duplicate Ignored"
+                }
+            ]
+        }
+    });
+    let req = DeepLinkImportRequest {
+        version: "v1".to_string(),
+        resource: "provider".to_string(),
+        app: Some("codex".to_string()),
+        name: Some("Zoy Relay".to_string()),
+        endpoint: Some("https://api.relay.example/v1".to_string()),
+        api_key: Some("sk-link".to_string()),
+        config: Some(BASE64_STANDARD.encode(catalog_only.to_string())),
+        config_format: Some("json".to_string()),
+        ..Default::default()
+    };
+    let merged = parse_and_merge_config(&req).expect("catalog-only config merges");
+    assert_eq!(merged.model.as_deref(), Some("glm-5.3"));
+    let settings = build_provider_from_request(&AppType::Codex, &merged)
+        .expect("build codex provider")
+        .settings_config;
+    assert_eq!(row_config(&settings)["model"].as_str(), Some("glm-5.3"));
+    assert_eq!(
+        settings["modelCatalog"],
+        json!({
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "supportsParallelToolCalls": true,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["low", "high"],
+                    "defaultReasoningLevel": "high"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "displayName": "DeepSeek V4 Pro",
+                    "contextWindow": 1000000,
+                    "reasoningLevels": ["medium", "max"]
+                }
+            ]
+        })
+    );
+    assert!(
+        !settings.to_string().contains("must-not-be-imported"),
+        "untrusted links must not inject hidden baseInstructions"
+    );
+
+    // 2. URL 参数 model 在目录中排第二：整条记录（含能力声明）挪到第一行
+    let mut pick_second = req.clone();
+    pick_second.model = Some("deepseek-v4-pro".to_string());
+    let second_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&pick_second).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        row_config(&second_settings)["model"].as_str(),
+        Some("deepseek-v4-pro")
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["model"],
+        "deepseek-v4-pro"
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["contextWindow"],
+        1000000
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][1]["model"],
+        "glm-5.3"
+    );
+
+    // 3. URL 参数 model 不在目录列表中：作为第一行补入目录
+    let mut extra_default = req.clone();
+    extra_default.model = Some("kimi-k3.1-pro".to_string());
+    let extra_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&extra_default).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"][0],
+        json!({ "model": "kimi-k3.1-pro" })
+    );
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // 4. 空列表不写 modelCatalog，与无目录链接保持一致
+    let empty_settings = import_codex_with_config(
+        json!({ "modelCatalog": { "models": [] } }),
+        Some("https://api.relay.example/v1"),
+        Some("gpt-5-codex"),
+    )
+    .unwrap();
+    assert!(empty_settings.get("modelCatalog").is_none());
+
+    // 5. 非法结构在确认框预览（parse_and_merge_config）阶段即拒绝
+    for bad in [
+        json!({ "modelCatalog": "invalid" }),
+        json!({ "modelCatalog": {} }),
+        json!({ "modelCatalog": { "models": ["glm-5.3"] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "   " }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "bad\nmodel" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "ccs-reserved/m" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "contextWindow": 0 }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "inputModalities": ["video"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["turbo"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["low"], "defaultReasoningLevel": "high" }] } }),
+    ] {
+        let bad_req = DeepLinkImportRequest {
+            config: Some(BASE64_STANDARD.encode(bad.to_string())),
+            ..req.clone()
+        };
+        assert!(
+            parse_and_merge_config(&bad_req).is_err(),
+            "expected merge rejection for {bad}"
+        );
+    }
+}
+
+#[test]
+fn codex_link_reasoning_effort_follows_the_default_model() {
+    let effort = |models: serde_json::Value, model: Option<&str>| {
+        let settings = import_codex_with_config(
+            json!({ "modelCatalog": { "models": models } }),
+            Some("https://api.relay.example/v1"),
+            model,
+        )
+        .unwrap();
+        row_config(&settings)["model_reasoning_effort"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let low_medium = json!({ "model": "a", "reasoningLevels": ["low", "medium"] });
+    let max_by_default = json!({
+        "model": "b",
+        "reasoningLevels": ["low", "high", "max"],
+        "defaultReasoningLevel": "max"
+    });
+
+    assert_eq!(effort(json!([max_by_default]), None), "max");
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "defaultReasoningLevel": "low" }]),
+            None
+        ),
+        "low"
+    );
+    // 档位里没有 high：用声明的最高一档，不能发模型不支持的等级
+    assert_eq!(effort(json!([low_medium]), None), "medium");
+    // 没声明默认等级：沿用 high
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "reasoningLevels": ["low", "high", "max"] }]),
+            None
+        ),
+        "high"
+    );
+    assert_eq!(effort(json!([{ "model": "a" }]), None), "high");
+    // 跟着 URL 选中的默认模型走，不看原来的第一行
+    assert_eq!(
+        effort(json!([low_medium, max_by_default]), Some("b")),
+        "max"
+    );
 }
