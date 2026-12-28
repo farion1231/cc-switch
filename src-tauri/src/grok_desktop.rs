@@ -54,11 +54,6 @@ pub fn cursor_mcp_path() -> PathBuf {
     cursor_dot_dir().join("mcp.json")
 }
 
-/// `~/.cursor/skills`
-pub fn cursor_skills_dir() -> PathBuf {
-    cursor_dot_dir().join("skills")
-}
-
 /// `~/.cursor/plugins`
 pub fn cursor_plugins_dir() -> PathBuf {
     cursor_dot_dir().join("plugins")
