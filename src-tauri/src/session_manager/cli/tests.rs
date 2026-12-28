@@ -1464,10 +1464,10 @@ fn search_reuses_a_full_sync_less_than_a_minute_old() {
     });
     let scans = fx.scans.get();
 
-    // 59 秒前：不同步、不扫描；只读判断，不取写入权，别的写者占着租约也不等
+    // 30 秒前（离 60 秒的界限留足余量，慢机器上也不会过期）：不同步、不扫描；只读判断，不取写入权，别的写者占着租约也不等
     fx.set_state(
         super::super::schema::CONTENT_SYNCED_AT,
-        ownership::now_ms() - 59_000,
+        ownership::now_ms() - 30_000,
     );
     let lease = fx.hold_lease();
     let started = Instant::now();
