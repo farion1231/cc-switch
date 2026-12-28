@@ -182,7 +182,7 @@ export function CodexAuthSettings({
         title={t("confirm.unifyCodexHistory.title")}
         message={t("confirm.unifyCodexHistory.message")}
         checkboxLabel={t("confirm.unifyCodexHistory.migrateExisting")}
-        // 新版 Codex 会锁住留在官方组的会话，默认勾上迁入
+        // 留在官方组的会话续聊时仍走官方，不跟着切换，默认勾上迁入
         checkboxDefaultChecked
         confirmText={t("confirm.unifyCodexHistory.confirm")}
         variant="info"

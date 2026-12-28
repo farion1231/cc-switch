@@ -16,6 +16,7 @@ const renderExit = (
     app: "claude",
     state: { kind: "exit" },
     active: "route",
+    routingOn: true,
     providers: [provider("kimi", "Kimi"), provider("deepseek", "DeepSeek")],
     directId: "kimi",
     eligibleIds: ["kimi", "deepseek"],

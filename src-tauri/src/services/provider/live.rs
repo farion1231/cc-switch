@@ -1,6 +1,6 @@
 //! Live 配置的读取、首次导入和按模式分发的写入。
 //!
-//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build）的客户端文件只经写入引擎写
+//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build、Antigravity）的客户端文件只经写入引擎写
 //! （`*_direct.rs`），这里只负责分发；Claude Desktop 和累加式应用仍在这里写。
 
 use std::sync::Arc;
@@ -39,6 +39,7 @@ pub(crate) fn provider_exists_in_live_config(
         AppType::Mcode => crate::mcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
+        AppType::StepCode => crate::stepcode_config::provider_exists(provider_id),
         AppType::Codebuddy => crate::codebuddy_config::provider_key_exists(provider_id),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
         AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
@@ -59,7 +60,7 @@ pub(crate) fn provider_exists_in_live_config(
 
 /// 只从累加式应用的 live 配置里删掉这家供应商的条目，不动 DB。
 ///
-/// Pi、Omp、Kimi、DSH、Copilot 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
+/// Pi、Omp、Kimi、DSH、Copilot、Qoder 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
 /// 这里之前就分流了；切换式应用没有按标识存的条目。这些应用都报错，不静默跳过。
 pub(crate) fn remove_provider_from_live(
     app_type: &AppType,
@@ -84,6 +85,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Agy
         | AppType::Omp
         | AppType::Qoder
+        | AppType::StepCode
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -365,6 +367,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
+        | AppType::StepCode
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -450,7 +453,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::StepCode => Ok(settings.clone()),
     }
 }
 
@@ -844,6 +848,11 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "Oh My Pi providers use the Oh My Pi provider service".to_string(),
             ));
         }
+        AppType::StepCode => {
+            return Err(AppError::InvalidInput(
+                "Step Code providers use the Step Code provider service".to_string(),
+            ));
+        }
         AppType::Copilot => {
             return Err(AppError::Config(
                 "GitHub Copilot CLI providers are written through the Copilot provider service"
@@ -860,6 +869,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
 /// Used for OpenCode and other additive mode applications.
 fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<(), AppError> {
     let providers = state.db.get_all_providers(app_type)?;
+    // WorkBuddy 两个版本共用卡片，库里的「已添加」标记不分版本：只刷新当前版本 models.json
+    // 里已有的卡，否则只在另一版添加过的卡会连 Key 一起写进当前版本。
+    let workbuddy_added = if *app_type == AppType::WorkBuddy {
+        Some(crate::workbuddy_config::get_providers()?)
+    } else {
+        None
+    };
     let mut synced_count = 0usize;
     // 一家写失败不拦其余各家（逐家写入是幂等的），但失败要报给调用方，不能当成功。
     let mut failures = Vec::new();
@@ -870,6 +886,12 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
             .as_ref()
             .and_then(|meta| meta.live_config_managed)
             == Some(false)
+        {
+            continue;
+        }
+        if workbuddy_added
+            .as_ref()
+            .is_some_and(|added| !added.contains_key(&provider.id))
         {
             continue;
         }
@@ -919,7 +941,19 @@ pub(crate) enum LiveSyncOutcome {
     /// 按直连投影写了 live。
     WroteLive,
     /// 应用在代理模式：live 是代理契约，没有按直连写。
-    ProxyMode,
+    ProxyMode { client_config_changed: bool },
+}
+
+impl LiveSyncOutcome {
+    pub(crate) fn client_config_changed(self) -> bool {
+        matches!(
+            self,
+            Self::WroteLive
+                | Self::ProxyMode {
+                    client_config_changed: true
+                }
+        )
+    }
 }
 
 /// 把 `provider` 同步到 live，按应用的模式处理：
@@ -939,11 +973,13 @@ pub(crate) fn sync_live_for_provider_respecting_mode(
     prev: Option<&Provider>,
 ) -> Result<LiveSyncOutcome, AppError> {
     if crate::mode::current::is_proxy(app_type) {
-        futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
-            state, app_type, provider,
-        ))
+        let client_config_changed = futures::executor::block_on(
+            crate::mode::controller::resync_saved_row_locked(state, app_type, provider),
+        )
         .map_err(AppError::Message)?;
-        return Ok(LiveSyncOutcome::ProxyMode);
+        return Ok(LiveSyncOutcome::ProxyMode {
+            client_config_changed,
+        });
     }
     if matches!(app_type, AppType::Claude) {
         super::claude_direct::reapply(state.db.as_ref(), prev.or(Some(provider)), provider)?;
@@ -962,6 +998,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<Option<LiveSyncOutcome>, AppError> {
+    if !crate::scope::app_enabled(app_type) {
+        return Ok(None);
+    }
     let _switch_guard = crate::mode::controller::lock_settled_blocking(state, app_type)?;
     let current_id = match crate::mode::current::provider_for(
         &state.db,
@@ -989,6 +1028,9 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
 /// id would hide a managed node the profile may already carry. It only fails while some profile
 /// is actually waiting, so it can't break every later sync.
 pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> {
+    if !crate::scope::app_enabled(&AppType::Dsh) {
+        return Ok(());
+    }
     let provider_rows = state.db.get_provider_rows(&AppType::Dsh)?;
     let server_rows = state.db.get_mcp_server_rows()?;
     let dsh_server_ids = state.db.mcp_server_ids_enabled_for(&AppType::Dsh)?;
@@ -1040,7 +1082,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Sync providers based on mode
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if matches!(
             app_type,
             AppType::Pi
@@ -1051,6 +1093,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Codebuddy
                 | AppType::Copilot
                 | AppType::Qoder
+                | AppType::StepCode
         ) {
             continue;
         }
@@ -1077,7 +1120,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     }
 
     // Skill sync
-    for app_type in AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if let Err(e) = crate::services::skill::SkillService::sync_to_app(&state.db, &app_type) {
             log::warn!("同步 Skill 到 {app_type:?} 失败: {e}");
             failures.push(format!("skill/{}: {e}", app_type.as_str()));
@@ -1221,6 +1264,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::Agy => crate::agy_config::read_live_settings(),
         AppType::Omp => Err(AppError::InvalidInput(
             "Oh My Pi providers are read from Oh My Pi's native models file".to_string(),
+        )),
+        AppType::StepCode => Err(AppError::InvalidInput(
+            "Step Code providers are read from Step Code's native models file".to_string(),
         )),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
     }
@@ -1369,7 +1415,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => {
+        | AppType::Qoder
+        | AppType::StepCode => {
             unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };
@@ -1468,6 +1515,21 @@ pub fn should_import_default_config_on_startup(
     }
 
     Ok(!state.db.has_any_provider_for_app(app_type)?)
+}
+
+/// 应用刚启用时要不要从 live 导入 `default`：还没有当前供应商就导。
+///
+/// 比启动时宽：没选的应用在首启时也会播种官方卡，「已经有供应商」不代表导入过。已经有当前
+/// 供应商的（停用前就在用，包括用官方卡的）不导，免得多出一张卡、还把当前那家换掉。用户自己
+/// 加过供应商的由 [`import_default_config`] 跳过。
+pub(crate) fn should_import_default_config_on_enable(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<bool, AppError> {
+    use crate::mode::current::{provider_for, Purpose};
+
+    Ok(imports_default_config(app_type)
+        && provider_for(&state.db, app_type, Purpose::Direct)?.is_none())
 }
 
 /// Remove an OpenCode provider from the live configuration
@@ -1606,18 +1668,15 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
-        let name = settings_config
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| id.clone());
-
         if existing_ids.contains(&id) {
             match state.db.get_provider_by_id(&id, &AppType::ZCode) {
                 Ok(Some(existing)) => {
                     // 字段级合并：只覆盖 ZCode 原生配置里真正存在的字段，
                     // 保留用户在 CC Switch 里改过的其余内容（如 notes、category）。
                     let merged = merge_zcode_settings(&existing.settings_config, &settings_config);
+                    let name = zcode_renamed_in_live(&existing.settings_config, &settings_config)
+                        .unwrap_or(&existing.name)
+                        .to_owned();
                     if existing.settings_config != merged || existing.name != name {
                         let mut provider = existing;
                         provider.name = name;
@@ -1640,6 +1699,9 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             continue;
         }
 
+        let name = zcode_display_name(&settings_config)
+            .unwrap_or(&id)
+            .to_owned();
         let mut provider = Provider::with_id(id.clone(), name, settings_config, None);
         provider.meta = Some(crate::provider::ProviderMeta {
             live_config_managed: Some(true),
@@ -1656,6 +1718,21 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
     }
 
     Ok(imported + updated)
+}
+
+/// ZCode 里显示的名称（规则的 `providerName`）。可以不填，和 CC Switch 的卡片名是两回事。
+fn zcode_display_name(settings: &Value) -> Option<&str> {
+    settings
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// 用户在 ZCode 里改过的新名称。没填，或者还是上次写进去的那个，都返回 None：
+/// 这时卡片名归 CC Switch，不能拿标识或旧名称盖掉。
+fn zcode_renamed_in_live<'a>(current: &Value, live: &'a Value) -> Option<&'a str> {
+    zcode_display_name(live).filter(|name| zcode_display_name(current) != Some(*name))
 }
 
 /// 把 live 里的字段合并进已有配置：live 有的一律以 live 为准，

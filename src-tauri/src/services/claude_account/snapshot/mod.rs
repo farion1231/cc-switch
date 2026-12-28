@@ -178,6 +178,20 @@ pub fn credential_plan(secret: &store::Secret) -> crate::services::claude_accoun
     creds::credential_plan(secret)
 }
 
+/// 一份登录的套餐，带上同一槽位 `.claude.json`（`profile`）里 Claude Code 缓存的服务器显示名。
+/// 资料认不出是这份登录的号（和切换时认人同一个判断：有账号、组织和凭据对得上）时不带，
+/// 免得把别的号的套餐名安到它头上。
+pub fn login_plan(
+    secret: &store::Secret,
+    profile: Option<&serde_json::Value>,
+) -> crate::services::claude_account::AccountPlan {
+    let mut plan = creds::credential_plan(secret);
+    if matches!(creds::owner_of(Some(secret), profile), Ok(Some(_))) {
+        plan.display_name = profile.and_then(identity::plan_display_name);
+    }
+    plan
+}
+
 /// 账号目录里的登录记的套餐；读不到凭据时为 `None`。
 pub fn dir_plan(config_dir: &Path) -> Option<crate::services::claude_account::AccountPlan> {
     let secret = store::platform_store()

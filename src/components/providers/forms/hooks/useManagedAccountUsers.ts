@@ -21,6 +21,7 @@ const AUTH_PROVIDER_APPS: Record<
   grokbuild_desktop_account: ["grokbuild"],
   workbuddy_account: ["workbuddy"],
   codebuddy_oauth: ["codebuddy"],
+  stepcode_oauth: ["stepcode"],
 };
 
 /**

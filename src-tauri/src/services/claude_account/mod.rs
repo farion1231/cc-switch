@@ -201,6 +201,10 @@ pub struct AccountPlan {
     pub subscription_type: Option<String>,
     /// 如 `default_claude_max_5x`、`default_claude_max_20x`
     pub rate_limit_tier: Option<String>,
+    /// 同一份登录的 `.claude.json` 里 Claude Code 缓存的服务器套餐显示名（见
+    /// [`identity::plan_display_name`]）。目前只有默认登录的套餐带它（[`snapshot::login_plan`]）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 /// 把从凭据读到的套餐记进账号（尽力而为）：账号列表靠它显示套餐。凭据里没写套餐时不动原记录。
@@ -520,10 +524,6 @@ impl ClaudeAccountManager {
             self.discard_dir(&data.local_id).await;
         }
         Ok(removed.into_iter().map(|(key, _)| key).collect())
-    }
-
-    pub fn data_dir(&self) -> &Path {
-        &self.data_dir
     }
 
     async fn discard_dir(&self, local_id: &str) {

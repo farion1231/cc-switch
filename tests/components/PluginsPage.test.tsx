@@ -1377,6 +1377,37 @@ describe("PluginsPage", () => {
     );
   });
 
+  it("explains that GitHub-installed Antigravity plugins must be updated from their source", async () => {
+    m.listInstalled.mockResolvedValue([
+      plugin({
+        id: "ponytail",
+        name: "ponytail",
+        displayName: "Ponytail",
+        marketplace: "",
+        scope: null,
+      }),
+    ]);
+    m.update.mockRejectedValue("PLUGIN_UPDATE_UNSUPPORTED_SOURCE");
+    renderPage({ apps: ["agy"] });
+
+    await screen.findByText("Ponytail");
+    await userEvent.click(
+      screen.getByRole("button", { name: "pluginsPage.moreActions" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "pluginsPage.update" }),
+    );
+    await waitFor(() =>
+      expect(m.toastError).toHaveBeenCalledWith(
+        "pluginsPage.toast.updateFailed",
+        expect.objectContaining({
+          description: "pluginsPage.toast.updateUnsupportedSource",
+        }),
+      ),
+    );
+    expect(m.toastSuccess).not.toHaveBeenCalled();
+  });
+
   it("keeps newly installed Antigravity plugins disabled and prompts /plugin when MCP configuration is required", async () => {
     m.listInstalled.mockResolvedValue([]);
     m.listCatalog.mockResolvedValue([

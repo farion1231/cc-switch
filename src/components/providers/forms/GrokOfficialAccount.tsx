@@ -1,43 +1,17 @@
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "lucide-react";
 import type { ManagedAuthAccount } from "@/lib/api/auth";
+import { ManagedBoundAccountLine } from "./shared/ManagedBoundAccountLine";
 import {
   ManagedAccountSelect,
-  ManagedBoundAccountLine,
   useManagedAccounts,
 } from "./shared/ManagedAccountSelect";
 
-interface GrokAccountSelectProps {
+interface GrokDesktopAccountSelectProps {
   value: string | null;
   onChange: (accountId: string | null, account?: ManagedAuthAccount) => void;
-  /** 打开授权中心添加或管理 xAI 账号 */
+  /** 打开授权中心添加或管理桌面端账号 */
   onManageAccounts?: () => void;
-}
-
-/** Grok 官方卡的登录方式：授权中心的 xAI 账号，或跟随 Grok CLI 登录（~/.grok/auth.json，不绑号）。 */
-export function GrokAccountSelect(props: GrokAccountSelectProps) {
-  const { t } = useTranslation();
-  return (
-    <ManagedAccountSelect
-      {...props}
-      authProvider="xai_oauth"
-      labels={{
-        follow: t("provider.form.grokAccount.default", {
-          defaultValue: "跟随 Grok CLI 登录",
-        }),
-        followDescription: t("provider.form.grokAccount.defaultDescription", {
-          defaultValue: "账号会随 Grok CLI 当前登录变化",
-        }),
-        manage: t("provider.form.grokAccount.manage", {
-          defaultValue: "添加或管理 xAI 账号",
-        }),
-      }}
-      help={t("provider.form.grokAccount.help", {
-        defaultValue:
-          "切到这张卡后，Grok CLI 的登录（~/.grok/auth.json）会换成选中的账号；原来登录的号会先收进授权中心，切回「跟随 Grok CLI 登录」的卡时还原。",
-      })}
-    />
-  );
 }
 
 function DesktopAccountHint({ accountId }: { accountId: string }) {
@@ -125,7 +99,7 @@ export function GrokDesktopBoundAccountLine({
 }
 
 /** Grok 官方卡可选联动的 Grok Build Desktop 登录快照 */
-export function GrokDesktopAccountSelect(props: GrokAccountSelectProps) {
+export function GrokDesktopAccountSelect(props: GrokDesktopAccountSelectProps) {
   const { t } = useTranslation();
   return (
     <ManagedAccountSelect

@@ -24,7 +24,8 @@ export interface DeepLinkImportRequest {
     | "dsh"
     | "omp"
     | "workbuddy"
-    | "zcode";
+    | "zcode"
+    | "stepcode";
   name?: string;
   enabled?: boolean;
 
@@ -40,6 +41,7 @@ export interface DeepLinkImportRequest {
   haikuModel?: string;
   sonnetModel?: string;
   opusModel?: string;
+  fableModel?: string;
   /** 接口格式，后端按应用换算成各自的字段 */
   apiFormat?:
     | "anthropic"

@@ -1,6 +1,8 @@
 //! 更新检测：目录哈希、检查与执行更新、本地元数据刷新。
 
+use super::update_fetch::{CheckedRepo, FetchedRepo, RemoteHashes};
 use super::*;
+use futures::StreamExt;
 
 impl SkillService {
     // ========== 更新检测 ==========
@@ -81,6 +83,9 @@ impl SkillService {
 
     /// Pi copy 部署的破坏性操作需要比较完整目录树，不能沿用更新检测哈希：
     /// 隐藏文件、空目录或文件类型变化都意味着用户已修改原生目录。
+    /// 但运行 Python 类 Skill 生成的普通字节码缓存（`*.pyc` 普通文件与仅含 `*.pyc`
+    /// 普通文件的 `__pycache__` 真实目录）不属于用户改动，需容忍（同 #7772），同时保留对
+    /// `__pycache__` 内非 `.pyc` 文件、子目录及同名符号链接/目录联接的保护。
     pub(super) fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -113,6 +118,22 @@ impl SkillService {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
+    fn is_pure_pycache_dir(dir: &Path) -> Result<bool> {
+        for entry in
+            fs::read_dir(dir).with_context(|| format!("读取目录失败: {}", dir.display()))?
+        {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            let is_pyc_file =
+                file_type.is_file() && name.to_str().is_some_and(|text| text.ends_with(".pyc"));
+            if !is_pyc_file {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn collect_tree_entries(current: &Path, entries: &mut Vec<PathBuf>) -> Result<()> {
         for entry in
             fs::read_dir(current).with_context(|| format!("读取目录失败: {}", current.display()))?
@@ -120,6 +141,16 @@ impl SkillService {
             let entry = entry?;
             let path = entry.path();
             let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            // 仅忽略普通 Python 字节码缓存文件，目录或符号链接同名条目仍参与校验。
+            if file_type.is_file() && name.to_str().is_some_and(|text| text.ends_with(".pyc")) {
+                continue;
+            }
+            // 仅当 `__pycache__` 是真实目录且内部只含普通 `*.pyc` 文件时忽略；
+            // 若里面存在用户文件、子目录或符号链接，则保留整个目录参与归属校验。
+            if file_type.is_dir() && name == "__pycache__" && Self::is_pure_pycache_dir(&path)? {
+                continue;
+            }
             entries.push(path.clone());
             if file_type.is_dir() {
                 Self::collect_tree_entries(&path, entries)?;
@@ -184,11 +215,15 @@ impl SkillService {
     /// 仅检查有 repo_owner 的 Skill（本地 Skill 跳过），
     /// 按仓库分组下载，避免重复下载同一仓库。
     pub async fn check_updates(&self, db: &Arc<Database>) -> Result<Vec<SkillUpdateInfo>> {
-        Ok(self.check_updates_report(db).await?.updates)
+        Ok(self.check_updates_report(db, None).await?.updates)
     }
 
     /// 检查更新，并逐仓库报告没读到的仓库（下载失败 / 超时 / 扫描失败）。
-    pub async fn check_updates_report(&self, db: &Arc<Database>) -> Result<SkillUpdateCheckResult> {
+    pub async fn check_updates_report(
+        &self,
+        db: &Arc<Database>,
+        skill_ids: Option<&[String]>,
+    ) -> Result<SkillUpdateCheckResult> {
         let skills = db.get_all_installed_skills()?;
         let mut updates = Vec::new();
         let mut failures = Vec::new();
@@ -212,27 +247,39 @@ impl SkillService {
                 .push(skill);
         }
 
+        if let Some(skill_ids) = skill_ids {
+            repo_groups.retain(|_, skills| skills.iter().any(|s| skill_ids.contains(&s.id)));
+        }
+
         let ssot_dir = Self::get_ssot_dir()?;
+        let mut checked_repos = Self::load_checked_repos();
+        let mut fetches = self.fetch_repo_groups(repo_groups, &checked_repos);
 
-        for ((host, owner, name, branch), group_skills) in &repo_groups {
-            let repo = SkillRepo {
-                host: host.clone(),
-                owner: owner.clone(),
-                name: name.clone(),
-                branch: branch.clone(),
-                enabled: true,
-            };
-
-            // 下载仓库 ZIP
-            let (temp_guard, _used_branch) = match self.download_repo_bounded(&repo).await {
-                Ok(result) => result,
+        while let Some((key, repo, group_skills, fetched)) = fetches.next().await {
+            let (owner, name) = (&repo.owner, &repo.name);
+            let snapshot = match fetched {
+                Ok(FetchedRepo::Changed(snapshot)) => snapshot,
+                Ok(FetchedRepo::Unchanged(remote_hashes)) => {
+                    updates.extend(Self::updates_from_known_hashes(
+                        &ssot_dir,
+                        &group_skills,
+                        &remote_hashes,
+                    ));
+                    continue;
+                }
                 Err(e) => {
                     log::warn!("检查更新时下载 {}/{} 失败: {e}", owner, name);
                     failures.push(Self::repo_failure(&repo, e.to_string()));
                     continue;
                 }
             };
-            let temp_dir = temp_guard.path();
+            let temp_dir = snapshot.temp_dir.path();
+            let mut remote_hashes: RemoteHashes = group_skills
+                .iter()
+                .map(|skill| (skill.id.clone(), None))
+                .collect();
+            let mut all_hashed = true;
+            let known_updates = updates.len();
 
             // 扫描仓库中的所有 Skill 目录
             let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
@@ -240,13 +287,14 @@ impl SkillService {
                 // 扫到一半失败：已扫到的照常比对，但如实报告这个仓库可能不完整
                 log::warn!("检查更新时扫描 {}/{} 失败: {e}", owner, name);
                 failures.push(Self::repo_failure(&repo, e.to_string()));
+                all_hashed = false;
             }
 
             // Remote I/O is complete. Stabilize the local DB + SSOT while hashes
             // are read and any missing hash metadata is backfilled.
             let _state_guard = skill_state_read_guard();
 
-            for skill in group_skills {
+            for skill in &group_skills {
                 let remote_match = Self::find_remote_skill_for_install(
                     &remote_skills,
                     &skill.directory,
@@ -264,9 +312,11 @@ impl SkillService {
                     Ok(h) => h,
                     Err(e) => {
                         log::warn!("计算远程哈希失败 {}: {e}", skill.id);
+                        all_hashed = false;
                         continue;
                     }
                 };
+                remote_hashes.insert(skill.id.clone(), Some(remote_hash.clone()));
 
                 let local_hash = match Self::local_hash_for_update_check(
                     &ssot_dir,
@@ -299,6 +349,23 @@ impl SkillService {
                     });
                 }
             }
+
+            if updates.len() == known_updates {
+                self.update_fetch.forget_archive(&key);
+            }
+            if let (true, Some(commit_sha)) = (all_hashed, snapshot.commit_sha) {
+                checked_repos.insert(
+                    key,
+                    CheckedRepo {
+                        commit_sha,
+                        remote_hashes,
+                    },
+                );
+                Self::save_checked_repos(&checked_repos);
+            }
+        }
+        if let Some(skill_ids) = skill_ids {
+            updates.retain(|update| skill_ids.contains(&update.id));
         }
 
         // 分组用的是 HashMap，排一下让结果稳定
@@ -399,7 +466,7 @@ impl SkillService {
         }
 
         // 下载仓库
-        let (temp_guard, used_branch) = self.download_repo_bounded(&repo).await?;
+        let (temp_guard, used_branch) = self.fetch_repo_for_update(&repo).await?;
         let temp_dir = temp_guard.path();
 
         // 在解压的仓库中查找 Skill 源目录
@@ -473,6 +540,7 @@ impl SkillService {
             AppType::Copilot,
             AppType::WorkBuddy,
             AppType::Codebuddy,
+            AppType::StepCode,
         ] {
             if skill.apps.is_enabled_for(&app) {
                 let destination =
@@ -496,7 +564,8 @@ impl SkillService {
             || skill.apps.dsh
             || skill.apps.copilot
             || skill.apps.workbuddy
-            || skill.apps.codebuddy)
+            || skill.apps.codebuddy
+            || skill.apps.stepcode)
         {
             Self::replace_dir_staged(&source, &dest)?;
         }
@@ -509,6 +578,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             &source
         } else {
@@ -556,6 +626,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             Self::update_managed_skill_files(
                 &source,
@@ -570,10 +641,14 @@ impl SkillService {
                     AppType::Copilot,
                     AppType::WorkBuddy,
                     AppType::Codebuddy,
+                    AppType::StepCode,
                 ]
                 .iter()
                 .filter(|app| skill.apps.is_enabled_for(app))
-                .map(|app| Self::get_app_skills_dir(app).map(|dir| dir.join(&skill.directory)))
+                .map(|app| {
+                    Self::get_app_skills_dir(app)
+                        .map(|dir| (dir.join(&skill.directory), app.clone()))
+                })
                 .collect::<Result<Vec<_>>>()?,
                 || {
                     if !db.update_skill_metadata(&updated_metadata)? {
@@ -610,6 +685,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             ) {
                 continue;
             }
@@ -622,7 +698,7 @@ impl SkillService {
         Ok(updated_skill)
     }
 
-    /// 更新时检查一个应用目录里的同名条目。Pi / Omp 的技能目录常由 Pi 自己管理，同名
+    /// 更新时检查一个应用目录里的同名条目。Pi / Omp / Step Code 的技能目录可能由外部工具管理，同名
     /// 条目可能是指向别处（如 `~/.agents/skills/`）的软链或用户自己的目录：这类条目不归
     /// CC Switch，跳过不刷新，其余应用照常更新，而不是让整个更新失败（#6675）。其他应用
     /// 仍按原规则拒绝。
@@ -633,7 +709,7 @@ impl SkillService {
         directory: &str,
     ) -> Result<Option<PiSkillDeployment>> {
         match Self::inspect_pi_skill_destination(source, destination, directory, app) {
-            Err(error) if matches!(app, AppType::Pi | AppType::Omp) => {
+            Err(error) if matches!(app, AppType::Pi | AppType::Omp | AppType::StepCode) => {
                 log::warn!(
                     "跳过更新 {:?} 中不受 CC Switch 管理的同名 Skill {}: {error}",
                     app,
@@ -701,7 +777,10 @@ impl SkillService {
             ssot,
             directory,
             deployments,
-            &[Self::get_app_skills_dir(&AppType::Mcode)?.join(directory)],
+            &[(
+                Self::get_app_skills_dir(&AppType::Mcode)?.join(directory),
+                AppType::Mcode,
+            )],
             commit,
         )
     }
@@ -711,26 +790,33 @@ impl SkillService {
         ssot: &Path,
         directory: &str,
         deployments: &[(PathBuf, PiSkillDeployment, AppType)],
-        native_targets: &[PathBuf],
+        native_targets: &[(PathBuf, AppType)],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         Self::validate_sync_source_dir(source, directory)?;
-        let mut targets = vec![(ssot.to_path_buf(), false)];
+        let mut targets = vec![(ssot.to_path_buf(), false, false)];
         for (destination, deployment, app) in deployments {
             Self::ensure_pi_skill_destination_matches(ssot, destination, directory, app)?;
-            targets.push((
-                destination.clone(),
-                matches!(deployment, PiSkillDeployment::Symlink { .. }),
-            ));
+            let use_symlink = matches!(deployment, PiSkillDeployment::Symlink { .. })
+                && !Self::app_requires_copy_sync(app);
+            let strict_symlink = use_symlink
+                && (Self::effective_sync_method(app, destination) == SyncMethod::Symlink
+                    || Self::is_symlink(destination));
+            targets.push((destination.clone(), use_symlink, strict_symlink));
         }
-        for native in native_targets {
+        for (native, app) in native_targets {
             if !native.exists() && !Self::is_symlink(native) {
-                targets.push((native.clone(), Self::get_sync_method() != SyncMethod::Copy));
+                let effective = Self::effective_sync_method(app, native);
+                targets.push((
+                    native.clone(),
+                    effective != SyncMethod::Copy,
+                    effective == SyncMethod::Symlink,
+                ));
             }
         }
 
         let mut staged = Vec::new();
-        for (destination, symlink) in targets {
+        for (destination, symlink, strict_symlink) in targets {
             let parent = destination
                 .parent()
                 .context("Skill destination has no parent")?;
@@ -741,9 +827,7 @@ impl SkillService {
             let replacement = staging.path().join("new");
             if symlink {
                 if let Err(error) = Self::create_symlink(ssot, &replacement) {
-                    if Self::get_sync_method() == SyncMethod::Symlink
-                        || Self::is_symlink(&destination)
-                    {
+                    if strict_symlink {
                         return Err(error);
                     }
                     Self::copy_dir_recursive(source, &replacement)?;
