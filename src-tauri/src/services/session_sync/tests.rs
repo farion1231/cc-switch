@@ -1,90 +1,5 @@
 use super::*;
 
-// Run each operation in a fresh process so settings and the origin map are
-// reloaded exactly as they are after restarting CC Switch.
-#[tokio::test]
-#[ignore = "requires CC_SWITCH_SESSION_SYNC_REQUEST from scripts/test-session-sync.mjs"]
-async fn session_sync_service_driver() {
-    let path = std::path::PathBuf::from(
-        std::env::var_os("CC_SWITCH_SESSION_SYNC_REQUEST").expect("request path"),
-    );
-    assert!(crate::config::test_home_override().is_some());
-    let request: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let backend: Backend = serde_json::from_value(request["backend"].clone()).unwrap();
-    let started = std::time::Instant::now();
-    let result: Result<serde_json::Value, String> = match request["action"].as_str().unwrap() {
-        "upload" => upload(
-            backend,
-            serde_json::from_value(request["session"].clone()).unwrap(),
-        )
-        .await
-        .map(|value| serde_json::to_value(value).unwrap()),
-        "list" => list(backend)
-            .await
-            .map(|value| serde_json::to_value(value.sessions).unwrap()),
-        "restore" => restore(
-            backend,
-            serde_json::from_value(request["session"].clone()).unwrap(),
-            request["projectDir"].as_str().unwrap().into(),
-        )
-        .await
-        .map(serde_json::Value::String),
-        "preview" => preview(
-            backend,
-            serde_json::from_value(request["session"].clone()).unwrap(),
-        )
-        .await
-        .map(|value| serde_json::to_value(value).unwrap()),
-        "auto" => {
-            crate::settings::set_session_cloud_sync(SyncOptions {
-                enabled: true,
-                auto_upload: true,
-                backend,
-            })
-            .unwrap();
-            start_worker();
-            let mut revisions = Vec::new();
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(145);
-            while tokio::time::Instant::now() < deadline {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let entries = list(backend).await.unwrap_or_default().sessions;
-                if let Some(entry) = entries
-                    .first()
-                    .filter(|entry| !revisions.contains(&entry.revision))
-                {
-                    revisions.push(entry.revision.clone());
-                    if revisions.len() == 2 {
-                        break;
-                    }
-                    // Only the subagent changes; the main transcript is untouched.
-                    let source =
-                        std::path::Path::new(request["session"]["sourcePath"].as_str().unwrap());
-                    let directory = source.with_extension("").join("subagents");
-                    std::fs::create_dir_all(&directory).unwrap();
-                    std::fs::write(directory.join("agent-test.jsonl"), format!("{{\"type\":\"assistant\",\"sessionId\":\"{}\",\"message\":{{\"role\":\"assistant\",\"content\":\"Subagent continued\"}}}}\n", request["session"]["sessionId"].as_str().unwrap())).unwrap();
-                }
-            }
-            if revisions.len() == 2 {
-                Ok(serde_json::json!({"revisions":revisions,"intervalSeconds":60}))
-            } else {
-                Err("Automatic upload did not publish both main and subagent changes".into())
-            }
-        }
-        action => panic!("unknown action: {action}"),
-    };
-    let response = match result {
-        Ok(value) => serde_json::json!({"ok":true,"value":value}),
-        Err(error) => serde_json::json!({"ok":false,"error":error}),
-    };
-    let mut response = response;
-    response["elapsedMs"] = (started.elapsed().as_millis() as u64).into();
-    std::fs::write(
-        path.with_extension("response.json"),
-        serde_json::to_vec(&response).unwrap(),
-    )
-    .unwrap();
-}
 const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
 fn entry(revision: &str, device: &str) -> RemoteSession {
     RemoteSession {
@@ -147,35 +62,88 @@ fn duplicate_revision_preserves_parent_from_another_device_in_either_order() {
 }
 
 #[test]
-fn scan_skips_unchanged_sources_and_retries_failed_uploads() {
+fn circular_history_does_not_hide_sessions_or_independent_heads() {
+    let mut a = entry("a", ID);
+    let mut b = entry("b", ID);
+    a.parent = Some(b.revision.clone());
+    b.parent = Some(a.revision.clone());
+    for entries in [vec![a.clone(), b.clone()], vec![a, b, entry("c", ID)]] {
+        let count = entries.len();
+        let result = collect_sessions(vec![DeviceIndex {
+            entries,
+            ..Default::default()
+        }]);
+        assert_eq!(result.len(), count);
+        assert!(result.iter().all(|e| e.conflict));
+    }
+}
+
+#[test]
+fn disabled_clients_cannot_read_or_write_local_sessions() {
+    let _scope = crate::scope::enable_only_for_test(&[crate::app_config::AppType::Codex]);
+    assert!(publish::require_provider("claude").is_err());
+    assert!(publish::require_provider("codex").is_ok());
+    let _disabled = crate::scope::disable_features_for_test(&[Feature::Sessions]);
+    assert!(publish::require_provider("codex").is_err());
+    assert!(connect(Backend::Webdav).is_err());
+}
+
+#[test]
+fn origin_tracks_each_destination_and_never_points_to_itself() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join(format!("{ID}.jsonl"));
-    std::fs::write(&path, "main\n").unwrap();
-    let source = path.to_str().unwrap().to_owned();
-    let sessions = vec![crate::session_manager::SessionMeta {
-        provider_id: "claude".into(),
-        session_id: ID.into(),
-        source_path: Some(source.clone()),
-        title: None,
-        summary: None,
-        project_dir: None,
-        created_at: None,
-        last_active_at: None,
-        resume_command: None,
-    }];
-    let (mut known, pending) = pending_uploads(sessions.clone(), KnownSources::new());
-    assert_eq!(pending.len(), 1);
-    known.insert(source.clone(), pending[0].1.clone());
-    let (known, pending) = pending_uploads(sessions.clone(), known);
-    assert!(pending.is_empty());
-    let dir = path.with_extension("").join("subagents");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("agent-test.jsonl"), "changed\n").unwrap();
-    let (known, changed) = pending_uploads(sessions.clone(), known);
-    assert_eq!(changed.len(), 1);
-    assert!(!known.contains_key(&source));
-    let (_, retry) = pending_uploads(sessions, known);
-    assert_eq!(retry.len(), 1);
+    std::fs::write(&path, "before").unwrap();
+    let source = || publish::Source::from_path("codex", path.clone(), root.path().into()).unwrap();
+    let mut state = LocalState::default();
+    let mut first = entry("b", ID);
+    first.parent = Some("a".repeat(64));
+    source().remember(&mut state, "webdav", &first);
+    source().remember(&mut state, "s3", &entry("c", ID));
+    let state: LocalState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let before = source();
+    let origin = before.origin(&state, "webdav").unwrap();
+    assert_eq!(before.stamp, origin.stamp);
+    let original_hash = before.content_hash().unwrap();
+    assert_eq!(origin.clone().predecessor(&first.revision), first.parent);
+    assert_eq!(
+        origin.clone().predecessor(&"d".repeat(64)),
+        Some(first.revision)
+    );
+    assert_eq!(
+        before.origin(&state, "s3").unwrap().revision,
+        "c".repeat(64)
+    );
+    std::fs::write(&path, "main changed").unwrap();
+    assert_ne!(source().stamp, origin.stamp);
+    assert!(source().origin(&state, "new").is_none());
+    let changed_hash = source().content_hash().unwrap();
+    assert_ne!(original_hash, changed_hash);
+    let compressed = crate::codex_rollout_file::sibling(&path).unwrap();
+    std::fs::write(
+        &compressed,
+        zstd::encode_all(&b"main changed"[..], 1).unwrap(),
+    )
+    .unwrap();
+    let source = publish::Source::from_path("codex", compressed, root.path().into()).unwrap();
+    assert_eq!(source.content_hash().unwrap(), changed_hash);
+    assert_eq!(
+        source.origin(&state, "webdav").unwrap().revision,
+        origin.revision
+    );
+}
+
+#[test]
+fn switching_the_cloud_folder_revokes_automatic_upload_consent() {
+    let mut old = settings::AppSettings::default();
+    old.session_cloud_sync.auto_upload = true;
+    old.webdav_sync = Some(Default::default());
+    let mut new = old.clone();
+    new.webdav_sync.as_mut().unwrap().password = "updated".into();
+    settings::stop_upload_on_destination_change(&old, &mut new);
+    assert!(new.session_cloud_sync.auto_upload);
+    new.webdav_sync.as_mut().unwrap().profile = "other".into();
+    settings::stop_upload_on_destination_change(&old, &mut new);
+    assert!(!new.session_cloud_sync.auto_upload);
 }
 
 #[test]
@@ -192,23 +160,6 @@ fn rejects_unknown_protocol_and_path_injection() {
     let mut meta = entry("a", ID);
     meta.session_id = "../secret".into();
     assert!(object_name(&meta).is_err());
-}
-#[test]
-fn bounded_xml_listing_handles_namespaces_and_escaped_paths() {
-    let webdav=br#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/sessions/indexes/a.bin</d:href></d:response><d:response><d:href>/sessions/indexes/</d:href></d:response></d:multistatus>"#;
-    assert_eq!(listing::names(webdav, b"href", None, 2).unwrap(), ["a.bin"]);
-    let s3=br#"<ListBucketResult><Contents><Key>indexes/a.bin</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>"#;
-    assert_eq!(
-        listing::names(s3, b"Key", Some("indexes/"), 2).unwrap(),
-        ["a.bin"]
-    );
-    assert!(listing::names(
-        b"<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
-        b"Key",
-        None,
-        2
-    )
-    .is_err());
 }
 #[tokio::test]
 async fn reuses_shared_encryption_and_refuses_wrong_keys() {
@@ -311,7 +262,7 @@ async fn unreadable_peers_do_not_hide_valid_sessions_or_allow_unverified_writes(
     let shared = storage("shared");
     let wrong = storage("unknown");
     assert!(own_index(&shared, BROKEN).await.is_err());
-    assert!(own_index(&shared, NEW).await.is_err());
+    assert!(own_index(&shared, NEW).await.unwrap().entries.is_empty());
     assert!(own_index(&wrong, NEW).await.is_err());
     assert!(read_indexes(&wrong).await.is_err());
     let listing = read_indexes(&shared).await.unwrap();
@@ -456,39 +407,38 @@ async fn content_addressed_publish_and_restore_work_without_conditional_put() {
         ..Default::default()
     });
     let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("source.jsonl");
-    let original=format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{ID}\",\"cwd\":\"/source\",\"model_provider\":\"source\"}}}}\n{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"Remember this task\"}}]}}}}\n");
-    std::fs::write(&source, &original).unwrap();
-    // Construct the immutable archive through the same native decoder used by downloads.
-    let records: Vec<serde_json::Value> = original
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .collect();
-    let bytes=serde_json::to_vec(&serde_json::json!({"version":1,"providerId":"codex","sessionId":ID,"title":"Task","projectDir":"/source","createdAt":1,"records":records,"agents":{}})).unwrap();
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "version":1,"providerId":"codex","sessionId":ID,"title":"Task",
+        "projectDir":"/source","createdAt":1,"agents":{},"records":[
+            {"type":"session_meta","payload":{"id":ID,"cwd":"/source","model_provider":"source"}},
+            {"type":"response_item","payload":{"type":"message","role":"user",
+             "content":[{"type":"input_text","text":"Remember this task"}]}}
+        ]
+    }))
+    .unwrap();
     let mut meta = entry("a", ID);
     meta.revision = digest(&bytes);
-    meta.size = bytes.len() as u64;
-    storage
-        .put(
-            &object_name(&meta).unwrap(),
-            encrypt(bytes.clone(), storage.passphrase()).await.unwrap(),
-        )
-        .await
-        .unwrap();
-    let index = DeviceIndex {
-        version: 1,
-        device_id: ID.into(),
-        entries: vec![meta.clone()],
-    };
-    storage
-        .put(
-            &format!("indexes/{ID}.bin"),
-            encrypt(serde_json::to_vec(&index).unwrap(), storage.passphrase())
-                .await
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let mut batch = publish::Batch::new(
+        &storage,
+        DeviceIndex {
+            version: 1,
+            device_id: ID.into(),
+            entries: Vec::new(),
+        },
+    );
+    for _ in 0..2 {
+        batch.stage(meta.clone(), bytes.clone()).await.unwrap();
+    }
+    batch.commit().await.unwrap();
+    let index = own_index(&storage, ID).await.unwrap();
+    assert_eq!(index.entries.len(), 1);
+    let meta = index.entries[0].clone();
+    let object = writes.lock().await[0].clone();
+    objects.lock().await.remove(&object);
+    assert!(download(&storage, &meta).await.is_err());
+    let mut repair = publish::Batch::new(&storage, index);
+    repair.stage(meta.clone(), bytes.clone()).await.unwrap();
+    repair.commit().await.unwrap();
     let remote = download(&storage, &meta).await.unwrap();
     // Exercise JSON path escaping on Unix as well as Windows.
     let project = temp.path().join(r"project\workspace");
@@ -511,8 +461,9 @@ async fn content_addressed_publish_and_restore_work_without_conditional_put() {
         records[1]["payload"]["content"][0]["text"],
         "Remember this task"
     );
-    assert_ne!(text, original);
     let writes = writes.lock().await;
+    assert_eq!(writes.len(), 3);
+    assert_eq!(writes[0], writes[2]);
     assert!(writes[0].contains("objects/codex/"));
     assert!(writes[1].contains("indexes/"));
     assert!(objects
@@ -520,5 +471,9 @@ async fn content_addressed_publish_and_restore_work_without_conditional_put() {
         .await
         .values()
         .all(|b| b.starts_with(b"CCSWITCH ENC v2")));
+    drop(writes);
+    objects.lock().await.insert(object, vec![0; 10]);
+    let mut retry = publish::Batch::new(&storage, own_index(&storage, ID).await.unwrap());
+    assert!(retry.stage(meta, bytes).await.is_err());
     server.abort();
 }

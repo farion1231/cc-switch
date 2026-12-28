@@ -1486,9 +1486,11 @@ fn update_settings_inner(
         // 启用名单和功能名单同理：只经 [`set_app_managed`] / [`set_feature_enabled`] 改，这期间也可能变了。
         new_settings.managed_apps = guard.managed_apps.clone();
         new_settings.disabled_features = guard.disabled_features.clone();
+        new_settings.session_cloud_sync = guard.session_cloud_sync.clone();
     }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
+    stop_upload_on_destination_change(&guard, &mut new_settings);
     save_settings_file(&new_settings)?;
     *guard = new_settings;
     Ok(())
@@ -1502,6 +1504,7 @@ where
     let mut next = guard.clone();
     mutator(&mut next);
     next.normalize_paths();
+    stop_upload_on_destination_change(&guard, &mut next);
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
@@ -2087,6 +2090,42 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
             s3.status = status;
         }
     })
+}
+
+// Consent to automatic uploads only applies to the selected destination.
+pub(crate) fn stop_upload_on_destination_change(old: &AppSettings, next: &mut AppSettings) {
+    use crate::services::session_sync::Backend;
+    if !next.session_cloud_sync.auto_upload {
+        return;
+    }
+    let changed = match next.session_cloud_sync.backend {
+        Backend::Webdav => {
+            fn target(s: &WebDavSyncSettings) -> (&str, &str, &str, &str) {
+                (&s.base_url, &s.username, &s.remote_root, &s.profile)
+            }
+            old.webdav_sync.as_ref().map(target) != next.webdav_sync.as_ref().map(target)
+        }
+        Backend::S3 => {
+            fn target(s: &S3SyncSettings) -> (&str, &str, &str, &str, &str, &str) {
+                (
+                    &s.endpoint,
+                    &s.access_key_id,
+                    &s.region,
+                    &s.bucket,
+                    &s.remote_root,
+                    &s.profile,
+                )
+            }
+            old.s3_sync.as_ref().map(target) != next.s3_sync.as_ref().map(target)
+        }
+    };
+    if changed || old.session_cloud_sync.backend != next.session_cloud_sync.backend {
+        next.session_cloud_sync.auto_upload = false;
+    }
+}
+
+pub fn get_session_cloud_sync() -> crate::services::session_sync::SyncOptions {
+    read_settings().session_cloud_sync.clone()
 }
 
 /// Session publishing has its own opt-in settings, independent of usage scanning.

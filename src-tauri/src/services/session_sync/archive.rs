@@ -2,20 +2,26 @@
 //! MIT-licensed session portability design (https://github.com/JasperRoc/fluid).
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::session_manager::content::{validate_source, SourceLocation};
+use crate::session_manager::content::{resolve_content_ref, SourceLocation, ValidatedSource};
+use crate::session_manager::model::{project_content, ContentRef, SessionBlock};
+use crate::session_manager::providers::{
+    claude, codex,
+    utils::{parse_timestamp_to_ms, LineSpans},
+};
 use crate::session_manager::SessionMeta;
 
 use super::{RemoteSession, MAX_ARCHIVE_BYTES};
 
 const MAX_FILES: usize = 256;
 const MAX_SIDECAR_BYTES: u64 = 32 * 1024 * 1024;
+const CHANGING: &str = "Session is changing. Wait for the current turn to finish and retry";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,9 +57,12 @@ impl SessionArchive {
         if self.provider_id != provider || uuid::Uuid::parse_str(logical_id).is_err() {
             return Err("Invalid restored session origin".into());
         }
-        rewrite_records(&mut self.records, &self.session_id, logical_id, &[], None);
+        if self.session_id == logical_id {
+            return self.validate();
+        }
+        rewrite_records(&mut self.records, &self.session_id, logical_id, None, None);
         for records in self.agents.values_mut() {
-            rewrite_records(records, &self.session_id, logical_id, &[], None);
+            rewrite_records(records, &self.session_id, logical_id, None, None);
         }
         self.session_id = logical_id.into();
         self.validate()
@@ -61,17 +70,12 @@ impl SessionArchive {
 
     pub(super) fn preview(&self) -> Result<Vec<super::RemoteMessage>, String> {
         let file = tempfile::NamedTempFile::with_suffix(".jsonl").map_err(|e| e.to_string())?;
-        let mut writer = std::io::BufWriter::new(file.as_file());
-        for record in &self.records {
-            serde_json::to_writer(&mut writer, record).map_err(|e| e.to_string())?;
-            writer.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-        writer.flush().map_err(|e| e.to_string())?;
+        write_records(file.as_file(), &self.records)?;
         let mut messages = match self.provider_id.as_str() {
-            "codex" => crate::session_manager::providers::codex::load_messages(file.path()),
-            _ => crate::session_manager::providers::claude::load_messages(file.path()),
+            "codex" => codex::load_messages(file.path()),
+            _ => claude::load_messages(file.path()),
         }?;
-        let source = crate::session_manager::content::ValidatedSource {
+        let source = ValidatedSource {
             provider_id: self.provider_id.clone(),
             raw: file.path().to_string_lossy().into_owned(),
             location: SourceLocation::Path {
@@ -80,19 +84,20 @@ impl SessionArchive {
             },
         };
         for message in &mut messages {
+            let mut expanded = false;
             for block in &mut message.blocks {
-                if let crate::session_manager::model::SessionBlock::Text { text, full } = block {
-                    if let Some(
-                        reference @ crate::session_manager::model::ContentRef::Jsonl { .. },
-                    ) = full.take()
-                    {
-                        *text = crate::session_manager::content::resolve_content_ref(
-                            &source, &reference,
-                        )?;
-                    }
+                if let SessionBlock::Text {
+                    text,
+                    full: Some(reference @ ContentRef::Jsonl { .. }),
+                } = block
+                {
+                    *text = resolve_content_ref(&source, reference)?;
+                    expanded = true;
                 }
             }
-            message.content = crate::session_manager::model::project_content(&message.blocks);
+            if expanded {
+                message.content = project_content(&message.blocks);
+            }
         }
         Ok(messages
             .into_iter()
@@ -112,24 +117,20 @@ impl SessionArchive {
         {
             return Err("Invalid session archive metadata".into());
         }
-        match self.provider_id.as_str() {
-            "codex"
-                if self
-                    .records
-                    .first()
-                    .and_then(|r| r.get("type"))
-                    .and_then(Value::as_str)
-                    == Some("session_meta")
-                    && self.records[0]
-                        .pointer("/payload/id")
-                        .and_then(Value::as_str)
-                        == Some(&self.session_id)
-                    && self.agents.is_empty() => {}
-            "claude"
-                if self.records.iter().any(|r| {
-                    r.get("sessionId").and_then(Value::as_str) == Some(&self.session_id)
-                }) => {}
-            _ => return Err("Native session metadata does not match the archive".into()),
+        let matches_id = match self.provider_id.as_str() {
+            "codex" => {
+                self.agents.is_empty()
+                    && self.records.first().is_some_and(|r| {
+                        r["type"] == "session_meta" && r["payload"]["id"] == self.session_id
+                    })
+            }
+            _ => self
+                .records
+                .iter()
+                .any(|r| r["sessionId"] == self.session_id),
+        };
+        if !matches_id {
+            return Err("Native session metadata does not match the archive".into());
         }
         for name in self.agents.keys() {
             if !name.starts_with("agent-")
@@ -158,57 +159,99 @@ pub(super) fn decode(bytes: &[u8], revision: &str) -> Result<SessionArchive, Str
     Ok(archive)
 }
 
-pub(super) fn capture(provider: &str, id: &str, source: &str) -> Result<SessionArchive, String> {
+pub(super) fn capture(
+    provider: &str,
+    id: &str,
+    path: &Path,
+    root: &Path,
+) -> Result<SessionArchive, String> {
     if !matches!(provider, "claude" | "codex") || uuid::Uuid::parse_str(id).is_err() {
         return Err("Session sync currently supports Claude Code and Codex UUID sessions".into());
     }
-    let validated = validate_source(provider, source)?;
-    let SourceLocation::Path { path, root } = validated.location else {
-        return Err("Session must be a native JSONL file".into());
-    };
+    // Metadata and transcript must describe the same version, including a Claude /cd.
+    let before = file_stamp(path)?;
+    if before.0 > MAX_ARCHIVE_BYTES as u64 {
+        return Err("Session transcript exceeds the transfer limit".into());
+    }
     let meta = match provider {
-        "claude" => crate::session_manager::providers::claude::scan_session_file(&path),
-        _ => crate::session_manager::providers::codex::scan_session_file(&path),
+        "claude"
+            if path.parent().and_then(Path::parent) == Some(root)
+                && path.ends_with(format!("{id}.jsonl")) =>
+        {
+            claude::scan_session_file(path)
+        }
+        "codex" if crate::codex_rollout_file::is_rollout_file(path) => {
+            codex::scan_session_file(path)
+        }
+        _ => return Err("Select a native session transcript".into()),
     }
     .map_err(|e| e.to_string())?
     .filter(|session| session.session_id == id)
     .ok_or("Selected session no longer exists. Refresh the session list")?;
-    capture_file(&meta, &path, &root)
+    let archive = capture_file(&meta, path)?;
+    if file_stamp(path)? != before {
+        return Err(CHANGING.into());
+    }
+    Ok(archive)
 }
 
 pub(super) type SourceStamp = Vec<(PathBuf, u64, u128)>;
 
-pub(super) fn source_stamp(provider: &str, source: &Path) -> Result<SourceStamp, String> {
-    let mut files = vec![source.to_path_buf()];
-    if provider == "claude" {
-        let directory = source.with_extension("").join("subagents");
-        if directory.is_dir() {
-            for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("agent-") && name.ends_with(".jsonl") {
-                    files.push(entry.path());
-                }
-            }
-        }
+fn file_stamp(path: &Path) -> Result<(u64, u128), String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("Session transcripts must be regular files".into());
     }
-    files.sort();
-    files
-        .into_iter()
-        .map(|path| {
-            let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-            let modified = meta
-                .modified()
-                .map_err(|e| e.to_string())?
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| e.to_string())?
-                .as_nanos();
-            Ok((path, meta.len(), modified))
-        })
-        .collect()
+    let modified = meta
+        .modified()
+        .map_err(|e| e.to_string())?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    Ok((meta.len(), modified.as_nanos()))
 }
 
-fn capture_file(meta: &SessionMeta, source: &Path, root: &Path) -> Result<SessionArchive, String> {
+pub(super) fn source_stamp(provider: &str, source: &Path) -> Result<SourceStamp, String> {
+    let (len, modified) = file_stamp(source)?;
+    let mut files = vec![(source.to_path_buf(), len, modified)];
+    if provider == "claude" {
+        files.extend(agent_stamps(source)?);
+        files.sort_unstable();
+    }
+    Ok(files)
+}
+
+fn agent_stamps(source: &Path) -> Result<SourceStamp, String> {
+    let directory = source.with_extension("").join("subagents");
+    if !directory.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Vec::new());
+    }
+    // Callers supply the canonical main path. Reject redirected sidecars.
+    if directory.canonicalize().map_err(|e| e.to_string())? != directory {
+        return Err("Claude subagent directory does not belong to this session".into());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("agent-") || !name.ends_with(".jsonl") {
+            continue;
+        }
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            return Err("Claude subagent transcripts must be regular files".into());
+        }
+        if files.len() >= MAX_FILES {
+            return Err("Session has too many subagent transcripts".into());
+        }
+        let path = entry.path();
+        let (len, modified) = file_stamp(&path)?;
+        files.push((path, len, modified));
+    }
+    files.sort_unstable();
+    Ok(files)
+}
+
+fn capture_file(meta: &SessionMeta, source: &Path) -> Result<SessionArchive, String> {
     let project_dir = meta
         .project_dir
         .clone()
@@ -216,44 +259,46 @@ fn capture_file(meta: &SessionMeta, source: &Path, root: &Path) -> Result<Sessio
         .ok_or("This session has no project directory")?;
     let mut size = 0;
     let records = read_records(source, MAX_ARCHIVE_BYTES as u64, &mut size)?;
+    ensure_idle(&meta.provider_id, &records)?;
     let mut agents = BTreeMap::new();
     if meta.provider_id == "claude" {
-        let directory = source.with_extension("").join("subagents");
-        if directory.exists() {
-            let directory = directory.canonicalize().map_err(|e| e.to_string())?;
-            if !directory.starts_with(root) {
-                return Err("Claude subagent directory is outside its session root".into());
+        let before = agent_stamps(source)?;
+        for (path, _, _) in &before {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Invalid Claude subagent filename")?;
+            let records = read_records(path, MAX_SIDECAR_BYTES, &mut size)?;
+            if claude_busy(&records) {
+                return Err("A Claude subagent is still running. Retry after it finishes".into());
             }
-            for entry in fs::read_dir(&directory).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with("agent-") || !name.ends_with(".jsonl") {
-                    continue;
-                }
-                if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
-                    return Err("Claude subagent transcripts must be regular files".into());
-                }
-                if agents.len() >= MAX_FILES {
-                    return Err("Session has too many subagent transcripts".into());
-                }
-                agents.insert(
-                    name,
-                    read_records(&entry.path(), MAX_SIDECAR_BYTES, &mut size)?,
-                );
-            }
+            agents.insert(name.to_owned(), records);
+        }
+        if before != agent_stamps(source)? {
+            return Err(CHANGING.into());
         }
     }
-    ensure_idle(&meta.provider_id, &records)?;
+    // A compressed Codex listing uses mtime. Use the transcript timestamp for
+    // both forms so compression alone does not change the content hash.
+    let last_active = if meta.provider_id == "codex" {
+        records
+            .iter()
+            .rev()
+            .find_map(|r| parse_timestamp_to_ms(&r["timestamp"]))
+    } else {
+        meta.last_active_at
+    };
+    let created_at = match last_active.or(meta.created_at) {
+        Some(time) => time,
+        None => (file_stamp(source)?.1 / 1_000_000) as i64,
+    };
     let archive = SessionArchive {
         version: 1,
         provider_id: meta.provider_id.clone(),
         session_id: meta.session_id.clone(),
         title: meta.title.clone(),
         project_dir,
-        created_at: meta
-            .last_active_at
-            .or(meta.created_at)
-            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
+        created_at,
         records,
         agents,
     };
@@ -263,52 +308,23 @@ fn capture_file(meta: &SessionMeta, source: &Path, root: &Path) -> Result<Sessio
 
 fn ensure_idle(provider: &str, records: &[Value]) -> Result<(), String> {
     let busy = if provider == "codex" {
-        let mut active = false;
-        for record in records {
-            if record.get("type").and_then(Value::as_str) == Some("event_msg") {
-                match record.pointer("/payload/type").and_then(Value::as_str) {
-                    Some("task_started") => active = true,
-                    Some("task_complete" | "turn_aborted" | "task_failed") => active = false,
-                    _ => {}
-                }
-            }
-        }
-        active
+        records
+            .iter()
+            .rev()
+            .filter(|r| r["type"] == "event_msg")
+            .find_map(|r| match r["payload"]["type"].as_str()? {
+                "task_started" => Some(true),
+                "task_complete" | "turn_aborted" | "task_failed" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
     } else {
-        let mut pending_tools = BTreeSet::new();
-        let mut last_message = None;
-        for record in records {
-            if record.get("type").and_then(Value::as_str) == Some("system")
-                && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
-            {
-                pending_tools.clear();
-            }
-            if record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
-                continue;
-            }
-            let kind = record.get("type").and_then(Value::as_str);
-            if matches!(kind, Some("user" | "assistant")) {
-                last_message = kind;
-            }
-            if let Some(content) = record.pointer("/message/content").and_then(Value::as_array) {
-                for item in content {
-                    match item.get("type").and_then(Value::as_str) {
-                        Some("tool_use") => {
-                            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                                pending_tools.insert(id);
-                            }
-                        }
-                        Some("tool_result") => {
-                            if let Some(id) = item.get("tool_use_id").and_then(Value::as_str) {
-                                pending_tools.remove(id);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        last_message == Some("user") || !pending_tools.is_empty()
+        // Inline sidechains are history. In an agent file they are the conversation itself.
+        claude_busy(
+            records
+                .iter()
+                .filter(|r| r["isSidechain"].as_bool() != Some(true)),
+        )
     };
     if busy {
         return Err("This turn is still running. Wait for it to finish before uploading".into());
@@ -316,49 +332,104 @@ fn ensure_idle(provider: &str, records: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-fn read_records(path: &Path, limit: u64, total: &mut usize) -> Result<Vec<Value>, String> {
-    let before = fs::metadata(path).map_err(|e| e.to_string())?;
-    if before.len() > limit {
-        return Err("Session transcript exceeds the transfer limit".into());
+fn claude_busy<'a>(records: impl IntoIterator<Item = &'a Value>) -> bool {
+    let mut pending_tools = BTreeSet::new();
+    let mut waiting_for_reply = false;
+    for record in records {
+        let message = &record["message"];
+        let content = &message["content"];
+        match (record["type"].as_str(), record["subtype"].as_str()) {
+            (Some("system"), Some("compact_boundary" | "turn_duration")) => {
+                pending_tools.clear();
+                if record["subtype"] == "turn_duration" {
+                    waiting_for_reply = false;
+                }
+                continue;
+            }
+            (Some("user"), _) => {
+                let text = content
+                    .as_str()
+                    .or_else(|| content[0]["text"].as_str())
+                    .unwrap_or_default()
+                    .trim_start();
+                // A background task notification neither starts nor finishes the receiving turn.
+                if text.starts_with("<task-notification>") {
+                    continue;
+                }
+                if text.starts_with("[Request interrupted by user") {
+                    pending_tools.clear();
+                    waiting_for_reply = false;
+                    continue;
+                }
+                // Claude writes completed local commands (including /cd) as user messages.
+                waiting_for_reply = !text.starts_with("<local-command-stdout>")
+                    && !text.starts_with("<local-command-stderr>");
+            }
+            (Some("assistant"), _) => {
+                // Claude streams separate blocks with an explicit null stop reason.
+                // Older transcripts can omit the field even for a finished reply.
+                waiting_for_reply = message.get("stop_reason").is_some_and(|reason| {
+                    reason.is_null() || reason == "tool_use" || reason == "pause_turn"
+                });
+            }
+            _ => continue,
+        }
+        for item in content.as_array().into_iter().flatten() {
+            match item["type"].as_str() {
+                Some("tool_use") => {
+                    if let Some(id) = item["id"].as_str() {
+                        pending_tools.insert(id);
+                    }
+                }
+                Some("tool_result") => {
+                    if let Some(id) = item["tool_use_id"].as_str() {
+                        pending_tools.remove(id);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    let reader: Box<dyn Read> = if crate::codex_rollout_file::is_compressed(path) {
-        Box::new(crate::codex_rollout_file::open_reader(path).map_err(|e| e.to_string())?)
-    } else {
-        Box::new(File::open(path).map_err(|e| e.to_string())?)
-    };
-    let mut bytes = Vec::new();
-    reader
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    *total = total.saturating_add(bytes.len());
-    if bytes.len() as u64 > limit || *total > MAX_ARCHIVE_BYTES {
-        return Err("Session archive exceeds 128 MiB".into());
-    }
-    let after = fs::metadata(path).map_err(|e| e.to_string())?;
-    if before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-        || !bytes.ends_with(b"\n")
-    {
-        return Err("Session is changing. Wait for the current turn to finish and retry".into());
-    }
-    bytes
-        .split(|c| *c == b'\n')
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-        .map(|line| {
-            serde_json::from_slice(line)
-                .map_err(|_| "Session contains incomplete JSONL records".into())
-        })
-        .collect()
+    waiting_for_reply || !pending_tools.is_empty()
 }
 
-pub(super) fn restore(archive: SessionArchive, project_dir: &str) -> Result<String, String> {
-    archive.validate()?;
-    let project = dunce::canonicalize(project_dir)
-        .map_err(|_| "Choose an existing local project directory")?;
-    if !project.is_dir() {
-        return Err("Choose an existing local project directory".into());
+fn read_records(path: &Path, limit: u64, total: &mut usize) -> Result<Vec<Value>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if len > limit {
+        return Err("Session transcript exceeds the transfer limit".into());
     }
+    let limit = limit.min(MAX_ARCHIVE_BYTES.saturating_sub(*total) as u64);
+    let reader = crate::codex_rollout_file::reader_from_file(path, file)
+        .map_err(|e| e.to_string())?
+        .take(limit + 1);
+    let mut lines = LineSpans::new(reader);
+    let mut records = Vec::new();
+    let mut read = 0;
+    while let Some(line) = lines.next_line().map_err(|e| e.to_string())? {
+        read += u64::from(line.span.len);
+        if read > limit {
+            return Err("Session archive exceeds 128 MiB".into());
+        }
+        // LineSpans includes the newline in the span but strips it from the bytes.
+        if line.span.len as usize == line.bytes.len() {
+            return Err(CHANGING.into());
+        }
+        if !line.bytes.trim_ascii().is_empty() {
+            records.push(
+                serde_json::from_slice(line.bytes)
+                    .map_err(|_| "Session contains incomplete JSONL records")?,
+            );
+        }
+    }
+    if read == 0 || (!crate::codex_rollout_file::is_compressed(path) && read != len) {
+        return Err(CHANGING.into());
+    }
+    *total += read as usize;
+    Ok(records)
+}
+
+pub(super) fn restore(archive: SessionArchive, project: &Path) -> Result<String, String> {
     let home = match archive.provider_id.as_str() {
         "claude" => crate::config::get_claude_config_dir(),
         _ => crate::codex_config::get_codex_config_dir(),
@@ -371,7 +442,7 @@ pub(super) fn restore(archive: SessionArchive, project_dir: &str) -> Result<Stri
     } else {
         None
     };
-    restore_into(archive, &project, &home, provider.as_deref())
+    restore_into(archive, project, &home, provider.as_deref())
 }
 
 pub(super) fn restore_into(
@@ -383,29 +454,41 @@ pub(super) fn restore_into(
     archive.validate()?;
     let id = uuid::Uuid::new_v4().to_string();
     let cwd = project.to_str().ok_or("Project path must be Unicode")?;
-    let mappings = vec![(archive.project_dir.clone(), cwd.to_string())];
+    let mapping = Some((archive.project_dir.as_str(), cwd));
     let (directory, filename) = if archive.provider_id == "claude" {
+        // The last /cd overrides the initial cwd, even for archives created before
+        // the session scanner started using relocatedCwd as the project directory.
+        if let Some(record) = archive.records.iter_mut().rev().find(|r| {
+            r["type"] == "relocated"
+                && r["relocatedCwd"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+        }) {
+            record["relocatedCwd"] = cwd.into();
+        }
         let key = claude_project_key(cwd);
         (home.join("projects").join(key), format!("{id}.jsonl"))
     } else {
         let date = chrono::Utc::now();
         (
             home.join("sessions")
-                .join(date.format("%Y/%m/%d").to_string()),
+                .join(date.format("%Y").to_string())
+                .join(date.format("%m").to_string())
+                .join(date.format("%d").to_string()),
             format!("rollout-{}-{id}.jsonl", date.format("%Y-%m-%dT%H-%M-%S")),
         )
     };
     // No existing session or index is rewritten. Each restore is a resumable fork.
-    let mut files: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for (name, records) in &mut archive.agents {
-        rewrite_records(records, &archive.session_id, &id, &mappings, None);
-        files.insert(format!("{id}/subagents/{name}"), std::mem::take(records));
+    let mut files = BTreeMap::new();
+    for (name, mut records) in archive.agents {
+        rewrite_records(&mut records, &archive.session_id, &id, mapping, None);
+        files.insert(format!("{id}/subagents/{name}"), records);
     }
     rewrite_records(
         &mut archive.records,
         &archive.session_id,
         &id,
-        &mappings,
+        mapping,
         provider,
     );
     files.insert(filename.clone(), archive.records);
@@ -417,123 +500,154 @@ fn rewrite_records(
     records: &mut [Value],
     old_id: &str,
     id: &str,
-    mappings: &[(String, String)],
+    mapping: Option<(&str, &str)>,
     provider: Option<&str>,
 ) {
     for record in records {
-        if !mappings.is_empty() {
-            rewrite_paths(record, mappings);
+        let kind = record["type"].as_str();
+        let is_meta = kind == Some("session_meta");
+        let workspace = matches!(kind, Some("session_meta" | "turn_context" | "event_msg"));
+        let codex_payload = workspace || kind == Some("token_usage_record");
+        // Forks can include events and usage owned by other threads.
+        let payload = &record["payload"];
+        let owner = if is_meta {
+            payload.get("id")
+        } else {
+            payload.get("thread_id").or_else(|| payload.get("threadId"))
+        };
+        if codex_payload && owner.and_then(Value::as_str).is_some_and(|s| s != old_id) {
+            continue;
         }
-        for field in ["sessionId", "parentSessionId"] {
-            if record.get(field).and_then(Value::as_str) == Some(old_id) {
-                record[field] = id.into();
-            }
+        if let Some((from, to)) = mapping {
+            rewrite_paths(record, from, to, workspace && provider.is_some());
         }
-        if let (Some(_), Some((_, cwd))) = (provider, mappings.first()) {
-            if matches!(
-                record["type"].as_str(),
-                Some("session_meta" | "turn_context" | "event_msg")
-            ) {
-                if let Some(payload) = record.get_mut("payload") {
-                    relocate_workspace_roots(payload, cwd);
+        if !codex_payload {
+            for field in ["sessionId", "parentSessionId"] {
+                if record[field] == old_id {
+                    record[field] = id.into();
                 }
             }
+            continue;
         }
-        if record.get("type").and_then(Value::as_str) == Some("event_msg")
-            && record.pointer("/payload/type").and_then(Value::as_str)
-                == Some("thread_settings_applied")
+        let Some(payload) = record.get_mut("payload").filter(|p| p.is_object()) else {
+            continue;
+        };
+        for field in ["thread_id", "threadId", "session_id"] {
+            if payload[field] == old_id {
+                payload[field] = id.into();
+            }
+        }
+        if is_meta && payload["id"] == old_id {
+            payload["id"] = id.into();
+            if let Some(provider) = provider {
+                payload["model_provider"] = provider.into();
+                if payload.get("model_provider_id").is_some() {
+                    payload["model_provider_id"] = provider.into();
+                }
+            }
+        } else if payload["type"] == "thread_settings_applied" {
+            let Some(provider) = provider else {
+                continue;
+            };
+            if payload["thread_id"].is_null() && payload["threadId"].is_null() {
+                payload["thread_id"] = id.into();
+            }
+            if payload["thread_settings"].is_object() {
+                payload["thread_settings"]["model_provider_id"] = provider.into();
+            }
+        } else if payload["type"] == "thread_goal_updated" && payload["goal"]["threadId"] == old_id
         {
-            if let Some(payload) = record.get_mut("payload").and_then(Value::as_object_mut) {
-                if payload
-                    .get("thread_id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|v| v == old_id)
-                {
-                    payload.insert("thread_id".into(), id.into());
-                    if let (Some(provider), Some(settings)) = (
-                        provider,
-                        payload
-                            .get_mut("thread_settings")
-                            .and_then(Value::as_object_mut),
-                    ) {
-                        settings.insert("model_provider_id".into(), provider.into());
-                    }
-                }
-            }
-        }
-        if record.get("type").and_then(Value::as_str) == Some("session_meta") {
-            if let Some(payload) = record.get_mut("payload").and_then(Value::as_object_mut) {
-                payload.insert("id".into(), id.into());
-                if let Some(provider) = provider {
-                    payload.insert("model_provider".into(), provider.into());
-                    if payload.contains_key("model_provider_id") {
-                        payload.insert("model_provider_id".into(), provider.into());
-                    }
-                }
-            }
+            payload["goal"]["threadId"] = id.into();
         }
     }
 }
 
-// Only the explicitly selected local project is a restored runtime workspace.
-fn relocate_workspace_roots(value: &mut Value, cwd: &str) {
-    match value {
-        Value::Object(fields) => {
-            for (key, value) in fields {
-                if matches!(
-                    key.as_str(),
-                    "runtime_workspace_roots" | "runtimeWorkspaceRoots"
-                ) {
-                    *value = serde_json::json!([cwd]);
-                } else {
-                    relocate_workspace_roots(value, cwd);
-                }
-            }
-        }
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|v| relocate_workspace_roots(v, cwd)),
-        _ => {}
-    }
-}
-
-fn rewrite_paths(value: &mut Value, mappings: &[(String, String)]) {
+fn rewrite_paths(value: &mut Value, from: &str, to: &str, workspace: bool) -> bool {
+    let mut changed = false;
     match value {
         Value::Object(fields) => {
             for (key, field) in fields {
                 match (key.as_str(), field) {
+                    // Only the explicitly selected project is a restored runtime workspace.
+                    ("runtime_workspace_roots" | "runtimeWorkspaceRoots", roots) if workspace => {
+                        *roots = serde_json::json!([to]);
+                        changed = true;
+                    }
                     (
                         "cwd" | "workdir" | "path" | "file_path" | "filePath",
                         Value::String(text),
                     ) => {
-                        for (from, to) in mappings {
-                            if let Some(tail) = text.strip_prefix(from.as_str()) {
-                                if tail.is_empty() || tail.starts_with(['/', '\\']) {
-                                    *text = format!("{to}{}", tail.replace('\\', "/"));
-                                    break;
-                                }
-                            }
+                        if let Some(path) = relocated_path(text, from, to) {
+                            *text = path;
+                            changed = true;
                         }
                     }
-                    // Codex serializes tool arguments as a JSON string. Leave all
-                    // other strings (including quoted JSON in chat) byte-for-byte intact.
+                    // Keep the original argument string unless a structured path changed.
                     ("arguments", Value::String(text)) => {
                         if let Ok(mut args) = serde_json::from_str::<Value>(text) {
-                            let before = args.clone();
-                            rewrite_paths(&mut args, mappings);
-                            if args != before {
+                            if rewrite_paths(&mut args, from, to, false) {
                                 *text = args.to_string();
+                                changed = true;
                             }
                         }
                     }
                     ("output" | "toolUseResult", _) => {}
-                    (_, child) => rewrite_paths(child, mappings),
+                    (_, child) => changed |= rewrite_paths(child, from, to, workspace),
                 }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|v| rewrite_paths(v, mappings)),
+        Value::Array(items) => {
+            for item in items {
+                changed |= rewrite_paths(item, from, to, workspace);
+            }
+        }
         _ => {}
     }
+    changed
+}
+
+fn relocated_path(text: &str, from: &str, to: &str) -> Option<String> {
+    if from == to {
+        return None;
+    }
+    let from = from.strip_prefix(r"\\?\").unwrap_or(from);
+    let path = text.strip_prefix(r"\\?\").unwrap_or(text);
+    // Codex CommandExecution and ImageView can use file URLs. Encode the roots
+    // only, so an already escaped filename in the suffix stays byte-for-byte intact.
+    let (source, target);
+    let (from, to) = if text.starts_with("file:///") {
+        let mut url = url::Url::parse("file:///").ok()?;
+        url.path_segments_mut()
+            .ok()?
+            .clear()
+            .extend(from.split(['/', '\\']).filter(|s| !s.is_empty()));
+        source = url;
+        target = url::Url::from_file_path(to).ok()?;
+        (source.as_str(), target.as_str())
+    } else {
+        (from, to)
+    };
+    let from = from.trim_end_matches(['/', '\\']);
+    let tail = path.strip_prefix(from).or_else(|| {
+        // A Windows rollout can spell the same drive path differently in tool arguments.
+        let prefix = path.get(..from.len())?;
+        if from.as_bytes().get(1) != Some(&b':') {
+            return None;
+        }
+        prefix
+            .replace('\\', "/")
+            .eq_ignore_ascii_case(&from.replace('\\', "/"))
+            .then(|| &path[from.len()..])
+    })?;
+    let path = match tail {
+        "" | "/" | "\\" => to.to_owned(),
+        _ if tail.starts_with(['/', '\\']) => {
+            let root = to.trim_end_matches(['/', '\\']);
+            format!("{root}{}", tail.replace('\\', "/"))
+        }
+        _ => return None,
+    };
+    (path != text).then_some(path)
 }
 
 fn claude_project_key(cwd: &str) -> String {
@@ -574,6 +688,15 @@ fn claude_project_key(cwd: &str) -> String {
     )
 }
 
+fn write_records(file: &File, records: &[Value]) -> Result<(), String> {
+    let mut writer = BufWriter::new(file);
+    for record in records {
+        serde_json::to_writer(&mut writer, record).map_err(|e| e.to_string())?;
+        writer.write_all(b"\n").map_err(|e| e.to_string())?;
+    }
+    writer.flush().map_err(|e| e.to_string())
+}
+
 fn write_new_files(
     home: &Path,
     directory: &Path,
@@ -611,12 +734,9 @@ fn write_new_files(
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut file = options.open(&target).map_err(|e| e.to_string())?;
+            let file = options.open(&target).map_err(|e| e.to_string())?;
             written.push(target);
-            for record in records {
-                serde_json::to_writer(&mut file, &record).map_err(|e| e.to_string())?;
-                file.write_all(b"\n").map_err(|e| e.to_string())?;
-            }
+            write_records(&file, &records)?;
             file.sync_all().map_err(|e| e.to_string())?;
         }
         Ok(())

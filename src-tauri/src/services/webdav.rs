@@ -318,13 +318,21 @@ pub async fn get_bytes(
     if !resp.status().is_success() {
         return Err(webdav_status_error("GET", resp.status(), url));
     }
-    ensure_content_length_within_limit(resp.headers(), max_bytes, url)?;
-
     let etag = resp
         .headers()
         .get("etag")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    let bytes = read_body(resp, url, max_bytes).await?;
+    Ok(Some((bytes, etag)))
+}
+
+async fn read_body(
+    resp: reqwest::Response,
+    url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AppError> {
+    ensure_content_length_within_limit(resp.headers(), max_bytes, url)?;
     let mut bytes = Vec::new();
     let mut stream = resp.bytes_stream();
     // Slow transfers may run long; only a stretch without any data fails them.
@@ -340,6 +348,7 @@ pub async fn get_bytes(
         })?
     {
         let chunk = chunk.map_err(|e| {
+            let e = e.without_url();
             AppError::localized(
                 "webdav.response_read_failed",
                 format!("读取 WebDAV 响应失败: {e}"),
@@ -351,19 +360,22 @@ pub async fn get_bytes(
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(Some((bytes, etag)))
+    Ok(bytes)
 }
 
-/// List direct child file names without fetching any object bodies.
-pub(crate) async fn list_file_names(
+/// Return the Depth-1 multistatus XML, or None for a missing collection.
+pub(crate) async fn list_directory(
     url: &str,
     auth: &WebDavAuth,
-    max: usize,
-) -> Result<Vec<String>, AppError> {
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
     let response = apply_auth(
         http_client::get()
             .request(method_propfind(), url)
             .header("Depth", "1")
+            // An empty PROPFIND body asks for all properties, including lock metadata.
+            .header("Content-Type", "application/xml; charset=utf-8")
+            .body(r#"<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#)
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
         auth,
     )
@@ -373,23 +385,12 @@ pub(crate) async fn list_file_names(
         webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
     })?;
     if response.status() == StatusCode::NOT_FOUND {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     if !response.status().is_success() {
         return Err(webdav_status_error("PROPFIND", response.status(), url));
     }
-    let mut bytes = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| {
-            webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
-        })?;
-        if bytes.len() + chunk.len() > 1024 * 1024 {
-            return Err(response_too_large_error(url, 1024 * 1024));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    crate::services::session_sync::listing::names(&bytes, b"href", None, max)
+    read_body(response, url, max_bytes).await.map(Some)
 }
 
 /// HEAD request to retrieve the ETag. Returns `None` on 404.

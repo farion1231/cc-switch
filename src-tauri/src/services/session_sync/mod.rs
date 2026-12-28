@@ -2,12 +2,19 @@
 //! each device writes only its own index, so concurrent publishers cannot erase
 //! another device's history on WebDAV servers without conditional-write support.
 mod archive;
-pub(crate) mod listing;
+mod listing;
+mod publish;
 #[cfg(test)]
 mod tests;
 mod transport;
 
-use crate::services::{sync_crypto, sync_protocol};
+use crate::{
+    scope::Feature,
+    services::{sync_crypto, sync_protocol},
+    settings,
+};
+use futures::{stream, StreamExt};
+pub use publish::{start_worker, upload, LocalSession};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 use transport::Storage;
@@ -67,7 +74,7 @@ struct DeviceIndex {
     device_id: String,
     entries: Vec<RemoteSession>,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionOrigin {
     provider_id: String,
@@ -75,6 +82,12 @@ struct SessionOrigin {
     revision: String,
     #[serde(default)]
     storage_id: String,
+    #[serde(default)]
+    stamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restored_content: Option<String>,
+    #[serde(default)]
+    parent: Option<String>,
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,22 +131,27 @@ fn save_local_state(state: &LocalState) -> Result<(), String> {
     crate::config::write_json_file_private(&state_path(), state).map_err(|e| e.to_string())
 }
 fn connect(backend: Backend) -> Result<Storage, String> {
-    if !crate::settings::get_settings().session_cloud_sync.enabled {
+    Feature::Sessions.require().map_err(|e| e.to_string())?;
+    let options = settings::get_session_cloud_sync();
+    if !options.enabled || options.backend != backend {
         return Err("Session sync is turned off".into());
     }
     Storage::load(backend)
 }
-async fn encrypt(bytes: Vec<u8>, passphrase: &str) -> Result<Vec<u8>, String> {
-    let key = passphrase.to_string();
-    tauri::async_runtime::spawn_blocking(move || sync_crypto::encrypt(&bytes, &key))
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(job)
         .await
         .map_err(|e| e.to_string())?
 }
+async fn encrypt(bytes: Vec<u8>, passphrase: &str) -> Result<Vec<u8>, String> {
+    let key = passphrase.to_string();
+    blocking(move || sync_crypto::encrypt(&bytes, &key)).await
+}
 async fn decrypt(bytes: Vec<u8>, passphrase: &str) -> Result<Vec<u8>, String> {
     let key = passphrase.to_string();
-    tauri::async_runtime::spawn_blocking(move || sync_crypto::decrypt(&bytes, &key))
-        .await
-        .map_err(|e| e.to_string())?
+    blocking(move || sync_crypto::decrypt(&bytes, &key)).await
 }
 fn decode_index(bytes: &[u8], device: &str) -> Result<DeviceIndex, String> {
     if bytes.len() > MAX_INDEX_BYTES {
@@ -159,18 +177,28 @@ fn decode_index(bytes: &[u8], device: &str) -> Result<DeviceIndex, String> {
     }
     Ok(index)
 }
-async fn read_index(storage: &Storage, name: &str) -> Result<DeviceIndex, String> {
-    let bytes = storage
+async fn read_index(storage: &Storage, device: &str) -> Result<Option<DeviceIndex>, String> {
+    let Some(bytes) = storage
         .get(
-            &format!("indexes/{name}"),
+            &format!("indexes/{device}.bin"),
             MAX_INDEX_BYTES + sync_crypto::ENCRYPTION_OVERHEAD,
         )
         .await?
-        .ok_or("Session index is no longer available")?;
+    else {
+        return Ok(None);
+    };
+    let device = device.to_owned();
+    let key = storage.passphrase().to_owned();
+    blocking(move || decode_index(&sync_crypto::decrypt(&bytes, &key)?, &device).map(Some)).await
+}
+
+async fn peer_index(storage: &Storage, name: &str) -> Result<DeviceIndex, String> {
     let device = name
         .strip_suffix(".bin")
         .ok_or("Invalid session index name")?;
-    decode_index(&decrypt(bytes, storage.passphrase()).await?, device)
+    read_index(storage, device)
+        .await?
+        .ok_or_else(|| "Session index is no longer available".into())
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -184,11 +212,13 @@ async fn read_indexes(storage: &Storage) -> Result<SessionList, String> {
     let mut indexes = Vec::new();
     let mut skipped_devices = 0;
     let mut first_error = None;
-    for name in storage.indexes().await? {
-        match read_index(storage, &name).await {
+    let mut reads = stream::iter(storage.indexes().await?)
+        .map(|name| async move { peer_index(storage, &name).await })
+        .buffered(4);
+    while let Some(result) = reads.next().await {
+        match result {
             Ok(index) => indexes.push(index),
             Err(error) => {
-                log::warn!("[SessionSync] Skipped unreadable device index {name}");
                 skipped_devices += 1;
                 first_error.get_or_insert(error);
             }
@@ -200,189 +230,97 @@ async fn read_indexes(storage: &Storage) -> Result<SessionList, String> {
         }
     }
     Ok(SessionList {
-        sessions: collect_sessions(indexes),
+        sessions: blocking(move || Ok(collect_sessions(indexes))).await?,
         skipped_devices,
     })
 }
+
 fn collect_sessions(indexes: Vec<DeviceIndex>) -> Vec<RemoteSession> {
-    let mut entries = BTreeMap::new();
-    let mut parents = std::collections::BTreeSet::new();
-    for index in indexes {
-        for entry in index.entries {
-            // A peer may have published the same content without knowing its parent.
-            if let Some(parent) = &entry.parent {
-                parents.insert((
-                    entry.provider_id.clone(),
-                    entry.session_id.clone(),
-                    parent.clone(),
-                ));
-            }
-            entries
-                .entry((
-                    entry.provider_id.clone(),
-                    entry.session_id.clone(),
-                    entry.revision.clone(),
-                ))
-                .or_insert(entry);
-        }
-    }
-    let mut entries: Vec<_> = entries
-        .into_iter()
-        .filter(|(key, _)| !parents.contains(key))
-        .map(|(_, entry)| entry)
-        .collect();
-    let mut counts = BTreeMap::<(String, String), usize>::new();
-    for entry in &entries {
-        *counts
+    let mut groups = BTreeMap::new();
+    for entry in indexes.into_iter().flat_map(|i| i.entries) {
+        groups
             .entry((entry.provider_id.clone(), entry.session_id.clone()))
-            .or_default() += 1;
+            .or_insert_with(Vec::new)
+            .push(entry);
     }
-    for entry in &mut entries {
-        entry.conflict = counts[&(entry.provider_id.clone(), entry.session_id.clone())] > 1;
+    let mut sessions = Vec::new();
+    for group in groups.into_values() {
+        // Peers can publish the same revision with different known parents.
+        // Peel from the tips so a broken cycle never hides an entire branch.
+        let mut revisions = BTreeMap::new();
+        let mut children = BTreeMap::<String, usize>::new();
+        for entry in group {
+            let parent = entry.parent.clone();
+            let (_, parents) = revisions
+                .entry(entry.revision.clone())
+                .or_insert_with(|| (entry, Vec::new()));
+            if let Some(parent) = parent {
+                *children.entry(parent.clone()).or_default() += 1;
+                parents.push(parent);
+            }
+        }
+        let mut stack: Vec<_> = revisions
+            .keys()
+            .filter(|id| !children.contains_key(*id))
+            .collect();
+        while let Some(id) = stack.pop() {
+            for parent in &revisions[id].1 {
+                if let Some(n) = children.get_mut(parent) {
+                    *n -= 1;
+                    if *n == 0 && revisions.contains_key(parent) {
+                        stack.push(parent);
+                    }
+                }
+            }
+        }
+        revisions.retain(|id, _| children.get(id) != Some(&0));
+        let conflict = revisions.len() > 1;
+        sessions.extend(revisions.into_values().map(|(mut entry, _)| {
+            entry.conflict = conflict;
+            entry
+        }));
     }
-    entries.sort_by_key(|e| std::cmp::Reverse(e.created_at));
-    entries
+    sessions.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+    sessions
 }
 
 pub async fn list(backend: Backend) -> Result<SessionList, String> {
-    let _guard = LOCK.lock().await;
-    let storage = connect(backend)?;
-    read_indexes(&storage).await
+    read_indexes(&connect(backend)?).await
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalSession {
-    pub provider_id: String,
-    pub session_id: String,
-    pub source_path: String,
-}
-pub async fn upload(backend: Backend, session: LocalSession) -> Result<RemoteSession, String> {
-    let _guard = LOCK.lock().await;
-    let storage = connect(backend)?;
-    upload_locked(&storage, session).await
-}
-
-async fn upload_locked(storage: &Storage, session: LocalSession) -> Result<RemoteSession, String> {
-    let state = local_state()?;
-    let mut index = own_index(storage, &state.device_id).await?;
-    let canonical = std::fs::canonicalize(&session.source_path)
-        .map_err(|e| e.to_string())?
-        .to_string_lossy()
-        .to_string();
-    let origin = state.origins.get(&canonical);
-    let result = publish(storage, &mut index, session, origin).await?;
-    let mut state = state;
-    state.origins.insert(
-        canonical,
-        SessionOrigin {
-            provider_id: result.provider_id.clone(),
-            session_id: result.session_id.clone(),
-            revision: result.revision.clone(),
-            storage_id: storage.identity(),
-        },
-    );
-    save_local_state(&state)?;
-    Ok(result)
-}
 async fn own_index(storage: &Storage, device: &str) -> Result<DeviceIndex, String> {
-    match storage
-        .get(
-            &format!("indexes/{device}.bin"),
-            MAX_INDEX_BYTES + sync_crypto::ENCRYPTION_OVERHEAD,
-        )
-        .await?
-    {
-        Some(bytes) => decode_index(&decrypt(bytes, storage.passphrase()).await?, device),
-        None => {
-            // A newly joined device must verify the shared key before writing
-            // its first index, or a typo would poison listings for every peer.
-            if let Some(name) = storage.indexes().await?.first() {
-                read_index(storage, name).await?;
+    if let Some(index) = read_index(storage, device).await? {
+        return Ok(index);
+    }
+    // A new device needs one readable peer to verify its key. Never replace
+    // our own unreadable index, even when another device is readable.
+    let names = storage.indexes().await?;
+    if names.contains(&format!("{device}.bin")) {
+        return Err("Session index is temporarily unavailable. Refresh and retry".into());
+    }
+    if names.len() >= MAX_DEVICES {
+        return Err("Too many session sync devices".into());
+    }
+    let mut error = None;
+    for name in names {
+        match peer_index(storage, &name).await {
+            Ok(_) => {
+                error = None;
+                break;
             }
-            Ok(DeviceIndex {
-                version: 1,
-                device_id: device.into(),
-                entries: Vec::new(),
-            })
+            Err(e) => error = Some(e),
         }
     }
-}
-async fn publish(
-    storage: &Storage,
-    index: &mut DeviceIndex,
-    session: LocalSession,
-    origin: Option<&SessionOrigin>,
-) -> Result<RemoteSession, String> {
-    let source = session.source_path.clone();
-    let mut archive = tauri::async_runtime::spawn_blocking(move || {
-        archive::capture(
-            &session.provider_id,
-            &session.session_id,
-            &session.source_path,
-        )
+    if let Some(error) = error {
+        return Err(error);
+    }
+    Ok(DeviceIndex {
+        version: 1,
+        device_id: device.into(),
+        entries: Vec::new(),
     })
-    .await
-    .map_err(|e| e.to_string())??;
-    if let Some(origin) = origin {
-        archive.reidentify(&origin.provider_id, &origin.session_id)?;
-    }
-    let bytes = serde_json::to_vec(&archive).map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err("Session archive exceeds 128 MiB".into());
-    }
-    let revision = digest(&bytes);
-    if let Some(existing) = index.entries.iter().find(|e| e.revision == revision) {
-        return Ok(existing.clone());
-    }
-    if index.entries.len() >= MAX_ENTRIES {
-        return Err("This device's session index is full".into());
-    }
-    let mut meta = archive.meta(revision);
-    meta.parent = origin
-        .filter(|o| o.storage_id == storage.identity())
-        .map(|o| o.revision.clone())
-        .or_else(|| {
-            index
-                .entries
-                .iter()
-                .rev()
-                .find(|e| e.provider_id == meta.provider_id && e.session_id == meta.session_id)
-                .map(|e| e.revision.clone())
-        });
-    let file = std::fs::metadata(&source).map_err(|e| e.to_string())?;
-    meta.device_id = index.device_id.clone();
-    meta.size = file.len();
-    meta.modified_at = file
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or_default();
-    let name = object_name(&meta)?;
-    if let Some(existing) = storage.get(&name, MAX_TRANSFER_BYTES).await? {
-        let existing = decrypt(existing, storage.passphrase()).await?;
-        if digest(&existing) != meta.revision {
-            return Err("Remote session failed its integrity check".into());
-        }
-    } else {
-        storage
-            .put(&name, encrypt(bytes, storage.passphrase()).await?)
-            .await?;
-    }
-    index.entries.push(meta.clone());
-    let encoded = serde_json::to_vec(index).map_err(|e| e.to_string())?;
-    if encoded.len() > MAX_INDEX_BYTES {
-        return Err("Session index is too large".into());
-    }
-    storage
-        .put(
-            &format!("indexes/{}.bin", index.device_id),
-            encrypt(encoded, storage.passphrase()).await?,
-        )
-        .await?;
-    Ok(meta)
 }
+
 fn object_name(meta: &RemoteSession) -> Result<String, String> {
     if !valid_revision(&meta.revision)
         || !matches!(meta.provider_id.as_str(), "codex" | "claude")
@@ -405,7 +343,8 @@ async fn download(
         .await?
         .ok_or("Remote session is unavailable")?;
     let bytes = decrypt(bytes, storage.passphrase()).await?;
-    let archive = archive::decode(&bytes, &meta.revision)?;
+    let revision = meta.revision.clone();
+    let archive = blocking(move || archive::decode(&bytes, &revision)).await?;
     let actual = archive.meta(meta.revision.clone());
     if actual.provider_id != meta.provider_id || actual.session_id != meta.session_id {
         return Err("Remote session does not match its index".into());
@@ -419,137 +358,56 @@ pub async fn restore(
 ) -> Result<String, String> {
     let _guard = LOCK.lock().await;
     let storage = connect(backend)?;
-    let mut local = local_state()?;
-    let project_dir = dunce::canonicalize(project_dir)
-        .map_err(|_| "Choose an existing local project directory")?
-        .to_string_lossy()
-        .to_string();
-    let key = format!("{}:{}:{}", storage.identity(), meta.revision, project_dir);
-    if let Some(path) = local
-        .restored
-        .get(&key)
-        .filter(|p| std::path::Path::new(p).is_file())
-    {
-        return Ok(path.clone());
+    publish::require_provider(&meta.provider_id)?;
+    let destination = storage.identity();
+    let revision = meta.revision.clone();
+    let provider = meta.provider_id.clone();
+    let (mut state, project, key, existing) = blocking(move || {
+        let state = local_state()?;
+        let project = dunce::canonicalize(project_dir)
+            .map_err(|_| "Choose an existing local project directory")?;
+        if !project.is_dir() {
+            return Err("Choose an existing local project directory".into());
+        }
+        let key = format!("{destination}:{revision}:{}", project.display());
+        let existing = state.restored.get(&key).and_then(|path| {
+            use crate::session_manager::content::{validate_source, SourceLocation};
+            let SourceLocation::Path { path, .. } = validate_source(&provider, path).ok()?.location
+            else {
+                return None;
+            };
+            path.is_file()
+                .then(|| dunce::simplified(&path).to_string_lossy().into_owned())
+        });
+        Ok((state, project, key, existing))
+    })
+    .await?;
+    if let Some(path) = existing {
+        return Ok(path);
     }
     let archive = download(&storage, &meta).await?;
-    let path =
-        tauri::async_runtime::spawn_blocking(move || archive::restore(archive, &project_dir))
-            .await
-            .map_err(|e| e.to_string())??;
-    let canonical = std::fs::canonicalize(&path)
-        .map_err(|e| e.to_string())?
-        .to_string_lossy()
-        .to_string();
-    local.origins.insert(
-        canonical,
-        SessionOrigin {
-            provider_id: meta.provider_id,
-            session_id: meta.session_id,
-            revision: meta.revision,
-            storage_id: storage.identity(),
-        },
-    );
-    local.restored.insert(key, path.clone());
-    save_local_state(&local)?;
-    Ok(path)
+    let destination = storage.identity();
+    if connect(backend)?.identity() != destination {
+        return Err("Session sync settings changed".into());
+    }
+    blocking(move || {
+        publish::require_provider(&meta.provider_id)?;
+        let path = archive::restore(archive, &project)?;
+        let mut source = publish::Source::read(&meta.provider_id, &path)?;
+        if meta.provider_id == "codex" {
+            source.restored_content = Some(source.content_hash()?);
+        }
+        source.remember(&mut state, &destination, &meta);
+        state.restored.insert(key, path.clone());
+        save_local_state(&state)?;
+        Ok(path)
+    })
+    .await
 }
+
 pub async fn preview(backend: Backend, meta: RemoteSession) -> Result<Vec<RemoteMessage>, String> {
-    let _guard = LOCK.lock().await;
+    publish::require_provider(&meta.provider_id)?;
     let storage = connect(backend)?;
     let archive = download(&storage, &meta).await?;
-    tauri::async_runtime::spawn_blocking(move || archive.preview())
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-type KnownSources = BTreeMap<String, archive::SourceStamp>;
-
-fn pending_uploads(
-    sessions: Vec<crate::session_manager::SessionMeta>,
-    mut known: KnownSources,
-) -> (KnownSources, Vec<(LocalSession, archive::SourceStamp)>) {
-    let mut unchanged = KnownSources::new();
-    let mut pending = Vec::new();
-    for session in sessions {
-        let Some(source_path) = session.source_path else {
-            continue;
-        };
-        let Ok(stamp) =
-            archive::source_stamp(&session.provider_id, std::path::Path::new(&source_path))
-        else {
-            continue;
-        };
-        if known.remove(&source_path).as_ref() == Some(&stamp) {
-            unchanged.insert(source_path, stamp);
-        } else {
-            pending.push((
-                LocalSession {
-                    provider_id: session.provider_id,
-                    session_id: session.session_id,
-                    source_path,
-                },
-                stamp,
-            ));
-        }
-    }
-    (unchanged, pending)
-}
-
-/// Independent opt-in publisher. Never changes native sessions or downloads
-/// payloads in the background; unsupported/busy sessions are skipped.
-pub fn start_worker() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
-        return;
-    }
-    tauri::async_runtime::spawn(async {
-        let mut known = BTreeMap::new();
-        let mut destination = String::new();
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let options = crate::settings::get_settings().session_cloud_sync;
-            if !options.enabled || !options.auto_upload {
-                known.clear();
-                continue;
-            }
-            let Ok(storage) = Storage::load(options.backend) else {
-                continue;
-            };
-            let identity = storage.identity();
-            if destination != identity {
-                known.clear();
-                destination = identity;
-            }
-            let (unchanged, pending) = tauri::async_runtime::spawn_blocking(move || {
-                let mut sessions = crate::session_manager::providers::codex::scan_sessions();
-                sessions.extend(crate::session_manager::providers::claude::scan_sessions());
-                pending_uploads(sessions, known)
-            })
-            .await
-            .unwrap_or_default();
-            known = unchanged;
-            for (session, stamp) in pending {
-                // A manual restore can hold the lock while the user changes destinations.
-                let _guard = LOCK.lock().await;
-                let current = crate::settings::get_settings().session_cloud_sync;
-                if !current.enabled || !current.auto_upload || current.backend != options.backend {
-                    break;
-                }
-                let Ok(current_storage) = Storage::load(current.backend) else {
-                    break;
-                };
-                if current_storage.identity() != destination {
-                    break;
-                }
-                let source = session.source_path.clone();
-                match upload_locked(&current_storage, session).await {
-                    Ok(_) => {
-                        known.insert(source, stamp);
-                    }
-                    Err(error) => log::debug!("[SessionSync] Skipped a session: {error}"),
-                }
-            }
-        }
-    });
+    blocking(move || archive.preview()).await
 }

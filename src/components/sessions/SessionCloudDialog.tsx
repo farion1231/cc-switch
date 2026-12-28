@@ -1,10 +1,15 @@
-import { useEffect, useId, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
+import { Notice } from "@/components/ui/notice";
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSwitchRow,
+} from "@/components/settings/SettingsLayout";
 import {
   Select,
   SelectContent,
@@ -22,14 +27,20 @@ import {
 } from "@/components/ui/dialog";
 import {
   sessionCloudApi,
+  type CloudMessage,
   type CloudSession,
+  type CloudSessionList,
+  type LocalSession,
+  type SessionCloudBackend,
   type SessionCloudOptions,
 } from "@/lib/api/sessionCloud";
+import type { SessionMeta } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { SessionMarkdown } from "./reader/SessionMarkdown";
+import { formatMessageTime, formatSessionTitle, getSessionKey } from "./utils";
 
-import type { SessionMeta } from "@/types";
-import { formatSessionTitle } from "./utils";
+type Action = () => Promise<string | void>;
+const cloudKey = ["sessionCloud"] as const;
 
 export function SessionCloudDialog({
   sessions,
@@ -39,308 +50,398 @@ export function SessionCloudDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const id = useId();
-  const query = useQueryClient();
-  const [options, setOptions] = useState<SessionCloudOptions>();
-  const [entries, setEntries] = useState<CloudSession[]>([]);
-  const [skippedDevices, setSkippedDevices] = useState(0);
-  const [selected, setSelected] = useState("");
-  const [previewClient, setPreviewClient] = useState("Codex");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [preview, setPreview] = useState<
-    { role: string; content: string }[] | null
-  >(null);
-  useEffect(() => {
-    let active = true;
-    sessionCloudApi
-      .options()
-      .then((value) => {
-        if (active) setOptions(value);
-      })
-      .catch((e) => {
-        if (active) setError(extractErrorMessage(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  const eligible = sessions.filter(
-    (s) => ["claude", "codex"].includes(s.providerId) && s.sourcePath,
-  );
-  async function run(operation: () => Promise<void>) {
-    if (pending) return;
-    setPending(true);
-    setError("");
-    setMessage("");
-    try {
-      await operation();
-    } catch (e) {
-      setError(extractErrorMessage(e));
-    } finally {
-      setPending(false);
-    }
+  const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: cloudKey,
+    queryFn: sessionCloudApi.options,
+    networkMode: "always",
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const operation = useMutation({
+    mutationKey: cloudKey,
+    mutationFn: (action: Action) => action(),
+    networkMode: "always",
+    gcTime: 0,
+  });
+  const options = settings.data;
+  const pending = operation.isPending;
+  const error = settings.error ?? operation.error;
+  const status = settings.isPending
+    ? t("common.loading")
+    : pending
+      ? t("sessionCloud.working")
+      : operation.data;
+
+  function run(action: Action) {
+    if (queryClient.isMutating({ mutationKey: cloudKey })) return;
+    operation.mutate(action);
   }
-  async function save(next: SessionCloudOptions) {
-    await sessionCloudApi.save(next);
-    setOptions(next);
-    setEntries([]);
-    setSkippedDevices(0);
-    setPreview(null);
+
+  function save(next: SessionCloudOptions) {
+    run(async () => {
+      await sessionCloudApi.save(next);
+      queryClient.setQueryData(cloudKey, next);
+    });
   }
+
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !pending) onClose();
-      }}
-    >
-      <DialogContent className="max-w-[680px] gap-0">
+    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
+      <DialogContent className="max-w-[680px]">
         <DialogHeader>
           <DialogTitle>{t("sessionCloud.title")}</DialogTitle>
-          <DialogDescription>{t("sessionCloud.description")}</DialogDescription>
+          <DialogDescription className="text-body">
+            {t("sessionCloud.description")}
+          </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6">
+        <div className="min-h-0 flex-auto space-y-4 overflow-y-auto overscroll-contain px-6">
           <p className="m-0 text-body text-fg-2">{t("sessionCloud.setup")}</p>
-          <div className="flex items-center justify-between gap-4">
-            <Label htmlFor={`${id}-enabled`}>{t("sessionCloud.enable")}</Label>
-            <Switch
-              id={`${id}-enabled`}
-              checked={options?.enabled ?? false}
-              disabled={pending || !options}
-              onCheckedChange={(enabled) =>
-                void run(() => save({ ...options!, enabled }))
-              }
-            />
-          </div>
-          {options?.enabled && (
-            <>
-              <div className="flex items-center justify-between gap-4">
-                <Label htmlFor={`${id}-backend`}>
-                  {t("sessionCloud.storage")}
-                </Label>
-                <Select
-                  value={options.backend}
-                  disabled={pending}
-                  onValueChange={(backend) =>
-                    void run(() =>
-                      save({
-                        ...options,
-                        backend: backend as SessionCloudOptions["backend"],
-                      }),
-                    )
-                  }
-                >
-                  <SelectTrigger id={`${id}-backend`} className="w-44">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="webdav">WebDAV</SelectItem>
-                    <SelectItem value="s3">S3 / OSS / COS</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <Label htmlFor={`${id}-auto`}>
-                    {t("sessionCloud.autoUpload")}
-                  </Label>
-                  <p className="m-0 mt-1 text-caption text-fg-2">
-                    {t("sessionCloud.autoHelp")}
-                  </p>
-                </div>
-                <Switch
-                  id={`${id}-auto`}
-                  checked={options.autoUpload}
-                  disabled={pending}
-                  onCheckedChange={(autoUpload) =>
-                    void run(() => save({ ...options, autoUpload }))
-                  }
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={selected}
-                  disabled={pending}
-                  onValueChange={setSelected}
-                >
-                  <SelectTrigger
-                    aria-label={t("sessionCloud.localSession")}
-                    className="min-w-0 flex-1"
-                  >
-                    <SelectValue placeholder={t("sessionCloud.localSession")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {eligible.map((s) => (
-                      <SelectItem key={s.sourcePath} value={s.sourcePath!}>
-                        {s.providerId === "codex" ? "Codex" : "Claude Code"} ·{" "}
-                        {formatSessionTitle(s)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="solid"
-                  size="compact"
-                  disabled={pending || !selected}
-                  onClick={() =>
-                    void run(async () => {
-                      const s = eligible.find((s) => s.sourcePath === selected);
-                      if (!s?.sourcePath) return;
-                      await sessionCloudApi.upload(options.backend, {
-                        providerId: s.providerId,
-                        sessionId: s.sessionId,
-                        sourcePath: s.sourcePath,
-                      });
-                      setMessage(t("sessionCloud.uploaded"));
-                    })
-                  }
-                >
-                  {t("sessionCloud.upload")}
-                </Button>
-              </div>
-              <Button
-                variant="neutral"
-                size="compact"
+          {options && (
+            <SettingsCard>
+              <SettingsSwitchRow
+                label={t("sessionCloud.enable")}
+                checked={options.enabled}
                 disabled={pending}
-                onClick={() =>
-                  void run(async () => {
-                    const result = await sessionCloudApi.list(options.backend);
-                    setEntries(result.sessions);
-                    setSkippedDevices(result.skippedDevices);
-                    setPreview(null);
-                  })
+                onCheckedChange={(enabled) =>
+                  save({ ...options, enabled, autoUpload: false })
                 }
-              >
-                {t("sessionCloud.refresh")}
-              </Button>
-              {skippedDevices > 0 && (
-                <p role="alert" className="m-0 text-caption text-warning-text">
-                  {t("sessionCloud.partialList", { devices: skippedDevices })}
-                </p>
-              )}
-              <div className="max-h-72 overflow-y-auto rounded-panel border border-border">
-                {entries.length === 0 ? (
-                  <p className="m-0 p-3 text-body text-fg-2">
-                    {t("sessionCloud.empty")}
-                  </p>
-                ) : (
-                  entries.map((entry) => (
-                    <div
-                      key={`${entry.providerId}:${entry.sessionId}:${entry.revision}`}
-                      className="flex items-center gap-3 border-b border-border p-3 last:border-0"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="m-0 truncate text-body font-medium">
-                          {entry.title || entry.sessionId}
-                        </p>
-                        <p className="m-0 truncate text-caption text-fg-2">
-                          {entry.providerId === "codex"
-                            ? "Codex"
-                            : "Claude Code"}{" "}
-                          · {new Date(entry.createdAt).toLocaleString()} ·{" "}
-                          {entry.deviceId.slice(0, 8)}
-                        </p>
-                        <p className="m-0 truncate text-caption text-fg-3">
-                          {entry.projectDir}
-                        </p>
-                        {entry.conflict && (
-                          <p className="m-0 text-caption text-fg-2">
-                            {t("sessionCloud.conflict")}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        variant="quiet"
-                        size="compact"
+              />
+              {options.enabled && (
+                <>
+                  <SettingsRow
+                    label={t("sessionCloud.storage")}
+                    control={
+                      <Select
+                        value={options.backend}
                         disabled={pending}
-                        onClick={() =>
-                          void run(async () => {
-                            setPreviewClient(
-                              entry.providerId === "codex"
-                                ? "Codex"
-                                : "Claude Code",
-                            );
-                            setPreview(
-                              await sessionCloudApi.preview(
-                                options.backend,
-                                entry,
-                              ),
-                            );
-                          })
-                        }
+                        onValueChange={(backend: SessionCloudBackend) => {
+                          if (backend === options.backend) return;
+                          save({ ...options, backend, autoUpload: false });
+                        }}
                       >
-                        {t("sessionCloud.view")}
-                      </Button>
-                      <Button
-                        variant="neutral"
-                        size="compact"
-                        disabled={pending}
-                        onClick={() =>
-                          void run(async () => {
-                            const dir = await open({
-                              directory: true,
-                              multiple: false,
-                              title: t("sessionCloud.chooseProject"),
-                            });
-                            if (typeof dir !== "string") return;
-                            await sessionCloudApi.restore(
-                              options.backend,
-                              entry,
-                              dir,
-                            );
-                            await query.invalidateQueries({
-                              queryKey: ["sessions"],
-                            });
-                            setMessage(t("sessionCloud.restored"));
-                          })
-                        }
-                      >
-                        {t("sessionCloud.restore")}
-                      </Button>
-                    </div>
-                  ))
-                )}
-              </div>
-              {preview && (
-                <div className="max-h-80 overflow-auto rounded-panel border border-border p-3 space-y-4">
-                  {preview.map((message, index) => (
-                    <div key={index}>
-                      <p className="m-0 mb-1 text-caption text-fg-3">
-                        {message.role === "user"
-                          ? t("sessionManager.you")
-                          : previewClient}
-                      </p>
-                      <SessionMarkdown content={message.content ?? ""} />
-                    </div>
-                  ))}
-                </div>
+                        <SelectTrigger
+                          aria-label={t("sessionCloud.storage")}
+                          className="w-60 max-w-[45vw]"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="webdav">
+                            {t("settings.syncType.webdav")}
+                          </SelectItem>
+                          <SelectItem value="s3">
+                            {t("settings.syncType.s3")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    }
+                  />
+                  <SettingsSwitchRow
+                    label={t("sessionCloud.autoUpload")}
+                    description={
+                      <span className="break-normal [overflow-wrap:anywhere]">
+                        {t("sessionCloud.autoHelp")}
+                      </span>
+                    }
+                    checked={options.autoUpload}
+                    disabled={pending}
+                    onCheckedChange={(autoUpload) =>
+                      save({ ...options, autoUpload })
+                    }
+                  />
+                </>
               )}
-            </>
+            </SettingsCard>
           )}
-          {pending && (
-            <p role="status" className="m-0 text-body text-fg-2">
-              {t("sessionCloud.working")}
-            </p>
-          )}
-          {message && (
-            <p role="status" className="m-0 text-body text-fg-2">
-              {message}
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="m-0 text-body text-danger">
-              {error}
-            </p>
+          {options?.enabled && (
+            <SessionTransfers
+              key={options.backend}
+              backend={options.backend}
+              sessions={sessions}
+              pending={pending}
+              run={run}
+            />
           )}
         </div>
         <DialogFooter>
+          <div className="min-w-0 flex-1 text-body text-fg-2 [overflow-wrap:anywhere]">
+            <div role="status">{status || ""}</div>
+            {error && (
+              <div
+                role="alert"
+                className="max-h-24 overflow-y-auto text-danger-text"
+              >
+                {extractErrorMessage(error) || t("common.error")}
+              </div>
+            )}
+          </div>
           <Button variant="neutral" disabled={pending} onClick={onClose}>
             {t("common.close")}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const showResults = (node: HTMLDivElement | null) =>
+  node?.scrollIntoView({ block: "start" });
+
+function SessionDetails({ entry }: { entry: CloudSession }) {
+  return (
+    <div className="min-w-0 flex-1 max-sm:basis-full">
+      <p
+        className="m-0 truncate text-body font-medium"
+        title={entry.title || entry.sessionId}
+      >
+        {entry.title || entry.sessionId}
+      </p>
+      <p className="m-0 text-caption text-fg-2">
+        {APP_DISPLAY_NAME[entry.providerId]} ·{" "}
+        {formatMessageTime(entry.createdAt)} · {entry.deviceId.slice(0, 8)}
+        {entry.conflict && " · " + entry.revision.slice(0, 8)}
+      </p>
+      <p
+        className="m-0 truncate text-caption text-fg-3"
+        title={entry.projectDir}
+      >
+        {entry.projectDir}
+      </p>
+    </div>
+  );
+}
+
+const focusPreview = (node: HTMLDivElement | null) => {
+  node?.focus({ preventScroll: true });
+  showResults(node);
+};
+
+function SessionTransfers({
+  backend,
+  sessions,
+  pending,
+  run,
+}: {
+  backend: SessionCloudBackend;
+  sessions: SessionMeta[];
+  pending: boolean;
+  run: (action: Action) => void;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const returnTo = useRef<CloudSession | null>(null);
+  const [list, setList] = useState<CloudSessionList>();
+  const [selectedKey, setSelectedKey] = useState("");
+  const [preview, setPreview] = useState<{
+    entry: CloudSession;
+    messages: CloudMessage[];
+  }>();
+
+  const eligible = sessions.filter(
+    (s): s is SessionMeta & LocalSession =>
+      (s.providerId === "claude" || s.providerId === "codex") && !!s.sourcePath,
+  );
+  const selected = eligible.find((s) => getSessionKey(s) === selectedKey);
+  const localLabel = t("sessionCloud.localSession");
+  const previewTitle = preview?.entry.title || preview?.entry.sessionId;
+
+  function speaker(role: string) {
+    if (role === "user") return t("sessionManager.you");
+    if (role === "assistant" && preview)
+      return APP_DISPLAY_NAME[preview.entry.providerId];
+    if (role === "tool") return t("sessionManager.reader.verb.output");
+    return t("sessionManager.reader.note");
+  }
+
+  async function upload() {
+    if (!selected) return;
+    const { providerId, sessionId, sourcePath } = selected;
+    await sessionCloudApi.upload(backend, {
+      providerId,
+      sessionId,
+      sourcePath,
+    });
+    setList(undefined);
+    setPreview(undefined);
+    return t("sessionCloud.uploaded");
+  }
+
+  async function restore(entry: CloudSession) {
+    const dir = await open({
+      directory: true,
+      multiple: false,
+      title: t("sessionCloud.chooseProject"),
+    });
+    if (typeof dir !== "string") return;
+    await sessionCloudApi.restore(backend, entry, dir);
+    await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    return t("sessionCloud.restored");
+  }
+
+  async function refresh() {
+    setList(undefined);
+    setPreview(undefined);
+    setList(await sessionCloudApi.list(backend));
+  }
+
+  async function view(entry: CloudSession) {
+    setPreview(undefined);
+    const messages = await sessionCloudApi.preview(backend, entry);
+    setPreview({ entry, messages });
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Select
+          value={selected ? selectedKey : ""}
+          disabled={pending || !eligible.length}
+          onValueChange={setSelectedKey}
+        >
+          <SelectTrigger aria-label={localLabel} className="min-w-0 flex-1">
+            <SelectValue
+              placeholder={
+                eligible.length ? localLabel : t("sessionCloud.noLocal")
+              }
+            />
+          </SelectTrigger>
+          <SelectContent className="w-[var(--radix-select-trigger-width)]">
+            {eligible.map((s) => (
+              <SelectItem
+                key={getSessionKey(s)}
+                value={getSessionKey(s)}
+                className="[&>span:last-child]:truncate"
+              >
+                {APP_DISPLAY_NAME[s.providerId]} · {formatSessionTitle(s)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          variant="neutral"
+          size="compact"
+          disabled={pending || !selected}
+          onClick={() => run(upload)}
+        >
+          {t("sessionCloud.upload")}
+        </Button>
+      </div>
+      <Button
+        variant="neutral"
+        size="compact"
+        disabled={pending}
+        onClick={() => run(refresh)}
+      >
+        {t("sessionCloud.refresh")}
+      </Button>
+      {list && !preview && (
+        <div ref={showResults} className="space-y-3">
+          {list.skippedDevices > 0 && (
+            <div role="alert">
+              <Notice
+                tone="warning"
+                title={t("sessionCloud.partialList", {
+                  devices: list.skippedDevices,
+                })}
+              />
+            </div>
+          )}
+          {!list.sessions.length && !list.skippedDevices && (
+            <p className="m-0 text-body text-fg-2">{t("sessionCloud.empty")}</p>
+          )}
+          {list.sessions.length > 0 && (
+            <div className="max-h-72 overflow-y-auto rounded-panel border border-border">
+              {list.sessions.map((entry) => (
+                <div
+                  key={`${entry.providerId}:${entry.sessionId}:${entry.revision}`}
+                  className="flex flex-wrap items-center justify-end gap-2 border-b border-border p-3 last:border-0"
+                >
+                  <div className="min-w-0 flex-1 max-sm:basis-full">
+                    <SessionDetails entry={entry} />
+                    {entry.conflict && (
+                      <p className="m-0 mt-1 w-fit rounded-control bg-warning-soft px-1.5 text-caption text-warning-text">
+                        {t("sessionCloud.conflict")}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    variant="quiet"
+                    size="compact"
+                    disabled={pending}
+                    ref={(button) => {
+                      if (button && returnTo.current === entry) {
+                        returnTo.current = null;
+                        button.focus({ preventScroll: true });
+                        button.scrollIntoView({ block: "nearest" });
+                      }
+                    }}
+                    onClick={() => run(() => view(entry))}
+                  >
+                    {t("common.view")}
+                  </Button>
+                  <Button
+                    variant="neutral"
+                    size="compact"
+                    disabled={pending}
+                    onClick={() => run(() => restore(entry))}
+                  >
+                    {t("sessionCloud.restore")}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {preview && (
+        <div
+          ref={focusPreview}
+          tabIndex={-1}
+          role="region"
+          aria-label={previewTitle}
+          className="rounded-panel border border-border"
+        >
+          <div className="flex flex-wrap items-center justify-end gap-2 border-b border-border p-3">
+            <SessionDetails entry={preview.entry} />
+            <Button
+              variant="quiet"
+              size="compact"
+              disabled={pending}
+              onClick={() => {
+                returnTo.current = preview.entry;
+                setPreview(undefined);
+              }}
+            >
+              {t("common.back")}
+            </Button>
+            <Button
+              variant="neutral"
+              size="compact"
+              disabled={pending}
+              onClick={() => run(() => restore(preview.entry))}
+            >
+              {t("sessionCloud.restore")}
+            </Button>
+          </div>
+          <div className="max-h-72 space-y-4 overflow-auto p-3">
+            {!preview.messages.length && (
+              <p className="m-0 text-body text-fg-2">
+                {t("sessionManager.emptySession")}
+              </p>
+            )}
+            {preview.messages.map(({ role, content }, index) => (
+              <div key={index}>
+                <p className="m-0 mb-1 text-caption text-fg-2">
+                  {speaker(role)}
+                </p>
+                <SessionMarkdown content={content} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

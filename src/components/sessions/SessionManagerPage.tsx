@@ -220,6 +220,7 @@ export function SessionManagerPage({
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [whereOpen, setWhereOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1192,6 +1193,7 @@ export function SessionManagerPage({
               <HoverTip content={t("common.more", { defaultValue: "更多" })}>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={moreActionsRef}
                     variant="quiet"
                     size="icon-compact"
                     className="h-8 w-8"
@@ -1205,7 +1207,7 @@ export function SessionManagerPage({
               </HoverTip>
               <DropdownMenuContent
                 align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
+                className="min-w-[196px] rounded-panel p-1 shadow-v7-md"
               >
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
@@ -1238,6 +1240,7 @@ export function SessionManagerPage({
                 )}
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
+                  aria-haspopup="dialog"
                   onSelect={() => setCloudOpen(true)}
                 >
                   {t("sessionCloud.title")}
@@ -1275,13 +1278,6 @@ export function SessionManagerPage({
               </DropdownMenuContent>
             </DropdownMenu>
           }
-        />
-      )}
-
-      {cloudOpen && (
-        <SessionCloudDialog
-          sessions={sessions}
-          onClose={() => setCloudOpen(false)}
         />
       )}
 
@@ -1768,6 +1764,15 @@ export function SessionManagerPage({
         open={whereOpen}
         onClose={() => setWhereOpen(false)}
       />
+      {cloudOpen && (
+        <SessionCloudDialog
+          sessions={scopedSessions}
+          onClose={() => {
+            setCloudOpen(false);
+            window.setTimeout(() => moreActionsRef.current?.focus(), 0);
+          }}
+        />
+      )}
     </div>
   );
 }
