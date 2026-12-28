@@ -463,21 +463,21 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
     ).toBeInTheDocument();
 
     await userEvent.click(
       screen.getByRole("checkbox", { name: /Antigravity/ }),
     );
     expect(
-      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
     ).not.toBeInTheDocument();
   });
 
-  it("follows the JSON tab when checking for unsupported dynamic HTTP auth fields", async () => {
+  it("follows the JSON tab when checking for auth fields Antigravity ignores", async () => {
     renderForm({ visibleAppIds: ["codex", "agy"] });
     expect(
-      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
     ).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "JSON" }));
     fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
@@ -487,7 +487,7 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
     ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
@@ -497,7 +497,7 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
     ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
@@ -507,7 +507,7 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
     ).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
@@ -517,7 +517,7 @@ describe("McpFormModal (drawer)", () => {
       },
     });
     expect(
-      screen.getByText("mcpPage.drawer.authProviderTypeCaseTitle"),
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
     ).toBeInTheDocument();
   });
 

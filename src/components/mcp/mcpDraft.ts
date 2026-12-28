@@ -1,4 +1,5 @@
 import { parse as parseToml } from "smol-toml";
+import type { AppId } from "@/lib/api/types";
 import type { McpServerSpec } from "@/types";
 import { normalizeTomlText } from "@/utils/textNormalization";
 
@@ -72,14 +73,19 @@ export function transportOf(spec: McpServerSpec | undefined): McpTransport {
   return "stdio";
 }
 
-const UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS = [
+/**
+ * Antigravity 不认的鉴权字段：写入时会去掉（`mcp/agy.rs` 的 `IGNORED_AUTH_FIELDS`，
+ * 两份名单要一致），其余配置照常写入，所以界面只提示、不拦。
+ */
+const IGNORED_AUTH_FIELDS = [
   "http_headers_helper",
   "headersHelper",
   "headers_helper",
   "bearer_token_env_var",
   "env_http_headers",
   "auth_provider_type",
-] as const;
+];
+const AUTH_FIELDS_IGNORED_BY: ReadonlySet<AppId> = new Set<AppId>(["agy"]);
 
 function isConfiguredFieldValue(value: unknown): boolean {
   if (value == null) return false;
@@ -91,25 +97,20 @@ function isConfiguredFieldValue(value: unknown): boolean {
   return false;
 }
 
-/**
- * 返回 HTTP 规范中 Antigravity 等客户端不支持的动态鉴权 / 动态请求头字段名。
- * 字段顺序固定，便于错误提示和单测断言。
- */
-export function unsupportedDynamicAuthFieldsOf(
+/** 这个应用会忽略规范里的哪些鉴权字段；没有就是空数组 */
+export function ignoredAuthFieldsOf(
   spec: McpServerSpec | undefined,
+  app: AppId,
 ): string[] {
+  if (!AUTH_FIELDS_IGNORED_BY.has(app)) return [];
   if (!spec || transportOf(spec) !== "http") return [];
-  const entries = Object.entries(spec);
-  const found: string[] = [];
-  for (const blocked of UNSUPPORTED_DYNAMIC_HTTP_AUTH_FIELDS) {
-    const blockedLower = blocked.toLowerCase();
-    const match = entries.find(
+  const ignored = new Set(IGNORED_AUTH_FIELDS.map((key) => key.toLowerCase()));
+  return Object.entries(spec)
+    .filter(
       ([key, value]) =>
-        key.toLowerCase() === blockedLower && isConfiguredFieldValue(value),
-    );
-    if (match) found.push(match[0]);
-  }
-  return found;
+        ignored.has(key.toLowerCase()) && isConfiguredFieldValue(value),
+    )
+    .map(([key]) => key);
 }
 
 /** 列表第二行：stdio 显示命令 + 参数，http/sse 显示去掉协议头的 URL。永不含 env / headers。 */

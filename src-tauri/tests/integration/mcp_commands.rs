@@ -55,7 +55,7 @@ fn deleting_enabled_agy_mcp_removes_its_native_entry() {
 }
 
 #[test]
-fn toggling_agy_on_codex_dynamic_auth_mcp_fails_without_committing_or_writing() {
+fn toggling_agy_on_codex_dynamic_auth_mcp_drops_unsupported_fields_only_from_the_native_entry() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
     let state = create_test_state().unwrap();
@@ -64,23 +64,32 @@ fn toggling_agy_on_codex_dynamic_auth_mcp_fails_without_committing_or_writing() 
         "name": "Codex Helper",
         "server": {
             "url": "https://example.test/mcp",
-            "http_headers_helper": "/usr/local/bin/python3 /path/to/helper.py"
+            "http_headers_helper": "/usr/local/bin/python3 /path/to/helper.py",
+            "enabled_tools": ["read"]
         },
         "apps": { "codex": true, "agy": false }
     }))
     .unwrap();
     state.db.save_mcp_server(&server).unwrap();
 
-    let err = McpService::toggle_app(&state, "codex-helper", AppType::Agy, true).unwrap_err();
-    assert!(
-        err.to_string().contains("http_headers_helper"),
-        "expected http_headers_helper in error, got: {err}"
-    );
+    McpService::toggle_app(&state, "codex-helper", AppType::Agy, true).unwrap();
+
     let stored = state.db.get_all_mcp_servers().unwrap();
-    assert!(!stored["codex-helper"].apps.agy);
-    assert!(!ensure_test_home()
-        .join(".gemini/config/mcp_config.json")
-        .exists());
+    assert!(stored["codex-helper"].apps.agy);
+    // 库里的共享规范不动，Codex 照常使用
+    assert_eq!(stored["codex-helper"].server, server.server);
+    let native: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(ensure_test_home().join(".gemini/config/mcp_config.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        native["mcpServers"]["codex-helper"],
+        json!({
+            "url": "https://example.test/mcp",
+            "enabledTools": ["read"],
+            "disabled": false
+        })
+    );
 }
 
 #[test]

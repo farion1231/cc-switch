@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ignoredAuthFieldsOf,
   connectionOf,
   jsonTextOf,
   parseJsonText,
@@ -8,7 +9,6 @@ import {
   specOf,
   summaryOf,
   uniqueId,
-  unsupportedDynamicAuthFieldsOf,
   validateDraft,
 } from "@/components/mcp/mcpDraft";
 
@@ -156,21 +156,27 @@ describe("mcpDraft paste recognition", () => {
     });
   });
 
-  it("allows Antigravity camelCase authProviderType while rejecting snake_case auth_provider_type", () => {
+  it("lists the auth fields Antigravity ignores, and only for Antigravity", () => {
+    const spec = {
+      type: "http" as const,
+      url: "https://example.test/mcp",
+      authProviderType: "google_credentials",
+      auth_provider_type: "google_credentials",
+      http_headers_helper: "/path/to/helper.py",
+      bearer_token_env_var: " ",
+      env_http_headers: {},
+    };
+    expect(ignoredAuthFieldsOf(spec, "agy")).toEqual([
+      "auth_provider_type",
+      "http_headers_helper",
+    ]);
+    expect(ignoredAuthFieldsOf(spec, "codex")).toEqual([]);
     expect(
-      unsupportedDynamicAuthFieldsOf({
-        type: "http",
-        url: "https://developerknowledge.googleapis.com/mcp",
-        authProviderType: "google_credentials",
-      }),
+      ignoredAuthFieldsOf(
+        { command: "node", http_headers_helper: "/path/to/helper.py" },
+        "agy",
+      ),
     ).toEqual([]);
-    expect(
-      unsupportedDynamicAuthFieldsOf({
-        type: "http",
-        url: "https://developerknowledge.googleapis.com/mcp",
-        auth_provider_type: "google_credentials",
-      }),
-    ).toEqual(["auth_provider_type"]);
   });
 
   it("maps streamable-http to http and reports unrecognized text", () => {

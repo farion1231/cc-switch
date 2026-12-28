@@ -60,11 +60,8 @@ describe("error utilities", () => {
     ).toBe('mcp.error.piNameConflict{"id":"dev_tools","other":"dev-tools"}');
   });
 
-  it("maps the MCP servers Antigravity refuses to localized messages", () => {
-    const t = vi.fn(
-      (key: string, opts?: Record<string, unknown>) =>
-        `${key}${opts ? JSON.stringify(opts) : ""}`,
-    );
+  it("localizes the SSE error from Antigravity", () => {
+    const t = vi.fn((key: string) => key);
 
     expect(
       translateMcpBackendError(
@@ -72,20 +69,6 @@ describe("error utilities", () => {
         t,
       ),
     ).toBe("mcp.error.agySseUnsupported");
-    expect(
-      translateMcpBackendError(
-        "配置错误: Antigravity uses camelCase authProviderType, not auth_provider_type",
-        t,
-      ),
-    ).toBe("mcp.error.agyAuthProviderTypeCase");
-    expect(
-      translateMcpBackendError(
-        "配置错误: Antigravity does not support dynamic HTTP auth fields (http_headers_helper, env_http_headers); configure static headers or authProviderType instead",
-        t,
-      ),
-    ).toBe(
-      'mcp.error.agyDynamicAuthUnsupported{"fields":"http_headers_helper, env_http_headers"}',
-    );
   });
 
   it("explains Kimi removals refused because Kimi Code still uses the model", () => {

@@ -35,6 +35,7 @@ import {
 } from "./formBits";
 import {
   connectionOf,
+  ignoredAuthFieldsOf,
   jsonTextOf,
   parseJsonText,
   recognizePaste,
@@ -42,7 +43,6 @@ import {
   specOf,
   transportOf,
   uniqueId,
-  unsupportedDynamicAuthFieldsOf,
   validateDraft,
   type JsonParseError,
   type KeyValueRow,
@@ -63,11 +63,6 @@ type AppsState = Record<AppIdWith<"mcp">, boolean>;
  */
 const SSE_AS_HTTP_APPS: readonly AppIdWith<"mcp">[] = ["codex"];
 const SSE_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["pi", "agy"];
-/**
- * Antigravity 的 `mcp_config.json` 仅支持静态 `headers`，写入侧会直接拒绝
- * `http_headers_helper`、`bearer_token_env_var`、`env_http_headers` 等动态鉴权字段（`mcp/agy.rs`）。
- */
-const DYNAMIC_AUTH_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["agy"];
 
 interface MetaDraft {
   name: string;
@@ -204,19 +199,11 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     isSse && !batch ? list.filter((app) => apps[app]) : [];
   const sseAsHttpApps = sseAppsIn(SSE_AS_HTTP_APPS);
   const sseRejectedApps = sseAppsIn(SSE_REJECTED_APPS);
-  const dynamicAuthFields = useMemo(
-    () => (batch ? [] : unsupportedDynamicAuthFieldsOf(activeSpec)),
-    [activeSpec, batch],
-  );
-  const dynamicAuthRejectedApps =
-    dynamicAuthFields.length > 0
-      ? DYNAMIC_AUTH_REJECTED_APPS.filter((app) => apps[app])
-      : [];
-  const onlyAuthProviderTypeCase =
-    dynamicAuthFields.length > 0 &&
-    dynamicAuthFields.every(
-      (field) => field.toLowerCase() === "auth_provider_type",
-    );
+  const authIgnoredApps = batch
+    ? []
+    : APP_IDS_WITH.mcp.filter(
+        (app) => apps[app] && ignoredAuthFieldsOf(activeSpec, app).length > 0,
+      );
   const appNames = (list: AppIdWith<"mcp">[]) =>
     list.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -1299,23 +1286,19 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 {t("mcpPage.drawer.sseRejectedBody")}
               </Notice>
             )}
-            {dynamicAuthRejectedApps.length > 0 && (
+            {authIgnoredApps.length > 0 && (
               <Notice
                 tone="warning"
-                title={t(
-                  onlyAuthProviderTypeCase
-                    ? "mcpPage.drawer.authProviderTypeCaseTitle"
-                    : "mcpPage.drawer.dynamicAuthRejectedTitle",
-                  {
-                    apps: appNames(dynamicAuthRejectedApps),
-                  },
-                )}
+                title={t("mcpPage.drawer.authIgnoredTitle", {
+                  apps: appNames(authIgnoredApps),
+                })}
               >
-                {onlyAuthProviderTypeCase
-                  ? t("mcpPage.drawer.authProviderTypeCaseBody")
-                  : t("mcpPage.drawer.dynamicAuthRejectedBody", {
-                      fields: dynamicAuthFields.join(", "),
-                    })}
+                {t("mcpPage.drawer.authIgnoredBody", {
+                  fields: ignoredAuthFieldsOf(
+                    activeSpec,
+                    authIgnoredApps[0],
+                  ).join(", "),
+                })}
               </Notice>
             )}
           </div>
