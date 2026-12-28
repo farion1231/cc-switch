@@ -3,7 +3,8 @@
 //! 只有卡片打开了「同步到 Grok Build Desktop」（`meta.grokDesktopSync`）才会走到这里。写三个文件：
 //! 1. `~/.grok/build-desktop/byok.json`：地址与 Key。有 Key 时桌面端下次启动会把整份加密成
 //!    `{"sealed": "<base64>"}`，直接写明文它也认。
-//! 2. `<Cursor 用户目录>/molten/run-modes.json` 的 `userAddedModels`：把卡片的模型加进列表。
+//! 2. `<Cursor 用户目录>/molten/run-modes.json` 的 `userAddedModels`：把卡片的模型加进列表，
+//!    换卡或收回时删掉上一次加的那个。
 //! 3. `<Cursor 用户目录>/molten/prefs.json` 的 `modelToggles`：把这个模型打开。
 //!
 //! 桌面端只在启动时读这些文件，所以开着时也能写，重启后生效。不写 `state.vscdb`：新版窗口的
@@ -15,6 +16,7 @@
 //!   Claude Key：那会把它发到中转地址。
 //! - 写过之后在旁边留一份状态文件，记我们写的 Key 的 SHA-256（不存明文），之后只改、只清这一份。
 //!   文件已被桌面端加密时无从比对，覆盖前先把密文备份到同目录。
+//! - 状态文件也记我们加的模型名。本来就在列表里的是用户自己加的，不记也不删。
 //! - 新版 Agents Window 还没打开过时不写：它第一次打开会从旧库导入并盖掉我们写的内容。这个窗口
 //!   由服务器按账号开放，只启动桌面端不一定会有这些文件。
 
@@ -89,14 +91,18 @@ struct ByokState {
     version: u32,
     key_sha256: String,
     base_url: String,
+    /// 我们加进 `userAddedModels` 的模型；用户原来就有的不算。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    added_model: Option<String>,
 }
 
 impl ByokState {
-    fn of(target: &DesktopByok) -> Self {
+    fn of(target: &DesktopByok, added_model: Option<String>) -> Self {
         Self {
             version: 1,
             key_sha256: sha256_hex(&target.api_key),
             base_url: target.base_url.clone(),
+            added_model,
         }
     }
 
@@ -300,8 +306,13 @@ pub(crate) fn from_provider(provider: &Provider) -> Result<DesktopByok, AppError
     })
 }
 
-/// 把模型加进 `run-modes.json`；已经在里面返回 `None`。
-fn run_modes_with_model(paths: &ByokPaths, model: &str) -> Result<Option<Vec<u8>>, AppError> {
+/// 把模型加进 `run-modes.json`，并删掉上一次加的 `ours`；不用改返回 `None`。
+/// 第二个返回值是这个模型算不算我们加的：原来就在列表里的不算。
+fn run_modes_with_model(
+    paths: &ByokPaths,
+    model: &str,
+    ours: Option<&str>,
+) -> Result<(Option<Vec<u8>>, bool), AppError> {
     let raw = read_optional(&paths.run_modes)?.ok_or_else(not_initialized)?;
     let mut root = parse_object(&paths.run_modes, &raw)?;
     let models = root
@@ -314,8 +325,18 @@ fn run_modes_with_model(paths: &ByokPaths, model: &str) -> Result<Option<Vec<u8>
                 paths.run_modes.display()
             ))
         })?;
+    let before = models.len();
+    if let Some(ours) = ours.filter(|ours| *ours != model) {
+        models.retain(|item| item.as_str() != Some(ours));
+    }
+    let removed = models.len() != before;
     if models.iter().any(|item| item.as_str() == Some(model)) {
-        return Ok(None);
+        let bytes = if removed {
+            Some(to_bytes(&root)?)
+        } else {
+            None
+        };
+        return Ok((bytes, ours == Some(model)));
     }
     models.push(json!(model));
     // 还排着队的旧库导入会把整个列表换掉。`glassSeen` 不动：它记的是旧窗口见过的列表，
@@ -323,7 +344,34 @@ fn run_modes_with_model(paths: &ByokPaths, model: &str) -> Result<Option<Vec<u8>
     if let Some(Value::Array(pending)) = root.get_mut("importPending") {
         pending.retain(|item| item.as_str() != Some("userAddedModels"));
     }
-    to_bytes(&root).map(Some)
+    Ok((Some(to_bytes(&root)?), true))
+}
+
+/// 从 `run-modes.json` 删掉我们加的模型，返回有没有改动。
+fn remove_model(paths: &ByokPaths, model: &str) -> Result<bool, AppError> {
+    let Some(raw) = read_optional(&paths.run_modes)? else {
+        return Ok(false);
+    };
+    let mut root = parse_object(&paths.run_modes, &raw)?;
+    let Some(Value::Array(models)) = root.get_mut("userAddedModels") else {
+        return Ok(false);
+    };
+    let before = models.len();
+    models.retain(|item| item.as_str() != Some(model));
+    if models.len() == before {
+        return Ok(false);
+    }
+    atomic_write_private(&paths.run_modes, &to_bytes(&root)?)?;
+    Ok(true)
+}
+
+/// 模型目录是缓存，删掉后桌面端启动时重新拉。
+fn clear_model_catalog(paths: &ByokPaths) {
+    if let Err(e) = std::fs::remove_file(&paths.model_catalog) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("清理 {} 失败: {e}", paths.model_catalog.display());
+        }
+    }
 }
 
 /// 在 `prefs.json` 里打开这个模型；文件还没有、或已经打开返回 `None`。
@@ -396,7 +444,11 @@ pub(crate) fn apply(target: &DesktopByok, paths: &ByokPaths) -> Result<bool, App
             (!unchanged).then_some((map, None))
         }
     };
-    let run_modes = run_modes_with_model(paths, &target.model)?;
+    let recorded = state
+        .as_ref()
+        .and_then(|state| state.added_model.as_deref());
+    let (run_modes, ours) = run_modes_with_model(paths, &target.model, recorded)?;
+    let next_state = ByokState::of(target, ours.then(|| target.model.clone()));
     let prefs = prefs_with_model(paths, &target.model)?;
     let changed = byok.is_some() || run_modes.is_some() || prefs.is_some();
 
@@ -408,7 +460,9 @@ pub(crate) fn apply(target: &DesktopByok, paths: &ByokPaths) -> Result<bool, App
         map.insert("openAIBaseUrl".into(), json!(target.base_url));
         map.insert("useOpenAIKey".into(), json!(true));
         map.insert("secretsImported".into(), json!(true));
-        write_byok(paths, &map, &ByokState::of(target))?;
+        write_byok(paths, &map, &next_state)?;
+    } else if recorded != next_state.added_model.as_deref() {
+        atomic_write_private(&paths.state(), &to_bytes(&next_state)?)?;
     }
     if let Some(bytes) = run_modes {
         atomic_write_private(&paths.run_modes, &bytes)?;
@@ -417,24 +471,23 @@ pub(crate) fn apply(target: &DesktopByok, paths: &ByokPaths) -> Result<bool, App
         atomic_write_private(&paths.prefs, &bytes)?;
     }
     if changed {
-        // 模型目录是缓存，删掉后桌面端启动时重新拉
-        if let Err(e) = std::fs::remove_file(&paths.model_catalog) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("清理 {} 失败: {e}", paths.model_catalog.display());
-            }
-        }
+        clear_model_catalog(paths);
     }
     Ok(changed)
 }
 
-/// 收回我们写的 Key，让桌面端回到官方订阅；没写过、或用户已经换成自己的就不动。
-/// 返回有没有改动 `byok.json`。
+/// 收回我们写的 Key 和加的模型，让桌面端回到官方订阅；没写过、或用户已经换成自己的就不动。
+/// 返回有没有改动文件。
 pub(crate) fn release(paths: &ByokPaths) -> Result<bool, AppError> {
     let _guard = WRITE_LOCK.lock_recover();
     let Some(state) = read_state(paths)? else {
         return Ok(false);
     };
-    let cleared = match read_byok(paths)? {
+    let file = read_byok(paths)?;
+    // 用户换成了自己的 Key：他可能正用它跑这个模型，列表也不动
+    let own_key = matches!(&file, Some(ByokFile::Plain(map))
+        if !text(map, "openAIKey").is_empty() && !holds_our_key(map, Some(&state)));
+    let cleared = match file {
         Some(ByokFile::Sealed(raw)) => {
             atomic_write_private(&paths.backup(), raw.as_bytes())?;
             Some(Map::new())
@@ -442,13 +495,24 @@ pub(crate) fn release(paths: &ByokPaths) -> Result<bool, AppError> {
         Some(ByokFile::Plain(map)) if holds_our_key(&map, Some(&state)) => Some(map),
         _ => None,
     };
-    let changed = cleared.is_some();
+    let mut changed = cleared.is_some();
     if let Some(mut map) = cleared {
         map.insert("openAIKey".into(), json!(""));
         map.insert("openAIBaseUrl".into(), Value::Null);
         map.insert("useOpenAIKey".into(), json!(false));
         map.insert("secretsImported".into(), json!(true));
         atomic_write_private(&paths.byok, &to_bytes(&map)?)?;
+    }
+    if let Some(model) = state.added_model.as_deref().filter(|_| !own_key) {
+        // Key 已经收回，多留一个模型名不算失败
+        match remove_model(paths, model) {
+            Ok(true) => {
+                clear_model_catalog(paths);
+                changed = true;
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("没能从 Grok Build Desktop 删掉模型 {model}: {e}"),
+        }
     }
     remove_state(paths)?;
     Ok(changed)
@@ -496,6 +560,10 @@ mod tests {
 
     fn json_at(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn models_at(paths: &ByokPaths) -> Value {
+        json_at(&paths.run_modes)["userAddedModels"].clone()
     }
 
     fn code(err: &AppError) -> &'static str {
@@ -659,6 +727,48 @@ mod tests {
 
         assert!(!release(&paths).unwrap());
         assert_eq!(json_at(&paths.byok)["openAIKey"], "sk-mine");
+        assert_eq!(models_at(&paths), json!(["mine", "grok-4.7"]));
+        assert!(!paths.state().exists());
+    }
+
+    #[test]
+    fn switching_and_releasing_remove_only_the_model_we_added() {
+        let with_model = |key: &str, model: &str| DesktopByok {
+            model: model.into(),
+            ..target(key)
+        };
+        let (_dir, paths) = desktop(Some(EMPTY_BYOK));
+        apply(&with_model("sk-a", "deepseek-flash"), &paths).unwrap();
+        // 换一家：上一家的模型换掉
+        apply(&with_model("sk-b", "k3.1-pro"), &paths).unwrap();
+        assert_eq!(models_at(&paths), json!(["mine", "k3.1-pro"]));
+        // 同一个 Key 换模型，而且 Key 已被桌面端加密：也要换掉
+        std::fs::write(&paths.byok, r#"{"sealed":"b64"}"#).unwrap();
+        assert!(apply(&with_model("sk-b", "glm-5.3-flash"), &paths).unwrap());
+        assert_eq!(models_at(&paths), json!(["mine", "glm-5.3-flash"]));
+        assert_eq!(json_at(&paths.byok)["sealed"], "b64");
+        assert!(!apply(&with_model("sk-b", "glm-5.3-flash"), &paths).unwrap());
+        // 用户自己加过的模型：用它，但不算我们的
+        apply(&with_model("sk-b", "mine"), &paths).unwrap();
+        assert_eq!(models_at(&paths), json!(["mine"]));
+        assert!(release(&paths).unwrap());
+        assert_eq!(models_at(&paths), json!(["mine"]));
+
+        apply(&with_model("sk-a", "deepseek-flash"), &paths).unwrap();
+        std::fs::write(&paths.model_catalog, "{}").unwrap();
+        assert!(release(&paths).unwrap());
+        assert_eq!(models_at(&paths), json!(["mine"]));
+        assert!(!paths.model_catalog.exists());
+    }
+
+    #[test]
+    fn a_broken_model_list_does_not_keep_the_key_in_the_desktop() {
+        let (_dir, paths) = desktop(Some(EMPTY_BYOK));
+        apply(&target("sk-a"), &paths).unwrap();
+        std::fs::write(&paths.run_modes, "{oops").unwrap();
+        assert!(release(&paths).unwrap());
+        assert_eq!(json_at(&paths.byok)["openAIKey"], "");
+        assert_eq!(std::fs::read_to_string(&paths.run_modes).unwrap(), "{oops");
         assert!(!paths.state().exists());
     }
 
@@ -668,7 +778,7 @@ mod tests {
         // 状态文件的位置被目录占着，写不进去
         std::fs::create_dir(paths.state()).unwrap();
         let map = json!({"openAIKey": "sk-a"}).as_object().unwrap().clone();
-        assert!(write_byok(&paths, &map, &ByokState::of(&target("sk-a"))).is_err());
+        assert!(write_byok(&paths, &map, &ByokState::of(&target("sk-a"), None)).is_err());
         assert_eq!(std::fs::read_to_string(&paths.byok).unwrap(), EMPTY_BYOK);
     }
 
