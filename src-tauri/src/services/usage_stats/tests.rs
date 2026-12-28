@@ -4052,6 +4052,64 @@ fn test_pricing_lookup_matches_custom_rows_with_uppercase_model_id() -> Result<(
 }
 
 #[test]
+fn test_pricing_lookup_keeps_colon_namespace_prefix() -> Result<(), AppError> {
+    // 回归：CLIProxyAPI 等上游会把模型名加上冒号命名空间（`cn:kimi-k3.1-pro`），
+    // 用户也按这个完整 ID 配置了定价。旧逻辑把冒号一律当变体后缀截掉，
+    // 候选只剩 `cn`，导致成本恒为 0。保留冒号的完整 ID 必须优先精确命中。
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('cn:kimi-k3.1-pro', 'Kimi K3.1 Pro', '2', '10', '0.2', '2')",
+        [],
+    )?;
+
+    let row = find_model_pricing_row(&conn, "cn:kimi-k3.1-pro")?;
+    assert!(row.is_some(), "带冒号命名空间前缀的模型应能命中同名定价行");
+    let (input, output, cache_read, cache_creation) = row.unwrap();
+    assert_eq!(input, "2");
+    assert_eq!(output, "10");
+    assert_eq!(cache_read, "0.2");
+    assert_eq!(cache_creation, "2");
+
+    // 带上游斜杠命名空间时应同样命中。
+    let row = find_model_pricing_row(&conn, "cliproxy/cn:kimi-k3.1-pro")?;
+    assert!(row.is_some(), "斜杠 + 冒号前缀应能命中同名定价行");
+
+    Ok(())
+}
+
+#[test]
+fn test_pricing_lookup_still_strips_colon_variant_suffix() -> Result<(), AppError> {
+    // 保留冒号候选不能破坏既有的变体后缀归一化：
+    // 没有配置 `claude-haiku-4.5:free` 时，仍应回退命中 `claude-haiku-4.5`。
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    conn.execute(
+        "INSERT OR REPLACE INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('claude-haiku-4.5', 'Claude Haiku 4.5', '1.0', '2.0', '0.0', '0.0')",
+        [],
+    )?;
+
+    let row = find_model_pricing_row(&conn, "openrouter/anthropic/claude-haiku-4.5:free")?;
+    assert!(row.is_some(), "冒号变体后缀仍应剥离后回退命中基础定价行");
+    let (input, ..) = row.unwrap();
+    assert_eq!(input, "1.0");
+
+    // 没有同名定价时，冒号前缀不应被前缀规则误匹配到其他行。
+    let row = find_model_pricing_row(&conn, "cn:unknown-model")?;
+    assert!(row.is_none(), "无定价的冒号前缀模型不应被误匹配");
+
+    Ok(())
+}
+
+#[test]
 fn test_prefix_pricing_does_not_match_short_base_model_to_variant() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
