@@ -194,13 +194,18 @@ fn delete_session_removes_its_row_from_persisted_session_meta() {
     std::fs::write(&file, format!("{record}\n")).unwrap();
 
     let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
-    assert!(scanned.iter().any(|s| s.session_id == "del-meta"));
+    // 界面原样传回扫描得到的路径；自己拼的在 Windows 上会混用分隔符，和存下的不是同一个字符串
+    let source_path = scanned
+        .into_iter()
+        .find(|s| s.session_id == "del-meta")
+        .and_then(|s| s.source_path)
+        .unwrap();
     session_manager::meta::wait_for_app_snapshots();
 
     let deleted = tauri::async_runtime::block_on(delete_session(
         "claude".into(),
         "del-meta".into(),
-        file.to_string_lossy().into_owned(),
+        source_path,
     ))
     .unwrap();
     assert!(deleted);
