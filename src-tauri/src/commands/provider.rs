@@ -249,7 +249,7 @@ fn switch_provider_internal(
     Ok(result)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn switch_provider_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -346,7 +346,7 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
     Ok(imported)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn import_default_config_test_hook(
     state: &AppState,
     app_type: AppType,

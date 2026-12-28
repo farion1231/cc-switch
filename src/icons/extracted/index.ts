@@ -19,6 +19,7 @@ import _ccsub from "./ccsub.svg?url";
 import _claudecn from "./claudecn.png";
 import _cherryin from "./cherryin.png";
 import _code0 from "./code0.png";
+import _deeprouter from "./deeprouter.png";
 import _dmxapi from "./dmxapi.png";
 import _eflowcode from "./eflowcode.png";
 import _etok from "./etok.png";
@@ -32,11 +33,11 @@ import _grooroute from "./grooroute.jpg";
 import _hermes from "./hermes.png";
 import _huoshan from "./huoshan.png";
 import _ikuncode from "./ikuncode.jpg";
+import _layso from "./layso.svg?url";
 import _modelflare from "./modelflare.jpg";
 import _modelgo from "./modelgo.svg?url";
 import _nekocode from "./nekocode-icon.png";
 import _openmodel from "./openmodel.jpg";
-import _ospreyai from "./ospreyai.png";
 import _pateway from "./pateway.jpg";
 import _pipellm from "./pipellm.png";
 import _qiniu from "./qiniu.png";
@@ -188,6 +189,7 @@ export const iconUrls: Record<string, string> = {
   claudecn: _claudecn,
   cherryin: _cherryin,
   code0: _code0,
+  deeprouter: _deeprouter,
   dmxapi: _dmxapi,
   eflowcode: _eflowcode,
   etok: _etok,
@@ -199,11 +201,11 @@ export const iconUrls: Record<string, string> = {
   hermes: _hermes,
   huoshan: _huoshan,
   ikuncode: _ikuncode,
+  layso: _layso,
   modelflare: _modelflare,
   modelgo: _modelgo,
   nekocode: _nekocode,
   openmodel: _openmodel,
-  ospreyai: _ospreyai,
   pateway: _pateway,
   pipellm: _pipellm,
   qiniu: _qiniu,

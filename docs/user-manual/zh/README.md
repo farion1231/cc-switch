@@ -1,6 +1,6 @@
 # CC Switch 用户手册
 
-> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes Agent / Pi / MiniMax Code / Kimi Code / DeepSeek Harness / Antigravity / Oh My Pi / GitHub Copilot CLI / WorkBuddy / CodeBuddy CLI / ZCode / Qoder CLI 全方位辅助工具
+> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes Agent / Pi / MiniMax Code / Kimi Code / DeepSeek Harness / Antigravity / Oh My Pi / GitHub Copilot CLI / WorkBuddy / CodeBuddy CLI / ZCode / Qoder CLI / Step Code 全方位辅助工具
 
 ## 目录结构
 
@@ -110,9 +110,9 @@
 
 ## 版本信息
 
-- 文档版本：v4.0.61
-- 最后更新：2026-12-21
-- 适用于 CC Switch v4.0.61+
+- 文档版本：v4.0.63
+- 最后更新：2026-12-26
+- 适用于 CC Switch v4.0.63+
 
 ### 近期主要变化（v4.0）
 

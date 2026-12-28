@@ -111,8 +111,7 @@ pub(super) fn codex_copilot_lookup_error(model_id: &str, error: CopilotAuthError
     let message =
         format!("Failed to resolve GitHub Copilot capabilities for model {model_id}: {error}");
     match error {
-        CopilotAuthError::DeviceFlowNotStarted
-        | CopilotAuthError::AuthorizationPending
+        CopilotAuthError::AuthorizationPending
         | CopilotAuthError::AccessDenied
         | CopilotAuthError::ExpiredToken
         | CopilotAuthError::ModelsUnauthorized

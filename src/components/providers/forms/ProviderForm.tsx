@@ -1074,25 +1074,6 @@ function ProviderFormFull({
     form.reset(defaultValues);
   }, [defaultValues, form]);
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", {
-        defaultValue: "官方",
-      }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-      omo: "OMO",
-    }),
-    [t],
-  );
-
   const presetEntries = useMemo(() => {
     // 先编号再过滤 hidden：id 里的序号是原数组下标，AddProviderDialog /
     // useProviderCategory 按它回查预设，先过滤会让隐藏项之后的预设全部错位
@@ -1572,6 +1553,7 @@ function ProviderFormFull({
 
   const shouldApplyLocalProxyRequestOverrides =
     (appId === "claude" || appId === "codex") && category !== "official";
+  const isAgyGateway = appId === "agy" && category !== "official";
 
   // ---- 保存校验 ----
   // 只关心名称是不是空的：直接 watch 名称会让整张表单每敲一个字渲染一遍
@@ -2129,10 +2111,9 @@ function ProviderFormFull({
           config: configObj,
         };
         // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
-        const gateway =
-          appId === "agy" && category !== "official"
-            ? agyGatewayToSettings(agyGateway)
-            : undefined;
+        const gateway = isAgyGateway
+          ? agyGatewayToSettings(agyGateway)
+          : undefined;
         if (gateway) combined.gateway = gateway;
         // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
         const liveConfig =
@@ -2399,9 +2380,10 @@ function ProviderFormFull({
             localProxyBodyOverride,
           ).overrides
         : undefined,
-      upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
-        ? upstreamStreamModeMeta(upstreamStreamMode)
-        : undefined,
+      upstreamStreamMode:
+        shouldApplyLocalProxyRequestOverrides || isAgyGateway
+          ? upstreamStreamModeMeta(upstreamStreamMode)
+          : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -2791,7 +2773,7 @@ function ProviderFormFull({
       zcodeForm.resetZcodeState(config);
 
       form.reset({
-        name: preset.name,
+        name: preset.nameKey ? t(preset.nameKey) : preset.name,
         websiteUrl: preset.websiteUrl ?? "",
         settingsConfig: JSON.stringify(config, null, 2),
         icon: preset.icon ?? "",
@@ -2852,11 +2834,9 @@ function ProviderFormFull({
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={presetEntries}
-      presetCategoryLabels={presetCategoryLabels}
       onPresetChange={handlePresetChange}
       onUniversalPresetSelect={onUniversalPresetSelect}
       onManageUniversalProviders={onManageUniversalProviders}
-      category={category}
       // 状态还没读到时先进表单：表单里仍有前往授权中心的入口，WSL 下也不会走进死路
       claudeOfficialBlocked={claudeBlockedByWsl !== false}
       agyOfficialBlocked={agyRunsInWsl}
@@ -3141,7 +3121,7 @@ function ProviderFormFull({
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
               // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
-              shouldShowModelField={appId !== "agy" || category === "official"}
+              shouldShowModelField={!isAgyGateway}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
@@ -3157,7 +3137,7 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "agy" && category !== "official" && (
+          {isAgyGateway && (
             <AgyGatewayFields
               actionsRef={agyActions}
               errorFor={errorFor}
@@ -3165,6 +3145,8 @@ function ProviderFormFull({
               onChange={setAgyGateway}
               apiKey={geminiApiKey}
               baseUrl={geminiBaseUrl}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={setUpstreamStreamMode}
               billingMultiplier={billingMultiplier}
               onBillingMultiplierChange={
                 supportsBillingMultiplier ? setBillingMultiplier : undefined
@@ -3335,6 +3317,7 @@ function ProviderFormFull({
                 authValue={codexAuth}
                 configValue={codexConfig}
                 showRemoteCompaction={category !== "official"}
+                isOfficial={category === "official" || isCodexOfficialProvider}
                 isProxyTakeover={isProxyTakeover}
                 onAuthChange={setCodexAuth}
                 onConfigChange={handleCodexConfigChange}

@@ -21,6 +21,7 @@ import {
   updateButton,
   mountApps,
   openInstallCommands,
+  openUninstall,
   renderApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -112,11 +113,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "codex",
+          "qoder",
+          "stepcode",
+          "claude",
+        ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
-        expect(pendingIds.slice(0, 4)).toEqual([
+        expect(pendingIds.slice(0, 5)).toEqual([
           "qoder",
+          "stepcode",
           "claude",
           "claude-desktop",
           "codex",
@@ -173,6 +180,44 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(
       card("Codex").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
+  });
+
+  it("offers a first Step Code install without an anchored update command", async () => {
+    // 弹窗按浏览器标识认平台，不固定的话在 Linux、Windows 上测不到 macOS 的渠道
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      missing.add("step");
+      const versions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await versions(tools)) as ToolVersions).map((info) =>
+          info.name === "step" ? { ...info, env_type: "macos" } : info,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "step"
+                ? { unmanaged: true, command: "", anchored: false }
+                : {},
+            ),
+          ),
+      );
+      await renderApps();
+      fireEvent.click(
+        card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "settings.toolInstall curl",
+        }),
+      ).toBeEnabled();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("groups apps into installed and not installed sections", async () => {
@@ -400,6 +445,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "opencode",
     "pi",
     "qoder",
+    "stepcode",
     "workbuddy",
     "zcode",
   ];
@@ -504,6 +550,103 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     });
   });
 
+  it.each(["version", "installation scan"])(
+    "shows a retry instead of installation when the %s cannot access a path",
+    async (source) => {
+      missing.add("grok");
+      const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        const results = await getVersions(tools);
+        return results.map((info: { name: string; error: string | null }) => ({
+          ...info,
+          error: source === "version" && info.name === "grok" ? error : null,
+        }));
+      });
+      mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+        tools.map((tool) => ({
+          tool,
+          installs: [],
+          error:
+            source === "installation scan" && tool === "grok" ? error : null,
+        })),
+      );
+      await renderApps();
+      expect(
+        card("Grok Build").getByText("appsPage.detectionFailed"),
+      ).toBeInTheDocument();
+      expect(card("Grok Build").getByText(error)).toBeInTheDocument();
+      expect(
+        card("Grok Build").getByRole("button", { name: "common.retry" }),
+      ).toBeEnabled();
+      expect(
+        card("Grok Build").queryByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      ).toBeNull();
+      expect(card("Grok Build").queryByText("common.notInstalled")).toBeNull();
+
+      missing.delete("grok");
+      mocks.getToolVersions.mockImplementation(getVersions);
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "grok", installs: [], error: null },
+      ]);
+      fireEvent.click(
+        card("Grok Build").getByRole("button", { name: "common.retry" }),
+      );
+      await waitFor(() => expect(isReady("Grok Build")).toBe(true));
+      expect(card("Grok Build").queryByText(error)).toBeNull();
+      expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows a retry for a cached version when no native path is accessible", async () => {
+    outdated.clear();
+    outdated.add("grok");
+    const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "grok", installs: [], error },
+    ]);
+    await renderApps();
+    const grok = card("Grok Build");
+    expect(grok.getByText("1.0.0")).toBeInTheDocument();
+    expect(grok.getByText(error)).toBeInTheDocument();
+    expect(grok.getByRole("button", { name: "common.retry" })).toBeEnabled();
+    expect(
+      grok.queryByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeNull();
+    expect(
+      grok.queryByRole("button", { name: "appPage.moreActions" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+  });
+
+  it("keeps update and uninstall available for a working copy after a partial scan", async () => {
+    outdated.add("grok");
+    mocks.listToolInstallations.mockResolvedValue([
+      {
+        tool: "grok",
+        installs: [{ path: "/bin/grok", source: "npm", is_path_default: true }],
+        error: "Failed to inspect .grok/bin/grok.exe: os error 448",
+      },
+    ]);
+    await renderApps();
+    expect(
+      card("Grok Build").queryByText("appsPage.detectionFailed"),
+    ).toBeNull();
+    expect(updateButton("Grok Build")).toBeEnabled();
+    await openUninstall("Grok Build");
+    await waitFor(() =>
+      expect(mocks.prepareToolUninstall).toHaveBeenCalledWith(
+        "grok",
+        expect.anything(),
+      ),
+    );
+  });
+
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
     mocks.settings = {
@@ -601,7 +744,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
-    expect(codebuddy + 2).toBe(names.length - 1);
+    expect(names[codebuddy + 3]).toContain("Step Code");
+    expect(codebuddy + 3).toBe(names.length - 1);
     expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy CLI"));
@@ -717,6 +861,62 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     );
     expect(mocks.info).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "names failed diagnostics and keeps other results (Claude conflict: %s)",
+    async (conflict) => {
+      mocks.probeToolInstallations.mockImplementation(
+        async (tools: string[]) => {
+          if (tools.includes("grok")) throw new Error("os error 448");
+          return tools.map((tool) =>
+            tool === "claude" && conflict
+              ? report(tool, {
+                  is_conflict: true,
+                  installs: [
+                    candidate(null, {
+                      path: "/bin/claude",
+                      is_path_default: true,
+                    }),
+                    candidate(null, {
+                      path: "/other/claude",
+                      is_path_default: false,
+                    }),
+                  ],
+                })
+              : report(tool),
+          );
+        },
+      );
+      await renderApps();
+      await userEvent.click(
+        screen.getByRole("button", { name: "appsPage.moreActions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "settings.toolDiagnose" }),
+      );
+      await waitFor(() =>
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "settings.toolDiagnoseFailed",
+          {
+            description: "Grok Build",
+            closeButton: true,
+          },
+        ),
+      );
+      expect(mocks.info).not.toHaveBeenCalled();
+      if (conflict) {
+        expect(
+          await card("Claude Code").findByText("/other/claude"),
+        ).toBeInTheDocument();
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "settings.toolDiagnoseConflicts",
+          expect.anything(),
+        );
+      } else {
+        expect(mocks.warning).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it("does not render installSourceUnknown on the main row when source is system", async () => {
     mocks.getToolInstallationReports.mockImplementation(
@@ -873,7 +1073,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
   });
 
-  it("groups rows from the local install list before version probes finish", async () => {
+  it("does not group empty local scans as absent while version probes are pending", async () => {
     const pending = deferred<void>();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
@@ -897,14 +1097,23 @@ describe("AppsPage layout, grouping and diagnostics", () => {
           : { tool, installs: [], is_wsl: false },
       ),
     );
+    mocks.getToolInstallationReports.mockResolvedValueOnce([]);
     const { AppsPage } = await import("@/components/apps/AppsPage");
     mountApps(AppsPage);
-    // 版本探测还挂着：清单里有安装的先进「已安装」，空清单的先进「未安装」，
-    // 版本列仍在加载，不冒出「未安装」字样
+    // A readable path is positive evidence, but an empty scan must not turn a
+    // pending version result into a cached negative status (#8362).
     await waitFor(() => {
-      expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
-      expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
+      expect(
+        card("Claude Code").getByText("/usr/local/bin/claude"),
+      ).toBeInTheDocument();
     });
+    expect(
+      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
+    ).toBeNull();
+    expect(
+      JSON.parse(localStorage.getItem("cc-switch-cache:installed-apps") ?? "{}")
+        .codex,
+    ).not.toBe(false);
     expect(card("Codex").queryByText("common.notInstalled")).toBeNull();
     await act(async () => {
       pending.resolve();
@@ -943,6 +1152,36 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     );
   });
 
+  it("allows installing a missing WSL tool despite a Windows scan error", async () => {
+    missing.add("gemini");
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+      const results = await getVersions(tools);
+      return results.map((info: { name: string }) =>
+        info.name === "gemini" ? { ...info, env_type: "wsl" } : info,
+      );
+    });
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) => ({
+        tool,
+        installs: [],
+        is_wsl: tool === "gemini",
+        error: tool === "gemini" ? "Windows path access denied: 448" : null,
+      })),
+    );
+    await renderApps();
+    expect(
+      card("Gemini CLI").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    expect(
+      card("Gemini CLI").getByText("common.notInstalled"),
+    ).toBeInTheDocument();
+    expect(
+      card("Gemini CLI").queryByText("appsPage.detectionFailed"),
+    ).toBeNull();
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("gemini");
+  });
+
   it("shares one install listing between quick remounts", async () => {
     const gate = deferred<void>();
     const list = mocks.listToolInstallations.getMockImplementation()!;
@@ -961,11 +1200,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   });
 });
 describe("AppsPage visibility column", () => {
-  it("renders the sidebar visibility switches small with the action color", async () => {
+  it("renders the enable switches small with the action color", async () => {
     vi.resetModules();
     await renderApps();
     const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(switches.length).toBeGreaterThan(0);
     for (const element of switches) {
@@ -1008,22 +1247,125 @@ describe("AppsPage visibility column", () => {
     ]);
   });
 
-  it("hides CodeBuddy from the sidebar with its own switch", async () => {
+  it("disables CodeBuddy through the backend, not by saving the whole settings", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
     await renderApps();
     const toggle = card("CodeBuddy CLI").getByRole("switch", {
-      name: /appsPage\.showInSidebar/,
+      name: /appsPage\.enableApp/,
     });
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false, kimi: true }),
+    // 名单归后端管：停用前要先退出路由，整份保存带的名单会被忽略
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    const optimistic = mocks.updateSettings.mock.calls[0][0].managedApps;
+    expect(optimistic).not.toContain("codebuddy");
+    expect(optimistic).toContain("kimi");
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({ description: "appsPage.appDisabledDesc" }),
+      ),
+    );
+  });
+
+  it("says so when disabling took the app out of route mode first", async () => {
+    vi.resetModules();
+    mocks.success.mockClear();
+    mocks.setAppManaged.mockResolvedValueOnce({
+      changed: true,
+      exitedRouteMode: true,
     });
-    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codebuddy: false }),
+    await renderApps();
+    fireEvent.click(
+      card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.success).toHaveBeenCalledWith(
+        "appsPage.appDisabled",
+        expect.objectContaining({
+          description: "appsPage.appDisabledRouteDesc",
+        }),
+      ),
+    );
+  });
+
+  it("puts the switch back and reports the reason when the backend refuses", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.error.mockClear();
+    mocks.setAppManaged.mockRejectedValueOnce(new Error("refused"));
+    await renderApps();
+    fireEvent.click(
+      card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      }),
+    );
+    await waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      managedApps: undefined,
     });
+  });
+
+  it("shows a disabled app as off and enables it again", async () => {
+    vi.resetModules();
+    mocks.setAppManaged.mockClear();
+    mocks.success.mockClear();
+    mocks.settings = { managedApps: ["claude", "codex"] };
+    const { QueryClient } = await import("@tanstack/react-query");
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      await renderApps();
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      const toggle = card("CodeBuddy CLI").getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", true);
+      await waitFor(() =>
+        expect(mocks.success).toHaveBeenCalledWith("appsPage.appEnabled"),
+      );
+      // 会话列表只扫启用的应用：名单变了，缓存着的列表要重扫
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["sessions"] });
+    } finally {
+      invalidate.mockRestore();
+      mocks.settings = {};
+    }
+  });
+
+  it("marks an enabled app that is hidden from the sidebar and can show it again", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.settings = { visibleApps: { codebuddy: false } };
+    try {
+      await renderApps();
+      const row = card("CodeBuddy CLI");
+      // 只是从侧栏隐藏：仍然启用着，配置照常同步
+      expect(
+        row.getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      expect(
+        card("Codex").queryByRole("button", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).toBeNull();
+      fireEvent.click(
+        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
+      );
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codebuddy: true, kimi: true }),
+      });
+    } finally {
+      mocks.settings = {};
+    }
   });
 
   it("keeps CodeBuddy on when it is the last visible app", async () => {
@@ -1050,18 +1392,20 @@ describe("AppsPage visibility column", () => {
           "workbuddy",
           "zcode",
           "qoder",
+          "stepcode",
         ].map((app) => [app, false]),
       ),
     };
     try {
       await renderApps();
       const toggle = card("CodeBuddy CLI").getByRole("switch", {
-        name: /appsPage\.showInSidebar/,
+        name: /appsPage\.enableApp/,
       });
       expect(toggle).toBeChecked();
       expect(toggle).toBeDisabled();
       fireEvent.click(toggle);
       expect(mocks.updateSettings).not.toHaveBeenCalled();
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
     } finally {
       mocks.settings = {};
     }
@@ -1105,7 +1449,7 @@ describe("AppsPage visibility column", () => {
     ).toBeNull();
 
     const agyRow = card("Antigravity CLI");
-    // 整行只有一个侧栏显示开关，控制 visibleApps.agy
+    // 整行只有一个启用开关，CLI 和桌面版一起启用 / 停用
     const switches = agyRow.getAllByRole("switch");
     expect(switches).toHaveLength(1);
     // CLI 未安装仍保留安装入口，下方挂载 Antigravity Desktop 本机探测结果
@@ -1136,11 +1480,7 @@ describe("AppsPage visibility column", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ agy: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("agy", false);
   });
 
   it("groups Antigravity under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
@@ -1244,11 +1584,7 @@ describe("AppsPage visibility column", () => {
 
     const user = userEvent.setup();
     await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ dsh: false }),
-      }),
-    );
+    expect(mocks.setAppManaged).toHaveBeenCalledWith("dsh", false);
   });
 
   it("groups DeepSeek Harness under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {

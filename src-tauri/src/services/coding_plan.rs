@@ -27,7 +27,7 @@ enum CodingPlanProvider {
     Volcengine,
     /// OpenCode Go（$10/月订阅，美元额度三时间窗口）。base_url 分两个入口：
     /// `https://opencode.ai/inference/go/anthropic`（Anthropic 端，现行文档地址）
-    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端在各自后面加 `/v1`。
+    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端分别是 `/inference/go/openai/v1` 与 `/zen/go/v1`。
     OpencodeGo,
     /// Command Code（Claude 使用 `/provider`，Codex 使用 `/provider/v1`）。
     CommandCode,
@@ -40,6 +40,9 @@ enum CodingPlanProvider {
     /// OpenKodo（Claude 端 `https://api.openkodo.ai`，OpenAI 端加 `/v1`）。
     /// 旧域名 `api.openkodo.dev` 仍在服务，同一套账号。
     OpenKodo,
+    /// StepFun Step Plan（`https://api.stepfun.com/step_plan[/v1]` 国内站、
+    /// `https://api.stepfun.ai/step_plan[/v1]` 海外站）。按量付费的 `/v1` 走余额查询，不在此命中。
+    StepFun,
 }
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
@@ -79,6 +82,8 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
         Some(CodingPlanProvider::MimoTokenPlan)
     } else if host_is(&["api.openkodo.ai", "api.openkodo.dev"]) {
         Some(CodingPlanProvider::OpenKodo)
+    } else if host_is(&["api.stepfun.com", "api.stepfun.ai"]) && path_starts(&["/step_plan"]) {
+        Some(CodingPlanProvider::StepFun)
     } else {
         None
     }
@@ -107,6 +112,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         CodingPlanProvider::OllamaCloud => "ollama_cloud",
         CodingPlanProvider::MimoTokenPlan => "mimo",
         CodingPlanProvider::OpenKodo => "openkodo",
+        CodingPlanProvider::StepFun => "stepfun",
     })
 }
 
@@ -860,10 +866,10 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
+    // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
     let request = client
-        .get("https://opencode.ai/zen/go/v1/usage")
+        .get("https://opencode.ai/inference/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(15));
@@ -1185,6 +1191,17 @@ async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota
         error: None,
         queried_at: Some(now_millis()),
     })
+}
+
+// ── StepFun Step Plan ────────────────────────────────────────
+
+async fn query_stepfun(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
+    let mut quota =
+        crate::services::stepcode_account::quota::fetch_step_plan_quota(base_url, api_key)
+            .await
+            .map_err(|e| e.to_string())?;
+    quota.tool = "coding_plan".to_string();
+    Ok(quota)
 }
 
 // ── Command Code ─────────────────────────────────────────────
@@ -2101,6 +2118,7 @@ pub(crate) async fn query_coding_plan(
         CodingPlanProvider::OllamaCloud => query_ollama_cloud(api_key).await,
         CodingPlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key).await,
         CodingPlanProvider::OpenKodo => query_openkodo(api_key).await,
+        CodingPlanProvider::StepFun => query_stepfun(base_url, api_key).await,
         // 火山已在上面的 AK/SK 分支提前返回，此处不可达。
         CodingPlanProvider::Volcengine => {
             unreachable!("volcengine handled via AK/SK branch above")
@@ -4080,6 +4098,12 @@ mod tests {
                 "https://relay.example.com/ark.cn-beijing.volces.com/api/coding",
                 None,
             ),
+            ("https://api.stepfun.com/step_plan", Some("stepfun")),
+            ("https://api.stepfun.com/step_plan/v1", Some("stepfun")),
+            ("https://api.stepfun.ai/step_plan/v1", Some("stepfun")),
+            ("https://api.stepfun.com/v1", None),
+            ("https://api.stepfun.ai/v1", None),
+            ("https://api.stepfun.com.evil.example/step_plan/v1", None),
         ] {
             assert_eq!(detect_provider_id(url), expected, "{url}");
         }

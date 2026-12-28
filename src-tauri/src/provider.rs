@@ -377,6 +377,10 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            AppType::StepCode => (
+                crate::stepcode_config::provider_base_url(settings).unwrap_or_default(),
+                crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
+            ),
         };
 
         // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)
@@ -616,12 +620,6 @@ pub struct LocalProxyRequestOverrides {
     pub headers: HashMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<serde_json::Value>,
-}
-
-impl LocalProxyRequestOverrides {
-    pub fn is_empty(&self) -> bool {
-        self.headers.is_empty() && self.body.is_none()
-    }
 }
 
 /// 供应商元数据

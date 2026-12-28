@@ -1,8 +1,8 @@
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { orderAppIds, resolveVisibleApps } from "@/config/appConfig";
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
 import { canSwitchAgyAccount } from "@/lib/authBinding";
-import type { VisibleApps } from "@/types";
+import type { Settings, VisibleApps } from "@/types";
 
 export interface AuthSectionMeta {
   target: AuthCenterTarget;
@@ -79,6 +79,12 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
     iconName: "qoder",
     apps: ["qoder"],
   },
+  {
+    target: "stepcode_oauth",
+    name: "Step Code",
+    iconName: "stepfun",
+    apps: ["stepcode"],
+  },
 ];
 
 const KNOWN_AUTH_TARGETS = new Set<string>(
@@ -87,6 +93,8 @@ const KNOWN_AUTH_TARGETS = new Set<string>(
 
 export interface ResolveAuthSectionsOptions {
   visibleApps?: VisibleApps;
+  /** 启用名单；停用的应用不算，哪怕没从侧栏隐藏 */
+  managedApps?: Settings["managedApps"];
   appOrder?: readonly string[];
   authSectionOrder?: readonly string[];
   hiddenAuthSections?: readonly string[];
@@ -102,12 +110,13 @@ export interface ResolvedAuthSections {
 
 export function resolveAuthSections({
   visibleApps,
+  managedApps,
   appOrder,
   authSectionOrder,
   hiddenAuthSections,
   pinned,
 }: ResolveAuthSectionsOptions): ResolvedAuthSections {
-  const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
+  const visible = resolveVisibleApps({ visibleApps, managedApps });
   const appRank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
   const appPosition = (apps: readonly AppId[]) =>
     Math.min(...apps.map((app) => appRank.get(app) ?? Infinity));

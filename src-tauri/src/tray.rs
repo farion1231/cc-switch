@@ -39,14 +39,17 @@ pub const TRAY_ID: &str = "cc-switch";
 /// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
 /// Antigravity 沿用供应商卡片切换。
 pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
+    // 不看启用：这是候选清单，实际列哪些由 `shown_tray_apps` 按启用和显示过滤
     std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+/// 托盘实际显示的应用：应用页里启用着、也没从侧栏隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
     let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     AppType::ordered(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .filter(|app| {
+            TRAY_APPS.contains(app) && settings.manages(app) && visible_apps.is_visible(app)
+        })
         .collect()
 }
 
@@ -1511,6 +1514,8 @@ enum TrayUsageSource {
     XaiAccount(String),
     /// 绑了授权中心账号的 Antigravity 官方卡：按账号取（同前端 `AgyAccountQuotaFooter`）。
     AgyAccount(String),
+    /// Kimi 官方卡：每张卡就是授权中心里的一个账号（同前端 `KimiAccountQuotaFooter`）。
+    KimiAccount(String),
     /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
     Subscription,
     Script,
@@ -1537,6 +1542,12 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
             Some(account_id) => TrayUsageSource::AgyAccount(account_id),
             None => TrayUsageSource::Subscription,
         });
+    }
+    // Kimi 官方卡：卡片恒显示额度、没有用量查询开关，账号 id 就是供应商 id（#10958）。
+    if *app_type == AppType::Kimi
+        && crate::kimi_config::is_official_provider(&provider.settings_config)
+    {
+        return Some(TrayUsageSource::KimiAccount(provider.id.clone()));
     }
     // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
     // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
@@ -1626,6 +1637,7 @@ fn cached_usage_view(
         TrayUsageSource::ClaudeAccount(id) => usage_cache.with_claude_account(id, subscription),
         TrayUsageSource::XaiAccount(id) => usage_cache.with_xai_account(id, subscription),
         TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
+        TrayUsageSource::KimiAccount(id) => usage_cache.with_kimi_account(id, subscription),
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
         TrayUsageSource::Script => {
             usage_cache.with_script(app_type, provider_id, |result, queried_at| {
@@ -1856,6 +1868,7 @@ struct TrayAccountLabels {
     agy: HashMap<String, String>,
     workbuddy: HashSet<String>,
     codebuddy: HashSet<String>,
+    stepcode: HashSet<String>,
 }
 
 impl TrayAccountLabels {
@@ -1868,6 +1881,7 @@ impl TrayAccountLabels {
             AppType::Copilot => self.copilot.labels.contains_key(id),
             AppType::WorkBuddy => self.workbuddy.contains(id),
             AppType::Codebuddy => self.codebuddy.contains(id),
+            AppType::StepCode => self.stepcode.contains(id),
             _ => false,
         }
     }
@@ -1886,6 +1900,7 @@ impl TrayAccountLabels {
             ),
             workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
             codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
+            stepcode: crate::services::stepcode_account::account_ids_on_disk(data_dir),
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status
@@ -2043,6 +2058,7 @@ fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
         AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -2084,6 +2100,8 @@ fn added_provider_ids(
         AppType::Omp => {
             crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
         }
+        AppType::StepCode => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // 两个版本共用卡片，按当前版本的 settings.json 现算
@@ -2802,6 +2820,11 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
     }
 }
 
+/// 除了直连还有别的模式可选。没有路由模式的应用、或者路由功能关着时，写「直连」没有信息量。
+fn has_modes(app: &AppType) -> bool {
+    app.spec().route_mode && crate::scope::Feature::Routing.enabled()
+}
+
 fn app_children(
     texts: &TrayTexts,
     snapshot: &AppSnapshot,
@@ -2811,8 +2834,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量
-        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
+        TrayMode::Direct if !has_modes(&snapshot.app) => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -3070,6 +3092,8 @@ pub struct PanelModel {
     pub lightweight: bool,
     /// 有应用在用路由服务时「退出」的后果，写在退出按钮的提示里。
     pub quit_hint: Option<String>,
+    /// 用量统计功能开着（设置 → 通用）。关着时面板不显示「用量」页。
+    pub usage_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3315,7 +3339,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             current: snapshot.current().map(|p| p.name.clone()),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
-                    TrayMode::Direct if !snapshot.app.spec().route_mode => "",
+                    TrayMode::Direct if !has_modes(&snapshot.app) => "",
                     TrayMode::Route | TrayMode::Failover => texts.mode_route,
                     TrayMode::Stack => texts.mode_stack,
                     _ => texts.header_direct,
@@ -3362,6 +3386,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         quit_hint: status
             .routing_in_use
             .then(|| texts.quit_stops_routing.to_string()),
+        usage_enabled: crate::scope::Feature::Usage.enabled(),
     })
 }
 
@@ -4183,9 +4208,6 @@ fn emit_switched(app: &tauri::AppHandle, app_type: &AppType, provider_id: &str) 
         "autoFailoverEnabled": auto_failover,
         "providerId": provider_id
     });
-    if let Err(e) = app.emit("proxy-flags-changed", event_data.clone()) {
-        log::error!("发射 proxy-flags-changed 事件失败: {e}");
-    }
     if let Err(e) = app.emit("provider-switched", event_data) {
         log::error!("发射 provider-switched 事件失败: {e}");
     }
@@ -4424,6 +4446,8 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             Err(e) => Err(e),
                         }
                     }
+                    // 累加式应用没有「在用的那家」，走不到这里；展开列表只读主界面查过的结果
+                    TrayUsageSource::KimiAccount(_) => Ok(()),
                     TrayUsageSource::Subscription => crate::commands::get_subscription_quota(
                         app_clone, state, app_str, None, None,
                     )

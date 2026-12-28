@@ -272,7 +272,7 @@ const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -318,6 +318,7 @@ static TOOLS: [ToolSpec; 17] = [
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
+    ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
@@ -620,7 +621,7 @@ pub async fn get_tool_installation_updates(
     }
     let selected = tool.clone();
     let installs = tokio::task::spawn_blocking(move || {
-        enumerate_tool_installations_at(&selected, path.as_deref())
+        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
             .into_iter()
             .map(|install| {
                 let launcher = Path::new(&install.path);
@@ -638,10 +639,11 @@ pub async fn get_tool_installation_updates(
                         ));
                 (install, package_version, plan, can_check_latest)
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        Ok::<_, String>(installs)
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())??;
     let client = crate::proxy::http_client::get();
     Ok(futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
@@ -749,7 +751,7 @@ fn matching_tool_update_plan(
 }
 
 fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result<String, String> {
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
@@ -1523,6 +1525,10 @@ pub async fn run_tool_lifecycle_action(
                 move || queued.queued(),
                 move |_| {
                     progress.running();
+                    // Channel-specific installers run on the host, independently of WSL.
+                    if app_id != "claude-desktop" {
+                        ensure_installation_scan_complete(app_id)?;
+                    }
                     let available = install_manager_availability(&[method], false);
                     let manager = match method {
                         InstallMethod::Npm
@@ -1752,7 +1758,7 @@ pub async fn run_tool_lifecycle_action(
         .await;
     if codex && result.is_ok() {
         // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
-        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+        crate::services::provider::codex_official_models::recheck_bundled();
     }
     result
 }
@@ -2651,47 +2657,246 @@ pub(super) fn effective_path_string() -> String {
     let process = std::env::var_os("PATH")
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let user = RegKey::predef(HKEY_CURRENT_USER)
+    let user_env = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey("Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
-        .map(|raw| expand_env_chars(&raw))
-        .unwrap_or_default();
-    let machine = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .ok();
+    let machine_env = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
+        .ok();
+    let user = user_env
+        .as_ref()
+        .and_then(|k| k.get_value::<String, &str>("Path").ok())
         .map(|raw| expand_env_chars(&raw))
         .unwrap_or_default();
-    let fnm = fnm_default_alias_dir_candidates(
-        std::env::var_os("FNM_DIR"),
-        &crate::config::get_home_dir(),
-        dirs::data_dir(),
-    )
-    .into_iter()
-    .filter(|dir| dir.is_dir())
-    .map(|dir| dir.to_string_lossy().into_owned())
-    .collect::<Vec<_>>()
-    .join(";");
-    merge_path_segments_win(&[&process, &user, &machine, &fnm])
+    let machine = machine_env
+        .as_ref()
+        .and_then(|k| k.get_value::<String, &str>("Path").ok())
+        .map(|raw| expand_env_chars(&raw))
+        .unwrap_or_default();
+    let fnm_dir = std::env::var_os("FNM_DIR")
+        .filter(|value| !value.is_empty() && value.to_str().is_none_or(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            user_env
+                .as_ref()
+                .and_then(|k| k.get_value::<String, _>("FNM_DIR").ok())
+                .or_else(|| {
+                    machine_env
+                        .as_ref()
+                        .and_then(|k| k.get_value::<String, _>("FNM_DIR").ok())
+                })
+                .map(|raw| expand_env_chars(&raw))
+                .filter(|value| !value.trim().is_empty())
+                .map(std::ffi::OsString::from)
+        });
+    let home = crate::config::get_home_dir();
+    let rg_enforced = crate::windows_launch_guard::is_redirection_trust_enforced();
+    let fnm = collect_existing_fnm_dirs_with(
+        fnm_default_alias_dir_candidates(fnm_dir, &home, dirs::data_dir()),
+        rg_enforced,
+        |dir| dir.is_dir(),
+    );
+    let merged = merge_path_segments_win(&[&process, &user, &machine, &fnm]);
+    if rg_enforced {
+        expand_reparse_path_segments_win(&merged)
+    } else {
+        merged
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn collect_existing_fnm_dirs_with(
+    candidates: Vec<PathBuf>,
+    rg_enforced: bool,
+    is_dir: impl Fn(&Path) -> bool,
+) -> String {
+    candidates
+        .into_iter()
+        .filter(|dir| {
+            if rg_enforced {
+                resolve_windows_reparse_path(dir)
+                    .as_deref()
+                    .map_or_else(|| is_dir(dir), &is_dir)
+            } else {
+                is_dir(dir)
+            }
+        })
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_path_segment(raw: &str) -> Option<(String, String)> {
+    let mut s = raw.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s = s[1..s.len() - 1].trim();
+    }
+    if s.is_empty() {
+        return None;
+    }
+
+    let has_unc_prefix = s.starts_with(r"\\");
+    let rest = if has_unc_prefix {
+        s.trim_start_matches('\\')
+    } else {
+        s
+    };
+    let mut collapsed = String::with_capacity(s.len());
+    if has_unc_prefix {
+        collapsed.push_str(r"\\");
+    }
+    let mut prev_slash = false;
+    for ch in rest.chars() {
+        if ch == '\\' {
+            if !prev_slash {
+                collapsed.push('\\');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+
+    let is_drive_root = collapsed.len() == 3
+        && collapsed.as_bytes()[0].is_ascii_alphabetic()
+        && collapsed.as_bytes()[1] == b':'
+        && collapsed.ends_with('\\');
+    let dedup = if is_drive_root || collapsed == r"\\" || collapsed == r"\" {
+        collapsed.as_str()
+    } else {
+        collapsed.trim_end_matches('\\')
+    };
+    let key = dedup.to_ascii_lowercase();
+    Some((collapsed, key))
 }
 
 /// Merge several Windows PATH strings (`;`-separated) in order, keeping only
 /// the first occurrence of each segment (case-insensitive). Process segments
 /// come first to respect runtime overrides, followed by user- and
 /// machine-level registry segments.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn merge_path_segments_win(parts: &[&str]) -> String {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut merged: Vec<&str> = Vec::new();
+    let mut merged: Vec<String> = Vec::new();
     for part in parts {
         for seg in part.split(';') {
-            let s = seg.trim();
-            if s.is_empty() || !seen.insert(s.to_ascii_lowercase()) {
+            let Some((normalized, key)) = normalize_windows_path_segment(seg) else {
+                continue;
+            };
+            if !seen.insert(key) {
                 continue;
             }
-            merged.push(s);
+            merged.push(normalized);
         }
     }
     merged.join(";")
+}
+
+/// Resolve Windows directory reparse points (NTFS junctions / symlinks) in
+/// each PATH segment and prepend the physical target directory before the
+/// original entry.
+///
+/// Uses component-wise `symlink_metadata` + `read_link` (which opens with
+/// `FILE_FLAG_OPEN_REPARSE_POINT` rather than traversing), so resolution still
+/// succeeds even when the current process is restricted by RedirectionGuard
+/// (`ProcessRedirectionTrustPolicy`, #8891), where `std::fs::canonicalize`
+/// fails with `ERROR_UNTRUSTED_MOUNT_POINT`.
+#[cfg(target_os = "windows")]
+fn expand_reparse_path_segments_win(path_list: &str) -> String {
+    expand_reparse_path_segments_win_with(path_list, resolve_windows_reparse_path)
+}
+
+#[cfg(target_os = "windows")]
+fn expand_reparse_path_segments_win_with(
+    path_list: &str,
+    resolve: impl Fn(&Path) -> Option<PathBuf>,
+) -> String {
+    let mut expanded: Vec<String> = Vec::new();
+    for seg in path_list.split(';') {
+        let Some((s, _)) = normalize_windows_path_segment(seg) else {
+            continue;
+        };
+        if let Some(resolved) = resolve(Path::new(&s)) {
+            let resolved_str = resolved.to_string_lossy().into_owned();
+            if !resolved_str.is_empty() {
+                expanded.push(resolved_str);
+            }
+        }
+        expanded.push(s);
+    }
+    let refs: Vec<&str> = expanded.iter().map(String::as_str).collect();
+    merge_path_segments_win(&refs)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_reparse_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    use std::path::Component;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const MAX_REPARSE_HOPS: usize = 16;
+
+    let mut current = path.to_path_buf();
+    let mut saw_reparse = false;
+
+    for _ in 0..MAX_REPARSE_HOPS {
+        let mut rebuilt = PathBuf::new();
+        let mut redirected = false;
+
+        let mut components = current.components();
+        while let Some(comp) = components.next() {
+            match comp {
+                Component::Prefix(p) => rebuilt.push(p.as_os_str()),
+                Component::RootDir => rebuilt.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    rebuilt.pop();
+                }
+                Component::Normal(part) => {
+                    rebuilt.push(part);
+                    let Ok(meta) = std::fs::symlink_metadata(&rebuilt) else {
+                        rebuilt.extend(components);
+                        break;
+                    };
+                    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                        || meta.file_type().is_symlink()
+                    {
+                        if let Ok(raw_target) = std::fs::read_link(&rebuilt) {
+                            if let Some(target) = normalize_windows_reparse_target(&raw_target) {
+                                if target.is_absolute() {
+                                    rebuilt = target;
+                                } else {
+                                    rebuilt.pop();
+                                    rebuilt.push(target);
+                                }
+                                rebuilt.extend(components);
+                                redirected = true;
+                                saw_reparse = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if redirected {
+            current = rebuilt;
+        } else {
+            return (saw_reparse
+                && !rebuilt
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&path.to_string_lossy()))
+            .then_some(rebuilt);
+        }
+    }
+
+    (saw_reparse
+        && !current
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&path.to_string_lossy()))
+    .then_some(current)
 }
 
 /// Convert a canonicalized Windows path back to the form accepted by shell
@@ -2701,15 +2906,41 @@ pub(super) fn merge_path_segments_win(parts: &[&str]) -> String {
 /// specified." Direct Win32 executable launches accept the prefix; batch
 /// scripts do not.
 #[cfg(any(target_os = "windows", test))]
-pub(super) fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
+fn strip_windows_reparse_prefix(path: &Path) -> std::path::PathBuf {
     let raw = path.to_string_lossy();
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+    if let Some(unc) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\??\UNC\"))
+    {
         std::path::PathBuf::from(format!(r"\\{unc}"))
-    } else if let Some(local) = raw.strip_prefix(r"\\?\") {
-        std::path::PathBuf::from(local)
+    } else if let Some(local) = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix(r"\??\"))
+    {
+        let bytes = local.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            std::path::PathBuf::from(local)
+        } else {
+            path.to_path_buf()
+        }
     } else {
         path.to_path_buf()
     }
+}
+
+#[cfg(target_os = "windows")]
+fn normalize_windows_reparse_target(raw_target: &Path) -> Option<PathBuf> {
+    let normalized = strip_windows_reparse_prefix(raw_target);
+    let raw = normalized.to_string_lossy();
+    if raw.starts_with(r"\\?\") || raw.starts_with(r"\??\") {
+        return None;
+    }
+    Some(normalized)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
+    strip_windows_reparse_prefix(path)
 }
 
 /// 一次"探测工具安装分布"的结果：枚举到的所有安装 + 各项衍生判定。同时服务两条
@@ -2810,7 +3041,7 @@ async fn tool_installation_reports(
                 let installs = if uses_wsl {
                     Vec::new()
                 } else {
-                    enumerate_tool_installations(tool)
+                    enumerate_tool_installations(tool)?
                 };
                 let package_version = default_install(&installs)
                     .filter(|install| !install.runnable)
@@ -2820,7 +3051,14 @@ async fn tool_installation_reports(
                 let update_plan = default_install(&installs)
                     .and_then(|install| plan_selected_tool_update(tool, install));
                 let (update, needs_confirmation) = if uses_wsl {
-                    (UpdateCommand::Static(String::new()), false)
+                    #[cfg(target_os = "windows")]
+                    let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                        .map_or(UpdateCommand::Unmanaged, |_| {
+                            UpdateCommand::Static(String::new())
+                        });
+                    #[cfg(not(target_os = "windows"))]
+                    let cmd = UpdateCommand::Static(String::new());
+                    (cmd, false)
                 } else {
                     plan_command_for(tool, &installs)
                 };
@@ -2834,7 +3072,7 @@ async fn tool_installation_reports(
                     }
                 };
                 let is_conflict = is_conflicting(&installs);
-                ToolInstallationReport {
+                Ok(ToolInstallationReport {
                     tool: tool.to_string(),
                     confirmation_token: (!unmanaged
                         && (needs_confirmation
@@ -2850,12 +3088,15 @@ async fn tool_installation_reports(
                     unmanaged,
                     package_version,
                     update_plan,
-                }
+                })
             })
-            .collect()
+            // The Apps page also loads per-tool overviews with partial paths and errors.
+            // Keep other tools' details, but fail closed for explicit action previews.
+            .filter(|report| !apps_listing || report.is_ok())
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))?;
+    .map_err(|e| format!("probe task join error: {e}"))??;
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
@@ -2914,6 +3155,8 @@ pub struct ToolInstallationOverview {
     desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
+    /// 扫描不完整（例如路径访问被拒绝）：空清单不能作为未安装的证据。
+    error: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -2925,13 +3168,17 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            #[cfg(target_os = "macos")]
-            desktop_installed: tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some(),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, error) = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool,
+                installs,
+                #[cfg(target_os = "macos")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some(),
+                is_wsl: tool_runs_in_wsl(tool),
+                error,
+            }
         })
     });
     futures::future::join_all(tasks)
@@ -3090,7 +3337,7 @@ pub async fn set_preferred_tool_installation(
             } else {
                 is_discovered_tool_launcher(&tool, Path::new(path))
                     && (enabled.is_some()
-                        || enumerate_tool_installations(&tool)
+                        || enumerate_tool_installations(&tool)?
                             .iter()
                             .any(|entry| entry.path == *path && entry.runnable))
             };
@@ -3167,6 +3414,11 @@ pub async fn get_official_workbuddy_installation(
     None
 }
 
+/// 解析并校验本机已安装的 Step Code 可执行文件（排除同名的 Smallstep CLI）。
+pub(crate) fn resolve_verified_step_binary() -> Option<PathBuf> {
+    tool_discovery::locate_verified_step_binary()
+}
+
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
 pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
     #[cfg(target_os = "windows")]
@@ -3189,6 +3441,7 @@ pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         "qodercn" => {
             crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
         }
+        "step" => crate::settings::get_override_dir(&crate::app_config::AppType::StepCode)?,
         id => {
             let app = id.parse::<crate::app_config::AppType>().ok()?;
             crate::settings::get_override_dir(&app)?
@@ -4720,10 +4973,20 @@ mod tests {
                 && !is_valid_wsl_distro_name("distro with spaces")
                 && !is_valid_wsl_distro_name(&"a".repeat(65))
         );
+    }
 
+    #[test]
+    fn merge_path_segments_win_normalizes_and_deduplicates() {
         assert_eq!(
             merge_path_segments_win(&[r"C:\a;C:\B;%SystemRoot%\system32", r"C:\b;C:\a", "",]),
             r"C:\a;C:\B;%SystemRoot%\system32"
+        );
+        assert_eq!(
+            merge_path_segments_win(&[
+                r#" "C:\Users\me\AppData\Local\Author Software\nvm\\.nodejs" ; C:\tools\ ; \\server\share\\bin "#,
+                r"c:\tools;c:\users\me\appdata\local\author software\nvm\.nodejs;C:\;c:\",
+            ]),
+            r"C:\Users\me\AppData\Local\Author Software\nvm\.nodejs;C:\tools\;\\server\share\bin;C:\"
         );
     }
 
@@ -4755,6 +5018,344 @@ mod tests {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn expand_reparse_path_segments_win_prepends_resolved_targets_and_dedupes() {
+        let expanded = expand_reparse_path_segments_win_with(
+            r"C:\Tools;C:\nvm\.nodejs;C:\Windows\system32;C:\nvm\.shim",
+            |path| {
+                if path == Path::new(r"C:\nvm\.nodejs") {
+                    Some(PathBuf::from(r"C:\nvm\.shim"))
+                } else {
+                    None
+                }
+            },
+        );
+        assert_eq!(
+            expanded,
+            r"C:\Tools;C:\nvm\.shim;C:\nvm\.nodejs;C:\Windows\system32"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolve_windows_reparse_path_dereferences_junction_and_nested_bin() {
+        use std::os::windows::process::CommandExt;
+
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let real_root = dir.path().join("real_shim");
+        let real_bin = real_root.join("bin");
+        std::fs::create_dir_all(&real_bin).expect("real_bin should be created");
+
+        let junction = dir.path().join(".nodejs");
+        let cmd_status = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&real_root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .expect("mklink /J should execute");
+        assert!(cmd_status.success(), "mklink /J failed: {cmd_status}");
+
+        let resolved_junction =
+            resolve_windows_reparse_path(&junction).expect("junction should resolve");
+        assert_eq!(
+            resolved_junction.to_string_lossy().to_ascii_lowercase(),
+            windows_shell_compatible_path(&real_root)
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        );
+
+        let nested_via_junction = junction.join("bin");
+        let resolved_nested = resolve_windows_reparse_path(&nested_via_junction)
+            .expect("child under junction should resolve");
+        assert_eq!(
+            resolved_nested.to_string_lossy().to_ascii_lowercase(),
+            windows_shell_compatible_path(&real_bin)
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        );
+
+        // Plain directories and missing paths should not be rewritten.
+        assert_eq!(resolve_windows_reparse_path(&real_bin), None);
+        assert_eq!(
+            resolve_windows_reparse_path(&dir.path().join("nonexistent")),
+            None
+        );
+
+        let double_slash_junction = PathBuf::from(format!(r"{}\\.nodejs", dir.path().display()));
+        let expanded = expand_reparse_path_segments_win(&format!(
+            "{};{}",
+            double_slash_junction.display(),
+            real_bin.display()
+        ));
+        let segments: Vec<&str> = expanded.split(';').collect();
+        assert_eq!(
+            segments.len(),
+            3,
+            "expected resolved, junction, real_bin: {expanded}"
+        );
+        assert!(
+            segments[0]
+                .eq_ignore_ascii_case(&windows_shell_compatible_path(&real_root).to_string_lossy()),
+            "expected resolved real_root first: {expanded}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolve_windows_reparse_path_succeeds_under_redirection_guard() {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::SystemServices::PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY;
+        use windows::Win32::System::Threading::{
+            ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy,
+        };
+
+        const CHILD_JUNCTION: &str = "CC_SWITCH_TEST_RG_JUNCTION";
+        const CHILD_EXPECTED: &str = "CC_SWITCH_TEST_RG_EXPECTED";
+        if let (Some(junction), Some(expected)) = (
+            std::env::var_os(CHILD_JUNCTION),
+            std::env::var_os(CHILD_EXPECTED),
+        ) {
+            let mut policy = PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY::default();
+            policy.Anonymous.Flags = 0x1;
+            unsafe {
+                SetProcessMitigationPolicy(
+                    ProcessRedirectionTrustPolicy,
+                    &policy as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY>(),
+                )
+            }
+            .expect("SetProcessMitigationPolicy should succeed");
+
+            let junction_path = PathBuf::from(&junction);
+            let resolved = resolve_windows_reparse_path(&junction_path)
+                .expect("read_link-based resolution must succeed under RedirectionGuard");
+            assert_eq!(
+                resolved.to_string_lossy().to_ascii_lowercase(),
+                PathBuf::from(&expected)
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+            );
+            let expanded = expand_reparse_path_segments_win(&junction_path.to_string_lossy());
+            let segments: Vec<&str> = expanded.split(';').collect();
+            assert!(
+                segments[0]
+                    .eq_ignore_ascii_case(PathBuf::from(&expected).to_string_lossy().as_ref()),
+                "expanded PATH should put physical target first under RedirectionGuard: {expanded}"
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let real_root = dir.path().join("real_shim");
+        std::fs::create_dir_all(&real_root).expect("real_root should be created");
+        let junction = dir.path().join(".nodejs");
+        let cmd_status = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&real_root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .expect("mklink /J should execute");
+        assert!(cmd_status.success(), "mklink /J failed: {cmd_status}");
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "commands::misc::tests::resolve_windows_reparse_path_succeeds_under_redirection_guard",
+                "--nocapture",
+            ])
+            .env(CHILD_JUNCTION, &junction)
+            .env(CHILD_EXPECTED, windows_shell_compatible_path(&real_root))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn strip_windows_reparse_prefix_preserves_volume_guid_and_skips_in_normalization() {
+        let verbatim_vol = r"\\?\Volume{12345678-1234-1234-1234-1234567890ab}\";
+        let nt_vol = r"\??\Volume{12345678-1234-1234-1234-1234567890ab}\";
+        assert_eq!(
+            strip_windows_reparse_prefix(Path::new(verbatim_vol)),
+            PathBuf::from(verbatim_vol)
+        );
+        assert_eq!(
+            strip_windows_reparse_prefix(Path::new(nt_vol)),
+            PathBuf::from(nt_vol)
+        );
+        assert_eq!(
+            normalize_windows_reparse_target(Path::new(verbatim_vol)),
+            None
+        );
+        assert_eq!(normalize_windows_reparse_target(Path::new(nt_vol)), None);
+
+        assert_eq!(
+            normalize_windows_reparse_target(Path::new(r"\??\C:\nvm\v22")),
+            Some(PathBuf::from(r"C:\nvm\v22"))
+        );
+        assert_eq!(
+            normalize_windows_reparse_target(Path::new(r"\??\UNC\server\share\node")),
+            Some(PathBuf::from(r"\\server\share\node"))
+        );
+        assert_eq!(
+            normalize_windows_reparse_target(Path::new(r"..\v22")),
+            Some(PathBuf::from(r"..\v22"))
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn effective_path_string_gates_reparse_expansion_and_resolves_fnm_junction_under_rg() {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::SystemServices::PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY;
+        use windows::Win32::System::Threading::{
+            ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy,
+        };
+
+        const CHILD_MODE: &str = "CC_SWITCH_TEST_EFFECTIVE_PATH_MODE";
+        const CHILD_PATH_JUNCTION: &str = "CC_SWITCH_TEST_PATH_JUNCTION";
+        const CHILD_PATH_REAL: &str = "CC_SWITCH_TEST_PATH_REAL";
+        const CHILD_FNM_DEFAULT: &str = "CC_SWITCH_TEST_FNM_DEFAULT";
+        const CHILD_FNM_REAL: &str = "CC_SWITCH_TEST_FNM_REAL";
+
+        if let Some(mode) = std::env::var_os(CHILD_MODE) {
+            let path_junction = std::env::var(CHILD_PATH_JUNCTION).unwrap();
+            let path_real = std::env::var(CHILD_PATH_REAL).unwrap();
+            let fnm_default = std::env::var(CHILD_FNM_DEFAULT).unwrap();
+            let fnm_real = std::env::var(CHILD_FNM_REAL).unwrap();
+
+            if mode == "rg" {
+                let mut policy = PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY::default();
+                policy.Anonymous.Flags = 0x1;
+                unsafe {
+                    SetProcessMitigationPolicy(
+                        ProcessRedirectionTrustPolicy,
+                        &policy as *const _ as *const std::ffi::c_void,
+                        std::mem::size_of::<PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY>(),
+                    )
+                }
+                .expect("SetProcessMitigationPolicy should succeed");
+                assert!(crate::windows_launch_guard::is_redirection_trust_enforced());
+
+                // Verify the fnm filter keeps the junction even when direct `dir.is_dir()`
+                // on the junction returns false (ERROR_UNTRUSTED_MOUNT_POINT).
+                let junction_path = PathBuf::from(&fnm_default);
+                let real_path = PathBuf::from(&fnm_real);
+                assert_eq!(
+                    collect_existing_fnm_dirs_with(vec![junction_path.clone()], false, |p| {
+                        p != junction_path && p.is_dir()
+                    }),
+                    ""
+                );
+                assert_eq!(
+                    collect_existing_fnm_dirs_with(vec![junction_path.clone()], true, |p| {
+                        p != junction_path && p.is_dir()
+                    }),
+                    fnm_default
+                );
+                assert!(real_path.is_dir());
+
+                let effective = effective_path_string();
+                let segments: Vec<&str> = effective.split(';').collect();
+                let pos_path_real = segments
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(&path_real))
+                    .expect("resolved PATH target should be present under RG");
+                let pos_path_junction = segments
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(&path_junction))
+                    .expect("original PATH junction should remain under RG");
+                assert!(pos_path_real < pos_path_junction);
+
+                let pos_fnm_real = segments
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(&fnm_real))
+                    .expect("resolved fnm target should not be filtered out under RG");
+                let pos_fnm_default = segments
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(&fnm_default))
+                    .expect("fnm aliases\\default junction should not be filtered out under RG");
+                assert!(pos_fnm_real < pos_fnm_default);
+            } else {
+                assert!(!crate::windows_launch_guard::is_redirection_trust_enforced());
+                let effective = effective_path_string();
+                let segments: Vec<&str> = effective.split(';').collect();
+                assert!(
+                    segments
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(&path_junction)),
+                    "junction should remain in PATH without RedirectionGuard: {effective}"
+                );
+                assert!(
+                    !segments.iter().any(|s| s.eq_ignore_ascii_case(&path_real)),
+                    "resolved physical dir should not be prepended without RedirectionGuard: {effective}"
+                );
+                assert!(
+                    segments
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(&fnm_default)),
+                    "fnm junction should remain in PATH without RedirectionGuard: {effective}"
+                );
+                assert!(
+                    !segments.iter().any(|s| s.eq_ignore_ascii_case(&fnm_real)),
+                    "fnm physical dir should not be prepended without RedirectionGuard: {effective}"
+                );
+            }
+            return;
+        }
+
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let path_real = dir.path().join("path_real");
+        let path_junction = dir.path().join("path_junction");
+        std::fs::create_dir_all(&path_real).unwrap();
+
+        let fnm_dir = dir.path().join("fnm");
+        let fnm_real = fnm_dir
+            .join("node-versions")
+            .join("v22.0.0")
+            .join("installation");
+        let fnm_aliases = fnm_dir.join("aliases");
+        let fnm_default = fnm_aliases.join("default");
+        std::fs::create_dir_all(&fnm_real).unwrap();
+        std::fs::create_dir_all(&fnm_aliases).unwrap();
+
+        for (junction, target) in [(&path_junction, &path_real), (&fnm_default, &fnm_real)] {
+            let status = std::process::Command::new("cmd")
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(junction)
+                .arg(target)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .expect("mklink /J should execute");
+            assert!(status.success(), "mklink /J failed: {status}");
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        for mode in ["normal", "rg"] {
+            let output = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "commands::misc::tests::effective_path_string_gates_reparse_expansion_and_resolves_fnm_junction_under_rg",
+                    "--nocapture",
+                ])
+                .env(CHILD_MODE, mode)
+                .env("PATH", &path_junction)
+                .env("FNM_DIR", &fnm_dir)
+                .env(CHILD_PATH_JUNCTION, windows_shell_compatible_path(&path_junction))
+                .env(CHILD_PATH_REAL, windows_shell_compatible_path(&path_real))
+                .env(CHILD_FNM_DEFAULT, windows_shell_compatible_path(&fnm_default))
+                .env(CHILD_FNM_REAL, windows_shell_compatible_path(&fnm_real))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "mode={mode} failed: {output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
     }
 
     #[test]

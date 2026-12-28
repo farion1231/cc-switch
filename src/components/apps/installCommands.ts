@@ -112,6 +112,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   "claude-desktop": "https://claude.com/download",
   zcode: "https://zcode.z.ai/#all-downloads",
+  step: "https://github.com/stepfun-ai/Step-Code",
   qoder: "https://qoder.com/",
   qodercn: "https://qoder.com.cn/",
   copilot:
@@ -128,7 +129,28 @@ const opencodeV2Channels: InstallChannel[] = [
   command("mise ≥ 2026.10.9", "mise use -g opencode"),
 ];
 
+const stepDesktop = guide(
+  "Step Code Desktop",
+  "https://platform.stepfun.com/step-code",
+  {
+    destination: "download",
+  },
+);
+
 const channels: Record<InstallApp, PlatformChannels> = {
+  step: {
+    macos: [stepDesktop],
+    windows: [packageChannel("step", "powershell", "PowerShell"), stepDesktop],
+    all: [
+      guide(
+        "From source",
+        "https://github.com/stepfun-ai/Step-Code#build-from-source",
+        {
+          labelKey: "runFromSource",
+        },
+      ),
+    ],
+  },
   qoder: {
     all: [
       packageChannel("qoder", "npm", "npm"),

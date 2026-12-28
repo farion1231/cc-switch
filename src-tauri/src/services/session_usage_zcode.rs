@@ -21,8 +21,8 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    cost_columns, metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult,
-    SyncCursors,
+    backfill_reasoning_effort_on_conn, cost_columns, metadata_modified_nanos,
+    update_sync_state_on_conn, SessionSyncResult, SyncCursors,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::{find_model_pricing, proxy_request_id_exists};
@@ -34,6 +34,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 const ZCODE_DATA_SOURCE: &str = "zcode_session";
+/// 强度取值规则的代次，存进游标的 `parser_state`。规则变了就换一个值，存量明细会再补录一次。
+/// v4.0.64 没写这个值，那时还不认 `disabled` / `nothink`。
+const ZCODE_EFFORT_STATE: &str = "effort-v2";
 const ZCODE_DEDUP_EXISTS_SQL: &str =
     "SELECT EXISTS(SELECT 1 FROM session_usage_dedup WHERE data_source = ?1 AND request_id = ?2)";
 const ZCODE_DEDUP_INSERT_SQL: &str = "INSERT OR IGNORE INTO session_usage_dedup
@@ -48,6 +51,7 @@ struct ZCodeUsageRow {
     input_tokens: i64,
     output_tokens: i64,
     reasoning_tokens: i64,
+    reasoning_effort: Option<String>,
     cache_read_tokens: i64,
     cache_creation_tokens: i64,
     duration_ms: Option<i64>,
@@ -106,11 +110,15 @@ fn sync_zcode_usage_from_path_with_cursors(
         file_modified = file_modified.max(metadata_modified_nanos(&wal_meta));
     }
 
-    let last_modified = cursors.get(&db_path_str).map_or(0, |c| c.last_modified);
+    let cursor = cursors.get(&db_path_str);
+    let unchanged = cursor.is_some_and(|c| c.last_modified == file_modified);
+    let effort_synced = cursor.is_some_and(|c| {
+        c.reasoning_effort_synced && c.parser_state.as_deref() == Some(ZCODE_EFFORT_STATE)
+    });
 
-    // 文件未变化则跳过。只比较是否相同，不比较先后：系统时间曾被调快时，
-    // 游标会晚于之后的所有 mtime，按先后比较会一直漏导（#10889）。
-    if file_modified == last_modified {
+    // 旧游标即使文件未变也要补录一次强度。只比较时间是否相同，不比较先后：
+    // 系统时间曾被调快时，游标会晚于之后的所有 mtime（#10889）。
+    if unchanged && effort_synced {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -166,13 +174,16 @@ fn sync_zcode_usage_from_path_with_cursors(
     let mut pricing_cache: HashMap<String, Option<ModelPricing>> = HashMap::new();
 
     let mut has_error = false;
+    let mut backfilled = 0_u32;
     for row in &rows {
         if is_skippable_empty_row(row) {
             result.skipped += 1;
             continue;
         }
         let request_id = format!("{ZCODE_DATA_SOURCE}:{}", row.id);
-        if is_zcode_request_seen(&tx, &request_id)? {
+        // 文件未变时只补存量明细，不能重新导入已汇总清理的请求。
+        let backfill_only = unchanged || is_zcode_request_seen(&tx, &request_id)?;
+        if backfill_only && (effort_synced || row.reasoning_effort.is_none()) {
             result.skipped += 1;
             continue;
         }
@@ -180,20 +191,25 @@ fn sync_zcode_usage_from_path_with_cursors(
         let sp = tx.savepoint().map_err(|error| {
             AppError::Database(format!("创建 ZCode 用量保存点失败 {}: {error}", row.id))
         })?;
-        match insert_zcode_usage_on_conn(&sp, row, &request_id, &mut pricing_cache) {
-            Ok(inserted) => {
+        let outcome = if backfill_only {
+            backfill_zcode_effort(&sp, row, &request_id)
+        } else {
+            insert_zcode_usage_on_conn(&sp, row, &request_id, &mut pricing_cache)
+        };
+        match outcome {
+            Ok(write) => {
                 sp.commit().map_err(|error| {
                     AppError::Database(format!("提交 ZCode 用量保存点失败 {}: {error}", row.id))
                 })?;
-                if inserted {
-                    result.imported += 1;
-                } else {
-                    result.skipped += 1;
+                match write {
+                    ZCodeWrite::Inserted => result.imported += 1,
+                    ZCodeWrite::Backfilled => backfilled += 1,
+                    ZCodeWrite::Skipped => result.skipped += 1,
                 }
             }
             Err(e) => {
                 drop(sp);
-                let msg = format!("ZCode 用量插入失败 {}: {e}", row.id);
+                let msg = format!("ZCode 用量同步失败 {}: {e}", row.id);
                 log::warn!("[ZCODE-SYNC] {msg}");
                 result.errors.push(msg);
                 result.skipped += 1;
@@ -206,15 +222,26 @@ fn sync_zcode_usage_from_path_with_cursors(
     // 否则保留下次扫描入口，避免进行中的请求在完成后因 mtime 边界被跳过。
     if !has_error && !has_running {
         update_sync_state_on_conn(&tx, &db_path_str, file_modified, 0)?;
+        // 上面的游标更新会清空 parser_state，所以每次都要重新写上。
+        tx.execute(
+            "UPDATE session_log_sync SET parser_state = ?2, reasoning_effort_synced = 1
+             WHERE file_path = ?1",
+            rusqlite::params![db_path_str, ZCODE_EFFORT_STATE],
+        )?;
     }
 
     tx.commit()
         .map_err(|error| AppError::Database(format!("提交 ZCode 批量用量导入事务失败: {error}")))?;
 
-    if result.imported > 0 {
+    // 有新增时由 notify_sync_result 统一通知；仅补录时也要在事务提交后刷新用量页。
+    if backfilled > 0 && result.imported == 0 {
+        crate::usage_events::notify_log_recorded();
+    }
+    if result.imported > 0 || backfilled > 0 {
         log::info!(
-            "[ZCODE-SYNC] 同步完成: 导入 {} 条, 跳过 {} 条",
+            "[ZCODE-SYNC] 同步完成: 导入 {} 条, 补录 {} 条, 跳过 {} 条",
             result.imported,
+            backfilled,
             result.skipped
         );
     }
@@ -297,6 +324,16 @@ fn query_model_usage(conn: &rusqlite::Connection) -> Result<Vec<ZCodeUsageRow>, 
     } else {
         "NULL"
     };
+    // ZCode 把请求档位记在 variant；不能把自定义变体或推理 token 数当作强度。
+    // 关闭思考的 disabled（旧版 nothink）记成 none，与本地路由一致。
+    let effort_expr = if cols.contains("variant") {
+        "CASE WHEN lower(trim(variant)) IN ('disabled', 'nothink') THEN 'none'
+              WHEN lower(trim(variant)) IN
+            ('default', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+         THEN lower(trim(variant)) END"
+    } else {
+        "NULL"
+    };
     let sql = format!(
         "SELECT id, provider_id, model_id,
                 COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
@@ -305,7 +342,7 @@ fn query_model_usage(conn: &rusqlite::Connection) -> Result<Vec<ZCodeUsageRow>, 
                 COALESCE(cache_creation_input_tokens, 0),
                 duration_ms, time_to_first_token_ms,
                 COALESCE(status, 'completed'), started_at, session_id,
-                {error_type_expr}, {error_code_expr}, {error_message_expr}
+                {error_type_expr}, {error_code_expr}, {error_message_expr}, {effort_expr}
          FROM model_usage
          WHERE status IS NULL OR status != 'running'"
     );
@@ -332,6 +369,7 @@ fn query_model_usage(conn: &rusqlite::Connection) -> Result<Vec<ZCodeUsageRow>, 
                 error_type: row.get(13)?,
                 error_code: row.get(14)?,
                 error_message: row.get(15)?,
+                reasoning_effort: row.get(16)?,
             })
         })
         .map_err(|e| AppError::Database(format!("查询 model_usage 失败: {e}")))?;
@@ -401,6 +439,30 @@ fn is_skippable_empty_row(row: &ZCodeUsageRow) -> bool {
         && row.cache_creation_tokens == 0
 }
 
+enum ZCodeWrite {
+    Inserted,
+    Backfilled,
+    Skipped,
+}
+
+fn backfill_zcode_effort(
+    conn: &rusqlite::Connection,
+    row: &ZCodeUsageRow,
+    request_id: &str,
+) -> Result<ZCodeWrite, AppError> {
+    let updated = backfill_reasoning_effort_on_conn(
+        conn,
+        request_id,
+        ZCODE_DATA_SOURCE,
+        row.reasoning_effort.as_deref(),
+    )?;
+    Ok(if updated > 0 {
+        ZCodeWrite::Backfilled
+    } else {
+        ZCodeWrite::Skipped
+    })
+}
+
 /// 插入单条 ZCode 用量记录到 proxy_request_logs（单行测试入口）
 #[cfg(test)]
 fn insert_zcode_usage(db: &Database, row: &ZCodeUsageRow) -> Result<bool, AppError> {
@@ -417,10 +479,10 @@ fn insert_zcode_usage(db: &Database, row: &ZCodeUsageRow) -> Result<bool, AppErr
         return Ok(false);
     }
     let mut pricing_cache = HashMap::new();
-    let inserted = insert_zcode_usage_on_conn(&tx, row, &request_id, &mut pricing_cache)?;
+    let write = insert_zcode_usage_on_conn(&tx, row, &request_id, &mut pricing_cache)?;
     tx.commit()
         .map_err(|error| AppError::Database(format!("提交 ZCode 用量导入事务失败: {error}")))?;
-    Ok(inserted)
+    Ok(matches!(write, ZCodeWrite::Inserted))
 }
 
 fn insert_zcode_usage_on_conn(
@@ -428,7 +490,7 @@ fn insert_zcode_usage_on_conn(
     row: &ZCodeUsageRow,
     request_id: &str,
     pricing_cache: &mut HashMap<String, Option<ModelPricing>>,
-) -> Result<bool, AppError> {
+) -> Result<ZCodeWrite, AppError> {
     let model_id = row
         .model_id
         .clone()
@@ -461,8 +523,9 @@ fn insert_zcode_usage_on_conn(
     // （典型：并行 subagent）会被误判为重复，导致真实记录被永久跳过。
     // 调用方已用 `is_zcode_request_seen` 过滤已记账行；此处补齐存量明细缺失的台账记录。
     if proxy_request_id_exists(conn, request_id)? {
+        let write = backfill_zcode_effort(conn, row, request_id)?;
         record_zcode_dedup(conn, request_id, "补写 ZCode 用量去重账本失败")?;
-        return Ok(false);
+        return Ok(write);
     }
 
     // ZCode 不提供费用，使用 cc-switch 自带的模型定价计算
@@ -503,8 +566,8 @@ fn insert_zcode_usage_on_conn(
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, duration_ms, status_code, error_message, session_id,
-                provider_type, is_streaming, cost_multiplier, created_at, data_source
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+                provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )
         .and_then(|mut stmt| {
             stmt.execute(rusqlite::params![
@@ -534,6 +597,7 @@ fn insert_zcode_usage_on_conn(
                 "1.0",                  // cost_multiplier
                 created_at,
                 ZCODE_DATA_SOURCE,      // data_source
+                row.reasoning_effort,
             ])
         })
         .map_err(|e| AppError::Database(format!("插入 ZCode 会话日志失败: {e}")))?;
@@ -543,9 +607,10 @@ fn insert_zcode_usage_on_conn(
     record_zcode_dedup(conn, request_id, "写入 ZCode 用量去重账本失败")?;
     if inserted_rows > 0 {
         Database::apply_session_peak_pricing(conn, request_id, &model_id, None, Some(created_at))?;
+        Ok(ZCodeWrite::Inserted)
+    } else {
+        Ok(ZCodeWrite::Skipped)
     }
-
-    Ok(inserted_rows > 0)
 }
 
 #[cfg(test)]
@@ -561,6 +626,7 @@ mod tests {
             input_tokens: 1_000,
             output_tokens: 100,
             reasoning_tokens: 0,
+            reasoning_effort: None,
             cache_read_tokens: 0,
             cache_creation_tokens: 0,
             duration_ms: Some(1_200),
@@ -607,6 +673,7 @@ mod tests {
         assert_eq!(rows[0].id, "done");
         assert_eq!(rows[0].input_tokens, 1000);
         assert_eq!(rows[0].reasoning_tokens, 50);
+        assert_eq!(rows[0].reasoning_effort, None); // 旧版没有 variant，不能从用量猜档位
         assert_eq!(rows[0].cache_read_tokens, 300);
     }
 
@@ -955,6 +1022,146 @@ mod tests {
     }
 
     #[test]
+    fn reads_only_explicit_effort_variants() -> Result<(), AppError> {
+        let (_dir, path) = create_zcode_source_db(
+            "('v', 'p', 'm', 100, 20, 10, 0, 0, 100, 50, 'completed', 1700000000000, 's1')",
+        )?;
+        let source = rusqlite::Connection::open(path)?;
+        source.execute("ALTER TABLE model_usage ADD COLUMN variant TEXT", [])?;
+        for (variant, expected) in [
+            (Some(" HIGH "), Some("high")),
+            (Some("none"), Some("none")),
+            (Some("Disabled"), Some("none")),
+            (Some("nothink"), Some("none")),
+            (Some("enabled"), None),
+            (Some("fast"), None),
+            (Some(" "), None),
+            (None, None),
+        ] {
+            source.execute("UPDATE model_usage SET variant = ?1", [variant])?;
+            let rows = query_model_usage(&source)?;
+            assert_eq!(rows[0].reasoning_effort.as_deref(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sync_backfills_effort_once_without_reimporting_or_overwriting() -> Result<(), AppError> {
+        let (_dir, path) = create_zcode_source_db(
+            "('kept', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000000000, 's1'),
+             ('known', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000001000, 's1'),
+             ('pruned', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000002000, 's1')",
+        )?;
+        rusqlite::Connection::open(&path)?.execute_batch(
+            "ALTER TABLE model_usage ADD COLUMN variant TEXT;
+             UPDATE model_usage SET variant = 'xhigh';",
+        )?;
+        let db = Database::memory()?;
+        let kept = "zcode_session:kept";
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 3);
+        let before = db.get_request_detail(kept)?.unwrap();
+        assert_eq!(before.reasoning_effort.as_deref(), Some("xhigh"));
+
+        // 模拟升级前的游标和历史明细：源文件未变，去重台账仍包含已清理的请求。
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute_batch(
+                "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+                 UPDATE proxy_request_logs SET reasoning_effort = 'low' WHERE request_id = 'zcode_session:known';
+                 DELETE FROM proxy_request_logs WHERE request_id = 'zcode_session:pruned';
+                 UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+            )?;
+        }
+        let old_cursors = load_sync_cursors(&db)?;
+        crate::usage_events::take_test_notify_count();
+        let result = sync_zcode_usage_from_path_with_cursors(&db, &path, &old_cursors)?;
+        assert!(result.errors.is_empty());
+        assert_eq!(result.imported, 0);
+        assert_eq!(result.skipped, 2);
+        assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+        let after = db.get_request_detail(kept)?.unwrap();
+        assert_eq!(after.reasoning_effort.as_deref(), Some("xhigh"));
+        assert_eq!(after.output_tokens, before.output_tokens);
+        assert_eq!(after.total_cost_usd, before.total_cost_usd);
+        let known = db.get_request_detail("zcode_session:known")?.unwrap();
+        assert_eq!(known.reasoning_effort.as_deref(), Some("low"));
+        assert!(db.get_request_detail("zcode_session:pruned")?.is_none());
+        let key = path.to_string_lossy().to_string();
+        assert!(load_sync_cursors(&db)?[&key].reasoning_effort_synced);
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.skipped, 0);
+
+        // 用旧游标强制重跑补录，UPDATE 未命中时不应发出刷新通知。
+        let replay = sync_zcode_usage_from_path_with_cursors(&db, &path, &old_cursors)?;
+        assert!(replay.errors.is_empty());
+        assert_eq!(replay.skipped, 3);
+        assert_eq!(crate::usage_events::take_test_notify_count(), 0);
+        Ok(())
+    }
+
+    /// v4.0.64 已经补录过、但还不认 disabled 的库，升级后要再补一次，之后不再重复。
+    #[test]
+    fn disabled_thinking_is_backfilled_after_the_v4_0_64_pass() -> Result<(), AppError> {
+        let (_dir, path) = create_zcode_source_db(
+            "('off', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000000000, 's1')",
+        )?;
+        let source = rusqlite::Connection::open(&path)?;
+        source.execute_batch(
+            "ALTER TABLE model_usage ADD COLUMN variant TEXT;
+             UPDATE model_usage SET variant = 'disabled';",
+        )?;
+        let db = Database::memory()?;
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 1);
+        lock_conn!(db.conn).execute_batch(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+             UPDATE session_log_sync SET parser_state = NULL, reasoning_effort_synced = 1;",
+        )?;
+
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 0);
+        let effort = |id: &str| -> Result<Option<String>, AppError> {
+            Ok(db.get_request_detail(id)?.unwrap().reasoning_effort)
+        };
+        assert_eq!(effort("zcode_session:off")?.as_deref(), Some("none"));
+
+        // 有新请求时游标会推进，补录标记要留着，下一轮才会直接跳过。
+        source.execute_batch(
+            "INSERT INTO model_usage SELECT * FROM model_usage;
+             UPDATE model_usage SET id = 'new' WHERE rowid = 2;",
+        )?;
+        lock_conn!(db.conn).execute("UPDATE session_log_sync SET last_modified = 0", [])?;
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.imported, 1);
+        let key = path.to_string_lossy().to_string();
+        let cursor = load_sync_cursors(&db)?.remove(&key).unwrap();
+        assert!(cursor.reasoning_effort_synced);
+        assert_eq!(cursor.parser_state.as_deref(), Some(ZCODE_EFFORT_STATE));
+        assert_eq!(sync_zcode_usage_from_path(&db, &path)?.skipped, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_import_and_backfill_use_one_sync_notification() -> Result<(), AppError> {
+        let (_dir, path) = create_zcode_source_db(
+            "('old', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000000000, 's1'),
+             ('new', 'p', 'm', 100, 20, 0, 0, 0, 100, 50, 'completed', 1700000001000, 's1')",
+        )?;
+        rusqlite::Connection::open(&path)?.execute_batch(
+            "ALTER TABLE model_usage ADD COLUMN variant TEXT;
+             UPDATE model_usage SET variant = 'high';",
+        )?;
+        let db = Database::memory()?;
+        assert!(insert_zcode_usage(&db, &sample_row("old"))?);
+        crate::usage_events::take_test_notify_count();
+        let result = sync_zcode_usage_from_path(&db, &path)?;
+        assert!(result.errors.is_empty());
+        assert_eq!(result.imported, 1);
+        let old = db.get_request_detail("zcode_session:old")?.unwrap();
+        assert_eq!(old.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(crate::usage_events::take_test_notify_count(), 0);
+        crate::services::session_usage::notify_sync_result(&result);
+        assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn batch_sync_reuses_provided_cursors_and_skips_unchanged_file() -> Result<(), AppError> {
         use crate::services::session_usage::SyncCursor;
 
@@ -967,6 +1174,8 @@ mod tests {
             db_path.to_string_lossy().to_string(),
             SyncCursor {
                 last_modified: metadata_modified_nanos(&meta),
+                parser_state: Some(ZCODE_EFFORT_STATE.to_string()),
+                reasoning_effort_synced: true,
                 ..Default::default()
             },
         );

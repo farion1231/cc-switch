@@ -10,12 +10,15 @@ fn probe_local_version(
 ) -> ShellProbe {
     if let Some(distro) = wsl_distro {
         try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
+    } else if tool == "step" {
+        // The bare PATH command may be a different program named step.
+        scan_cli_version(tool)
     } else {
         #[cfg(target_os = "windows")]
         {
             // Probe the PATH-default entry (what `tool` resolves to in a
-            // terminal) first, and only fall back to the directory scan when it
-            // is genuinely absent (NotFound). Two goals:
+            // terminal) first. If lookup fails, try the directory scan and
+            // preserve the lookup error if no candidate is found. Two goals:
             // 1. Keep the displayed "current version" aligned with the version
             //    the user actually runs — a stale shim in a hardcoded fallback
             //    dir (e.g. an old `%APPDATA%\npm`) must not override a newer
@@ -27,6 +30,10 @@ fn probe_local_version(
             //    it never `cmd /C tool` into a protocol handler.
             match probe_path_default_version(tool) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
+                ShellProbe::Failed(error) => match scan_cli_version(tool) {
+                    ShellProbe::NotFound(_) => ShellProbe::Failed(error),
+                    found => found,
+                },
                 found => found,
             }
         }
@@ -175,6 +182,7 @@ pub(super) async fn get_single_tool_version_impl(
         // WSL 的 shell 参数非法、执行失败等其它原因仍照常上报。
         ShellProbe::NotFound(e) if e.ends_with(NOT_INSTALLED) => (None, None, false),
         ShellProbe::NotFound(e) => (None, Some(e), false),
+        ShellProbe::Failed(e) => (None, Some(e), false),
     };
 
     // Match the version check to the installed copy, not just the tool name.
@@ -201,6 +209,7 @@ pub(super) async fn get_single_tool_version_impl(
                     &tool,
                     &launcher,
                     &real,
+                    nvm_windows_active_version_dir().as_deref(),
                     &build_tool_search_paths(&tool),
                 ) {
                     let real = std::fs::canonicalize(&target).ok()?;
@@ -361,6 +370,7 @@ async fn wsl_latest_version(
     match (tool, npm_package_for_version(tool, local)) {
         ("hermes", _) => fetch_hermes_latest_version(client, local).await,
         ("agy", _) => fetch_agy_latest_version(client).await,
+        ("step", _) => fetch_step_latest_version(client).await,
         ("opencode", Some(package)) => {
             if package == OPENCODE_V2_NPM_PACKAGE {
                 fetch_opencode_v2_npm_with_fallback(client, local).await
@@ -553,6 +563,7 @@ async fn fallback_latest_version(
     match tool {
         "hermes" => fetch_hermes_latest_version(client, local).await,
         "agy" => fetch_agy_latest_version(client).await,
+        "step" => fetch_step_latest_version(client).await,
         _ => {
             let package = fallback_npm_package(tool, local)?;
             if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE {
@@ -1230,6 +1241,29 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         .and_then(release_display_version)
 }
 
+/// Step Code 官方发布清单（与 installer / `step update` 共用）的 `version` 字段。
+fn step_release_version_from_json(json: &serde_json::Value) -> Option<String> {
+    let raw = json.get("version")?.as_str()?.trim();
+    let v = raw.strip_prefix("refs/tags/").unwrap_or(raw);
+    release_display_version(
+        v.strip_prefix("step-v")
+            .or_else(|| v.strip_prefix('v'))
+            .unwrap_or(v),
+    )
+}
+
+async fn fetch_step_latest_version(client: &reqwest::Client) -> Option<String> {
+    let resp = client
+        .get("https://static-openapi.stepfun.com/stepcode/latest.json")
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    step_release_version_from_json(&resp.json::<serde_json::Value>().await.ok()?)
+}
+
 async fn fetch_opencode_v2_installer_version(client: &reqwest::Client) -> Option<String> {
     // The official v2 install script reads its release and package from this endpoint.
     let metadata = client
@@ -1504,7 +1538,14 @@ const VERSION_PROBE_SENTINEL: &str = "__CCSWITCH_VERSION__";
 /// 不含单引号，可以直接嵌进外层 `'...'`。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn version_probe_payload(tool: &str) -> String {
-    format!("echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {tool} --version")
+    let check = if tool == "step" {
+        r#"step --help | grep -F ".stepcode/models.json" >/dev/null && "#
+    } else {
+        ""
+    };
+    format!(
+        "echo {VERSION_PROBE_SENTINEL}; echo {VERSION_PROBE_SENTINEL} >&2; {check}{tool} --version"
+    )
 }
 /// 取哨兵**最后一次**出现之后的输出。
 ///
@@ -1595,6 +1636,13 @@ pub(super) fn parse_tool_version_output(tool: &str, stdout: &str, stderr: &str) 
         .flatten()
 }
 
+/// `step` 在部分开发机 PATH 上会与 Smallstep CLI (`smallstep/cli`) 撞名：
+/// Smallstep 的 `--version` 输出 `Smallstep CLI/<ver> (...)`，而 Step Code 输出纯 semver。
+/// 拒绝 Smallstep 的输出，避免版本探测、安装枚举与卸载误认。
+pub(super) fn is_foreign_tool_version_output(tool: &str, raw: &str) -> bool {
+    tool == "step" && raw.to_ascii_lowercase().contains("smallstep")
+}
+
 /// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
 pub(super) const NOT_INSTALLED: &str = "not installed or not executable";
 
@@ -1614,7 +1662,7 @@ pub(super) fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> S
     format!("failed to launch {}: {err}", tool_path.display())
 }
 
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
+/// CLI 版本探测结果，跨平台统一各 probe（`try_get_version` /
 /// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
 /// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
 ///
@@ -1628,6 +1676,8 @@ pub(super) enum ShellProbe {
     FoundButFailed(String),
     /// 没找到该命令（携带描述性消息，供 UI 展示）
     NotFound(String),
+    /// 路径无法访问等探测错误；不能据此断言已安装或未安装。
+    Failed(String),
 }
 
 /// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
@@ -1638,7 +1688,7 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::{Command, Stdio};
-    let tool = super::tool_executable(tool);
+    let exe = super::tool_executable(tool);
 
     // Summary and per-copy probes must read the same Volta store. A fresh
     // login shell can otherwise override the cached root used by update plans.
@@ -1674,7 +1724,7 @@ fn try_get_version(tool: &str) -> ShellProbe {
         let flag = default_flag_for_shell(&shell);
         let mut cmd = Command::new(shell);
         cmd.arg(flag)
-            .arg(format!("{tool} --version"))
+            .arg(format!("{exe} --version"))
             // 与 `resolve_path_default` 相同：交互式 shell（-lic）不能读到继承来的
             // stdin，也不能因持有控制终端被 SIGTTIN 停住（从终端启动时整个应用卡死）。
             .stdin(Stdio::null())
@@ -1695,7 +1745,9 @@ fn try_get_version(tool: &str) -> ShellProbe {
             let stderr = decode_command_output(&out.stderr).trim().to_string();
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
-                if raw.is_empty() {
+                if is_foreign_tool_version_output(tool, raw) {
+                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
+                } else if raw.is_empty() {
                     if located_volta {
                         ShellProbe::FoundButFailed(
                             "The located Volta shim returned no version".into(),
@@ -1722,7 +1774,10 @@ fn try_get_version(tool: &str) -> ShellProbe {
                     } else {
                         version_probe_error(&err)
                     })
-                } else if out.status.code() == Some(127) || err.is_empty() {
+                } else if out.status.code() == Some(127)
+                    || err.is_empty()
+                    || is_foreign_tool_version_output(tool, &err)
+                {
                     ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     ShellProbe::FoundButFailed(version_probe_error(&err))
@@ -1796,7 +1851,7 @@ fn try_get_version_wsl(
                 } else {
                     &payload_out
                 };
-                if raw.is_empty() {
+                if raw.is_empty() || is_foreign_tool_version_output(tool, raw) {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {
                     parse_tool_version_output(tool, &payload_out, &payload_err)
@@ -1817,7 +1872,8 @@ fn try_get_version_wsl(
                 // 文本兜底判别"没装"；其余非零退出视作"装了但 --version 报错"。
                 let not_found = err.is_empty()
                     || out.status.code() == Some(127)
-                    || is_shell_command_missing(&err, tool);
+                    || is_shell_command_missing(&err, tool)
+                    || is_foreign_tool_version_output(tool, &err);
                 if not_found {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {
@@ -2171,6 +2227,36 @@ mod tests {
     }
 
     #[test]
+    fn step_version_parsing_and_smallstep_disambiguation() {
+        assert!(!version_probe_payload("step").contains('\''));
+        assert_eq!(
+            (extract_version("0.1.0"), extract_version("step-v0.4.2")),
+            ("0.1.0".into(), "0.4.2".into())
+        );
+        assert!(is_foreign_tool_version_output(
+            "step",
+            "Smallstep CLI/0.27.4 (darwin/arm64)\nRelease Date: 2024-09-12T17:58:23Z"
+        ));
+        assert!(!is_foreign_tool_version_output("step", "0.4.2"));
+        assert!(!is_foreign_tool_version_output("step", "step-v0.4.2"));
+        assert!(!is_foreign_tool_version_output(
+            "claude",
+            "Smallstep CLI/0.27.4"
+        ));
+        for (v, exp) in [
+            ("0.4.2", Some("0.4.2")),
+            ("v0.4.2", Some("0.4.2")),
+            ("step-v0.4.2", Some("0.4.2")),
+            ("refs/tags/step-v0.4.2", Some("0.4.2")),
+            ("2026.1.1", None),
+        ] {
+            let p = serde_json::json!({ "version": v });
+            assert_eq!(step_release_version_from_json(&p).as_deref(), exp, "{v}");
+        }
+        assert_eq!(step_release_version_from_json(&serde_json::json!({})), None);
+    }
+
+    #[test]
     fn github_release_version_extracts_semver_and_rejects_calendar_or_errors() {
         for (payload, expected) in [
             (
@@ -2326,10 +2412,12 @@ mod tests {
         let same_name_dir = root.path().join("same-name-dir");
         std::fs::create_dir_all(same_name_dir.join("kimi")).unwrap();
 
-        let broken_detail = |paths: &[PathBuf]| match scan_cli_version_in("kimi", paths) {
+        let scan = |dirs: &[PathBuf]| scan_cli_version_in("kimi", &ToolSearchPaths::shared(dirs));
+        let broken_detail = |paths: &[PathBuf]| match scan(paths) {
             ShellProbe::FoundButFailed(detail) => detail,
             ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
             ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
+            ShellProbe::Failed(e) => panic!("expected broken, got probe failure: {e}"),
         };
 
         assert!(broken_detail(std::slice::from_ref(&silent)).contains("printed nothing"));
@@ -2339,12 +2427,14 @@ mod tests {
             broken_detail(std::slice::from_ref(&not_executable)).starts_with("failed to launch")
         );
         assert_eq!(broken_detail(&[silent.clone(), loud_failure]), "boom");
+        // A failed manager path must not hide a working copy later in the search.
+        let inaccessible = PathBuf::from("inaccessible\0directory");
         assert!(matches!(
-            scan_cli_version_in("kimi", &[silent, working]),
+            scan(&[inaccessible, silent, working]),
             ShellProbe::Found(v) if v == "1.2.3"
         ));
         assert!(matches!(
-            scan_cli_version_in("kimi", &[empty, same_name_dir]),
+            scan(&[empty, same_name_dir]),
             ShellProbe::NotFound(_)
         ));
     }

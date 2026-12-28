@@ -106,6 +106,8 @@ export interface TrayPanelState {
   apps: PanelApp[];
   lightweight: boolean;
   quitHint: string | null;
+  /** 用量统计功能开着；关着时不显示「用量」页。旧数据里没有这个字段时当成开着 */
+  usageEnabled?: boolean;
 }
 
 /** 这次弹出的方位和文案（后端 `tray_panel::PanelPlacement`），坐标为逻辑像素。 */

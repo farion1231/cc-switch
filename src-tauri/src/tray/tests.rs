@@ -185,6 +185,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "CodeBuddy CLI",
             "ZCode",
             "Qoder CLI",
+            "Step Code",
         ]
     );
     // 新应用接进来时别再漏掉托盘。
@@ -1292,6 +1293,81 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
         title(view()).map(|(text, _)| text).as_deref(),
         Some("5-hour 75% left")
     );
+}
+
+/// #10958：托盘展开的供应商列表里，每张 Kimi 官方卡显示它自己那个账号查到的额度；
+/// 应用那一行照旧只写已添加几家。
+#[test]
+fn kimi_official_cards_show_their_own_account_quota_in_the_panel_list() {
+    let card = |id: &str, node: serde_json::Value| {
+        let mut row = provider(
+            serde_json::json!({}),
+            serde_json::json!({ "provider": node }),
+        );
+        row.id = id.to_string();
+        (id.to_string(), row)
+    };
+    let official = |key: &str| {
+        serde_json::json!({
+            "type": "kimi",
+            "oauth": { "storage": "file", "key": key }
+        })
+    };
+    let rows: indexmap::IndexMap<String, Provider> = [
+        card("managed:kimi-code", official("oauth/kimi-code")),
+        card("kimi-code-ccs-b", official("oauth/kimi-code-ccs-b")),
+        card(
+            "relay",
+            serde_json::json!({ "type": "kimi", "api_key": "test" }),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        tray_usage_source(&AppType::Kimi, &rows["managed:kimi-code"]),
+        Some(TrayUsageSource::KimiAccount(
+            "managed:kimi-code".to_string()
+        ))
+    );
+    assert_eq!(tray_usage_source(&AppType::Kimi, &rows["relay"]), None);
+
+    let mut snapshot = snapshot(
+        AppType::Kimi,
+        TrayMode::Additive,
+        rows.values()
+            .map(|row| provider_entry(&AppType::Kimi, row, &TrayAccountLabels::default()))
+            .collect(),
+    );
+    snapshot.current_id = None;
+    snapshot.added = Some(vec!["managed:kimi-code".to_string()]);
+
+    let cache = UsageCache::new();
+    let quotas = || -> Vec<Option<Vec<String>>> {
+        panel_rows(&cache, &en(), &snapshot, &rows, chrono::Local::now())
+            .1
+            .into_iter()
+            .filter_map(|row| row.provider)
+            .map(|row| {
+                row.quota
+                    .map(|quota| quota.lines.into_iter().map(|line| line.text).collect())
+            })
+            .collect()
+    };
+    assert_eq!(quotas(), vec![None, None, None]);
+
+    cache.put_kimi_account(
+        "managed:kimi-code".to_string(),
+        make_quota("kimi_oauth", true, vec![tier(TIER_FIVE_HOUR, 25.0)]),
+    );
+    let shown = quotas();
+    assert_eq!(shown[0].as_ref().map(Vec::len), Some(1));
+    assert!(shown[0].as_ref().unwrap()[0].contains("75%"), "{shown:?}");
+    assert_eq!(shown[1..], [None, None]);
+    assert_eq!(app_row_title(&en(), &snapshot), "Kimi Code · 1 added");
+
+    // 登录或移除账号后，同一个 id 可能换了人
+    cache.invalidate_kimi_accounts();
+    assert_eq!(quotas(), vec![None, None, None]);
 }
 
 fn codex_oauth_proxy_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
@@ -2965,6 +3041,117 @@ fn official_cards_in_additive_apps_open_the_app_and_are_not_counted_as_models() 
     ));
 }
 
+#[test]
+#[serial_test::serial]
+fn stepcode_official_card_opens_app_instead_of_adding_a_model() {
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let mut official = provider(serde_json::json!({}), serde_json::json!({}));
+    official.id = "step-login".into();
+    official.name = "Step Plan".into();
+    official.category = Some("official".into());
+    let app = AppType::StepCode;
+    state.db.save_provider(&app, &official).unwrap();
+
+    let mut snapshot = snapshot(
+        app.clone(),
+        TrayMode::Additive,
+        vec![provider_entry(
+            &app,
+            &official,
+            &TrayAccountLabels::default(),
+        )],
+    );
+    snapshot.added = Some(vec![]);
+    assert_eq!(
+        provider_rows(&en(), &snapshot),
+        vec![TrayEntry::item(
+            "nav:app:stepcode:card:step-login",
+            "Step Plan"
+        )]
+    );
+    assert!(matches!(
+        add_provider_from_tray(&state, &app, &official.id).unwrap(),
+        ClickOutcome::Unchanged
+    ));
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_bound_official_cards_follow_local_accounts_in_tray_snapshot() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new()
+        .set("CC_SWITCH_TEST_HOME", home.path())
+        .set("HOME", home.path());
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let app = AppType::StepCode;
+    let bound_card = |id: &str, account_id: &str| {
+        let mut card = provider(serde_json::json!({}), serde_json::json!({}));
+        card.id = id.into();
+        card.name = format!("Step Plan ({account_id})");
+        card.category = Some("official".into());
+        card.meta = Some(crate::provider::ProviderMeta {
+            auth_binding: Some(crate::provider::AuthBinding {
+                source: crate::provider::AuthBindingSource::ManagedAccount,
+                auth_provider: Some("stepcode_oauth".into()),
+                account_id: Some(account_id.into()),
+            }),
+            ..Default::default()
+        });
+        card
+    };
+    state
+        .db
+        .save_provider(&app, &bound_card("step-saved", "acct-saved"))
+        .unwrap();
+    state
+        .db
+        .save_provider(&app, &bound_card("step-missing", "acct-missing"))
+        .unwrap();
+
+    let data_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(
+        data_dir.join("stepcode_accounts.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "acct-saved": {
+                    "id": "acct-saved",
+                    "profile": "step_plan",
+                    "login": "saved@step.test",
+                    "auth_entry": {"type": "oauth"},
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let accounts = TrayAccountLabels::load_from_disk(&data_dir);
+    assert!(accounts.contains(&app, "acct-saved"));
+    assert!(!accounts.contains(&app, "acct-missing"));
+
+    let snapshot = collect_app_snapshot(
+        &state,
+        &en(),
+        &crate::settings::AppSettings::default(),
+        &app,
+        None,
+        &[],
+        &accounts,
+    )
+    .unwrap();
+    let ids: Vec<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["step-saved"]);
+}
+
 struct AdditiveTrayFixture {
     previous_settings: crate::settings::AppSettings,
     _env: crate::test_support::EnvVars,
@@ -3471,6 +3658,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::Codebuddy,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::StepCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
@@ -3480,6 +3668,23 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
     assert_eq!(
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()
+    );
+}
+
+#[test]
+fn shown_tray_apps_skip_apps_that_are_not_managed() {
+    let settings = crate::settings::AppSettings {
+        managed_apps: Some(["gemini", "codex", "claude"].map(String::from).to_vec()),
+        visible_apps: Some(crate::settings::VisibleApps {
+            gemini: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // 只列启用着、也没从侧栏隐藏的；名单的书写顺序不影响排序
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![AppType::Claude, AppType::Codex]
     );
 }
 
