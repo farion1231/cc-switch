@@ -3803,11 +3803,10 @@ mod transcript_tests {
         lines.push(
             r#"{"sessionId":"11111111-1111-1111-1111-111111111111","cwd":"/work/app","type":"user","timestamp":"2026-03-06T10:00:00Z","message":{"role":"user","content":"<command-name>/run</command-name>"}}"#,
         );
-        for _ in 0..12 {
-            lines.push(
-                r#"{"sessionId":"11111111-1111-1111-1111-111111111111","type":"user","isMeta":true,"message":{"role":"user","content":"skill instructions"}}"#,
-            );
-        }
+        lines.extend(std::iter::repeat_n(
+            r#"{"sessionId":"11111111-1111-1111-1111-111111111111","type":"user","isMeta":true,"message":{"role":"user","content":"skill instructions"}}"#,
+            12,
+        ));
         lines.push(
             r#"{"sessionId":"11111111-1111-1111-1111-111111111111","type":"user","timestamp":"2026-03-06T10:00:05Z","message":{"role":"user","content":"Fix the session index title scan"}}"#,
         );
