@@ -83,11 +83,37 @@ it("translates the open installer without changing the selected app, commands or
         onInstall={onInstall}
         isInstallBusy={() => false}
         isInstallQueued={() => false}
-        toolVersionByName={new Map()}
+        toolVersionByName={
+          new Map([
+            [
+              "dsh",
+              {
+                name: "dsh",
+                version: null,
+                latest_version: null,
+                installed_but_broken: false,
+                env_type: "windows",
+                wsl_distro: null,
+                update_blocked_by_node: null,
+                error: null,
+              },
+            ],
+          ])
+        }
       />
     </I18nextProvider>
   ));
   const dialog = within(screen.getByRole("dialog"));
+  expect(
+    dialog.queryByRole("button", { name: "appsPage.installOfficialSite" }),
+  ).toBeNull();
+  const desktop = dialog.getByRole("button", {
+    name: "appsPage.installDownloadPage DeepSeek Harness Desktop",
+  });
+  await user.click(desktop);
+  expect(mocks.openExternal).toHaveBeenLastCalledWith(
+    "https://www.deepseek.com/en/harness/",
+  );
   const copy = dialog.getByRole("button", { name: "common.copy npx (Web UI)" });
   // With no resources loaded, use the catalog names, including for accessible actions.
   expect(dialog.getByText("From source")).toBeVisible();

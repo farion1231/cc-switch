@@ -288,7 +288,11 @@ export function InstallCommandsDialog({
         ),
       ]
     : [];
-  const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
+  // 桌面下载排在命令前，WSL 不提供宿主机的桌面安装包。保留命令之间的顺序。
+  const available = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
+  const channels = isWsl
+    ? available.filter((channel) => !channel.desktop)
+    : available.sort((a, b) => Number(!!b.desktop) - Number(!!a.desktop));
   const activeTerminal = preferredTerminal?.trim() || null;
   const canInstallMethod = (method: InstallMethod | undefined) => {
     if (!method) return false;
@@ -325,9 +329,18 @@ export function InstallCommandsDialog({
       : OFFICIAL_INSTALL_PAGES[tool];
   const wslSetupRequired =
     canSelectEnvironment && isWsl && environment?.env_type !== "wsl";
-  const downloadLinks =
+  const pageLabel =
+    tool === "codex" || tool === "omp"
+      ? t("appsPage.installReleasePage")
+      : ["gemini", "copilot", "openclaw", "opencode"].includes(tool) ||
+          (tool === "claude-desktop" && platform === "linux")
+        ? t("appsPage.installDownload")
+        : ["claude-desktop", "kimi", "agy", "zcode"].includes(tool)
+          ? t("appsPage.installDownloadPage")
+          : t("appsPage.installOfficialSite");
+  const downloadLinks = (
     typeof pages === "string"
-      ? [{ url: pages, label: t("appsPage.installOfficialSite") }]
+      ? [{ url: pages, label: pageLabel }]
       : tool === "workbuddy"
         ? [
             {
@@ -338,7 +351,12 @@ export function InstallCommandsDialog({
         : [
             { url: pages.china, label: t("appsPage.installDownloadChina") },
             { url: pages.global, label: t("appsPage.installDownloadGlobal") },
-          ];
+          ]
+  ).filter(
+    ({ url }) =>
+      waitingForEnvironment ||
+      !channels.some((channel) => channel.guide === url),
+  );
 
   const openInstallPage = (url: string) =>
     void settingsApi

@@ -1557,14 +1557,27 @@ describe("AppsPage installation channels", () => {
               });
               expect(onInstall).toHaveBeenLastCalledWith(app, channel.method);
             }
-            if (
+            if (app === "opencode" || app === "dsh") {
+              expect(
+                dialog.queryByRole("button", {
+                  name: "appsPage.installOfficialSite",
+                }),
+              ).toBeNull();
+            } else if (
               typeof OFFICIAL_INSTALL_PAGES[app] === "string" ||
               app === "workbuddy"
             ) {
+              const label =
+                app === "codex" || app === "omp"
+                  ? "installReleasePage"
+                  : ["gemini", "copilot", "openclaw"].includes(app) ||
+                      (app === "claude-desktop" && platform === "linux")
+                    ? "installDownload"
+                    : ["claude-desktop", "kimi", "agy", "zcode"].includes(app)
+                      ? "installDownloadPage"
+                      : "installOfficialSite";
               expect(
-                dialog.getByRole("button", {
-                  name: "appsPage.installOfficialSite",
-                }),
+                dialog.getByRole("button", { name: `appsPage.${label}` }),
               ).toBeVisible();
             } else {
               expect(

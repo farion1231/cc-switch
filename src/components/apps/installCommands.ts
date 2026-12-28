@@ -16,11 +16,16 @@ type InstallChannelLabelKey =
   keyof typeof import("@/i18n/locales/en.json").appsPage.installChannelLabels;
 
 type GuideOptions = {
+  desktop?: boolean;
   labelKey?: InstallChannelLabelKey;
   destination?: "download" | "release";
 };
 
-type InstallChannel = { name: string; labelKey?: InstallChannelLabelKey } & (
+type InstallChannel = {
+  name: string;
+  desktop?: boolean;
+  labelKey?: InstallChannelLabelKey;
+} & (
   | { command: string; method?: InstallMethod; guide?: never }
   | ({ guide: string; command?: never; method?: never } & GuideOptions)
 );
@@ -133,6 +138,7 @@ const stepDesktop = guide(
   "Step Code Desktop",
   "https://platform.stepfun.com/step-code",
   {
+    desktop: true,
     destination: "download",
   },
 );
@@ -193,6 +199,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
   zcode: {
     all: [
       guide("Desktop downloads", "https://zcode.z.ai/docs/install", {
+        desktop: true,
         labelKey: "desktopDownloads",
       }),
     ],
@@ -224,6 +231,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("codex", "yarn", "Yarn"),
       packageChannel("codex", "bun", "Bun"),
       guide("ChatGPT Desktop", "https://chatgpt.com/download/", {
+        desktop: true,
         destination: "download",
       }),
     ],
@@ -266,6 +274,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
         labelKey: "cliBinaries",
       }),
       guide("Desktop downloads", "https://opencode.ai/docs/#desktop", {
+        desktop: true,
         labelKey: "desktopDownloads",
       }),
       guide("Docker", "https://opencode.ai/docs/#docker"),
@@ -320,7 +329,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide(
         "Desktop (MSIX)",
         "https://hermesagent.com/docs/getting-started/installation#desktop-packages-on-macos-windows-and-linux",
-        { labelKey: "desktopMsix" },
+        { desktop: true, labelKey: "desktopMsix" },
       ),
       packageChannel("hermes", "powershell", "PowerShell"),
     ],
@@ -357,6 +366,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
         "DeepSeek Harness Desktop",
         "https://www.deepseek.com/en/harness/",
         {
+          desktop: true,
           destination: "download",
         },
       ),
@@ -370,6 +380,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
   agy: {
     all: [
       guide("Antigravity Desktop", "https://antigravity.google/download", {
+        desktop: true,
         destination: "download",
       }),
     ],

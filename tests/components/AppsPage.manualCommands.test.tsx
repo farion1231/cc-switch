@@ -55,7 +55,7 @@ describe("AppsPage install commands", () => {
           dialog.queryByRole("button", { name: "settings.toolInstall" }),
         ).toBeNull();
         await user.click(
-          dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+          dialog.getByRole("button", { name: "appsPage.installDownloadPage" }),
         );
         expect(mocks.openExternal).toHaveBeenLastCalledWith(
           "https://zcode.z.ai/#all-downloads",
@@ -433,7 +433,7 @@ describe("AppsPage install commands", () => {
     );
     await user.click(
       installDialog.getByRole("button", {
-        name: "appsPage.installOfficialSite",
+        name: "appsPage.installDownloadPage",
       }),
     );
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
@@ -598,7 +598,7 @@ describe("AppsPage install commands", () => {
         dialog.queryAllByRole("button", { name: /^settings.toolInstall / }),
       ).toHaveLength(0);
       expect(
-        dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+        dialog.getByRole("button", { name: "appsPage.installDownload" }),
       ).toBeVisible();
       expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     } finally {
@@ -716,7 +716,9 @@ describe("AppsPage install commands", () => {
       const dialog = within(screen.getByRole("dialog"));
       expect(dialog.getByText("WSL · Ubuntu")).toBeVisible();
       expect(
-        dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+        dialog.getByRole("button", {
+          name: "appsPage.installDownload CLI binaries",
+        }),
       ).toBeEnabled();
       expect(
         dialog.getAllByRole("button", { name: /^common.copy / }).length,
@@ -1085,8 +1087,32 @@ describe("AppsPage install commands", () => {
             name: "common.copy npm (OpenCode 1)",
           }),
         ).toBeNull();
+        expect(
+          dialog.queryByRole("button", {
+            name: "appsPage.installOfficialSite",
+          }),
+        ).toBeNull();
+        const desktop = dialog.queryByRole("button", {
+          name: "appsPage.installDownload Desktop downloads",
+        });
+        if (wsl) {
+          expect(desktop).toBeNull();
+        } else {
+          expect(desktop).toBeVisible();
+          expect(
+            desktop!.compareDocumentPosition(
+              dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
+            ) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ).toBeTruthy();
+          await user.click(desktop!);
+          expect(mocks.openExternal).toHaveBeenLastCalledWith(
+            "https://opencode.ai/docs/#desktop",
+          );
+        }
         await user.click(
-          dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+          dialog.getByRole("button", {
+            name: "appsPage.installDownload CLI binaries",
+          }),
         );
         expect(mocks.openExternal).toHaveBeenLastCalledWith(
           "https://opencode.ai/docs/#cli",
