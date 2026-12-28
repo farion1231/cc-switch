@@ -316,7 +316,7 @@ export function GrokBuildDesktopAccountSection({
       iconName="grok"
       help={t("authCenter.group.grokbuildDesktopHelp", {
         defaultValue:
-          "Grok Build Desktop 的官方登录，和 Grok CLI 的 xAI 账号各自独立。CC Switch 不能替它登录，只能收录它当前登着的账号。要切换账号，先关闭桌面端，再在账号的「…」里选「切换 Grok Build Desktop 到这个账号」，或在 Grok Build 官方卡上联动它。快照只在这台电脑上有效，不会随云同步。",
+          "Grok Build Desktop 的官方登录，和 Grok Build CLI 的 xAI 账号各自独立。CC Switch 不能替它登录，只能收录它当前登着的账号。要切换账号，先关闭桌面端，再在账号的「…」里选「切换 Grok Build Desktop 到这个账号」，或在 Grok Build 官方卡上联动它。快照只在这台电脑上有效，不会随云同步。",
       })}
       helpSide={helpSide}
       accounts={rows}

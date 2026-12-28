@@ -396,7 +396,7 @@
     "switchSuccess": "전환 성공!",
     "codexRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 클라이언트를 다시 시작하세요.",
     "geminiRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Gemini CLI를 다시 시작하세요.",
-    "grokBuildRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Grok Build를 다시 시작하세요.",
+    "grokBuildRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Grok Build CLI를 다시 시작하세요.",
     "claudeDesktopRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Claude Desktop을 다시 시작하세요.",
     "addToConfigSuccess": "설정에 추가됨",
     "removeFromConfigSuccess": "설정에서 제거됨",
@@ -1503,7 +1503,7 @@
     "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다.",
     "desktopSync": {
       "label": "Grok Build Desktop에 동기화",
-      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 데스크톱 앱의 요청은 키를 포함해 Grok Build 서버를 거치며, Plus 요금제에서는 사용할 수 없습니다. 나중에 데스크톱 앱에서 직접 추가한 키는 다음 전환 때 바뀔 수 있습니다.",
+      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 데스크톱 앱의 요청은 키를 포함해 Grok Build 서버를 거치며, Plus 요금제에서는 사용할 수 없습니다. 나중에 데스크톱 앱에서 직접 추가한 키는 다음 전환 때 바뀔 수 있습니다. 끄면 Grok Build CLI만 전환됩니다.",
       "chip": "데스크톱 동기화",
       "chipTitle": "이 공급자로 전환하면 URL과 API 키를 Grok Build Desktop에도 기록합니다."
     }
@@ -4911,7 +4911,7 @@
       "helpTitle": "{{service}} 계정의 사용 방식",
       "copilotHelp": "Claude Code, Claude Desktop 및 Codex의 GitHub Copilot 프리셋과 Copilot CLI의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "chatgptHelp": "Claude Code와 Claude Desktop의 ChatGPT 프리셋 및 Codex의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
-      "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
+      "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build CLI의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "agyHelp": "Antigravity 데스크톱과 CLI(agy)가 공유하는 공식 로그인입니다. 한 번에 하나의 계정만 로그인할 수 있습니다. '전환'을 선택하면 선택한 계정이 기록되고 데스크톱 앱 상태가 정리되며, Antigravity를 다시 열면 적용됩니다. '계정 추가'는 agy로 로그인 링크를 받아 브라우저에서 인증을 완료합니다(구버전 agy는 터미널을 엽니다. agy가 설치되어 있지 않아도 데스크톱 앱이 설치되어 있다면 데스크톱 앱이 열리니 거기서 로그인하세요). 사용량은 agy 자체 /usage로 조회하므로 현재 로그인된 계정만 확인할 수 있고, 다른 계정은 캐시된 마지막 값을 표시합니다.",
       "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다.",
       "qoderHelp": "{{app}}의 공식 로그인입니다. 중국 에디션과 국제 에디션은 계정을 따로 관리합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 공식 카드의 추가를 클릭하세요. ‘계정 추가’는 브라우저에서 로그인하며 {{app}}의 현재 계정에는 영향을 주지 않습니다. 계정을 삭제해도 CC Switch에 저장된 로그인 정보만 제거되고 {{app}}은(는) 로그인된 상태로 유지됩니다.",
@@ -4919,7 +4919,7 @@
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
       "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다.",
-      "grokbuildDesktopHelp": "Grok Build Desktop의 공식 로그인이며, Grok CLI의 xAI 계정과는 별개입니다. CC Switch가 대신 로그인할 수는 없고, 현재 로그인된 계정만 저장할 수 있습니다. 계정을 전환하려면 데스크톱 앱을 종료한 뒤 계정의 '…' 메뉴에서 'Grok Build Desktop에서 이 계정 사용'을 선택하거나, Grok Build 공식 카드에 연동하세요. 스냅샷은 이 컴퓨터에서만 유효하며 클라우드에 동기화되지 않습니다.",
+      "grokbuildDesktopHelp": "Grok Build Desktop의 공식 로그인이며, Grok Build CLI의 xAI 계정과는 별개입니다. CC Switch가 대신 로그인할 수는 없고, 현재 로그인된 계정만 저장할 수 있습니다. 계정을 전환하려면 데스크톱 앱을 종료한 뒤 계정의 '…' 메뉴에서 'Grok Build Desktop에서 이 계정 사용'을 선택하거나, Grok Build 공식 카드에 연동하세요. 스냅샷은 이 컴퓨터에서만 유효하며 클라우드에 동기화되지 않습니다.",
       "stepcodeHelp": "Step Code 공식 Step Plan 로그인(중국 및 글로벌 사이트). 계정을 전환하려면 계정의 … 메뉴에서 \"Step Code를 이 계정으로 전환\"을 선택하거나 공급자 목록에서 \"Step Plan (공식 계정)\" 카드를 활성화하세요. \"계정 추가\"를 누르면 브라우저에서 OAuth 로그인을 완료한 뒤 자동으로 추가됩니다."
     },
     "addAccount": "계정 추가",
