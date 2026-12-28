@@ -1918,6 +1918,7 @@ async fn codex_third_party_route_keeps_the_custom_table_when_openai_cannot_carry
         assert!(doc.get("openai_base_url").is_none(), "{}", codex_text());
         let table = &doc["model_providers"]["custom"];
         assert_eq!(table["requires_openai_auth"].as_bool(), Some(true));
+        assert!(table.get("experimental_bearer_token").is_none());
         if route == "slow" {
             assert_eq!(table["stream_idle_timeout_ms"].as_integer(), Some(900000));
         }
@@ -5380,12 +5381,7 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
                 proxy["experimental_bearer_token"].as_str(),
                 Some("sk-relay")
             );
-            let headers = proxy["http_headers"].as_table().unwrap();
-            assert_eq!(headers.len(), 1);
-            assert_eq!(
-                headers["x-openai-actor-authorization"].as_str(),
-                Some("local-image-extension")
-            );
+            assert!(proxy.get("http_headers").is_none());
             assert!(proxy
                 .get("capabilities")
                 .and_then(|v| v.get("external_web_access"))

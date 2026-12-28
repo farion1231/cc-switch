@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// Drop client credentials and session IDs before applying the selected card’s own headers.
+pub(super) fn isolate_image_headers(headers: &mut http::HeaderMap, official: bool) {
+    let remove: Vec<_> = headers
+        .keys()
+        .filter(|name| {
+            let key = name.as_str();
+            matches!(
+                key,
+                "cookie" | "proxy-authorization" | "api-key" | "copilot-session-token"
+            ) || (!official
+                && (is_codex_client_fingerprint_header(key)
+                    || key.starts_with("chatgpt-")
+                    || key == "x-session-id"))
+        })
+        .cloned()
+        .collect();
+    for name in remove {
+        headers.remove(name);
+    }
+}
+
 pub(super) fn codex_bearer_access_token(headers: &http::HeaderMap) -> Option<&str> {
     let authorization = headers
         .get(http::header::AUTHORIZATION)?
@@ -435,6 +456,7 @@ const COPILOT_FINGERPRINT_HEADERS: &[&str] = &[
 ];
 
 /// What `forward` decided about one outbound request that shapes its headers.
+#[derive(Default)]
 pub(super) struct OutboundHeaderPlan<'a> {
     /// Authority of the upstream URL; replaces the client's `host` in place.
     pub(super) upstream_host: Option<String>,
@@ -547,10 +569,6 @@ impl OutboundHeaderPlan<'_> {
 
             // --- x-app — during Codex→Anthropic emulation, `cli` is injected uniformly below ---
             if self.codex_impersonate_claude_code && key_str.eq_ignore_ascii_case("x-app") {
-                continue;
-            }
-
-            if key_str == "x-openai-actor-authorization" && value == "local-image-extension" {
                 continue;
             }
 

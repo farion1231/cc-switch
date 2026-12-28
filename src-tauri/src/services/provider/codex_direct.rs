@@ -1421,10 +1421,19 @@ pub(crate) fn run_with_edits(
         (planned.stamp, &mut config.route)
     {
         if matches!(kind, RouteAuth::Bearer | RouteAuth::EnvKey) {
-            table.insert(
-                "requires_openai_auth",
-                toml_edit::value(requires_openai_auth(kind, login)),
-            );
+            let requires = requires_openai_auth(kind, login);
+            table.insert("requires_openai_auth", toml_edit::value(requires));
+            // 与内置 openai 路由一样，让 Codex 自己提供登录。仅限本机代理的
+            // 活动表，直连、暂停登录和休眠表仍使用各自的凭据。
+            if requires
+                && matches!(planned.auth, AuthGoal::KeepNative)
+                && table
+                    .get("base_url")
+                    .and_then(Item::as_str)
+                    .is_some_and(crate::proxy::http_client::is_loopback_url)
+            {
+                table.remove("experimental_bearer_token");
+            }
         }
     }
 
