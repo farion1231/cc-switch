@@ -12,7 +12,7 @@ use crate::services::session_usage::{load_sync_cursors, SyncCursors};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::fs::{self, FileTimes, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 use tempfile::TempDir;
@@ -187,16 +187,6 @@ fn insert_zstd(conn: &Connection, session: &str, seq: i64, event: &Value) {
     .unwrap();
 }
 
-fn mtime_nanos(path: &Path) -> i64 {
-    fs::metadata(path)
-        .unwrap()
-        .modified()
-        .unwrap()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos() as i64
-}
-
 fn set_mtime(path: &Path, nanos: i64) {
     let file = fs::OpenOptions::new().write(true).open(path).unwrap();
     file.set_modified(UNIX_EPOCH + Duration::from_nanos(nanos as u64))
@@ -251,6 +241,17 @@ fn count(db: &Database, sql: &str) -> i64 {
         .unwrap()
         .query_row(sql, [], |row| row.get(0))
         .unwrap()
+}
+
+/// 把文件修改时间固定为给定的纳秒时间戳。
+///
+/// 游标里的 mtime 是导入器在打开源库之前采样的；同步结束后再读文件时间并不可靠，
+/// Linux 上 SQLite 关闭连接时会合并 WAL 并改写主库或 `-wal` 的 mtime。测试因此
+/// 先固定时间，再断言游标等于预期的较大者，与平台无关。
+fn set_mtime_nanos(path: &Path, nanos: i64) {
+    let file = OpenOptions::new().write(true).open(path).unwrap();
+    file.set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_nanos(nanos as u64)))
+        .unwrap();
 }
 
 fn count_param(db: &Database, sql: &str, value: &str) -> i64 {
@@ -375,6 +376,13 @@ fn ac1_discovers_stores_ignores_siblings_and_uses_wal_mtime() -> Result<(), AppE
     fs::write(&config, b"{\"decoy\":true}").unwrap();
     let config_before = fs::read(&config).unwrap();
 
+    // 主库时间较早、WAL 较晚：游标应取较大者。长度也在同步前记录。
+    let db_mtime_ns = 1_700_000_000_000_000_000_i64;
+    let wal_mtime_ns = db_mtime_ns + 7_000_000_000_000;
+    set_mtime_nanos(&b_path, db_mtime_ns);
+    set_mtime_nanos(&wal, wal_mtime_ns);
+    let b_len_before = fs::metadata(&b_path).unwrap().len() as i64;
+
     let db = Database::memory()?;
     let result = sync(root.path(), &db, &empty_cursors())?;
     assert_eq!(result.files_scanned, 2);
@@ -391,14 +399,8 @@ fn ac1_discovers_stores_ignores_siblings_and_uses_wal_mtime() -> Result<(), AppE
     let rows = cursors(&db);
     assert_eq!(rows.len(), 2);
     let b_cursor = rows.iter().find(|row| row.file_path.contains('b')).unwrap();
-    assert_eq!(
-        b_cursor.last_modified,
-        mtime_nanos(&b_path).max(mtime_nanos(&wal))
-    );
-    assert_eq!(
-        b_cursor.last_line_offset,
-        fs::metadata(&b_path).unwrap().len() as i64
-    );
+    assert_eq!(b_cursor.last_modified, wal_mtime_ns);
+    assert_eq!(b_cursor.last_line_offset, b_len_before);
 
     drop(b_conn);
     drop(a_conn);
