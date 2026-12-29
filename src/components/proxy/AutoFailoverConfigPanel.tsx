@@ -403,6 +403,9 @@ export function AutoFailoverConfigPanel({
                 }
                 disabled={isDisabled}
               />
+              <p className="text-xs text-fg-2">
+                {t("proxy.autoFailover.successThresholdHint", "1–10")}
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -447,6 +450,9 @@ export function AutoFailoverConfigPanel({
                 }
                 disabled={isDisabled}
               />
+              <p className="text-xs text-fg-2">
+                {t("proxy.autoFailover.errorRateHint", "0–100")}
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -467,6 +473,9 @@ export function AutoFailoverConfigPanel({
                 }
                 disabled={isDisabled}
               />
+              <p className="text-xs text-fg-2">
+                {t("proxy.autoFailover.minRequestsHint", "5–100")}
+              </p>
             </div>
           </div>
         </div>
