@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { copyText } from "@/lib/clipboard";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
@@ -213,7 +214,7 @@ export const useAddProviderMutation = (appId: AppId) => {
             appendRestartHint: true,
           });
         } else {
-          toast.success(addedMessage, {
+          showSuccessWithDesktopRestart(appId, addedMessage, t, {
             closeButton: true,
           });
         }
@@ -325,7 +326,7 @@ export const useUpdateProviderMutation = (appId: AppId) => {
           appendRestartHint: true,
         });
       } else {
-        toast.success(updateMessage, {
+        showSuccessWithDesktopRestart(appId, updateMessage, t, {
           closeButton: true,
         });
       }

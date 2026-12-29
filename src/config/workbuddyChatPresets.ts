@@ -117,7 +117,6 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["Micu", "https://www.micuapi.ai/v1"],
   ["Modelflare", "https://modelflare.dev/v1"],
   ["NekoCode", "https://nekoapi.ai/v1"],
-  ["OspreyAI", "https://open.ospreyai.cn/v1"],
   ["PackyCode", "https://www.packyapi.net/v1"],
   // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
   ["PIPELLM", "https://api.pipellm.ai/v1"],

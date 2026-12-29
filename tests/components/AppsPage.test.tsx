@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { DragEndEvent } from "@dnd-kit/core";
+import { TOOL_APP_IDS } from "@/components/apps/useToolManagement";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   mocks,
@@ -1413,6 +1414,12 @@ describe("AppsPage visibility column", () => {
 
   describe.each([
     ["agy", "Antigravity", "agyDesktopStatus", "getAgyDesktopStatus"],
+    [
+      "grok",
+      "Grok Build",
+      "grokBuildDesktopStatus",
+      "getGrokBuildDesktopStatus",
+    ],
     ["dsh", "DeepSeek Harness", "dshDesktopStatus", "getDshDesktopStatus"],
     [
       "opencode",
@@ -1421,6 +1428,7 @@ describe("AppsPage visibility column", () => {
       "getOpencodeDesktopStatus",
     ],
   ] as const)("%s components", (tool, name, status, lookup) => {
+    const app = TOOL_APP_IDS[tool];
     it("keeps a failed CLI scan retryable alongside an installed Desktop", async () => {
       missing.add(tool);
       mocks[status].installed = true;
@@ -1451,7 +1459,7 @@ describe("AppsPage visibility column", () => {
       };
       mocks.setAppManaged.mockClear();
       await renderApps();
-      expect(rowApps("appsPage.sectionInstalled")).toContain(tool);
+      expect(rowApps("appsPage.sectionInstalled")).toContain(app);
       const row = card(name);
       const toggle = row.getByRole("button", { name });
       expect(row.getAllByRole("switch")).toHaveLength(1);
@@ -1471,7 +1479,7 @@ describe("AppsPage visibility column", () => {
       ).toBeVisible();
       await userEvent.click(toggle);
       await userEvent.click(row.getByRole("switch"));
-      expect(mocks.setAppManaged).toHaveBeenCalledWith(tool, false);
+      expect(mocks.setAppManaged).toHaveBeenCalledWith(app, false);
     });
     it.each([true, false])(
       "keeps one installed row with CLI present (Desktop: %s)",
@@ -1479,7 +1487,7 @@ describe("AppsPage visibility column", () => {
         missing.clear();
         mocks[status].installed = present;
         await renderApps();
-        expect(rowApps("appsPage.sectionInstalled")).toContain(tool);
+        expect(rowApps("appsPage.sectionInstalled")).toContain(app);
         const row = card(name);
         expect(row.getAllByRole("switch")).toHaveLength(1);
         expect(Boolean(row.queryByText("Desktop"))).toBe(present);
@@ -1489,7 +1497,7 @@ describe("AppsPage visibility column", () => {
       missing.clear();
       missing.add(tool);
       await renderApps();
-      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([tool]);
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
       await userEvent.click(card(name).getByRole("button", { name }));
       expect(card(name).getByText("appsPage.notDetected")).toBeVisible();
       const calls = mocks[lookup].mock.calls.length;

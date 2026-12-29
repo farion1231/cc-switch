@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { settingsApi } from "@/lib/api/settings";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
@@ -1682,7 +1683,8 @@ describe("AppsPage installation channels", () => {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
       const disclosure = app.queryByRole("button", {
-        name: /^(Antigravity|DeepSeek Harness|OpenCode)$/,
+        name: APP_DISPLAY_NAME[TOOL_APP_IDS[tool]],
+        expanded: false,
       });
       if (disclosure) {
         await user.click(disclosure);
@@ -1955,11 +1957,20 @@ describe("AppsPage installation channels", () => {
         tools.map((tool) => report(tool, { unmanaged: tool === "codex" })),
     );
 
+    const overview = { tool: "codex", installs: [], desktop_installed: true };
+    mocks.listToolInstallations.mockResolvedValue([
+      { ...overview, error: "Cannot inspect CLI path" },
+    ]);
     await renderApps();
     const row = card("Codex");
     await userEvent.click(row.getByRole("button", { name: "Codex" }));
+    expect(row.getByText("appsPage.detectionFailed")).toBeVisible();
+    expect(row.queryByText("common.notInstalled")).toBeNull();
+    mocks.listToolInstallations.mockResolvedValue([overview]);
+    await userEvent.click(row.getByRole("button", { name: "common.retry" }));
+    expect(mocks.listToolInstallations).toHaveBeenLastCalledWith(["codex"]);
     await userEvent.click(
-      row.getByRole("button", { name: "settings.toolInstall" }),
+      await row.findByRole("button", { name: "settings.toolInstall" }),
     );
     expect(
       within(screen.getByRole("dialog")).getAllByRole("button", {
@@ -1975,7 +1986,9 @@ describe("AppsPage installation channels", () => {
       version: "2.6.4",
       installPath: "/Applications/OpenCode.app",
     };
-    mockToolInstallations("opencode", [candidate(null, { source: "desktop" })]);
+    mockToolInstallations("opencode", [
+      candidate(null, { source: "desktop", version: null }),
+    ]);
     mocks.getPreferredToolInstallation.mockResolvedValue({
       supported: true,
       path: "/old/bin/opencode",
@@ -1990,6 +2003,7 @@ describe("AppsPage installation channels", () => {
       await row.findByText("appsPage.cliSelectionUnavailable"),
     ).toBeVisible();
     await user.click(row.getByRole("button", { name: "OpenCode" }));
+    expect(row.getByText("appsPage.bundledCliVersion")).toBeVisible();
     await user.click(
       await row.findByRole("combobox", { name: "appsPage.cliVersionChoice" }),
     );

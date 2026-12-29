@@ -5,6 +5,50 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.65] - 2026-12-28
+
+Grok Build Desktop (formerly Cursor) is managed under the existing Grok Build app, covering accounts, third-party keys, MCP, plugins and usage. Usage can be exported to Excel and CSV. Background Claude Code and agy runs follow the system proxy, Codex keeps its image tool in routing and aggregation, and Claude Code recovers when a chat template rejects system messages in the middle of a conversation.
+
+**Stats**: 25 commits | 203 files changed | +16314 insertions | -933 deletions
+
+### Added
+
+- **Grok Build Desktop** (#10418, refs #9452; f346916d5): Detected next to the CLI on the Apps page. Sign-ins of the desktop app can be saved and switched from Accounts; the snapshots are private files on this device and are not synced. A third-party card can also write its key, base URL and model to the desktop app, off by default and set per card; those requests go through the vendor's servers. MCP servers and plugins are applied to both, and entries the user added by hand are left alone. A restart is offered when needed, and the app is never force-killed.
+- **Grok Build Desktop Usage** (6c1400001): A `stop` hook in `~/.cursor/hooks.json` appends the model and token counts of each turn to a local file, which is imported as a usage source. Subagent usage comes from the desktop daemon log and is only counted while every model call in progress belongs to a subagent. Conversation content is never recorded. The switch is on by default and shown only when the desktop app is installed.
+- **Usage Export** (#10732, fixes #10357; 0a3490bcb): Usage settings can save the current filter results or all history as an Excel workbook or a CSV of the request logs. Request details are read in batches, the file is written to a temporary file first, and API keys in provider error messages are redacted.
+- **Upstream Streaming for Antigravity** (#10768, refs #10494; 0a1f5d2cf): Third-party cards can force streaming or non-streaming upstream requests in routing and aggregation modes. Responses are restored to the shape the client asked for.
+- **WahoAI Presets** (d00c72d6f): Presets for all supported apps. Requests have not been tested with a real key.
+
+### Changed
+
+- **System Proxy for Background Runs** (refs #11062; 46d551f11, b7c59a4f3): With no global outbound proxy and no proxy variable set, Claude Code and agy processes started in the background get the macOS / Windows system proxy. SOCKS-only and PAC proxies are not covered, and the setting's hint now says so.
+- **Provider Headers in Codex Routing** (#8800; 11de586dd): The `http_headers` of the provider actually selected are sent when forwarding. Official accounts receive none.
+- **Fetching Antigravity Models** (#10768; 0a1f5d2cf): The card's custom headers are sent, and redirects are not followed when they are. A 401 / 403 HTML page points to the API URL and access restrictions instead of the key.
+- **Zero and Negative Balances in the Tray** (#11079; 5667438b8): Rendered inline on the right like positive balances, without an empty progress bar.
+- **MSI Install Directory** (#11088, fixes #9143; 162a8245c): Confirming the installer's Change... dialog appends the `CC Switch` subfolder unless the path already ends with it.
+- **StepFun and Step Code Logo** (refs #11063; 4c8d44907): Updated to the new official mark.
+- **OspreyAI Removed** (94d939c23): The presets, sponsor entry and icon are gone. Saved providers keep working.
+
+### Fixed
+
+- **Codex Image Tool Missing** (#8800, fixes #8797; 11de586dd): `x-openai-actor-authorization` is copied into the local provider table so Codex offers the tool. The marker is removed when forwarding.
+- **System Messages Rejected by Chat Templates** (refs #7221; 006058604): When llama.cpp or vLLM answers "System message must be at the beginning." to a request with system entries in `messages`, a `capability_rejected:` token is added to the error so Claude Code retries with user messages. Requests are unchanged.
+- **GitHub Copilot Thinking in Claude Code** (refs #11071; eb7d8f535): `reasoning_text` is read in streaming and non-streaming Chat responses.
+- **Unpriced Model IDs** (refs #11072; d0d728382): IDs that spell the version dot as a dash, such as `kimi-k3-2-flash`, are priced as the dotted model when nothing else matches. Request logs still kept at $0 are repriced at startup. `claude-*` and `gpt-*` are skipped.
+- **Unfinished Usage Logs** (refs #10960; 8f6f6cd92): Streaming responses are sent without the upstream `Content-Length`, so interrupted and empty streams are logged correctly.
+- **Antigravity MCP Fields** (#10682, fixes #10680; cfba9a072): Auth fields Antigravity ignores are no longer written, with a notice in the editor and the list, and `enabled_tools` / `disabled_tools` are written as `enabledTools` / `disabledTools`.
+- **Antigravity Thinking Levels in Direct Mode** (#11077, fixes #11076; bc336914c, fe7e6b53f): Levels are published for `gemini-helium` and `gemini-3.8-flash`, verified with agy CLI 1.6.4.
+- **Step Code Install Source** (#11092, fixes #11091; ac60b8dc9): Installs from the official script are recognized instead of showing "Unknown source".
+- **ZCode Thinking Turned Off** (#11033; 4a826e115): Recorded as `none`. Existing rows without a value are filled in once more.
+- **Card Quota Layout** (770cd0071, 425bb4420): Cards with three limits have no extra gaps, and only the percentage is colored in German and Turkish.
+- **Tests** (82c990867, 791e68f51): The desktop usage hook test accepts PowerShell's behavior when the script is missing.
+
+### Upgrade Notes
+
+- With Grok Build Desktop installed, a usage hook is added to `~/.cursor/hooks.json` by default, and MCP servers and plugins enabled for Grok Build are also written to the desktop app.
+- Antigravity providers using `gemini-helium` or `gemini-3.8-flash` in direct mode need to be saved again, and agy restarted, before thinking levels take effect.
+- The database schema is unchanged.
+
 ## [4.0.64] - 2026-12-27
 
 Apps and shared features can be turned off: CC Switch then neither shows them nor touches client files for them. Step Code joins as the 20th app. Managed ChatGPT accounts keep their access token across restarts and stay on their own workspace. An upgrade that cannot back up the database stops and asks, and syncing no longer deletes an app's own Skill that shares a name with a managed one.

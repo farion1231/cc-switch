@@ -1,4 +1,5 @@
 import { parse as parseToml } from "smol-toml";
+import type { AppId } from "@/lib/api/types";
 import type { McpServerSpec } from "@/types";
 import { normalizeTomlText } from "@/utils/textNormalization";
 
@@ -62,10 +63,54 @@ function objectOf(rows: KeyValueRow[]): Record<string, string> {
 
 export function transportOf(spec: McpServerSpec | undefined): McpTransport {
   if (spec?.type === "http" || spec?.type === "sse") return spec.type;
-  if (!spec?.type && typeof spec?.url === "string" && !spec?.command) {
+  if (
+    !spec?.type &&
+    (typeof spec?.url === "string" || typeof spec?.serverUrl === "string") &&
+    !spec?.command
+  ) {
     return "http";
   }
   return "stdio";
+}
+
+/**
+ * Antigravity 不认的鉴权字段：写入时会去掉（`mcp/agy.rs` 的 `IGNORED_AUTH_FIELDS`，
+ * 两份名单要一致），其余配置照常写入，所以界面只提示、不拦。
+ */
+const IGNORED_AUTH_FIELDS = [
+  "http_headers_helper",
+  "headersHelper",
+  "headers_helper",
+  "bearer_token_env_var",
+  "env_http_headers",
+  "auth_provider_type",
+];
+const AUTH_FIELDS_IGNORED_BY: ReadonlySet<AppId> = new Set<AppId>(["agy"]);
+
+function isConfiguredFieldValue(value: unknown): boolean {
+  if (value == null) return false;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return true;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return false;
+}
+
+/** 这个应用会忽略规范里的哪些鉴权字段；没有就是空数组 */
+export function ignoredAuthFieldsOf(
+  spec: McpServerSpec | undefined,
+  app: AppId,
+): string[] {
+  if (!AUTH_FIELDS_IGNORED_BY.has(app)) return [];
+  if (!spec || transportOf(spec) !== "http") return [];
+  const ignored = new Set(IGNORED_AUTH_FIELDS.map((key) => key.toLowerCase()));
+  return Object.entries(spec)
+    .filter(
+      ([key, value]) =>
+        ignored.has(key.toLowerCase()) && isConfiguredFieldValue(value),
+    )
+    .map(([key]) => key);
 }
 
 /** 列表第二行：stdio 显示命令 + 参数，http/sse 显示去掉协议头的 URL。永不含 env / headers。 */
@@ -175,6 +220,12 @@ export function normalizeSpec(value: Record<string, unknown>): McpServerSpec {
     return fromOpenCode(value);
   }
   const spec = JSON.parse(JSON.stringify(value)) as McpServerSpec;
+  if (typeof spec.serverUrl === "string") {
+    if (spec.url === undefined) {
+      spec.url = spec.serverUrl;
+    }
+    delete spec.serverUrl;
+  }
   const rawType = String(spec.type ?? "");
   if (rawType === "streamable-http" || rawType === "streamableHttp") {
     spec.type = "http";
@@ -195,7 +246,8 @@ function looksLikeSpec(value: unknown): value is Record<string, unknown> {
     isObject(value) &&
     (typeof value.command === "string" ||
       Array.isArray(value.command) ||
-      typeof value.url === "string")
+      typeof value.url === "string" ||
+      typeof value.serverUrl === "string")
   );
 }
 

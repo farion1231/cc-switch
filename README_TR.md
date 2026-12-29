@@ -100,6 +100,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
 </tr>
@@ -144,11 +149,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için RunAPI'ye teşekkürler! RunAPI, yüksek performanslı ve güvenilir bir yapay zeka model API ağ geçididir — tek bir API anahtarıyla OpenAI, Claude, Gemini, DeepSeek ve Grok dahil 150'den fazla ana akım modele erişirsiniz; fiyatlar resmi oranın %10'u kadar düşük, kararlılık ise mükemmeldir. Claude Code, OpenClaw ve diğer araçlarla sorunsuz çalışır. CC Switch kullanıcılarına özel avantaj: <a href="https://runapi.site/register?aff=iOKB">bu bağlantıdan</a> kayıt olun ve ilk yüklemenizde %10 indirimden yararlanın!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için OspreyAI'ye teşekkürler! ACS OspreyAI, geliştiriciler ve işletmeler için tek durak bir çoklu model API platformudur. Tek bir API anahtarı; Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişim sağlar. Platform; OpenAI, Anthropic ve diğer ana akım API protokolleriyle uyumludur ve Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zeka araçlarıyla çalışır. Uluslararası modeller resmi fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik yüklemeler, birleşik faturalandırma, kullanım takibi ve esnek model değiştirme, onu yapay zeka uygulaması geliştirme, içerik üretimi ve otomatik iş akışları için uygun kılar. <a href="https://open.ospreyai.cn">Bu bağlantıdan</a> hesap oluşturarak indirim kazanın ve Çin ile dünyanın önde gelen modellerine hızla bağlanın.</td>
 </tr>
 
 <tr>

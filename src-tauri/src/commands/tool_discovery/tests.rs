@@ -658,6 +658,106 @@ fn windows_native_script_installers_report_powershell() {
 
 #[test]
 #[serial_test::serial]
+fn step_code_official_installer_is_classified_as_script_source() {
+    let home = crate::test_support::TempUserHome::new();
+    let home = home.path();
+    let _env = crate::test_support::EnvVars::new().remove("STEP_INSTALL_DIR");
+
+    let script_source = if cfg!(target_os = "windows") {
+        "powershell"
+    } else {
+        "curl"
+    };
+    let binary_name = if cfg!(target_os = "windows") {
+        "step.exe"
+    } else {
+        "step"
+    };
+
+    // Default installer directory: ~/.stepcode/bin/step[.exe]
+    let step_bin = home.join(".stepcode").join("bin").join(binary_name);
+    std::fs::create_dir_all(step_bin.parent().unwrap()).unwrap();
+    std::fs::write(&step_bin, b"MZ\x90\x00").unwrap();
+    let step_real = step_bin.canonicalize().unwrap();
+    assert_eq!(
+        infer_install_source_for_install("step", &step_bin, &step_real),
+        script_source
+    );
+
+    // A symlinked launcher elsewhere still resolves to the official binary.
+    #[cfg(unix)]
+    {
+        let launcher = home.join("bin").join("step");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&step_bin, &launcher).unwrap();
+        assert_eq!(
+            infer_install_source_for_install("step", &launcher, &step_real),
+            script_source
+        );
+    }
+
+    // Custom install directory from STEP_INSTALL_DIR
+    let custom_dir = home.join("custom-step");
+    let custom_bin = custom_dir.join(binary_name);
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    std::fs::write(&custom_bin, b"MZ\x90\x00").unwrap();
+    let custom_real = custom_bin.canonicalize().unwrap();
+    assert_eq!(
+        infer_install_source_for_install("step", &custom_bin, &custom_real),
+        "system"
+    );
+    {
+        let _custom = crate::test_support::EnvVars::new().set("STEP_INSTALL_DIR", &custom_dir);
+        assert_eq!(
+            infer_install_source_for_install("step", &custom_bin, &custom_real),
+            script_source
+        );
+        // The default directory stays classified while an override is set.
+        assert_eq!(
+            infer_install_source_for_install("step", &step_bin, &step_real),
+            script_source
+        );
+    }
+    // An empty override must not claim the directory.
+    {
+        let _empty = crate::test_support::EnvVars::new().set("STEP_INSTALL_DIR", "");
+        assert_eq!(
+            infer_install_source_for_install("step", &custom_bin, &custom_real),
+            "system"
+        );
+    }
+
+    // Only the Step Code executable name is claimed, not sibling files.
+    let other_bin = custom_dir.join(if cfg!(target_os = "windows") {
+        "other.exe"
+    } else {
+        "other"
+    });
+    std::fs::write(&other_bin, b"MZ\x90\x00").unwrap();
+    {
+        let _custom = crate::test_support::EnvVars::new().set("STEP_INSTALL_DIR", &custom_dir);
+        assert_eq!(
+            infer_install_source_for_install(
+                "step",
+                &other_bin,
+                &other_bin.canonicalize().unwrap(),
+            ),
+            "system"
+        );
+    }
+
+    // A Step Code binary copied outside the official layout stays unclassified.
+    let loose_bin = home.join("loose").join(binary_name);
+    std::fs::create_dir_all(loose_bin.parent().unwrap()).unwrap();
+    std::fs::write(&loose_bin, b"MZ\x90\x00").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("step", &loose_bin, &loose_bin.canonicalize().unwrap(),),
+        "system"
+    );
+}
+
+#[test]
+#[serial_test::serial]
 fn kimi_v2_npm_and_agy_desktop_cli_sources_are_recognized() {
     let home = crate::test_support::TempUserHome::new();
     let home = home.path();

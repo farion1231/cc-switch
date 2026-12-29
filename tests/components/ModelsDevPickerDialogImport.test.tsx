@@ -40,7 +40,7 @@ describe("ModelsDevPickerDialog import", () => {
       http.post("http://tauri.local/get_model_pricing", () =>
         HttpResponse.json([
           {
-            modelId: "qwen4-max",
+            modelId: "Qwen4-Max",
             displayName: "Qwen4 Max",
             inputCostPerMillion: "1.50",
             outputCostPerMillion: "4.50",

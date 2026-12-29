@@ -76,6 +76,7 @@ pub async fn get_proxy_takeover_status(
 /// 两者都不看。
 #[tauri::command]
 pub async fn set_proxy_takeover_for_app(
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     app_type: String,
     enabled: bool,
@@ -90,10 +91,12 @@ pub async fn set_proxy_takeover_for_app(
             stack.unwrap_or(false),
             route.as_deref(),
         )
-        .await
+        .await?;
     } else {
-        crate::mode::controller::exit(state.inner(), &app).await
+        crate::mode::controller::exit(state.inner(), &app).await?;
     }
+    crate::commands::sync_grok_desktop_after_mode_change(&app_handle, &app).await;
+    Ok(())
 }
 
 /// 应用页模式行用：生效的模式、路由目标（直连时是上次路由的那家）、直连那家。
@@ -124,6 +127,10 @@ pub async fn set_proxy_route(
     let result = crate::mode::controller::set_route(state.inner(), &app, &provider_id).await;
     // 已经在路由 / 聚合模式时换的是正在用的那家，托盘跟着变
     crate::tray::refresh_tray_menu(&app_handle);
+    // 直连模式下只是记下来，正在用的那家没变
+    if result.is_ok() && crate::mode::current::is_proxy(&app) {
+        crate::commands::sync_grok_desktop_after_mode_change(&app_handle, &app).await;
+    }
     result
 }
 

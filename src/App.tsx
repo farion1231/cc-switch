@@ -57,6 +57,10 @@ import {
 } from "@/hooks/useTrayNavigation";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import {
+  showGrokDesktopSyncNotice,
+  type GrokDesktopSyncNotice,
+} from "@/lib/grokDesktopSync";
+import {
   CODEX_UNIFY_MIGRATION_FINISHED_EVENT,
   showCodexUnifyMigrationFinished,
   type CodexUnifyMigrationFinished,
@@ -747,6 +751,11 @@ function App() {
     },
   );
 
+  // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
+  useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
+    showGrokDesktopSyncNotice(notice, t);
+  });
+
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
   // 空正文 502，CC Switch 这边没有日志（#9221），进入路由时后端自检一次，没回来就提示。
   useTauriEvent<{ appType: AppId; origin: string }>(
@@ -1074,9 +1083,19 @@ function App() {
   };
 
   const exitSettings = () => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(exitSettings)) return;
     // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
     const back = settingsReturnViewRef.current;
     setCurrentView(isViewListed(settingsData, back) ? back : "providers");
+  };
+
+  const selectSettingsSection = (section: SettingsSection) => {
+    if (managementBusyRef.current) return;
+    if (shownSettingsSection === section && !appConfigScrollTarget) return;
+    if (confirmLeave(() => selectSettingsSection(section))) return;
+    setAppConfigScrollTarget(undefined);
+    setSettingsSection(section);
   };
 
   const selectApp = (app: AppId) => {
@@ -1142,6 +1161,8 @@ function App() {
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  const exitSettingsRef = useRef(exitSettings);
+  exitSettingsRef.current = exitSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
   // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
   const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
@@ -1184,7 +1205,7 @@ function App() {
         setCurrentView("skills");
       } else if (view === "settings") {
         event.preventDefault();
-        setCurrentView(settingsReturnViewRef.current);
+        exitSettingsRef.current();
       }
     };
 
@@ -2050,10 +2071,7 @@ function App() {
           settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
-          onSelectSettingsSection={(section) => {
-            setAppConfigScrollTarget(undefined);
-            setSettingsSection(section);
-          }}
+          onSelectSettingsSection={selectSettingsSection}
           onExitSettings={exitSettings}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable

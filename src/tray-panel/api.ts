@@ -47,7 +47,7 @@ export interface PanelQuotaLine {
   resetsAt: string | null;
   /** 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位缺省 */
   windowSeconds?: number | null;
-  /** `text` 里要上绿色的那段数值（还有余额时的金额） */
+  /** `text` 里要突出的数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额） */
   emphasis: string | null;
 }
 

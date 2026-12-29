@@ -60,7 +60,7 @@ import {
   showUndoToast,
 } from "./AppMatrix";
 import { DisclosureButton, V7ConfirmDialog, V7Dialog } from "./formBits";
-import { summaryOf } from "./mcpDraft";
+import { ignoredAuthFieldsOf, summaryOf } from "./mcpDraft";
 import { useVisibleAppIds } from "./useVisibleAppIds";
 import { APP_IDS_WITH, type AppIdWith, appHas } from "@/config/appSpecs";
 
@@ -98,7 +98,7 @@ const IMPORT_SOURCE_FILES: Record<
   claude: { file: "~/.claude.json", noteKey: "mcpPage.import.claudeNote" },
   codex: { file: "~/.codex/config.toml" },
   gemini: { file: "~/.gemini/settings.json" },
-  grokbuild: { file: "~/.grok/config.toml" },
+  grokbuild: { file: "~/.grok/config.toml · ~/.cursor/mcp.json" },
   opencode: { file: "~/.config/opencode/opencode.json" },
   hermes: { file: "~/.hermes/config.yaml" },
   pi: { file: "~/.pi/agent/mcp.json" },
@@ -310,6 +310,34 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     });
   };
 
+  /** 写入成功、但有应用会忽略其中的鉴权字段时提醒一次：开关亮着不代表连得上 */
+  const warnIgnoredAuth = (
+    written: Array<{ id: string; app: AppIdWith<"mcp"> }>,
+  ) => {
+    const fields = new Set<string>();
+    const affected = written.filter(({ id, app }) => {
+      const ignored = ignoredAuthFieldsOf(serversMap?.[id]?.server, app);
+      ignored.forEach((field) => fields.add(field));
+      return ignored.length > 0;
+    });
+    if (affected.length === 0) return;
+    const separator = t("mcpPage.listSeparator");
+    toast.warning(
+      t("mcpPage.toast.authIgnored", {
+        app: [
+          ...new Set(affected.map(({ app }) => APP_DISPLAY_NAME[app])),
+        ].join(separator),
+        ids: [...new Set(affected.map(({ id }) => id))].join(separator),
+      }),
+      {
+        description: t("mcpPage.drawer.authIgnoredBody", {
+          fields: [...fields].join(", "),
+        }),
+        closeButton: true,
+      },
+    );
+  };
+
   const writeOne = async (
     id: string,
     app: AppIdWith<"mcp">,
@@ -319,6 +347,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     try {
       await toggleAppMutation.mutateAsync({ serverId: id, app, enabled });
       recordResult(id, app, enabled);
+      if (enabled) warnIgnoredAuth([{ id, app }]);
     } catch (error) {
       recordResult(id, app, enabled, error);
     } finally {
@@ -357,6 +386,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         for (const id of ids) recordResult(id, app, enabled, error);
       }
     }
+    if (enabled) warnIgnoredAuth(succeeded);
     return { succeeded, failed };
   };
 

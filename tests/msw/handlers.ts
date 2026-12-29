@@ -80,6 +80,15 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/export_usage_data`, async ({ request }) => {
+    const { format } = await withJson<{ format?: string }>(request);
+    const resolved = format === "csv" ? "csv" : "xlsx";
+    return success({
+      filePath: `/tmp/cc-switch-usage.${resolved}`,
+      format: resolved,
+      recordCount: 0,
+    });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),
@@ -316,6 +325,9 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/get_session_usage_last_sync`, () =>
     success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grok_desktop_usage_status`, () =>
+    success({ available: false, enabled: true, blocked: false }),
   ),
 
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
@@ -709,8 +721,23 @@ export const handlers = [
   // Read on mount by settings, provider and account components. Values are what
   // a fresh install with nothing signed in or configured returns.
   http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
-    success({ enabled: false, filterToolResults: false }),
+    success({
+      enabled: false,
+      filterToolResults: false,
+      customRules: [],
+      builtinOverrides: {},
+    }),
   ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_builtin_rules`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_privacy_filter`, async ({ request }) => {
+    const { sampleText = "" } = await withJson<{ sampleText?: string }>(
+      request,
+    );
+    return success({ redacted: sampleText, count: 0, errors: [] });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
     success(false),
   ),
@@ -768,6 +795,23 @@ export const handlers = [
       signedIn: false,
       recognized: false,
       imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>

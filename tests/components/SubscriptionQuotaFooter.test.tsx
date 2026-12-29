@@ -96,7 +96,7 @@ const sentence = (text: string) => (_: string, node: Element | null) =>
   !Array.from(node.children).some((child) => child.textContent === text);
 
 describe("Claude Fable subscription quota", () => {
-  it("pins the shortest window first and merges the rest into one line", () => {
+  it("pins the shortest window first, shows the tightest remaining tier, and lists all tiers in the dropdown", async () => {
     renderQuota([
       ...baseTiers,
       {
@@ -105,49 +105,69 @@ describe("Claude Fable subscription quota", () => {
         resetsAt: "2026-09-12T00:00:00Z",
       },
     ]);
-    // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
-    const lines = screen
-      .getByRole("button")
-      .querySelectorAll("[data-quota-row]");
+    // 卡片最多两行单档：第一行固定是 5 小时，第二行留剩余最少的 Fable，不再同行合并
+    const trigger = screen.getByRole("button", { name: "查看各档额度" });
+    const lines = trigger.querySelectorAll("[data-quota-row]");
+    expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
-    expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
-    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
+    expect(lines[1]).toHaveTextContent("Fable 剩余 5%");
+    // 两行均拆成「档名 | 数值 | 后缀」，数值一列右对齐
     expect(lines[0].children[0]).toHaveTextContent("5 小时剩余");
     expect(lines[0].children[1]).toHaveTextContent("88%");
     expect(lines[0].children[1]).toHaveClass("justify-self-end");
-    expect(lines[1].children[0]).toHaveClass("col-span-3");
+    expect(lines[1].children[0]).toHaveTextContent("Fable 剩余");
+    expect(lines[1].children[1]).toHaveTextContent("5%");
     // 只有数值上色，档名跟着外层灰字
-    expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
     expect(screen.getByText("88%")).toHaveClass("text-green-600");
-    expect(screen.getByText("88%").parentElement).toHaveClass("text-fg-2");
-    // 重置倒计时直接写在每行后面：5 小时那行没有重置时间，留空占位；合并行写最近的那次
+    expect(lines[0].parentElement).toHaveClass("text-fg-2");
+    // 重置倒计时只出现在对应那一档：5 小时没有重置时间留空占位，Fable 显示 2d12h
     expect(screen.getByText("2d12h")).toBeInTheDocument();
     expect(
       screen.getAllByText(/后重置$/).map((node) => node.textContent),
     ).toEqual(["2d12h后重置"]);
-    // 悬停说明照旧逐档写全
-    expect(screen.getByRole("button").getAttribute("title")).toContain(
-      "Fable · 2d12h后重置",
-    );
+    // 悬停说明与下拉明细均包含全部三档
+    expect(
+      screen
+        .getByRole("button", { name: "点击重新查询" })
+        .getAttribute("title"),
+    ).toContain("Fable · 2d12h后重置");
+    // 收进下拉的每周那档也写在悬停说明里
+    expect(
+      screen
+        .getByRole("button", { name: "点击重新查询" })
+        .getAttribute("title"),
+    ).toContain("每周 剩余 75%");
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "5 小时剩余 88%",
+      "每周剩余 75%",
+      "Fable2d12h后重置剩余 5%约 5h41m 用完",
+    ]);
   });
 
   it.each([
-    ["en", "5-hour 88% left", "Wk 75% · Fable 5%"],
-    ["ja", "5時間 残り 88%", "週 75% · Fable 5%"],
+    ["en", "Show all limits", "5-hour 88% left", "Fable 5% left"],
+    ["ja", "各枠の残量を表示", "5時間 残り 88%", "Fable 残り 5%"],
   ])(
-    "uses short tier names on the merged line in %s",
-    async (language, first, merged) => {
+    "shows localized single-tier rows with the breakdown dropdown in %s",
+    async (language, openLabel, first, second) => {
       await i18n.changeLanguage(language);
       renderQuota([
         ...baseTiers,
         { name: "seven_day_fable", utilization: 95, resetsAt: null },
       ]);
       const lines = screen
-        .getByRole("button")
+        .getByRole("button", { name: openLabel })
         .querySelectorAll("[data-quota-row]");
+      expect(lines).toHaveLength(2);
       expect(lines[0]).toHaveTextContent(first);
-      expect(lines[1]).toHaveTextContent(merged);
+      expect(lines[1]).toHaveTextContent(second);
     },
   );
 
@@ -178,10 +198,11 @@ describe("Claude Fable subscription quota", () => {
     ];
     renderQuota(tiers, true, {}, vi.fn(), "used");
     const lines = screen
-      .getByRole("button")
+      .getByRole("button", { name: "查看各档额度" })
       .querySelectorAll("[data-quota-row]");
+    expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
-    expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
+    expect(lines[1]).toHaveTextContent("Fable 已用 95%");
     // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
     expect(screen.getByText("95%")).toHaveClass("text-orange-500");
     expect(screen.getByText("12%")).toHaveClass("text-green-600");
@@ -324,6 +345,188 @@ describe("Kimi monthly quota", () => {
       expect(screen.getAllByRole("meter")).toHaveLength(3);
     },
   );
+
+  it("drops the 0% weekly tier on the collapsed card so monthly keeps its own reset countdown (#11112)", async () => {
+    const fourTiers: QuotaTier[] = [
+      {
+        name: "five_hour",
+        utilization: 0,
+        resetsAt: new Date(now + (4 * 60 + 36) * 60_000).toISOString(),
+      },
+      {
+        name: "weekly_limit",
+        utilization: 0,
+        resetsAt: new Date(now + (2 * 24 + 8) * 3600_000).toISOString(),
+      },
+      {
+        name: "kimi_monthly_total",
+        utilization: 81,
+        resetsAt: new Date(now + (5 * 24 + 8) * 3600_000).toISOString(),
+      },
+      {
+        name: "kimi_monthly_code",
+        utilization: 72,
+        resetsAt: new Date(now + (5 * 24 + 8) * 3600_000).toISOString(),
+      },
+    ];
+    renderQuota(fourTiers, true, { tool: "coding_plan" }, vi.fn(), "used");
+    const trigger = screen.getByRole("button", { name: "查看各档额度" });
+    const rows = trigger.querySelectorAll("[data-quota-row]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("5 小时已用 0%");
+    expect(rows[0]).toHaveTextContent("4h36m");
+    expect(rows[1]).toHaveTextContent("每月已用 81%");
+    expect(rows[1]).toHaveTextContent("5d08h");
+    expect(screen.queryByText("2d08h")).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      expect.stringContaining("4h36m后重置"),
+      expect.stringContaining("2d08h后重置"),
+      expect.stringContaining("5d08h后重置"),
+      expect.stringContaining("5d08h后重置"),
+    ]);
+  });
+
+  it.each([
+    ["both used up", 100, 100],
+    // 卡片上都写「已用完」，按显示的整数比
+    ["equal after rounding", 100, 99.6],
+    ["both untouched", 0, 0],
+  ])(
+    "keeps the tier that resets last when the rest are tied: %s",
+    (_name, weekly, monthly) => {
+      const at = (hours: number) =>
+        new Date(now + hours * 3600_000).toISOString();
+      renderQuota(
+        [
+          { name: "five_hour", utilization: 10, resetsAt: at(3) },
+          { name: "weekly_limit", utilization: weekly, resetsAt: at(56) },
+          { name: "monthly", utilization: monthly, resetsAt: at(480) },
+        ],
+        true,
+        { tool: "coding_plan" },
+      );
+      const rows = screen
+        .getByRole("button", { name: "查看各档额度" })
+        .querySelectorAll("[data-quota-row]");
+      expect(rows[1]).toHaveTextContent("每月");
+      expect(rows[1]).toHaveTextContent("20d00h");
+      expect(
+        screen
+          .getByRole("button", { name: "点击重新查询" })
+          .getAttribute("title"),
+      ).toContain("每周 · 2d08h后重置");
+    },
+  );
+
+  it("shows the tightest tier and its own reset on UsageFooter API-key cards with 4 Kimi tiers or 3 custom token_plan tiers", async () => {
+    const providerId = "kimi-11112-api-key";
+    const queryClient = createTestQueryClient();
+    const h4m36 = new Date(now + (4 * 60 + 36) * 60_000).toISOString();
+    const d2h08 = new Date(now + (2 * 24 + 8) * 3600_000).toISOString();
+    const d5h08 = new Date(now + (5 * 24 + 8) * 3600_000).toISOString();
+    queryClient.setQueryData(["settings"], { quotaDisplay: "used" });
+    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
+      success: true,
+      data: [
+        { planName: "five_hour", used: 0, unit: "%", extra: h4m36 },
+        { planName: "weekly_limit", used: 0, unit: "%", extra: d2h08 },
+        { planName: "kimi_monthly_total", used: 81, unit: "%", extra: d5h08 },
+        { planName: "kimi_monthly_code", used: 72, unit: "%", extra: d5h08 },
+      ],
+    });
+    const { unmount } = render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          <UsageFooter
+            provider={{
+              id: providerId,
+              name: "Kimi",
+              settingsConfig: {},
+              meta: {
+                usage_script: {
+                  enabled: true,
+                  language: "javascript",
+                  code: "",
+                  templateType: "token_plan",
+                },
+              },
+            }}
+            providerId={providerId}
+            appId="claude"
+            usageEnabled
+            inline
+          />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "查看各档额度" });
+    const rows = trigger.querySelectorAll("[data-quota-row]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("5 小时已用 0%");
+    expect(rows[0]).toHaveTextContent("4h36m");
+    expect(rows[1]).toHaveTextContent("每月已用 81%");
+    expect(rows[1]).toHaveTextContent("5d08h");
+    expect(screen.queryByText("2d08h")).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(4);
+    unmount();
+
+    const customId = "custom-token-plan-3-tiers";
+    const customClient = createTestQueryClient();
+    customClient.setQueryData(usageKeys.script(customId, "claude"), {
+      success: true,
+      data: [
+        { planName: "custom_fast", used: 10, unit: "%", extra: h4m36 },
+        { planName: "custom_mid", used: 20, unit: "%", extra: d2h08 },
+        { planName: "custom_long", used: 80, unit: "%", extra: d5h08 },
+      ],
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={customClient}>
+          <UsageFooter
+            provider={{
+              id: customId,
+              name: "Custom",
+              settingsConfig: {},
+              meta: {
+                usage_script: {
+                  enabled: true,
+                  language: "javascript",
+                  code: "",
+                  templateType: "token_plan",
+                },
+              },
+            }}
+            providerId={customId}
+            appId="claude"
+            usageEnabled
+            inline
+          />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    const customTrigger = screen.getByRole("button", { name: "查看各档额度" });
+    const customRows = customTrigger.querySelectorAll("[data-quota-row]");
+    expect(customRows).toHaveLength(2);
+    expect(customRows[0]).toHaveTextContent("custom_fast 剩余 90%");
+    expect(customRows[1]).toHaveTextContent("custom_long 剩余 20%");
+    expect(customRows[1]).toHaveTextContent("5d08h");
+    expect(screen.queryByText("2d08h")).not.toBeInTheDocument();
+    fireEvent.click(customTrigger);
+    const customDialog = await screen.findByRole("dialog", {
+      name: "各档额度",
+    });
+    expect(within(customDialog).getAllByRole("listitem")).toHaveLength(3);
+  });
 });
 
 describe("Antigravity quota groups", () => {
@@ -653,6 +856,14 @@ describe("ChatGPT Credits balance", () => {
     renderQuota(usedUp, true, credits);
     expect(screen.getByText("$2500")).toBeInTheDocument();
     expect(screen.getByText(sentence("每周 75%"))).toBeInTheDocument();
+    // 合并行不拆、连空着的徽标列一起占；多出来的宽度只加在 1fr 列，不把第一行撑开
+    const rows = screen
+      .getByRole("button", { name: /\$2500/ })
+      .querySelectorAll("[data-quota-row]");
+    expect(rows[1].children[0]).toHaveClass("col-span-4");
+    expect(rows[0].parentElement?.className).toContain(
+      "grid-cols-[minmax(0,max-content)_auto_auto_1fr_auto]",
+    );
     // 合并行只放得下两段：余额排在重置次数前面
     expect(screen.queryByText(sentence("重置 2 次"))).not.toBeInTheDocument();
     // 没有下拉段时整列是一个按钮，悬停说明里写全余额
@@ -660,6 +871,21 @@ describe("ChatGPT Credits balance", () => {
       screen.getByRole("button", { name: /\$2500/ }).getAttribute("title"),
     ).toContain("Credits 余额 62,500");
   });
+
+  it.each([
+    ["en", "Wk 75% · $2500"],
+    ["ja", "週 75% · $2500"],
+  ])(
+    "uses short tier names on the single-tier + credits merged row in %s",
+    async (language, merged) => {
+      await i18n.changeLanguage(language);
+      renderQuota(usedUp, true, credits);
+      const rows = screen
+        .getByRole("button", { name: /\$2500/ })
+        .querySelectorAll("[data-quota-row]");
+      expect(rows[1]).toHaveTextContent(merged);
+    },
+  );
 
   it("keeps both the balance and the resets when the plan has a single tier", () => {
     renderQuota(

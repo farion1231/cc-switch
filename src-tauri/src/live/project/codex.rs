@@ -306,6 +306,22 @@ fn declares_authorization_header(item: Option<&Item>) -> bool {
     })
 }
 
+/// Codex 决定给不给模型生图工具时看的请求头：没有 ChatGPT 登录时，当前 provider 表的
+/// `http_headers` 里要有它且非空（codex-rs `uses_openai_actor_authorization`，0.180 实测）。
+/// 它只是给客户端看的标记，不是凭据。
+pub const ACTOR_AUTHORIZATION_HEADER: &str = "x-openai-actor-authorization";
+
+/// 表里配的 [`ACTOR_AUTHORIZATION_HEADER`]；和 Codex 一样不分大小写，空值不算。
+pub fn actor_authorization(table: &dyn TableLike) -> Option<&str> {
+    table
+        .get("http_headers")?
+        .as_table_like()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(ACTOR_AUTHORIZATION_HEADER))
+        .and_then(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+}
+
 /// 表自己带的凭据来源。`requires_openai_auth = true` 时 `Authorization` 头不算：官方
 /// 登录会在头之后覆盖它（Codex 0.149），只有注入的 Key 能挡住回退。
 fn declared_auth(table: &dyn TableLike) -> Option<RouteAuth> {

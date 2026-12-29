@@ -377,6 +377,15 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+    refetch: refetchGrokBuildDesktopStatus,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const {
     data: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
     refetch: refetchDshDesktopStatus,
@@ -640,6 +649,11 @@ export function AppsPage() {
       pending: isAgyDesktopStatusPending,
       help: "appsPage.agyDesktopHelp",
     },
+    grok: {
+      status: grokBuildDesktopStatus,
+      pending: isGrokBuildDesktopStatusPending,
+      help: "appsPage.grokBuildDesktopHelp",
+    },
     dsh: {
       status: dshDesktopStatus,
       pending: isDshDesktopStatusPending,
@@ -835,6 +849,7 @@ export function AppsPage() {
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
                   refetchOpencodeDesktopStatus(),
+                  refetchGrokBuildDesktopStatus(),
                 ])
               }
             >
@@ -1482,18 +1497,21 @@ function ToolRow({
       ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
       : null;
 
+  const retryButton = (
+    <HoverTip content={t("common.retry")}>
+      <Button
+        variant="neutral"
+        size="icon-compact"
+        onClick={() => void tools.retryToolDetection(tool)}
+        aria-label={t("common.retry")}
+      >
+        <RefreshCw className="h-3.5 w-3.5" />
+      </Button>
+    </HoverTip>
+  );
   const actionButton =
     detectionError && !isBusy && !isVersionLoading ? (
-      <HoverTip content={t("common.retry")}>
-        <Button
-          variant="neutral"
-          size="icon-compact"
-          onClick={() => void tools.retryToolDetection(tool)}
-          aria-label={t("common.retry")}
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </Button>
-      </HoverTip>
+      retryButton
     ) : action ? (
       <Button
         variant="neutral"
@@ -1910,7 +1928,8 @@ function ToolRow({
       : undefined;
   const bundledVersion =
     bundled?.version ??
-    (bundled && detailsByPath.get(bundled.path)?.package_version);
+    (bundled && detailsByPath.get(bundled.path)?.package_version) ??
+    (bundled?.runnable && rows.length === 1 ? displayVersion : undefined);
   const visibleRows = bundled ? rows.filter((copy) => copy !== bundled) : rows;
   const installationGroups = [
     {
@@ -2185,6 +2204,7 @@ function ToolRow({
   const hasCli =
     cliCopies.length > 0 ||
     (!desktopManaged && (desktop ? !!info?.version : installed));
+  const cliScanFailed = desktop && tools.overviews?.[tool]?.error;
   const showManageItem = canInspect && !grouped;
   const name = companion ? APP_DISPLAY_NAME[app] : toolDisplayName(tool);
   const showDesktopSummary =
@@ -2269,16 +2289,24 @@ function ToolRow({
             <div className="flex items-center gap-2 py-2 text-caption">
               <span>CLI</span>
               <span className="ms-auto text-fg-2">
-                {t("common.notInstalled")}
+                {t(
+                  cliScanFailed
+                    ? "appsPage.detectionFailed"
+                    : "common.notInstalled",
+                )}
               </span>
-              <Button
-                size="compact"
-                variant="neutral"
-                onClick={(event) => onInstall(false, event.currentTarget)}
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t("settings.toolInstall")}
-              </Button>
+              {cliScanFailed ? (
+                retryButton
+              ) : (
+                <Button
+                  size="compact"
+                  variant="neutral"
+                  onClick={(event) => onInstall(false, event.currentTarget)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t("settings.toolInstall")}
+                </Button>
+              )}
             </div>
           )}
       </div>
