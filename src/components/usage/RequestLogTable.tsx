@@ -145,6 +145,23 @@ const isSuccessStatus = (code: number) => code >= 200 && code < 300;
 
 const DEFAULT_COLUMNS = resolveRequestLogColumns(undefined);
 
+// agy 会话的原生档位由后端从模型名补出。只在列表里省掉重复的后缀，
+// 悬停和详情保留原始 ID。@ 标记指定的档位独立于型号（如 devstral-medium@medium）。
+function modelCellLabel(log: RequestLog): string {
+  const { model, requestModel, reasoningEffort } = log;
+  if (
+    log.appType !== "agy" ||
+    log.dataSource !== "agy_session" ||
+    !reasoningEffort ||
+    requestModel?.endsWith(`@${reasoningEffort}`) ||
+    requestModel?.endsWith(`@effort-${reasoningEffort}`)
+  ) {
+    return model;
+  }
+  const suffix = `-${reasoningEffort}`;
+  return model.endsWith(suffix) ? model.slice(0, -suffix.length) : model;
+}
+
 /**
  * 单条请求的缓存命中率，口径与用量页「缓存命中率」相同：
  * 缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）。没有可缓存的输入时返回 null。
@@ -394,6 +411,7 @@ export function RequestLogTable({
   };
   // 打开了「状态码」列就不在时间旁边再挂一个错误码
   const showStatusInTime = !columns.includes("statusCode");
+  const showEffort = columns.includes("reasoningEffort");
 
   const renderRow = (log: RequestLog) => {
     const unpriced = isUnpricedUsage(log);
@@ -542,7 +560,7 @@ export function RequestLogTable({
                 log.reasoningEffort || tiers.speed ? undefined : modelTitle
               }
             >
-              {log.model}
+              {showEffort ? modelCellLabel(log) : log.model}
               {tiers.speed && <PricingMark kind={tiers.speed.kind} />}
             </span>
           </HoverTip>

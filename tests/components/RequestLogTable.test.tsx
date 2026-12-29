@@ -505,6 +505,76 @@ describe("RequestLogTable optional columns", () => {
     useRequestLogsMock.mockReset();
   });
 
+  it("shows Antigravity session effort once and keeps the raw model in the tooltip", async () => {
+    const model = "gemini-4-neon-medium";
+    const session = (
+      model: string,
+      reasoningEffort: string | null,
+      requestModel = model,
+    ) => ({
+      ...base,
+      appType: "agy",
+      dataSource: "agy_session",
+      statusCode: 200,
+      latencyMs: 0,
+      model,
+      requestModel,
+      reasoningEffort,
+    });
+    const neon = session(model, "medium");
+    const logs = [
+      neon,
+      session(
+        "team/gemini-helium-tiered-xhigh",
+        "xhigh",
+        "Orchestrator (Carbon)",
+      ),
+      session(model, "low"),
+      { ...neon, dataSource: "proxy" },
+      { ...neon, appType: "codex", dataSource: "codex_session" },
+      session("devstral-medium", "medium", "devstral-medium@effort-medium"),
+      session("devstral-medium", "medium", "devstral-medium@medium"),
+      session("devstral-medium", null),
+    ].map((log, i) => ({ ...log, requestId: String(i) }));
+    useRequestLogsMock.mockReturnValue({
+      data: { data: logs, total: logs.length, page: 0, pageSize: 20 },
+      isLoading: false,
+    });
+    const { rerender } = render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={["model", "reasoningEffort"]}
+      />,
+    );
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(
+      rows.map((row) => Array.from(row.children, (cell) => cell.textContent)),
+    ).toEqual([
+      ["gemini-4-neon", "medium"],
+      ["team/gemini-helium-tiered", "xhigh"],
+      [model, "low"],
+      [model, "medium"],
+      [model, "medium"],
+      ["devstral-medium", "medium"],
+      ["devstral-medium", "medium"],
+      ["devstral-medium", "—"],
+    ]);
+    const user = userEvent.setup();
+    const label = screen.getByText("gemini-4-neon");
+    await user.hover(label);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(model);
+    await user.unhover(label);
+    rerender(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={["model"]}
+      />,
+    );
+    expect(rows[0].children[0]).toHaveTextContent(model);
+  });
+
   it("distinguishes unreported Antigravity stream usage from zero cost", () => {
     const id = "agy:s:1";
     useRequestLogsMock.mockReturnValue({
