@@ -161,8 +161,13 @@ export function SwitchModePanel({
   const pauseOfficialLogin = useCodexPauseOfficialLogin();
   // Claude Desktop 没有故障转移和路由设置（没有 proxy_config 行）
   const hasFailover = appHas(app, "localProxy");
-  const { data: failoverEnabled } = useAutoFailoverEnabled(app, hasFailover);
-  const failoverOn = failoverEnabled ?? false;
+  const failover = useAutoFailoverEnabled(app, hasFailover);
+  const failoverOn = failover.data ?? false;
+  // 占位值也是 false，刷新失败时还可能保留上次的值。
+  const failoverConfirmedOff =
+    failover.isSuccess &&
+    !failover.isPlaceholderData &&
+    failover.data === false;
   const { data: queue } = useFailoverQueue(app, hasFailover);
   const setFailover = useSetAutoFailoverEnabled();
   const addToQueue = useAddToFailoverQueue();
@@ -359,7 +364,7 @@ export function SwitchModePanel({
       : active === "route" &&
           serviceRunning &&
           modeView?.attached &&
-          (!hasFailover || failoverEnabled === false)
+          (!hasFailover || failoverConfirmedOff)
         ? routeId
         : null;
   const connected = connectedId ? providers[connectedId] : undefined;
