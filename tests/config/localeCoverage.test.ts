@@ -204,8 +204,8 @@ describe("Brazilian Portuguese locale", () => {
       ["usageScript.fieldTotal", "• total:"],
       ["usageScript.fieldUsed", "• used:"],
       ["usageScript.fieldExtra", "• extra:"],
-      ["settings.s3Sync.presets.r2Hint", "'auto'"],
-      ["settings.s3Sync.presets.cosHint", "ap-beijing"],
+      ["settings.s3Sync.presets.r2RegionPlaceholder", "auto"],
+      ["settings.s3Sync.presets.minioRegionPlaceholder", "us-east-1"],
       // The Nextcloud preset fills in this address; the hint names its parts.
       ["settings.webdavSync.presets.nextcloudHint", "your-server"],
       ["settings.webdavSync.presets.nextcloudHint", "USERNAME"],
