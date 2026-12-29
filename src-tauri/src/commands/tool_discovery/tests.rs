@@ -1590,12 +1590,59 @@ mod anchored_upgrade {
     }
 
     #[test]
+    #[serial_test::serial]
     fn invalidate_host_env_snapshot_bumps_generation_and_clears_cache() {
         let before = HOST_ENV_CACHE.read().unwrap().generation;
         invalidate_host_env_snapshot();
         let state = HOST_ENV_CACHE.read().unwrap();
         assert_eq!(state.generation, before.wrapping_add(1));
         assert!(state.snapshot.is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn host_env_snapshot_expires_negative_login_shell_cache() {
+        let failed_fresh = HostEnvSnapshot {
+            login_shell: None,
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(failed_fresh.is_usable());
+
+        let failed_stale = HostEnvSnapshot {
+            login_shell: None,
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            captured_at: std::time::Instant::now()
+                .checked_sub(HOST_ENV_NEGATIVE_TTL + std::time::Duration::from_secs(1))
+                .unwrap(),
+        };
+        assert!(!failed_stale.is_usable());
+
+        let ok_stale = HostEnvSnapshot {
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            captured_at: std::time::Instant::now()
+                .checked_sub(HOST_ENV_NEGATIVE_TTL + std::time::Duration::from_secs(3600))
+                .unwrap(),
+        };
+        assert!(ok_stale.is_usable());
+    }
+
+    #[test]
+    fn format_probe_launch_error_preserves_timeout_message() {
+        let path = Path::new("/tmp/claude");
+        assert_eq!(
+            format_probe_launch_error(path, "Command timed out after 10s".to_string()),
+            "Command timed out after 10s"
+        );
+        assert_eq!(
+            format_probe_launch_error(path, "permission denied".to_string()),
+            "failed to launch /tmp/claude: permission denied"
+        );
     }
 
     #[test]
@@ -2289,16 +2336,34 @@ fn expand_env_chars_resolves_nested_vars_and_guards_cycles() {
 
 #[cfg(target_os = "windows")]
 #[test]
+#[serial_test::serial]
 fn windows_path_lookup_ignores_same_named_file_in_current_directory() {
+    struct CwdGuard(std::path::PathBuf);
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+
+    let original_cwd = std::env::current_dir().expect("cwd should be readable");
     let current_dir = tempfile::tempdir().expect("current directory should be created");
     let path_dir = tempfile::tempdir().expect("PATH directory should be created");
     std::fs::write(current_dir.path().join("codex.cmd"), "@echo current\r\n").unwrap();
+    let _cwd = CwdGuard(original_cwd);
+    std::env::set_current_dir(current_dir.path()).expect("cwd should change");
+
+    // Relative segment `.` and empty segment must be ignored even when cwd has codex.cmd.
+    assert_eq!(
+        windows_find_path_default_in("codex", ".;;", Some(".COM;.EXE;.BAT;.CMD")),
+        None
+    );
+
     let expected = path_dir.path().join("codex.cmd");
     std::fs::write(&expected, "@echo path\r\n").unwrap();
 
-    // Relative segment `.` and empty segment must be ignored; only absolute PATH dirs match.
     let effective_path = format!(".;;{}", path_dir.path().display());
-    let matched = windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD"));
+    let matched =
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD"));
     assert_eq!(matched, Some(expected));
 
     // PATHEXT order selects the shadowed sibling in the same directory.

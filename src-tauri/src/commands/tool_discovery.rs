@@ -1157,7 +1157,7 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
 /// `where` 在同一目录里按文件名顺序列出（`hermes.cmd` 排在 `hermes.exe` 前），不按
 /// PATHEXT；命令行实际执行的是 PATHEXT 靠前的那个，所以先换成遮住它的同目录兄弟，
 /// 兄弟不可探测时再退回 `where` 给的这一行（#9931）。
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", test))]
 fn windows_preferred_path_default(
     tool: &str,
     raw: &str,
@@ -1249,12 +1249,20 @@ pub(super) fn build_windows_tool_command(
     cmd
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", test))]
 fn run_windows_tool_version_command(
     tool_path: &Path,
     new_path: &str,
 ) -> std::io::Result<std::process::Output> {
     build_windows_tool_command(tool_path, &["--version"], new_path).output()
+}
+
+fn format_probe_launch_error(path: &Path, error: String) -> String {
+    if error.starts_with("Command timed out") {
+        error
+    } else {
+        format!("failed to launch {}: {error}", path.display())
+    }
 }
 
 /// Probe the version of the PATH-default entry on Windows. Uses
@@ -1347,11 +1355,15 @@ pub(super) fn probe_path_default_version_with_location(
                 (ShellProbe::FoundButFailed(detail), Some(entry))
             }
         }
-        // 启动不了不一定是装坏了：无扩展名 sh shim 可能排在最前，而终端会跳过它、去跑
-        // 后面那份。交给目录扫描判断：别处有能跑的就以它为准，都跑不起来扫描也会报
-        // 「装了但跑不起来」。
+        // 超时说明默认入口已找到但挂死，直接按 FoundButFailed 上报，避免回退到目录扫描
+        // 再对同一挂死程序白等 10s；其它启动失败（如无扩展名 sh shim 排在最前）仍交给
+        // 目录扫描判断。
+        Err(error) if error.starts_with("Command timed out") => {
+            log_windows_version_probe_failure(tool, &entry.real, None, &current_path, &error);
+            (ShellProbe::FoundButFailed(error), Some(entry))
+        }
         Err(error) => (
-            ShellProbe::Failed(format!("failed to launch {}: {error}", entry.real.display())),
+            ShellProbe::Failed(format_probe_launch_error(&entry.real, error)),
             None,
         ),
     }
@@ -1447,7 +1459,7 @@ pub(super) fn scan_cli_version_in_with_location(
                 Err(e) => {
                     silent_diagnostic.get_or_insert_with(|| {
                         (
-                            format!("failed to launch {}: {e}", tool_path.display()),
+                            format_probe_launch_error(&tool_path, e),
                             resolved_entry(),
                         )
                     });
@@ -2900,6 +2912,11 @@ pub(super) fn login_shell_env(deadline: Option<CommandDeadline>) -> Option<Login
     parse_login_shell_env_output(&out.stdout)
 }
 
+/// Unix 首次捕获若登录 shell 超时或偶发失败（`login_shell: None`），仅做短 TTL 负缓存，
+/// 避免单次抖动永久毒化当前进程里的所有工具探测。
+#[cfg(not(target_os = "windows"))]
+const HOST_ENV_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// 进程级可刷新的宿主环境快照：把登录 shell 环境（Unix）和注册表 PATH / PATHEXT /
 /// NVM 启用目录（Windows）收敛成一份全进程共享的单飞快照。平时零子进程、零注册表读取；
 /// 工具安装/更新/卸载完成或手动强刷时调用 [`invalidate_host_env_snapshot`]。
@@ -2914,9 +2931,22 @@ pub(super) struct HostEnvSnapshot {
     pub(super) pathext: Option<String>,
     #[cfg(target_os = "windows")]
     pub(super) nvm_active_version_dir: Option<PathBuf>,
+    #[cfg(not(target_os = "windows"))]
+    captured_at: std::time::Instant,
 }
 
 impl HostEnvSnapshot {
+    fn is_usable(&self) -> bool {
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.login_shell.is_some() || self.captured_at.elapsed() < HOST_ENV_NEGATIVE_TTL
+        }
+        #[cfg(target_os = "windows")]
+        {
+            true
+        }
+    }
+
     fn capture() -> Self {
         #[cfg(not(target_os = "windows"))]
         {
@@ -2931,6 +2961,7 @@ impl HostEnvSnapshot {
             Self {
                 login_shell,
                 merged_path,
+                captured_at: std::time::Instant::now(),
             }
         }
         #[cfg(target_os = "windows")]
@@ -2965,13 +2996,14 @@ pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
         .unwrap_or_else(|e| e.into_inner())
         .snapshot
         .clone()
+        .filter(|snapshot| snapshot.is_usable())
     {
         return snapshot;
     }
     let _init = HOST_ENV_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let observed_gen = {
         let state = HOST_ENV_CACHE.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(snapshot) = state.snapshot.clone() {
+        if let Some(snapshot) = state.snapshot.clone().filter(|snapshot| snapshot.is_usable()) {
             return snapshot;
         }
         state.generation
@@ -3169,36 +3201,64 @@ fn windows_pathext_list(pathext: Option<&str>) -> Vec<String> {
     }
 }
 
-/// 纯 Rust 按 `effective_path` × `PATHEXT` 顺序扫描 Windows PATH 默认入口。
+/// 纯 Rust 按 `effective_path` × `PATHEXT` 顺序扫描 Windows PATH 默认入口，
+/// 保留首个非缺失 OS 错误（如 error 448）以维持 #8362 的「探测失败 ≠ 未安装」语义。
 /// 忽略空段与相对目录（绝不搜当前工作目录，保持 #6061 安全语义），跳过 App Execution
 /// Alias 与 Desktop GUI，不再为每次探测起 `where.exe`。
 #[cfg(target_os = "windows")]
-pub(super) fn windows_find_path_default_in(
+pub(super) fn windows_find_path_default_checked_in(
     tool: &str,
     effective_path: &str,
     pathext: Option<&str>,
-) -> Option<std::path::PathBuf> {
+) -> Result<Option<std::path::PathBuf>, String> {
     let exts = windows_pathext_list(pathext);
+    let mut first_error = None;
     for dir in std::env::split_paths(effective_path) {
         if !dir.is_absolute() || is_windows_app_execution_alias_dir(&dir) {
             continue;
         }
         for ext in &exts {
             let candidate = dir.join(format!("{tool}{ext}"));
-            if candidate.is_file() {
-                if let Some(preferred) = windows_preferred_tool_executable(tool, &candidate) {
-                    return Some(preferred);
+            match tool_path_is_file(&candidate) {
+                Ok(true) => {
+                    if let Some(preferred) = windows_preferred_tool_executable(tool, &candidate) {
+                        return Ok(Some(preferred));
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
                 }
             }
         }
         let exact = dir.join(tool);
-        if exact.is_file() {
-            if let Some(preferred) = windows_preferred_tool_executable(tool, &exact) {
-                return Some(preferred);
+        match tool_path_is_file(&exact) {
+            Ok(true) => {
+                if let Some(preferred) = windows_preferred_tool_executable(tool, &exact) {
+                    return Ok(Some(preferred));
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
             }
         }
     }
-    None
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_find_path_default_in(
+    tool: &str,
+    effective_path: &str,
+    pathext: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    windows_find_path_default_checked_in(tool, effective_path, pathext)
+        .ok()
+        .flatten()
 }
 
 #[cfg(target_os = "windows")]
@@ -3209,7 +3269,7 @@ pub(super) fn resolve_path_default_entry(
     let tool = super::tool_executable(tool);
     let env = host_env_snapshot();
     let Some(preferred) =
-        windows_find_path_default_in(tool, &env.effective_path, env.pathext.as_deref())
+        windows_find_path_default_checked_in(tool, &env.effective_path, env.pathext.as_deref())?
     else {
         return Ok(None);
     };
@@ -3635,7 +3695,7 @@ fn windows_forwarder_command(launcher: &Path) -> Option<std::path::PathBuf> {
 /// 搜索目录里同一工具的另一处入口，路径按搜索目录的写法返回；不是就返回 None，壳照旧单独
 /// 列出；目标还是转发壳时也不认。只按路径文本比对，不去访问脚本里写的路径（可能是连不上的网络共享）。
 #[cfg(any(target_os = "windows", test))]
-fn windows_forwarder_target(
+pub(super) fn windows_forwarder_target(
     tool: &str,
     launcher: &Path,
     search_paths: &[std::path::PathBuf],

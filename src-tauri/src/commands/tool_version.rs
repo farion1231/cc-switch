@@ -194,7 +194,11 @@ pub(super) async fn get_single_tool_version_impl(
                     #[cfg(target_os = "windows")]
                     {
                         let _ = deadline;
-                        let (launcher, real) = (paths.launcher, paths.real);
+                        let search_paths = build_tool_search_paths(&tool_owned);
+                        // 命令行默认入口是转发壳时直接用它运行的那处，和安装列表一致（#8259）。
+                        let (launcher, real) =
+                            windows_forwarder_target(&tool_owned, &paths.launcher, &search_paths)
+                                .unwrap_or((paths.launcher, paths.real));
                         // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
                         if nvm_windows_proxy_root(&launcher, &real).is_some() {
                             let env = host_env_snapshot();
@@ -203,7 +207,7 @@ pub(super) async fn get_single_tool_version_impl(
                                 &launcher,
                                 &real,
                                 env.nvm_active_version_dir.as_deref(),
-                                &build_tool_search_paths(&tool_owned),
+                                &search_paths,
                             ) {
                                 if let Ok(target_real) = std::fs::canonicalize(&target) {
                                     return (target, target_real);
@@ -1705,16 +1709,9 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> (ShellProbe, Option<ResolvedPathDefault>) {
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    let Some(entry) = resolve_path_default_raw_entry(tool, deadline)
-        .ok()
-        .flatten()
-    else {
+    let Some(entry) = resolve_path_default_entry(tool, deadline).ok().flatten() else {
         return (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None);
     };
-    #[cfg(target_os = "linux")]
-    if is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real) {
-        return (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None);
-    }
 
     let located_volta = verified_volta_manager(&entry.launcher).is_some();
     let env = host_env_snapshot();
@@ -1768,7 +1765,7 @@ fn try_get_version(tool: &str) -> (ShellProbe, Option<ResolvedPathDefault>) {
             }
         }
         Err(error) => (
-            ShellProbe::FoundButFailed(if located_volta {
+            ShellProbe::FoundButFailed(if located_volta || error.starts_with("Command timed out") {
                 error
             } else {
                 format!("failed to launch {}: {error}", entry.launcher.display())

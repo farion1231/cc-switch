@@ -1271,6 +1271,7 @@ export function useToolManagement(
   ]);
 
   const checkForUpdates = useCallback(async () => {
+    await settingsApi.refreshToolProbeEnv?.();
     await Promise.all([
       loadAllToolVersions({ force: true }),
       loadInstallations({ force: true }),
@@ -2330,10 +2331,12 @@ export function useToolManagement(
     lastCheckedAt,
     wslShellByTool,
     checkForUpdates,
-    retryToolDetection: (toolName: ToolName) =>
-      refreshToolVersions([toolName], wslShellByTool, {
+    retryToolDetection: async (toolName: ToolName) => {
+      await settingsApi.refreshToolProbeEnv?.();
+      return refreshToolVersions([toolName], wslShellByTool, {
         refreshInstallations: true,
-      }),
+      });
+    },
     handleToolShellChange,
     handleToolShellFlagChange,
     handleDiagnoseAll,

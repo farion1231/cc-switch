@@ -443,6 +443,12 @@ fn tool_env_type_and_wsl_distro(_tool: &str) -> (String, Option<String>) {
     ("unknown".to_string(), None)
 }
 
+/// 手动强刷时使宿主环境快照失效，下次探测重新捕获登录 shell / 注册表环境。
+#[tauri::command]
+pub fn refresh_tool_probe_env() {
+    invalidate_host_env_snapshot();
+}
+
 #[tauri::command]
 pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
@@ -1390,6 +1396,16 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
     }
 }
 
+fn manager_executable_for_query(query: &str) -> Option<&'static str> {
+    match query {
+        "npm-prefix" => Some("npm"),
+        "pnpm" => Some("pnpm"),
+        "yarn-bin" | "yarn-dir" => Some("yarn"),
+        "bun-bin" => Some("bun"),
+        _ => None,
+    }
+}
+
 fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
     let env = host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
@@ -1403,8 +1419,35 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
         .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
     let vars = &[][..];
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = queries
+    let mut results = Vec::with_capacity(queries.len());
+    let mut runnable_queries = Vec::with_capacity(queries.len());
+    for &query in queries {
+        let installed = manager_executable_for_query(query).is_some_and(|executable| {
+            #[cfg(not(target_os = "windows"))]
+            {
+                find_launchable_in_path(executable, &env.merged_path).is_some()
+            }
+            #[cfg(target_os = "windows")]
+            {
+                windows_find_path_default_in(
+                    executable,
+                    &env.effective_path,
+                    env.pathext.as_deref(),
+                )
+                .is_some()
+            }
+        });
+        if installed {
+            runnable_queries.push(query);
+        } else {
+            results.push((query, None));
+        }
+    }
+    if runnable_queries.is_empty() {
+        return results;
+    }
+    let discovered: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = runnable_queries
             .iter()
             .map(|&query| {
                 let path = &path;
@@ -1428,7 +1471,9 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
             .into_iter()
             .filter_map(|handle| handle.join().ok())
             .collect()
-    })
+    });
+    results.extend(discovered);
+    results
 }
 
 fn npm_supports_script_allowlist(version: &str) -> Option<bool> {
