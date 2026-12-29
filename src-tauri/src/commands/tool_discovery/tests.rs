@@ -1599,10 +1599,15 @@ mod anchored_upgrade {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn host_env_snapshot_expires_negative_login_shell_cache() {
+        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+        let inherited_shell = std::env::var_os("SHELL");
+
         let failed_fresh = HostEnvSnapshot {
             generation: 0,
             login_shell: None,
             merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
             captured_at: std::time::Instant::now(),
         };
         assert!(failed_fresh.is_usable());
@@ -1611,11 +1616,27 @@ mod anchored_upgrade {
             generation: 0,
             login_shell: None,
             merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
             captured_at: std::time::Instant::now()
                 .checked_sub(HOST_ENV_NEGATIVE_TTL + std::time::Duration::from_secs(1))
                 .unwrap(),
         };
         assert!(!failed_stale.is_usable());
+
+        let ok_fresh = HostEnvSnapshot {
+            generation: 0,
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(ok_fresh.is_usable());
 
         let ok_stale = HostEnvSnapshot {
             generation: 0,
@@ -1625,11 +1646,27 @@ mod anchored_upgrade {
                 vars: Vec::new(),
             }),
             merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
             captured_at: std::time::Instant::now()
-                .checked_sub(HOST_ENV_NEGATIVE_TTL + std::time::Duration::from_secs(3600))
+                .checked_sub(HOST_ENV_TTL + std::time::Duration::from_secs(1))
                 .unwrap(),
         };
-        assert!(ok_stale.is_usable());
+        assert!(!ok_stale.is_usable());
+
+        let path_changed = HostEnvSnapshot {
+            generation: 0,
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: std::ffi::OsString::from("/nonexistent-previous-path"),
+            inherited_shell,
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(!path_changed.is_usable());
     }
 
     #[test]
@@ -2502,6 +2539,32 @@ fn windows_path_lookup_ignores_same_named_file_in_current_directory() {
     assert_eq!(
         windows_find_path_default_in("codex", &effective_path, Some(".COM;.CMD;.EXE")),
         Some(path_dir.path().join("codex.cmd"))
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_path_lookup_skips_unreadable_shared_directories() {
+    let bad_dir = PathBuf::from("C:\\inaccessible\0directory");
+    let path_dir = tempfile::tempdir().expect("PATH directory should be created");
+    let expected = path_dir.path().join("codex.cmd");
+    std::fs::write(&expected, "@echo path\r\n").unwrap();
+
+    // Unreadable shared PATH dir must not fail absence detection (#10466).
+    assert_eq!(
+        windows_find_path_default_checked_in(
+            "codex",
+            &bad_dir.to_string_lossy(),
+            Some(".COM;.EXE;.BAT;.CMD"),
+        ),
+        Ok(None)
+    );
+
+    // Lookup continues to subsequent readable PATH directories.
+    let effective_path = format!("{};{}", bad_dir.display(), path_dir.path().display());
+    assert_eq!(
+        windows_find_path_default_checked_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD")),
+        Ok(Some(expected))
     );
 }
 

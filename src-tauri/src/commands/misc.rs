@@ -1147,7 +1147,8 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
         ("curl", "curl"),
         ("homebrew", "brew"),
     ];
-    let env = host_env_snapshot();
+    // 打开安装弹窗与执行安装前都强制重捕，避免刚在终端装好的 Node / 包管理器被旧快照遮住。
+    let env = refresh_host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
     let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
@@ -3144,19 +3145,19 @@ async fn tool_installation_reports(
     let mut reports: Vec<ToolInstallationReport> = {
         let _permit = local_probe_semaphore().acquire().await.ok();
         tokio::task::spawn_blocking(move || {
-            if install_method.is_some() || apps_listing {
-                refresh_manager_bins(
-                    if matches!(
-                        install_method,
-                        Some(InstallMethod::Curl | InstallMethod::Powershell)
-                    ) && requested.contains(&"openclaw")
-                    {
-                        Some(InstallMethod::Npm)
-                    } else {
-                        install_method
-                    },
-                );
-            }
+            // 诊断与更新复查也可能在清空 MANAGER_BIN_CACHE 后运行；缓存未过期时
+            // refresh_manager_bins(None) 会直接返回，清空/过期后则重新填充自定义全局目录。
+            refresh_manager_bins(
+                if matches!(
+                    install_method,
+                    Some(InstallMethod::Curl | InstallMethod::Powershell)
+                ) && requested.contains(&"openclaw")
+                {
+                    Some(InstallMethod::Npm)
+                } else {
+                    install_method
+                },
+            );
             let tools = requested.into_iter();
             // The Apps row already has a signed desktop installation.
             // Independent CLI probes remain available via explicit diagnostics.

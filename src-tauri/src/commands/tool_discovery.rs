@@ -2912,27 +2912,40 @@ pub(super) fn login_shell_env(deadline: Option<CommandDeadline>) -> Option<Login
     parse_login_shell_env_output(&out.stdout)
 }
 
+/// 宿主环境快照的短 TTL：成功捕获后也定期过期，避免应用长期开启时认不出新装的
+/// Node / 包管理器；弹窗查可用性与执行安装前还会走 [`refresh_host_env_snapshot`] 强刷。
+#[cfg(not(target_os = "windows"))]
+const HOST_ENV_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// Unix 首次捕获若登录 shell 超时或偶发失败（`login_shell: None`），仅做短 TTL 负缓存，
 /// 避免单次抖动永久毒化当前进程里的所有工具探测。
 #[cfg(not(target_os = "windows"))]
 const HOST_ENV_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Windows 只是读注册表，用短 TTL 合并页面打开时的并发探测即可，不长期缓存。
+#[cfg(target_os = "windows")]
+const HOST_ENV_WINDOWS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// 进程级可刷新的宿主环境快照：把登录 shell 环境（Unix）和注册表 PATH / PATHEXT /
-/// NVM 启用目录（Windows）收敛成一份全进程共享的单飞快照。平时零子进程、零注册表读取；
-/// 工具安装/更新/卸载完成或手动强刷时调用 [`invalidate_host_env_snapshot`]。
+/// NVM 启用目录（Windows）收敛成一份全进程共享的单飞快照。短 TTL 内复用同一份捕获，
+/// 避免并发探测重复起登录 shell 或读注册表；安装弹窗/执行安装前调用
+/// [`refresh_host_env_snapshot`]，工具变更完成或手动强刷时调用 [`invalidate_host_env_snapshot`]。
 pub(super) struct HostEnvSnapshot {
     pub(super) generation: u64,
     #[cfg(not(target_os = "windows"))]
     pub(super) login_shell: Option<LoginShellEnv>,
     #[cfg(not(target_os = "windows"))]
     pub(super) merged_path: std::ffi::OsString,
+    #[cfg(not(target_os = "windows"))]
+    inherited_path: std::ffi::OsString,
+    #[cfg(not(target_os = "windows"))]
+    inherited_shell: Option<std::ffi::OsString>,
     #[cfg(target_os = "windows")]
     pub(super) effective_path: String,
     #[cfg(target_os = "windows")]
     pub(super) pathext: Option<String>,
     #[cfg(target_os = "windows")]
     pub(super) nvm_active_version_dir: Option<PathBuf>,
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "windows")]
+    inherited_path: std::ffi::OsString,
     captured_at: std::time::Instant,
 }
 
@@ -2940,11 +2953,20 @@ impl HostEnvSnapshot {
     fn is_usable(&self) -> bool {
         #[cfg(not(target_os = "windows"))]
         {
-            self.login_shell.is_some() || self.captured_at.elapsed() < HOST_ENV_NEGATIVE_TTL
+            let ttl = if self.login_shell.is_some() {
+                HOST_ENV_TTL
+            } else {
+                HOST_ENV_NEGATIVE_TTL
+            };
+            self.captured_at.elapsed() < ttl
+                && self.inherited_path == std::env::var_os("PATH").unwrap_or_default()
+                && self.inherited_shell == std::env::var_os("SHELL")
         }
         #[cfg(target_os = "windows")]
         {
-            true
+            self.captured_at.elapsed() < HOST_ENV_WINDOWS_TTL
+                && self.inherited_path == std::env::var_os("PATH").unwrap_or_default()
+                && self.pathext == std::env::var("PATHEXT").ok()
         }
     }
 
@@ -2963,6 +2985,8 @@ impl HostEnvSnapshot {
                 generation,
                 login_shell,
                 merged_path,
+                inherited_path: inherited,
+                inherited_shell: std::env::var_os("SHELL"),
                 captured_at: std::time::Instant::now(),
             }
         }
@@ -2973,6 +2997,8 @@ impl HostEnvSnapshot {
                 effective_path: effective_path_string(),
                 pathext: std::env::var("PATHEXT").ok(),
                 nvm_active_version_dir: nvm_windows_active_version_dir(),
+                inherited_path: std::env::var_os("PATH").unwrap_or_default(),
+                captured_at: std::time::Instant::now(),
             }
         }
     }
@@ -2990,28 +3016,33 @@ static HOST_ENV_CACHE: std::sync::RwLock<HostEnvCacheState> =
     });
 static HOST_ENV_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 获取当前宿主环境快照（单飞懒加载，跨并发调用共享同一次捕获）。
-/// 首次调用或失效后的第一次调用可能阻塞（Unix 需跑 1 次登录 shell，限时 10s），
-/// 异步代码里放进 `spawn_blocking`。
-pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
-    if let Some(snapshot) = HOST_ENV_CACHE
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .snapshot
-        .clone()
-        .filter(|snapshot| snapshot.is_usable())
-    {
-        return snapshot;
-    }
-    let _init = HOST_ENV_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let observed_gen = {
-        let state = HOST_ENV_CACHE.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(snapshot) = state
+fn host_env_snapshot_inner(force: bool) -> Arc<HostEnvSnapshot> {
+    if !force {
+        if let Some(snapshot) = HOST_ENV_CACHE
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
             .snapshot
             .clone()
             .filter(|snapshot| snapshot.is_usable())
         {
             return snapshot;
+        }
+    }
+    let _init = HOST_ENV_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let observed_gen = {
+        let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+        if !force {
+            if let Some(snapshot) = state
+                .snapshot
+                .clone()
+                .filter(|snapshot| snapshot.is_usable())
+            {
+                return snapshot;
+            }
+        }
+        if force || state.snapshot.is_some() {
+            state.generation = state.generation.wrapping_add(1);
+            state.snapshot = None;
         }
         state.generation
     };
@@ -3023,6 +3054,19 @@ pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
         }
     }
     snapshot
+}
+
+/// 获取当前宿主环境快照（单飞懒加载，跨并发调用共享同一次捕获）。
+/// 首次调用、过期后或失效后的第一次调用可能阻塞（Unix 需跑 1 次登录 shell，限时 10s），
+/// 异步代码里放进 `spawn_blocking`。
+pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
+    host_env_snapshot_inner(false)
+}
+
+/// 强制重新捕获宿主环境快照并推进代数（用于打开安装弹窗、执行安装前等必须看到
+/// 最新 PATH 的时机），同时避免并发请求重复起登录 shell。
+pub(super) fn refresh_host_env_snapshot() -> Arc<HostEnvSnapshot> {
+    host_env_snapshot_inner(true)
 }
 
 /// 返回当前 [`HOST_ENV_CACHE`] 的代数，供探测缓存将条目绑定到所属宿主环境快照。
@@ -3223,10 +3267,10 @@ fn windows_pathext_list(pathext: Option<&str>) -> Vec<String> {
     }
 }
 
-/// 纯 Rust 按 `effective_path` × `PATHEXT` 顺序扫描 Windows PATH 默认入口，
-/// 保留首个非缺失 OS 错误（如 error 448）以维持 #8362 的「探测失败 ≠ 未安装」语义。
+/// 纯 Rust 按 `effective_path` × `PATHEXT` 顺序扫描 Windows PATH 默认入口。
 /// 忽略空段与相对目录（绝不搜当前工作目录，保持 #6061 安全语义），跳过 App Execution
-/// Alias 与 Desktop GUI，不再为每次探测起 `where.exe`。
+/// Alias、Desktop GUI 与不可访问的共享 PATH 目录（按 #10466 约定，只有工具专属目录
+/// 读不了才视为「不确定」，由后续目录扫描负责报告），不再为每次探测起 `where.exe`。
 #[cfg(target_os = "windows")]
 pub(super) fn windows_find_path_default_checked_in(
     tool: &str,
@@ -3234,11 +3278,11 @@ pub(super) fn windows_find_path_default_checked_in(
     pathext: Option<&str>,
 ) -> Result<Option<std::path::PathBuf>, String> {
     let exts = windows_pathext_list(pathext);
-    let mut first_error = None;
     for dir in std::env::split_paths(effective_path) {
         if !dir.is_absolute() || is_windows_app_execution_alias_dir(&dir) {
             continue;
         }
+        let mut dir_unreadable = false;
         for ext in &exts {
             let candidate = dir.join(format!("{tool}{ext}"));
             match tool_path_is_file(&candidate) {
@@ -3248,28 +3292,23 @@ pub(super) fn windows_find_path_default_checked_in(
                     }
                 }
                 Ok(false) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
+                Err(_) => {
+                    dir_unreadable = true;
+                    break;
                 }
             }
+        }
+        if dir_unreadable {
+            continue;
         }
         let exact = dir.join(tool);
-        match tool_path_is_file(&exact) {
-            Ok(true) => {
-                if let Some(preferred) = windows_preferred_tool_executable(tool, &exact) {
-                    return Ok(Some(preferred));
-                }
-            }
-            Ok(false) => {}
-            Err(error) => {
-                first_error.get_or_insert(error);
+        if matches!(tool_path_is_file(&exact), Ok(true)) {
+            if let Some(preferred) = windows_preferred_tool_executable(tool, &exact) {
+                return Ok(Some(preferred));
             }
         }
     }
-    match first_error {
-        Some(error) => Err(error),
-        None => Ok(None),
-    }
+    Ok(None)
 }
 
 #[cfg(target_os = "windows")]
