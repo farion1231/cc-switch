@@ -5767,30 +5767,6 @@ mod tests {
         }
 
         #[test]
-        fn grok_unified_install_commands_and_detection() {
-            assert!(GROK_INSTALL_UNIX.contains("https://x.ai/cli/unified/install.sh"));
-            assert!(!GROK_INSTALL_UNIX.contains("https://x.ai/cli/install.sh"));
-            assert!(is_grok_native_install(
-                "/Users/me/.local/bin/grok",
-                "/Users/me/.grok/downloads/agent-host-2.0.31-macos-aarch64",
-            ));
-            #[cfg(target_os = "windows")]
-            {
-                assert_eq!(
-                    GROK_INSTALL_WINDOWS_SCRIPT,
-                    "irm https://grok.com/product/build/install.ps1 | iex"
-                );
-                let wsl_install =
-                    wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
-                let wsl_update =
-                    wsl_tool_action_shell_command("grok", ToolLifecycleAction::Update).unwrap();
-                assert!(wsl_install.contains("https://x.ai/cli/unified/install.sh"));
-                assert!(wsl_update.contains("https://x.ai/cli/unified/install.sh"));
-                assert!(!wsl_update.contains("npm install -g"));
-            }
-        }
-
-        #[test]
         fn windows_installer_update_commands_escape_single_quotes() {
             let (_dir, sub, bin_path) =
                 setup_sibling(".minimax-code", "mcode.cmd", &["mcode.ps1", "npm.cmd"]);
@@ -7461,6 +7437,30 @@ mod tests {
             ("/Users/测试/bin/npm", "'/Users/测试/bin/npm'"),
         ] {
             assert_eq!(quote_path_if_spaced(unsafe_path), expected, "{unsafe_path}");
+        }
+    }
+
+    #[test]
+    fn grok_unified_install_commands_and_detection() {
+        assert!(GROK_INSTALL_UNIX.contains("https://x.ai/cli/unified/install.sh"));
+        assert!(!GROK_INSTALL_UNIX.contains("https://x.ai/cli/install.sh"));
+        assert!(is_grok_native_install(
+            "/Users/me/.local/bin/grok",
+            "/Users/me/.grok/downloads/agent-host-2.0.31-macos-aarch64",
+        ));
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                GROK_INSTALL_WINDOWS_SCRIPT,
+                "irm https://grok.com/product/build/install.ps1 | iex"
+            );
+            let wsl_install =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
+            let wsl_update =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Update).unwrap();
+            assert!(wsl_install.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(wsl_update.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(!wsl_update.contains("npm install -g"));
         }
     }
 }

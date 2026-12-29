@@ -2320,19 +2320,26 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            let unix_dl = downloads.join("agent-host-2.0.31-macos-aarch64");
-            std::fs::write(&unix_dl, [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
-            let unix_host = bin.join("agent-host");
-            symlink("../downloads/agent-host-2.0.31-macos-aarch64", &unix_host).unwrap();
+            std::fs::write(
+                downloads.join("agent-host-2.0.31-macos-aarch64"),
+                [0xcf, 0xfa, 0xed, 0xfe],
+            )
+            .unwrap();
+            symlink(
+                "../downloads/agent-host-2.0.31-macos-aarch64",
+                bin.join("agent-host"),
+            )
+            .unwrap();
             for name in ["grok", "agent", "gork"] {
                 symlink("agent-host", bin.join(name)).unwrap();
             }
-            let local_bin = home.join(".local/bin");
+            let local_bin = home.join(".local").join("bin");
             std::fs::create_dir_all(&local_bin).unwrap();
-            for name in ["grok", "agent", "gork", "agent-host", "cursor-agent"] {
+            for name in ["grok", "agent", "gork", "agent-host"] {
                 symlink(bin.join(name), local_bin.join(name)).unwrap();
             }
-            let foreign = home.join("other/cursor-agent");
+            symlink("agent-host", local_bin.join("cursor-agent")).unwrap();
+            let foreign = home.join("other").join("cursor-agent");
             std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
             std::fs::write(&foreign, [0x7f, b'E', b'L', b'F']).unwrap();
             let foreign_link = local_bin.join("cursor-agent-other");
@@ -2343,7 +2350,7 @@ mod tests {
                 assert!(unix_files.contains(&local_bin.join(name)), "{name}");
             }
             assert!(!unix_files.contains(&foreign_link));
-            let _ = std::fs::remove_file(&local_bin.join("cursor-agent"));
+            std::fs::remove_file(local_bin.join("cursor-agent")).unwrap();
             symlink(&foreign, local_bin.join("cursor-agent")).unwrap();
             let unix_files_with_foreign = grok_installer_files(&root);
             assert!(!unix_files_with_foreign.contains(&local_bin.join("cursor-agent")));
