@@ -642,10 +642,25 @@ impl Database {
     where
         F: FnOnce(&Path, &Path) -> Result<(), AppError>,
     {
-        let db_path = get_app_config_dir().join("cc-switch.db");
-        if !db_path.exists() {
-            return Ok(None);
-        }
+        // A pending directory preference must never redirect or skip this backup.
+        // Only in-memory or temporary databases have an empty main filename.
+        let filename: String = source_conn
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name = 'main'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let db_path = if filename.is_empty() {
+            // In-memory exports can still be saved alongside a live database.
+            let path = get_app_config_dir().join("cc-switch.db");
+            if !path.exists() {
+                return Ok(None);
+            }
+            path
+        } else {
+            PathBuf::from(filename)
+        };
 
         let backup_dir = db_path
             .parent()
