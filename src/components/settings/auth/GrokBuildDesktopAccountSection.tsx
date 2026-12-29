@@ -299,7 +299,7 @@ export function GrokBuildDesktopAccountSection({
         {addHint === "already"
           ? t("authCenter.grokbuildDesktop.alreadyBody", {
               defaultValue:
-                "要添加另一个账号：先关闭 Grok Build Desktop，再点「登录另一个账号」（只清除这台电脑上的登录，不会在服务器端登出），在重新打开的桌面端里登录，然后回到这里点「添加账号」。",
+                "要添加别的账号：关闭桌面端后点「登录另一个账号」。只清除这台电脑上的登录，不会在服务端登出。",
             })
           : t("authCenter.grokbuildDesktop.signedOutBody", {
               defaultValue:

@@ -1062,7 +1062,6 @@
       "weekly": "Weekly usage (%)",
       "save": "Save thresholds",
       "reset": "Restore defaults",
-      "hint": "Pause at either cutoff. Defaults: 95% / 98%. Saved changes apply to new requests immediately.",
       "invalid": "Enter whole numbers from 1 to 99."
     },
     "codexPauseOfficialLogin": {
@@ -1305,16 +1304,16 @@
     },
     "ipDiagnostics": {
       "title": "IP diagnostics",
-      "scope": "Inspect the selected outbound route. These samples do not verify DNS or browser isolation and do not predict account restrictions.",
-      "exitScope": "This shows the exit CC Switch uses to reach the check services over the selected route, which may differ from other apps: in Direct mode, clients such as Claude Code and Codex use their own proxy settings, and a proxy tool with domain-based rules may send AI services and these check services through different nodes.",
+      "scope": "This checks CC Switch's own exit, not other apps': in Direct mode each client uses its own proxy settings, and domain-based rules may route AI services through another node. It can't check DNS or predict account restrictions.",
+      "exitScope": "This is CC Switch's exit; other apps may differ.",
       "route": "Network route",
       "saved": "Saved global proxy",
       "custom": "Temporary proxy",
       "proxyUrl": "Temporary proxy URL",
-      "explicitRoute": "Requests use this proxy without changing the saved configuration. A failed proxy does not fall back to a direct connection.",
-      "systemRoute": "No explicit proxy: follow CC Switch’s system proxy behavior. This may use a system proxy or a direct connection.",
+      "explicitRoute": "Uses only this proxy; a failure does not fall back to a direct connection.",
+      "systemRoute": "No proxy set: uses the system proxy, or a direct connection if there is none.",
       "settingsError": "Could not load the saved proxy. Retry or choose a temporary proxy.",
-      "privacy": "Only runs when you click Check. Sends requests to icanhazip.com and ipify.org, then submits the observed IP to ipwho.is for location and network details.",
+      "privacy": "Clicking sends requests to icanhazip.com and ipify.org, then sends the IP to ipwho.is to look up its location.",
       "run": "Check IP",
       "running": "Checking…",
       "invalidProxy": "Invalid proxy URL. Use HTTP, HTTPS, SOCKS5 or SOCKS5H.",
@@ -4413,7 +4412,6 @@
     "port": "Listen port",
     "saveAndRestart": "Save and restart service",
     "clientHost": "Connection address",
-    "clientHostHint": "Where clients connect. Empty: the listen address",
     "clientHostInvalid": "Enter an IP address or hostname that clients can reach",
     "clientHostHelp": "The host CC Switch writes into client configs (including Claude Desktop's gateway URL). Leave it empty to derive it from the listen address. Set it when clients can't reach this machine through loopback, e.g. Claude Desktop sessions inside WSL2 (NAT mode): set the listen address to 0.0.0.0 and enter a Windows IP that WSL can reach (such as the vEthernet (WSL) adapter address), and allow the port through the firewall.",
     "logging": "Record request usage",
@@ -5059,13 +5057,13 @@
       "copy": "Copy code",
       "copied": "Code copied.",
       "open": "Open the authorization page",
-      "note": "The authorization page is open in your browser; this updates on its own when you finish. Mind {{service}}'s terms of use.",
+      "note": "Mind {{service}}'s terms of use.",
       "browserNote": "The {{service}} sign-in page is open in your browser. Sign in and grant access, and this updates automatically.",
       "reopen": "Reopen sign-in page",
       "copyLink": "Copy sign-in link",
       "linkCopied": "Sign-in link copied.",
       "linkNote": "Sign-in link copied. Open it in the browser you want to use, sign in and grant access, and this updates automatically.",
-      "linkCodeNote": "Sign-in link copied. Open it in the browser you want to use and enter the code; this updates on its own when you finish. Mind {{service}}'s terms of use."
+      "linkCodeNote": "Sign-in link copied. Open it in the browser you want to use and enter the code. Mind {{service}}'s terms of use."
     },
     "toast": {
       "added": "{{service}} account added.",
@@ -5161,14 +5159,14 @@
       "unrecognizedBody": "The sign-in file format may have changed, so it can't be added yet. It's stashed as-is before you switch to another account from the provider list.",
       "notImportedTitle": "{{app}} is signed in with {{login}}, which hasn't been added here.",
       "alreadyTitle": "The current account is already in the list (snapshot updated)",
-      "alreadyBody": "To add another account: quit {{app}} completely, click Sign in to another account (CC Switch only makes {{app}} open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in {{app}}, then come back and click Add account.",
+      "alreadyBody": "To add another account, quit {{app}} completely, then click Sign in to another account. The current account is not signed out on the server.",
       "signedOutTitle": "{{app}} isn't signed in",
       "signedOutBody": "Sign in in {{app}}, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
       "preparedNewLoginEdition": "Current account saved. {{app}} will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
       "openApp": "Open WorkBuddy",
       "openEdition": "Open {{app}}",
-      "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page."
+      "editionHint": "{{edition}} · switch on the Apps page"
     },
     "claude": {
       "pasteSubmitted": "Submitted. Finishing sign-in…",
@@ -5195,7 +5193,7 @@
     },
     "grokbuildDesktop": {
       "addedOn": "Saved {{date}}",
-      "alreadyBody": "To add another account: close Grok Build Desktop, click \"Sign in with another account\" (this only clears the sign-in on this computer and doesn't sign out on the server), sign in when the desktop app reopens, then come back and click \"Add account\".",
+      "alreadyBody": "To add another account, close the desktop app, then click \"Sign in with another account\". This only clears the sign-in on this computer and doesn't sign out on the server.",
       "alreadyTitle": "Current signed-in account is already saved (snapshot updated)",
       "empty": "No Grok Build Desktop accounts yet. Sign in inside the Desktop app first, then click \"Add account\" to save the current session.",
       "importNow": "Import",
@@ -5451,7 +5449,7 @@
     "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
     "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
     "edition": "Qoder edition",
-    "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page.",
+    "editionHint": "{{edition}} · switch on the Apps page",
     "globalEdition": "Global",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "Signed in as {{name}}",

@@ -1062,7 +1062,6 @@
       "weekly": "每週使用率（%）",
       "save": "儲存門檻",
       "reset": "恢復預設值",
-      "hint": "任一達到即暫停。預設 95% / 98%，儲存後立即對新請求生效。",
       "invalid": "請輸入 1–99 的整數。"
     },
     "codexPauseOfficialLogin": {
@@ -1305,16 +1304,16 @@
     },
     "ipDiagnostics": {
       "title": "IP 檢測",
-      "scope": "檢查所選網路路徑的出口資訊。取樣無法驗證 DNS 或瀏覽器隔離，也無法預測帳號限制。",
-      "exitScope": "這裡測的是 CC Switch 經所選路徑存取檢測服務時的出口，不一定等於其他應用程式的出口：直連模式下，Claude Code、Codex 等用戶端使用各自的代理設定；代理工具依網域分流時，存取 AI 服務和存取檢測服務也可能走不同節點。",
+      "scope": "測的是 CC Switch 自己的出口，不代表其他應用程式：直連時各用戶端使用自己的代理設定，依網域分流時也可能走別的節點。無法檢查 DNS，也無法預測帳號限制。",
+      "exitScope": "這是 CC Switch 的出口，其他應用程式可能不同。",
       "route": "檢測網路",
       "saved": "已儲存的全域代理",
       "custom": "臨時代理",
       "proxyUrl": "臨時代理位址",
-      "explicitRoute": "檢測透過此代理傳送，不修改已儲存的設定。代理失敗時不會退回直連。",
-      "systemRoute": "未指定代理：遵循 CC Switch 的系統代理行為，可能透過系統代理或直連。",
+      "explicitRoute": "只走這個代理，失敗時不退回直連。",
+      "systemRoute": "沒有設定代理：跟隨系統代理，沒有系統代理就直連。",
       "settingsError": "無法讀取已儲存的代理，請重試或選擇臨時代理。",
-      "privacy": "僅在點擊檢測後執行。請求 icanhazip.com 和 ipify.org，再將測得的 IP 提交給 ipwho.is 查詢位置及網路資訊。",
+      "privacy": "點擊後請求 icanhazip.com 和 ipify.org，並把 IP 送給 ipwho.is 查詢位置。",
       "run": "檢測 IP",
       "running": "檢測中…",
       "invalidProxy": "代理位址無效，請使用 HTTP、HTTPS、SOCKS5 或 SOCKS5H。",
@@ -4413,7 +4412,6 @@
     "port": "監聽連接埠",
     "saveAndRestart": "儲存並重新啟動服務",
     "clientHost": "連線位址",
-    "clientHostHint": "用戶端連路由用的位址；留空依監聽位址",
     "clientHostInvalid": "請輸入用戶端能存取的 IP 位址或主機名稱",
     "clientHostHelp": "CC Switch 寫入用戶端設定的代理主機（含 Claude Desktop 的閘道位址）。留空時依監聽位址推導。用戶端無法透過本機回送存取時填寫，例如 WSL2（NAT 模式）中的 Claude Desktop 工作階段：將監聽位址設為 0.0.0.0，在此填入 WSL 能存取的 Windows IP（如 vEthernet (WSL) 介面卡的位址），並在防火牆中放行連接埠。",
     "logging": "記錄請求用量",
@@ -5059,13 +5057,13 @@
       "copy": "複製驗證碼",
       "copied": "驗證碼已複製。",
       "open": "開啟授權頁面",
-      "note": "已在瀏覽器開啟授權頁面，完成後這裡會自動更新。注意 {{service}} 的使用條款。",
+      "note": "請留意 {{service}} 的使用條款。",
       "browserNote": "已在瀏覽器開啟 {{service}} 的登入頁，登入並同意授權後這裡會自動更新。",
       "reopen": "重新開啟登入頁",
       "copyLink": "複製登入連結",
       "linkCopied": "登入連結已複製。",
       "linkNote": "登入連結已複製。在你要用的瀏覽器裡開啟，登入並同意授權後這裡會自動更新。",
-      "linkCodeNote": "登入連結已複製。在你要用的瀏覽器裡開啟並輸入驗證碼，完成後這裡會自動更新。注意 {{service}} 的使用條款。"
+      "linkCodeNote": "登入連結已複製，在你要用的瀏覽器裡開啟並輸入驗證碼。請留意 {{service}} 的使用條款。"
     },
     "toast": {
       "added": "已新增 {{service}} 帳號。",
@@ -5154,7 +5152,7 @@
       "unrecognizedBody": "登入檔案的格式可能變了，暫時無法收錄。在供應商列表切換到別的帳號前會把它原樣暫存。",
       "notImportedTitle": "{{app}} 目前登著 {{login}}，還沒收錄到這裡。",
       "alreadyTitle": "目前登入的帳號已在清單中（副本已更新）",
-      "alreadyBody": "要新增另一個帳號：先完全結束 {{app}}，點「登入另一個帳號」（CC Switch 只在本機讓 {{app}} 停在登入頁，不會在伺服器端登出目前帳號），在 {{app}} 裡登入另一個帳號，再回來點「新增帳號」。",
+      "alreadyBody": "要新增別的帳號：完全結束 {{app}} 後點「登入另一個帳號」。目前帳號不會在伺服器端登出。",
       "signedOutTitle": "{{app}} 目前沒有登入",
       "signedOutBody": "在 {{app}} 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
@@ -5168,7 +5166,7 @@
       "notInstalledBody": "未在本機找到 {{app}}（{{dir}}）的安裝或登入記錄。安裝並登入後回到這裡點「新增帳號」，或在「應用」頁切換版本。",
       "preparedNewLoginEdition": "已收錄目前帳號，{{app}} 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
       "openEdition": "開啟 {{app}}",
-      "editionHint": "目前管理{{edition}}帳號，可在「應用」頁切換版本。"
+      "editionHint": "{{edition}} · 在「應用」頁切換"
     },
     "claude": {
       "pasteSubmitted": "已送出，正在完成登入…",
@@ -5195,7 +5193,7 @@
     },
     "grokbuildDesktop": {
       "addedOn": "{{date}}收錄",
-      "alreadyBody": "要新增另一個帳號：先關閉 Grok Build Desktop，再點「登入另一個帳號」（只清除這台電腦上的登入，不會在伺服器端登出），在重新開啟的桌面版裡登入，然後回到這裡點「新增帳號」。",
+      "alreadyBody": "要新增別的帳號：關閉桌面版後點「登入另一個帳號」。只清除這台電腦上的登入，不會在伺服器端登出。",
       "alreadyTitle": "目前登入的帳號已在清單裡（副本已更新）",
       "empty": "還沒有 Grok Build Desktop 帳號。先在桌面版登入，再點「新增帳號」收錄目前登入。",
       "importNow": "收錄",
@@ -5451,7 +5449,7 @@
     "deleteCurrentAccountConfirm": "確定從 CC Switch 移除目前帳號「{{name}}」？只刪除 CC Switch 儲存的登入資訊，Qoder 仍保持此帳號登入，其他帳號和供應商設定保留。",
     "deleteSessionHint": "請在 Qoder CLI 中刪除工作階段，以同時更新工作階段狀態和歷史。",
     "edition": "Qoder 版本",
-    "editionHint": "目前管理{{edition}}帳號，可在「應用」頁切換版本。",
+    "editionHint": "{{edition}} · 在「應用」頁切換",
     "globalEdition": "國際版",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登入：{{name}}",

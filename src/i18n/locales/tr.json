@@ -1062,7 +1062,6 @@
       "weekly": "Haftalık kullanım (%)",
       "save": "Eşikleri kaydet",
       "reset": "Varsayılanları geri yükle",
-      "hint": "Eşiklerden birinde duraklatır. Varsayılanlar: %95 / %98. Kaydedilen değişiklikler yeni isteklere hemen uygulanır.",
       "invalid": "1 ile 99 arasında tam sayılar girin."
     },
     "codexPauseOfficialLogin": {
@@ -1305,16 +1304,16 @@
     },
     "ipDiagnostics": {
       "title": "IP tanılama",
-      "scope": "Seçilen ağ yolunun çıkış bilgilerini inceleyin. Bu örnekler DNS veya tarayıcı yalıtımını doğrulamaz ve hesap kısıtlamalarını öngörmez.",
-      "exitScope": "Burada gösterilen, CC Switch'in seçilen rota üzerinden kontrol hizmetlerine bağlanırken kullandığı çıkıştır ve diğer uygulamalarınkinden farklı olabilir: Doğrudan modda Claude Code ve Codex gibi istemciler kendi proxy ayarlarını kullanır; alan adına göre kural uygulayan bir proxy aracı da yapay zekâ hizmetlerini ve bu kontrol hizmetlerini farklı düğümlerden geçirebilir.",
+      "scope": "Burada CC Switch'in kendi çıkışı ölçülür, diğer uygulamalarınki değil: Doğrudan modda her istemci kendi proxy ayarlarını kullanır, alan adına göre kurallar da yapay zekâ hizmetlerini başka bir düğümden geçirebilir. DNS'i doğrulamaz, hesap kısıtlamalarını öngörmez.",
+      "exitScope": "Bu, CC Switch'in çıkışıdır; diğer uygulamalarda farklı olabilir.",
       "route": "Ağ yolu",
       "saved": "Kayıtlı genel proxy",
       "custom": "Geçici proxy",
       "proxyUrl": "Geçici proxy URL’si",
-      "explicitRoute": "İstekler kayıtlı ayarlar değiştirilmeden bu proxy üzerinden gönderilir. Proxy başarısız olursa doğrudan bağlantıya geçilmez.",
-      "systemRoute": "Proxy belirtilmedi: CC Switch’in sistem proxy davranışı izlenir. Sistem proxy’si veya doğrudan bağlantı kullanılabilir.",
+      "explicitRoute": "Yalnızca bu proxy kullanılır; başarısız olursa doğrudan bağlantıya geçilmez.",
+      "systemRoute": "Proxy ayarlanmadı: sistem proxy'si kullanılır, yoksa doğrudan bağlanılır.",
       "settingsError": "Kayıtlı proxy yüklenemedi. Yeniden deneyin veya geçici proxy seçin.",
-      "privacy": "Yalnızca kontrol düğmesine tıkladığınızda çalışır. icanhazip.com ve ipify.org adreslerine istek gönderir, ardından konum ve ağ bilgileri için gözlemlenen IP’yi ipwho.is ile paylaşır.",
+      "privacy": "Tıkladığınızda icanhazip.com ve ipify.org adreslerine istek gönderilir, ardından konum için IP ipwho.is ile paylaşılır.",
       "run": "IP’yi kontrol et",
       "running": "Kontrol ediliyor…",
       "invalidProxy": "Geçersiz proxy URL’si. HTTP, HTTPS, SOCKS5 veya SOCKS5H kullanın.",
@@ -4346,7 +4345,6 @@
     "port": "Dinleme portu",
     "saveAndRestart": "Hizmeti kaydedin ve yeniden başlatın",
     "clientHost": "Bağlantı adresi",
-    "clientHostHint": "İstemcilerin bağlandığı yer. Boş: dinleme adresi",
     "clientHostInvalid": "İstemcilerin ulaşabileceği bir IP adresi veya ana bilgisayar adı girin",
     "clientHostHelp": "CC Switch ana bilgisayarı istemci yapılandırmalarına yazar (Claude Desktop'nin ağ geçidi URL'si dahil). Dinleme adresinden türetmek için boş bırakın. İstemciler bu makineye geridöngü yoluyla erişemediğinde bunu ayarlayın; WSL2 içindeki Claude Desktop oturumları (NAT modu): dinleme adresini 0.0.0.0 olarak ayarlayın ve WSL'nin ulaşabileceği bir Windows IP girin (vEthernet (WSL) bağdaştırıcı adresi gibi) ve bağlantı noktasının güvenlik duvarı üzerinden geçmesine izin verin.",
     "logging": "İstek kullanımını kaydet",
@@ -4992,13 +4990,13 @@
       "copy": "Kodu kopyala",
       "copied": "Kod kopyalandı.",
       "open": "Yetkilendirme sayfasını açın",
-      "note": "Tarayıcınızda yetkilendirme sayfası açık; bitirdiğinizde bu kendi kendine güncellenir. {{service}}'nin kullanım koşullarına dikkat edin.",
+      "note": "{{service}} kullanım koşullarına dikkat edin.",
       "browserNote": "{{service}} oturum açma sayfası tarayıcınızda açık. Oturum açıp erişim izni verin; bu bilgi otomatik olarak güncellenir.",
       "reopen": "Oturum açma sayfasını yeniden aç",
       "copyLink": "Oturum açma bağlantısını kopyala",
       "linkCopied": "Oturum açma bağlantısı kopyalandı.",
       "linkNote": "Oturum açma bağlantısı kopyalandı. Kullanmak istediğiniz tarayıcıda açın, oturum açıp erişim izni verin; bu bilgi otomatik olarak güncellenir.",
-      "linkCodeNote": "Oturum açma bağlantısı kopyalandı. Kullanmak istediğiniz tarayıcıda açın ve kodu girin; bitirdiğinizde bu kendi kendine güncellenir. {{service}} kullanım koşullarına dikkat edin."
+      "linkCodeNote": "Oturum açma bağlantısı kopyalandı. Kullanmak istediğiniz tarayıcıda açın ve kodu girin. {{service}} kullanım koşullarına dikkat edin."
     },
     "toast": {
       "added": "{{service}} hesabı eklendi.",
@@ -5094,7 +5092,7 @@
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
       "notImportedTitle": "{{app}} şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
-      "alreadyBody": "Başka bir hesap eklemek için: {{app}}'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda {{app}}'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), {{app}}'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "alreadyBody": "Başka bir hesap eklemek için {{app}}'den tamamen çıkın, ardından Başka bir hesapla oturum aç'a tıklayın. Geçerli hesabın sunucudaki oturumu kapatılmaz.",
       "signedOutTitle": "{{app}}'de oturum açık değil",
       "signedOutBody": "{{app}}'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
@@ -5116,7 +5114,7 @@
       "notInstalledBody": "{{app}} ({{dir}}) için kurulum veya oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin ya da Uygulamalar sayfasından sürümü değiştirin.",
       "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openEdition": "{{app}} uygulamasını aç",
-      "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
+      "editionHint": "{{edition}} · Uygulamalar sayfasından değiştirin"
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",
@@ -5128,7 +5126,7 @@
     },
     "grokbuildDesktop": {
       "addedOn": "{{date}} tarihinde kaydedildi",
-      "alreadyBody": "Başka bir hesap eklemek için Grok Build Desktop'ı kapatın ve \"Başka bir hesapla giriş yap\" seçeneğine tıklayın (yalnızca bu bilgisayardaki oturumu temizler, sunucudan çıkış yapmaz). Yeniden açılan masaüstü uygulamasında giriş yapın, sonra buraya dönüp \"Hesap ekle\"ye tıklayın.",
+      "alreadyBody": "Başka bir hesap eklemek için masaüstü uygulamasını kapatın, ardından \"Başka bir hesapla giriş yap\" seçeneğine tıklayın. Yalnızca bu bilgisayardaki oturum temizlenir, sunucudan çıkış yapılmaz.",
       "alreadyTitle": "Geçerli giriş yapılan hesap zaten kayıtlı (anlık görüntü güncellendi)",
       "empty": "Henüz Grok Build Desktop hesabı yok. Önce Desktop uygulamasında giriş yapın, ardından geçerli oturumu kaydetmek için \"Hesap ekle\"ye tıklayın.",
       "importNow": "İçe aktar",
@@ -5451,7 +5449,7 @@
     "deleteCurrentAccountConfirm": "Geçerli hesap “{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder bu hesapla oturum açık kalır. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
     "deleteSessionHint": "Oturum durumu ile geçmişi tutarlı tutmak için oturumları Qoder CLI içinde silin.",
     "edition": "Qoder sürümü",
-    "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin.",
+    "editionHint": "{{edition}} · Uygulamalar sayfasından değiştirin",
     "globalEdition": "Global",
     "invalidProviderId": "Bir harf veya rakamla başlayın; yalnızca harf, rakam, nokta, alt çizgi ve tire kullanın. Ayrılmış adlara izin verilmez.",
     "loggedInAs": "Oturum açık: {{name}}",

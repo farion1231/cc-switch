@@ -1062,7 +1062,6 @@
       "weekly": "周使用率（%）",
       "save": "保存阈值",
       "reset": "恢复默认值",
-      "hint": "任一达到即暂停。默认 95% / 98%，保存后立即对新请求生效。",
       "invalid": "请输入 1–99 的整数。"
     },
     "codexPauseOfficialLogin": {
@@ -1305,16 +1304,16 @@
     },
     "ipDiagnostics": {
       "title": "IP 检测",
-      "scope": "检查所选网络路径的出口信息。采样不能验证 DNS 或浏览器隔离，也不能预测账号限制。",
-      "exitScope": "这里测的是 CC Switch 经所选线路访问检测服务时的出口，不一定等于其他应用的出口：直连模式下，Claude Code、Codex 等客户端使用各自的代理设置；代理工具按域名分流时，访问 AI 服务和访问检测服务也可能走不同节点。",
+      "scope": "测的是 CC Switch 自己的出口，不代表其他应用：直连时各客户端用自己的代理设置，按域名分流时也可能走别的节点。不能检查 DNS，也不能预测账号限制。",
+      "exitScope": "这是 CC Switch 的出口，其他应用可能不同。",
       "route": "检测网络",
       "saved": "已保存的全局代理",
       "custom": "临时代理",
       "proxyUrl": "临时代理地址",
-      "explicitRoute": "检测通过此代理发送，不修改已保存的配置。代理失败时不会回退到直连。",
-      "systemRoute": "未指定代理：遵循 CC Switch 的系统代理行为，可能通过系统代理或直连。",
+      "explicitRoute": "只走这个代理，失败时不回退到直连。",
+      "systemRoute": "没有设置代理：跟随系统代理，没有系统代理就直连。",
       "settingsError": "无法读取已保存的代理，请重试或选择临时代理。",
-      "privacy": "仅点击检测后运行。请求 icanhazip.com 和 ipify.org，再将测得的 IP 提交给 ipwho.is 查询位置及网络信息。",
+      "privacy": "点击后请求 icanhazip.com 和 ipify.org，并把 IP 发给 ipwho.is 查询位置。",
       "run": "检测 IP",
       "running": "检测中…",
       "invalidProxy": "代理地址无效，请使用 HTTP、HTTPS、SOCKS5 或 SOCKS5H。",
@@ -4413,7 +4412,6 @@
     "port": "监听端口",
     "saveAndRestart": "保存并重启服务",
     "clientHost": "连接地址",
-    "clientHostHint": "客户端连路由用的地址；留空按监听地址",
     "clientHostInvalid": "请输入客户端能访问到的 IP 地址或主机名",
     "clientHostHelp": "CC Switch 写进客户端配置的代理主机（含 Claude Desktop 的网关地址）。留空时按监听地址推导。客户端无法通过本机回环访问时填写，例如 WSL2（NAT 模式）里的 Claude Desktop 会话：把监听地址设为 0.0.0.0，在这里填 WSL 能访问到的 Windows IP（如 vEthernet (WSL) 网卡的地址），并在防火墙中放行端口。",
     "logging": "记录请求用量",
@@ -5059,13 +5057,13 @@
       "copy": "复制验证码",
       "copied": "验证码已复制。",
       "open": "打开授权页面",
-      "note": "已在浏览器打开授权页面，完成后这里会自动更新。注意 {{service}} 的使用条款。",
+      "note": "请留意 {{service}} 的使用条款。",
       "browserNote": "已在浏览器打开 {{service}} 的登录页，登录并同意授权后这里会自动更新。",
       "reopen": "重新打开登录页",
       "copyLink": "复制登录链接",
       "linkCopied": "登录链接已复制。",
       "linkNote": "登录链接已复制。在你要用的浏览器里打开，登录并同意授权后这里会自动更新。",
-      "linkCodeNote": "登录链接已复制。在你要用的浏览器里打开并输入验证码，完成后这里会自动更新。注意 {{service}} 的使用条款。"
+      "linkCodeNote": "登录链接已复制，在你要用的浏览器里打开并输入验证码。请留意 {{service}} 的使用条款。"
     },
     "toast": {
       "added": "已添加 {{service}} 账号。",
@@ -5161,14 +5159,14 @@
       "unrecognizedBody": "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
       "notImportedTitle": "{{app}} 当前登着 {{login}}，还没收录到这里。",
       "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
-      "alreadyBody": "要添加另一个账号：先完全退出 {{app}}，点「登录另一个账号」（CC Switch 只在本机让 {{app}} 停在登录页，不会在服务端登出当前账号），在 {{app}} 里登录另一个账号，再回来点「添加账号」。",
+      "alreadyBody": "要添加别的账号：完全退出 {{app}} 后点「登录另一个账号」。当前账号不会在服务端登出。",
       "signedOutTitle": "{{app}} 当前没有登录",
       "signedOutBody": "在 {{app}} 里登录后，回到这里点「添加账号」收录。",
       "prepareNewLogin": "登录另一个账号",
       "preparedNewLoginEdition": "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
       "openApp": "打开 WorkBuddy",
       "openEdition": "打开 {{app}}",
-      "editionHint": "当前管理{{edition}}账号，可在「应用」页切换版本。"
+      "editionHint": "{{edition}} · 在「应用」页切换"
     },
     "claude": {
       "pasteSubmitted": "已提交，正在完成登录…",
@@ -5195,7 +5193,7 @@
     },
     "grokbuildDesktop": {
       "addedOn": "{{date}}收录",
-      "alreadyBody": "要添加另一个账号：先关闭 Grok Build Desktop，再点「登录另一个账号」（只清除这台电脑上的登录，不会在服务器端登出），在重新打开的桌面端里登录，然后回到这里点「添加账号」。",
+      "alreadyBody": "要添加别的账号：关闭桌面端后点「登录另一个账号」。只清除这台电脑上的登录，不会在服务端登出。",
       "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
       "empty": "还没有 Grok Build Desktop 账号。先在桌面端登录，再点「添加账号」收录当前登录。",
       "importNow": "收录",
@@ -5451,7 +5449,7 @@
     "deleteCurrentAccountConfirm": "确定从 CC Switch 移除当前账号「{{name}}」？只删除 CC Switch 保存的登录信息，Qoder 仍保持此账号登录，其他账号和供应商配置保留。",
     "deleteSessionHint": "请在 Qoder CLI 中删除会话，以同时更新会话状态和历史。",
     "edition": "Qoder 版本",
-    "editionHint": "当前管理{{edition}}账号，可在「应用」页切换版本。",
+    "editionHint": "{{edition}} · 在「应用」页切换",
     "globalEdition": "国际版",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登录：{{name}}",

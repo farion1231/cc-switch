@@ -1062,7 +1062,6 @@
       "weekly": "Wochennutzung (%)",
       "save": "Schwellenwerte speichern",
       "reset": "Standardwerte wiederherstellen",
-      "hint": "Pausiert bei Erreichen einer der beiden Grenzen. Standardwerte: 95 % / 98 %. Gespeicherte Änderungen gelten sofort für neue Anfragen.",
       "invalid": "Geben Sie ganze Zahlen von 1 bis 99 ein."
     },
     "codexPauseOfficialLogin": {
@@ -1305,16 +1304,16 @@
     },
     "ipDiagnostics": {
       "title": "IP-Diagnose",
-      "scope": "Prüft die Ausgangsinformationen der gewählten Netzwerkroute. Diese Stichproben bestätigen keine DNS- oder Browser-Isolation und sagen keine Kontosperren voraus.",
-      "exitScope": "Angezeigt wird der Ausgang, den CC Switch über die gewählte Route zu den Prüfdiensten nutzt; bei anderen Apps kann er abweichen: Im Direktmodus verwenden Clients wie Claude Code und Codex ihre eigenen Proxy-Einstellungen, und ein Proxy-Tool mit domainbasierten Regeln kann KI-Dienste und diese Prüfdienste über unterschiedliche Knoten leiten.",
+      "scope": "Geprüft wird der Ausgang von CC Switch selbst, nicht der anderer Apps: Im Direktmodus nutzt jeder Client seine eigenen Proxy-Einstellungen, und domainbasierte Regeln können KI-Dienste über einen anderen Knoten leiten. DNS wird nicht geprüft, Kontosperren lassen sich nicht vorhersagen.",
+      "exitScope": "Das ist der Ausgang von CC Switch; bei anderen Apps kann er abweichen.",
       "route": "Netzwerkroute",
       "saved": "Gespeicherter globaler Proxy",
       "custom": "Temporärer Proxy",
       "proxyUrl": "Adresse des temporären Proxys",
-      "explicitRoute": "Anfragen laufen über diesen Proxy, die gespeicherte Konfiguration bleibt unverändert. Schlägt der Proxy fehl, wird nicht auf eine Direktverbindung zurückgefallen.",
-      "systemRoute": "Kein Proxy angegeben: Es gilt das Systemproxy-Verhalten von CC Switch. Dabei kann ein Systemproxy oder eine Direktverbindung verwendet werden.",
+      "explicitRoute": "Es wird nur dieser Proxy verwendet; bei einem Fehler gibt es keinen Rückfall auf die Direktverbindung.",
+      "systemRoute": "Kein Proxy festgelegt: Es wird der Systemproxy verwendet, ohne Systemproxy die Direktverbindung.",
       "settingsError": "Der gespeicherte Proxy konnte nicht geladen werden. Bitte erneut versuchen oder einen temporären Proxy wählen.",
-      "privacy": "Läuft nur nach einem Klick auf IP prüfen. Sendet Anfragen an icanhazip.com und ipify.org und übermittelt die ermittelte IP anschließend an ipwho.is, um Standort- und Netzwerkdaten abzufragen.",
+      "privacy": "Ein Klick sendet Anfragen an icanhazip.com und ipify.org und übermittelt die IP an ipwho.is, um den Standort abzufragen.",
       "run": "IP prüfen",
       "running": "Wird geprüft…",
       "invalidProxy": "Ungültige Proxy-Adresse. Bitte HTTP, HTTPS, SOCKS5 oder SOCKS5H verwenden.",
@@ -4413,7 +4412,6 @@
     "port": "Listen-Port",
     "saveAndRestart": "Speichern und Dienst neu starten",
     "clientHost": "Verbindungsadresse",
-    "clientHostHint": "Wohin sich Clients verbinden. Leer: die Listen-Adresse",
     "clientHostInvalid": "Geben Sie eine IP-Adresse oder einen Hostnamen ein, den Clients erreichen können",
     "clientHostHelp": "Der Host, den CC Switch in die Client-Konfigurationen schreibt (einschließlich der Gateway-URL von Claude Desktop). Leer lassen, um ihn aus der Listen-Adresse abzuleiten. Setzen Sie ihn, wenn Clients diesen Rechner nicht über Loopback erreichen können, z. B. bei Claude-Desktop-Sitzungen in WSL2 (NAT-Modus): Setzen Sie die Listen-Adresse auf 0.0.0.0 und geben Sie eine Windows-IP ein, die WSL erreichen kann (etwa die Adresse des Adapters vEthernet (WSL)), und lassen Sie den Port durch die Firewall.",
     "logging": "Anfragenutzung aufzeichnen",
@@ -5059,13 +5057,13 @@
       "copy": "Code kopieren",
       "copied": "Code kopiert.",
       "open": "Autorisierungsseite öffnen",
-      "note": "Die Autorisierungsseite ist in Ihrem Browser geöffnet; die Anzeige aktualisiert sich von selbst, sobald Sie fertig sind. Beachten Sie die Nutzungsbedingungen von {{service}}.",
+      "note": "Beachten Sie die Nutzungsbedingungen von {{service}}.",
       "browserNote": "Die {{service}}-Anmeldeseite ist in Ihrem Browser geöffnet. Melden Sie sich an und erteilen Sie den Zugriff; die Anzeige aktualisiert sich automatisch.",
       "reopen": "Anmeldeseite erneut öffnen",
       "copyLink": "Anmeldelink kopieren",
       "linkCopied": "Anmeldelink kopiert.",
       "linkNote": "Anmeldelink kopiert. Öffnen Sie ihn im gewünschten Browser, melden Sie sich an und erteilen Sie den Zugriff; die Anzeige aktualisiert sich automatisch.",
-      "linkCodeNote": "Anmeldelink kopiert. Öffnen Sie ihn im gewünschten Browser und geben Sie den Code ein; die Anzeige aktualisiert sich von selbst, sobald Sie fertig sind. Beachten Sie die Nutzungsbedingungen von {{service}}."
+      "linkCodeNote": "Anmeldelink kopiert. Öffnen Sie ihn im gewünschten Browser und geben Sie den Code ein. Beachten Sie die Nutzungsbedingungen von {{service}}."
     },
     "toast": {
       "added": "{{service}}-Konto hinzugefügt.",
@@ -5154,7 +5152,7 @@
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
       "notImportedTitle": "{{app}} ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
       "alreadyTitle": "Das aktuelle Konto ist bereits in der Liste (Snapshot aktualisiert)",
-      "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie {{app}} vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt {{app}} nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet), melden Sie sich in {{app}} mit dem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "alreadyBody": "Für ein weiteres Konto: {{app}} vollständig beenden und dann auf „Mit anderem Konto anmelden“ klicken. Das aktuelle Konto wird auf dem Server nicht abgemeldet.",
       "signedOutTitle": "{{app}} ist nicht angemeldet",
       "signedOutBody": "Melden Sie sich in {{app}} an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
@@ -5168,7 +5166,7 @@
       "notInstalledBody": "Für {{app}} ({{dir}}) wurden keine Installations- oder Anmeldedaten gefunden. Installieren Sie die App, melden Sie sich an und klicken Sie dann hier auf „Konto hinzufügen“, oder wechseln Sie auf der Seite „Apps“ die Edition.",
       "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "openEdition": "{{app}} öffnen",
-      "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“."
+      "editionHint": "{{edition}} · Wechsel auf der Seite „Apps“"
     },
     "claude": {
       "pasteSubmitted": "Gesendet. Anmeldung wird abgeschlossen …",
@@ -5195,7 +5193,7 @@
     },
     "grokbuildDesktop": {
       "addedOn": "Gespeichert {{date}}",
-      "alreadyBody": "Um ein weiteres Konto hinzuzufügen: Schließen Sie Grok Build Desktop und klicken Sie auf „Mit anderem Konto anmelden“ (entfernt nur die Anmeldung auf diesem Computer, ohne serverseitig abzumelden). Melden Sie sich in der wieder geöffneten Desktop-App an und klicken Sie anschließend hier auf „Konto hinzufügen“.",
+      "alreadyBody": "Für ein weiteres Konto: Desktop-App schließen und dann auf „Mit anderem Konto anmelden“ klicken. Dabei wird nur die Anmeldung auf diesem Computer entfernt, serverseitig erfolgt keine Abmeldung.",
       "alreadyTitle": "Aktuell angemeldetes Konto ist bereits gespeichert (Schnappschuss aktualisiert)",
       "empty": "Noch keine Grok Build Desktop-Konten. Melden Sie sich zuerst in der Desktop-App an und klicken Sie dann auf „Konto hinzufügen“.",
       "importNow": "Importieren",
@@ -5451,7 +5449,7 @@
     "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
     "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
     "edition": "Qoder-Edition",
-    "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
+    "editionHint": "{{edition}} · Wechsel auf der Seite „Apps“",
     "globalEdition": "International",
     "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
     "loggedInAs": "Angemeldet als {{name}}",
