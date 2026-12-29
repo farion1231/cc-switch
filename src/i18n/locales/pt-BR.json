@@ -567,7 +567,112 @@
         "description": "Quando ativado, o proxy substitui dados pessoais (e-mail, telefone, documento nacional, cartão bancário, IP) e segredos (chaves de API, tokens, senhas, chaves privadas) na entrada do usuário e nos prompts de sistema por marcadores como [EMAIL] e [SECRET] antes de encaminhar. Quando desativado, as solicitações são encaminhadas sem alteração. Os marcadores seguem o idioma da interface. Este é um filtro local baseado em regras e as substituições não podem ser desfeitas. Aplica-se aos modos Roteamento e Agregação; no modo Direto, as solicitações não passam pelo CC Switch e não são filtradas. Respostas do modelo, blocos de raciocínio, argumentos de chamadas de ferramentas e imagens permanecem inalterados; resultados de ferramentas permanecem inalterados por padrão e podem ser incluídos com a opção abaixo. Endereços de loopback como 127.0.0.1 não contam como IPs. Portado de packyme/privacy-filter.",
         "enabled": "Ativar filtro de privacidade",
         "filterToolResults": "Filtrar também os resultados das ferramentas",
-        "filterToolResultsDescription": "Os resultados de ferramentas, como conteúdos de arquivos e saídas de comandos, também são substituídos. O modelo passa a ver apenas marcadores: Edit / apply_patch podem falhar porque não correspondem mais ao texto original, e uma reescrita completa de arquivo pode gravar marcadores nos seus arquivos reais. Ative isto apenas se você aceitar isso."
+        "filterToolResultsDescription": "Os resultados de ferramentas, como conteúdos de arquivos e saídas de comandos, também são substituídos. O modelo passa a ver apenas marcadores: Edit / apply_patch podem falhar porque não correspondem mais ao texto original, e uma reescrita completa de arquivo pode gravar marcadores nos seus arquivos reais. Ative isto apenas se você aceitar isso.",
+        "rulesLabel": "Regras de filtragem",
+        "rulesSummaryDefault": "Usando regras integradas (nenhuma regra personalizada ainda)",
+        "rulesSummaryCustom": "{{customCount}} regra(s) personalizada(s) ativa(s) · {{builtinCount}} regra(s) integrada(s) modificada(s)",
+        "manageRules": "Gerenciar regras",
+        "placeholders": {
+          "email": "[EMAIL]",
+          "phone": "[PHONE]",
+          "idCard": "[ID_CARD]",
+          "bankCard": "[BANK_CARD]",
+          "ip": "[IP]",
+          "secret": "[SECRET]",
+          "custom": "[REDACTED]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "Endereço de e-mail",
+            "description": "Corresponde a endereços de e-mail, ignorando destinos SSH e de remotos git."
+          },
+          "phone": {
+            "name": "Número de telefone",
+            "description": "Corresponde a números de celular da China continental com prefixo +86 opcional."
+          },
+          "idCard": {
+            "name": "Documento de identidade nacional",
+            "description": "Corresponde a números de documento de identidade de residente com 18 dígitos."
+          },
+          "bankCard": {
+            "name": "Número de cartão bancário",
+            "description": "Corresponde a números de cartão de 13 a 19 dígitos validados por Luhn, com prefixo BIN ou contexto de cartão."
+          },
+          "ip": {
+            "name": "Endereço IPv4",
+            "description": "Corresponde a endereços IPv4, ignorando endereços de loopback, não especificados e de broadcast."
+          },
+          "contextSecret": {
+            "name": "Segredo contextual",
+            "description": "Censura valores atribuídos após palavras-chave como password, token, secret ou api_key."
+          },
+          "highEntropy": {
+            "name": "Token de alta entropia",
+            "description": "Censura strings longas de alta entropia que se parecem com credenciais geradas."
+          }
+        },
+        "editor": {
+          "title": "Regras do Filtro de Privacidade",
+          "tabsLabel": "Seções de regras",
+          "tabCustom": "Regras personalizadas",
+          "tabBuiltin": "Regras integradas",
+          "addRule": "Adicionar regra",
+          "addFirstRule": "Adicionar primeira regra",
+          "resetAllBuiltin": "Restaurar todos os padrões",
+          "customHint": "Regras personalizadas têm prioridade sobre as regras integradas quando há correspondências sobrepostas. Deixe o marcador vazio para usar o marcador localizado padrão. Adicionar o nome de um projeto ou pasta como palavra-chave também censura caminhos de diretórios de trabalho nos prompts de sistema (por exemplo, /Users/me/[REDACTED]/src), o que pode afetar a busca de arquivos.",
+          "emptyTitle": "Nenhuma regra personalizada ainda",
+          "emptyDescription": "Adicione palavras-chave literais para nomes de projetos sensíveis ou expressões regulares para formatos de tokens internos.",
+          "toggleCustomRule": "Ativar regra personalizada {{name}}",
+          "matchTypeLabel": "Tipo de correspondência",
+          "matchKeyword": "Palavra-chave",
+          "matchRegex": "Regex",
+          "ruleNameLabel": "Nome da regra",
+          "ruleNamePlaceholder": "Observação (opcional)",
+          "caseInsensitive": "Ignorar maiúsculas/minúsculas",
+          "regexHelpTitle": "Sintaxe de regex",
+          "regexHelpBody": "Usa a sintaxe de regex do Rust (sem lookahead/lookbehind). Use (?i) para correspondência sem diferenciar maiúsculas/minúsculas. Se um grupo de captura (...) corresponder a texto não vazio, apenas o primeiro grupo não vazio é substituído.",
+          "deleteRule": "Excluir regra",
+          "keywordLabel": "Palavra-chave (correspondência literal)",
+          "keywordPlaceholder": "ex.: ProjectPhoenix",
+          "regexLabel": "Expressão regular",
+          "regexPlaceholder": "ex.: CORP-[A-Z0-9]{8} ou key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "Marcador de substituição",
+          "defaultPlaceholderHint": "Padrão: {{placeholder}}",
+          "patternEmpty": "O padrão não pode ficar vazio",
+          "errorRegexMatchesEmpty": "A expressão regular não pode corresponder a texto vazio",
+          "errorInvalidRegex": "Expressão regular inválida: {{detail}}",
+          "errorUnknownBuiltin": "ID de regra integrada desconhecido",
+          "searchPlaceholder": "Pesquisar regras integradas, padrões ou palavras-chave...",
+          "clearSearch": "Limpar pesquisa",
+          "categoryLabel": "Categoria da regra",
+          "categoryAll": "Todas",
+          "categoryPii": "Dados pessoais",
+          "categorySecret": "Heurísticas",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "Status da regra",
+          "statusAll": "Todos",
+          "statusModified": "Modificadas ({{count}})",
+          "loadingBuiltins": "Carregando regras integradas...",
+          "noMatchingBuiltins": "Nenhuma regra integrada corresponde ao filtro atual.",
+          "badgeModified": "Modificada",
+          "badgeDisabled": "Desativada",
+          "resetRule": "Restaurar padrão",
+          "editRule": "Editar regra",
+          "collapseRule": "Recolher editor",
+          "keywordsHint": "Palavras-chave de pré-filtro: {{keywords}}",
+          "previewTitle": "Pré-visualização de teste",
+          "previewChecking": "Verificando...",
+          "previewHits": "{{count}} substituição(ões)",
+          "previewErrors": "{{count}} erro(s)",
+          "previewInputLabel": "Texto de exemplo",
+          "previewInputPlaceholder": "Cole um texto de exemplo para testar como as regras atuais o censuram...",
+          "previewOutputLabel": "Saída censurada",
+          "previewOutputPlaceholder": "A pré-visualização censurada aparece aqui",
+          "saveSuccess": "Regras do filtro de privacidade salvas",
+          "discardTitle": "Descartar alterações não salvas?",
+          "discardMessage": "Suas alterações nas regras do filtro de privacidade ainda não foram salvas.",
+          "discardConfirm": "Descartar alterações"
+        }
       },
       "optimizer": {
         "title": "Otimizador de Requisições Bedrock",
@@ -4010,7 +4115,7 @@
     "checkUpdates": "Verificar atualizações",
     "moreActions": "Mais ações",
     "sortByName": "Ordenar por nome",
-    "manualCommands": "Comandos de instalação",
+    "manualCommands": "Métodos de instalação",
     "installCommandApp": "Pesquisar aplicativos",
     "installAppNotFound": "Nenhum aplicativo correspondente",
     "installOfficialSite": "Site oficial",
@@ -4028,7 +4133,6 @@
     "installDownload": "Documentação oficial",
     "installManagerMissing": "{{manager}} ou seu runtime não está disponível no PATH",
     "installAlreadyInstalled": "Já instalado",
-    "installedFromOfficialClient": "Cliente oficial",
     "installDownloadChina": "Site da China",
     "installDownloadGlobal": "Site internacional",
     "installWslDetectionHint": "Selecionar WSL mostra comandos do Linux. Defina o diretório de configuração WSL desta ferramenta em Configurações para que o CC Switch o detecte lá.",
@@ -4048,7 +4152,7 @@
     "visibleHelp": "Quando desativado, o CC Switch para de gerenciar o aplicativo: ele não aparece mais na barra lateral, no menu da bandeja, nas colunas de MCP / Habilidades, nem nos seletores de aplicativos em Prompts e Sessões, e o CC Switch para de ler e gravar seus arquivos de configuração e de importar seu uso de sessões. Seus provedores, servidores MCP e outros dados permanecem, e seus próprios arquivos de configuração ficam como estão; reative-o para retomar a sincronização. Um aplicativo em modo Roteamento é alternado de volta para Direto primeiro.",
     "desktopHelp": "Use Instalar para ver os métodos disponíveis para o Claude Desktop. O CC Switch se conecta a ele pelo arquivo de configuração.",
     "workbuddyHelp": "WorkBuddy é um aplicativo de desktop e não pode ser instalado ou atualizado aqui; ele se atualiza sozinho. O CC Switch se conecta a ele pelo arquivo de configuração da edição selecionada (~/.workbuddy/models.json ou ~/.workbuddy-ai/models.json).",
-    "agyDesktopHelp": "O Antigravity Desktop se atualiza sozinho e não pode ser instalado ou desinstalado aqui. Ele compartilha MCP, Habilidades e prompts em ~/.gemini/config com o Antigravity CLI, e compartilha a mesma entrada Antigravity na barra lateral, que a chave na linha do Antigravity CLI acima mostra ou oculta. Cópias não configuradas com o instalador (por exemplo, executadas de uma pasta extraída) podem mostrar \"Não detectado\"; isso não afeta a configuração.",
+    "agyDesktopHelp": "O Antigravity Desktop se atualiza sozinho e não pode ser instalado ou desinstalado aqui. Ele compartilha MCP, Habilidades e prompts em ~/.gemini/config com o Antigravity CLI, e compartilha a mesma entrada Antigravity na barra lateral, que a chave na linha do Antigravity acima mostra ou oculta. Cópias não configuradas com o instalador (por exemplo, executadas de uma pasta extraída) podem mostrar \"Não detectado\"; isso não afeta a configuração.",
     "dshDesktopHelp": "O DeepSeek Harness Desktop se atualiza sozinho (junto com seu dsh CLI incluído) e não pode ser instalado ou desinstalado aqui. Ele compartilha configuração, MCP, Habilidades e prompts em ~/.dsh com o DeepSeek Harness CLI, e compartilha a mesma entrada DeepSeek Harness na barra lateral, que a chave na linha do DeepSeek Harness acima mostra ou oculta. Cópias não configuradas com o instalador (por exemplo, executadas de uma pasta extraída) podem mostrar \"Não detectado\"; isso não afeta a configuração.",
     "opencodeDesktopHelp": "O OpenCode Desktop se atualiza sozinho (junto com seu opencode-cli incluído) e não pode ser instalado ou desinstalado aqui. Ele compartilha configuração, MCP, Habilidades e prompts em ~/.config/opencode com o OpenCode CLI, e compartilha a mesma entrada OpenCode na barra lateral, que a chave na linha do OpenCode acima mostra ou oculta. Cópias não configuradas com o instalador (por exemplo, executadas de uma pasta extraída) podem mostrar \"Não detectado\"; isso não afeta a configuração.",
     "zcodeHelp": "ZCode é um aplicativo de desktop e não pode ser instalado ou atualizado aqui; ele se atualiza sozinho. O CC Switch se conecta a ele pelo arquivo de configuração (~/.zcode/v2/provider_config.json).",
@@ -4094,7 +4198,8 @@
     "otherInstalls": "Mais {{count}} instalação(ões)",
     "otherInstallsUpdatable": "Mais {{count}} instalação(ões), {{updatable}} podem ser atualizadas",
     "installsFound": "{{count}} instalações encontradas",
-    "grokBuildDesktopHelp": "O Grok Build Desktop se atualiza sozinho e não pode ser instalado ou desinstalado aqui. Ele compartilha a entrada Grok Build na barra lateral com o Grok Build CLI; a chave na linha do Grok Build acima controla se ele aparece. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar nele a URL e a chave de API. MCP e plugins também são sincronizados, e as Skills são compartilhadas com a CLI. Cópias não configuradas com o instalador podem mostrar \"Não detectado\"; isso não afeta a configuração."
+    "grokBuildDesktopHelp": "O Grok Build Desktop se atualiza sozinho e não pode ser instalado ou desinstalado aqui. Ele compartilha a entrada Grok Build na barra lateral com o Grok Build CLI; a chave na linha do Grok Build acima controla se ele aparece. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar nele a URL e a chave de API. MCP e plugins também são sincronizados, e as Skills são compartilhadas com a CLI. Cópias não configuradas com o instalador podem mostrar \"Não detectado\"; isso não afeta a configuração.",
+    "bundledCli": "CLI incluída"
   },
   "appPage": {
     "moreActions": "Mais ações para {{name}}",
