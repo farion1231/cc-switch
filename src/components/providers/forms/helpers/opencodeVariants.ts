@@ -1,4 +1,5 @@
 import { isPlainObject } from "@/lib/requestOverrides";
+import { OPENCODE_PRESET_MODEL_VARIANTS } from "@/config/opencodeProviderPresets";
 
 /**
  * Standard 7-level reasoning ladder for OpenAI / OpenAI-compatible gateways.
@@ -198,6 +199,44 @@ export interface OpencodeVariantProfile {
   createConfig: (level: string) => OpenCodeVariantConfig;
 }
 
+function cloneVariantConfig(
+  config: OpenCodeVariantConfig,
+): OpenCodeVariantConfig {
+  return JSON.parse(JSON.stringify(config)) as OpenCodeVariantConfig;
+}
+
+/**
+ * Looks up model-specific preset variants defined in `OPENCODE_PRESET_MODEL_VARIANTS`.
+ * Excludes `@ai-sdk/anthropic` because those legacy entries are used for OMO key
+ * discovery (`{ effort: "low" }` without `thinking` or `xhigh`), whereas the
+ * OpenCode variants editor uses `parseAnthropicThinkingTier` to emit OpenCode
+ * v2-compatible `thinking` + `effort` payloads.
+ */
+function lookupBuiltinPresetVariants(
+  npm?: string,
+  modelId?: string,
+): OpenCodeVariantsMap | null {
+  if (!npm || !modelId?.trim() || npm === "@ai-sdk/anthropic") {
+    return null;
+  }
+  const entries = OPENCODE_PRESET_MODEL_VARIANTS[npm];
+  if (!entries) return null;
+
+  const rawLower = modelId.trim().toLowerCase();
+  const strippedLower = stripProviderPrefix(modelId);
+  const matched =
+    entries.find((entry) => entry.id.toLowerCase() === rawLower) ??
+    entries.find((entry) => entry.id.toLowerCase() === strippedLower);
+  if (
+    !matched ||
+    !isOpencodeVariantsMap(matched.variants) ||
+    Object.keys(matched.variants).length === 0
+  ) {
+    return null;
+  }
+  return matched.variants;
+}
+
 /**
  * Resolves package- and model-appropriate preset levels and default payloads.
  * Packages or models without a certain schema (e.g. Bedrock, unknown custom
@@ -208,6 +247,27 @@ export function getOpencodeVariantProfile(
   npm?: string,
   modelId?: string,
 ): OpencodeVariantProfile {
+  const builtinVariants = lookupBuiltinPresetVariants(npm, modelId);
+  if (builtinVariants) {
+    const presetLevels = Object.keys(builtinVariants);
+    const packageDefaults =
+      npm === "@ai-sdk/openai"
+        ? (["none", "minimal", "low", "medium", "high", "xhigh"] as const)
+        : npm === "@ai-sdk/openai-compatible"
+          ? (["low", "medium", "high"] as const)
+          : npm === "@ai-sdk/google"
+            ? presetLevels
+            : undefined;
+    return {
+      presetLevels,
+      ...(packageDefaults ? { packageDefaults } : {}),
+      createConfig: (level) =>
+        Object.prototype.hasOwnProperty.call(builtinVariants, level)
+          ? cloneVariantConfig(builtinVariants[level])
+          : {},
+    };
+  }
+
   switch (npm) {
     case "@ai-sdk/openai":
       return {
@@ -414,10 +474,26 @@ export function fillStandardOpencodeVariants(
 }
 
 /**
+ * Checks whether a variant key is an ECMAScript array-index key (canonical
+ * integer string in `0..2^32-2`). Plain JS objects always enumerate these keys
+ * first in ascending numeric order, regardless of insertion order.
+ */
+export function isIntegerIndexVariantKey(key: string): boolean {
+  const parsed = Number(key);
+  return (
+    Number.isInteger(parsed) &&
+    parsed >= 0 &&
+    parsed < 4294967295 &&
+    String(parsed) === key
+  );
+}
+
+/**
  * Returns true only when all preset keys appear in ascending `presetLevels`
  * order AND every custom key sits strictly after all preset keys.
- * Moving a custom key before a preset key (e.g. `low, turbo, high`) returns
- * `false` so the UI displays keys in exact saved order.
+ * Moving a custom key before a preset key (e.g. `low, turbo, high`) or having
+ * integer-index keys (always enumerated first by JS objects) returns `false`
+ * so the UI displays keys in exact saved order.
  */
 export function isCanonicalVariantOrder(
   configuredKeys: readonly string[],
@@ -428,6 +504,7 @@ export function isCanonicalVariantOrder(
   for (const key of configuredKeys) {
     const rank = presetLevels.indexOf(key);
     if (rank === -1) {
+      if (isIntegerIndexVariantKey(key)) return false;
       seenCustom = true;
     } else {
       if (seenCustom || rank <= lastPresetRank) return false;
@@ -608,7 +685,73 @@ export function moveVariantKey(
   if (fromIndex === -1 || toIndex < 0 || toIndex >= entries.length) return null;
   const [moved] = entries.splice(fromIndex, 1);
   entries.splice(toIndex, 0, moved);
-  return Object.fromEntries(entries);
+  const next = Object.fromEntries(entries);
+  const nextKeys = Object.keys(next);
+  if (
+    nextKeys.length !== entries.length ||
+    nextKeys.some((nextKey, index) => nextKey !== entries[index][0])
+  ) {
+    return null;
+  }
+  return next;
+}
+
+export function canMoveVariantKey(
+  variants: OpenCodeVariantsMap,
+  key: string,
+  direction: -1 | 1,
+): boolean {
+  return moveVariantKey(variants, key, direction) !== null;
+}
+
+/**
+ * Records a variant key rename while composing transitive chains
+ * (`low -> mid` + `mid -> fast` => `low -> fast`; `low -> fast` + `fast -> low` => `{}`).
+ */
+export function recordVariantRename(
+  renames: Record<string, string> | undefined,
+  oldKey: string,
+  newKey: string,
+): Record<string, string> {
+  const next: Record<string, string> = { ...(renames ?? {}) };
+  if (!oldKey || !newKey || oldKey === newKey) {
+    return next;
+  }
+  for (const [origin, target] of Object.entries(next)) {
+    if (target === oldKey) {
+      if (origin === newKey) {
+        delete next[origin];
+      } else {
+        next[origin] = newKey;
+      }
+      return next;
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(next, oldKey)) {
+    next[oldKey] = newKey;
+  }
+  return next;
+}
+
+/**
+ * Drops stale rename hints whose target key no longer exists or whose origin key
+ * was re-added independently.
+ */
+export function pruneVariantRenames(
+  renames: Record<string, string> | undefined,
+  variants: OpenCodeVariantsMap | undefined,
+): Record<string, string> | undefined {
+  if (!renames || !variants) return undefined;
+  const next: Record<string, string> = {};
+  for (const [originKey, targetKey] of Object.entries(renames)) {
+    if (
+      Object.prototype.hasOwnProperty.call(variants, targetKey) &&
+      !Object.prototype.hasOwnProperty.call(variants, originKey)
+    ) {
+      next[originKey] = targetKey;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 export function renameVariantKey(

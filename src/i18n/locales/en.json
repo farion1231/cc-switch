@@ -2537,6 +2537,7 @@
       "defaultTag": "Default",
       "moveUp": "Move {{level}} up",
       "moveDown": "Move {{level}} down",
+      "numericOrderFixed": "Non-negative integer level names are fixed first in ascending numeric order by JSON object rules",
       "editParams": "Edit {{level}} parameters",
       "packageDefaults": "Package defaults ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (disabled)",

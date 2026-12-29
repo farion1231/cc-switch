@@ -2537,6 +2537,7 @@
       "defaultTag": "Standard",
       "moveUp": "{{level}} nach oben",
       "moveDown": "{{level}} nach unten",
+      "numericOrderFixed": "Nichtnegative ganzzahlige Stufennamen stehen gemäß JSON-Objektregeln fest am Anfang in aufsteigender Reihenfolge",
       "editParams": "Parameter für {{level}} bearbeiten",
       "packageDefaults": "Paket-Standards ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (deaktiviert)",

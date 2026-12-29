@@ -612,6 +612,92 @@ pub(crate) fn codex_managed_oauth_live_auth(
     )
 }
 
+pub(crate) fn write_opencode_live_snapshot(
+    provider: &Provider,
+    variant_renames: Option<&crate::opencode_config::OpenCodeVariantRenames>,
+) -> Result<(), AppError> {
+    // OpenCode uses additive mode - write provider to config
+    use crate::opencode_config;
+    use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
+    use serde::Deserialize;
+
+    // Native declarations may rely on a built-in definition without a package:
+    // a stored override must stay re-addable after removal from live. The UI
+    // still requires a definition for a new or renamed ID, as it does for V1.
+    let (config_to_write, format) = opencode_config::provider_fragment(
+        &provider.id,
+        &provider.settings_config,
+        provider.opencode_config_format(),
+    )?;
+    if format == OpenCodeConfigFormat::V2 {
+        return opencode_config::set_provider_with_format(
+            &provider.id,
+            config_to_write.clone(),
+            format,
+        );
+    }
+
+    // A new ID cannot inherit an existing provider's built-in definition.
+    // Check at the write boundary as well as in the UI, including old copies.
+    let has_npm = config_to_write
+        .get("npm")
+        .and_then(Value::as_str)
+        .is_some_and(|npm| !npm.trim().is_empty());
+    let has_models = config_to_write
+        .get("models")
+        .and_then(Value::as_object)
+        .is_some_and(|models| !models.is_empty());
+    if (!has_npm || !has_models) && !opencode_config::get_providers()?.contains_key(&provider.id) {
+        return Err(AppError::localized(
+            "provider.opencode.custom_definition_required",
+            "新的 OpenCode 供应商标识需要填写 npm 包和至少一个模型；只有配置中已有的同名供应商可以沿用默认定义",
+            "A new OpenCode provider ID requires an npm package and at least one model; only an existing ID in the live config may inherit defaults",
+        ));
+    }
+
+    // Validate with the existing type, but persist the original fragment:
+    // the type does not describe every OpenCode provider/model field.
+    let opencode_config_result = OpenCodeProviderConfig::deserialize(config_to_write);
+
+    match opencode_config_result {
+        Ok(_) => {
+            opencode_config::set_provider_with_format_and_renames(
+                &provider.id,
+                config_to_write.clone(),
+                format,
+                variant_renames,
+            )?;
+            log::info!("OpenCode provider '{}' written to live config", provider.id);
+        }
+        Err(e) => {
+            log::warn!(
+                "Failed to parse OpenCode provider config for '{}': {}",
+                provider.id,
+                e
+            );
+            // Only write if config looks like a valid provider fragment
+            if config_to_write.get("npm").is_some() || config_to_write.get("options").is_some() {
+                opencode_config::set_provider_with_format_and_renames(
+                    &provider.id,
+                    config_to_write.clone(),
+                    format,
+                    variant_renames,
+                )?;
+                log::info!(
+                    "OpenCode provider '{}' written as raw JSON to live config",
+                    provider.id
+                );
+            } else {
+                return Err(AppError::Message(format!(
+                    "OpenCode provider '{}' has invalid config structure for live config (must contain 'npm' or 'options')",
+                    provider.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Write live configuration snapshot for a provider
 pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
     match app_type {
@@ -657,87 +743,7 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
             ));
         }
         AppType::OpenCode => {
-            // OpenCode uses additive mode - write provider to config
-            use crate::opencode_config;
-            use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
-            use serde::Deserialize;
-
-            // Native declarations may rely on a built-in definition without a package:
-            // a stored override must stay re-addable after removal from live. The UI
-            // still requires a definition for a new or renamed ID, as it does for V1.
-            let (config_to_write, format) = opencode_config::provider_fragment(
-                &provider.id,
-                &provider.settings_config,
-                provider.opencode_config_format(),
-            )?;
-            if format == OpenCodeConfigFormat::V2 {
-                return opencode_config::set_provider_with_format(
-                    &provider.id,
-                    config_to_write.clone(),
-                    format,
-                );
-            }
-
-            // A new ID cannot inherit an existing provider's built-in definition.
-            // Check at the write boundary as well as in the UI, including old copies.
-            let has_npm = config_to_write
-                .get("npm")
-                .and_then(Value::as_str)
-                .is_some_and(|npm| !npm.trim().is_empty());
-            let has_models = config_to_write
-                .get("models")
-                .and_then(Value::as_object)
-                .is_some_and(|models| !models.is_empty());
-            if (!has_npm || !has_models)
-                && !opencode_config::get_providers()?.contains_key(&provider.id)
-            {
-                return Err(AppError::localized(
-                    "provider.opencode.custom_definition_required",
-                    "新的 OpenCode 供应商标识需要填写 npm 包和至少一个模型；只有配置中已有的同名供应商可以沿用默认定义",
-                    "A new OpenCode provider ID requires an npm package and at least one model; only an existing ID in the live config may inherit defaults",
-                ));
-            }
-
-            // Validate with the existing type, but persist the original fragment:
-            // the type does not describe every OpenCode provider/model field.
-            let opencode_config_result = OpenCodeProviderConfig::deserialize(config_to_write);
-
-            match opencode_config_result {
-                Ok(_) => {
-                    opencode_config::set_provider_with_format(
-                        &provider.id,
-                        config_to_write.clone(),
-                        format,
-                    )?;
-                    log::info!("OpenCode provider '{}' written to live config", provider.id);
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Failed to parse OpenCode provider config for '{}': {}",
-                        provider.id,
-                        e
-                    );
-                    // Only write if config looks like a valid provider fragment
-                    if config_to_write.get("npm").is_some()
-                        || config_to_write.get("options").is_some()
-                    {
-                        opencode_config::set_provider_with_format(
-                            &provider.id,
-                            config_to_write.clone(),
-                            format,
-                        )?;
-                        log::info!(
-                            "OpenCode provider '{}' written as raw JSON to live config",
-                            provider.id
-                        );
-                    } else {
-                        return Err(AppError::Message(format!(
-                            "OpenCode provider '{}' has invalid config structure for live config (must contain 'npm' or 'options')",
-                            provider.id
-                        )));
-                    }
-                }
-            }
+            return write_opencode_live_snapshot(provider, None);
         }
         AppType::OpenClaw => {
             // OpenClaw uses additive mode - write provider to config

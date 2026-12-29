@@ -5,7 +5,10 @@ use crate::provider::OpenCodeConfigFormat;
 use crate::settings::get_override_dir;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+pub(crate) type OpenCodeVariantRenames = HashMap<String, HashMap<String, String>>;
 use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
@@ -194,15 +197,24 @@ fn try_edit_config(
     resolve_path: impl FnOnce() -> Result<PathBuf, AppError>,
     edit: impl FnOnce(&mut Value) -> Result<(), AppError>,
 ) -> Result<bool, AppError> {
+    try_edit_config_with_renames(resolve_path, edit, |_, _| None)
+}
+
+fn try_edit_config_with_renames<'a>(
+    resolve_path: impl FnOnce() -> Result<PathBuf, AppError>,
+    edit: impl FnOnce(&mut Value) -> Result<(), AppError>,
+    renamed_key: impl Fn(&[String], &str) -> Option<&'a str>,
+) -> Result<bool, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
     let path = resolve_path()?;
     let mut document = OpenCodeDocument::load(&path)?;
     let mut desired = document.document.value().clone();
     edit(&mut desired)?;
-    if !document
-        .document
-        .apply_with_ordered_objects(&desired, is_ordered_opencode_object)?
-    {
+    if !document.document.apply_with_ordered_objects_and_renames(
+        &desired,
+        is_ordered_opencode_object,
+        renamed_key,
+    )? {
         return Ok(false);
     }
     document.save()?;
@@ -538,8 +550,17 @@ pub fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
 
 pub fn set_provider_with_format(
     id: &str,
+    config: Value,
+    format: OpenCodeConfigFormat,
+) -> Result<(), AppError> {
+    set_provider_with_format_and_renames(id, config, format, None)
+}
+
+pub fn set_provider_with_format_and_renames(
+    id: &str,
     mut config: Value,
     format: OpenCodeConfigFormat,
+    variant_renames: Option<&OpenCodeVariantRenames>,
 ) -> Result<(), AppError> {
     // Explicit blank display names must fall back to the model ID in both
     // formats. Leave missing/non-string names and unrelated fields untouched.
@@ -553,51 +574,70 @@ pub fn set_provider_with_format(
         }
     }
 
-    try_edit_config(get_opencode_config_path, |full_config| {
-        let key = match format {
-            OpenCodeConfigFormat::V1 => {
-                if full_config
-                    .get("providers")
-                    .and_then(|providers| providers.get(id))
-                    .is_some_and(is_native_provider)
-                {
+    try_edit_config_with_renames(
+        get_opencode_config_path,
+        |full_config| {
+            let key = match format {
+                OpenCodeConfigFormat::V1 => {
+                    if full_config
+                        .get("providers")
+                        .and_then(|providers| providers.get(id))
+                        .is_some_and(is_native_provider)
+                    {
+                        return Err(AppError::localized(
+                            "provider.opencode.native_shadows_legacy",
+                            format!("OpenCode 配置中已有原生 V2 格式的供应商「{id}」，请重新导入供应商后再编辑"),
+                            format!(
+                                "OpenCode provider '{id}' has a native V2 declaration. Reload providers before editing it."
+                            ),
+                        ));
+                    }
+                    "provider"
+                }
+                OpenCodeConfigFormat::V2 => {
+                    validate_native_provider(id, &config)?;
+                    "providers"
+                }
+            };
+
+            // 判空要连「存在但不是对象」一起算：否则写入会静默失效——界面显示添加成功而
+            // 文件里没有。provider 段是 cc-switch 的投影区，归一化不会碰用户自有的
+            // model / theme 等顶层配置；providers 是原生声明，格式有误时拒绝而不是清空。
+            match full_config.get(key) {
+                Some(Value::Object(_)) => {}
+                Some(_) if format == OpenCodeConfigFormat::V2 => {
                     return Err(AppError::localized(
-                        "provider.opencode.native_shadows_legacy",
-                        format!("OpenCode 配置中已有原生 V2 格式的供应商「{id}」，请重新导入供应商后再编辑"),
-                        format!(
-                            "OpenCode provider '{id}' has a native V2 declaration. Reload providers before editing it."
-                        ),
+                        "provider.opencode.providers_not_object",
+                        "OpenCode 配置中的 providers 必须是 JSON 对象",
+                        "OpenCode providers must be a JSON object",
                     ));
                 }
-                "provider"
+                Some(_) => {
+                    log::warn!("OpenCode 的供应商配置格式有误，将清空原有供应商配置，再保存当前供应商");
+                    full_config[key] = json!({});
+                }
+                None => full_config[key] = json!({}),
             }
-            OpenCodeConfigFormat::V2 => {
-                validate_native_provider(id, &config)?;
-                "providers"
+            full_config[key][id] = config;
+            Ok(())
+        },
+        |path, old_key| {
+            if format == OpenCodeConfigFormat::V1
+                && path.len() == 5
+                && path[0] == "provider"
+                && path[1] == id
+                && path[2] == "models"
+                && path[4] == "variants"
+            {
+                variant_renames
+                    .and_then(|by_model| by_model.get(&path[3]))
+                    .and_then(|by_key| by_key.get(old_key))
+                    .map(String::as_str)
+            } else {
+                None
             }
-        };
-
-        // 判空要连「存在但不是对象」一起算：否则写入会静默失效——界面显示添加成功而
-        // 文件里没有。provider 段是 cc-switch 的投影区，归一化不会碰用户自有的
-        // model / theme 等顶层配置；providers 是原生声明，格式有误时拒绝而不是清空。
-        match full_config.get(key) {
-            Some(Value::Object(_)) => {}
-            Some(_) if format == OpenCodeConfigFormat::V2 => {
-                return Err(AppError::localized(
-                    "provider.opencode.providers_not_object",
-                    "OpenCode 配置中的 providers 必须是 JSON 对象",
-                    "OpenCode providers must be a JSON object",
-                ));
-            }
-            Some(_) => {
-                log::warn!("OpenCode 的供应商配置格式有误，将清空原有供应商配置，再保存当前供应商");
-                full_config[key] = json!({});
-            }
-            None => full_config[key] = json!({}),
-        }
-        full_config[key][id] = config;
-        Ok(())
-    })
+        },
+    )
     .map(|_| ())
 }
 

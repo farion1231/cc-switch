@@ -2537,6 +2537,7 @@
       "defaultTag": "預設",
       "moveUp": "上移 {{level}}",
       "moveDown": "下移 {{level}}",
+      "numericOrderFixed": "非負整數檔位名稱受 JSON 物件鍵序規則限制，固定排在最前且依數值遞增",
       "editParams": "編輯 {{level}} 參數",
       "packageDefaults": "套件預設 ({{pkg}})：{{levels}}",
       "disabledOnlySummary": "{{levels}}（已停用）",

@@ -773,6 +773,15 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub opencode_config_format: Option<OpenCodeConfigFormat>,
+    /// Transient per-model variant rename hints (`modelId -> (oldVariantId -> newVariantId)`)
+    /// used during OpenCode V1 live JSONC writes to preserve comments on renamed variants even
+    /// when sibling variants share identical values. Stripped before database persistence.
+    #[serde(
+        rename = "opencodeVariantRenames",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opencode_variant_renames: Option<HashMap<String, HashMap<String, String>>>,
     /// 供应商类型标识（用于特殊供应商检测）
     /// - "github_copilot": GitHub Copilot 供应商
     #[serde(rename = "providerType", skip_serializing_if = "Option::is_none")]

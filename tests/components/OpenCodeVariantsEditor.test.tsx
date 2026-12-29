@@ -14,20 +14,25 @@ import {
 } from "../utils/testQueryClient";
 import { OpenCodeFormFields } from "@/components/providers/forms/OpenCodeFormFields";
 import { Form } from "@/components/ui/form";
+import { OPENCODE_PRESET_MODEL_VARIANTS } from "@/config/opencodeProviderPresets";
 import { providersApi } from "@/lib/api/providers";
 import { useProvidersQuery } from "@/lib/query/queries";
 import {
+  canMoveVariantKey,
   createStandardVariantConfig,
   extractVariantFields,
   fillStandardOpencodeVariants,
   getOpencodeVariantProfile,
   hasAllPresetOpencodeVariants,
   isCanonicalVariantOrder,
+  isIntegerIndexVariantKey,
   isOpencodeVariantsMap,
   moveVariantKey,
   OPENCODE_STANDARD_VARIANT_LEVELS,
   parseIncludeInput,
   patchVariantConfig,
+  pruneVariantRenames,
+  recordVariantRename,
   renameVariantKey,
   toggleOpencodeVariant,
 } from "@/components/providers/forms/helpers/opencodeVariants";
@@ -986,5 +991,163 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
       getAllSpy.mockRestore();
       getCurrentSpy.mockRestore();
     }
+  });
+
+  it.each(["MiniMax-M4", "MiniMax-M3.1-Flash"] as const)(
+    "fills %s from built-in preset variants so none stays disabled",
+    (modelId) => {
+      const preset = OPENCODE_PRESET_MODEL_VARIANTS[
+        "@ai-sdk/openai-compatible"
+      ].find((entry) => entry.id === modelId);
+      expect(preset?.variants).toBeDefined();
+
+      const filled = fillStandardOpencodeVariants(
+        undefined,
+        "@ai-sdk/openai-compatible",
+        modelId,
+      );
+      expect(filled).toEqual(preset!.variants);
+      expect(filled.none).toEqual({ disabled: true });
+
+      const onModelsChange = vi.fn();
+      renderForm({
+        npm: "@ai-sdk/openai-compatible",
+        models: { [modelId]: { name: modelId } },
+        onModelsChange,
+      });
+
+      expandFirstModel();
+      openVariantsDropdown();
+      fireEvent.click(screen.getByRole("button", { name: "Fill 6 levels" }));
+      expect(onModelsChange.mock.calls.at(-1)![0][modelId].variants).toEqual(
+        preset!.variants,
+      );
+      expect(
+        onModelsChange.mock.calls.at(-1)![0][modelId].variants.none,
+      ).toEqual({ disabled: true });
+    },
+  );
+
+  it("blocks impossible numeric-index variant moves and shows why in the dropdown", () => {
+    expect(isIntegerIndexVariantKey("0")).toBe(true);
+    expect(isIntegerIndexVariantKey("2")).toBe(true);
+    expect(isIntegerIndexVariantKey("10")).toBe(true);
+    expect(isIntegerIndexVariantKey("02")).toBe(false);
+    expect(isIntegerIndexVariantKey("-1")).toBe(false);
+    expect(isIntegerIndexVariantKey("low")).toBe(false);
+
+    const numericThree = { "2": {}, "10": {}, low: {} };
+    expect(moveVariantKey(numericThree, "2", 1)).toBeNull();
+    expect(moveVariantKey(numericThree, "10", -1)).toBeNull();
+    expect(moveVariantKey(numericThree, "10", 1)).toBeNull();
+    expect(moveVariantKey(numericThree, "low", -1)).toBeNull();
+    expect(canMoveVariantKey(numericThree, "2", 1)).toBe(false);
+
+    const numericFour = { "2": {}, "10": {}, low: {}, high: {} };
+    expect(Object.keys(moveVariantKey(numericFour, "low", 1)!)).toEqual([
+      "2",
+      "10",
+      "high",
+      "low",
+    ]);
+    expect(isCanonicalVariantOrder(["2", "low", "high"], ["low", "high"])).toBe(
+      false,
+    );
+
+    const onModelsChange = vi.fn();
+    renderForm({
+      models: {
+        "gpt-5": {
+          name: "GPT-5",
+          variants: numericFour,
+        },
+      },
+      onModelsChange,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+
+    const expectedReason =
+      "Non-negative integer level names are fixed first in ascending numeric order by JSON object rules";
+    for (const label of [
+      "Move 2 down",
+      "Move 10 up",
+      "Move 10 down",
+      "Move low up",
+    ]) {
+      const btn = screen.getByRole("button", { name: label });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute("title", expectedReason);
+    }
+
+    const moveLowDown = screen.getByRole("button", { name: "Move low down" });
+    expect(moveLowDown).toBeEnabled();
+    fireEvent.click(moveLowDown);
+    expect(
+      Object.keys(onModelsChange.mock.calls.at(-1)![0]["gpt-5"].variants),
+    ).toEqual(["2", "10", "high", "low"]);
+  });
+
+  it("tracks transitive variant renames, prunes stale entries, and reports renames on blur and close flush", () => {
+    const chain = recordVariantRename(
+      recordVariantRename(undefined, "low", "mid"),
+      "mid",
+      "fast",
+    );
+    expect(chain).toEqual({ low: "fast" });
+    expect(recordVariantRename(chain, "fast", "low")).toEqual({});
+
+    expect(pruneVariantRenames(chain, { fast: {}, high: {} })).toEqual({
+      low: "fast",
+    });
+    expect(pruneVariantRenames(chain, { low: {}, fast: {} })).toBeUndefined();
+    expect(pruneVariantRenames(chain, { high: {} })).toBeUndefined();
+
+    // Blur rename callback
+    const onModelsChange = vi.fn();
+    const onModelVariantRename = vi.fn();
+    const { props, rerender } = renderForm({
+      models: {
+        "gpt-5": {
+          name: "GPT-5",
+          variants: { low: {}, high: {} },
+        },
+      },
+      onModelsChange,
+      onModelVariantRename,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit low parameters" }),
+    );
+    const idInput = screen.getByLabelText("Variant ID");
+    fireEvent.change(idInput, { target: { value: "fast" } });
+    fireEvent.blur(idInput);
+    expect(onModelVariantRename).toHaveBeenLastCalledWith(
+      "gpt-5",
+      "low",
+      "fast",
+    );
+
+    // Close-flush rename callback
+    rerender(
+      <FormShell>
+        <OpenCodeFormFields
+          {...props}
+          models={onModelsChange.mock.calls.at(-1)![0]}
+        />
+      </FormShell>,
+    );
+    const flushedIdInput = screen.getByLabelText("Variant ID");
+    fireEvent.change(flushedIdInput, { target: { value: "quick" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onModelVariantRename).toHaveBeenLastCalledWith(
+      "gpt-5",
+      "fast",
+      "quick",
+    );
   });
 });

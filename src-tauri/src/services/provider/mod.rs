@@ -6436,6 +6436,7 @@ impl ProviderService {
             return Self::add(state, app_type, provider, false);
         }
         let mut provider = provider;
+        let _opencode_variant_renames = Self::take_opencode_variant_renames(&mut provider);
         Self::prepare_new_provider(&app_type, &mut provider)?;
         // 和切换互斥：等着的切换不能看到只存了一半的行
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
@@ -6481,6 +6482,7 @@ impl ProviderService {
         }
 
         let mut provider = provider;
+        let _opencode_variant_renames = Self::take_opencode_variant_renames(&mut provider);
         Self::prepare_new_provider(&app_type, &mut provider)?;
         // Copilot 官方卡只存行、不写文件：前端新增默认带 addToLive=true，不当错误。
         let add_to_live = add_to_live
@@ -7187,6 +7189,7 @@ impl ProviderService {
     ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         let mut provider = provider;
+        let opencode_variant_renames = Self::take_opencode_variant_renames(&mut provider);
         if app_type == AppType::Kimi {
             // Official cards come from signing in. Their models, name and notes are
             // editable; the connection stays as signed in, and no edit may turn
@@ -7405,6 +7408,7 @@ impl ProviderService {
                     &provider,
                     existing_provider.as_ref(),
                     live_config_managed,
+                    opencode_variant_renames.as_ref(),
                 )
                 .map(ProviderMutationResult::additive);
             }
@@ -7558,11 +7562,30 @@ impl ProviderService {
     /// 已托管进 live 的那家先存行、再写 opencode.json；写失败就把行恢复原样（行是本次才建的
     /// 就删掉），数据库卡片不会和 live 文件失步（同 [`Self::update_codex`] 的失败语义）。其余
     /// 只存行。
+    fn take_opencode_variant_renames(
+        provider: &mut Provider,
+    ) -> Option<crate::opencode_config::OpenCodeVariantRenames> {
+        let renames = provider
+            .meta
+            .as_mut()
+            .and_then(|meta| meta.opencode_variant_renames.take());
+        if provider
+            .meta
+            .as_ref()
+            .and_then(|meta| serde_json::to_value(meta).ok())
+            .is_some_and(|value| value.as_object().is_some_and(|obj| obj.is_empty()))
+        {
+            provider.meta = None;
+        }
+        renames
+    }
+
     fn update_opencode(
         state: &AppState,
         provider: &Provider,
         existing: Option<&Provider>,
         live_config_managed: bool,
+        variant_renames: Option<&crate::opencode_config::OpenCodeVariantRenames>,
     ) -> Result<bool, AppError> {
         let app_type = AppType::OpenCode;
         state.db.save_provider(&app_type, provider)?;
@@ -7571,7 +7594,11 @@ impl ProviderService {
         if !live_config_managed {
             return Ok(true);
         }
-        if let Err(error) = write_live_for_state(state, &app_type, provider) {
+        let write_result = match variant_renames {
+            Some(renames) => live::write_opencode_live_snapshot(provider, Some(renames)),
+            None => write_live_for_state(state, &app_type, provider),
+        };
+        if let Err(error) = write_result {
             match Self::rollback_failed_update_row(state, written.as_ref(), existing, &provider.id)
             {
                 Ok(true) => {}

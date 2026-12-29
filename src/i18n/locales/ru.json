@@ -2537,6 +2537,7 @@
       "defaultTag": "По умолч.",
       "moveUp": "Поднять {{level}}",
       "moveDown": "Опустить {{level}}",
+      "numericOrderFixed": "Неотрицательные целочисленные имена уровней по правилам JSON-объектов закреплены в начале по возрастанию",
       "editParams": "Изменить параметры {{level}}",
       "packageDefaults": "По умолчанию ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (откл.)",

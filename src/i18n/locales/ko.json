@@ -2537,6 +2537,7 @@
       "defaultTag": "기본",
       "moveUp": "{{level}} 위로 이동",
       "moveDown": "{{level}} 아래로 이동",
+      "numericOrderFixed": "음이 아닌 정수 단계 이름은 JSON 객체 키 순서 규칙에 따라 맨 앞에 오름차순으로 고정됩니다",
       "editParams": "{{level}} 매개변수 편집",
       "packageDefaults": "패키지 기본값 ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (비활성화됨)",

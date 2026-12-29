@@ -44,6 +44,7 @@ import { isPlainObject } from "@/lib/requestOverrides";
 import { cn } from "@/lib/utils";
 import { formatReasoningLevelsLabel } from "./shared/ReasoningLevelsPicker";
 import {
+  canMoveVariantKey,
   extractVariantFields,
   fillStandardOpencodeVariants,
   getOpencodeVariantProfile,
@@ -69,6 +70,7 @@ interface OpenCodeVariantsEditorProps {
   npm: string;
   variants?: OpenCodeVariantsMap;
   onChange: (variants: OpenCodeVariantsMap | undefined) => void;
+  onRenameVariant?: (oldKey: string, newKey: string) => void;
   className?: string;
 }
 
@@ -545,6 +547,7 @@ export function OpenCodeVariantsEditor({
   npm,
   variants,
   onChange,
+  onRenameVariant,
   className,
 }: OpenCodeVariantsEditorProps) {
   const { t } = useTranslation();
@@ -678,8 +681,10 @@ export function OpenCodeVariantsEditor({
   const handleRename = (oldKey: string, newKey: string): boolean => {
     const renamed = renameVariantKey(currentMap, oldKey, newKey);
     if (!renamed) return false;
+    const trimmed = newKey.trim();
     onChange(renamed);
-    setEditingKey(newKey.trim());
+    onRenameVariant?.(oldKey, trimmed);
+    setEditingKey(trimmed);
     return true;
   };
 
@@ -723,6 +728,7 @@ export function OpenCodeVariantsEditor({
     }
     onChange(next);
     if (wantsRename && trimmedKey) {
+      onRenameVariant?.(oldKey, trimmedKey);
       setEditingKey(trimmedKey);
     }
     return true;
@@ -878,6 +884,72 @@ export function OpenCodeVariantsEditor({
                       !isConfigured &&
                       entries.length === 0 &&
                       Boolean(packageDefaults?.includes(level));
+                    const atTop = configIndex <= 0;
+                    const atBottom = configIndex === configuredKeys.length - 1;
+                    const canMoveUp =
+                      isConfigured &&
+                      !atTop &&
+                      canMoveVariantKey(currentMap, level, -1);
+                    const canMoveDown =
+                      isConfigured &&
+                      !atBottom &&
+                      canMoveVariantKey(currentMap, level, 1);
+                    const moveUpBlockedByNumericOrder =
+                      isConfigured && !atTop && !canMoveUp;
+                    const moveDownBlockedByNumericOrder =
+                      isConfigured && !atBottom && !canMoveDown;
+                    const numericOrderFixedReason = t(
+                      "opencode.variants.numericOrderFixed",
+                      {
+                        defaultValue:
+                          "Non-negative integer level names are fixed first in ascending numeric order by JSON object rules",
+                      },
+                    );
+                    const moveUpButton = (
+                      <button
+                        type="button"
+                        disabled={!canMoveUp}
+                        onClick={() => handleMove(level, -1)}
+                        aria-label={t("opencode.variants.moveUp", {
+                          level,
+                          defaultValue: "Move {{level}} up",
+                        })}
+                        title={
+                          moveUpBlockedByNumericOrder
+                            ? numericOrderFixedReason
+                            : undefined
+                        }
+                        className={cn(
+                          "flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-muted hover:text-fg-1 disabled:opacity-30",
+                          moveUpBlockedByNumericOrder && "pointer-events-none",
+                        )}
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                    );
+                    const moveDownButton = (
+                      <button
+                        type="button"
+                        disabled={!canMoveDown}
+                        onClick={() => handleMove(level, 1)}
+                        aria-label={t("opencode.variants.moveDown", {
+                          level,
+                          defaultValue: "Move {{level}} down",
+                        })}
+                        title={
+                          moveDownBlockedByNumericOrder
+                            ? numericOrderFixedReason
+                            : undefined
+                        }
+                        className={cn(
+                          "flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-muted hover:text-fg-1 disabled:opacity-30",
+                          moveDownBlockedByNumericOrder &&
+                            "pointer-events-none",
+                        )}
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    );
 
                     return (
                       <div
@@ -934,32 +1006,24 @@ export function OpenCodeVariantsEditor({
                           <div className="flex shrink-0 items-center gap-0.5">
                             {configuredKeys.length > 1 && (
                               <>
-                                <button
-                                  type="button"
-                                  disabled={configIndex <= 0}
-                                  onClick={() => handleMove(level, -1)}
-                                  aria-label={t("opencode.variants.moveUp", {
-                                    level,
-                                    defaultValue: "Move {{level}} up",
-                                  })}
-                                  className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-muted hover:text-fg-1 disabled:opacity-30"
-                                >
-                                  <ArrowUp className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={
-                                    configIndex === configuredKeys.length - 1
-                                  }
-                                  onClick={() => handleMove(level, 1)}
-                                  aria-label={t("opencode.variants.moveDown", {
-                                    level,
-                                    defaultValue: "Move {{level}} down",
-                                  })}
-                                  className="flex h-6 w-6 items-center justify-center rounded text-fg-2 hover:bg-muted hover:text-fg-1 disabled:opacity-30"
-                                >
-                                  <ArrowDown className="h-3 w-3" />
-                                </button>
+                                {moveUpBlockedByNumericOrder ? (
+                                  <HoverTip content={numericOrderFixedReason}>
+                                    <span className="inline-flex">
+                                      {moveUpButton}
+                                    </span>
+                                  </HoverTip>
+                                ) : (
+                                  moveUpButton
+                                )}
+                                {moveDownBlockedByNumericOrder ? (
+                                  <HoverTip content={numericOrderFixedReason}>
+                                    <span className="inline-flex">
+                                      {moveDownButton}
+                                    </span>
+                                  </HoverTip>
+                                ) : (
+                                  moveDownButton
+                                )}
                               </>
                             )}
                             <HoverTip

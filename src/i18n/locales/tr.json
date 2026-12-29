@@ -2450,6 +2450,7 @@
       "defaultTag": "Varsayılan",
       "moveUp": "{{level}} yukarı taşı",
       "moveDown": "{{level}} aşağı taşı",
+      "numericOrderFixed": "Negatif olmayan tam sayı seviye adları, JSON nesne kuralları gereği başta sayısal artan sırada sabittir",
       "editParams": "{{level}} parametrelerini düzenle",
       "packageDefaults": "Paket varsayılanları ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (devre dışı)",

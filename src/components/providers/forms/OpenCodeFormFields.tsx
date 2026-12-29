@@ -289,6 +289,11 @@ interface OpenCodeFormFieldsProps {
   // Models
   models: Record<string, OpenCodeModel>;
   onModelsChange: (models: Record<string, OpenCodeModel>) => void;
+  onModelVariantRename?: (
+    modelKey: string,
+    oldVariantKey: string,
+    newVariantKey: string,
+  ) => void;
 
   // Extra Options
   extraOptions: Record<string, string>;
@@ -333,6 +338,7 @@ export function OpenCodeFormFields({
   onHeadersChange,
   models,
   onModelsChange,
+  onModelVariantRename,
   extraOptions,
   onExtraOptionsChange,
   required,
@@ -1099,6 +1105,13 @@ export function OpenCodeFormFields({
                                 : (rest as OpenCodeModel),
                             );
                           }}
+                          onRenameVariant={(oldVariantKey, newVariantKey) =>
+                            onModelVariantRename?.(
+                              key,
+                              oldVariantKey,
+                              newVariantKey,
+                            )
+                          }
                         />
                       )}
 

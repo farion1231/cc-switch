@@ -2537,6 +2537,7 @@
       "defaultTag": "默认",
       "moveUp": "上移 {{level}}",
       "moveDown": "下移 {{level}}",
+      "numericOrderFixed": "非负整数档位名受 JSON 对象键序规则限制，固定排在最前且按数值升序",
       "editParams": "编辑 {{level}} 参数",
       "packageDefaults": "包默认 ({{pkg}})：{{levels}}",
       "disabledOnlySummary": "{{levels}}（已禁用）",

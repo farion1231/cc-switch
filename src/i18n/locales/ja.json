@@ -2537,6 +2537,7 @@
       "defaultTag": "既定",
       "moveUp": "{{level}} を上へ移動",
       "moveDown": "{{level}} を下へ移動",
+      "numericOrderFixed": "非負整数のレベル名は JSON オブジェクトのキー順仕様により先頭に数値昇順で固定されます",
       "editParams": "{{level}} のパラメータを編集",
       "packageDefaults": "パッケージ既定 ({{pkg}}): {{levels}}",
       "disabledOnlySummary": "{{levels}} (無効)",
