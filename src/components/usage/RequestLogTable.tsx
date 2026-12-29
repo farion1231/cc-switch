@@ -518,15 +518,18 @@ export function RequestLogTable({
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
           <HoverTip
+            variant="card"
             content={
               log.reasoningEffort || tiers.speed ? (
                 <>
-                  <div>{modelTitle}</div>
+                  <div className="mb-0.5 font-semibold">{modelTitle}</div>
                   {tiers.speed && (
-                    <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                    <div className="text-fg-2">
+                      {t(`usage.${tiers.speed.kind}Mode`)}
+                    </div>
                   )}
                   {log.reasoningEffort && (
-                    <div>
+                    <div className="text-fg-2">
                       {t("usage.reasoningEffort")}: {log.reasoningEffort}
                     </div>
                   )}
@@ -629,6 +632,7 @@ export function RequestLogTable({
           )}
         >
           <HoverTip
+            variant="card"
             content={
               costNotes.length > 0 ? (
                 <>

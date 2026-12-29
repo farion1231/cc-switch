@@ -6,10 +6,13 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { isKeyboardModality } from "@/lib/inputModality";
+import { cn } from "@/lib/utils";
 
 export interface HoverTipProps {
-  /** 提示内容：说这个按钮做什么，一句短话。为空时原样渲染子元素。 */
+  /** 提示为空时原样渲染子元素。 */
   content?: React.ReactNode;
+  /** 短标签用反色胶囊，多行明细用跟随主题的卡片。 */
+  variant?: "label" | "card";
   /** 一个可聚焦的元素（按钮）；需要能接收 ref。 */
   children: React.ReactElement;
   side?: "top" | "bottom" | "left" | "right";
@@ -31,7 +34,7 @@ function keepClosedUnlessKeyboard(event: React.FocusEvent) {
 }
 
 /**
- * 全局悬停提示：移上去立即显示深色胶囊。自带 0 延迟的 Provider，放在哪里都能用。
+ * 全局悬停提示：移上去立即显示。自带 0 延迟的 Provider，放在哪里都能用。
  * 纯图标按钮一律用它报操作内容；按钮自己仍要有 aria-label。
  *
  * 只认键盘带来的聚焦：菜单 / 弹层关闭时 Radix 会把焦点还给触发按钮，
@@ -39,6 +42,7 @@ function keepClosedUnlessKeyboard(event: React.FocusEvent) {
  */
 export function HoverTip({
   content,
+  variant = "label",
   children,
   side = "bottom",
   align = "center",
@@ -56,9 +60,11 @@ export function HoverTip({
         <TooltipContent
           side={side}
           align={align}
-          className={
-            disableHoverableContent ? "pointer-events-none" : undefined
-          }
+          className={cn(
+            variant === "card" &&
+              "max-w-[min(280px,var(--radix-tooltip-content-available-width))] rounded-[8px] border border-border bg-surface py-2 font-normal text-fg-1 [overflow-wrap:anywhere]",
+            disableHoverableContent && "pointer-events-none",
+          )}
         >
           {stripEllipsis(content)}
         </TooltipContent>
