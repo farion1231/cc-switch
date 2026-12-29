@@ -734,7 +734,7 @@ export function GrokBuildProviderForm({
             <p className="text-xs text-fg-2">
               {t("grokBuild.keyFieldsHint", {
                 defaultValue:
-                  "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
+                  "默认模型和它的模型表随供应商切换；其余是全局设置，保存后对所有供应商生效。",
               })}
             </p>
             <JsonEditor
