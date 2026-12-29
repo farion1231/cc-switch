@@ -392,6 +392,7 @@ pub(crate) fn build_local_snapshot(
     // Export database to SQL string
     let sql_string = db.export_sql_string_for_sync()?;
     let db_sql = sql_string.into_bytes();
+    validate_artifact_size_limit(REMOTE_DB_SQL, db_sql.len() as u64)?;
 
     // Pack skills into deterministic ZIP
     let tmp = tempdir().map_err(|e| {
@@ -404,6 +405,10 @@ pub(crate) fn build_local_snapshot(
     })?;
     let skills_zip_path = tmp.path().join(REMOTE_SKILLS_ZIP);
     zip_skills_ssot(&skills_zip_path)?;
+    let zip_size = fs::metadata(&skills_zip_path)
+        .map_err(|e| AppError::io(&skills_zip_path, e))?
+        .len();
+    validate_artifact_size_limit(REMOTE_SKILLS_ZIP, zip_size)?;
     let skills_zip = fs::read(&skills_zip_path).map_err(|e| AppError::io(&skills_zip_path, e))?;
 
     // Build artifact map and compute hashes

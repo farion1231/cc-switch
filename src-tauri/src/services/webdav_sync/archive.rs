@@ -60,6 +60,7 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
             &mut writer,
             options,
             &mut visited,
+            &mut ArchiveSize::default(),
         )?;
     }
 
@@ -112,19 +113,7 @@ fn restore_skills_zip_with_ssot(
     let extracted = tmp.path().join("skills-extracted");
     fs::create_dir_all(&extracted).map_err(|e| AppError::io(&extracted, e))?;
 
-    if archive.len() > MAX_EXTRACT_ENTRIES {
-        return Err(localized(
-            "webdav.sync.skills_zip_too_many_entries",
-            format!(
-                "skills.zip 条目数过多（{}），上限 {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-            format!(
-                "skills.zip has too many entries ({}), limit is {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-        ));
-    }
+    validate_entry_count(archive.len())?;
 
     let mut total_bytes: u64 = 0;
     for idx in 0..archive.len() {
@@ -377,12 +366,37 @@ impl SkillsBackup {
     }
 }
 
+fn validate_entry_count(entries: usize) -> Result<(), AppError> {
+    if entries > MAX_EXTRACT_ENTRIES {
+        return Err(localized(
+            "webdav.sync.skills_zip_too_many_entries",
+            format!("skills.zip 条目数过多（{entries}），上限 {MAX_EXTRACT_ENTRIES}"),
+            format!("skills.zip has too many entries ({entries}), limit is {MAX_EXTRACT_ENTRIES}"),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ArchiveSize {
+    entries: usize,
+    bytes: u64,
+}
+
+impl ArchiveSize {
+    fn add_entry(&mut self) -> Result<(), AppError> {
+        self.entries += 1;
+        validate_entry_count(self.entries)
+    }
+}
+
 fn zip_dir_recursive(
     root: &Path,
     current: &Path,
     writer: &mut zip::ZipWriter<fs::File>,
     options: SimpleFileOptions,
     visited: &mut HashSet<PathBuf>,
+    size: &mut ArchiveSize,
 ) -> Result<(), AppError> {
     let mut entries: Vec<_> = fs::read_dir(current)
         .map_err(|e| AppError::io(current, e))?
@@ -442,6 +456,7 @@ fn zip_dir_recursive(
                 );
                 continue;
             }
+            size.add_entry()?;
             writer
                 .add_directory(format!("{rel_str}/"), options)
                 .map_err(|e| {
@@ -451,8 +466,9 @@ fn zip_dir_recursive(
                         format!("Failed to write ZIP directory entry: {e}"),
                     )
                 })?;
-            zip_dir_recursive(root, &real_path, writer, options, visited)?;
+            zip_dir_recursive(root, &real_path, writer, options, visited, size)?;
         } else {
+            size.add_entry()?;
             let file_options = regular_file_zip_options(&real_path, options)?;
             writer.start_file(&rel_str, file_options).map_err(|e| {
                 localized(
@@ -462,16 +478,13 @@ fn zip_dir_recursive(
                 )
             })?;
             let mut file = fs::File::open(&real_path).map_err(|e| AppError::io(&real_path, e))?;
-            let mut buf = Vec::new();
-            file.read_to_end(&mut buf)
-                .map_err(|e| AppError::io(&real_path, e))?;
-            writer.write_all(&buf).map_err(|e| {
-                localized(
-                    "webdav.sync.zip_write_file_failed",
-                    format!("写入 ZIP 文件内容失败: {e}"),
-                    format!("Failed to write ZIP file content: {e}"),
-                )
-            })?;
+            copy_entry_with_total_limit(
+                &mut file,
+                writer,
+                &mut size.bytes,
+                MAX_SYNC_ARTIFACT_BYTES,
+                &real_path,
+            )?;
         }
     }
     Ok(())
@@ -629,7 +642,15 @@ mod tests {
                 .last_modified_time(zip::DateTime::default());
             let mut visited = HashSet::new();
             mark_visited_dir(&root, &mut visited).unwrap();
-            zip_dir_recursive(&root, &root, &mut writer, options, &mut visited).unwrap();
+            zip_dir_recursive(
+                &root,
+                &root,
+                &mut writer,
+                options,
+                &mut visited,
+                &mut super::super::ArchiveSize::default(),
+            )
+            .unwrap();
             writer.finish().unwrap();
             zip::ZipArchive::new(fs::File::open(destination).unwrap()).unwrap()
         }
@@ -744,6 +765,31 @@ mod tests {
         let mut visited = HashSet::new();
         assert!(mark_visited_dir(&dir, &mut visited).expect("first visit"));
         assert!(!mark_visited_dir(&dir, &mut visited).expect("second visit"));
+    }
+
+    #[test]
+    fn packing_counts_directories_and_files_against_one_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("skill")).unwrap();
+        std::fs::write(root.join("skill/SKILL.md"), "a").unwrap();
+        let pack = |remaining, bytes| {
+            let mut size = super::ArchiveSize {
+                entries: super::MAX_EXTRACT_ENTRIES - remaining,
+                bytes,
+            };
+            super::zip_dir_recursive(
+                &root,
+                &root,
+                &mut zip::ZipWriter::new(tempfile::tempfile().unwrap()),
+                zip::write::SimpleFileOptions::default(),
+                &mut HashSet::new(),
+                &mut size,
+            )
+        };
+        assert!(pack(2, super::MAX_SYNC_ARTIFACT_BYTES - 1).is_ok());
+        assert!(pack(1, 0).is_err());
+        assert!(pack(2, super::MAX_SYNC_ARTIFACT_BYTES).is_err());
     }
 
     #[test]
