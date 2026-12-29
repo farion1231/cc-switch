@@ -164,7 +164,8 @@ const kimiForCodingModels = (): NonNullable<
   {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
-    contextWindow: 131072,
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）
+    contextWindow: 1048576,
     cost: { input: 0.95, output: 4, cacheRead: 0.19 },
   },
 ];
@@ -447,6 +448,33 @@ const sudoCodeUsModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     contextWindow: 272000,
     maxTokens: 128000,
     cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  },
+];
+
+const laysoModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 384000,
   },
 ];
 
@@ -1095,6 +1123,41 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      baseUrl: "https://api.layso.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "layso_ai/gpt-6.2-sol",
+        fallbacks: ["layso_ai/gpt-6.3-astra"],
+      },
+      modelCatalog: {
+        "layso_ai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "layso_ai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+        "layso_ai/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
+      },
+    },
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -1152,6 +1215,42 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "modelgo/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
         "modelgo/gpt-6-astra": { alias: "GPT-6 Astra" },
         "modelgo/deepseek-flash": { alias: "DeepSeek V4.1 Flash" },
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      baseUrl: "https://www.wahoai.com/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "wahoai/gpt-6.2-sol",
+        fallbacks: ["wahoai/gpt-6.3-astra"],
+      },
+      modelCatalog: {
+        "wahoai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "wahoai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+        "wahoai/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
       },
     },
   },
@@ -1216,8 +1315,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "grooroute/claude-sonnet-5-5": { alias: "Sonnet" },
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1790,38 +1887,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      baseUrl: "https://open.ospreyai.cn",
-      apiKey: "",
-      api: "anthropic-messages",
-      models: grooRouteProModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "ospreyai/claude-opus-5-5",
-        fallbacks: ["ospreyai/claude-sonnet-5-5"],
-      },
-      modelCatalog: {
-        "ospreyai/claude-opus-5-5": { alias: "Opus" },
-        "ospreyai/claude-sonnet-5-5": { alias: "Sonnet" },
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -1920,7 +1985,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       apiKey: "",
       api: "anthropic-messages",
       models: openModelModels(),
@@ -2578,7 +2643,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -2998,6 +3062,38 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      baseUrl: "https://deeprouter.top",
+      apiKey: "",
+      api: "anthropic-messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "deeprouter/claude-opus-5-5",
+        fallbacks: ["deeprouter/claude-sonnet-5-5"],
+      },
+      modelCatalog: {
+        "deeprouter/claude-opus-5-5": { alias: "Opus" },
+        "deeprouter/claude-sonnet-5-5": { alias: "Sonnet" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -4194,7 +4290,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -4231,7 +4326,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",

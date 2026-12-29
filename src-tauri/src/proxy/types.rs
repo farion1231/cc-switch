@@ -60,7 +60,7 @@ pub struct ProxyStatus {
 /// 活跃的代理目标信息
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveTarget {
-    pub app_type: String, // "Claude" | "Codex" | "Gemini"
+    pub app_type: String, // "claude" | "codex" | "gemini" | "grokbuild" | "agy"
     pub provider_name: String,
     pub provider_id: String,
 }
@@ -102,7 +102,7 @@ pub struct ProviderHealth {
 /// Live 配置备份记录
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveBackup {
-    /// 应用类型 (claude/codex/gemini)
+    /// 应用类型 (claude/codex/gemini/grokbuild/agy)
     pub app_type: String,
     /// 原始配置 JSON
     pub original_config: String,
@@ -110,7 +110,7 @@ pub struct LiveBackup {
     pub backed_up_at: String,
 }
 
-/// 全局代理配置（统一字段，三行镜像）
+/// 全局代理配置（统一字段，五行镜像）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalProxyConfig {
@@ -128,7 +128,7 @@ pub struct GlobalProxyConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppProxyConfig {
-    /// 应用类型 (claude/codex/gemini)
+    /// 应用类型 (claude/codex/gemini/grokbuild/agy)
     pub app_type: String,
     /// 该 app 代理启用开关
     pub enabled: bool,
@@ -285,8 +285,9 @@ pub struct CopilotOptimizerConfig {
     pub warmup_model: String,
     /// 请求前主动剥离 assistant 消息里的 thinking / redacted_thinking block
     ///
-    /// Copilot 走 OpenAI 兼容端点，thinking block 会被上游拒绝并触发 rectifier 反应式
-    /// 重试，那时第一次请求已经消耗了一次 premium quota。主动剥离避免这次浪费。
+    /// Copilot 在 OpenAI 兼容路径下，thinking block 会被上游拒绝并触发 rectifier 反应式
+    /// 重试，那时第一次请求已经消耗了一次 premium quota；主动剥离避免这次浪费（原生
+    /// Anthropic `/v1/messages` 透传路径不受此影响）。
     #[serde(default = "default_true")]
     pub strip_thinking: bool,
 }

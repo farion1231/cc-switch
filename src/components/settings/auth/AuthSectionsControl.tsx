@@ -176,12 +176,14 @@ export function AuthSectionsControl({
     () =>
       resolveAuthSections({
         visibleApps,
+        managedApps: settings?.managedApps,
         appOrder: settings?.appOrder,
         authSectionOrder: settings?.authSectionOrder,
         hiddenAuthSections: settings?.hiddenAuthSections,
       }),
     [
       visibleApps,
+      settings?.managedApps,
       settings?.appOrder,
       settings?.authSectionOrder,
       settings?.hiddenAuthSections,

@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::process::{args_run_node_script, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
+use super::process::{
+    args_run_node_script, args_start_helper, graceful_stop_timeout, ProcessTracker,
+    GRACEFUL_STOP_TIMEOUT,
+};
 use crate::app_config::AppType;
 use crate::desktop_app::{
     is_display_name_of, read_windows_uninstall_entries, windows_exe_candidates_from_uninstall,
@@ -85,6 +88,9 @@ pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> 
         AppType::Agy => crate::agy_config::desktop_launch_target()
             .filter(|path| is_application_file(path))
             .map(Target::application),
+        AppType::GrokBuild => crate::grok_desktop::desktop_launch_target()
+            .filter(|path| is_application_file(path))
+            .map(Target::application),
         _ => None,
     }
 }
@@ -133,6 +139,7 @@ pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
         AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
         AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
+        AppType::GrokBuild => true,
         _ => false,
     }
 }
@@ -164,10 +171,11 @@ pub(super) fn stop(target: &Target, app: &AppType, label: &str) -> Result<(), St
     }
 
     request_windows_close(&remaining, &mut matcher);
-    matcher.wait_for_exit(&mut remaining, GRACEFUL_STOP_TIMEOUT)?;
+    matcher.wait_for_exit(&mut remaining, graceful_stop_timeout(app))?;
     if remaining.is_empty() {
         return Ok(());
     }
+    matcher.ensure_can_terminate(app, &remaining, label)?;
 
     // Recheck the installation and each image through the handle used for termination.
     ensure_current(target, app, label)?;
@@ -691,6 +699,15 @@ impl ProcessTracker for ProcessMatcher {
             return false;
         };
         self.image_matches(handle.0)
+    }
+
+    fn is_main_process(&mut self, pid: u32) -> bool {
+        use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+        // Unreadable arguments count as the app itself, so it is not terminated by mistake.
+        OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid).is_some_and(|handle| {
+            !process_args(handle.0)
+                .is_some_and(|args| args_start_helper(args.iter().map(|arg| arg.as_bytes())))
+        })
     }
 }
 

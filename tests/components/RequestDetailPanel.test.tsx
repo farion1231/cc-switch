@@ -56,6 +56,26 @@ const renderWith = (request: RequestLog) => {
 };
 
 describe("RequestDetailPanel", () => {
+  it("shows the stream error without presenting absent usage as free", () => {
+    renderWith(
+      log({
+        appType: "agy",
+        requestId: "agy:s:1",
+        statusCode: 429,
+        errorMessage: "HTTP 200 / SSE 429",
+        inputTokens: 0,
+        freshInputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: "0",
+      }),
+    );
+    expect(screen.getByText("HTTP 200 / SSE 429")).toBeInTheDocument();
+    expect(screen.getAllByText("common.unknown")).toHaveLength(2);
+    expect(screen.queryByText("usage.freshInput")).not.toBeInTheDocument();
+  });
+
   it("copies the full request ID even when the row truncates it", async () => {
     const longId =
       "resp_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -99,6 +119,25 @@ describe("RequestDetailPanel", () => {
       "usage.longContextRate",
     );
     expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
+  });
+
+  it("shows Ultrafast with the rate it was priced at", () => {
+    renderWith(
+      log({
+        appType: "codex",
+        costMultiplier: "2.4",
+        pricingTier: "ultrafast_x3,long_context",
+      }),
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling;
+    expect(value("usage.ultrafastMode")).toHaveTextContent("×3");
+    expect(value("usage.costMultiplier")).toHaveTextContent(/^×0\.8$/);
+    expect(value("usage.longContext")).toBeInTheDocument();
+    expect(screen.queryByText("usage.fastMode")).toBeNull();
+    expect(
+      screen.getByRole("img", { name: "usage.ultrafastMode" }),
+    ).toBeInTheDocument();
   });
 
   it("shows Fast alone without a multiplier row when the provider adds none", () => {
@@ -169,29 +208,30 @@ describe("RequestDetailPanel", () => {
     expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
   });
 
-  it.each(["codex_session", "kimi_session"])(
-    "shows the estimated first token for %s",
-    (dataSource) => {
-      renderWith(
-        log({
-          dataSource,
-          firstTokenMs: 3_300,
-          outputTokens: 1_800,
-          latencyMs: 20_000,
-        }),
-      );
+  it.each([
+    // 1800 / (20 − 3.3) s
+    ["codex_session", 108],
+    // 首字口径没核实过的来源仍按整段耗时：1800 / 20 s
+    ["kimi_session", 90],
+  ])("shows the estimated first token for %s", (dataSource, speed) => {
+    renderWith(
+      log({
+        dataSource,
+        firstTokenMs: 3_300,
+        outputTokens: 1_800,
+        latencyMs: 20_000,
+      }),
+    );
 
-      expect(
-        screen.getByText("usage.detail.firstTokenEstimated"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("3.3s")).toBeInTheDocument();
-      // 速度仍按整段耗时估
-      expect(
-        screen.getByText("usage.speedEstimatedValue:90"),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
-    },
-  );
+    expect(
+      screen.getByText("usage.detail.firstTokenEstimated"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3.3s")).toBeInTheDocument();
+    expect(
+      screen.getByText(`usage.speedEstimatedValue:${speed}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
+  });
 
   it("shows Kimi's actual model and first token while keeping the short-output speed threshold", () => {
     renderWith(
@@ -299,5 +339,147 @@ describe("RequestDetailPanel", () => {
 
     expect(screen.getByText("usage.requestNotFound")).toBeInTheDocument();
     expect(screen.queryByText("usage.requestLoadFailed")).toBeNull();
+  });
+
+  it("renders unpriced as a clickable entry with billing model precedence", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "claude-sonnet-4-6",
+        pricingModel: "kimi/kimi-1218-preview",
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "usage.unpriced" });
+    fireEvent.click(button);
+    expect(onAddPricing).toHaveBeenCalledWith("kimi/kimi-1218-preview");
+  });
+
+  it("falls back to requestModel only when model and pricingModel are placeholders", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "unknown",
+        requestModel: "qwen3:32b",
+        pricingModel: undefined,
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "usage.unpriced" }));
+    expect(onAddPricing).toHaveBeenCalledWith("qwen3:32b");
+  });
+
+  it("keeps unpriced non-clickable for placeholder-only models, without callback, or when priced", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "unknown",
+        requestModel: "null",
+        pricingModel: "",
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    const { rerender } = render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.getByText("usage.unpriced")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "custom-model", totalCostUsd: "0" }),
+      isLoading: false,
+    });
+    rerender(<RequestDetailPanel requestId="req_1" onClose={vi.fn()} />);
+    expect(screen.getByText("usage.unpriced")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "claude-opus-5-5", totalCostUsd: "0.0670" }),
+      isLoading: false,
+    });
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+    expect(screen.getByText("$0.0670")).toBeInTheDocument();
+  });
+
+  it("suspends without closing and restores SheetBody scroll position on resume", () => {
+    const onClose = vi.fn();
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "kimi/kimi-1218-preview", totalCostUsd: "0" }),
+      isLoading: false,
+    });
+    const { rerender } = render(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended={false}
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "usage.unpriced" });
+    const body = button.closest(".overflow-y-auto") as HTMLDivElement;
+    expect(body).not.toBeNull();
+    body.scrollTop = 240;
+
+    fireEvent.click(button);
+    expect(onAddPricing).toHaveBeenCalledWith("kimi/kimi-1218-preview");
+
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.queryByText("usage.requestDetail")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended={false}
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    const restoredButton = screen.getByRole("button", {
+      name: "usage.unpriced",
+    });
+    const restoredBody = restoredButton.closest(
+      ".overflow-y-auto",
+    ) as HTMLDivElement;
+    expect(restoredBody.scrollTop).toBe(240);
   });
 });

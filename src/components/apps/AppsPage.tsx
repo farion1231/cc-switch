@@ -44,15 +44,20 @@ import {
   Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
+import { APP_IDS } from "@/config/appSpecs";
 import { providersApi } from "@/lib/api/providers";
-import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import {
+  CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+  CONFIGURED_APPS_QUERY_KEY,
+} from "@/lib/query/queries";
 import type {
   DesktopAppStatus,
   InstallMethod,
   ToolInstallation,
   ToolInstallationReport,
 } from "@/lib/api/settings";
-import { orderAppIds } from "@/config/appConfig";
+import type { Settings } from "@/types";
+import { isAppManaged, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
@@ -127,7 +132,7 @@ import {
   type ToolName,
 } from "./useToolManagement";
 
-// WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
+// WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
@@ -202,8 +207,9 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 }
 
 /**
- * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 在侧栏显示的开关 + 「⋯」菜单（卸载）。
- * 隐藏一个应用只影响界面（侧栏、MCP / Skills 的列、提示词和会话的下拉），配置照常同步。
+ * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 + 启用开关 + 「⋯」菜单（卸载）。
+ * 停用一个应用：它从界面和托盘消失，后端也不再读写它的客户端文件（`settingsApi.setAppManaged`）。
+ * 应用页头菜单里的「在侧栏隐藏」是另一回事：只影响界面，配置照常同步。
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
@@ -211,6 +217,7 @@ export function AppsPage() {
     {},
   );
   const [desktopInstalling, setDesktopInstalling] = useState(false);
+  const queryClient = useQueryClient();
   const { settings, updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
     loadMetadata: false,
@@ -371,12 +378,30 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+    refetch: refetchGrokBuildDesktopStatus,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const {
     data: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
     refetch: refetchDshDesktopStatus,
   } = useQuery({
     queryKey: ["dsh-desktop-status"],
     queryFn: () => settingsApi.getDshDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
     staleTime: 30_000,
   });
 
@@ -469,10 +494,14 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  const setVisible = (app: AppId, visible: boolean) => {
-    if (!settings) return;
-    // 至少留一个应用在侧栏
-    if (!visible && visibleCount <= 1) return;
+  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
+
+  const buildVisibilityPatch = (
+    app: AppId,
+    visible: boolean,
+    managedApps: Settings["managedApps"],
+  ) => {
+    if (!settings) return null;
     const {
       visibleApps: next,
       manualVisibleApps: nextManual,
@@ -482,6 +511,7 @@ export function AppsPage() {
       visible,
       savedVisibleApps: settings.visibleApps,
       effectiveVisibleApps: visibleApps,
+      managedApps,
       manualVisibleApps: settings.manualVisibleApps,
       orderedApps,
       installedApps,
@@ -493,31 +523,170 @@ export function AppsPage() {
     const includeAutoHidden =
       hasInstalledGrouping &&
       !areStringListsEqual(settings.autoHiddenApps, nextAutoHidden);
-    const updates = {
-      visibleApps: next,
-      ...(includeManual ? { manualVisibleApps: nextManual } : {}),
-      ...(includeAutoHidden ? { autoHiddenApps: nextAutoHidden } : {}),
+    return {
+      updates: {
+        visibleApps: next,
+        ...(includeManual ? { manualVisibleApps: nextManual } : {}),
+        ...(includeAutoHidden ? { autoHiddenApps: nextAutoHidden } : {}),
+      },
+      previous: {
+        visibleApps: settings.visibleApps,
+        ...(includeManual
+          ? { manualVisibleApps: settings.manualVisibleApps }
+          : {}),
+        ...(includeAutoHidden
+          ? { autoHiddenApps: settings.autoHiddenApps }
+          : {}),
+      },
     };
-    const previous = {
-      visibleApps: settings.visibleApps,
-      ...(includeManual
-        ? { manualVisibleApps: settings.manualVisibleApps }
-        : {}),
-      ...(includeAutoHidden ? { autoHiddenApps: settings.autoHiddenApps } : {}),
-    };
-    updateSettings(updates);
-    void autoSaveSettings(updates).catch(() => updateSettings(previous));
   };
 
-  const visibilitySwitch = (app: AppId) => (
-    <Switch
-      size="sm"
-      checked={visibleApps[app]}
-      disabled={!settings || (visibleApps[app] && visibleCount <= 1)}
-      onCheckedChange={(checked) => setVisible(app, checked)}
-      aria-label={t("appsPage.showInSidebar", { name: APP_DISPLAY_NAME[app] })}
-    />
-  );
+  const handleToggleApp = async (app: AppId, nextChecked: boolean) => {
+    if (!settings || togglingApp) return;
+    // 至少留一个应用在侧栏
+    if (!nextChecked && visibleApps[app] && visibleCount <= 1) return;
+    const name = APP_DISPLAY_NAME[app];
+    const wasManaged = isAppManaged(settings, app);
+    const protectedApp =
+      installedApps.includes(app) || configuredApps.includes(app);
+    const previousManaged = settings.managedApps;
+    const currentManaged = previousManaged ?? [...APP_IDS];
+
+    if (!nextChecked) {
+      if (wasManaged) {
+        const hasManualEntry = Boolean(
+          settings.manualVisibleApps?.includes(app),
+        );
+        const remainingManual = hasManualEntry
+          ? settings.manualVisibleApps?.filter((id) => id !== app)
+          : undefined;
+        const nextManual =
+          remainingManual && remainingManual.length > 0
+            ? remainingManual
+            : undefined;
+        const manualUpdate = hasManualEntry
+          ? { manualVisibleApps: nextManual }
+          : {};
+        const manualRollback = hasManualEntry
+          ? { manualVisibleApps: settings.manualVisibleApps }
+          : {};
+        updateSettings({
+          managedApps: currentManaged.filter((id) => id !== app),
+          ...manualUpdate,
+        });
+        setTogglingApp(app);
+        try {
+          const result = await settingsApi.setAppManaged(app, false);
+          if (hasManualEntry) {
+            await autoSaveSettings(manualUpdate);
+          }
+          // 设置里的名单变了；会话列表只扫启用的应用，名单变了也要重扫
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["settings"] }),
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+            queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+            queryClient.invalidateQueries({
+              queryKey: CONFIGURED_APPS_QUERY_KEY,
+            }),
+          ]);
+          if (!result.changed) return;
+          toast.success(t("appsPage.appDisabled", { name }), {
+            description: result.exitedRouteMode
+              ? t("appsPage.appDisabledRouteDesc")
+              : t("appsPage.appDisabledDesc"),
+          });
+        } catch (error) {
+          updateSettings({ managedApps: previousManaged, ...manualRollback });
+          toast.error(t("settings.saveFailedGeneric"), {
+            description: extractErrorMessage(error) || undefined,
+          });
+        } finally {
+          setTogglingApp(null);
+        }
+        return;
+      }
+
+      const patch = buildVisibilityPatch(app, false, settings.managedApps);
+      if (!patch) return;
+      updateSettings(patch.updates);
+      void autoSaveSettings(patch.updates).catch(() =>
+        updateSettings(patch.previous),
+      );
+      return;
+    }
+
+    const needsVisibilitySave =
+      settings.visibleApps?.[app] === false ||
+      (hasInstalledGrouping ? !protectedApp : false);
+
+    if (!wasManaged) {
+      const nextManaged = [...currentManaged, app];
+      const patch = needsVisibilitySave
+        ? buildVisibilityPatch(app, true, nextManaged)
+        : null;
+      updateSettings({
+        managedApps: nextManaged,
+        ...(patch?.updates ?? {}),
+      });
+      setTogglingApp(app);
+      try {
+        const result = await settingsApi.setAppManaged(app, true);
+        if (patch) {
+          await autoSaveSettings(patch.updates);
+        }
+        // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
+        // 会话列表只扫启用的应用，名单变了也要重扫
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["providers"] }),
+          queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+          queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+          queryClient.invalidateQueries({
+            queryKey: CONFIGURED_APPS_QUERY_KEY,
+          }),
+        ]);
+        if (!result.changed) return;
+        toast.success(t("appsPage.appEnabled", { name }));
+      } catch (error) {
+        updateSettings({
+          managedApps: previousManaged,
+          ...(patch?.previous ?? {}),
+        });
+        toast.error(t("settings.saveFailedGeneric"), {
+          description: extractErrorMessage(error) || undefined,
+        });
+      } finally {
+        setTogglingApp(null);
+      }
+      return;
+    }
+
+    const patch = buildVisibilityPatch(app, true, settings.managedApps);
+    if (!patch) return;
+    updateSettings(patch.updates);
+    void autoSaveSettings(patch.updates).catch(() =>
+      updateSettings(patch.previous),
+    );
+  };
+
+  const visibilitySwitch = (app: AppId) => {
+    const name = APP_DISPLAY_NAME[app];
+    const checked = visibleApps[app];
+    return (
+      <Switch
+        size="sm"
+        checked={checked}
+        disabled={
+          !settings || togglingApp !== null || (checked && visibleCount <= 1)
+        }
+        onCheckedChange={(nextChecked) =>
+          void handleToggleApp(app, nextChecked)
+        }
+        aria-label={t("appsPage.enableApp", { name })}
+      />
+    );
+  };
 
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
   // 检查完再一次性更新，免得「全部升级」闪没又出现、数字逐个跳。
@@ -583,7 +752,7 @@ export function AppsPage() {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh";
+    app: "agy" | "dsh" | "opencode" | "grokbuild";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -661,6 +830,22 @@ export function AppsPage() {
     helpKey: "appsPage.dshDesktopHelp",
     status: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+  });
+
+  const grokBuildDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "grokbuild",
+    title: "Grok Build Desktop",
+    helpKey: "appsPage.grokBuildDesktopHelp",
+    status: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -792,7 +977,15 @@ export function AppsPage() {
               : row.tool === "dsh" &&
                   (section !== "installed" || dshDesktopStatus?.installed)
                 ? dshDesktopSubRow
-                : undefined
+                : row.tool === "opencode" &&
+                    (section !== "installed" ||
+                      opencodeDesktopStatus?.installed)
+                  ? opencodeDesktopSubRow
+                  : row.tool === "grok" &&
+                      (section !== "installed" ||
+                        grokBuildDesktopStatus?.installed)
+                    ? grokBuildDesktopSubRow
+                    : undefined
         }
       />
     );
@@ -854,6 +1047,8 @@ export function AppsPage() {
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
+                  refetchGrokBuildDesktopStatus(),
                 ])
               }
             >
@@ -1032,6 +1227,7 @@ export function AppsPage() {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
+              pendingToolVersionRequests: tools.pendingToolVersionRequests,
             });
             // 桌面版装在本机，说明不了 WSL 里装没装
             if (
@@ -1258,6 +1454,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1371,8 +1568,9 @@ function ToolRow({
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = isToolPresent(info, nativeReport);
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1454,12 +1652,13 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionError ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
       : showManualUpdate
         ? "manual-update"
-        : reportUnmanaged
+        : reportUnmanaged && (tool !== "step" || installed)
           ? null
           : !installed
             ? "install"
@@ -1693,6 +1892,10 @@ function ToolRow({
         </div>
       )}
     </div>
+  ) : detectionError ? (
+    <span className="text-caption text-warning-text">
+      {t("appsPage.detectionFailed")}
+    </span>
   ) : installed ? (
     <span className="text-caption text-fg-2">
       {t("appsPage.detectedInstalled")}
@@ -1783,12 +1986,10 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading &&
-    (!desktopManaged || broken) &&
-    !info?.version &&
-    info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const loadingDetails = expanded && installationUpdates.isFetching;
@@ -1798,6 +1999,14 @@ function ToolRow({
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
   const otherInstalls = Math.max(0, rows.length - 1);
+  // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
+  const otherUpdatable = checkIndependentUpdates
+    ? rows.filter(
+        ({ path }) =>
+          path !== shownPath &&
+          availableInstallationUpdate(detailsByPath.get(path)),
+      ).length
+    : 0;
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1853,7 +2062,12 @@ function ToolRow({
           aria-controls={expanded ? installationPanelId : undefined}
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
         >
-          {t("appsPage.otherInstalls", { count: otherInstalls })}
+          {otherUpdatable > 0
+            ? t("appsPage.otherInstallsUpdatable", {
+                count: otherInstalls,
+                updatable: otherUpdatable,
+              })
+            : t("appsPage.otherInstalls", { count: otherInstalls })}
           <ChevronDown
             className={cn(
               "h-3 w-3 transition-transform",
@@ -1872,6 +2086,10 @@ function ToolRow({
         </span>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : null;
 
   const installationGroups = [
@@ -2139,7 +2357,18 @@ function ToolRow({
       meta={rowMeta}
       version={version}
       action={
-        repairPlan && !actionButton ? (
+        detectionError && !isBusy && !isVersionLoading ? (
+          <HoverTip content={t("common.retry")}>
+            <Button
+              variant="neutral"
+              size="icon-compact"
+              onClick={() => void tools.retryToolDetection(tool)}
+              aria-label={t("common.retry")}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </HoverTip>
+        ) : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"

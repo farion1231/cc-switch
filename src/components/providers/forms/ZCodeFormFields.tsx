@@ -46,7 +46,7 @@ interface ZCodeFormFieldsProps {
   kind: string;
   onKindChange: (value: string) => void;
 
-  // Provider display name (config.json provider.<id>.name)
+  // Provider display name (~/.zcode/v2/provider_config.json)
   name: string;
   onNameChange: (value: string) => void;
 
@@ -352,7 +352,7 @@ export function ZCodeFormFields({
         <p className="text-xs text-muted-foreground">
           {t("zcode.providerNameHint", {
             defaultValue:
-              "Optional display name stored in config.json. Defaults to the provider key if left empty.",
+              "Optional display name stored in provider_config.json. Defaults to the provider key if left empty.",
           })}
         </p>
       </div>

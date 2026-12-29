@@ -206,6 +206,24 @@ const aiCodingModels = (): HermesModel[] => [
   },
 ];
 
+const laysoModels = (): HermesModel[] => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    context_length: 272000,
+  },
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    context_length: 272000,
+  },
+  {
+    id: "deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    context_length: 1000000,
+  },
+];
+
 const subRouterModels = (): HermesModel[] => [
   { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 272000 },
   { id: "gpt-6-astra", name: "GPT-6 Astra", context_length: 272000 },
@@ -535,6 +553,27 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "layso_ai",
+      base_url: "https://api.layso.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    suggestedDefaults: {
+      model: { default: "gpt-6.2-sol", provider: "layso_ai" },
+    },
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -561,6 +600,28 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "modelgo",
     suggestedDefaults: {
       model: { default: "gpt-6.2-sol", provider: "modelgo" },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "wahoai",
+      base_url: "https://www.wahoai.com/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+    suggestedDefaults: {
+      model: { default: "gpt-6.2-sol", provider: "wahoai" },
     },
   },
   {
@@ -597,8 +658,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     suggestedDefaults: {
       model: { default: "claude-opus-5-5", provider: "grooroute_pro" },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -825,25 +884,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      name: "ospreyai",
-      base_url: "https://open.ospreyai.cn",
-      api_key: "",
-      api_mode: "anthropic_messages",
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    suggestedDefaults: {
-      model: { default: "claude-opus-5-5", provider: "ospreyai" },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -896,7 +936,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "apikeyfun",
-      base_url: "https://api.apikey.fan",
+      base_url: "https://ai.api.tm",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -1327,7 +1367,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     suggestedDefaults: {
       model: { default: "gpt-6.2-sol", provider: "ccsub" },
@@ -1575,6 +1614,25 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "deeprouter",
+      base_url: "https://deeprouter.top",
+      api_key: "",
+      api_mode: "anthropic_messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    suggestedDefaults: {
+      model: { default: "claude-opus-5-5", provider: "deeprouter" },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -2292,7 +2350,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     suggestedDefaults: {
       model: { default: "step-5", provider: "stepfun" },
     },

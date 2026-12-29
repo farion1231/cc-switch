@@ -14,7 +14,7 @@ agy 自己只讲两种上游协议（genai、OpenAI Chat），代理里这两条
 | 代理要不要转格式 | 按上游 `apiFormat` 转 | 同 Claude | **不转**：只路由给同协议的上游 |
 | 什么时候读配置 | 每次启动 | 只在启动时 | CLI 每次启动；**桌面版只在启动时** |
 | 官方登录能不能走路由 | Codex 能（带自己的登录） | 不能 | **不能**：按用户协议，官方订阅不能加入路由和聚合；agy 的官方登录也走 Google 内部接口，CC Switch 不冒充客户端（红线） |
-| 运行中改推理强度 | 能 | 能 | 单个网关模型不能，`/effort` 报不可调；路由和聚合下靠推理强度变体切（见下）；直连只有 Gemini 4 能切，见「直连的思考档位」 |
+| 运行中改推理强度 | 能 | 能 | 单个网关模型不能，`/effort` 报不可调；路由和聚合下靠推理强度变体切（见下）；直连只有 Gemini 4、`gemini-helium` 和 `gemini-3.8-flash` 能切，见「直连的思考档位」 |
 | 退出 CC Switch | 分离 | 不分离 | **分离**（理由见下） |
 
 ## 路由模式
@@ -157,7 +157,7 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 
 ## 推理强度锁定（路由 / 聚合专属）
 
-上次的结论：直连下没法锁，agy 不解析 id 后缀，网关模型运行中也不能调（Gemini 4 除外，见「直连的思考档位」）。经过代理就可以：
+上次的结论：直连下没法锁，agy 不解析 id 后缀，网关模型运行中也不能调（Gemini 4、`gemini-helium` 和 `gemini-3.8-flash` 除外，见「直连的思考档位」）。经过代理就可以：
 
 - 模型选项里加“推理强度”档位，选了就发布成变体，比如 `gemini-4-argon@effort-high`（聚合下是 `ccs-packy--gemini-4-argon@effort-high`），显示名 `Gemini 4 Argon (High)`。`@` 段是 CC Switch 保留的，不会和中转自己认的 `-high` 后缀真名冲突；也不用 `:`，genai 路径里 `:` 后面是方法名。2026-12-07 前发布的是 `@high`，agy CLI 的 `/effort` 不认，所以改成以 `-<档位>` 结尾；代理和用量导入仍认旧写法。下文 11 月的实测记录里是旧写法。
 - 代理收到带 `@effort-<档位>` 的模型：去掉标记得到上游模型名，再按协议**覆盖**强度：
@@ -205,6 +205,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 - 同一模型的几档会归成一组：CLI 的 `/effort` 按 ID 结尾的 `-<档位>` 归组，不看显示名；桌面版的子菜单按显示名 `<主干> (<档位>)` 归组。
 - 内置目录里的 `gemini-4-{argon,carbon,hydrogen,neon}-{low,medium,high}`：agy 发请求时去掉后缀、发真正的强度（genai `thinkingLevel`，openai `reasoning_effort`），填了自定义显示名、上下文也一样。CLI 逐档测过；桌面版两种协议都测过，Neon 逐档，Argon 测了 genai 的 Low / Medium 和 openai 的 Low / High，Hydrogen 测了 Low 和 xhigh，Carbon 只测了 Low。
 - 真实中转（PackyCode，genai，agy CLI 直连，同一道题的思考 token）：Hydrogen low 3057～3481、medium 3366、high 8195～8428、xhigh 19304；Neon low 2980～3363、medium 6781、high 9258～12504、xhigh 19940；Carbon low 0～3044、medium 3624、high 19232。Argon 当时没有可用渠道，没测。`-xhigh` 只有 Hydrogen / Neon 认，而且只有 genai 发 `XHIGH`，openai 不带强度。
+- `gemini-helium` 和 `gemini-3.8-flash`（2026-12-27，agy CLI 1.6.4，本地模拟网关逐档测过，桌面版只核对了内置目录）：两种协议的 low / medium / high 都会去掉后缀、带上强度。`-xhigh` 只有 genai 下的 Helium 能用。`gemini-4-helium` 这种写法 agy 不认，后缀会原样发出去。
 - 其他模型（DeepSeek、Claude、GPT）的后缀原样发给上游，仍要靠路由。`gemini-3.5-flash-*`、`gemini-3.1-pro-*` 发出去的模型名或强度不对，不能按名字前缀放行。
 
 实现：`models_block` 直连时按 `direct_effort_levels` 发布 `<模型>-<档位>`，没填显示名就不写（agy 用内置的名字）。名单外的模型、直连用不了的档位照写原模型。

@@ -462,27 +462,6 @@ const grooRouteProModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
-const claudeDashIdModels = (): OpenCodeProviderConfig["models"] => ({
-  "claude-fable-5-1": {
-    name: "Claude Fable 5.1",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-opus-5-5": {
-    name: "Claude Opus 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-sonnet-5-5": {
-    name: "Claude Sonnet 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-});
-
 const api88Models = (): OpenCodeProviderConfig["models"] => ({
   "claude-opus-5-5": {
     name: "Claude Opus 5.5",
@@ -545,6 +524,27 @@ const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
     name: "GPT-6 Astra",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const laysoModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6.3-astra": {
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 384000 },
     modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
@@ -1063,6 +1063,34 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "LAYSO AI",
+      options: {
+        baseURL: "https://api.layso.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -1091,6 +1119,35 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "WahoAI",
+      options: {
+        baseURL: "https://www.wahoai.com/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -1147,8 +1204,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1508,32 +1563,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "OspreyAI",
-      options: {
-        baseURL: "https://open.ospreyai.cn/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -1613,7 +1642,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "APIKEY.FUN",
       options: {
-        baseURL: "https://api.apikey.fan/v1",
+        baseURL: "https://ai.api.tm/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -2013,7 +2042,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -2418,6 +2446,32 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      npm: "@ai-sdk/anthropic",
+      name: "DeepRouter",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -3174,7 +3228,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3206,7 +3259,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3251,7 +3303,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -3670,7 +3721,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "OpenCode Go",
       options: {
-        baseURL: "https://opencode.ai/zen/go/v1",
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "",
         setCacheKey: true,
       },

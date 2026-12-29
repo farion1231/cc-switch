@@ -258,4 +258,43 @@ describe("useVisibleApps helpers", () => {
     });
     expect(APP_IDS.every((app) => resolved[app] === false)).toBe(true);
   });
+
+  it("masks out disabled apps even when installed, configured, or manually visible, and excludes them from autoHiddenApps and fallback", () => {
+    const installed: AppId[] = ["claude", "codex"];
+    const orderedApps = makeOrdered(installed);
+    const resolved = resolveVisibleApps({
+      visibleApps: DEFAULT_VISIBLE_APPS,
+      managedApps: ["codex", "pi"],
+      manualVisibleApps: ["claude", "gemini", "pi"],
+      orderedApps,
+      installedApps: installed,
+      configuredApps: ["gemini"],
+      hasInstalledGrouping: true,
+    });
+
+    expect(resolved.claude).toBe(false);
+    expect(resolved.gemini).toBe(false);
+    expect(resolved.codex).toBe(true);
+    expect(resolved.pi).toBe(true);
+
+    const autoHidden = computeAutoHiddenApps(
+      DEFAULT_VISIBLE_APPS,
+      resolved,
+      true,
+      ["codex", "pi"],
+    );
+    // Disabled apps must not appear in autoHiddenApps.
+    expect(autoHidden).toBeUndefined();
+
+    // With 0 installed apps, fallback chooses the first enabled app in orderedApps.
+    const fallback = resolveVisibleApps({
+      visibleApps: DEFAULT_VISIBLE_APPS,
+      managedApps: ["pi", "gemini"],
+      orderedApps: ["claude", "codex", "gemini", "pi"],
+      installedApps: [],
+      configuredApps: [],
+      hasInstalledGrouping: true,
+    });
+    expect(APP_IDS.filter((app) => fallback[app])).toEqual(["gemini"]);
+  });
 });

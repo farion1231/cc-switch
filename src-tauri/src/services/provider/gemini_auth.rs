@@ -26,7 +26,7 @@ const PACKYCODE_KEYWORDS: [&str; 3] = ["packycode", "packyapi", "packy"];
 
 /// Detect Gemini provider authentication type
 ///
-/// One-time detection to avoid repeated calls to `is_packycode_gemini` and `is_google_official_gemini`.
+/// One-time detection for Google Official vs PackyCode vs generic Gemini providers.
 ///
 /// # Returns
 ///

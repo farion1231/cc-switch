@@ -21,6 +21,7 @@ use crate::app_config::AppType;
 use crate::database::Profile;
 use crate::error::AppError;
 use crate::prompt::Prompt;
+use crate::scope::Feature;
 use crate::services::{McpService, PromptService, ProviderService, SkillService};
 use crate::store::AppState;
 
@@ -142,7 +143,10 @@ pub struct ProfilePayload {
 impl ProfilePayload {
     /// 用另一份快照覆盖本载荷中某分组的槽位，其余分组原样保留
     /// （"以当前状态更新"只更新发起页所属分组，避免把别的应用
-    /// 正处于其他项目的状态串进来）
+    /// 正处于其他项目的状态串进来）。
+    ///
+    /// MCP / Skills / 提示词拍到的是 None 时保留原值：功能关着没拍（见
+    /// [`ProfileService::snapshot_current`]），项目里存的那份不能跟着丢。
     pub fn merge_scope_from(&mut self, other: &ProfilePayload, scope: ProfileScope) {
         for app in scope.apps() {
             if let (Some(dst), Some(src)) = (self.providers.get_mut(app), other.providers.get(app))
@@ -150,13 +154,19 @@ impl ProfilePayload {
                 *dst = src.clone();
             }
             if let (Some(dst), Some(src)) = (self.mcp.get_mut(app), other.mcp.get(app)) {
-                *dst = src.clone();
+                if src.is_some() {
+                    *dst = src.clone();
+                }
             }
             if let (Some(dst), Some(src)) = (self.skills.get_mut(app), other.skills.get(app)) {
-                *dst = src.clone();
+                if src.is_some() {
+                    *dst = src.clone();
+                }
             }
             if let (Some(dst), Some(src)) = (self.prompts.get_mut(app), other.prompts.get(app)) {
-                *dst = src.clone();
+                if src.is_some() {
+                    *dst = src.clone();
+                }
             }
         }
     }
@@ -200,7 +210,9 @@ fn plan_toggles(
 pub struct ProfileService;
 
 impl ProfileService {
-    /// 抓取分组内应用的当前配置状态生成快照（组外槽位保持默认值）
+    /// 抓取分组内应用的当前配置状态生成快照（组外槽位保持默认值）。
+    ///
+    /// 关掉的功能不拍（留 None）：它的状态冻结着，切项目时也不套用，拍下来的会是别的项目的。
     pub fn snapshot_current(
         state: &AppState,
         scope: ProfileScope,
@@ -221,7 +233,11 @@ impl ProfileService {
                     crate::mode::current::Purpose::InUse,
                 )?;
             }
-            if let Some(slot) = payload.mcp.get_mut(app) {
+            if let Some(slot) = payload
+                .mcp
+                .get_mut(app)
+                .filter(|_| Feature::Mcp.enabled_for(app))
+            {
                 *slot = Some(
                     mcp_servers
                         .values()
@@ -230,7 +246,11 @@ impl ProfileService {
                         .collect(),
                 );
             }
-            if let Some(slot) = payload.skills.get_mut(app) {
+            if let Some(slot) = payload
+                .skills
+                .get_mut(app)
+                .filter(|_| Feature::Skills.enabled_for(app))
+            {
                 *slot = Some(
                     skills
                         .values()
@@ -239,7 +259,11 @@ impl ProfileService {
                         .collect(),
                 );
             }
-            if let Some(slot) = payload.prompts.get_mut(app) {
+            if let Some(slot) = payload
+                .prompts
+                .get_mut(app)
+                .filter(|_| Feature::Prompts.enabled_for(app))
+            {
                 *slot = Some(
                     state
                         .db
@@ -402,7 +426,12 @@ impl ProfileService {
             }
 
             // 2. MCP diff（最小 toggle：仅动目标态≠当前态的条目；None = 该侧未拍过，不动）
-            if let Some(Some(target_ids)) = payload.mcp.get(app) {
+            // 关掉的功能整段跳过：它的状态冻结着，切项目不去动
+            if let Some(Some(target_ids)) = payload
+                .mcp
+                .get(app)
+                .filter(|_| Feature::Mcp.enabled_for(app))
+            {
                 let servers = state.db.get_mcp_server_rows()?.into_readable("切换配置");
                 let current: Vec<(String, bool)> = servers
                     .values()
@@ -422,7 +451,11 @@ impl ProfileService {
             }
 
             // 3. Skills diff（SkillService 返回 anyhow::Result，收进 warning）
-            if let Some(Some(target_ids)) = payload.skills.get(app) {
+            if let Some(Some(target_ids)) = payload
+                .skills
+                .get(app)
+                .filter(|_| Feature::Skills.enabled_for(app))
+            {
                 let skills = state.db.get_all_installed_skills()?;
                 let current: Vec<(String, bool)> = skills
                     .values()
@@ -445,7 +478,11 @@ impl ProfileService {
 
             // 4. Prompt（None = 不动；NO_ACTIVE_PROMPT = 停用当前启用项；
             //    已激活则幂等跳过，避免无谓的文件写与备份）
-            if let Some(Some(target_prompt)) = payload.prompts.get(app) {
+            if let Some(Some(target_prompt)) = payload
+                .prompts
+                .get(app)
+                .filter(|_| Feature::Prompts.enabled_for(app))
+            {
                 let prompts = state.db.get_prompts(app)?;
                 match prompts.get(target_prompt) {
                     None if target_prompt == NO_ACTIVE_PROMPT => {
@@ -689,5 +726,56 @@ mod tests {
         let (toggles, dangling) = plan_toggles(&current, &[]);
         assert_eq!(toggles, vec![("a".to_string(), false)]);
         assert!(dangling.is_empty());
+    }
+
+    /// 功能关着时切项目：旧项目存的勾选原样留着，新项目的也不套用。
+    #[test]
+    #[serial_test::serial]
+    fn switching_while_a_feature_is_off_keeps_what_the_old_project_saved() {
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let scope = ProfileScope::Claude;
+        let saved = |id: &str| -> ProfilePayload {
+            serde_json::from_str(&state.db.get_profile(id).unwrap().unwrap().payload).unwrap()
+        };
+        let mut old = ProfileService::create(&state, "old", scope).unwrap();
+        let new = ProfileService::create(&state, "new", scope).unwrap();
+        // 旧项目存着勾选，现在库里的状态已经不是它了
+        let mut payload = saved(&old.id);
+        payload.mcp.claude = Some(ids(&["m1"]));
+        payload.skills.claude = Some(ids(&["s1"]));
+        payload.prompts.claude = Some("p1".into());
+        old.payload = serde_json::to_string(&payload).unwrap();
+        state.db.save_profile(&old).unwrap();
+        state
+            .db
+            .set_current_profile_id(scope.as_str(), Some(&old.id))
+            .unwrap();
+
+        {
+            let _off = crate::scope::disable_features_for_test(&[
+                Feature::Mcp,
+                Feature::Skills,
+                Feature::Prompts,
+            ]);
+            ProfileService::apply(&state, &new.id, scope).unwrap();
+            let kept = saved(&old.id);
+            assert_eq!(kept.mcp.claude, Some(ids(&["m1"])));
+            assert_eq!(kept.skills.claude, Some(ids(&["s1"])));
+            assert_eq!(kept.prompts.claude, Some("p1".to_string()));
+            // 这时新建的项目：关着的功能记成「没拍过」，以后切过来不会清空勾选
+            let created = ProfileService::create(&state, "created", scope).unwrap();
+            assert_eq!(saved(&created.id).mcp.claude, None);
+        }
+
+        // 功能开着时照常按当前状态更新
+        state
+            .db
+            .set_current_profile_id(scope.as_str(), Some(&old.id))
+            .unwrap();
+        ProfileService::apply(&state, &new.id, scope).unwrap();
+        assert_eq!(saved(&old.id).mcp.claude, Some(vec![]));
     }
 }

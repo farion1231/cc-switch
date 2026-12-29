@@ -16,7 +16,7 @@ export interface QuotaMeterProps {
   pace?: QuotaPace | null;
   /** 进度条表示已用还是剩余 */
   display?: QuotaDisplay;
-  /** 额度本身的告警级别（warning / danger 时不再额外叠加超速橙色填充） */
+  /** 额度本身的告警级别（warning 时不再额外叠加同色超速橙段，但保留极快红段；danger 时不再叠加） */
   tone?: QuotaTone;
   /** 视觉变体：主界面卡片底色 vs 托盘毛玻璃底色 */
   variant?: "main" | "tray";
@@ -78,8 +78,8 @@ export function QuotaMeter({
     markerPos != null &&
     display === "used" &&
     overPace &&
-    tone !== "warning" &&
     tone !== "danger" &&
+    (isFast || tone !== "warning") &&
     clampedPercent > markerPos
   ) {
     const cut = (markerPos / clampedPercent) * 100;

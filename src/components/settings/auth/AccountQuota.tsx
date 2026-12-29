@@ -41,9 +41,10 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
-import type {
-  AgyAccountQuota as AgyAccountQuotaResult,
-  SubscriptionQuota,
+import {
+  AGY_CLI_MISSING,
+  type AgyAccountQuota as AgyAccountQuotaResult,
+  type SubscriptionQuota,
 } from "@/types/subscription";
 import type { CodebuddyQuota } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
@@ -57,6 +58,7 @@ import {
   useXaiOauthQuotaByAccountId,
 } from "@/lib/query/subscription";
 import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
+import { useStepcodeAccountQuota } from "@/hooks/useStepcodeAccountQuota";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import type { WorkBuddyQuota } from "@/lib/api/auth";
 import {
@@ -541,17 +543,25 @@ export function AgyAccountQuota({
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
 }
 
+/** `not_found` 的原因：没装 `agy` 时提示去装，其余是登录在查询期间变了 */
+function agyNotFoundReason(t: TFunction, quota: AgyAccountQuotaResult): string {
+  return quota.credentialMessage === AGY_CLI_MISSING
+    ? t("authCenter.agy.quotaCliMissing", {
+        defaultValue:
+          "查询额度需要 Antigravity CLI（agy），请先在「应用」页安装，再点刷新。",
+      })
+    : t("authCenter.agy.quotaNotFound", {
+        defaultValue: "登录状态已变化，请重试。",
+      });
+}
+
 function agyRefreshFailureReason(
   t: TFunction,
   quota: AgyAccountQuotaResult | undefined,
 ): string | null {
   if (!quota) return null;
   if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse
-      ? null
-      : t("authCenter.agy.quotaNotFound", {
-          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-        });
+    return quota.gatewayInUse ? null : agyNotFoundReason(t, quota);
   }
   if (quota.credentialStatus === "parse_error") {
     return quota.error || t("subscription.queryFailed");
@@ -650,12 +660,7 @@ function CurrentAgyAccountQuota({
       ? null
       : loading
         ? { kind: "loading" }
-        : {
-            kind: "failed",
-            reason: t("authCenter.agy.quotaNotFound", {
-              defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-            }),
-          };
+        : { kind: "failed", reason: agyNotFoundReason(t, quota) };
     queriedAt = quota.queriedAt ?? null;
   } else {
     state = subscriptionQuotaState(t, quota, loading, i18n.language, display);
@@ -949,6 +954,45 @@ export function CodebuddyAccountQuota({
 export const ClaudeAccountQuota = subscriptionAccountQuota(
   useClaudeAccountQuota,
 );
+
+/** Step Code 官方账号的 Step Plan 额度（stepcode_account_quota(accountId)，不用先切号） */
+export function StepcodeAccountQuota({
+  accountId,
+  login,
+}: {
+  accountId: string;
+  login: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const display = useQuotaDisplay();
+  const {
+    data: quota,
+    isFetching: loading,
+    refetch,
+    manualIdle,
+  } = useStepcodeAccountQuota(accountId, { enabled: true, autoQuery: false });
+  const state = subscriptionQuotaState(
+    t,
+    quota,
+    loading,
+    i18n.language,
+    display,
+  );
+  return (
+    <AccountQuotaColumn
+      login={login}
+      state={
+        !state && quota?.success
+          ? { kind: "note", text: t("stepcode.official.noSubscription") }
+          : state
+      }
+      queriedAt={quota?.queriedAt ?? null}
+      loading={loading}
+      onRefresh={() => void refetch()}
+      idle={manualIdle}
+    />
+  );
+}
 
 /**
  * WorkBuddyQuota → 额度列状态：一行「套餐名  额度条  剩余积分」，悬停写全剩余 / 总量 / 已用；

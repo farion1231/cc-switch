@@ -245,14 +245,7 @@ export function McodeProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={presetEntries}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        aggregator: t("providerForm.categoryAggregation"),
-        third_party: t("providerForm.categoryThirdParty"),
-      }}
       onPresetChange={choosePreset}
-      category={category}
     />
   );
   if (isAccountLogin) {

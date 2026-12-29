@@ -4,7 +4,7 @@ import {
   QueryClientContext,
   useQuery,
 } from "@tanstack/react-query";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { DEFAULT_VISIBLE_APPS, isAppManaged } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { providersApi } from "@/lib/api/providers";
 import type { AppId } from "@/lib/api/types";
@@ -25,11 +25,15 @@ const FALLBACK_QUERY_CLIENT = new QueryClient({
 function ensureAtLeastOneVisible(
   visibleApps: VisibleApps,
   orderedApps: readonly AppId[],
+  managedApps?: Settings["managedApps"],
 ): VisibleApps {
   if (APP_IDS.some((app) => visibleApps[app])) {
     return visibleApps;
   }
-  const fallbackApp = orderedApps[0] ?? APP_IDS[0];
+  const fallbackApp =
+    orderedApps.find((app) => isAppManaged({ managedApps }, app)) ??
+    orderedApps[0] ??
+    APP_IDS[0];
   return {
     ...visibleApps,
     [fallbackApp]: true,
@@ -38,6 +42,7 @@ function ensureAtLeastOneVisible(
 
 interface ResolveVisibleAppsOptions {
   visibleApps?: Partial<Record<AppId, boolean>>;
+  managedApps?: Settings["managedApps"];
   manualVisibleApps?: readonly string[];
   orderedApps: readonly AppId[];
   installedApps: readonly AppId[];
@@ -47,14 +52,16 @@ interface ResolveVisibleAppsOptions {
 
 /**
  * 计算全应用生效的显示状态：
+ * - 停用应用（`!isAppManaged`）始终为 false；
  * - 用户显式关闭（`visibleApps[app] === false`）始终生效；
  * - 尚未拿到安装状态分组（或配置状态查询未完成/出错）前，沿用已保存的 visibleApps；
  * - 拿到安装分组后：已安装、已有供应商/正在使用（configuredApps），或处于 manualVisibleApps
  *   中的应用保持开启；其余未安装且未使用的应用自动关闭（不写回 visibleApps，仅记录在 autoHiddenApps）；
- * - 若所有应用均为关闭（例如本机 0 个已安装且 0 个已配置应用），兜底保留排序首项至少 1 个应用可见。
+ * - 若所有应用均为关闭（例如本机 0 个已安装且 0 个已配置应用），兜底保留排序中首个启用应用可见。
  */
 export function resolveVisibleApps({
   visibleApps,
+  managedApps,
   manualVisibleApps,
   orderedApps,
   installedApps,
@@ -65,6 +72,11 @@ export function resolveVisibleApps({
     ...DEFAULT_VISIBLE_APPS,
     ...visibleApps,
   };
+  for (const app of APP_IDS) {
+    if (!isAppManaged({ managedApps }, app)) {
+      saved[app] = false;
+    }
+  }
 
   if (!hasInstalledGrouping) {
     return saved;
@@ -82,7 +94,7 @@ export function resolveVisibleApps({
     ]),
   ) as VisibleApps;
 
-  return ensureAtLeastOneVisible(resolved, orderedApps);
+  return ensureAtLeastOneVisible(resolved, orderedApps, managedApps);
 }
 
 /**
@@ -93,6 +105,7 @@ export function computeAutoHiddenApps(
   savedVisibleApps: Partial<Record<AppId, boolean>> | undefined,
   effectiveVisibleApps: VisibleApps,
   hasInstalledGrouping: boolean,
+  managedApps?: Settings["managedApps"],
 ): AppId[] | undefined {
   if (!hasInstalledGrouping) {
     return undefined;
@@ -102,7 +115,10 @@ export function computeAutoHiddenApps(
     ...savedVisibleApps,
   };
   const hidden = APP_IDS.filter(
-    (app) => saved[app] && !effectiveVisibleApps[app],
+    (app) =>
+      isAppManaged({ managedApps }, app) &&
+      saved[app] &&
+      !effectiveVisibleApps[app],
   );
   return hidden.length > 0 ? hidden : undefined;
 }
@@ -139,6 +155,7 @@ export function buildVisibilitySettingsUpdate(params: {
   visible: boolean;
   savedVisibleApps?: Partial<Record<AppId, boolean>>;
   effectiveVisibleApps: VisibleApps;
+  managedApps?: Settings["managedApps"];
   manualVisibleApps?: readonly string[];
   orderedApps: readonly AppId[];
   installedApps: readonly AppId[];
@@ -154,6 +171,7 @@ export function buildVisibilitySettingsUpdate(params: {
     visible,
     savedVisibleApps,
     effectiveVisibleApps,
+    managedApps,
     manualVisibleApps,
     orderedApps,
     installedApps,
@@ -186,7 +204,11 @@ export function buildVisibilitySettingsUpdate(params: {
       }
       // 0 安装兜底时当前已有 1 个未安装应用处于可见态；用户开启另一项时保留原兜底项不被暗中关掉。
       for (const id of APP_IDS) {
-        if (!protectedSet.has(id) && effectiveVisibleApps[id]) {
+        if (
+          isAppManaged({ managedApps }, id) &&
+          !protectedSet.has(id) &&
+          effectiveVisibleApps[id]
+        ) {
           existing.add(id);
         }
       }
@@ -205,6 +227,7 @@ export function buildVisibilitySettingsUpdate(params: {
 
   const nextEffective = resolveVisibleApps({
     visibleApps: nextVisibleApps,
+    managedApps,
     manualVisibleApps: nextManualVisibleApps,
     orderedApps,
     installedApps,
@@ -216,6 +239,7 @@ export function buildVisibilitySettingsUpdate(params: {
     nextVisibleApps,
     nextEffective,
     hasInstalledGrouping,
+    managedApps,
   );
 
   return {
@@ -262,6 +286,7 @@ type VisibleAppsSettingsSlice = Pick<
   | "workbuddyEdition"
   | "language"
   | "visibleApps"
+  | "managedApps"
   | "manualVisibleApps"
   | "autoHiddenApps"
 >;
@@ -309,12 +334,14 @@ export function useVisibleApps(
     order.hasInstalledGrouping && isConfiguredAppsReady;
 
   const savedVisibleApps = settings?.visibleApps;
+  const savedManagedApps = settings?.managedApps;
   const savedManualVisibleApps = settings?.manualVisibleApps;
 
   const visibleApps = useMemo(
     () =>
       resolveVisibleApps({
         visibleApps: savedVisibleApps,
+        managedApps: savedManagedApps,
         manualVisibleApps: savedManualVisibleApps,
         orderedApps: order.orderedApps,
         installedApps: order.installedApps,
@@ -323,6 +350,7 @@ export function useVisibleApps(
       }),
     [
       savedVisibleApps,
+      savedManagedApps,
       savedManualVisibleApps,
       order.orderedApps,
       order.installedApps,
@@ -347,8 +375,14 @@ export function useVisibleApps(
         savedVisibleApps,
         visibleApps,
         effectiveHasInstalledGrouping,
+        savedManagedApps,
       ),
-    [savedVisibleApps, visibleApps, effectiveHasInstalledGrouping],
+    [
+      savedVisibleApps,
+      visibleApps,
+      effectiveHasInstalledGrouping,
+      savedManagedApps,
+    ],
   );
 
   const normalizedManualVisibleApps = useMemo(

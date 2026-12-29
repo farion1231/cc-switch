@@ -4,7 +4,7 @@ import type { AppId } from "@/lib/api/types";
  * 每个应用支持哪些功能，全部写在这一张表里。新增应用时 `satisfies` 要求它把每一项都写成
  * true 或 false，漏写一项就是类型错误；下面的应用列表和类型都从这张表派生，不要再手写应用清单。
  *
- * `localProxy`、`routeMode`、`stack`、`additive` 和后端 `AppType::spec` 是同一份事实，
+ * `localProxy`、`routeMode`、`stack`、`additive`、`desktopApp`、`restartToApply` 和后端 `AppType::spec` 是同一份事实，
  * `tests/config/appSpecs.json` 由后端测试生成，`tests/config/appSpecs.test.ts` 比对两边。
  */
 export interface AppCaps {
@@ -35,7 +35,7 @@ export interface AppCaps {
    * 客户端自己的登录）；WorkBuddy、CodeBuddy 官方登录卡一定绑了号。
    */
   managedAccount: boolean;
-  /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
+  /** Pi 一族：Oh My Pi 与 Step Code 沿用 Pi 风格的供应商表单、启用状态和用量脚本命令 */
   piFamily: boolean;
   /**
    * 切换只替换关键字段：供应商编辑器显示「切到这个供应商之后配置文件的样子」，由后端
@@ -353,6 +353,22 @@ export const APP_SPECS = {
     plugins: false,
     managedAccount: false,
     piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
+  },
+  stepcode: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: true,
+    piFamily: true,
     editorView: false,
     officialSubscription: false,
     desktopApp: false,

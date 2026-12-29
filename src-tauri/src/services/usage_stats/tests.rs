@@ -3294,6 +3294,135 @@ fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), App
 }
 
 #[test]
+fn test_estimated_speed_deducts_first_token_without_mixing_methods() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, 'claude', ?, 10, ?, '0', ?, ?, 200, 1000, ?)",
+                params![id, provider, model, output, latency, first, source],
+            )
+        };
+        // 推得出首字：2000 / (20 − 4) s、300 / (5 − 1) s
+        insert(
+            "a",
+            "p-claude",
+            "m-claude",
+            2_000,
+            20_000,
+            Some(4_000),
+            "session_log",
+        )?;
+        insert(
+            "b",
+            "p-claude",
+            "m-claude",
+            300,
+            5_000,
+            Some(1_000),
+            "session_log",
+        )?;
+        // 推不出首字：同组里已有能减的，这条不计
+        insert(
+            "c",
+            "p-claude",
+            "m-claude",
+            900,
+            10_000,
+            None,
+            "session_log",
+        )?;
+        // 减完只剩不到 100ms：不计
+        insert(
+            "d",
+            "p-claude",
+            "m-claude",
+            900,
+            10_000,
+            Some(9_950),
+            "session_log",
+        )?;
+        // Codex 同样减
+        insert(
+            "e",
+            "p-codex",
+            "m-codex",
+            500,
+            10_000,
+            Some(2_000),
+            "codex_session",
+        )?;
+        // 整组都推不出首字：退回整段耗时
+        insert("f", "p-old", "m-old", 1_000, 10_000, None, "session_log")?;
+        // 首字口径没核实过的来源：不减
+        insert(
+            "g",
+            "p-kimi",
+            "m-kimi",
+            1_000,
+            10_000,
+            Some(3_000),
+            "kimi_session",
+        )?;
+    }
+
+    let expected = [
+        ("claude", 2_300, 20_000),
+        ("codex", 500, 8_000),
+        ("old", 1_000, 10_000),
+        ("kimi", 1_000, 10_000),
+    ];
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    for (name, output, ms) in expected {
+        let provider = providers
+            .iter()
+            .find(|s| s.provider_id == format!("p-{name}"))
+            .unwrap();
+        assert_eq!(
+            (
+                provider.est_speed_output_tokens,
+                provider.est_speed_duration_ms
+            ),
+            (output, ms),
+            "{name}"
+        );
+        // 紧跟在速度后面的两列没有错位，估算的也没混进精确口径
+        assert_eq!(provider.cacheable_input_tokens % 10, 0, "{name}");
+        assert!(provider.cacheable_input_tokens > 0, "{name}");
+        assert_eq!(provider.speed_generation_ms, 0, "{name}");
+
+        let model = models
+            .iter()
+            .find(|s| s.model == format!("m-{name}"))
+            .unwrap();
+        assert_eq!(
+            (model.est_speed_output_tokens, model.est_speed_duration_ms),
+            (output, ms),
+            "{name}"
+        );
+        assert_eq!(
+            model.cacheable_input_tokens, provider.cacheable_input_tokens,
+            "{name}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 fn test_agy_session_includes_first_token_in_speed_duration() -> Result<(), AppError> {
     let db = Database::memory()?;
 
@@ -5544,5 +5673,247 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
         fireworks_version_dots("llama-v3p1-405b").as_deref(),
         Some("llama-v3.1-405b")
     );
+    Ok(())
+}
+
+#[test]
+fn dashed_version_ids_resolve_to_dotted_pricing() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (dashed, base) in [
+            ("kimi-k3-2-flash", "kimi-k3.2-flash"),
+            ("kimi-k3-2-flash[1m]", "kimi-k3.2-flash"),
+            ("claude-kimi-k3-2-flash", "kimi-k3.2-flash"),
+            ("kimi-k3-1-pro-261024", "kimi-k3.1-pro"),
+            ("glm-5-2-260617", "glm-5.2"),
+            ("glm-5-3-flash-260828", "glm-5.3-flash"),
+            ("glm-5-4-261123", "glm-5.4"),
+            ("deepseek-v4-1-flash-261214", "deepseek-v4.1-flash"),
+            ("deepseek-v4-1-flash-1017", "deepseek-v4.1-flash-1017"),
+        ] {
+            let expected = find_model_pricing_row(&conn, base)?;
+            assert!(expected.is_some(), "{base} should be seeded");
+            assert_eq!(
+                find_model_pricing_row(&conn, dashed)?,
+                expected,
+                "{dashed} should price like {base}"
+            );
+            assert_eq!(
+                lookup_model_pricing(&PricingCatalog::load(&conn)?, dashed)?,
+                expected
+            );
+        }
+
+        // A missing dotted row never borrows a sibling's price, and rows stored under the
+        // dashed spelling still win, including by prefix.
+        conn.execute_batch(
+            "INSERT INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('glm-9.1-flash-lite', 'ZZ', '1', '2', '0', '0'),
+                     ('glm-5-3', 'Custom', '7', '8', '0', '0'),
+                     ('kimi-k3-1-pro-261024', 'Imported', '9', '10', '0', '0');",
+        )?;
+        assert_eq!(find_model_pricing_row(&conn, "glm-9-1-flash")?, None);
+        assert_eq!(
+            find_model_pricing_row(&conn, "deepseek-v4-1-flash-economy-261214")?,
+            None
+        );
+        for (model, input) in [("glm-5-3", "7"), ("kimi-k3-1-pro", "9")] {
+            let expected = find_model_pricing_row(&conn, model)?;
+            assert_eq!(expected.as_ref().unwrap().0, input);
+            assert_eq!(
+                lookup_model_pricing(&PricingCatalog::load(&conn)?, model)?,
+                expected
+            );
+        }
+
+        for unchanged in [
+            "claude-opus-4-8",
+            "gpt-5-4",
+            "openai.gpt-6-1-sol",
+            "kimi-k2-0905",
+            "devstral-small-2-2512",
+            "deepseek-v4-flash-0731",
+            "qwen3-32b",
+            "gemini-3-8b",
+        ] {
+            assert_eq!(dashed_version_dot(unchanged), None, "{unchanged}");
+        }
+
+        // Requests recorded at $0 under the dashed ID.
+        for source in ["proxy", "session_log"] {
+            insert_usage_log(
+                &conn,
+                source,
+                "claude",
+                "volcengine",
+                "kimi-k3-2-flash",
+                source,
+                1_798_000_000,
+                1_000_000,
+                1_000_000,
+                0,
+                0,
+                200,
+                "0",
+            )?;
+        }
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k3.2-flash")?,
+        2
+    );
+    let conn = lock_conn!(db.conn);
+    let repriced: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM proxy_request_logs WHERE total_cost_usd = '1.500000'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(repriced, 2);
+    Ok(())
+}
+
+#[test]
+fn agy_effort_is_read_from_the_model_name() {
+    for (model, request_model, expected) in [
+        (
+            "gemini-4-neon-high",
+            Some("gemini-4-neon-high"),
+            Some("high"),
+        ),
+        // 编排模式：`request_model` 是模式名，档位在实际模型里
+        (
+            "gemini-helium-tiered-xhigh",
+            Some("Orchestrator (Carbon)"),
+            Some("xhigh"),
+        ),
+        (
+            "claude-opus-5-5-low",
+            Some("Claude Opus 5.5 (Low)"),
+            Some("low"),
+        ),
+        // CC Switch 发布的变体，新旧两种标记
+        ("deepseek-flash", Some("deepseek-flash@high"), Some("high")),
+        (
+            "kimi-k3.1-pro",
+            Some("ccs-kimi--kimi-k3.1-pro@effort-max"),
+            Some("max"),
+        ),
+        ("gemini-4-argon", Some("gemini-4-argon"), None),
+        // 后缀是型号名的一部分
+        ("devstral-medium", Some("devstral-medium"), None),
+        ("gpt-5.1-codex-max", Some("gpt-5.1-codex-max"), None),
+        ("unknown", None, None),
+    ] {
+        assert_eq!(agy_model_effort(model, request_model), expected, "{model}");
+    }
+}
+
+#[test]
+fn request_logs_fill_missing_effort_for_agy_only() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, app, effort) in [
+            ("agy-missing", "agy", None),
+            ("agy-recorded", "agy", Some("low")),
+            ("gemini-missing", "gemini", None),
+        ] {
+            conn.execute(
+                "INSERT INTO proxy_request_logs
+                     (request_id, provider_id, app_type, model, request_model, input_tokens,
+                      latency_ms, status_code, created_at, reasoning_effort)
+                 VALUES (?1, 'p', ?2, 'gemini-4-neon-high', 'gemini-4-neon-high', 1, 1, 200, 1, ?3)",
+                rusqlite::params![id, app, effort],
+            )?;
+        }
+    }
+    let effort = |id: &str| -> Result<Option<String>, AppError> {
+        Ok(db
+            .get_request_detail(id)?
+            .expect("row exists")
+            .reasoning_effort)
+    };
+    assert_eq!(effort("agy-missing")?.as_deref(), Some("high"));
+    assert_eq!(effort("agy-recorded")?.as_deref(), Some("low"));
+    assert_eq!(effort("gemini-missing")?, None);
+    Ok(())
+}
+
+#[test]
+fn request_logs_show_codex_persistent_mode_for_disabled_effort() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, app, effort) in [
+            ("codex-routed", "codex", "disabled"),
+            ("codex-session", "codex", "persistent"),
+            ("codex-off", "codex", "none"),
+            ("claude", "claude", "disabled"),
+        ] {
+            conn.execute(
+                "INSERT INTO proxy_request_logs
+                     (request_id, provider_id, app_type, model, request_model, input_tokens,
+                      latency_ms, status_code, created_at, reasoning_effort)
+                 VALUES (?1, 'p', ?2, 'gpt-6.3-astra', 'gpt-6.3-astra', 1, 1, 200, 1, ?3)",
+                rusqlite::params![id, app, effort],
+            )?;
+        }
+    }
+    let logs = db.get_request_logs(&LogFilters::default(), 0, 20)?;
+    assert_eq!(logs.data.len(), 4);
+    for log in logs.data {
+        let expected = match log.request_id.as_str() {
+            "codex-routed" | "codex-session" => "persistent",
+            "codex-off" => "none",
+            _ => "disabled",
+        };
+        let detail = db.get_request_detail(&log.request_id)?.expect("row exists");
+        for effort in [log.reasoning_effort, detail.reasoning_effort] {
+            assert_eq!(effort.as_deref(), Some(expected), "{}", log.request_id);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn raw_vendor_and_colon_pricing_matches_sql_and_catalog_with_normalized_fallback(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES
+            ('kimi/kimi-1218-preview', 'Kimi Raw', '9', '18', '0', '0'),
+            ('kimi-1218-preview', 'Kimi Base', '1', '2', '0', '0'),
+            ('qwen3:32b', 'Qwen3 32B', '3', '6', '0', '0'),
+            ('qwen3', 'Qwen3 Base', '0.5', '1', '0', '0')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+
+    for (model, expected) in [
+        ("kimi/kimi-1218-preview", Some("9")),
+        ("KIMI/KIMI-1218-PREVIEW", Some("9")),
+        ("kimi/kimi-1218-preview-high", Some("9")),
+        ("other/kimi-1218-preview", Some("1")),
+        ("qwen3:32b", Some("3")),
+        ("qwen3:32b-high", Some("3")),
+        ("qwen3:free", Some("0.5")),
+    ] {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        assert_eq!(sql.map(|row| row.0).as_deref(), expected, "{model}");
+    }
+    // 推理档位合并逻辑与直接查价语义保持一致
+    assert_eq!(
+        statistics_model(&conn, "kimi/kimi-1218-preview-high")?,
+        "kimi/kimi-1218-preview"
+    );
+    assert_eq!(statistics_model(&conn, "qwen3:32b-high")?, "qwen3:32b");
     Ok(())
 }

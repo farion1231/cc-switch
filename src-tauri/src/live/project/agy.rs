@@ -43,7 +43,7 @@ pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 pub const PROXY_PREFIX: &str = "/agy";
 
 /// 推理强度变体能用的档位，按强弱排。openai 协议原样写进 `reasoning_effort`（DeepSeek 实测
-/// 都认）；genai 的 `thinkingLevel` 最高到 `XHIGH`（Gemini 4 Hydrogen / Neon），没有 `max`。
+/// 都认）；genai 的 `thinkingLevel` 最高到 `XHIGH`，没有 `max`。
 /// agy 自己的 `--effort` 只到 high。
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const GENAI_EFFORT_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
@@ -53,36 +53,35 @@ const GENAI_EFFORT_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 /// `-<档位>`：agy CLI 的 `/effort` 只把这样的 ID 归成一组（实测 1.5.25，不看显示名）。
 const EFFORT_MARKER: &str = "@effort-";
 
-/// 直连也能分档的模型：agy 内置目录里有它们的 `<模型>-<档位>`，发请求时自己去掉后缀、换成
-/// 真正的强度（CLI 1.5.25 两种协议逐档实测，桌面版 2.36.0 抽测过）。其他模型的后缀会原样发给
-/// 上游，只能靠路由。这里只放实测过的，别按名字前缀放行：`gemini-3.5-flash-low`、
-/// `gemini-3.1-pro-high` 发出去的模型名和强度都不对。
-const DIRECT_EFFORT_MODELS: [&str; 4] = [
+/// 预设和深链接自动补全的 Gemini 4 型号。手动配置的直连档位另见 `direct_effort_levels`。
+const GEMINI_4_PRESET_MODELS: [&str; 4] = [
     "gemini-4-argon",
     "gemini-4-carbon",
     "gemini-4-hydrogen",
     "gemini-4-neon",
 ];
 
-/// 直连时 `id` 能发布哪些档位（不支持的模型为空）。xhigh 只有 Hydrogen / Neon 在 genai 协议下
-/// 能用：openai 协议下 agy 去掉后缀却不带 `reasoning_effort`，另外两个的 `-xhigh` 会原样发出去。
+/// 直连只发布 agy 会去掉后缀并发送对应强度的档位，不能按前缀推断。
+/// Gemini 4 在 CLI 1.5.25 和桌面版 2.36.0 验证，Helium 和 3.8 Flash 在 CLI 1.6.4
+/// 用本地网关逐档验证。OpenAI 协议下 `-xhigh` 不带强度或原样发出。
 fn direct_effort_levels(id: &str, openai: bool) -> &'static [&'static str] {
-    if !DIRECT_EFFORT_MODELS.contains(&id) {
+    if !GEMINI_4_PRESET_MODELS.contains(&id) && !matches!(id, "gemini-helium" | "gemini-3.8-flash")
+    {
         &[]
-    } else if !openai && matches!(id, "gemini-4-hydrogen" | "gemini-4-neon") {
-        &["low", "medium", "high", "xhigh"]
+    } else if !openai && matches!(id, "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-helium") {
+        &GENAI_EFFORT_LEVELS
     } else {
         &["low", "medium", "high"]
     }
 }
 
-/// [`DIRECT_EFFORT_MODELS`] 的模型选项，深链接导入时自动补上；其他模型返回 `None`。和前端选预设
+/// [`GEMINI_4_PRESET_MODELS`] 的模型选项，深链接导入时自动补上；其他模型返回 `None`。和前端选预设
 /// 时用的 `src/config/agyPresetModels.ts` 是同一份数据（`tests/config/agyGemini4Models.json`
 /// 比对）。
 pub fn gemini_4_model_options(id: &str) -> Option<Value> {
     let max_output = match id {
         "gemini-4-hydrogen" | "gemini-4-neon" => 65536,
-        _ if DIRECT_EFFORT_MODELS.contains(&id) => 32768,
+        _ if GEMINI_4_PRESET_MODELS.contains(&id) => 32768,
         _ => return None,
     };
     Some(json!({
@@ -101,7 +100,7 @@ pub struct AgyProjection {
     /// 顶层独有字段（`caCertPath`）。
     pub exclusive: Map<String, Value>,
     /// 当路由时发布的模型表：选了档位的模型换成 `<模型>@effort-<档位>` 变体，由代理去掉标记、覆盖
-    /// 强度。直连不写它（上游不认带 `@` 的名字），只有 [`DIRECT_EFFORT_MODELS`] 换成 agy 自己
+    /// 强度。直连不写它（上游不认带 `@` 的名字），只有 `direct_effort_levels` 支持的模型换成 agy 自己
     /// 认的 `<模型>-<档位>`，其他模型照写原模型。
     pub route_models: Option<Value>,
 }
@@ -887,6 +886,49 @@ mod tests {
     }
 
     #[test]
+    fn direct_helium_and_flash_publish_only_levels_recognized_by_agy() {
+        let levels = json!(["low", "medium", "high", "xhigh", "max"]);
+        let mut row = relay(json!({
+            "models": ["gemini-helium", "gemini-3.8-flash", "gemini-4-helium"],
+            "modelOptions": {
+                "gemini-helium": {"effortVariants": levels, "defaultEffort": "xhigh"},
+                "gemini-3.8-flash": {"effortVariants": levels},
+                "gemini-4-helium": {"effortVariants": levels},
+            },
+        }));
+        let direct = AgyProjection::of(&row, false);
+        assert_eq!(
+            direct.top["models"]["defaultModelId"],
+            "gemini-helium-xhigh"
+        );
+        assert_eq!(
+            direct.top["models"]["list"],
+            json!([
+                {"modelId": "gemini-helium-low"},
+                {"modelId": "gemini-helium-medium"},
+                {"modelId": "gemini-helium-high"},
+                {"modelId": "gemini-helium-xhigh"},
+                {"modelId": "gemini-3.8-flash-low"},
+                {"modelId": "gemini-3.8-flash-medium"},
+                {"modelId": "gemini-3.8-flash-high"},
+                {"modelId": "gemini-4-helium"},
+            ])
+        );
+        row["gateway"]["wireProtocol"] = json!(WIRE_OPENAI);
+        let openai = AgyProjection::of(&row, false);
+        assert_eq!(
+            openai.top["models"]["defaultModelId"],
+            "gemini-helium-medium"
+        );
+        let mut expected = direct.top["models"]["list"].clone();
+        expected
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry["modelId"] != "gemini-helium-xhigh");
+        assert_eq!(openai.top["models"]["list"], expected);
+    }
+
+    #[test]
     fn gemini_4_publishes_suffixed_levels_when_direct() {
         let direct = |protocol: &str, gateway: Value| {
             let mut row = relay(gateway);
@@ -914,7 +956,7 @@ mod tests {
                 {"modelId": "gemini-4-neon-high", "displayName": "Neon (High)"},
             ]})
         );
-        // xhigh 只有 Hydrogen / Neon 在 genai 下发布，max 都不发布。
+        // Gemini 4 中只有 Hydrogen / Neon 在 genai 下发布 xhigh，max 都不发布。
         let last = |protocol: &str, id: &str| {
             let models = direct(
                 protocol,
@@ -963,7 +1005,7 @@ mod tests {
     fn gemini_4_options_match_shared_fixture() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/agyGemini4Models.json");
-        let all: Map<String, Value> = DIRECT_EFFORT_MODELS
+        let all: Map<String, Value> = GEMINI_4_PRESET_MODELS
             .iter()
             .map(|id| (id.to_string(), gemini_4_model_options(id).unwrap()))
             .collect();
