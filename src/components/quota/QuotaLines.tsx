@@ -188,16 +188,18 @@ export function useNow(active: boolean) {
   return isActive ? now : Date.now();
 }
 
-/** 一行里最早到点的那次重置（合并行几档各有各的，写最近的那个）；都没有或都过了为 null */
+/**
+ * 一行的重置倒计时：单档行写这一档的重置时间；合并行仅在整行只有一档按周期重置的额度
+ * （如「每周 75% · 重置 2 次」）时写它的重置时间，多档合并时留空，避免把前段的倒计时误读成后段的
+ */
 function rowCountdown(row: QuotaLine[], now: number) {
-  let earliest: string | null = null;
-  for (const line of row) {
-    if (!countdownStr(line.resetsAt, now)) continue;
-    if (!earliest || Date.parse(line.resetsAt!) < Date.parse(earliest)) {
-      earliest = line.resetsAt!;
-    }
-  }
-  return countdownStr(earliest, now);
+  if (row.length === 1) return countdownStr(row[0].resetsAt, now);
+  const active = row
+    .map((line) => countdownStr(line.resetsAt, now))
+    .filter((value): value is string => Boolean(value));
+  const tierCount = row.filter((line) => Boolean(line.tierName)).length;
+  if (active.length !== 1 || tierCount > 1) return null;
+  return active[0];
 }
 
 /** 一列里各单档行徽标的状态（去重、按行序）；不显示节奏时为空 */

@@ -393,7 +393,9 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   seven_day_fable: 2,
   seven_day_opus: 2,
   seven_day_sonnet: 2,
+  agy_gemini_weekly: 2,
   agy_gemini_argon_weekly: 2,
+  agy_third_party_weekly: 2,
   weekly_limit: 2,
   "30_day": 3,
   monthly: 3,
@@ -403,6 +405,10 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   premium: 3,
 };
 const UNKNOWN_WINDOW = 9;
+
+export function tierWindowOrder(name: string): number {
+  return TIER_WINDOW_ORDER[name] ?? UNKNOWN_WINDOW;
+}
 
 /**
  * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
@@ -458,7 +464,7 @@ export function tierLine(
       short === undefined
         ? undefined
         : t("quota.tierShort", { label: short, value: shown }),
-    window: TIER_WINDOW_ORDER[tier.name] ?? UNKNOWN_WINDOW,
+    window: tierWindowOrder(tier.name),
   };
 }
 

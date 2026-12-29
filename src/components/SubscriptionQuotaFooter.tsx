@@ -16,6 +16,7 @@ import {
   failedLines,
   resetCreditsLine,
   tierLine,
+  tierWindowOrder,
   type QuotaBreakdown,
   type QuotaDisplay,
   type QuotaLine,
@@ -121,6 +122,9 @@ const PREFERRED_INLINE_GROUP_TIERS: Record<string, string> = {
   "subscription.agyThirdParty": "agy_third_party_five_hour",
 };
 
+/** 卡片额度列最多展示的档位数；超出时保留最短窗口与其余最紧的一档，其余进「各档额度」明细 */
+const MAX_INLINE_TIERS = 2;
+
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
@@ -146,9 +150,31 @@ export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
       kept.set(group, tier);
     }
   }
-  return tiers.filter((tier) =>
+  const grouped = tiers.filter((tier) =>
     [...kept.values()].some((keptTier) => keptTier === tier),
   );
+  if (grouped.length <= MAX_INLINE_TIERS) {
+    return grouped;
+  }
+  const indexed = grouped.map((tier, index) => ({ tier, index }));
+  const heads = [...indexed]
+    .sort(
+      (a, b) =>
+        tierWindowOrder(a.tier.name) - tierWindowOrder(b.tier.name) ||
+        a.index - b.index,
+    )
+    .slice(0, MAX_INLINE_TIERS - 1);
+  const headIndices = new Set(heads.map(({ index }) => index));
+  const util = (tier: QuotaTier) =>
+    typeof tier.utilization === "number" && Number.isFinite(tier.utilization)
+      ? tier.utilization
+      : 0;
+  const tails = indexed
+    .filter(({ index }) => !headIndices.has(index))
+    .sort((a, b) => util(b.tier) - util(a.tier) || a.index - b.index)
+    .slice(0, MAX_INLINE_TIERS - heads.length)
+    .sort((a, b) => a.index - b.index);
+  return [...heads, ...tails].map(({ tier }) => tier);
 }
 
 /**
@@ -162,8 +188,8 @@ function isInferredWindowTool(tool: string | null | undefined): boolean {
 }
 
 /**
- * 卡片按组合并过档位时（Antigravity），整列做成一个下拉逐档列出：
- * 「Gemini 5 小时  4h59m后重置  剩余 100%」。没合并时不需要（null）
+ * 卡片按组合并或因超过两档而省略部分档位时（Antigravity、Kimi、3+ 档套餐），整列做成一个下拉逐档列出：
+ * 「Gemini 5 小时  4h59m后重置  剩余 100%」。卡片已展示全部可见档位时不需要（null）
  */
 export function tierBreakdown(
   t: TFunction,
@@ -172,19 +198,39 @@ export function tierBreakdown(
   {
     queriedAt,
     paceDisabled = false,
-  }: { queriedAt?: number | null; paceDisabled?: boolean } = {},
+    knownOnly = true,
+  }: {
+    queriedAt?: number | null;
+    paceDisabled?: boolean;
+    knownOnly?: boolean;
+  } = {},
 ): QuotaBreakdown | null {
-  const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
-  if (collapseInlineGroups(known).length === known.length) return null;
+  const all = knownOnly
+    ? tiers.filter((tier) => tier.name in TIER_I18N_KEYS)
+    : tiers;
+  const inlineCandidates = knownOnly
+    ? all.filter((tier) => !HIDDEN_INLINE_TIERS.has(tier.name))
+    : all;
+  if (
+    collapseInlineGroups(inlineCandidates).length === inlineCandidates.length
+  ) {
+    return null;
+  }
+  const counts = new Map<string, number>();
+  for (const tier of all) {
+    counts.set(tier.name, (counts.get(tier.name) ?? 0) + 1);
+  }
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
     queriedAt,
-    items: known.map((tier) => {
+    items: all.map((tier, index) => {
       const label = tierLabel(t, tier.name);
       const line = tierLine(t, tier, label, { display, paceDisabled });
+      const key =
+        (counts.get(tier.name) ?? 0) > 1 ? `${index}-${tier.name}` : tier.name;
       return {
-        key: tier.name,
+        key,
         label,
         value: line.value ?? line.text,
         tone: line.tone,
