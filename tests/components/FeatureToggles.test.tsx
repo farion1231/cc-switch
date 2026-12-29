@@ -139,22 +139,11 @@ describe("FeatureToggles", () => {
     );
   const row = (name: string) => screen.getByRole("switch", { name });
 
-  it("leaves out the back-to-direct note while no app uses the mode", async () => {
-    mockModes({ claude: "direct", codex: "direct" });
-    await renderToggles({});
-    await waitFor(() =>
-      expect(client.getQueryData(["providers", "codex", "mode"])).toBeTruthy(),
-    );
-    expect(
-      screen.queryByText("settings.features.willLeaveRoute"),
-    ).not.toBeInTheDocument();
-  });
-
   it("says what turning routing off does, then names the apps that went back", async () => {
     mockModes({ claude: "route", codex: "stack" });
     await renderToggles({});
     const leaving = "Claude CodemcpPage.listSeparatorCodex";
-    // 有应用在用时，路由、聚合各一句固定的说明，不列应用
+    // 路由、聚合各一句固定的说明，不列应用
     expect(
       screen.getAllByText("settings.features.willLeaveRoute"),
     ).toHaveLength(2);

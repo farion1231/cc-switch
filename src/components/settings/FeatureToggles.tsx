@@ -39,14 +39,12 @@ export function FeatureToggles() {
   const namesOf = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
-  /** 开关下面的说明：依赖的功能关着，或者现在有应用在用它、关掉会让这些应用退回直连 */
+  /** 开关下面的说明：依赖的功能关着，或者关掉它会让正在用的应用退回直连 */
   const noteOf = (feature: FeatureId) => {
     if (feature === "stack" && !isFeatureEnabled(settings, "routing")) {
       return t("settings.features.stackNeedsRouting");
     }
-    return isModeFeature(feature) &&
-      isFeatureEnabled(settings, feature) &&
-      appsLeavingMode(modes, feature).length > 0
+    return isModeFeature(feature) && isFeatureEnabled(settings, feature)
       ? t("settings.features.willLeaveRoute")
       : undefined;
   };
