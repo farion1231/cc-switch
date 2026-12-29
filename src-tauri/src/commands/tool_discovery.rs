@@ -609,7 +609,10 @@ fn is_step_code_binary(path: &Path) -> bool {
     let dir = path.parent().unwrap_or(Path::new(""));
     let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let new_path = format!("{};{}", dir.display(), env.effective_path);
+    let new_path = {
+        let dir = windows_shell_compatible_path(dir);
+        merge_path_segments_win(&[&dir.to_string_lossy(), &env.effective_path])
+    };
     #[cfg(not(target_os = "windows"))]
     let new_path = prepend_search_dir_to_path(dir, &env.merged_path);
     let Ok(out) = run_probe_command(
@@ -1280,11 +1283,6 @@ fn format_probe_launch_error(path: &Path, error: String) -> String {
 /// That is reported as-is without falling back, so an old
 /// install elsewhere cannot mask a broken default.
 #[cfg(target_os = "windows")]
-pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
-    probe_path_default_version_with_location(tool).0
-}
-
-#[cfg(target_os = "windows")]
 pub(super) fn probe_path_default_version_with_location(
     tool: &str,
 ) -> (ShellProbe, Option<ResolvedPathDefault>) {
@@ -1430,7 +1428,10 @@ pub(super) fn scan_cli_version_in_with_location(
 
     for path in &search_paths.dirs {
         #[cfg(target_os = "windows")]
-        let new_path = format!("{};{}", path.display(), current_path);
+        let new_path = {
+            let dir = windows_shell_compatible_path(path);
+            merge_path_segments_win(&[&dir.to_string_lossy(), &current_path])
+        };
 
         #[cfg(not(target_os = "windows"))]
         let new_path = prepend_search_dir_to_path(path, &current_path);
@@ -2923,6 +2924,7 @@ const HOST_ENV_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_sec
 /// NVM 启用目录（Windows）收敛成一份全进程共享的单飞快照。平时零子进程、零注册表读取；
 /// 工具安装/更新/卸载完成或手动强刷时调用 [`invalidate_host_env_snapshot`]。
 pub(super) struct HostEnvSnapshot {
+    pub(super) generation: u64,
     #[cfg(not(target_os = "windows"))]
     pub(super) login_shell: Option<LoginShellEnv>,
     #[cfg(not(target_os = "windows"))]
@@ -2949,7 +2951,7 @@ impl HostEnvSnapshot {
         }
     }
 
-    fn capture() -> Self {
+    fn capture(generation: u64) -> Self {
         #[cfg(not(target_os = "windows"))]
         {
             let login_shell = login_shell_env(CommandDeadline::from_timeout(Some(
@@ -2961,6 +2963,7 @@ impl HostEnvSnapshot {
                 &inherited,
             );
             Self {
+                generation,
                 login_shell,
                 merged_path,
                 captured_at: std::time::Instant::now(),
@@ -2969,6 +2972,7 @@ impl HostEnvSnapshot {
         #[cfg(target_os = "windows")]
         {
             Self {
+                generation,
                 effective_path: effective_path_string(),
                 pathext: std::env::var("PATHEXT").ok(),
                 nvm_active_version_dir: nvm_windows_active_version_dir(),
@@ -3010,7 +3014,7 @@ pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
         }
         state.generation
     };
-    let snapshot = Arc::new(HostEnvSnapshot::capture());
+    let snapshot = Arc::new(HostEnvSnapshot::capture(observed_gen));
     {
         let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
         if state.generation == observed_gen {
@@ -3397,9 +3401,25 @@ struct MiseShimCacheEntry {
 }
 
 #[cfg(not(target_os = "windows"))]
-static MISE_SHIM_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<MiseShimCacheKey, MiseShimCacheEntry>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+type MiseShimFlightSlot = Arc<(
+    std::sync::Mutex<Option<Option<PathBuf>>>,
+    std::sync::Condvar,
+)>;
+
+#[cfg(not(target_os = "windows"))]
+struct MiseShimCacheState {
+    entries: std::collections::HashMap<MiseShimCacheKey, MiseShimCacheEntry>,
+    in_flight: std::collections::HashMap<MiseShimCacheKey, MiseShimFlightSlot>,
+}
+
+#[cfg(not(target_os = "windows"))]
+static MISE_SHIM_CACHE: std::sync::LazyLock<std::sync::Mutex<MiseShimCacheState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(MiseShimCacheState {
+            entries: std::collections::HashMap::new(),
+            in_flight: std::collections::HashMap::new(),
+        })
+    });
 
 fn clear_tool_probe_caches() {
     let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -3408,7 +3428,7 @@ fn clear_tool_probe_caches() {
     #[cfg(not(target_os = "windows"))]
     {
         let mut mise = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        mise.clear();
+        mise.entries.clear();
     }
 }
 
@@ -3499,12 +3519,13 @@ impl Drop for ToolProbeFlightGuard {
 }
 
 fn run_probe_command_cached(
+    env_gen: u64,
     tool_path: &Path,
     arg: &'static str,
     new_path: &std::ffi::OsStr,
+    deadline: Option<CommandDeadline>,
     run: impl FnOnce() -> Result<std::process::Output, String>,
 ) -> Result<std::process::Output, String> {
-    let env_gen = host_env_generation();
     let Some(key) = tool_probe_key(env_gen, tool_path, arg, new_path) else {
         return run();
     };
@@ -3546,7 +3567,21 @@ fn run_probe_command_cached(
             let (lock, cvar) = &*slot;
             let mut result = lock.lock().unwrap_or_else(|e| e.into_inner());
             while result.is_none() {
-                result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+                match deadline {
+                    Some(d) => {
+                        let remaining = d.remaining()?;
+                        let (guard, timeout) = cvar
+                            .wait_timeout(result, remaining)
+                            .unwrap_or_else(|e| e.into_inner());
+                        result = guard;
+                        if result.is_none() && timeout.timed_out() {
+                            return Err(d.timeout_error());
+                        }
+                    }
+                    None => {
+                        result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
             }
             result
                 .clone()
@@ -3581,9 +3616,9 @@ fn run_probe_command(
     new_path: &std::ffi::OsStr,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    // 先确保宿主环境快照就绪，再读取代数构造缓存键，避免与首次捕获竞态。
+    // 使用 snapshot 自带的 generation，避免与并发失效之间的 TOCTOU 竞态。
     let env = host_env_snapshot();
-    run_probe_command_cached(tool_path, arg, new_path, || {
+    run_probe_command_cached(env.generation, tool_path, arg, new_path, deadline, || {
         use std::process::{Command, Stdio};
 
         let mut cmd = Command::new(tool_path);
@@ -3616,17 +3651,24 @@ fn run_probe_command(
     new_path: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    let _ = host_env_snapshot();
-    run_probe_command_cached(tool_path, arg, std::ffi::OsStr::new(new_path), || {
-        use std::process::Stdio;
+    let env = host_env_snapshot();
+    run_probe_command_cached(
+        env.generation,
+        tool_path,
+        arg,
+        std::ffi::OsStr::new(new_path),
+        deadline,
+        || {
+            use std::process::Stdio;
 
-        let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let child = cmd.spawn().map_err(|e| e.to_string())?;
-        wait_child_output(child, deadline)
-    })
+            let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = cmd.spawn().map_err(|e| e.to_string())?;
+            wait_child_output(child, deadline)
+        },
+    )
 }
 
 /// 工具的一处安装位置：只定位，不跑 `--version`。
@@ -4452,6 +4494,64 @@ pub(crate) fn agy_installation_is_runnable(path: &Path, deadline: Option<Command
 /// 问不出默认入口时，让 mise 自己说 shim 现在指向哪个文件（按用户的 mise 配置选版本，
 /// 与终端里跑这个 shim 的结果一致），直接用那个真身。不是 mise shim 或解析失败返回 None。
 #[cfg(not(target_os = "windows"))]
+struct MiseShimFlightGuard {
+    key: MiseShimCacheKey,
+    slot: MiseShimFlightSlot,
+    completed: bool,
+}
+
+#[cfg(not(target_os = "windows"))]
+impl MiseShimFlightGuard {
+    fn finish(mut self, target: &Option<PathBuf>, cacheable: bool) {
+        self.completed = true;
+        {
+            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+            if cacheable && host_env_generation() == self.key.env_gen {
+                if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                    cache
+                        .entries
+                        .retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+                }
+                if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                    cache.entries.clear();
+                }
+                cache.entries.insert(
+                    self.key.clone(),
+                    MiseShimCacheEntry {
+                        checked_at: std::time::Instant::now(),
+                        target: target.clone(),
+                    },
+                );
+            }
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *slot_result = Some(target.clone());
+        cvar.notify_all();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+impl Drop for MiseShimFlightGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if slot_result.is_none() {
+            *slot_result = Some(None);
+        }
+        cvar.notify_all();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
 fn mise_shim_target(
     tool: &str,
     candidate: &Path,
@@ -4467,59 +4567,109 @@ fn mise_shim_target(
         return None;
     }
 
-    let env_gen = host_env_generation();
-    let cache_key = file_mtime_nanos_and_len(real).map(|(mtime_nanos, len)| MiseShimCacheKey {
+    let exec_mise_which = || -> (Option<PathBuf>, bool) {
+        let mut cmd = Command::new(real);
+        cmd.args(["which", tool])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
+        cmd.current_dir(crate::config::get_home_dir());
+        isolate_child_process_group(&mut cmd);
+        let Ok(child) = cmd.spawn() else {
+            return (None, false);
+        };
+        let Ok(out) = wait_child_output(child, deadline) else {
+            // 超时或读取失败属暂态错误，不写入缓存。
+            return (None, false);
+        };
+        if !out.status.success() {
+            return (None, true);
+        }
+        let raw = decode_command_output(&out.stdout);
+        let target = first_abs_path_line(&raw)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_file());
+        (target, true)
+    };
+
+    let env_gen = host_env_snapshot().generation;
+    let Some((mtime_nanos, len)) = file_mtime_nanos_and_len(real) else {
+        return exec_mise_which().0;
+    };
+    let key = MiseShimCacheKey {
         env_gen,
         tool: tool.to_string(),
         real_path: real.to_path_buf(),
         mtime_nanos,
         len,
-    });
-    if let Some(ref key) = cache_key {
-        let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = cache.get(key) {
-            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
-                return entry.target.clone();
-            }
-            cache.remove(key);
-        }
-    }
+    };
 
-    let mut cmd = Command::new(real);
-    cmd.args(["which", tool])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
-    cmd.current_dir(crate::config::get_home_dir());
-    isolate_child_process_group(&mut cmd);
-    let target = wait_child_output(cmd.spawn().ok()?, deadline)
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| {
-            let raw = decode_command_output(&out.stdout);
-            let target = std::path::PathBuf::from(first_abs_path_line(&raw)?);
-            target.is_file().then_some(target)
-        });
-    if let Some(key) = cache_key {
-        if host_env_generation() == key.env_gen {
-            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
-                cache.retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+    enum Lookup {
+        Hit(Option<PathBuf>),
+        Wait(MiseShimFlightSlot),
+        Lead(MiseShimFlightGuard),
+    }
+    let lookup = {
+        let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.entries.get(&key) {
+            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
+                Lookup::Hit(entry.target.clone())
+            } else {
+                cache.entries.remove(&key);
+                let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+                cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+                Lookup::Lead(MiseShimFlightGuard {
+                    key,
+                    slot,
+                    completed: false,
+                })
             }
-            if cache.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
-                cache.clear();
-            }
-            cache.insert(
+        } else if let Some(slot) = cache.in_flight.get(&key) {
+            Lookup::Wait(Arc::clone(slot))
+        } else {
+            let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+            cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+            Lookup::Lead(MiseShimFlightGuard {
                 key,
-                MiseShimCacheEntry {
-                    checked_at: std::time::Instant::now(),
-                    target: target.clone(),
-                },
-            );
+                slot,
+                completed: false,
+            })
+        }
+    };
+
+    match lookup {
+        Lookup::Hit(target) => target,
+        Lookup::Wait(slot) => {
+            let (lock, cvar) = &*slot;
+            let mut result = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while result.is_none() {
+                match deadline {
+                    Some(d) => {
+                        let Ok(remaining) = d.remaining() else {
+                            return None;
+                        };
+                        let (guard, timeout) = cvar
+                            .wait_timeout(result, remaining)
+                            .unwrap_or_else(|e| e.into_inner());
+                        result = guard;
+                        if result.is_none() && timeout.timed_out() {
+                            return None;
+                        }
+                    }
+                    None => {
+                        result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+            }
+            result.clone().flatten()
+        }
+        Lookup::Lead(guard) => {
+            let (target, cacheable) = exec_mise_which();
+            guard.finish(&target, cacheable);
+            target
         }
     }
-    target
 }
 
 #[cfg(test)]

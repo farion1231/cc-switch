@@ -1296,15 +1296,20 @@ fn manager_query(
 }
 
 const MANAGER_BIN_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// 已安装的包管理器在冷启动时若偶发查询超时，仅做短 TTL 负缓存，避免 5 分钟内漏扫自定义全局目录。
+const MANAGER_BIN_FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct ManagerBinEntry {
     started: std::time::Instant,
     published: std::time::Instant,
+    ttl: std::time::Duration,
     path: Option<PathBuf>,
 }
 type ManagerBinCache = HashMap<&'static str, ManagerBinEntry>;
 static MANAGER_BIN_CACHE: LazyLock<std::sync::Mutex<ManagerBinCache>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static MANAGER_BIN_REFRESH_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
 
 pub(super) fn invalidate_manager_bin_cache() {
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
@@ -1350,20 +1355,26 @@ pub(super) fn manager_bin_paths() -> Vec<PathBuf> {
 }
 
 pub(super) fn configured_yarn_global_dir() -> Option<PathBuf> {
-    static QUERY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
-    let _guard = QUERY_LOCK.lock().ok()?;
+    let _guard = MANAGER_BIN_REFRESH_LOCK.lock().ok()?;
     let fresh = MANAGER_BIN_CACHE
         .lock()
         .ok()?
         .get("yarn-dir")
-        .is_some_and(|entry| entry.published.elapsed() < MANAGER_BIN_CACHE_TTL);
+        .is_some_and(|entry| entry.published.elapsed() < entry.ttl);
     if !fresh {
-        refresh_manager_bins(Some(InstallMethod::Yarn));
+        refresh_manager_bins_locked(Some(InstallMethod::Yarn));
     }
     MANAGER_BIN_CACHE.lock().ok()?.get("yarn-dir")?.path.clone()
 }
 
 fn refresh_manager_bins(method: Option<InstallMethod>) {
+    let Ok(_guard) = MANAGER_BIN_REFRESH_LOCK.lock() else {
+        return;
+    };
+    refresh_manager_bins_locked(method);
+}
+
+fn refresh_manager_bins_locked(method: Option<InstallMethod>) {
     let queries = manager_bin_queries(method);
     let queries: Vec<_> = if method.is_none() {
         let Ok(cache) = MANAGER_BIN_CACHE.lock() else {
@@ -1375,7 +1386,7 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
             .filter(|query| {
                 cache
                     .get(query)
-                    .is_none_or(|entry| entry.published.elapsed() >= MANAGER_BIN_CACHE_TTL)
+                    .is_none_or(|entry| entry.published.elapsed() >= entry.ttl)
             })
             .collect()
     } else {
@@ -1387,17 +1398,23 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
     let checked = std::time::Instant::now();
     let paths = discover_manager_bins(&queries);
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
-        for (query, path) in paths {
+        for (query, path, transient_failure) in paths {
             if cache
                 .get(query)
                 .is_none_or(|entry| entry.started <= checked)
             {
                 let path = path.or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
+                let ttl = if transient_failure && path.is_none() {
+                    MANAGER_BIN_FAILURE_TTL
+                } else {
+                    MANAGER_BIN_CACHE_TTL
+                };
                 cache.insert(
                     query,
                     ManagerBinEntry {
                         started: checked,
                         published: std::time::Instant::now(),
+                        ttl,
                         path,
                     },
                 );
@@ -1455,7 +1472,7 @@ fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBu
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
 }
 
-fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
+fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>, bool)> {
     let env = host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
     let path = env.merged_path.to_string_lossy().into_owned();
@@ -1472,7 +1489,7 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
     let mut runnable_queries = Vec::with_capacity(queries.len());
     for &query in queries {
         if let Some(dir) = manager_dir_from_env(query, vars) {
-            results.push((query, Some(dir)));
+            results.push((query, Some(dir), false));
             continue;
         }
         let installed = manager_executable_for_query(query).is_some_and(|executable| {
@@ -1493,7 +1510,7 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
         if installed {
             runnable_queries.push(query);
         } else {
-            results.push((query, None));
+            results.push((query, None, false));
         }
     }
     if runnable_queries.is_empty() {
@@ -1516,7 +1533,8 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
                             directory
                         }
                     });
-                    (query, directory)
+                    let transient_failure = directory.is_none();
+                    (query, directory, transient_failure)
                 })
             })
             .collect();
@@ -3252,6 +3270,14 @@ pub async fn list_tool_installations(
     tools: Vec<String>,
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
+    // 先预热宿主环境快照与包管理器全局目录（5 分钟 TTL + 环境变量快路径 + 单飞），
+    // 既避免 18 个并发任务在冷启动时堆在 HOST_ENV_INIT_LOCK 上，也防止前端按概览过滤
+    // get_tool_installation_reports 时漏扫自定义全局目录。
+    let _ = tokio::task::spawn_blocking(|| {
+        let _ = host_env_snapshot();
+        refresh_manager_bins(None);
+    })
+    .await;
     let tasks = requested.into_iter().map(|tool| {
         tokio::task::spawn_blocking(move || {
             let (installs, error) = list_tool_install_locations(tool);

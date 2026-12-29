@@ -46,14 +46,14 @@ impl CommandDeadline {
         }
     }
 
-    fn remaining(self) -> Result<std::time::Duration, String> {
+    pub(super) fn remaining(self) -> Result<std::time::Duration, String> {
         self.expires_at
             .checked_duration_since(std::time::Instant::now())
             .filter(|remaining| !remaining.is_zero())
             .ok_or_else(|| self.timeout_error())
     }
 
-    fn timeout_error(self) -> String {
+    pub(super) fn timeout_error(self) -> String {
         format!("Command timed out after {}s", self.limit.as_secs())
     }
 }

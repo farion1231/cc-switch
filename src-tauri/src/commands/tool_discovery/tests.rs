@@ -1603,6 +1603,7 @@ mod anchored_upgrade {
     #[test]
     fn host_env_snapshot_expires_negative_login_shell_cache() {
         let failed_fresh = HostEnvSnapshot {
+            generation: 0,
             login_shell: None,
             merged_path: std::ffi::OsString::from("/usr/bin"),
             captured_at: std::time::Instant::now(),
@@ -1610,6 +1611,7 @@ mod anchored_upgrade {
         assert!(failed_fresh.is_usable());
 
         let failed_stale = HostEnvSnapshot {
+            generation: 0,
             login_shell: None,
             merged_path: std::ffi::OsString::from("/usr/bin"),
             captured_at: std::time::Instant::now()
@@ -1619,6 +1621,7 @@ mod anchored_upgrade {
         assert!(!failed_stale.is_usable());
 
         let ok_stale = HostEnvSnapshot {
+            generation: 0,
             login_shell: Some(LoginShellEnv {
                 path: Some("/usr/bin".to_string()),
                 volta_home: None,
@@ -1664,29 +1667,31 @@ mod anchored_upgrade {
             })
         };
 
+        let env_gen = host_env_generation();
         let path_a = std::ffi::OsStr::new("/usr/bin");
         let path_b = std::ffi::OsStr::new("/opt/bin");
-        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
-        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // Different PATH uses a distinct cache entry (e.g. #!/usr/bin/env node).
-        assert!(run_probe_command_cached(&bin, "--version", path_b, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_b, None, run).is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
 
         // Changing file length invalidates the cached fingerprint immediately.
         std::fs::write(&bin, "v2-longer").unwrap();
-        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 3);
 
         // Explicit cache invalidation clears entries.
         clear_tool_probe_caches();
-        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 4);
     }
 
     #[cfg(not(target_os = "windows"))]
     #[test]
+    #[serial_test::serial]
     fn tool_probe_cache_coalesces_concurrent_single_flight_and_does_not_cache_errors() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1694,6 +1699,7 @@ mod anchored_upgrade {
         let bin = dir.path().join("slow-cli");
         std::fs::write(&bin, "slow").unwrap();
         let path = std::ffi::OsStr::new("/usr/bin");
+        let env_gen = host_env_generation();
 
         // 1. Concurrent success calls coalesce into one execution.
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1706,7 +1712,7 @@ mod anchored_upgrade {
                     let bin = bin.clone();
                     scope.spawn(move || {
                         barrier.wait();
-                        run_probe_command_cached(&bin, "--version", path, || {
+                        run_probe_command_cached(env_gen, &bin, "--version", path, None, || {
                             calls.fetch_add(1, Ordering::SeqCst);
                             std::thread::sleep(std::time::Duration::from_millis(40));
                             Ok(std::process::Output {
@@ -1738,7 +1744,7 @@ mod anchored_upgrade {
                     let err_bin = err_bin.clone();
                     scope.spawn(move || {
                         err_barrier.wait();
-                        run_probe_command_cached(&err_bin, "--version", path, || {
+                        run_probe_command_cached(env_gen, &err_bin, "--version", path, None, || {
                             err_calls.fetch_add(1, Ordering::SeqCst);
                             std::thread::sleep(std::time::Duration::from_millis(40));
                             Err("Command timed out after 10s".to_string())
@@ -1755,7 +1761,7 @@ mod anchored_upgrade {
         });
         assert_eq!(err_calls.load(Ordering::SeqCst), 1);
 
-        let retried = run_probe_command_cached(&err_bin, "--version", path, || {
+        let retried = run_probe_command_cached(env_gen, &err_bin, "--version", path, None, || {
             err_calls.fetch_add(1, Ordering::SeqCst);
             Ok(std::process::Output {
                 status: std::os::unix::process::ExitStatusExt::from_raw(0),

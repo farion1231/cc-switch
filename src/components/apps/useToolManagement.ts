@@ -1188,7 +1188,10 @@ export function useToolManagement(
               ? TOOL_NAMES.filter((tool) => {
                   const item = overviews[tool];
                   return Boolean(
-                    item?.installs.length || item?.error || item?.is_wsl,
+                    !item ||
+                      item.installs.length ||
+                      item.error ||
+                      item.is_wsl,
                   );
                 })
               : [...TOOL_NAMES];
@@ -1300,7 +1303,11 @@ export function useToolManagement(
   ]);
 
   const checkForUpdates = useCallback(async () => {
-    await settingsApi.refreshToolProbeEnv?.();
+    await settingsApi
+      .refreshToolProbeEnv?.()
+      .catch((error) =>
+        console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
+      );
     await Promise.all([
       loadAllToolVersions({ force: true }),
       loadInstallations({ force: true }),
@@ -1349,6 +1356,11 @@ export function useToolManagement(
     setIsDiagnosingAll(true);
     const requestId = ++toolInstallationRequestSequence;
     try {
+      await settingsApi
+        .refreshToolProbeEnv?.()
+        .catch((error) =>
+          console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
+        );
       const reports = await settingsApi
         .probeToolInstallations([...TOOL_NAMES])
         .catch((error) => {
@@ -2361,7 +2373,11 @@ export function useToolManagement(
     wslShellByTool,
     checkForUpdates,
     retryToolDetection: async (toolName: ToolName) => {
-      await settingsApi.refreshToolProbeEnv?.();
+      await settingsApi
+        .refreshToolProbeEnv?.()
+        .catch((error) =>
+          console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
+        );
       return refreshToolVersions([toolName], wslShellByTool, {
         refreshInstallations: true,
       });
