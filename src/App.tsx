@@ -443,7 +443,13 @@ function App() {
   const [confirmAction, setConfirmAction] = useState<{
     provider: Provider;
     action: "remove" | "delete";
+    app: AppId;
   } | null>(null);
+  useEffect(() => {
+    setConfirmAction((pending) =>
+      pending?.app === activeApp ? pending : null,
+    );
+  }, [activeApp]);
   const [terminalProvider, setTerminalProvider] = useState<Provider | null>(
     null,
   );
@@ -1246,7 +1252,7 @@ function App() {
   };
 
   const handleConfirmAction = async () => {
-    if (!confirmAction) return;
+    if (!confirmAction || confirmAction.app !== activeApp) return;
     const { provider, action } = confirmAction;
 
     if (action === "remove") {
@@ -1762,7 +1768,7 @@ function App() {
     onEdit: (provider: Provider) =>
       editProviderStore.open(provider, currentModeView),
     onDelete: (provider: Provider) =>
-      setConfirmAction({ provider, action: "delete" }),
+      setConfirmAction({ app: activeApp, provider, action: "delete" }),
     onDuplicate: handleDuplicateProvider,
     onConfigureUsage: openUsageScriptModal,
     onOpenWebsite: handleOpenWebsite,
@@ -1835,7 +1841,12 @@ function App() {
             }
             onRemoveFromConfig={
               appHas(activeApp, "additive")
-                ? (provider) => setConfirmAction({ provider, action: "remove" })
+                ? (provider) =>
+                    setConfirmAction({
+                      app: activeApp,
+                      provider,
+                      action: "remove",
+                    })
                 : undefined
             }
             onDisableOmo={
@@ -2165,7 +2176,7 @@ function App() {
       />
 
       <ConfirmDialog
-        isOpen={Boolean(confirmAction)}
+        isOpen={confirmAction?.app === activeApp}
         title={
           confirmAction?.action === "remove"
             ? t("confirm.removeProvider")
