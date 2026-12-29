@@ -3010,6 +3010,13 @@ fn find_direct_model_pricing_row(
     model_id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
     let cleaned = clean_model_id_for_pricing(model_id);
+    if let Some(raw) = raw_exact_pricing_model_id(model_id) {
+        if raw != cleaned {
+            if let Some(row) = conn.exact(&raw)? {
+                return Ok(Some(row));
+            }
+        }
+    }
     if is_placeholder_pricing_model(&cleaned) {
         return Ok(None);
     }
@@ -3339,11 +3346,27 @@ fn query_model_pricing_prefix(
 
 fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
     let cleaned = clean_model_id_for_pricing(model_id);
+    let mut candidates = Vec::new();
+    if let Some(raw) = raw_exact_pricing_model_id(model_id) {
+        if raw != cleaned {
+            candidates.push(PricingCandidate {
+                model_id: raw.clone(),
+                allow_prefix_match: false,
+            });
+            if let Some(raw_base) = strip_reasoning_effort_suffix(&raw) {
+                if !is_placeholder_pricing_model(&raw_base) && raw_base != cleaned {
+                    candidates.push(PricingCandidate {
+                        model_id: raw_base,
+                        allow_prefix_match: false,
+                    });
+                }
+            }
+        }
+    }
     if is_placeholder_pricing_model(&cleaned) {
-        return Vec::new();
+        return candidates;
     }
 
-    let mut candidates = Vec::new();
     let mut queue = VecDeque::from([PricingCandidate {
         model_id: cleaned,
         allow_prefix_match: true,
@@ -3451,6 +3474,11 @@ pub(crate) fn codex_pricing_model(model: &str) -> String {
     let model = clean_model_id_for_pricing(model);
     let model = strip_reasoning_effort_suffix(&model).unwrap_or(model);
     strip_model_date_suffix(&model).unwrap_or(model)
+}
+
+fn raw_exact_pricing_model_id(model_id: &str) -> Option<String> {
+    let raw = model_id.trim().to_ascii_lowercase();
+    (!is_placeholder_pricing_model(&raw)).then_some(raw)
 }
 
 fn clean_model_id_for_pricing(model_id: &str) -> String {

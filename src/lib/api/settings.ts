@@ -536,6 +536,22 @@ export const settingsApi = {
     return await invoke("set_privacy_filter_config", { config });
   },
 
+  async getPrivacyFilterBuiltinRules(): Promise<PrivacyBuiltinRuleInfo[]> {
+    return await invoke("get_privacy_filter_builtin_rules");
+  },
+
+  async previewPrivacyFilter(
+    config: PrivacyFilterConfig,
+    sampleText: string,
+    language?: string,
+  ): Promise<PrivacyFilterPreviewResult> {
+    return await invoke("preview_privacy_filter", {
+      config,
+      sampleText,
+      language,
+    });
+  },
+
   async getLogConfig(): Promise<LogConfig> {
     return await invoke("get_log_config");
   },
@@ -669,9 +685,59 @@ export interface OptimizerConfig {
   cacheInjection: boolean;
 }
 
+export type PrivacyRuleMatchType = "keyword" | "regex";
+
+export interface PrivacyCustomRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  matchType: PrivacyRuleMatchType;
+  pattern: string;
+  caseInsensitive: boolean;
+  replacement: string;
+}
+
+export interface PrivacyBuiltinOverride {
+  enabled?: boolean;
+  replacement?: string;
+}
+
+export type PrivacyBuiltinCategory = "pii" | "secret" | "gitleaks";
+
+export interface PrivacyBuiltinRuleInfo {
+  id: string;
+  category: PrivacyBuiltinCategory;
+  name: string;
+  description: string;
+  defaultPattern: string;
+  keywords: string[];
+  placeholderKind: string;
+}
+
+export type PrivacyRuleErrorCode =
+  | "emptyPattern"
+  | "regexMatchesEmpty"
+  | "invalidRegex"
+  | "unknownBuiltinRule";
+
+export interface PrivacyRuleValidationError {
+  ruleId: string;
+  isBuiltin: boolean;
+  code: PrivacyRuleErrorCode;
+  message: string;
+}
+
+export interface PrivacyFilterPreviewResult {
+  redacted: string;
+  count: number;
+  errors: PrivacyRuleValidationError[];
+}
+
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+  customRules?: PrivacyCustomRule[];
+  builtinOverrides?: Record<string, PrivacyBuiltinOverride>;
 }
 
 export interface LogConfig {

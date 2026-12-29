@@ -402,6 +402,39 @@ export function providerMultiplier(
     : multiplier;
 }
 
+const PLACEHOLDER_PRICING_MODELS: ReadonlySet<string> = new Set([
+  "unknown",
+  "null",
+  "none",
+]);
+
+function isPlaceholderPricingModel(modelId?: string | null): boolean {
+  if (!modelId) return true;
+  const normalized = modelId.trim().toLowerCase();
+  return !normalized || PLACEHOLDER_PRICING_MODELS.has(normalized);
+}
+
+/**
+ * 解析未定价记录实际用于计价的模型 ID（与后端 `get_log_model_pricing_cached` 保持一致）：
+ * 1. 非占位符 `pricingModel` 优先（路由接管 + 按请求计价模式）
+ * 2. 否则非占位符 `model`
+ * 3. 仅当 `model` 是占位符时才回退到非占位符 `requestModel`
+ */
+export function resolveUnpricedModelId(
+  log: Pick<RequestLog, "model" | "requestModel" | "pricingModel">,
+): string | null {
+  if (!isPlaceholderPricingModel(log.pricingModel)) {
+    return log.pricingModel!.trim();
+  }
+  if (!isPlaceholderPricingModel(log.model)) {
+    return log.model.trim();
+  }
+  if (!isPlaceholderPricingModel(log.requestModel)) {
+    return log.requestModel!.trim();
+  }
+  return null;
+}
+
 export function isUnpricedUsage(log: UsageCostLog): boolean {
   const totalCost = Number.parseFloat(log.totalCostUsd);
   const multiplier =

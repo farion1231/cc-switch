@@ -1083,9 +1083,19 @@ function App() {
   };
 
   const exitSettings = () => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(exitSettings)) return;
     // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
     const back = settingsReturnViewRef.current;
     setCurrentView(isViewListed(settingsData, back) ? back : "providers");
+  };
+
+  const selectSettingsSection = (section: SettingsSection) => {
+    if (managementBusyRef.current) return;
+    if (shownSettingsSection === section && !appConfigScrollTarget) return;
+    if (confirmLeave(() => selectSettingsSection(section))) return;
+    setAppConfigScrollTarget(undefined);
+    setSettingsSection(section);
   };
 
   const selectApp = (app: AppId) => {
@@ -1151,6 +1161,8 @@ function App() {
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  const exitSettingsRef = useRef(exitSettings);
+  exitSettingsRef.current = exitSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
   // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
   const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
@@ -1193,7 +1205,7 @@ function App() {
         setCurrentView("skills");
       } else if (view === "settings") {
         event.preventDefault();
-        setCurrentView(settingsReturnViewRef.current);
+        exitSettingsRef.current();
       }
     };
 
@@ -2059,10 +2071,7 @@ function App() {
           settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
-          onSelectSettingsSection={(section) => {
-            setAppConfigScrollTarget(undefined);
-            setSettingsSection(section);
-          }}
+          onSelectSettingsSection={selectSettingsSection}
           onExitSettings={exitSettings}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable
