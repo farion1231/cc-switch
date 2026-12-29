@@ -162,8 +162,9 @@ export const usageKeys = {
     [...usageKeys.all, "session", appType, sessionId] as const,
   limits: (providerId: string, appType: string) =>
     [...usageKeys.all, "limits", providerId, appType] as const,
+  // 供应商余额和套餐查询会访问上游，刷新本地用量统计时不能让它们一起失效。
   script: (providerId: string, appType: string) =>
-    [...usageKeys.all, providerId, appType] as const,
+    ["provider-usage", providerId, appType] as const,
 };
 
 /** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
+import { usageKeys } from "@/lib/query/usage";
 import type { Provider, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -712,7 +713,8 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
  */
 describe("UsageScriptModal Oh My Pi credentials", () => {
   it("passes the omp provider's key and base URL to the balance test", async () => {
-    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+    const balance = { success: true, data: [{ remaining: 12, unit: "USD" }] };
+    const getBalance = vi.fn().mockResolvedValue(balance);
     vi.doMock("@/lib/api/subscription", () => ({
       subscriptionApi: { getBalance },
     }));
@@ -753,6 +755,9 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
       "https://api.deepseek.com/v1",
       "sk-omp",
     );
+    expect(
+      client.getQueryData(usageKeys.script("cc-switch-demo", "omp")),
+    ).toEqual(balance);
   });
 });
 
