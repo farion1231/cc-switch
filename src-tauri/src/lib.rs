@@ -799,8 +799,17 @@ pub fn run() {
                     Err(e) => {
                         log::error!("Failed to init database: {e}");
 
-                        if !show_database_init_error_dialog(app.handle(), &db_path, &e.to_string())
-                        {
+                        let mut error = e.to_string();
+                        match offer_restore_for_damaged_db(app.handle(), &db_path, &error) {
+                            Ok(true) => continue,
+                            Ok(false) => {}
+                            Err(e) => {
+                                log::error!("Failed to replace the damaged database: {e}");
+                                error = format!("{error}\n{e}");
+                            }
+                        }
+
+                        if !show_database_init_error_dialog(app.handle(), &db_path, &error) {
                             log::info!("用户选择退出程序");
                             std::process::exit(1);
                         }
@@ -2453,6 +2462,78 @@ fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
             exit_text.to_string(),
         ))
         .blocking_show()
+}
+
+/// 数据库文件损坏且有能用的备份时，问用户要不要从最新的一份恢复。
+/// 返回 true 表示已经换上备份；不是损坏、没有备份或用户选择暂不恢复时返回 false。
+fn offer_restore_for_damaged_db(
+    app: &tauri::AppHandle,
+    db_path: &std::path::Path,
+    error: &str,
+) -> Result<bool, AppError> {
+    use crate::database::Database;
+
+    if !Database::is_damaged_file_error(error) {
+        return Ok(false);
+    }
+    let Some(backup) = Database::latest_usable_backup() else {
+        log::warn!("数据库文件损坏，没有找到能用的备份");
+        return Ok(false);
+    };
+    let backup_time = chrono::DateTime::parse_from_rfc3339(&backup.created_at)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    let db = db_path.display();
+    let filename = &backup.filename;
+
+    let (title, message, restore, skip) = if is_chinese_locale() {
+        (
+            "数据库文件已损坏",
+            format!(
+                "数据库文件损坏，CC Switch 无法启动：\n\n{error}\n\n\
+                数据库文件：\n{db}\n\n\
+                最新的可用备份：\n{filename}\n备份时间：{backup_time}\n\n\
+                恢复后会回到备份时的状态，之后的改动不在里面。\n\
+                损坏的文件会改名保留在同一目录，不会删除。"
+            ),
+            "从备份恢复",
+            "暂不恢复",
+        )
+    } else {
+        (
+            "Database File Is Damaged",
+            format!(
+                "The database file is damaged and CC Switch cannot start:\n\n{error}\n\n\
+                Database file:\n{db}\n\n\
+                Latest usable backup:\n{filename}\nBacked up at: {backup_time}\n\n\
+                Restoring returns to the state at that time. Later changes are not included.\n\
+                The damaged file is renamed and kept in the same folder, not deleted."
+            ),
+            "Restore From Backup",
+            "Not Now",
+        )
+    };
+
+    let confirmed = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            restore.to_string(),
+            skip.to_string(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        log::info!("用户选择暂不从备份恢复");
+        return Ok(false);
+    }
+    Database::replace_damaged_db_with_backup(filename)?;
+    Ok(true)
 }
 
 /// 显示数据库初始化/Schema 迁移失败对话框
