@@ -119,8 +119,7 @@ function OfficialAccountPresetPanel({
       <p className="text-body text-fg-2">
         {description ??
           t("provider.form.officialManaged.addDescription", {
-            defaultValue:
-              "官方账号在授权中心统一配置和管理。新增账号后会自动在供应商页面显示为独立卡片，方便随时切换。",
+            defaultValue: "在授权中心登录后，账号会自动出现在供应商列表里。",
           })}
       </p>
       {onManageAuthAccounts && (
