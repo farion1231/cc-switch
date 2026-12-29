@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { HelpTip } from "@/components/ui/help-tip";
 import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
 
 // Radix Select 不收空值：这两个哨兵代表「不写这个键」。
@@ -125,9 +126,14 @@ export function StackSubagentFields({
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <label className="text-caption font-semibold text-fg-2">
-          {modelLabel}
-        </label>
+        <div className="flex items-center gap-1">
+          <label className="text-caption font-semibold text-fg-2">
+            {modelLabel}
+          </label>
+          <HelpTip title={modelLabel}>
+            {t("mode.stackSettings.subagentModelHelp")}
+          </HelpTip>
+        </div>
         <Select
           value={model ?? FOLLOW_MAIN}
           onValueChange={handleModelChange}
