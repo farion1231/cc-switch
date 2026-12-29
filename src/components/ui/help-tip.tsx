@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * - 不抢焦点（modal=false），卡片里不放按钮、表单、链接。
  * - 只放规则和术语解释；会丢东西、要重启这类后果写在按钮、确认框或 toast 里，不进这里。
  *
- * 深色小气泡（tooltip.tsx）只给纯图标按钮报名字，不放说明句子。
+ * 深色短提示（tooltip.tsx）只给纯图标按钮报名字，不放说明句子。
  */
 
 const OPEN_DELAY = 300;
@@ -117,7 +117,7 @@ function HelpCard({
         onCloseAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
-        className="z-[120] max-h-[var(--radix-popover-content-available-height)] w-max max-w-[min(300px,var(--radix-popover-content-available-width))] overflow-y-auto whitespace-normal rounded-[8px] border border-border bg-surface px-3 pb-2.5 pt-[9px] text-caption text-fg-1 shadow-v7-md outline-none [overflow-wrap:anywhere] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
+        className="z-[120] max-h-[var(--radix-popover-content-available-height)] w-max max-w-[min(300px,var(--radix-popover-content-available-width))] overflow-y-auto whitespace-normal rounded-md border border-border bg-surface px-3 pb-2.5 pt-[9px] text-caption text-fg-1 shadow-v7-md outline-none [overflow-wrap:anywhere] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
       >
         {title ? (
           <span className="mb-0.5 block font-semibold">{title}</span>

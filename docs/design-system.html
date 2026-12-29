@@ -239,12 +239,12 @@
   .btn.icon:hover { background: var(--bg-subtle); color: var(--text-1); }
   .btn.icon.lg { width: 32px; height: 32px; }
 
-  /* HoverTip：悬停立即出现的深色胶囊（src/components/ui/hover-tip.tsx） */
+  /* HoverTip：悬停立即出现的深色圆角矩形提示（src/components/ui/hover-tip.tsx） */
   [data-tip] { position: relative; }
   [data-tip]::after {
     content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 6px); translate: -50% 0;
     z-index: 30; pointer-events: none; white-space: nowrap;
-    padding: 6px 12px; border-radius: 9999px; background: var(--inverse-bg); color: var(--inverse-fg);
+    padding: 6px 10px; border-radius: var(--r-control); background: var(--inverse-bg); color: var(--inverse-fg);
     font: 500 12px/18px var(--font-sans); box-shadow: var(--shadow-md);
     opacity: 0; transition: opacity 80ms;
   }
@@ -595,7 +595,7 @@
         <div class="sw"><div class="fill" style="background:var(--text-1);color:var(--bg-app)">Aa</div><div class="m"><div class="name">text-1 · fg-1</div><div class="val">#18181B / #F4F4F5</div><div class="role">标题、正文</div></div></div>
         <div class="sw"><div class="fill" style="background:var(--text-2);color:var(--bg-app)">Aa</div><div class="m"><div class="name">text-2 · fg-2</div><div class="val">#52525B / #D0D0D8</div><div class="role">次要文字、图标</div></div></div>
         <div class="sw"><div class="fill" style="background:var(--text-3);color:var(--bg-app)">Aa</div><div class="m"><div class="name">text-3 · fg-3</div><div class="val">#65656E / #B5B5BD</div><div class="role">占位、辅助说明</div></div></div>
-        <div class="sw"><div class="fill" style="background:var(--inverse-bg);color:var(--inverse-fg)">Tip</div><div class="m"><div class="name">inverse</div><div class="val">#18181B / #F4F4F5</div><div class="role">HoverTip 胶囊</div></div></div>
+        <div class="sw"><div class="fill" style="background:var(--inverse-bg);color:var(--inverse-fg)">Tip</div><div class="m"><div class="name">inverse</div><div class="val">#18181B / #F4F4F5</div><div class="role">HoverTip 提示</div></div></div>
       </div>
 
       <h3 class="sub">模式色</h3>
@@ -672,10 +672,10 @@
         </div>
         <div class="stage">
           <div class="radii">
-            <div class="radius" style="border-radius:6px"><b>control</b><span>6px · 按钮 / 输入 / 侧栏行</span></div>
+            <div class="radius" style="border-radius:6px"><b>control</b><span>6px · 按钮 / 输入 / 侧栏行 / HoverTip</span></div>
             <div class="radius" style="border-radius:10px"><b>panel</b><span>10px · 卡片 / 分段 / 通知</span></div>
             <div class="radius" style="border-radius:14px"><b>dialog</b><span>14px · 对话框 / 命令面板</span></div>
-            <div class="radius" style="border-radius:9999px;width:200px;padding:8px 22px"><b>full</b><span>徽章 / 开关 / HoverTip</span></div>
+            <div class="radius" style="border-radius:9999px;width:200px;padding:8px 22px"><b>full</b><span>徽章 / 开关</span></div>
           </div>
         </div>
       </div>
@@ -740,7 +740,7 @@
     <section id="hovertip">
       <div class="kicker">组件 / 02 · src/components/ui/hover-tip.tsx</div>
       <h2>图标按钮 · HoverTip</h2>
-      <p class="lede"><strong>工具栏、卡片操作、模式行右侧一律用纯图标按钮</strong>，文字放进 HoverTip：鼠标移上去<strong>立即</strong>出现深色胶囊，说清楚这一下会做什么。
+      <p class="lede"><strong>工具栏、卡片操作、模式行右侧一律用纯图标按钮</strong>，文字放进 HoverTip：鼠标移上去<strong>立即</strong>出现深色提示框，说清楚这一下会做什么。
         按钮本身仍要 <code>aria-label</code>。</p>
       <div class="stage app" style="padding-bottom:48px">
         <button class="btn icon" aria-label="编辑" data-tip="编辑供应商"><svg class="i"><use href="#pencil"/></svg></button>
@@ -753,7 +753,7 @@
         <button class="btn icon" aria-label="更多" data-tip="更多操作"><svg class="i"><use href="#more"/></svg></button>
       </div>
       <div class="grid2" style="margin-top:12px">
-        <div class="rule"><h4>规格</h4><p>胶囊圆角 · inverse 底 · 12px / 500 · 内边距 6×12 · 距触发元素 6px · shadow-md · 默认在下方，碰边自动翻转。延迟 0，相邻按钮之间移动不再等待。</p></div>
+        <div class="rule"><h4>规格</h4><p>圆角 6px（control）· inverse 底 · 12px / 500 · 内边距 6×10 · 距触发元素 6px · shadow-md · 默认在下方，碰边自动翻转。延迟 0，相邻按钮之间移动不再等待。</p></div>
         <div class="rule"><h4>写法</h4><p><code>&lt;HoverTip content="切换到路由"&gt;&lt;button aria-label="路由"…/&gt;&lt;/HoverTip&gt;</code>。内容写动作（动词开头）或「名字 + 状态」，一句话，不放链接和按钮。</p></div>
       </div>
       <p class="note">HoverTip 与 HelpTip 分工：HoverTip 只报「这个按钮是什么 / 做什么」；规则和术语解释放 HelpTip 的「?」说明卡（见通知条一节）。</p>

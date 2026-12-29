@@ -374,12 +374,21 @@ export function UsageTab({
                         | undefined;
                       if (!active || !point) return null;
                       return (
-                        <div className="rounded-md bg-popover px-2 py-1 text-[11px] text-popover-foreground shadow-md">
-                          <div className="font-medium">
+                        <div className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-[11px] leading-4 text-fg-1 shadow-v7-md">
+                          <div className="mb-0.5 font-semibold">
                             {point.tooltipLabel ?? point.label}
                           </div>
-                          <div className="tabular-nums">
-                            {formatValue(point)}
+                          <div className="flex items-center gap-1.5 tabular-nums">
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 rounded-[2px] bg-[#38bdf8]"
+                            />
+                            <span className="text-fg-2">
+                              {t(`usage.trend.${metric}`)}
+                            </span>
+                            <span className="ms-auto ps-2">
+                              {formatValue(point)}
+                            </span>
                           </div>
                         </div>
                       );

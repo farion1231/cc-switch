@@ -367,7 +367,7 @@ export function UsageTrendChart({
     const point = payload[0]?.payload as UsageTrendChartPoint | undefined;
     const heading = point?.tooltipLabel ?? point?.label ?? "";
     return (
-      <div className="rounded-[8px] border border-border bg-surface px-3 py-2 text-caption text-fg-1 shadow-v7-md">
+      <div className="rounded-md border border-border bg-surface px-3 py-2 text-caption text-fg-1 shadow-v7-md">
         <p className="mb-1 font-semibold">{heading}</p>
         <div className="flex items-center gap-2 tabular-nums">
           <span

@@ -21,7 +21,7 @@ const TooltipContent = React.forwardRef<
       sideOffset={sideOffset}
       collisionPadding={collisionPadding}
       className={cn(
-        "z-[130] max-w-[280px] select-none rounded-full bg-inverse px-3 py-1.5 text-caption font-medium text-inverse-fg shadow-v7-md duration-100 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=instant-open]:animate-in data-[state=instant-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+        "z-[130] max-w-[min(280px,var(--radix-tooltip-content-available-width))] select-none rounded-control bg-inverse px-2.5 py-1.5 text-caption font-medium text-inverse-fg shadow-v7-md duration-100 [overflow-wrap:anywhere] data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=instant-open]:animate-in data-[state=instant-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
         className,
       )}
       {...props}
