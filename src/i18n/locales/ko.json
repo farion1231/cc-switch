@@ -4541,7 +4541,7 @@
     },
     "ompDiscovery": {
       "title": "Oh My Pi가 실제로 불러오는 항목",
-      "help": "Oh My Pi는 자체 설정 디렉터리인 ~/.omp/agent 외에도 다른 에이전트의 디렉터리(예: Claude의 ~/.claude, Codex의 ~/.codex)에서 MCP 서버, 스킬, 명령어, 훅, 규칙 및 설정을 자동으로 찾습니다. Oh My Pi에 실제로 적용되는 항목이 CC Switch 화면과 일치하도록 하려면 ~/.omp/agent/config.yml의 disabledProviders에서 불필요한 검색 소스를 비활성화하세요. ID는 문서에 명시된 값(예: claude, codex, gemini, opencode, github, agents)을 사용합니다.",
+      "help": "Oh My Pi는 다른 에이전트의 디렉터리(예: ~/.claude, ~/.codex)도 읽으므로 여기서 선택하지 않은 항목도 적용될 수 있습니다.",
       "docsLink": "Oh My Pi가 다른 에이전트의 설정을 불러오지 않도록 하는 방법"
     }
   },
@@ -4550,7 +4550,6 @@
       "available": "관리되지 않는 로컬 MCP 서버: {{count}}개.",
       "review": "검토 후 가져오기",
       "ignore": "무시",
-      "readOnly": "검색은 앱의 사용자 수준 설정만 읽습니다. 가져오기를 선택해야 관리 목록에 추가됩니다.",
       "partial": "다음 앱의 MCP 설정을 읽지 못했습니다: {{apps}}. 다른 소스는 확인했습니다.",
       "failed": "로컬 MCP 설정을 확인하지 못했습니다.",
       "retry": "다시 확인",
@@ -4726,9 +4725,9 @@
       "writeToHelpTitle": "각 앱에 저장되는 방식",
       "writeToHelp": "같은 설정을 선택한 모든 앱에 그대로 저장합니다. 특정 앱에 다른 매개변수가 필요하면 별도 항목을 만들고 해당 앱만 선택하세요. MiniMax Code에서는 연결 필드만 교체하며 mcp.json의 나머지 필드는 유지합니다.",
       "sseAsHttpTitle": "{{apps}}에서 SSE를 지원하지 않아 HTTP로 연결합니다",
-      "sseAsHttpBody": "{{apps}}에서는 stdio와 HTTP(Streamable HTTP)만 지원하므로 이 주소에 HTTP 방식으로 연결합니다. 서버가 SSE만 지원하면 연결할 수 없습니다. 서버가 Streamable HTTP도 지원한다면 HTTP를 선택하는 것이 좋습니다.",
+      "sseAsHttpBody": "서버가 SSE만 지원하면 연결할 수 없습니다. Streamable HTTP도 지원한다면 HTTP를 선택하세요.",
       "sseRejectedTitle": "{{apps}}에서 SSE를 지원하지 않습니다",
-      "sseRejectedBody": "이 앱들은 stdio와 HTTP(Streamable HTTP)만 지원하므로 SSE 설정은 해당 앱에 저장할 수 없습니다. HTTP를 선택하거나 해당 앱의 선택을 해제하세요.",
+      "sseRejectedBody": "SSE 설정은 해당 앱에 저장할 수 없습니다. HTTP를 선택하거나 해당 앱의 선택을 해제하세요.",
       "authIgnoredTitle": "{{apps}}에서는 일부 인증 필드를 무시합니다",
       "authIgnoredBody": "{{fields}} 필드는 해당 앱에서 사용되지 않으며, 나머지 설정은 그대로 저장됩니다. 서버에 인증이 필요하면 앱에서 로그인하거나 정적 headers를 설정하세요.",
       "meta": "설명 및 링크",

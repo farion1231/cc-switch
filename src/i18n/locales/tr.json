@@ -4473,7 +4473,7 @@
     },
     "ompDiscovery": {
       "title": "Oh My Pi'nin gerçekte yükledikleri",
-      "help": "Oh My Pi, kendi ~/.omp/agent yapılandırmasının yanı sıra diğer ajanların dizinlerinden (ör. Claude'un ~/.claude, Codex'in ~/.codex) MCP sunucularını, becerileri, komutları, kancaları, kuralları ve ayarları da keşfeder. Oh My Pi'nin gerçekte yüklediklerini CC Switch arayüzüyle uyumlu tutmak için ~/.omp/agent/config.yml içinde disabledProviders ile gereksiz keşif kaynaklarını kapatın (kimlikler belgelerle aynıdır, ör. claude, codex, gemini, opencode, github, agents).",
+      "help": "Oh My Pi diğer ajanların dizinlerini de okur (ör. ~/.claude, ~/.codex); bu yüzden burada işaretlemedikleriniz de yüklenebilir.",
       "docsLink": "Oh My Pi'nin diğer ajanların yapılandırmasını yüklemesi nasıl engellenir"
     }
   },
@@ -4482,7 +4482,6 @@
       "available": "Yönetilmeyen yerel MCP sunucusu sayısı: {{count}}.",
       "review": "İnceleyin ve içe aktarın",
       "ignore": "Yoksay",
-      "readOnly": "Keşif yalnızca uygulamaların kullanıcı düzeyindeki yapılandırmasını okur. Kayıtlar ancak içe aktarmayı seçtiğinizde eklenir.",
       "partial": "Şu uygulamaların MCP yapılandırması okunamadı: {{apps}}. Diğer kaynaklar kontrol edildi.",
       "failed": "Yerel MCP yapılandırmaları kontrol edilemedi.",
       "retry": "Yeniden kontrol et",
@@ -4658,9 +4657,9 @@
       "writeToHelpTitle": "Uygulamalara nasıl yazılır?",
       "writeToHelp": "Aynı yapılandırma, işaretlenen her uygulamaya olduğu gibi yazılır; Bir uygulamanın farklı argümanlara ihtiyacı varsa onun için ayrı bir giriş oluşturun. MiniMax Code yalnızca bağlantı alanlarının yerini alır; mcp.json'daki diğer alanlar korunur.",
       "sseAsHttpTitle": "{{apps}} SSE desteklemiyor, bağlantı HTTP üzerinden kurulacak",
-      "sseAsHttpBody": "{{apps}} yalnızca stdio ve HTTP (Streamable HTTP) destekler, bu yüzden bu URL bir HTTP sunucusu olarak kullanılacak; sunucu yalnızca SSE konuşuyorsa bağlantı kurulamaz. Sunucu Streamable HTTP de sunuyorsa HTTP'ye geçin.",
+      "sseAsHttpBody": "Sunucu yalnızca SSE konuşuyorsa bağlantı kurulamaz. Sunucu Streamable HTTP de sunuyorsa HTTP'ye geçin.",
       "sseRejectedTitle": "{{apps}} SSE desteklemiyor",
-      "sseRejectedBody": "Bu uygulamalar yalnızca stdio ve HTTP (Streamable HTTP) destekler, bu yüzden bunlara yazma işlemi kaydederken başarısız olur. HTTP'ye geçin veya bu uygulamaların işaretini kaldırın.",
+      "sseRejectedBody": "Bunlara yazma işlemi kaydederken başarısız olur. HTTP'ye geçin veya bu uygulamaların işaretini kaldırın.",
       "authIgnoredTitle": "{{apps}} bazı kimlik doğrulama alanlarını yok sayar",
       "authIgnoredBody": "{{fields}} orada kullanılmaz; diğer her şey yine yazılır. Sunucu kimlik doğrulama istiyorsa uygulamada oturum açın veya statik headers ekleyin.",
       "meta": "Açıklama ve bağlantılar",

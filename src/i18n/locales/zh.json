@@ -4541,7 +4541,7 @@
     },
     "ompDiscovery": {
       "title": "Oh My Pi 的实际加载范围",
-      "help": "Oh My Pi 除了 ~/.omp/agent 自己的配置，还会从其他 Agent 的目录发现 MCP 服务器、技能、命令、钩子、规则和设置（如 Claude 的 ~/.claude、Codex 的 ~/.codex 等）。要让 Oh My Pi 的实际生效内容与 CC Switch 界面一致，请在 ~/.omp/agent/config.yml 用 disabledProviders 关闭不需要的发现来源（id 与文档一致，如 claude、codex、gemini、opencode、github、agents）。",
+      "help": "Oh My Pi 还会读取其他 Agent 的目录（如 ~/.claude、~/.codex），所以这里没勾选的也可能生效。",
       "docsLink": "怎样让 Oh My Pi 不读取其他 Agent 的配置"
     }
   },
@@ -4550,7 +4550,6 @@
       "available": "本机有 {{count}} 个 MCP 尚未纳入 CC Switch 管理。",
       "review": "查看并导入",
       "ignore": "忽略",
-      "readOnly": "发现过程只读取应用的用户级配置，点击导入后才会加入管理。",
       "partial": "无法读取这些应用的 MCP 配置：{{apps}}。其他来源已检查。",
       "failed": "检查本机 MCP 配置失败。",
       "retry": "重新检查",
@@ -4726,9 +4725,9 @@
       "writeToHelpTitle": "怎么写进各应用",
       "writeToHelp": "同一份配置原样写进勾选的每个应用；某个应用要不同参数时，另建一条只勾它。MiniMax Code 只替换连接字段，mcp.json 里的其他字段保留。",
       "sseAsHttpTitle": "{{apps}} 不支持 SSE，会按 HTTP 连接",
-      "sseAsHttpBody": "{{apps}} 只支持 stdio 和 HTTP（Streamable HTTP），会把这个地址当作 HTTP 连接；服务端只支持 SSE 时会连不上。服务端也提供 Streamable HTTP 的话，建议改选 HTTP。",
+      "sseAsHttpBody": "服务端只支持 SSE 时会连不上；也提供 Streamable HTTP 的话，请改选 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支持 SSE",
-      "sseRejectedBody": "这些应用只支持 stdio 和 HTTP（Streamable HTTP），保存时会写入失败。请改选 HTTP，或取消勾选这些应用。",
+      "sseRejectedBody": "保存时会写入失败。请改选 HTTP，或取消勾选这些应用。",
       "authIgnoredTitle": "{{apps}} 会忽略部分鉴权字段",
       "authIgnoredBody": "{{fields}} 在那里不会生效，其余配置照常写入。服务器需要鉴权的话，请在该应用里登录，或配置静态 headers。",
       "meta": "说明与链接",

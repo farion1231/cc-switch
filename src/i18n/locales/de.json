@@ -4541,7 +4541,7 @@
     },
     "ompDiscovery": {
       "title": "Was Oh My Pi tatsächlich lädt",
-      "help": "Zusätzlich zu seiner eigenen Konfiguration unter ~/.omp/agent erkennt Oh My Pi MCP-Server, Skills, Befehle, Hooks, Regeln und Einstellungen aus den Verzeichnissen anderer Agenten (z. B. ~/.claude von Claude, ~/.codex von Codex). Damit das, was Oh My Pi tatsächlich lädt, mit der Oberfläche von CC Switch übereinstimmt, deaktivieren Sie nicht benötigte Erkennungsquellen über disabledProviders in ~/.omp/agent/config.yml (die IDs entsprechen der Dokumentation, z. B. claude, codex, gemini, opencode, github, agents).",
+      "help": "Oh My Pi liest auch die Verzeichnisse anderer Agenten (z. B. ~/.claude, ~/.codex), daher können hier nicht angehakte Einträge trotzdem geladen werden.",
       "docsLink": "So verhindern Sie, dass Oh My Pi die Konfiguration anderer Agenten lädt"
     }
   },
@@ -4550,7 +4550,6 @@
       "available": "Nicht verwaltete lokale MCP-Server: {{count}}.",
       "review": "Prüfen und importieren",
       "ignore": "Ignorieren",
-      "readOnly": "Die Erkennung liest nur Benutzerkonfigurationen der Apps. Erst beim Import werden Einträge übernommen.",
       "partial": "MCP-Konfigurationen konnten für folgende Apps nicht gelesen werden: {{apps}}. Andere Quellen wurden geprüft.",
       "failed": "Lokale MCP-Konfigurationen konnten nicht geprüft werden.",
       "retry": "Erneut prüfen",
@@ -4726,9 +4725,9 @@
       "writeToHelpTitle": "Wie in Apps geschrieben wird",
       "writeToHelp": "Dieselbe Konfiguration wird unverändert in jede angehakte App geschrieben; wenn eine App andere Argumente braucht, legen Sie dafür einen eigenen Eintrag an. MiniMax Code ersetzt nur die Verbindungsfelder; andere Felder in mcp.json bleiben erhalten.",
       "sseAsHttpTitle": "{{apps}} unterstützt kein SSE und verbindet sich über HTTP",
-      "sseAsHttpBody": "{{apps}} unterstützt nur stdio und HTTP (Streamable HTTP), daher wird diese URL als HTTP-Server verwendet; die Verbindung kommt nicht zustande, wenn der Server nur SSE spricht. Bietet der Server auch Streamable HTTP an, wechseln Sie zu HTTP.",
+      "sseAsHttpBody": "Die Verbindung kommt nicht zustande, wenn der Server nur SSE spricht. Bietet der Server auch Streamable HTTP an, wechseln Sie zu HTTP.",
       "sseRejectedTitle": "SSE wird von {{apps}} nicht unterstützt",
-      "sseRejectedBody": "Diese Apps unterstützen nur stdio und HTTP (Streamable HTTP), daher schlägt das Schreiben dorthin beim Speichern fehl. Wechseln Sie zu HTTP oder entfernen Sie diese Apps aus der Auswahl.",
+      "sseRejectedBody": "Das Schreiben dorthin schlägt beim Speichern fehl. Wechseln Sie zu HTTP oder entfernen Sie diese Apps aus der Auswahl.",
       "authIgnoredTitle": "{{apps}} ignoriert einige Authentifizierungsfelder",
       "authIgnoredBody": "{{fields}} wird dort nicht verwendet; alles andere wird wie gewohnt geschrieben. Wenn der Server eine Authentifizierung verlangt, melden Sie sich in der App an oder fügen Sie statische headers hinzu.",
       "meta": "Beschreibung & Links",

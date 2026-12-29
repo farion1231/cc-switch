@@ -4541,7 +4541,7 @@
     },
     "ompDiscovery": {
       "title": "Oh My Pi が実際に読み込む範囲",
-      "help": "Oh My Pi は ~/.omp/agent 自身の設定に加え、他の Agent のディレクトリ（Claude の ~/.claude、Codex の ~/.codex など）からも MCP サーバー、スキル、コマンド、フック、ルール、設定を発見します。Oh My Pi の実際の読み込み内容を CC Switch の表示と一致させるには、~/.omp/agent/config.yml の disabledProviders で不要な発行元を無効化してください（id はドキュメント準拠：claude、codex、gemini、opencode、github、agents など）。",
+      "help": "Oh My Pi は他の Agent のディレクトリ（~/.claude、~/.codex など）も読み取るため、ここでチェックしていない項目も有効になることがあります。",
       "docsLink": "Oh My Pi に他の Agent の設定を読み込ませない方法"
     }
   },
@@ -4550,7 +4550,6 @@
       "available": "この端末に CC Switch で管理されていない MCP が {{count}} 件あります。",
       "review": "確認して取り込む",
       "ignore": "無視",
-      "readOnly": "検出はアプリのユーザー設定を読み取るだけです。インポートを選ぶまで管理対象には追加しません。",
       "partial": "次のアプリの MCP 設定を読み取れませんでした：{{apps}}。ほかの設定は確認済みです。",
       "failed": "ローカル MCP 設定を確認できませんでした。",
       "retry": "再確認",
@@ -4726,9 +4725,9 @@
       "writeToHelpTitle": "各アプリへの書き込み方",
       "writeToHelp": "同じ設定をチェックした各アプリにそのまま書き込みます。アプリごとに引数を変えたいときは、そのアプリだけの項目を別に作ってください。MiniMax Code は接続項目だけを置き換え、mcp.json の他の項目は残します。",
       "sseAsHttpTitle": "{{apps}} は SSE に対応しておらず、HTTP として接続します",
-      "sseAsHttpBody": "{{apps}} は stdio と HTTP（Streamable HTTP）のみに対応しているため、この URL を HTTP サーバーとして接続します。サーバーが SSE のみの場合は接続できません。サーバーが Streamable HTTP にも対応していれば、HTTP に切り替えてください。",
+      "sseAsHttpBody": "サーバーが SSE のみの場合は接続できません。Streamable HTTP にも対応していれば、HTTP に切り替えてください。",
       "sseRejectedTitle": "{{apps}} は SSE に対応していません",
-      "sseRejectedBody": "これらのアプリは stdio と HTTP（Streamable HTTP）のみに対応しているため、保存時の書き込みが失敗します。HTTP に切り替えるか、これらのアプリのチェックを外してください。",
+      "sseRejectedBody": "保存時の書き込みが失敗します。HTTP に切り替えるか、これらのアプリのチェックを外してください。",
       "authIgnoredTitle": "{{apps}} は一部の認証フィールドを無視します",
       "authIgnoredBody": "{{fields}} はそのアプリでは使われません。それ以外の設定は通常どおり書き込まれます。サーバーに認証が必要な場合は、アプリ内でログインするか、静的な headers を設定してください。",
       "meta": "説明とリンク",

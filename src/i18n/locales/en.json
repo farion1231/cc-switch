@@ -4541,7 +4541,7 @@
     },
     "ompDiscovery": {
       "title": "What Oh My Pi actually loads",
-      "help": "Beyond its own ~/.omp/agent config, Oh My Pi discovers MCP servers, skills, commands, hooks, rules, and settings from other agents' directories (e.g. Claude's ~/.claude, Codex's ~/.codex). To keep what Oh My Pi actually loads in sync with the CC Switch UI, disable unneeded discovery sources via disabledProviders in ~/.omp/agent/config.yml (ids match the docs, e.g. claude, codex, gemini, opencode, github, agents).",
+      "help": "Oh My Pi also reads other agents' directories (e.g. ~/.claude, ~/.codex), so items you haven't ticked here may still load.",
       "docsLink": "How to stop Oh My Pi from loading other agents' config"
     }
   },
@@ -4550,7 +4550,6 @@
       "available": "Unmanaged local MCP servers: {{count}}.",
       "review": "Review and import",
       "ignore": "Ignore",
-      "readOnly": "Discovery only reads user-level app configurations. Nothing is imported until you choose to import.",
       "partial": "Could not read MCP configurations for: {{apps}}. Other sources were checked.",
       "failed": "Could not check local MCP configurations.",
       "retry": "Check again",
@@ -4726,9 +4725,9 @@
       "writeToHelpTitle": "How it's written to apps",
       "writeToHelp": "The same config is written as-is to every ticked app; if one app needs different arguments, create a separate entry for it. MiniMax Code only replaces the connection fields; other fields in mcp.json are kept.",
       "sseAsHttpTitle": "{{apps}} doesn't support SSE and will connect over HTTP",
-      "sseAsHttpBody": "{{apps}} only supports stdio and HTTP (Streamable HTTP), so this URL will be used as an HTTP server; it won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
+      "sseAsHttpBody": "It won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
       "sseRejectedTitle": "SSE isn't supported by {{apps}}",
-      "sseRejectedBody": "These apps only support stdio and HTTP (Streamable HTTP), so writing to them will fail on save. Switch to HTTP, or untick these apps.",
+      "sseRejectedBody": "Writing to them will fail on save. Switch to HTTP, or untick these apps.",
       "authIgnoredTitle": "{{apps}} ignores some auth fields",
       "authIgnoredBody": "{{fields}} won't be used there; everything else is still written. If the server requires authentication, sign in within the app or add static headers.",
       "meta": "Description & links",
