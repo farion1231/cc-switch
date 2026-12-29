@@ -107,6 +107,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
             pace_window: Default::default(),
             invalid_message: Some(format!("Authentication failed (HTTP {status})")),
             extra: None,
+            card_text: None,
         }]),
         error: Some(format!("Authentication failed (HTTP {status})")),
     }
@@ -157,6 +158,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
                 pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
+                card_text: None,
             });
         }
     }
@@ -207,6 +209,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     })
@@ -264,6 +267,7 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     })
@@ -346,6 +350,7 @@ fn parse_openrouter_credits_balance(body: &serde_json::Value) -> UsageResult {
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     }
@@ -402,6 +407,7 @@ fn parse_openrouter_key_balance(body: &serde_json::Value) -> UsageResult {
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     }
@@ -453,6 +459,7 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     }
@@ -519,6 +526,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             is_valid: Some(true),
             invalid_message: None,
             extra: None,
+            card_text: None,
         });
     }
     if data.get("unlimited_quota").and_then(|v| v.as_bool()) == Some(false) {
@@ -533,6 +541,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             is_valid: Some(true),
             invalid_message: None,
             extra: None,
+            card_text: None,
         });
     }
     if rows.is_empty() {
@@ -620,6 +629,7 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
             pace_window: Default::default(),
             invalid_message: None,
             extra: None,
+            card_text: None,
         }]),
         error: None,
     }
@@ -673,6 +683,7 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
                 pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
+                card_text: None,
             })
         })
         .collect();

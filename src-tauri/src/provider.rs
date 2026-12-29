@@ -488,6 +488,8 @@ pub struct UsageData {
     pub plan_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra: Option<String>,
+    #[serde(rename = "cardText", skip_serializing_if = "Option::is_none")]
+    pub card_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "isValid")]
     pub is_valid: Option<bool>,

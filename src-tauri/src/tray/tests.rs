@@ -472,6 +472,7 @@ fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
                 pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
+                card_text: None,
             }]),
             error: None,
         },
@@ -554,6 +555,7 @@ fn usage_data(plan_name: Option<&str>, utilization: f64) -> UsageData {
     UsageData {
         plan_name: plan_name.map(String::from),
         extra: None,
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -781,10 +783,41 @@ fn flattened_subscription_tiers_match_the_subscription_text() {
 }
 
 #[test]
+fn card_text_overrides_script_amounts_but_keeps_warnings_and_expiry() {
+    let data = |value| serde_json::from_value::<UsageData>(value).unwrap();
+    let used = data(serde_json::json!({
+        "planName": TIER_FIVE_HOUR, "used": 3208800, "unit": "tokens",
+        "cardText": " 3.21M tokens ", "extra": "Daily usage"
+    }));
+    let key = data(serde_json::json!({
+        "remainingKind": "keyLimit", "remaining": 2, "total": 100, "cardText": "Low"
+    }));
+    let view = format_script_result(&en(), &usage_result(true, vec![used, key]), 123);
+    assert_eq!(
+        title(view.clone()),
+        Some(("3.21M tokens · Low".into(), true))
+    );
+    let panel = panel_quota(&en(), &view.unwrap(), now());
+    assert_eq!(panel.lines[1].left, Some(2.0));
+    assert!(panel.lines[1].warn);
+
+    let balance = data(serde_json::json!({"remaining": 12, "cardText": "Today"}));
+    let line = plan_line(&en(), &balance).unwrap();
+    assert_eq!(line.text, "Today");
+    assert_eq!(line.emphasis, None);
+
+    let expired = data(serde_json::json!({"isValid": false, "remaining": 0, "cardText": "Today"}));
+    assert_eq!(plan_line(&en(), &expired).unwrap().text, en().plan_expired);
+    let blank = data(serde_json::json!({"remaining": 12, "cardText": " "}));
+    assert_eq!(plan_line(&zh(), &blank).unwrap().text, "余额 12.00");
+}
+
+#[test]
 fn balance_is_shown_and_never_warns_before_running_out() {
     let balance = |remaining: f64, total: Option<f64>| UsageData {
         plan_name: Some("CNY".to_string()),
         extra: None,
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -855,6 +888,7 @@ fn openrouter_key_limit_follows_quota_display_setting() {
     let key_limit = |remaining: f64, total: f64, used: f64| UsageData {
         plan_name: Some("OpenRouter".to_string()),
         extra: None,
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -909,6 +943,7 @@ fn openrouter_key_limit_follows_quota_display_setting() {
     let credits = UsageData {
         plan_name: Some("OpenRouter".to_string()),
         extra: None,
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -933,6 +968,7 @@ fn openrouter_key_limit_tray_labels_use_short_card_wording() {
     let key_limit = || UsageData {
         plan_name: Some("OpenRouter".to_string()),
         extra: None,
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -986,6 +1022,7 @@ fn copilot_premium_requests_use_the_card_word() {
     let copilot = |total: f64, remaining: f64| UsageData {
         plan_name: Some("copilot_pro".to_string()),
         extra: Some("Reset: 2026-11-01".to_string()),
+        card_text: None,
         is_valid: Some(true),
         pace_window: Default::default(),
         invalid_message: None,
@@ -3870,6 +3907,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
         &crate::provider::UsageData {
             plan_name: None,
             extra: None,
+            card_text: None,
             is_valid: None,
             pace_window: Default::default(),
             invalid_message: None,

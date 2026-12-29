@@ -901,6 +901,7 @@ async fn query_provider_usage_inner(
                 is_valid: Some(true),
                 invalid_message: None,
                 extra: Some(format!("Reset: {}", usage.quota_reset_date)),
+                card_text: None,
             }]),
             error: None,
         });
@@ -1004,6 +1005,7 @@ async fn query_provider_usage_inner(
                     is_valid: Some(true),
                     invalid_message: None,
                     extra,
+                    card_text: None,
                 }
             })
             .collect();
@@ -1088,6 +1090,7 @@ async fn query_provider_usage_inner(
                 is_valid: Some(true),
                 invalid_message: None,
                 extra: tier.resets_at.clone(),
+                card_text: None,
             })
             .collect();
 

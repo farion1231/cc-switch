@@ -58,22 +58,6 @@ function toQuotaTier(data: UsageData): QuotaTier {
   };
 }
 
-// 自定义脚本可在 extra 中传短文本；没有明确指定 cardText 时仍按原样显示备注。
-function customCardText(extra?: string) {
-  if (!extra?.trimStart().startsWith("{")) return;
-  try {
-    const { cardText, note } = JSON.parse(extra);
-    if (typeof cardText === "string" && cardText.trim()) {
-      return {
-        text: cardText.trim(),
-        note: typeof note === "string" ? note : undefined,
-      };
-    }
-  } catch {
-    // 普通备注也可能以左花括号开头。
-  }
-}
-
 /** 脚本用量的一个套餐 → 一行（名字和明细进悬停说明） */
 function planLine(
   t: TFunction,
@@ -251,20 +235,20 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
   const custom = provider.meta?.usage_script?.templateType === "custom";
   const rows = usageDataList.flatMap((data, index) => {
-    const card = custom ? customCardText(data.extra) : undefined;
-    const plan = card ? { ...data, extra: card.note } : data;
-    const line = planLine(t, plan, index, display);
+    const cardText = custom ? data.cardText?.trim() : undefined;
+    const line = planLine(t, data, index, display);
     if (!line) return [];
 
     // 只替换可见文字，保留原始数值、告警和排序依据。失效提示优先。
-    if (card && data.isValid !== false) {
-      if (data.remaining !== undefined) {
+    if (cardText && data.isValid !== false) {
+      // Key 限额和已用量已在明细中，仅需补回余额。
+      if (data.remaining !== undefined && data.remainingKind !== "keyLimit") {
         line.detail = [line.text, line.detail].filter(Boolean).join(" · ");
       }
-      line.text = card.text;
+      line.text = cardText;
       line.emphasis = undefined;
     }
-    return [{ label: data.planName || "—", line, note: plan.extra }];
+    return [{ label: data.planName || "—", line, note: data.extra }];
   });
   if (rows.length === 0) return null;
 

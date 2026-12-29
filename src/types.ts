@@ -107,6 +107,7 @@ export interface UsageData {
   paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
   extra?: string; // 扩展字段，可自由补充需要展示的文本（可选）
+  cardText?: string; // 自定义脚本的卡片和托盘短文本，仅替换展示文字
   isValid?: boolean; // 套餐是否有效（可选）
   invalidMessage?: string; // 失效原因说明（可选，当 isValid 为 false 时显示）
   total?: number; // 总额度（可选）
