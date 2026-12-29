@@ -100,8 +100,8 @@ Claude Code / Codex / Gemini 公式チャンネルが最安で元価格の 38% /
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>WahoAI のご支援に感謝します！チャネルを替えても、API キーはそのまま。WahoAI のモデルマーケットでは、同じモデルの価格、成功率、最初のトークンまでの時間をチャネルごとに比較でき、Claude Code、Codex、Gemini CLI の設定をワンクリックで CC Switch にインポートできます。<a href="https://www.wahoai.com/s/2/en">CC Switch 専用リンク</a>から登録すると、個人アカウントの初回チャージが 10% オフになります。コードはチャージ画面で自動入力されます。2027 年 1 月 27 日 17:29（UTC+8）まで。</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>WahoAI のご支援に感謝します！<strong>100 万トークンあたり、いくら節約できる？</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">登録すると初回チャージが 10% オフ</a></strong><br>WahoAI でお使いのモデルを検索。入力・出力・キャッシュの単価を公式価格と比べ、最初のトークンまでの時間と成功率も確認してからチャネルを選べます。<br><strong>チャネルを替えても、API キーはそのまま。</strong>Claude Code、Codex、Gemini CLI の設定をワンクリックで CC Switch にインポートできます。デバッグでは速度を、リポジトリ全体へのテスト追加ではコストを優先。各リクエストの料金は利用履歴で確認できます。<br>新規の個人アカウントのみ対象。上のリンクから登録すると、チャージ画面でコードが自動入力されます。お一人様 1 回限り。2027 年 1 月 27 日 17:29（UTC+8）まで。</td>
 </tr>
 
 <tr>

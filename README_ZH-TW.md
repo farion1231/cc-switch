@@ -100,8 +100,8 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>感謝 WahoAI 贊助本專案！換通道，不換 API Key。在 WahoAI 模型市場，你可以比較同一模型在不同通道的價格、成功率和首字延遲，再把 Claude Code、Codex 或 Gemini CLI 的設定一鍵匯入 CC Switch。透過 <a href="https://www.wahoai.com/s/2/en">CC Switch 專屬連結</a>註冊，個人帳戶首次儲值享 9 折，儲值頁自動填碼。活動截至 2027 年 1 月 27 日 17:29（UTC+8）。</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>感謝 WahoAI 贊助本專案！<strong>100 萬 Token，換個通道能省多少？</strong>　🎁 <strong><a href="https://www.wahoai.com/s/3/en">註冊 WahoAI，個人首次儲值享 9 折</a></strong><br>在 WahoAI 模型市場搜尋你常用的模型，把各通道的輸入、輸出和快取單價與官方價逐項對照。再看看首字延遲和成功率，挑一條價格合適、回應也快的通道。<br><strong>換通道，不換 API Key。</strong>除錯程式碼選「低延遲優先」，替整個儲存庫補測試選「低價優先」。Claude Code、Codex 和 Gemini CLI 的設定都能一鍵匯入 CC Switch。每次請求走了哪條通道、花了多少錢，隨時可查。<br>新使用者透過上方連結註冊，首次儲值時自動填入優惠碼。每人限一次，2027 年 1 月 27 日 17:29（UTC+8）截止。</td>
 </tr>
 
 <tr>

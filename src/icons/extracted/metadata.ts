@@ -875,6 +875,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     name: "wahoai",
     displayName: "WahoAI",
     category: "ai-provider",
+    shape: "tile",
     keywords: ["wahoai", "waho", "aggregator", "gateway", "claude", "codex"],
   },
   openmodel: {

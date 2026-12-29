@@ -770,7 +770,7 @@ requires_openai_auth = true`,
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     // 官网「使用密钥」：Codex 地址带 /v1、wire_api=responses；gpt-6.2-sol 在模型市场里

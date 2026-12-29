@@ -100,8 +100,8 @@ The platform also supports enterprise-grade concurrency, a dedicated admin conso
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Thanks to WahoAI for sponsoring this project! Switch providers. Keep your API key. Compare prices, success rates, and time to first token across providers for the same model. Import your Claude Code, Codex, or Gemini CLI configuration into CC Switch in one click. Sign up through the <a href="https://www.wahoai.com/s/2/en">CC Switch link</a> for 10% off your first top-up to your personal balance. The code is applied automatically at checkout. Offer ends January 27, 2027 at 17:29 (UTC+8).</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Thanks to WahoAI for sponsoring CC Switch! <strong>How much could you save per million tokens?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Sign up for 10% off your first top-up</a></strong><br>Look up your model on WahoAI. Compare input, output and cache rates with official prices, then check time to first token and success rates before you choose a provider.<br><strong>Switch providers without changing your API key.</strong> Import Claude Code, Codex or Gemini CLI settings into CC Switch in one click. Prioritize speed when debugging and cost when adding tests across a repo. Check the charge for each request in your usage history.<br>New personal accounts only. Sign up above and your code will be prefilled at checkout. One use per person. Ends 27 Jan 2027, 17:29 (UTC+8).</td>
 </tr>
 
 <tr>

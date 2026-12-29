@@ -605,7 +605,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
     // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
     // 未用真 Key 验证。窗口按中转口径封顶 272K

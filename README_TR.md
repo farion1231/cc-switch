@@ -100,8 +100,8 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! <strong>Bir milyon token'da ne kadar tasarruf edebilirsiniz?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Kaydolun, ilk yüklemenizde %10 indirim kazanın</a></strong><br>Modelinizi WahoAI'de arayın. Girdi, çıktı ve önbellek fiyatlarını resmî fiyatlarla karşılaştırın; kanal seçmeden önce ilk token süresine ve başarı oranlarına bakın.<br><strong>Kanalı değiştirin, API anahtarınız aynı kalsın.</strong> Claude Code, Codex veya Gemini CLI ayarlarınızı tek tıkla CC Switch'e aktarın. Hata ayıklarken hıza, tüm depoya test eklerken maliyete öncelik verin. Her isteğin ücretini kullanım geçmişinizde görebilirsiniz.<br>Yalnızca yeni kişisel hesaplar için geçerlidir. Yukarıdaki bağlantıdan kaydolun, kodunuz yükleme sayfasında otomatik girilsin. Kişi başı bir kez. 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
 </tr>
 
 <tr>

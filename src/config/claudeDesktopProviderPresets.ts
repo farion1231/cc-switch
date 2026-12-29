@@ -482,7 +482,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     category: "aggregator",
     baseUrl: "https://www.wahoai.com",
     mode: "direct",

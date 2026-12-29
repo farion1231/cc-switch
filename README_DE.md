@@ -100,8 +100,8 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Danke an WahoAI für die Unterstützung dieses Projekts! Anbieter wechseln, API-Schlüssel behalten. Vergleichen Sie auf dem Modellmarktplatz von WahoAI Preise, Erfolgsquoten und die Zeit bis zum ersten Token verschiedener Anbieter für dasselbe Modell und importieren Sie Ihre Konfiguration für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Bei Registrierung über den <a href="https://www.wahoai.com/s/2/en">CC-Switch-Link</a> erhalten Sie 10 % Rabatt auf die erste Aufladung Ihres persönlichen Kontos. Der Code wird beim Aufladen automatisch eingetragen. Das Angebot endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Danke an WahoAI für die Unterstützung dieses Projekts! <strong>Wie viel könnten Sie pro Million Token sparen?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Registrieren und 10 % Rabatt auf die erste Aufladung erhalten</a></strong><br>Suchen Sie Ihr Modell auf WahoAI. Vergleichen Sie die Preise für Eingabe, Ausgabe und Cache mit den offiziellen Preisen und prüfen Sie die Zeit bis zum ersten Token und die Erfolgsquoten, bevor Sie einen Anbieter wählen.<br><strong>Anbieter wechseln, API-Schlüssel behalten.</strong> Importieren Sie Ihre Einstellungen für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Setzen Sie beim Debuggen auf Geschwindigkeit und beim Ergänzen von Tests im gesamten Repository auf niedrige Kosten. Die Kosten jeder Anfrage sehen Sie in Ihrem Nutzungsverlauf.<br>Nur für neue persönliche Konten. Registrieren Sie sich über den Link oben, dann wird Ihr Code beim Aufladen automatisch eingetragen. Einmal pro Person. Endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
 </tr>
 
 <tr>

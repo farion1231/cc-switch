@@ -440,7 +440,7 @@ export const providerPresets: ProviderPreset[] = [
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     // 官网「使用密钥」：Claude Code 用不带 /v1 的根地址；裸域名 wahoai.com 会 301，必须带 www。
     // 模型市场未登录时每个品牌只显示 5 条，看得到 Opus 5.6 和 Haiku 5.5；Sonnet 5.6 只在官网的
     // OpenCode 示例配置里（2026-12-28），未用真 Key 验证
