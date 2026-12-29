@@ -567,7 +567,112 @@
         "description": "開啟後，代理轉發請求前會把使用者輸入和系統提示中的個人資訊（電子郵件、手機號碼、身分證、銀行卡、IP）和金鑰（API Key、Token、密碼、私鑰等）替換為 [電子郵件]、[金鑰] 等佔位符；關閉後請求原樣轉發。佔位符跟隨介面語言。本機規則比對，替換不可逆，作用於路由和聚合模式；直連模式下請求不經過 CC Switch，不會被過濾。模型回覆、思考區塊、工具呼叫參數和圖片不受影響；工具結果預設不處理，可用下方子開關開啟。迴環位址（如 127.0.0.1）不算 IP。移植自 packyme/privacy-filter。",
         "enabled": "啟用隱私過濾",
         "filterToolResults": "同時過濾工具結果",
-        "filterToolResultsDescription": "檔案內容、命令輸出等工具結果也會被替換。模型只能看到佔位符：Edit / apply_patch 可能因對不上原文而失敗，整檔重寫時佔位符可能被寫回你的真實檔案。請確認能接受後再開啟。"
+        "filterToolResultsDescription": "檔案內容、命令輸出等工具結果也會被替換。模型只能看到佔位符：Edit / apply_patch 可能因對不上原文而失敗，整檔重寫時佔位符可能被寫回你的真實檔案。請確認能接受後再開啟。",
+        "rulesLabel": "過濾規則",
+        "rulesSummaryDefault": "使用內建規則（暫無自訂規則）",
+        "rulesSummaryCustom": "{{customCount}} 條已啟用自訂規則 · {{builtinCount}} 條已修改內建規則",
+        "manageRules": "管理規則",
+        "placeholders": {
+          "email": "[電子郵件]",
+          "phone": "[電話]",
+          "idCard": "[身分證]",
+          "bankCard": "[銀行卡]",
+          "ip": "[IP]",
+          "secret": "[金鑰]",
+          "custom": "[已脫敏]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "電子郵件",
+            "description": "比對電子郵件位址，自動略過 SSH 與 git 遠端位址。"
+          },
+          "phone": {
+            "name": "手機號碼",
+            "description": "比對中國大陸手機號碼（支援選填 +86 前綴）。"
+          },
+          "idCard": {
+            "name": "身分證字號",
+            "description": "比對 18 位居民身分證號碼。"
+          },
+          "bankCard": {
+            "name": "銀行卡號",
+            "description": "比對 13–19 位數字，經 Luhn 校驗且需符合發卡組織前綴或卡號上下文。"
+          },
+          "ip": {
+            "name": "IPv4 位址",
+            "description": "比對 IPv4 位址，略過迴環、未指定與廣播位址。"
+          },
+          "contextSecret": {
+            "name": "上下文口令",
+            "description": "脫敏密碼、口令、金鑰、password、token、api_key 等賦值後的值。"
+          },
+          "highEntropy": {
+            "name": "高熵權杖",
+            "description": "兜底脫敏疑似隨機金鑰的長高熵字串。"
+          }
+        },
+        "editor": {
+          "title": "隱私過濾規則",
+          "tabsLabel": "規則分組",
+          "tabCustom": "自訂規則",
+          "tabBuiltin": "內建規則",
+          "addRule": "新增規則",
+          "addFirstRule": "新增第一條規則",
+          "resetAllBuiltin": "全部還原預設",
+          "customHint": "命中位置重疊時，自訂規則優先於內建規則；佔位符留空則使用目前語言對應的預設佔位符。注意：若將專案名或目錄名設為關鍵字，系統提示中的工作目錄路徑（如 /Users/me/[已脫敏]/src）也會一併被替換，可能影響模型依路徑尋找檔案。",
+          "emptyTitle": "暫無自訂規則",
+          "emptyDescription": "可新增關鍵字以保護敏感專案名稱，或新增正規表示式比對非常規格式金鑰。",
+          "toggleCustomRule": "啟用自訂規則 {{name}}",
+          "matchTypeLabel": "比對方式",
+          "matchKeyword": "關鍵字",
+          "matchRegex": "正規表示式",
+          "ruleNameLabel": "規則備註",
+          "ruleNamePlaceholder": "備註（選填）",
+          "caseInsensitive": "忽略大小寫",
+          "regexHelpTitle": "正規表示式語法說明",
+          "regexHelpBody": "使用 Rust regex 語法（不支援前後向斷言）。可用 (?i) 忽略大小寫；若包含擷取群組 (...) 且比對到非空內容，將僅替換第一個非空擷取群組。",
+          "deleteRule": "刪除規則",
+          "keywordLabel": "關鍵字（按原文比對）",
+          "keywordPlaceholder": "例如：ProjectPhoenix",
+          "regexLabel": "正規表示式",
+          "regexPlaceholder": "例如：CORP-[A-Z0-9]{8} 或 key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "替換佔位符",
+          "defaultPlaceholderHint": "預設：{{placeholder}}",
+          "patternEmpty": "比對內容不能為空",
+          "errorRegexMatchesEmpty": "正規表示式不能比對空文字",
+          "errorInvalidRegex": "無效的正規表示式：{{detail}}",
+          "errorUnknownBuiltin": "未知的內建規則 ID",
+          "searchPlaceholder": "搜尋內建規則、正規表示式或關鍵字...",
+          "clearSearch": "清除搜尋",
+          "categoryLabel": "規則分類",
+          "categoryAll": "全部",
+          "categoryPii": "個人資訊",
+          "categorySecret": "通用金鑰",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "規則狀態",
+          "statusAll": "全部",
+          "statusModified": "已修改 ({{count}})",
+          "loadingBuiltins": "正在載入內建規則...",
+          "noMatchingBuiltins": "沒有符合目前篩選條件的內建規則。",
+          "badgeModified": "已修改",
+          "badgeDisabled": "已停用",
+          "resetRule": "還原預設",
+          "editRule": "編輯規則",
+          "collapseRule": "收合編輯",
+          "keywordsHint": "預篩關鍵字：{{keywords}}",
+          "previewTitle": "測試預覽",
+          "previewChecking": "校驗中...",
+          "previewHits": "命中 {{count}} 處",
+          "previewErrors": "{{count}} 處錯誤",
+          "previewInputLabel": "測試文字",
+          "previewInputPlaceholder": "輸入或貼上範例文字，即時查看目前規則的脫敏結果...",
+          "previewOutputLabel": "脫敏結果",
+          "previewOutputPlaceholder": "脫敏預覽將顯示於此",
+          "saveSuccess": "隱私過濾規則已儲存",
+          "discardTitle": "放棄未儲存的修改？",
+          "discardMessage": "你對隱私過濾規則的修改尚未儲存。",
+          "discardConfirm": "放棄修改"
+        }
       },
       "optimizer": {
         "title": "Bedrock 請求最佳化工具",

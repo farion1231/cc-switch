@@ -567,7 +567,112 @@
         "description": "オンにすると、プロキシはリクエストを転送する前に、ユーザー入力とシステムプロンプト内の個人情報（メール、電話番号、身分証番号、銀行カード、IP）とシークレット（API キー、トークン、パスワード、秘密鍵など）を [メール]、[シークレット] などのプレースホルダーに置き換えます。オフのときはそのまま転送します。プレースホルダーは表示言語に合わせて切り替わります。ローカルのルールベース処理で、置き換えは元に戻せません。ルーティングモードと集約モードで有効です。直接接続モードではリクエストが CC Switch を経由しないため、フィルタされません。モデルの応答・思考ブロック・ツール呼び出しの引数・画像は変更しません。ツールの実行結果は既定では変更せず、下のスイッチで対象に含められます。ループバックアドレス（127.0.0.1 など）は IP として扱いません。packyme/privacy-filter から移植。",
         "enabled": "プライバシーフィルターを有効化",
         "filterToolResults": "ツールの実行結果もフィルタする",
-        "filterToolResultsDescription": "ファイル内容やコマンド出力などのツール実行結果も置き換えます。モデルにはプレースホルダーしか見えないため、Edit / apply_patch が元のテキストと一致せず失敗したり、ファイル全体の書き直しでプレースホルダーが実際のファイルに書き込まれたりすることがあります。これを許容できる場合のみオンにしてください。"
+        "filterToolResultsDescription": "ファイル内容やコマンド出力などのツール実行結果も置き換えます。モデルにはプレースホルダーしか見えないため、Edit / apply_patch が元のテキストと一致せず失敗したり、ファイル全体の書き直しでプレースホルダーが実際のファイルに書き込まれたりすることがあります。これを許容できる場合のみオンにしてください。",
+        "rulesLabel": "フィルタールール",
+        "rulesSummaryDefault": "組み込みルールを使用中（カスタムルールなし）",
+        "rulesSummaryCustom": "有効なカスタムルール {{customCount}} 件・変更済み組み込みルール {{builtinCount}} 件",
+        "manageRules": "ルールを管理",
+        "placeholders": {
+          "email": "[メール]",
+          "phone": "[電話番号]",
+          "idCard": "[身分証]",
+          "bankCard": "[銀行カード]",
+          "ip": "[IP]",
+          "secret": "[シークレット]",
+          "custom": "[マスク済]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "メールアドレス",
+            "description": "SSH や git のリモート対象を除き、メールアドレスを検出します。"
+          },
+          "phone": {
+            "name": "電話番号",
+            "description": "中国本土の携帯電話番号（+86 プレフィックス任意）を検出します。"
+          },
+          "idCard": {
+            "name": "身分証番号",
+            "description": "18 桁の居民身分証番号を検出します。"
+          },
+          "bankCard": {
+            "name": "銀行カード番号",
+            "description": "Luhn チェックと BIN プレフィックスまたはカード文脈を満たす 13〜19 桁の番号を検出します。"
+          },
+          "ip": {
+            "name": "IPv4 アドレス",
+            "description": "ループバック・未指定・ブロードキャストを除き IPv4 アドレスを検出します。"
+          },
+          "contextSecret": {
+            "name": "文脈ベースのシークレット",
+            "description": "password・token・secret・api_key などに続く代入値をマスクします。"
+          },
+          "highEntropy": {
+            "name": "高エントロピートークン",
+            "description": "ランダム生成された認証情報らしい長い高エントロピー文字列をマスクします。"
+          }
+        },
+        "editor": {
+          "title": "プライバシーフィルタールール",
+          "tabsLabel": "ルールセクション",
+          "tabCustom": "カスタムルール",
+          "tabBuiltin": "組み込みルール",
+          "addRule": "ルールを追加",
+          "addFirstRule": "最初のルールを追加",
+          "resetAllBuiltin": "すべて既定に戻す",
+          "customHint": "一致範囲が重なる場合はカスタムルールが優先されます。プレースホルダーを空にすると言語に応じた既定値が使われます。プロジェクト名やフォルダ名をキーワードにすると、システムプロンプト内の作業ディレクトリパス（例：/Users/me/[マスク済]/src）も置換され、ファイル参照に影響する場合があります。",
+          "emptyTitle": "カスタムルールがありません",
+          "emptyDescription": "機密プロジェクト名用のキーワードや、独自形式トークン用の正規表現を追加できます。",
+          "toggleCustomRule": "カスタムルール {{name}} を有効化",
+          "matchTypeLabel": "一致方式",
+          "matchKeyword": "キーワード",
+          "matchRegex": "正規表現",
+          "ruleNameLabel": "ルールメモ",
+          "ruleNamePlaceholder": "メモ（任意）",
+          "caseInsensitive": "大文字・小文字を区別しない",
+          "regexHelpTitle": "正規表現の構文",
+          "regexHelpBody": "Rust regex 構文を使用します（先読み・後読みは非対応）。大文字・小文字を区別しない場合は (?i) を使います。キャプチャグループ (...) が空でない文字列に一致した場合、最初の非空グループのみ置換します。",
+          "deleteRule": "ルールを削除",
+          "keywordLabel": "キーワード（文字列一致）",
+          "keywordPlaceholder": "例：ProjectPhoenix",
+          "regexLabel": "正規表現",
+          "regexPlaceholder": "例：CORP-[A-Z0-9]{8} または key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "置換プレースホルダー",
+          "defaultPlaceholderHint": "既定：{{placeholder}}",
+          "patternEmpty": "パターンを入力してください",
+          "errorRegexMatchesEmpty": "空文字に一致する正規表現は使用できません",
+          "errorInvalidRegex": "無効な正規表現：{{detail}}",
+          "errorUnknownBuiltin": "不明な組み込みルール ID です",
+          "searchPlaceholder": "組み込みルール・正規表現・キーワードを検索...",
+          "clearSearch": "検索をクリア",
+          "categoryLabel": "ルール分類",
+          "categoryAll": "すべて",
+          "categoryPii": "個人情報",
+          "categorySecret": "ヒューリスティック",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "ルール状態",
+          "statusAll": "すべて",
+          "statusModified": "変更済み ({{count}})",
+          "loadingBuiltins": "組み込みルールを読み込み中...",
+          "noMatchingBuiltins": "条件に一致する組み込みルールはありません。",
+          "badgeModified": "変更済み",
+          "badgeDisabled": "無効",
+          "resetRule": "既定に戻す",
+          "editRule": "ルールを編集",
+          "collapseRule": "編集を閉じる",
+          "keywordsHint": "事前フィルタキーワード：{{keywords}}",
+          "previewTitle": "テストプレビュー",
+          "previewChecking": "検証中...",
+          "previewHits": "{{count}} 件置換",
+          "previewErrors": "エラー {{count}} 件",
+          "previewInputLabel": "サンプル入力",
+          "previewInputPlaceholder": "現在のルールでどのようにマスクされるか確認するテキストを入力...",
+          "previewOutputLabel": "マスク結果",
+          "previewOutputPlaceholder": "プレビューがここに表示されます",
+          "saveSuccess": "プライバシーフィルタールールを保存しました",
+          "discardTitle": "未保存の変更を破棄しますか？",
+          "discardMessage": "プライバシーフィルタールールへの変更がまだ保存されていません。",
+          "discardConfirm": "変更を破棄"
+        }
       },
       "optimizer": {
         "title": "Bedrock リクエストオプティマイザー",

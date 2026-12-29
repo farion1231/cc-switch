@@ -567,7 +567,112 @@
         "description": "Açıkken proxy, isteği iletmeden önce kullanıcı girdisindeki ve sistem istemlerindeki kişisel verileri (e-posta, telefon, kimlik numarası, banka kartı, IP) ve gizli anahtarları (API anahtarı, token, parola, özel anahtar) [E-POSTA], [GİZLİ_ANAHTAR] gibi yer tutucularla değiştirir. Kapalıyken istekler olduğu gibi iletilir. Yer tutucular arayüz dilini izler. Yerel, kural tabanlı bir filtredir ve değişiklikler geri alınamaz. Yönlendirme ve Birleştirme modlarında çalışır; Doğrudan modda istekler CC Switch üzerinden geçmez ve filtrelenmez. Model yanıtları, düşünme blokları, araç çağrısı argümanları ve görseller değiştirilmez; araç sonuçları varsayılan olarak değiştirilmez ve aşağıdaki anahtarla dahil edilebilir. 127.0.0.1 gibi geri döngü adresleri IP sayılmaz. packyme/privacy-filter projesinden uyarlanmıştır.",
         "enabled": "Gizlilik filtresini etkinleştir",
         "filterToolResults": "Araç sonuçlarını da filtrele",
-        "filterToolResultsDescription": "Dosya içerikleri ve komut çıktıları gibi araç sonuçları da değiştirilir. Model yalnızca yer tutucuları görür: Edit / apply_patch özgün metinle eşleşmediği için başarısız olabilir, dosyanın tamamı yeniden yazılırken yer tutucular gerçek dosyalarınıza yazılabilir. Yalnızca bunu kabul ediyorsanız açın."
+        "filterToolResultsDescription": "Dosya içerikleri ve komut çıktıları gibi araç sonuçları da değiştirilir. Model yalnızca yer tutucuları görür: Edit / apply_patch özgün metinle eşleşmediği için başarısız olabilir, dosyanın tamamı yeniden yazılırken yer tutucular gerçek dosyalarınıza yazılabilir. Yalnızca bunu kabul ediyorsanız açın.",
+        "rulesLabel": "Filtre kuralları",
+        "rulesSummaryDefault": "Yerleşik kurallar kullanılıyor (özel kural yok)",
+        "rulesSummaryCustom": "{{customCount}} etkin özel kural · {{builtinCount}} değiştirilmiş yerleşik kural",
+        "manageRules": "Kuralları yönet",
+        "placeholders": {
+          "email": "[E-POSTA]",
+          "phone": "[TELEFON]",
+          "idCard": "[KİMLİK_NO]",
+          "bankCard": "[BANKA_KARTI]",
+          "ip": "[IP]",
+          "secret": "[GİZLİ_ANAHTAR]",
+          "custom": "[GİZLENDİ]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "E-posta adresi",
+            "description": "SSH ve git uzak hedeflerini atlayarak e-posta adreslerini eşleştirir."
+          },
+          "phone": {
+            "name": "Telefon numarası",
+            "description": "İsteğe bağlı +86 önekli Çin anakarası cep telefonu numaralarını eşleştirir."
+          },
+          "idCard": {
+            "name": "Kimlik numarası",
+            "description": "18 haneli kimlik kartı numaralarını eşleştirir."
+          },
+          "bankCard": {
+            "name": "Banka kartı numarası",
+            "description": "Luhn ve BIN öneki veya kart bağlamıyla doğrulanan 13–19 haneli numaraları eşleştirir."
+          },
+          "ip": {
+            "name": "IPv4 adresi",
+            "description": "Geri döngü, belirtilmemiş ve yayın adreslerini atlayarak IPv4 adreslerini eşleştirir."
+          },
+          "contextSecret": {
+            "name": "Bağlamsal gizli anahtar",
+            "description": "password, token, secret veya api_key gibi anahtar kelimelerden sonra atanan değerleri gizler."
+          },
+          "highEntropy": {
+            "name": "Yüksek entropili belirteç",
+            "description": "Rastgele kimlik bilgilerine benzeyen uzun yüksek entropili dizeleri gizler."
+          }
+        },
+        "editor": {
+          "title": "Gizlilik Filtresi Kuralları",
+          "tabsLabel": "Kural bölümleri",
+          "tabCustom": "Özel kurallar",
+          "tabBuiltin": "Yerleşik kurallar",
+          "addRule": "Kural ekle",
+          "addFirstRule": "İlk kuralı ekle",
+          "resetAllBuiltin": "Tümünü sıfırla",
+          "customHint": "Eşleşmeler çakıştığında özel kurallar yerleşik kurallardan önceliklidir. Varsayılan yer tutucu için boş bırakın. Proje veya klasör adını anahtar kelime olarak eklemek sistem istemlerindeki çalışma dizini yollarını da (örn. /Users/me/[GİZLENDİ]/src) değiştirir ve dosya aramalarını etkileyebilir.",
+          "emptyTitle": "Henüz özel kural yok",
+          "emptyDescription": "Hassas proje adları için anahtar kelimeler veya özel belirteç biçimleri için düzenli ifadeler ekleyin.",
+          "toggleCustomRule": "{{name}} özel kuralını etkinleştir",
+          "matchTypeLabel": "Eşleşme türü",
+          "matchKeyword": "Anahtar kelime",
+          "matchRegex": "Regex",
+          "ruleNameLabel": "Kural adı",
+          "ruleNamePlaceholder": "Not (isteğe bağlı)",
+          "caseInsensitive": "Büyük/küçük harf duyarsız",
+          "regexHelpTitle": "Regex sözdizimi",
+          "regexHelpBody": "Rust regex sözdizimi kullanılır (lookahead/lookbehind desteklenmez). Büyük/küçük harf duyarsız eşleşme için (?i) kullanın. Yakalama grubu (...) boş değilse yalnızca ilk boş olmayan grup değiştirilir.",
+          "deleteRule": "Kuralı sil",
+          "keywordLabel": "Anahtar kelime (birebir eşleşme)",
+          "keywordPlaceholder": "örn. ProjectPhoenix",
+          "regexLabel": "Düzenli ifade",
+          "regexPlaceholder": "örn. CORP-[A-Z0-9]{8} veya key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "Yer tutucu",
+          "defaultPlaceholderHint": "Varsayılan: {{placeholder}}",
+          "patternEmpty": "Desen boş olamaz",
+          "errorRegexMatchesEmpty": "Düzenli ifade boş metinle eşleşmemelidir",
+          "errorInvalidRegex": "Geçersiz düzenli ifade: {{detail}}",
+          "errorUnknownBuiltin": "Bilinmeyen yerleşik kural kimliği",
+          "searchPlaceholder": "Yerleşik kural, desen veya anahtar kelime ara...",
+          "clearSearch": "Aramayı temizle",
+          "categoryLabel": "Kural kategorisi",
+          "categoryAll": "Tümü",
+          "categoryPii": "Kişisel veri",
+          "categorySecret": "Sezgisel",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "Kural durumu",
+          "statusAll": "Tümü",
+          "statusModified": "Değiştirilen ({{count}})",
+          "loadingBuiltins": "Yerleşik kurallar yükleniyor...",
+          "noMatchingBuiltins": "Geçerli filtreyle eşleşen yerleşik kural yok.",
+          "badgeModified": "Değiştirildi",
+          "badgeDisabled": "Devre dışı",
+          "resetRule": "Varsayılana dön",
+          "editRule": "Kuralı düzenle",
+          "collapseRule": "Düzenleyiciyi kapat",
+          "keywordsHint": "Ön filtre anahtar kelimeleri: {{keywords}}",
+          "previewTitle": "Test önizleme",
+          "previewChecking": "Kontrol ediliyor...",
+          "previewHits": "{{count}} değişiklik",
+          "previewErrors": "{{count}} hata",
+          "previewInputLabel": "Örnek girdi",
+          "previewInputPlaceholder": "Mevcut kuralların metni nasıl gizlediğini denemek için örnek yapıştırın...",
+          "previewOutputLabel": "Gizlenmiş çıktı",
+          "previewOutputPlaceholder": "Önizleme burada görünür",
+          "saveSuccess": "Gizlilik filtresi kuralları kaydedildi",
+          "discardTitle": "Kaydedilmemiş değişiklikler silinsin mi?",
+          "discardMessage": "Gizlilik filtresi kurallarındaki değişiklikleriniz henüz kaydedilmedi.",
+          "discardConfirm": "Değişiklikleri sil"
+        }
       },
       "optimizer": {
         "title": "Bedrock istek iyileştirici",

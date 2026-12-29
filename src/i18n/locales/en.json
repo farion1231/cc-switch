@@ -567,7 +567,112 @@
         "description": "When on, the proxy replaces personal data (email, phone number, national ID, bank card, IP) and secrets (API keys, tokens, passwords, private keys) in user input and system prompts with placeholders such as [EMAIL] and [SECRET] before forwarding. When off, requests are forwarded unchanged. Placeholders follow the interface language. This is a local, rule-based filter and replacements can't be undone. It applies in Routing and Aggregation modes; in Direct mode, requests don't pass through CC Switch and aren't filtered. Model replies, thinking blocks, tool-call arguments, and images are left unchanged; tool results are left unchanged by default and can be included with the switch below. Loopback addresses such as 127.0.0.1 don't count as IPs. Ported from packyme/privacy-filter.",
         "enabled": "Enable privacy filter",
         "filterToolResults": "Also filter tool results",
-        "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that."
+        "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that.",
+        "rulesLabel": "Filter rules",
+        "rulesSummaryDefault": "Using built-in rules (no custom rules yet)",
+        "rulesSummaryCustom": "{{customCount}} active custom rule(s) · {{builtinCount}} modified built-in rule(s)",
+        "manageRules": "Manage rules",
+        "placeholders": {
+          "email": "[EMAIL]",
+          "phone": "[PHONE]",
+          "idCard": "[ID_CARD]",
+          "bankCard": "[BANK_CARD]",
+          "ip": "[IP]",
+          "secret": "[SECRET]",
+          "custom": "[REDACTED]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "Email address",
+            "description": "Matches email addresses while skipping SSH and git remote targets."
+          },
+          "phone": {
+            "name": "Phone number",
+            "description": "Matches Chinese mainland mobile numbers with optional +86 prefix."
+          },
+          "idCard": {
+            "name": "National ID card",
+            "description": "Matches 18-digit resident ID card numbers."
+          },
+          "bankCard": {
+            "name": "Bank card number",
+            "description": "Matches 13–19 digit card numbers validated by Luhn plus BIN prefix or card context."
+          },
+          "ip": {
+            "name": "IPv4 address",
+            "description": "Matches IPv4 addresses while skipping loopback, unspecified, and broadcast addresses."
+          },
+          "contextSecret": {
+            "name": "Context secret",
+            "description": "Redacts values assigned after keywords like password, token, secret, or api_key."
+          },
+          "highEntropy": {
+            "name": "High-entropy token",
+            "description": "Redacts long high-entropy strings that resemble generated credentials."
+          }
+        },
+        "editor": {
+          "title": "Privacy Filter Rules",
+          "tabsLabel": "Rule sections",
+          "tabCustom": "Custom rules",
+          "tabBuiltin": "Built-in rules",
+          "addRule": "Add rule",
+          "addFirstRule": "Add first rule",
+          "resetAllBuiltin": "Reset all defaults",
+          "customHint": "Custom rules take priority over built-in rules when matches overlap. Leave the placeholder empty to use the default localized placeholder. Adding a project or folder name as a keyword also redacts working directory paths in system prompts (e.g. /Users/me/[REDACTED]/src), which may affect file lookups.",
+          "emptyTitle": "No custom rules yet",
+          "emptyDescription": "Add literal keywords for sensitive project names or regular expressions for internal token formats.",
+          "toggleCustomRule": "Enable custom rule {{name}}",
+          "matchTypeLabel": "Match type",
+          "matchKeyword": "Keyword",
+          "matchRegex": "Regex",
+          "ruleNameLabel": "Rule name",
+          "ruleNamePlaceholder": "Note (optional)",
+          "caseInsensitive": "Ignore case",
+          "regexHelpTitle": "Regex syntax",
+          "regexHelpBody": "Uses Rust regex syntax (no lookahead/lookbehind). Use (?i) for case-insensitive matching. If a capture group (...) matches non-empty text, only the first non-empty group is replaced.",
+          "deleteRule": "Delete rule",
+          "keywordLabel": "Keyword (literal match)",
+          "keywordPlaceholder": "e.g. ProjectPhoenix",
+          "regexLabel": "Regular expression",
+          "regexPlaceholder": "e.g. CORP-[A-Z0-9]{8} or key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "Replacement placeholder",
+          "defaultPlaceholderHint": "Default: {{placeholder}}",
+          "patternEmpty": "Pattern cannot be empty",
+          "errorRegexMatchesEmpty": "Regular expression must not match empty text",
+          "errorInvalidRegex": "Invalid regular expression: {{detail}}",
+          "errorUnknownBuiltin": "Unknown built-in rule ID",
+          "searchPlaceholder": "Search built-in rules, patterns, or keywords...",
+          "clearSearch": "Clear search",
+          "categoryLabel": "Rule category",
+          "categoryAll": "All",
+          "categoryPii": "Personal data",
+          "categorySecret": "Heuristics",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "Rule status",
+          "statusAll": "All",
+          "statusModified": "Modified ({{count}})",
+          "loadingBuiltins": "Loading built-in rules...",
+          "noMatchingBuiltins": "No built-in rules match the current filter.",
+          "badgeModified": "Modified",
+          "badgeDisabled": "Disabled",
+          "resetRule": "Reset to default",
+          "editRule": "Edit rule",
+          "collapseRule": "Collapse editor",
+          "keywordsHint": "Pre-filter keywords: {{keywords}}",
+          "previewTitle": "Test preview",
+          "previewChecking": "Checking...",
+          "previewHits": "{{count}} replacement(s)",
+          "previewErrors": "{{count}} error(s)",
+          "previewInputLabel": "Sample input",
+          "previewInputPlaceholder": "Paste sample text to test how current rules redact it...",
+          "previewOutputLabel": "Redacted output",
+          "previewOutputPlaceholder": "Redacted preview appears here",
+          "saveSuccess": "Privacy filter rules saved",
+          "discardTitle": "Discard unsaved changes?",
+          "discardMessage": "Your changes to privacy filter rules have not been saved yet.",
+          "discardConfirm": "Discard changes"
+        }
       },
       "optimizer": {
         "title": "Bedrock Request Optimizer",

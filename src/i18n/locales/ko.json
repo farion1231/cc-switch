@@ -567,7 +567,112 @@
         "description": "이 기능을 켜면 프록시가 요청을 전달하기 전에 사용자 입력과 시스템 프롬프트에 포함된 개인정보(이메일 주소, 휴대전화 번호, 신분증 번호, 카드 번호, IP 주소)와 비밀 정보(API 키, 토큰, 비밀번호, 개인 키 등)를 [EMAIL], [SECRET] 같은 대체 텍스트로 바꿉니다. 끄면 요청을 그대로 전달합니다. 대체 텍스트는 지원되는 인터페이스 언어에 따라 표시됩니다. 로컬 규칙 기반 필터로, 대체된 정보는 원래 내용으로 복원할 수 없습니다. 라우팅 모드와 통합 모드에 적용되며, 직접 연결 모드에서는 요청이 CC Switch를 거치지 않으므로 필터링되지 않습니다. 모델 응답, 추론(thinking) 블록, 도구 호출 인자, 이미지는 변경하지 않습니다. 도구 실행 결과는 기본적으로 필터링하지 않으며, 아래 스위치를 켜면 필터링 대상에 포함됩니다. 127.0.0.1 같은 루프백 주소는 IP 주소 필터링 대상에서 제외됩니다. packyme/privacy-filter에서 이식했습니다.",
         "enabled": "개인정보 필터 사용",
         "filterToolResults": "도구 결과도 필터링",
-        "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요."
+        "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요.",
+        "rulesLabel": "필터 규칙",
+        "rulesSummaryDefault": "내장 규칙 사용 중(사용자 지정 규칙 없음)",
+        "rulesSummaryCustom": "활성 사용자 지정 규칙 {{customCount}}개 · 수정된 내장 규칙 {{builtinCount}}개",
+        "manageRules": "규칙 관리",
+        "placeholders": {
+          "email": "[EMAIL]",
+          "phone": "[PHONE]",
+          "idCard": "[ID_CARD]",
+          "bankCard": "[BANK_CARD]",
+          "ip": "[IP]",
+          "secret": "[SECRET]",
+          "custom": "[REDACTED]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "이메일 주소",
+            "description": "SSH 및 git 원격 대상을 제외하고 이메일 주소를 찾습니다."
+          },
+          "phone": {
+            "name": "휴대전화 번호",
+            "description": "선택적 +86 접두사가 있는 중국 본토 휴대전화 번호를 찾습니다."
+          },
+          "idCard": {
+            "name": "신분증 번호",
+            "description": "18자리 주민 신분증 번호를 찾습니다."
+          },
+          "bankCard": {
+            "name": "은행 카드 번호",
+            "description": "Luhn 검증과 BIN 접두사 또는 카드 문맥을 충족하는 13–19자리 숫자를 찾습니다."
+          },
+          "ip": {
+            "name": "IPv4 주소",
+            "description": "루프백, 미지정, 브로드캐스트 주소를 제외하고 IPv4 주소를 찾습니다."
+          },
+          "contextSecret": {
+            "name": "문맥 기반 비밀 정보",
+            "description": "password, token, secret, api_key 등의 키워드 뒤에 할당된 값을 가립니다."
+          },
+          "highEntropy": {
+            "name": "고엔트로피 토큰",
+            "description": "무작위 자격 증명으로 보이는 긴 고엔트로피 문자열을 가립니다."
+          }
+        },
+        "editor": {
+          "title": "개인정보 필터 규칙",
+          "tabsLabel": "규칙 섹션",
+          "tabCustom": "사용자 지정 규칙",
+          "tabBuiltin": "내장 규칙",
+          "addRule": "규칙 추가",
+          "addFirstRule": "첫 규칙 추가",
+          "resetAllBuiltin": "모두 기본값으로 복원",
+          "customHint": "일치 구간이 겹치면 사용자 지정 규칙이 내장 규칙보다 우선합니다. 대체 텍스트를 비워 두면 기본 대체 텍스트를 사용합니다. 프로젝트나 폴더 이름을 키워드로 등록하면 시스템 프롬프트의 작업 디렉터리 경로(예: /Users/me/[REDACTED]/src)도 함께 바뀌어 파일 탐색에 영향을 줄 수 있습니다.",
+          "emptyTitle": "사용자 지정 규칙이 없습니다",
+          "emptyDescription": "민감한 프로젝트 이름용 키워드나 비정형 토큰용 정규식을 추가하세요.",
+          "toggleCustomRule": "사용자 지정 규칙 {{name}} 사용",
+          "matchTypeLabel": "일치 방식",
+          "matchKeyword": "키워드",
+          "matchRegex": "정규식",
+          "ruleNameLabel": "규칙 메모",
+          "ruleNamePlaceholder": "메모(선택 사항)",
+          "caseInsensitive": "대소문자 무시",
+          "regexHelpTitle": "정규식 구문",
+          "regexHelpBody": "Rust regex 구문을 사용합니다(전방/후방 탐색 미지원). 대소문자 무시는 (?i)를 사용하세요. 캡처 그룹 (...)이 비어 있지 않게 일치하면 첫 번째 비어 있지 않은 그룹만 바꿉니다.",
+          "deleteRule": "규칙 삭제",
+          "keywordLabel": "키워드(문자열 일치)",
+          "keywordPlaceholder": "예: ProjectPhoenix",
+          "regexLabel": "정규식",
+          "regexPlaceholder": "예: CORP-[A-Z0-9]{8} 또는 key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "대체 텍스트",
+          "defaultPlaceholderHint": "기본값: {{placeholder}}",
+          "patternEmpty": "패턴은 비워 둘 수 없습니다",
+          "errorRegexMatchesEmpty": "빈 문자열과 일치하는 정규식은 사용할 수 없습니다",
+          "errorInvalidRegex": "잘못된 정규식: {{detail}}",
+          "errorUnknownBuiltin": "알 수 없는 내장 규칙 ID입니다",
+          "searchPlaceholder": "내장 규칙, 정규식, 키워드 검색...",
+          "clearSearch": "검색 지우기",
+          "categoryLabel": "규칙 분류",
+          "categoryAll": "전체",
+          "categoryPii": "개인정보",
+          "categorySecret": "휴리스틱",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "규칙 상태",
+          "statusAll": "전체",
+          "statusModified": "수정됨 ({{count}})",
+          "loadingBuiltins": "내장 규칙을 불러오는 중...",
+          "noMatchingBuiltins": "현재 필터와 일치하는 내장 규칙이 없습니다.",
+          "badgeModified": "수정됨",
+          "badgeDisabled": "비활성",
+          "resetRule": "기본값으로 복원",
+          "editRule": "규칙 편집",
+          "collapseRule": "편집 닫기",
+          "keywordsHint": "사전 필터 키워드: {{keywords}}",
+          "previewTitle": "테스트 미리보기",
+          "previewChecking": "확인 중...",
+          "previewHits": "{{count}}개 대체",
+          "previewErrors": "오류 {{count}}개",
+          "previewInputLabel": "샘플 입력",
+          "previewInputPlaceholder": "현재 규칙으로 어떻게 가려지는지 확인할 텍스트를 입력하세요...",
+          "previewOutputLabel": "대체 결과",
+          "previewOutputPlaceholder": "미리보기가 여기에 표시됩니다",
+          "saveSuccess": "개인정보 필터 규칙을 저장했습니다",
+          "discardTitle": "저장하지 않은 변경 사항을 버릴까요?",
+          "discardMessage": "개인정보 필터 규칙의 변경 사항이 아직 저장되지 않았습니다.",
+          "discardConfirm": "변경 사항 버리기"
+        }
       },
       "optimizer": {
         "title": "Bedrock 요청 최적화",

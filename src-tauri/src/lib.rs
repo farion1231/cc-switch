@@ -1557,6 +1557,8 @@ pub fn run() {
             commands::set_optimizer_config,
             commands::get_privacy_filter_config,
             commands::set_privacy_filter_config,
+            commands::get_privacy_filter_builtin_rules,
+            commands::preview_privacy_filter,
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,

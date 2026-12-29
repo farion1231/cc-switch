@@ -567,7 +567,112 @@
         "description": "开启后，代理转发请求前会把用户输入和系统提示中的个人信息（邮箱、手机号、身份证、银行卡、IP）和密钥（API Key、Token、密码、私钥等）替换为 [邮箱]、[密钥] 等占位符；关闭后请求原样转发。占位符跟随界面语言。本地规则匹配，替换不可逆，作用于路由和聚合模式；直连模式下请求不经过 CC Switch，不会被过滤。模型回复、思考块、工具调用参数和图片不受影响；工具结果默认不处理，可用下方子开关开启。回环地址（如 127.0.0.1）不算 IP。移植自 packyme/privacy-filter。",
         "enabled": "启用隐私过滤",
         "filterToolResults": "同时过滤工具结果",
-        "filterToolResultsDescription": "文件内容、命令输出等工具结果也会被替换。模型只能看到占位符：Edit / apply_patch 可能因对不上原文而失败，整文件重写时占位符可能被写回你的真实文件。请确认能接受后再开启。"
+        "filterToolResultsDescription": "文件内容、命令输出等工具结果也会被替换。模型只能看到占位符：Edit / apply_patch 可能因对不上原文而失败，整文件重写时占位符可能被写回你的真实文件。请确认能接受后再开启。",
+        "rulesLabel": "过滤规则",
+        "rulesSummaryDefault": "使用内置规则（暂无自定义规则）",
+        "rulesSummaryCustom": "{{customCount}} 条已启用自定义规则 · {{builtinCount}} 条已修改内置规则",
+        "manageRules": "管理规则",
+        "placeholders": {
+          "email": "[邮箱]",
+          "phone": "[电话]",
+          "idCard": "[身份证]",
+          "bankCard": "[银行卡]",
+          "ip": "[IP]",
+          "secret": "[密钥]",
+          "custom": "[已脱敏]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "电子邮箱",
+            "description": "匹配邮箱地址，自动跳过 SSH 和 git 远程地址。"
+          },
+          "phone": {
+            "name": "手机号码",
+            "description": "匹配中国大陆手机号（支持可选 +86 前缀）。"
+          },
+          "idCard": {
+            "name": "身份证号",
+            "description": "匹配 18 位居民身份证号码。"
+          },
+          "bankCard": {
+            "name": "银行卡号",
+            "description": "匹配 13–19 位数字，经 Luhn 校验且需符合卡组织前缀或卡号上下文。"
+          },
+          "ip": {
+            "name": "IPv4 地址",
+            "description": "匹配 IPv4 地址，跳过回环、未指定和广播地址。"
+          },
+          "contextSecret": {
+            "name": "上下文口令",
+            "description": "脱敏密码、口令、密钥、password、token、api_key 等赋值后的值。"
+          },
+          "highEntropy": {
+            "name": "高熵令牌",
+            "description": "兜底脱敏疑似随机密钥的长高熵字符串。"
+          }
+        },
+        "editor": {
+          "title": "隐私过滤规则",
+          "tabsLabel": "规则分组",
+          "tabCustom": "自定义规则",
+          "tabBuiltin": "内置规则",
+          "addRule": "添加规则",
+          "addFirstRule": "添加第一条规则",
+          "resetAllBuiltin": "全部恢复默认",
+          "customHint": "命中位置重叠时，自定义规则优先于内置规则；占位符留空则使用当前语言对应的默认占位符。注意：若将项目名或目录名设为关键词，系统提示中的工作目录路径（如 /Users/me/[已脱敏]/src）也会被一并替换，可能影响模型按路径查找文件。",
+          "emptyTitle": "暂无自定义规则",
+          "emptyDescription": "可添加关键词用于保护敏感项目名称，或添加正则匹配非常规格式密钥。",
+          "toggleCustomRule": "启用自定义规则 {{name}}",
+          "matchTypeLabel": "匹配方式",
+          "matchKeyword": "关键词",
+          "matchRegex": "正则",
+          "ruleNameLabel": "规则备注",
+          "ruleNamePlaceholder": "备注（可选）",
+          "caseInsensitive": "忽略大小写",
+          "regexHelpTitle": "正则语法说明",
+          "regexHelpBody": "使用 Rust regex 语法（不支持前后向断言）。可用 (?i) 忽略大小写；若包含捕获组 (...) 且匹配非空内容，将仅替换第一个非空捕获组。",
+          "deleteRule": "删除规则",
+          "keywordLabel": "关键词（按原文匹配）",
+          "keywordPlaceholder": "例如：ProjectPhoenix",
+          "regexLabel": "正则表达式",
+          "regexPlaceholder": "例如：CORP-[A-Z0-9]{8} 或 key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "替换占位符",
+          "defaultPlaceholderHint": "默认：{{placeholder}}",
+          "patternEmpty": "匹配内容不能为空",
+          "errorRegexMatchesEmpty": "正则表达式不能匹配空文本",
+          "errorInvalidRegex": "无效的正则表达式：{{detail}}",
+          "errorUnknownBuiltin": "未知的内置规则 ID",
+          "searchPlaceholder": "搜索内置规则、正则或关键词...",
+          "clearSearch": "清除搜索",
+          "categoryLabel": "规则分类",
+          "categoryAll": "全部",
+          "categoryPii": "个人信息",
+          "categorySecret": "通用密钥",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "规则状态",
+          "statusAll": "全部",
+          "statusModified": "已修改 ({{count}})",
+          "loadingBuiltins": "正在加载内置规则...",
+          "noMatchingBuiltins": "没有符合当前筛选条件的内置规则。",
+          "badgeModified": "已修改",
+          "badgeDisabled": "已停用",
+          "resetRule": "恢复默认",
+          "editRule": "编辑规则",
+          "collapseRule": "收起编辑",
+          "keywordsHint": "预筛关键词：{{keywords}}",
+          "previewTitle": "测试预览",
+          "previewChecking": "校验中...",
+          "previewHits": "命中 {{count}} 处",
+          "previewErrors": "{{count}} 处错误",
+          "previewInputLabel": "测试文本",
+          "previewInputPlaceholder": "输入或粘贴示例文本，实时查看当前规则的脱敏结果...",
+          "previewOutputLabel": "脱敏结果",
+          "previewOutputPlaceholder": "脱敏预览将显示在这里",
+          "saveSuccess": "隐私过滤规则已保存",
+          "discardTitle": "放弃未保存的修改？",
+          "discardMessage": "你对隐私过滤规则的修改尚未保存。",
+          "discardConfirm": "放弃修改"
+        }
       },
       "optimizer": {
         "title": "Bedrock 请求优化器",

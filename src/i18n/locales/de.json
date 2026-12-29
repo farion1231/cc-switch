@@ -567,7 +567,112 @@
         "description": "Wenn aktiviert, ersetzt der Proxy personenbezogene Daten (E-Mail, Telefonnummer, Ausweisnummer, Bankkarte, IP) und Geheimnisse (API-Schlüssel, Tokens, Passwörter, private Schlüssel) in Benutzereingaben und System-Prompts vor der Weiterleitung durch Platzhalter wie [EMAIL] und [SECRET]. Wenn deaktiviert, werden Anfragen unverändert weitergeleitet. Die Platzhalter folgen der Sprache der Oberfläche. Dies ist ein lokaler, regelbasierter Filter, und Ersetzungen lassen sich nicht rückgängig machen. Er gilt im Routing- und im Aggregationsmodus; im Direktmodus laufen Anfragen nicht über CC Switch und werden nicht gefiltert. Modellantworten, Thinking-Blöcke, Argumente von Tool-Aufrufen und Bilder bleiben unverändert; Tool-Ergebnisse bleiben standardmäßig unverändert und lassen sich mit dem Schalter unten einbeziehen. Loopback-Adressen wie 127.0.0.1 zählen nicht als IPs. Portiert von packyme/privacy-filter.",
         "enabled": "Datenschutzfilter aktivieren",
         "filterToolResults": "Auch Tool-Ergebnisse filtern",
-        "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen."
+        "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen.",
+        "rulesLabel": "Filterregeln",
+        "rulesSummaryDefault": "Integrierte Regeln aktiv (keine eigenen Regeln)",
+        "rulesSummaryCustom": "{{customCount}} aktive eigene Regel(n) · {{builtinCount}} geänderte integrierte Regel(n)",
+        "manageRules": "Regeln verwalten",
+        "placeholders": {
+          "email": "[EMAIL]",
+          "phone": "[PHONE]",
+          "idCard": "[ID_CARD]",
+          "bankCard": "[BANK_CARD]",
+          "ip": "[IP]",
+          "secret": "[SECRET]",
+          "custom": "[REDACTED]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "E-Mail-Adresse",
+            "description": "Erkennt E-Mail-Adressen und überspringt SSH- und Git-Ziele."
+          },
+          "phone": {
+            "name": "Telefonnummer",
+            "description": "Erkennt festlandchinesische Mobilnummern mit optionalem +86-Präfix."
+          },
+          "idCard": {
+            "name": "Ausweisnummer",
+            "description": "Erkennt 18-stellige Personalausweisnummern."
+          },
+          "bankCard": {
+            "name": "Bankkartennummer",
+            "description": "Erkennt 13–19-stellige Kartennummern mit Luhn-Prüfung und BIN-Präfix oder Kartenkontext."
+          },
+          "ip": {
+            "name": "IPv4-Adresse",
+            "description": "Erkennt IPv4-Adressen ohne Loopback-, unspezifische und Broadcast-Adressen."
+          },
+          "contextSecret": {
+            "name": "Kontextbezogenes Geheimnis",
+            "description": "Maskiert Werte nach Schlüsselwörtern wie password, token, secret oder api_key."
+          },
+          "highEntropy": {
+            "name": "Token mit hoher Entropie",
+            "description": "Maskiert lange Zeichenketten mit hoher Entropie, die wie zufällige Schlüssel aussehen."
+          }
+        },
+        "editor": {
+          "title": "Regeln für Datenschutzfilter",
+          "tabsLabel": "Regelbereiche",
+          "tabCustom": "Eigene Regeln",
+          "tabBuiltin": "Integrierte Regeln",
+          "addRule": "Regel hinzufügen",
+          "addFirstRule": "Erste Regel hinzufügen",
+          "resetAllBuiltin": "Alle zurücksetzen",
+          "customHint": "Bei überlappenden Treffern haben eigene Regeln Vorrang vor integrierten Regeln. Leer lassen für den Standard-Platzhalter. Wenn ein Projekt- oder Ordnername als Schlüsselwort hinzugefügt wird, werden auch Arbeitsverzeichnispfade in System-Prompts (z. B. /Users/me/[REDACTED]/src) ersetzt, was die Dateisuche beeinträchtigen kann.",
+          "emptyTitle": "Noch keine eigenen Regeln",
+          "emptyDescription": "Fügen Sie Schlüsselwörter für vertrauliche Projektnamen oder reguläre Ausdrücke für interne Token-Formate hinzu.",
+          "toggleCustomRule": "Eigene Regel {{name}} aktivieren",
+          "matchTypeLabel": "Vergleichsart",
+          "matchKeyword": "Schlüsselwort",
+          "matchRegex": "Regex",
+          "ruleNameLabel": "Regelname",
+          "ruleNamePlaceholder": "Notiz (optional)",
+          "caseInsensitive": "Groß-/Kleinschreibung ignorieren",
+          "regexHelpTitle": "Regex-Syntax",
+          "regexHelpBody": "Verwendet Rust-Regex-Syntax (kein Lookahead/Lookbehind). (?i) ignoriert Groß-/Kleinschreibung. Wenn eine Capture-Gruppe (...) nicht leer matcht, wird nur die erste nicht-leere Gruppe ersetzt.",
+          "deleteRule": "Regel löschen",
+          "keywordLabel": "Schlüsselwort (wörtlich)",
+          "keywordPlaceholder": "z. B. ProjectPhoenix",
+          "regexLabel": "Regulärer Ausdruck",
+          "regexPlaceholder": "z. B. CORP-[A-Z0-9]{8} oder key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "Ersatz-Platzhalter",
+          "defaultPlaceholderHint": "Standard: {{placeholder}}",
+          "patternEmpty": "Muster darf nicht leer sein",
+          "errorRegexMatchesEmpty": "Der reguläre Ausdruck darf nicht auf leeren Text passen",
+          "errorInvalidRegex": "Ungültiger regulärer Ausdruck: {{detail}}",
+          "errorUnknownBuiltin": "Unbekannte ID einer integrierten Regel",
+          "searchPlaceholder": "Integrierte Regeln, Muster oder Schlüsselwörter suchen...",
+          "clearSearch": "Suche leeren",
+          "categoryLabel": "Regelkategorie",
+          "categoryAll": "Alle",
+          "categoryPii": "Personendaten",
+          "categorySecret": "Heuristik",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "Regelstatus",
+          "statusAll": "Alle",
+          "statusModified": "Geändert ({{count}})",
+          "loadingBuiltins": "Integrierte Regeln werden geladen...",
+          "noMatchingBuiltins": "Keine integrierten Regeln entsprechen dem aktuellen Filter.",
+          "badgeModified": "Geändert",
+          "badgeDisabled": "Deaktiviert",
+          "resetRule": "Auf Standard zurücksetzen",
+          "editRule": "Regel bearbeiten",
+          "collapseRule": "Editor einklappen",
+          "keywordsHint": "Vorfilter-Schlüsselwörter: {{keywords}}",
+          "previewTitle": "Testvorschau",
+          "previewChecking": "Prüfe...",
+          "previewHits": "{{count}} Ersetzung(en)",
+          "previewErrors": "{{count}} Fehler",
+          "previewInputLabel": "Beispieleingabe",
+          "previewInputPlaceholder": "Text einfügen, um die aktuellen Regeln live zu testen...",
+          "previewOutputLabel": "Gefilterte Ausgabe",
+          "previewOutputPlaceholder": "Vorschau erscheint hier",
+          "saveSuccess": "Datenschutzfilter-Regeln gespeichert",
+          "discardTitle": "Ungespeicherte Änderungen verwerfen?",
+          "discardMessage": "Ihre Änderungen an den Datenschutzfilter-Regeln wurden noch nicht gespeichert.",
+          "discardConfirm": "Änderungen verwerfen"
+        }
       },
       "optimizer": {
         "title": "Bedrock-Anfrageoptimierer",
