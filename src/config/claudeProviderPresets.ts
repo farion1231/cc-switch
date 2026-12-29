@@ -181,13 +181,14 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL: "https://api.kimi.com/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
         // CLAUDE_CODE_MAX_CONTEXT_TOKENS 只对非 claude- 前缀模型 id 生效，
-        // 必须显式路由端点别名 kimi-for-coding（与 codex/hermes/opencode 预设一致）
-        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
-        // 官方文档（2026-12-25 核对）：kimi-for-coding（K2.8 Preview）各档会员都是
-        // 1M；高速版 kimi-for-coding-highspeed 仍是 256K，换成它要把两个窗口一起改小。
+        // 必须显式写套餐自己的模型 ID k3.2-flash（与 codex/hermes/opencode 预设一致）
+        ANTHROPIC_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.2-flash[1m]",
+        // 官方 Claude Code 教程（2026-12-29 核对）各档都写 k3.2-flash[1m]，可用的会员
+        // 档位都是 1M；Plus / Moderato 的 k3.1-pro 只有 256K，换成它要把两个窗口一起
+        // 改小。原默认 kimi-for-coding 2027-01-12 下线。
         // [1m] 让表单预勾 1M；双键钉 1M：压缩窗口=min(模型窗口,值)，显式钉住可屏蔽
         // 远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
@@ -208,10 +209,10 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.kimi.ai/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.2-flash[1m]",
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },

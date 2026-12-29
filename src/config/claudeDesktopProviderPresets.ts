@@ -269,7 +269,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.com/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    // 不直通 claude-* ID：官方文档写明 2026-12-31 起不认识的模型 ID 不再兜底到
+    // K2.8 Preview，可能报错。k3.2-flash 可用的会员档位都是 1M
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
     iconColor: "#6366F1",
   },
@@ -284,7 +286,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.ai/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
     iconColor: "#6366F1",
   },

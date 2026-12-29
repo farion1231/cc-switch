@@ -151,6 +151,15 @@ const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
   },
   {
+    id: "kimi-k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
+  },
+  {
     id: "kimi-k3",
     name: "Kimi K3",
     contextWindow: 1048576,
@@ -161,6 +170,16 @@ const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 const kimiForCodingModels = (): NonNullable<
   OpenClawProviderConfig["models"]
 > => [
+  {
+    // 套餐里的 ID 没有 kimi- 前缀；各可用档位都是 1M（2026-12-29 核对）
+    id: "k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
+  },
   {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
@@ -847,8 +866,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi-coding/kimi-for-coding" },
-      modelCatalog: { "kimi-coding/kimi-for-coding": { alias: "Kimi" } },
+      model: { primary: "kimi-coding/k3.2-flash" },
+      modelCatalog: { "kimi-coding/k3.2-flash": { alias: "Kimi" } },
     },
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
@@ -882,8 +901,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi-coding/kimi-for-coding" },
-      modelCatalog: { "kimi-coding/kimi-for-coding": { alias: "Kimi" } },
+      model: { primary: "kimi-coding/k3.2-flash" },
+      modelCatalog: { "kimi-coding/k3.2-flash": { alias: "Kimi" } },
     },
   },
 

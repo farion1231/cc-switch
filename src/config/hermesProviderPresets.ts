@@ -126,7 +126,24 @@ const kimiModels = (): HermesModel[] => [
     name: "Kimi K3.1 Pro",
     context_length: 1048576,
   },
+  {
+    id: "kimi-k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    context_length: 1048576,
+    supports_vision: true,
+  },
   { id: "kimi-k3", name: "Kimi K3", context_length: 1048576 },
+];
+
+const kimiForCodingModels = (): HermesModel[] => [
+  // 套餐里的 ID 没有 kimi- 前缀；窗口和识图照官方 Hermes 教程
+  {
+    id: "k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    context_length: 1048576,
+    supports_vision: true,
+  },
+  { id: "kimi-for-coding", name: "Kimi For Coding" },
 ];
 
 const packyCodeModels = (): HermesModel[] => [
@@ -354,13 +371,13 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://api.kimi.com/coding/",
       api_key: "",
       api_mode: "anthropic_messages",
-      models: [{ id: "kimi-for-coding", name: "Kimi For Coding" }],
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
     iconColor: "#6366F1",
     suggestedDefaults: {
-      model: { default: "kimi-for-coding", provider: "kimi_coding" },
+      model: { default: "k3.2-flash", provider: "kimi_coding" },
     },
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
@@ -375,13 +392,13 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://api.kimi.ai/coding/",
       api_key: "",
       api_mode: "anthropic_messages",
-      models: [{ id: "kimi-for-coding", name: "Kimi For Coding" }],
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
     iconColor: "#6366F1",
     suggestedDefaults: {
-      model: { default: "kimi-for-coding", provider: "kimi_coding" },
+      model: { default: "k3.2-flash", provider: "kimi_coding" },
     },
   },
   {

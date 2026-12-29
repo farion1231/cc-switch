@@ -114,6 +114,13 @@ const kimiModels = (): PiPresetModel[] => [
     compat: { ...KIMI_K3_COMPAT },
   },
   {
+    ...piModel("moonshotai/kimi-k3.2-flash", {
+      id: "kimi-k3.2-flash",
+      thinkingProfile: "kimiK32Flash",
+    }),
+    compat: { ...KIMI_K3_COMPAT },
+  },
+  {
     ...piModel("moonshotai/kimi-k3", {
       id: "kimi-k3",
       thinkingProfile: "kimi3",
@@ -123,6 +130,13 @@ const kimiModels = (): PiPresetModel[] => [
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [
+  // 首项 = 默认，kimi-for-coding 2027-01-12 下线。套餐里的 ID 没有 kimi- 前缀；
+  // Plus / Andante 及以上可用，都是 1M（2026-12-29 核对）。
+  // 关思考会报 400；强度只有 low / high / max，Anthropic 接口上怎么传官方没写
+  piModel("moonshotai/kimi-k3.2-flash", {
+    id: "k3.2-flash",
+    thinkingProfile: "kimi3",
+  }),
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
