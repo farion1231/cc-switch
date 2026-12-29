@@ -283,8 +283,19 @@ pub(crate) async fn query_kimi_at(
         }
     }
 
-    // 总体用量（周限额）
-    if let Some(usage) = body.get("usage") {
+    // 总体用量（周限额）。Kimi 2026-12-23 起新老套餐都取消了周额度，但为兼容旧客户端仍返回
+    // 顶层 `usage`（实测是剩余 100/100 加每周重置时间，#11112）。实际生效的窗口以 `usages`
+    // 为准：里面列了别的窗口却没有 `limit_7d`，就没有周额度；没有 `usages` 的旧响应照旧读。
+    let has_window = |field: &str| {
+        body.get("usages")
+            .and_then(|usages| usages.get(field))
+            .is_some_and(|entry| entry.is_object())
+    };
+    let weekly_removed = !has_window("limit_7d")
+        && ["limit_5h", "limit_month_total", "limit_month_code"]
+            .into_iter()
+            .any(has_window);
+    if let Some(usage) = body.get("usage").filter(|_| !weekly_removed) {
         let limit = usage.get("limit").and_then(parse_f64).unwrap_or(1.0);
         let remaining = usage.get("remaining").and_then(parse_f64).unwrap_or(0.0);
         let resets_at = usage.get("resetTime").and_then(extract_reset_time);
@@ -2172,6 +2183,53 @@ mod tests {
             assert_eq!(tier.name, name);
             assert!((tier.utilization - used).abs() < 1e-9);
             assert_eq!(tier.resets_at.as_deref(), Some(reset));
+        }
+    }
+
+    /// 取消周额度后的真实响应：顶层 `usage` 还在，`usages` 里已没有 `limit_7d`（#11112）。
+    #[tokio::test]
+    async fn kimi_leftover_weekly_counter_is_ignored_once_usages_drops_it() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "usage": {"limit": "100", "remaining": "100",
+                "resetTime": "2030-01-05T03:34:42.542350Z"},
+            "limits": [{
+                "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                "detail": {"limit": "100", "remaining": "100",
+                    "resetTime": "2030-01-01T05:00:00Z"}
+            }],
+            "usages": {
+                "limit_5h": {"used_ratio": 0.001, "reset_time": "2030-01-01T05:00:00Z"},
+                "limit_month_total": {"used_ratio": 0.81, "reset_time": "2030-02-01T00:00:00Z"},
+                "limit_month_code": {"used_ratio": 0.72, "reset_time": "2030-02-01T00:00:00Z"}
+            }
+        });
+        let (base, handle) = spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+        let quota = query_kimi_at(&base, "test-key").await.unwrap();
+        handle.join().unwrap();
+
+        let names: Vec<_> = quota.tiers.iter().map(|tier| tier.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [TIER_FIVE_HOUR, "kimi_monthly_total", "kimi_monthly_code"]
+        );
+    }
+
+    #[tokio::test]
+    async fn kimi_weekly_counter_is_kept_without_usable_usages() {
+        ensure_no_proxy_for_loopback();
+        for usages in [json!(null), json!({}), json!({"limit_5h": null})] {
+            let body = json!({
+                "usage": {"limit": "100", "remaining": "100"},
+                "usages": usages
+            });
+            let (base, handle) =
+                spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+            let quota = query_kimi_at(&base, "test-key").await.unwrap();
+            handle.join().unwrap();
+
+            assert_eq!(quota.tiers.len(), 1, "{body}");
+            assert_eq!(quota.tiers[0].name, TIER_WEEKLY_LIMIT);
         }
     }
 
