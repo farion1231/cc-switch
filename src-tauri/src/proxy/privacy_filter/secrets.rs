@@ -1,10 +1,21 @@
 //! 密钥 / 凭证检测：gitleaks 规则（关键词预筛）+ 上下文口令 + 高熵兜底
 
-use super::{Kind, Span};
+use super::custom::non_empty_replacement;
+use super::{is_already_replaced, Kind, Placeholders, Replacement, Span, SpanOrigin};
+use crate::proxy::types::{PrivacyBuiltinCategory, PrivacyBuiltinOverride, PrivacyBuiltinRuleInfo};
 use aho_corasick::{AhoCorasick, MatchKind};
 use regex::Regex;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
+
+pub(super) const ID_CONTEXT_SECRET: &str = "secret:context-secret";
+pub(super) const ID_HIGH_ENTROPY: &str = "secret:high-entropy";
+pub(super) const GITLEAKS_PREFIX: &str = "gitleaks:";
+
+pub(super) const PAT_CONTEXT_SECRET: &str = r#"(?i)(密码|口令|密钥|password|passwd|pwd|secret|token|api[_\s-]?key)\s*['"]?\s*(?:是|为|:|：|=)\s*['"]?([^\s'"，。；;]{4,})"#;
+pub(super) const PAT_HIGH_ENTROPY: &str =
+    r"(?:[A-Za-z_][A-Za-z0-9_-]*=)?([A-Za-z0-9+/_\-]{20,}={0,3})";
 
 /// 高熵兜底默认阈值（贴近 gitleaks 经验值）
 const ENTROPY_MIN: f64 = 4.0;
@@ -14,17 +25,42 @@ const ENTROPY_MIN_STRICT: f64 = 4.8;
 pub(super) const CONTEXT_LOOKBACK: usize = 30;
 
 /// 上下文型口令：藏在句子里的密码/token，如「我的密码是 hunter2」「api_key: xxx」
-static RE_CONTEXT_SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)(密码|口令|密钥|password|passwd|pwd|secret|token|api[_\s-]?key)\s*['"]?\s*(?:是|为|:|：|=)\s*['"]?([^\s'"，。；;]{4,})"#,
-    )
-    .unwrap()
-});
+static RE_CONTEXT_SECRET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(PAT_CONTEXT_SECRET).unwrap());
 
 /// 高熵兜底：赋值表达式只捕获 value，避免将字段名一起替换。
-static RE_ENTROPY_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_-]*=)?([A-Za-z0-9+/_\-]{20,}={0,3})").unwrap()
-});
+static RE_ENTROPY_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(PAT_HIGH_ENTROPY).unwrap());
+
+pub(super) fn builtin_heuristic_catalog_entries() -> Vec<PrivacyBuiltinRuleInfo> {
+    vec![
+        PrivacyBuiltinRuleInfo {
+            id: ID_CONTEXT_SECRET.to_string(),
+            category: PrivacyBuiltinCategory::Secret,
+            name: "Context Secret".to_string(),
+            description: "Values following password/token/api_key assignments".to_string(),
+            default_pattern: PAT_CONTEXT_SECRET.to_string(),
+            keywords: Vec::new(),
+            placeholder_kind: "secret".to_string(),
+        },
+        PrivacyBuiltinRuleInfo {
+            id: ID_HIGH_ENTROPY.to_string(),
+            category: PrivacyBuiltinCategory::Secret,
+            name: "High-Entropy Token".to_string(),
+            description: "Long high-entropy strings likely to be secrets".to_string(),
+            default_pattern: PAT_HIGH_ENTROPY.to_string(),
+            keywords: Vec::new(),
+            placeholder_kind: "secret".to_string(),
+        },
+    ]
+}
+
+pub(super) fn default_heuristic_pattern_for(id: &str) -> Option<&'static str> {
+    match id {
+        ID_CONTEXT_SECRET => Some(PAT_CONTEXT_SECRET),
+        ID_HIGH_ENTROPY => Some(PAT_HIGH_ENTROPY),
+        _ => None,
+    }
+}
 
 /// 密钥语义关键词。命中则保留 ENTROPY_MIN，否则收紧到 ENTROPY_MIN_STRICT。
 static RE_SECRET_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
@@ -179,8 +215,40 @@ struct SecretRule {
     is_generic: bool,
     whole_secret: bool,
     allowlists: Vec<RuleAllowlist>,
+    replacement: Option<String>,
 }
 
+#[derive(Clone)]
+pub(super) struct CompiledGitleaksRule {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) default_pattern: String,
+    pub(super) display_keywords: Vec<String>,
+    re: Regex,
+    keywords: Vec<String>,
+    entropy: f64,
+    secret_group: usize,
+    is_generic: bool,
+    whole_secret: bool,
+    allowlists: Vec<RuleAllowlist>,
+}
+
+impl CompiledGitleaksRule {
+    pub(super) fn to_info(&self) -> PrivacyBuiltinRuleInfo {
+        PrivacyBuiltinRuleInfo {
+            id: self.id.clone(),
+            category: PrivacyBuiltinCategory::Gitleaks,
+            name: self.name.clone(),
+            description: self.description.clone(),
+            default_pattern: self.default_pattern.clone(),
+            keywords: self.display_keywords.clone(),
+            placeholder_kind: "secret".to_string(),
+        }
+    }
+}
+
+#[derive(Clone)]
 struct RuleAllowlist {
     regexes: Vec<Regex>,
     regex_target: String,
@@ -249,6 +317,58 @@ impl RuleAllowlist {
     }
 }
 
+struct HeuristicRuleConfig {
+    enabled: bool,
+    custom_regex: Option<Regex>,
+    replacement: Option<String>,
+}
+
+impl HeuristicRuleConfig {
+    fn from_override(id: &str, default_pattern: &str, ov: Option<&PrivacyBuiltinOverride>) -> Self {
+        let Some(ov) = ov else {
+            return Self {
+                enabled: true,
+                custom_regex: None,
+                replacement: None,
+            };
+        };
+        let mut enabled = ov.enabled.unwrap_or(true);
+        let replacement = ov.replacement.as_deref().and_then(non_empty_replacement);
+        let custom_regex = match ov.pattern.as_deref() {
+            Some(pat) if pat != default_pattern => {
+                if pat.trim().is_empty() {
+                    enabled = false;
+                    None
+                } else {
+                    match Regex::new(pat) {
+                        Ok(re) if !re.is_match("") => Some(re),
+                        Ok(_) => {
+                            log::warn!(
+                                "[PrivacyFilter] Skipped overridden heuristic rule {id} matching empty text"
+                            );
+                            enabled = false;
+                            None
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "[PrivacyFilter] Skipped invalid overridden heuristic rule {id}: {e}"
+                            );
+                            enabled = false;
+                            None
+                        }
+                    }
+                }
+            }
+            _ => None,
+        };
+        Self {
+            enabled,
+            custom_regex,
+            replacement,
+        }
+    }
+}
+
 pub(super) struct SecretDetector {
     rules: Vec<SecretRule>,
     /// 正则编译失败被跳过的规则数（语法不兼容，或编译后超出 regex 默认的 10 MB 上限：
@@ -256,6 +376,12 @@ pub(super) struct SecretDetector {
     skipped: usize,
     /// 关键词预筛：所有规则的关键词共用一个自动机，一遍扫描得出哪些规则需要跑正则
     gate: KeywordGate,
+    context_secret: HeuristicRuleConfig,
+    high_entropy: HeuristicRuleConfig,
+    /// 所有启用的自定义占位符（含自定义规则和内置规则覆写），防止第二遍被上下文/高熵规则二次覆写
+    exempt_placeholders: Vec<String>,
+    /// 供上下文/高熵规则快速判断是否含自定义占位符
+    custom_replacements: Vec<String>,
 }
 
 /// 关键词预筛，语义与「`text.to_lowercase()` 后逐条 `contains(keyword)`」完全一致。
@@ -379,6 +505,8 @@ struct TomlRule {
     #[serde(default)]
     id: String,
     #[serde(default)]
+    description: String,
+    #[serde(default)]
     regex: String,
     #[serde(default)]
     keywords: Vec<String>,
@@ -400,49 +528,170 @@ struct TomlAllowlist {
     paths: Vec<String>,
 }
 
+pub(super) fn compile_gitleaks_catalog(toml_text: &str) -> (Vec<CompiledGitleaksRule>, usize) {
+    let mut rules = Vec::new();
+    let mut skipped = 0;
+    match toml::from_str::<TomlConfig>(toml_text) {
+        Ok(cfg) => {
+            for r in cfg.rules {
+                if r.regex.is_empty() {
+                    continue;
+                }
+                let Ok(re) = Regex::new(&r.regex) else {
+                    skipped += 1;
+                    continue;
+                };
+                let keywords = r.keywords.iter().map(|k| k.to_lowercase()).collect();
+                rules.push(CompiledGitleaksRule {
+                    id: format!("{GITLEAKS_PREFIX}{}", r.id),
+                    name: r.id.clone(),
+                    description: r.description,
+                    default_pattern: r.regex,
+                    display_keywords: r.keywords,
+                    re,
+                    keywords,
+                    entropy: r.entropy,
+                    secret_group: r.secret_group,
+                    is_generic: r.id == "generic-api-key",
+                    // 这两条规则的捕获组只是格式分段，整段才是凭证。
+                    whole_secret: matches!(r.id.as_str(), "microsoft-teams-webhook" | "jwt-base64"),
+                    allowlists: r
+                        .allowlists
+                        .into_iter()
+                        .filter_map(RuleAllowlist::from_toml)
+                        .collect(),
+                });
+            }
+        }
+        Err(e) => log::warn!("[PrivacyFilter] Failed to parse gitleaks rules: {e}"),
+    }
+    (rules, skipped)
+}
+
 impl SecretDetector {
+    #[cfg(test)]
     pub(super) fn from_gitleaks_toml(toml_text: &str) -> Self {
+        let (catalog, skipped) = compile_gitleaks_catalog(toml_text);
+        Self::from_catalog_and_overrides(&catalog, skipped, &BTreeMap::new(), &[])
+    }
+
+    pub(super) fn from_catalog_and_overrides(
+        catalog: &[CompiledGitleaksRule],
+        skipped: usize,
+        overrides: &BTreeMap<String, PrivacyBuiltinOverride>,
+        extra_exempt_placeholders: &[String],
+    ) -> Self {
+        let context_secret = HeuristicRuleConfig::from_override(
+            ID_CONTEXT_SECRET,
+            PAT_CONTEXT_SECRET,
+            overrides.get(ID_CONTEXT_SECRET),
+        );
+        let high_entropy = HeuristicRuleConfig::from_override(
+            ID_HIGH_ENTROPY,
+            PAT_HIGH_ENTROPY,
+            overrides.get(ID_HIGH_ENTROPY),
+        );
+
         let mut sd = Self {
-            rules: Vec::new(),
-            skipped: 0,
+            rules: Vec::with_capacity(catalog.len()),
+            skipped,
             gate: KeywordGate::build(&[]),
+            context_secret,
+            high_entropy,
+            exempt_placeholders: extra_exempt_placeholders.to_vec(),
+            custom_replacements: Vec::new(),
         };
-        match toml::from_str::<TomlConfig>(toml_text) {
-            Ok(cfg) => {
-                for r in cfg.rules {
-                    if r.regex.is_empty() {
-                        continue;
+
+        if catalog.is_empty() {
+            sd.load_builtin();
+        } else {
+            for entry in catalog {
+                let ov = overrides.get(&entry.id);
+                if ov.is_some_and(|o| o.enabled == Some(false)) {
+                    continue;
+                }
+                let replacement = ov
+                    .and_then(|o| o.replacement.as_deref())
+                    .and_then(non_empty_replacement);
+                if let Some(ref rep) = replacement {
+                    sd.push_custom_replacement(rep);
+                }
+
+                let overridden_pattern = ov
+                    .and_then(|o| o.pattern.as_deref())
+                    .filter(|pat| !pat.trim().is_empty() && *pat != entry.default_pattern);
+
+                if let Some(custom_pat) = overridden_pattern {
+                    match Regex::new(custom_pat) {
+                        Ok(re) if !re.is_match("") => {
+                            // 自定义正则后清空原关键词预筛（成为 always_active），防止旧关键词拦截新正则
+                            sd.rules.push(SecretRule {
+                                re,
+                                keywords: Vec::new(),
+                                entropy: 0.0,
+                                secret_group: 0,
+                                is_generic: false,
+                                whole_secret: false,
+                                allowlists: Vec::new(),
+                                replacement,
+                            });
+                        }
+                        Ok(_) => {
+                            log::warn!(
+                                "[PrivacyFilter] Skipped overridden gitleaks rule {} matching empty text",
+                                entry.id
+                            );
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "[PrivacyFilter] Skipped invalid overridden gitleaks rule {}: {e}",
+                                entry.id
+                            );
+                        }
                     }
-                    let Ok(re) = Regex::new(&r.regex) else {
-                        sd.skipped += 1;
-                        continue;
-                    };
+                } else {
                     sd.rules.push(SecretRule {
-                        re,
-                        keywords: r.keywords.iter().map(|k| k.to_lowercase()).collect(),
-                        entropy: r.entropy,
-                        secret_group: r.secret_group,
-                        is_generic: r.id == "generic-api-key",
-                        // 这两条规则的捕获组只是格式分段，整段才是凭证。
-                        whole_secret: matches!(
-                            r.id.as_str(),
-                            "microsoft-teams-webhook" | "jwt-base64"
-                        ),
-                        allowlists: r
-                            .allowlists
-                            .into_iter()
-                            .filter_map(RuleAllowlist::from_toml)
-                            .collect(),
+                        re: entry.re.clone(),
+                        keywords: entry.keywords.clone(),
+                        entropy: entry.entropy,
+                        secret_group: entry.secret_group,
+                        is_generic: entry.is_generic,
+                        whole_secret: entry.whole_secret,
+                        allowlists: entry.allowlists.clone(),
+                        replacement,
                     });
                 }
             }
-            Err(e) => log::warn!("[PrivacyFilter] Failed to parse gitleaks rules: {e}"),
         }
-        if sd.rules.is_empty() {
-            sd.load_builtin();
+
+        if sd.context_secret.enabled {
+            if let Some(rep) = sd.context_secret.replacement.clone() {
+                sd.push_custom_replacement(&rep);
+            }
         }
+        if sd.high_entropy.enabled {
+            if let Some(rep) = sd.high_entropy.replacement.clone() {
+                sd.push_custom_replacement(&rep);
+            }
+        }
+        for rep in &sd.custom_replacements {
+            if !sd.exempt_placeholders.contains(rep) {
+                sd.exempt_placeholders.push(rep.clone());
+            }
+        }
+
         sd.gate = KeywordGate::build(&sd.rules);
         sd
+    }
+
+    fn push_custom_replacement(&mut self, rep: &str) {
+        if !self
+            .custom_replacements
+            .iter()
+            .any(|existing| existing == rep)
+        {
+            self.custom_replacements.push(rep.to_string());
+        }
     }
 
     pub(super) fn stats(&self) -> (usize, usize) {
@@ -475,11 +724,12 @@ impl SecretDetector {
                 is_generic: false,
                 whole_secret: false,
                 allowlists: Vec::new(),
+                replacement: None,
             });
         }
     }
 
-    pub(super) fn detect(&self, text: &str) -> Vec<Span> {
+    pub(super) fn detect(&self, text: &str) -> Vec<Span<'_>> {
         self.detect_with_active(text, &self.gate.active_rules(&self.rules, text))
     }
 
@@ -495,7 +745,7 @@ impl SecretDetector {
 
     /// 旧版预筛下的 Route 1–3 原始命中（测试用：和 [`Self::detect`] 逐个区间对拍）
     #[cfg(test)]
-    pub(super) fn detect_naive(&self, text: &str) -> Vec<Span> {
+    pub(super) fn detect_naive(&self, text: &str) -> Vec<Span<'_>> {
         self.detect_with_active(text, &self.active_rules_naive(text))
     }
 
@@ -520,18 +770,38 @@ impl SecretDetector {
         all
     }
 
-    fn detect_with_active(&self, text: &str, active: &[bool]) -> Vec<Span> {
+    fn is_exempt_custom_placeholder(&self, value: &str) -> bool {
+        Placeholders::all_custom_defaults().contains(&value)
+            || self.exempt_placeholders.iter().any(|p| p == value)
+    }
+
+    fn detect_with_active<'a>(&'a self, text: &str, active: &[bool]) -> Vec<Span<'a>> {
         let mut spans = Vec::new();
-        let push = |spans: &mut Vec<Span>, start, end| {
-            spans.push(Span {
-                start,
-                end,
-                kind: Kind::Secret,
-            })
-        };
+        let push =
+            |spans: &mut Vec<Span<'a>>, start: usize, end: usize, custom_rep: Option<&'a str>| {
+                if start >= end {
+                    return;
+                }
+                let replacement = match custom_rep {
+                    Some(rep) => Replacement::Custom(rep),
+                    None => Replacement::Kind(Kind::Secret),
+                };
+                if let Some(rep) = custom_rep {
+                    if is_already_replaced(text, start, end, rep) {
+                        return;
+                    }
+                }
+                spans.push(Span {
+                    start,
+                    end,
+                    replacement,
+                    origin: SpanOrigin::Builtin,
+                });
+            };
 
         // Route 1: gitleaks 规则，关键词预筛 —— 只对命中关键词的规则跑正则
         for (r, _) in self.rules.iter().zip(active).filter(|(_, &on)| on) {
+            let rep = r.replacement.as_deref();
             for caps in r.re.captures_iter(text) {
                 let whole = caps.get(0).unwrap();
                 let m = if r.whole_secret {
@@ -571,48 +841,101 @@ impl SecretDetector {
                 {
                     continue;
                 }
-                push(&mut spans, s, e);
+                push(&mut spans, s, e, rep);
             }
         }
 
-        // Route 2: 上下文口令，只脱 value（第 2 个分组）
-        for caps in RE_CONTEXT_SECRET.captures_iter(text) {
-            let Some(m) = caps.get(2) else { continue };
-            let value = m.as_str();
-            if is_template_var(value) || is_context_placeholder(value) {
-                continue;
+        // Route 2: 上下文口令，只脱 value（默认第 2 个分组）
+        if self.context_secret.enabled {
+            let rep = self.context_secret.replacement.as_deref();
+            if let Some(re) = &self.context_secret.custom_regex {
+                for caps in re.captures_iter(text) {
+                    let whole = caps.get(0).unwrap();
+                    let m = if caps.len() > 2 {
+                        caps.get(2)
+                            .filter(|m| !m.is_empty())
+                            .or_else(|| caps.iter().skip(1).flatten().find(|m| !m.is_empty()))
+                            .unwrap_or(whole)
+                    } else {
+                        caps.iter()
+                            .skip(1)
+                            .flatten()
+                            .find(|m| !m.is_empty())
+                            .unwrap_or(whole)
+                    };
+                    let value = m.as_str();
+                    if is_template_var(value)
+                        || is_context_placeholder(value)
+                        || self.is_exempt_custom_placeholder(value)
+                    {
+                        continue;
+                    }
+                    push(&mut spans, m.start(), m.end(), rep);
+                }
+            } else {
+                for caps in RE_CONTEXT_SECRET.captures_iter(text) {
+                    let Some(m) = caps.get(2) else { continue };
+                    let value = m.as_str();
+                    if is_template_var(value)
+                        || is_context_placeholder(value)
+                        || self.is_exempt_custom_placeholder(value)
+                    {
+                        continue;
+                    }
+                    push(&mut spans, m.start(), m.end(), rep);
+                }
             }
-            push(&mut spans, m.start(), m.end());
         }
 
         // Route 3: 高熵兜底
-        for caps in RE_ENTROPY_TOKEN.captures_iter(text) {
-            let whole = caps.get(0).unwrap();
-            let m = caps.get(1).unwrap();
-            let (s, e) = (m.start(), m.end());
-            let cand = m.as_str();
-            let context = secret_context(text, s, e);
-            // 强上下文（Bearer / token= 等）凌驾于路径检查，避免 Bearer abc/xyz== 被误放
-            // 边界从 name= 之前检查，避免将赋值号当成路径；替换范围仍只包含 value。
-            if context != ContextStrength::Strong
-                && is_on_path_or_url_boundary(text, whole.start(), e)
-            {
-                continue;
-            }
-            if is_template_var(cand)
-                || is_hex_hash(cand)
-                || is_uuid(cand)
-                || is_business_id_assignment(whole.as_str())
-            {
-                continue;
-            }
-            let threshold = if context != ContextStrength::None {
-                ENTROPY_MIN
+        if self.high_entropy.enabled {
+            let rep = self.high_entropy.replacement.as_deref();
+            if let Some(re) = &self.high_entropy.custom_regex {
+                for caps in re.captures_iter(text) {
+                    let whole = caps.get(0).unwrap();
+                    let m = caps.get(1).filter(|m| !m.is_empty()).unwrap_or(whole);
+                    let cand = m.as_str();
+                    if is_template_var(cand)
+                        || is_hex_hash(cand)
+                        || is_uuid(cand)
+                        || is_business_id_assignment(whole.as_str())
+                        || self.is_exempt_custom_placeholder(cand)
+                    {
+                        continue;
+                    }
+                    push(&mut spans, m.start(), m.end(), rep);
+                }
             } else {
-                ENTROPY_MIN_STRICT
-            };
-            if entropy_at_least(cand, threshold) {
-                push(&mut spans, s, e);
+                for caps in RE_ENTROPY_TOKEN.captures_iter(text) {
+                    let whole = caps.get(0).unwrap();
+                    let m = caps.get(1).unwrap();
+                    let (s, e) = (m.start(), m.end());
+                    let cand = m.as_str();
+                    let context = secret_context(text, s, e);
+                    // 强上下文（Bearer / token= 等）凌驾于路径检查，避免 Bearer abc/xyz== 被误放
+                    // 边界从 name= 之前检查，避免将赋值号当成路径；替换范围仍只包含 value。
+                    if context != ContextStrength::Strong
+                        && is_on_path_or_url_boundary(text, whole.start(), e)
+                    {
+                        continue;
+                    }
+                    if is_template_var(cand)
+                        || is_hex_hash(cand)
+                        || is_uuid(cand)
+                        || is_business_id_assignment(whole.as_str())
+                        || self.is_exempt_custom_placeholder(cand)
+                    {
+                        continue;
+                    }
+                    let threshold = if context != ContextStrength::None {
+                        ENTROPY_MIN
+                    } else {
+                        ENTROPY_MIN_STRICT
+                    };
+                    if entropy_at_least(cand, threshold) {
+                        push(&mut spans, s, e, rep);
+                    }
+                }
             }
         }
         spans
