@@ -1,0 +1,76 @@
+name: CC Switch Windows x64
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: fork-windows-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'ljdong-fy/cc-switch'
+    runs-on: windows-2022
+    environment: fork-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Check tag, versions and update endpoint
+        run: node scripts/fork-updater.mjs --check
+      - name: Install dependencies
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          corepack enable
+          corepack install
+          pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Build Windows installer
+        run: |
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content ci-bundle.json -Encoding utf8NoBOM
+          pnpm tauri build --bundles msi --config ci-bundle.json
+      - name: Prepare MSI and portable archive
+        run: |
+          $root = 'src-tauri/target/release'
+          $files = @(Get-ChildItem "$root/bundle/msi" -Filter *.msi -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one MSI' }
+          $msi = $files[0]
+          # Keep the upstream safeguard against rebooting a running system.
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($msi.FullName, 0))
+          $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @('SELECT `Value` FROM `Property` WHERE `Property`=''REBOOT'''))
+          $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+          $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+          $reboot = if ($null -ne $record) { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1) } else { $null }
+          $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+          if ($reboot -ne 'ReallySuppress') {
+            throw "MSI Property table must set REBOOT=ReallySuppress (found: '$reboot') - see #8534"
+          }
+          $name = "CC-Switch-$env:GITHUB_REF_NAME-Windows"
+          New-Item -ItemType Directory release-assets,portable | Out-Null
+          Copy-Item $msi.FullName "release-assets/$name.msi"
+          Copy-Item "$root/cc-switch.exe" portable/
+          'portable=true' | Set-Content portable/portable.ini -Encoding ascii
+          Compress-Archive -Path portable/* -DestinationPath "release-assets/$name-Portable.zip"
+      - name: Sign MSI
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.FORK_UPDATER_KEY }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing FORK_UPDATER_KEY' }
+          $file = (Get-ChildItem release-assets/*.msi).FullName
+          node node_modules/@tauri-apps/cli/tauri.js signer sign -p "" --app-version $env:GITHUB_REF_NAME.Substring(1) $file
+      - name: Verify signature and generate latest.json
+        run: node scripts/fork-updater.mjs
+      - name: Publish release with all assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem release-assets -File | ForEach-Object FullName)
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --latest --generate-notes --title "CC Switch $env:GITHUB_REF_NAME (Windows x64)"

@@ -3851,7 +3851,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "检查 CC Switch 更新失败",
-      "description": "CC Switch 启动时会访问 dl.ccswitch.io（备用 github.com）查询有没有新版本，这次没有成功：{{detail}}。不影响其他功能；如果是网络或防火墙拦截了，可以忽略。"
+      "description": "CC Switch 启动时会访问 github.com查询有没有新版本，这次没有成功：{{detail}}。不影响其他功能；如果是网络或防火墙拦截了，可以忽略。"
     },
     "modelsDevSyncFailed": {
       "title": "同步模型定价失败",

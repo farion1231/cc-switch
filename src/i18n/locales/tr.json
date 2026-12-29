@@ -3783,7 +3783,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "CC Switch güncellemeleri denetlenemedi",
-      "description": "CC Switch başlangıçta yeni sürüm olup olmadığını dl.ccswitch.io'ya (yedek olarak github.com'a) sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
+      "description": "CC Switch başlangıçta yeni sürüm olup olmadığını github.com'a sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
     },
     "modelsDevSyncFailed": {
       "title": "Model fiyatları eşitlenemedi",

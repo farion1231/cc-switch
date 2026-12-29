@@ -83,7 +83,7 @@ describe("NewLayoutDialog", () => {
     );
     await waitFor(() =>
       expect(mocks.openExternal).toHaveBeenCalledWith(
-        "https://github.com/farion1231/cc-switch/releases/tag/v4.0.0",
+        "https://github.com/ljdong-fy/cc-switch/releases/tag/v4.0.0",
       ),
     );
     await waitFor(() =>

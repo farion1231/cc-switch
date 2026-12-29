@@ -3851,7 +3851,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "CC Switch の更新を確認できませんでした",
-      "description": "CC Switch は起動時に dl.ccswitch.io（予備として github.com）に新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
+      "description": "CC Switch は起動時に github.comに新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
     },
     "modelsDevSyncFailed": {
       "title": "モデル料金を同期できませんでした",

@@ -3851,7 +3851,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "檢查 CC Switch 更新失敗",
-      "description": "CC Switch 啟動時會存取 dl.ccswitch.io（備用 github.com）查詢有沒有新版本，這次沒有成功：{{detail}}。不影響其他功能；如果是網路或防火牆攔截了，可以忽略。"
+      "description": "CC Switch 啟動時會存取 github.com查詢有沒有新版本，這次沒有成功：{{detail}}。不影響其他功能；如果是網路或防火牆攔截了，可以忽略。"
     },
     "modelsDevSyncFailed": {
       "title": "同步模型定價失敗",

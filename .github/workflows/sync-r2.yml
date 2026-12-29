@@ -42,6 +42,7 @@ concurrency:
 
 jobs:
   sync-to-r2:
+    if: github.repository != 'ljdong-fy/cc-switch'
     name: Sync release to R2
     runs-on: ubuntu-22.04
     env:
