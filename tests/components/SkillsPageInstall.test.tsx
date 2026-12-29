@@ -233,7 +233,6 @@ describe("SkillsPage (Discover)", () => {
     const result = makeSkillsSh();
     setSearchResult("agent", {
       skills: [result],
-      totalCount: 1,
       query: "agent",
     });
     m.installed = [
@@ -289,7 +288,6 @@ describe("SkillsPage (Discover)", () => {
           directory: "skills",
         }),
       ],
-      totalCount: 2,
       query: "weread",
     });
     const installedId = `alias:skills.sh:${weread.key}`;
@@ -389,11 +387,9 @@ describe("SkillsPage (Discover)", () => {
           repoName: repo.name,
         }),
       ),
-      totalCount: 2,
       query: "weread",
     });
-    const { onShowInstalled } = renderPage();
-    await userEvent.click(screen.getByRole("button", { name: "skills.sh" }));
+    const { onShowInstalled } = renderPage({ source: "skillssh" });
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
       "weread{Enter}",
@@ -671,6 +667,9 @@ describe("SkillsPage (Discover)", () => {
         name: "skillsPage.discover.installedAria",
       }),
     ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
+    );
     await userEvent.click(
       screen.getByRole("checkbox", {
         name: "skillsPage.discover.onlyUninstalled",
