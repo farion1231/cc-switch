@@ -20,7 +20,7 @@
 
 ### 🌐 유일한 공식 웹사이트: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [변경 이력](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [변경 이력](CHANGELOG.md)
 
 **[다운로드](#다운로드-및-설치) · [빠른 시작](#빠른-시작) · [기능](#기능) · [자주 묻는 질문](#자주-묻는-질문) · [사용자 매뉴얼](docs/user-manual/en/README.md)**
 

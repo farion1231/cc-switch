@@ -2934,7 +2934,7 @@ fn a_desktop_that_did_not_follow_the_switch_gets_its_own_row() {
         app: AppType::GrokBuild,
         reason: "own keys".to_string(),
     };
-    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru"] {
+    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru", "pt-BR"] {
         let text = problem_text(&TrayTexts::from_language(lang), &problem);
         assert!(
             text.contains("Grok Build") && text.contains("own keys"),

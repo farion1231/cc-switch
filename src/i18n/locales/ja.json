@@ -1042,6 +1042,7 @@
     "languageOptionKorean": "한국어",
     "languageOptionRussian": "Русский",
     "languageOptionGerman": "Deutsch",
+    "languageOptionPortuguese": "Português-BR",
     "launchOnStartup": "起動時に自動実行",
     "silentStartup": "サイレント起動",
     "silentStartupDescription": "起動時にメインウィンドウを表示せず、トレイのみで起動",
