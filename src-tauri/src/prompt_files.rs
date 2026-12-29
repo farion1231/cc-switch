@@ -40,21 +40,16 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Hermes => crate::hermes_config::get_hermes_dir(),
         AppType::Pi => crate::pi_config::get_pi_agent_dir()?,
         AppType::Mcode => crate::mcode_config::data_dir(),
+        AppType::MimoDesktop => crate::mimo_config::config_dir(),
         AppType::Dsh => crate::dsh_config::data_dir(),
         AppType::Kimi => crate::kimi_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         // agy 只从各「定制根目录」读独立的 AGENTS.md；全局那一个是 ~/.gemini/config，Key 模式的
         // 私有 --gemini_dir 也经软链共享它。别用 ~/.gemini/GEMINI.md：那是 Gemini CLI 的。
         AppType::Agy => crate::agy_config::customizations_dir(),
-        // omp 只读按 profile 切换的 agent 目录里的 AGENTS.md（上游 discovery/builtin.ts）
         AppType::Omp => crate::omp_config::get_omp_agent_dir()?,
-        // Copilot CLI 的个人指令是 `~/.copilot/copilot-instructions.md`（`copilot instruction list`）。
         AppType::Copilot => crate::copilot_config::copilot_dir(),
-        // WorkBuddy 桌面端关掉了引擎的 CODEBUDDY.md 注入（CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD=1），
-        // 用户级说明是当前账号目录下的 MEMORY.md（MemoryCollector 以 <user_instructions> 注入，
-        // 每次最多 4000 字）。目录随登录的账号变，没登录时是数据目录本身。
         AppType::WorkBuddy => crate::services::workbuddy_account::user_data_dir(),
-        // ZCode 的全局指令是 `$ZCODE_HOME/AGENTS.md`（cli/ 上一级）。
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
@@ -70,6 +65,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Codebuddy => "CODEBUDDY.md",
         AppType::Pi
         | AppType::Mcode
+        | AppType::MimoDesktop
         | AppType::Agy
         | AppType::Kimi
         | AppType::Dsh

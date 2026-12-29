@@ -15,6 +15,13 @@ macro_rules! app_flags {
         pub struct $name {
             #[serde(default)]
             pub mcode: bool,
+            #[serde(
+                rename = "mimo-desktop",
+                alias = "mimoDesktop",
+                alias = "mimo_desktop",
+                default
+            )]
+            pub mimo_desktop: bool,
             #[serde(default)]
             pub kimi: bool,
             #[serde(default)]
@@ -53,7 +60,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 18] = [
+            const ORDER: [AppType; 19] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -66,6 +73,7 @@ macro_rules! app_flags {
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Mcode,
+                AppType::MimoDesktop,
                 AppType::Hermes,
                 AppType::Pi,
                 AppType::Omp,
@@ -83,6 +91,7 @@ macro_rules! app_flags {
                     AppType::OpenCode => Some(&mut self.opencode),
                     AppType::Hermes => Some(&mut self.hermes),
                     AppType::Mcode => Some(&mut self.mcode),
+                    AppType::MimoDesktop => Some(&mut self.mimo_desktop),
                     AppType::Kimi => Some(&mut self.kimi),
                     AppType::Dsh => Some(&mut self.dsh),
                     AppType::Pi => Some(&mut self.pi),
@@ -336,6 +345,7 @@ pub enum AppType {
     Hermes,
     Pi,
     Mcode,
+    MimoDesktop,
     Kimi,
     Dsh,
     Agy,
@@ -469,6 +479,15 @@ impl AppType {
                 desktop_app: false,
                 restart_to_apply: false,
             },
+            AppType::MimoDesktop => AppSpec {
+                id: "mimo-desktop",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: false,
+            },
             AppType::Kimi => AppSpec {
                 id: "kimi",
                 additive: true,
@@ -582,6 +601,7 @@ impl AppType {
             AppType::Hermes => "Hermes",
             AppType::Pi => "Pi",
             AppType::Mcode => "MiniMax Code",
+            AppType::MimoDesktop => "MiMo Desktop",
             AppType::Kimi => "Kimi Code",
             AppType::Dsh => "DeepSeek Harness",
             AppType::WorkBuddy => "WorkBuddy",
@@ -596,7 +616,7 @@ impl AppType {
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 20] = [
+    pub const ALL: [AppType; 21] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -607,6 +627,7 @@ impl AppType {
         AppType::Hermes,
         AppType::Pi,
         AppType::Mcode,
+        AppType::MimoDesktop,
         AppType::Kimi,
         AppType::Dsh,
         AppType::Agy,
@@ -672,6 +693,7 @@ impl FromStr for AppType {
             "hermes" => Ok(AppType::Hermes),
             "pi" => Ok(AppType::Pi),
             "mcode" => Ok(AppType::Mcode),
+            "mimo-desktop" | "mimodesktop" => Ok(AppType::MimoDesktop),
             "kimi" | "kimi-code" => Ok(AppType::Kimi),
             "dsh" | "deepseek-harness" => Ok(AppType::Dsh),
             "agy" | "antigravity" | "antigravity-cli" => Ok(AppType::Agy),
@@ -686,8 +708,8 @@ impl FromStr for AppType {
             "stepcode" | "step-code" | "step_code" => Ok(AppType::StepCode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, mimo-desktop, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, mimo-desktop, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode."),
             )),
         }
     }
@@ -755,6 +777,9 @@ impl Default for MultiAppConfig {
         apps.insert("opencode".to_string(), ProviderManager::default());
         apps.insert("openclaw".to_string(), ProviderManager::default());
         apps.insert("hermes".to_string(), ProviderManager::default());
+        apps.insert("mcode".to_string(), ProviderManager::default());
+        apps.insert("mimo-desktop".to_string(), ProviderManager::default());
+        apps.insert("kimi".to_string(), ProviderManager::default());
         apps.insert("agy".to_string(), ProviderManager::default());
         apps.insert("copilot".to_string(), ProviderManager::default());
 
@@ -1040,6 +1065,7 @@ impl MultiAppConfig {
             // this legacy config avoids a second, unused prompt state.
             AppType::Pi
             | AppType::Mcode
+            | AppType::MimoDesktop
             | AppType::Kimi
             | AppType::Dsh
             | AppType::ZCode
@@ -1095,6 +1121,7 @@ impl MultiAppConfig {
                 AppType::Hermes => continue,   // Hermes didn't exist in v3.6.x, skip
                 AppType::Pi
                 | AppType::Mcode
+                | AppType::MimoDesktop
                 | AppType::Kimi
                 | AppType::Dsh
                 | AppType::ZCode

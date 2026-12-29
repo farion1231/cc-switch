@@ -23,6 +23,7 @@ import { toast } from "@/lib/toast";
 import { Plus, Trash2, ChevronDown, ChevronRight } from "lucide-react";
 import {
   ApiKeySection,
+  EndpointField,
   FieldError,
   GptContextWindowHint,
   ModelDropdown,
@@ -279,6 +280,8 @@ interface OpenCodeFormFieldsProps {
   // Base URL
   baseUrl: string;
   onBaseUrlChange: (value: string) => void;
+  /** Optional handler to open the endpoint speed test & management dialog */
+  onEndpointManageClick?: () => void;
 
   // Headers
   headers: Record<string, string>;
@@ -327,6 +330,7 @@ export function OpenCodeFormFields({
   partnerPromotionKey,
   baseUrl,
   onBaseUrlChange,
+  onEndpointManageClick,
   headers,
   onHeadersChange,
   models,
@@ -783,23 +787,41 @@ export function OpenCodeFormFields({
       />
 
       {/* Base URL */}
-      <div className="space-y-2">
-        <FormLabel
-          htmlFor={OPENCODE_FIELD_IDS.baseUrl}
-          className={required?.baseUrl ? REQUIRED_LABEL : undefined}
-        >
-          {t("opencode.baseUrl", { defaultValue: "Base URL" })}
-        </FormLabel>
-        <ImeSafeInput
-          id={OPENCODE_FIELD_IDS.baseUrl}
-          value={baseUrl}
-          onValueChange={onBaseUrlChange}
-          placeholder="https://api.example.com/v1"
-          aria-required={required?.baseUrl}
-          {...fieldErrorProps(OPENCODE_FIELD_IDS.baseUrl, baseUrlError)}
-        />
-        <FieldError field={OPENCODE_FIELD_IDS.baseUrl} message={baseUrlError} />
-      </div>
+      {onEndpointManageClick ? (
+        <div className="space-y-2">
+          <EndpointField
+            id={OPENCODE_FIELD_IDS.baseUrl}
+            label={t("opencode.baseUrl", { defaultValue: "Base URL" })}
+            value={baseUrl}
+            onChange={onBaseUrlChange}
+            placeholder="https://api.example.com/v1"
+            onManageClick={onEndpointManageClick}
+            required={required?.baseUrl}
+            error={baseUrlError}
+          />
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <FormLabel
+            htmlFor={OPENCODE_FIELD_IDS.baseUrl}
+            className={required?.baseUrl ? REQUIRED_LABEL : undefined}
+          >
+            {t("opencode.baseUrl", { defaultValue: "Base URL" })}
+          </FormLabel>
+          <ImeSafeInput
+            id={OPENCODE_FIELD_IDS.baseUrl}
+            value={baseUrl}
+            onValueChange={onBaseUrlChange}
+            placeholder="https://api.example.com/v1"
+            aria-required={required?.baseUrl}
+            {...fieldErrorProps(OPENCODE_FIELD_IDS.baseUrl, baseUrlError)}
+          />
+          <FieldError
+            field={OPENCODE_FIELD_IDS.baseUrl}
+            message={baseUrlError}
+          />
+        </div>
+      )}
 
       <RequestHeadersEditor
         headers={headers}

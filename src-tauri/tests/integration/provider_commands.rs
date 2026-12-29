@@ -952,6 +952,7 @@ command = "say"
                 zcode: false,
                 qoder: false,
                 stepcode: false,
+                mimo_desktop: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

@@ -119,6 +119,7 @@ const IMPORT_SOURCE_FILES: Record<
     noteKey: "mcpPage.import.codebuddyNote",
   },
   mcode: { file: "~/.minimax/mcp.json" },
+  "mimo-desktop": { file: "~/.config/mimocode/mimocode.jsonc" },
   omp: { file: "~/.omp/agent/mcp.json" },
   zcode: { file: "~/.zcode/cli/config.json" },
   // 读设置里选的那个版本：国内版在 ~/.qoder-cn
@@ -132,6 +133,7 @@ const IMPORT_SOURCE_FILES: Record<
 /** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
 const WRITE_THEN_SAVE_APPS: ReadonlySet<AppIdWith<"mcp">> = new Set([
   "mcode",
+  "mimo-desktop",
   "kimi",
   "codebuddy",
   "dsh",

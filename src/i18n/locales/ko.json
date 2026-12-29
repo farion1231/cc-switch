@@ -5461,5 +5461,9 @@
       "removeHint": "Step Code는 한 번에 하나의 Step Plan 계정만 사용할 수 있습니다. 다른 카드로 전환하여 변경하세요.",
       "noSubscription": "사용 가능한 Step Plan 할당량이 없습니다"
     }
+  },
+  "preset": {
+    "miMo": "Xiaomi MiMo",
+    "miMoTokenPlan": "Xiaomi MiMo Token Plan (중국)"
   }
 }

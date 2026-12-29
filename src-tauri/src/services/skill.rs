@@ -804,6 +804,7 @@ impl SkillService {
             }
             AppType::ClaudeDesktop
             | AppType::Mcode
+            | AppType::MimoDesktop
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Copilot
@@ -832,6 +833,7 @@ impl SkillService {
 
         Ok(match app {
             AppType::Mcode => crate::mcode_config::data_dir().join("skills"),
+            AppType::MimoDesktop => crate::mimo_config::config_dir().join("skills"),
             AppType::Dsh => crate::dsh_config::data_dir().join("skills"),
             AppType::Kimi => crate::kimi_config::data_dir().join("skills"),
             AppType::Copilot => crate::copilot_config::skills_dir(),

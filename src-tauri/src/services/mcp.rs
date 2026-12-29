@@ -40,7 +40,7 @@ pub struct McpDiscoveryResult {
 /// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
 /// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
 /// （两处都不写兜底分支，漏写编译不过）。
-const MCP_IMPORT_APPS: [AppType; 18] = [
+const MCP_IMPORT_APPS: [AppType; 19] = [
     AppType::Claude,
     AppType::Codex,
     AppType::Gemini,
@@ -48,6 +48,7 @@ const MCP_IMPORT_APPS: [AppType; 18] = [
     AppType::OpenCode,
     AppType::Hermes,
     AppType::Mcode,
+    AppType::MimoDesktop,
     AppType::Kimi,
     AppType::Codebuddy,
     AppType::Dsh,
@@ -67,6 +68,7 @@ fn commits_with_db(app: &AppType) -> bool {
     matches!(
         app,
         AppType::Mcode
+            | AppType::MimoDesktop
             | AppType::Kimi
             | AppType::Pi
             | AppType::Agy
@@ -150,6 +152,7 @@ impl McpService {
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
             AppType::Mcode => return mcp::mcode::discover_ids(),
+            AppType::MimoDesktop => return mcp::mimo::discover_ids(),
             AppType::Kimi => return mcp::kimi::discover_ids(),
             AppType::Dsh => return mcp::dsh::discover_ids(),
             AppType::WorkBuddy => return mcp::workbuddy::discover_ids(),
@@ -160,7 +163,9 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
             AppType::StepCode => return mcp::stepcode::discover_ids(),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
+            AppType::ClaudeDesktop | AppType::OpenClaw => {
+                return Ok(Vec::new());
+            }
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
         let mut config = MultiAppConfig::default();
@@ -333,14 +338,25 @@ impl McpService {
                 save_with_qoder()
             }
         };
+        let save_with_mimo = || {
+            if live_apps.mimo_desktop || prev_apps.mimo_desktop {
+                mcp::mimo::sync_and_commit(
+                    &server.id,
+                    live_apps.mimo_desktop.then_some(&server.server),
+                    save_with_stepcode,
+                )
+            } else {
+                save_with_stepcode()
+            }
+        };
         if live_apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 live_apps.mcode.then_some(&server.server),
-                save_with_stepcode,
+                save_with_mimo,
             )?;
         } else {
-            save_with_stepcode()?;
+            save_with_mimo()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -461,10 +477,17 @@ impl McpService {
                     delete_with_qoder()
                 }
             };
+            let delete_with_mimo = || {
+                if server.apps.mimo_desktop {
+                    mcp::mimo::sync_and_commit(id, None, delete_with_stepcode)
+                } else {
+                    delete_with_stepcode()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_stepcode)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_mimo)?;
             } else {
-                delete_with_stepcode()?;
+                delete_with_mimo()?;
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
@@ -543,6 +566,8 @@ impl McpService {
                     mcp::codebuddy::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Mcode {
                     mcp::mcode::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::MimoDesktop {
+                    mcp::mimo::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::ZCode {
                     mcp::zcode::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Qoder {
@@ -631,6 +656,7 @@ impl McpService {
                 mcp::sync_single_server_to_hermes(&server.id, &server.server)?;
             }
             AppType::Mcode => mcp::mcode::sync(&server.id, Some(&server.server))?,
+            AppType::MimoDesktop => mcp::mimo::sync(&server.id, Some(&server.server))?,
             AppType::Kimi => mcp::kimi::sync(&server.id, Some(&server.server))?,
             AppType::Dsh => mcp::dsh::sync(&server.id, Some(&server.server))?,
             AppType::Copilot => mcp::copilot::sync(&server.id, Some(&server.server))?,
@@ -688,6 +714,7 @@ impl McpService {
                 mcp::remove_server_from_hermes(id)?;
             }
             AppType::Mcode => mcp::mcode::sync(id, None)?,
+            AppType::MimoDesktop => mcp::mimo::sync(id, None)?,
             AppType::Kimi => mcp::kimi::sync(id, None)?,
             AppType::Dsh => mcp::dsh::sync(id, None)?,
             AppType::Copilot => mcp::copilot::sync(id, None)?,
@@ -912,6 +939,7 @@ impl McpService {
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
             AppType::Mcode => return mcp::mcode::import(state, selection),
+            AppType::MimoDesktop => return mcp::mimo::import(state, selection),
             AppType::Kimi => return mcp::kimi::import(state, selection),
             AppType::Dsh => return mcp::dsh::import(state, selection),
             AppType::WorkBuddy => return mcp::workbuddy::import(state, selection),

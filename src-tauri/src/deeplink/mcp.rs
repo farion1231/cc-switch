@@ -328,6 +328,7 @@ pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
         opencode: false,
         hermes: false,
         mcode: false,
+        mimo_desktop: false,
         kimi: false,
         copilot: false,
         codebuddy: false,
@@ -354,6 +355,7 @@ pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
             }
             "hermes" => apps.hermes = true,
             "mcode" => apps.mcode = true,
+            "mimo-desktop" | "mimodesktop" => apps.mimo_desktop = true,
             "kimi" => apps.kimi = true,
             "copilot" => apps.copilot = true,
             "codebuddy" => apps.codebuddy = true,

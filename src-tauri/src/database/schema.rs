@@ -110,7 +110,8 @@ impl Database {
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
-            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_mimo_desktop BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -149,6 +150,7 @@ impl Database {
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
             enabled_stepcode BOOLEAN NOT NULL DEFAULT 0,
+            enabled_mimo_desktop BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -810,6 +812,11 @@ impl Database {
                         Self::migrate_v31_to_v32(conn)?;
                         Self::set_user_version(conn, 32)?;
                     }
+                    32 => {
+                        log::info!("迁移数据库从 v32 到 v33（MCP/Skills 添加 MiMo Desktop 支持）");
+                        Self::migrate_v32_to_v33(conn)?;
+                        Self::set_user_version(conn, 33)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -843,6 +850,21 @@ impl Database {
                     conn,
                     table,
                     "enabled_stepcode",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// v32 -> v33 迁移：MiMo Desktop / MiMoCode 的 MCP 与 Skills 开关。
+    fn migrate_v32_to_v33(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_mimo_desktop",
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }
@@ -5083,6 +5105,34 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&fresh)?;
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&fresh, table, "enabled_stepcode")?);
+            assert!(Database::has_column(&fresh, table, "enabled_mimo_desktop")?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mimo_desktop_migration_adds_enabled_mimo_desktop_to_v32_and_fresh_databases(
+    ) -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} DROP COLUMN enabled_mimo_desktop;"
+            ))?;
+        }
+        conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_stepcode) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_stepcode) VALUES ('s', 's', 's', 1);")?;
+        Database::set_user_version(&conn, 32)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            let flags = conn.query_row(
+                &format!(
+                    "SELECT enabled_stepcode, enabled_mimo_desktop FROM {table} WHERE id = '{id}'"
+                ),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            assert_eq!(flags, (1, 0), "{table}");
         }
         Ok(())
     }

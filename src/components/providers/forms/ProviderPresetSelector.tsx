@@ -16,6 +16,7 @@ import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
 import type { McodeProviderPreset } from "@/config/mcodeProviderPresets";
 import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
+import type { MimoDesktopProviderPreset } from "@/config/mimoDesktopProviderPresets";
 import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
 import type { WorkBuddyProviderPreset } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets";
@@ -77,6 +78,7 @@ export type AnyPreset =
   | PiProviderPreset
   | McodeProviderPreset
   | KimiProviderPreset
+  | MimoDesktopProviderPreset
   | OmpProviderPreset
   | CopilotProviderPreset
   | WorkBuddyProviderPreset

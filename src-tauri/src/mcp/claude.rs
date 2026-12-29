@@ -74,6 +74,7 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
                         zcode: false,
                         qoder: false,
                         stepcode: false,
+                        mimo_desktop: false,
                     },
                     description: None,
                     homepage: None,

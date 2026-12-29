@@ -156,6 +156,7 @@ pub fn import_from_zcode(config: &mut MultiAppConfig) -> Result<usize, AppError>
                         zcode: zcode_enabled,
                         qoder: false,
                         stepcode: false,
+                        mimo_desktop: false,
                     },
                     description: None,
                     homepage: None,

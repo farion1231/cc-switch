@@ -270,6 +270,7 @@ pub fn import_from_opencode(config: &mut MultiAppConfig) -> Result<usize, AppErr
                         zcode: false,
                         qoder: false,
                         stepcode: false,
+                        mimo_desktop: false,
                     },
                     description: None,
                     homepage: None,
