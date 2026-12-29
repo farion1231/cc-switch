@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import { useUsageFirstDate, useUsageTrends } from "@/lib/query/usage";
 import { cn } from "@/lib/utils";
@@ -963,15 +964,17 @@ export function UsageHeatmap({
                       {t("usage.heatmap.applyRange")}
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    variant="quiet"
-                    size="icon-compact"
-                    aria-label={t("usage.heatmap.closeDetail")}
-                    onClick={clearSelection}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
+                  <HoverTip content={t("usage.heatmap.closeDetail")}>
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      size="icon-compact"
+                      aria-label={t("usage.heatmap.closeDetail")}
+                      onClick={clearSelection}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </HoverTip>
                 </div>
               </div>
 

@@ -568,6 +568,7 @@ describe("RequestLogTable optional columns", () => {
             costMultiplier: "3",
             totalCostUsd: "0.5",
             pricingTier: "fast,long_context",
+            reasoningEffort: "max",
           },
           {
             ...base,
@@ -590,11 +591,9 @@ describe("RequestLogTable optional columns", () => {
     }
 
     // Fast 是模型名后的闪电，长上下文是费用后的叠层图标
-    expect(
-      within(cellsOf("both")("usage.model")).getByRole("img", {
-        name: "usage.fastMode",
-      }),
-    ).toBeInTheDocument();
+    const fast = within(cellsOf("both")("usage.model")).getByRole("img", {
+      name: "usage.fastMode",
+    });
     expect(
       within(cellsOf("plain")("usage.model")).queryByRole("img"),
     ).toBeNull();
@@ -605,8 +604,19 @@ describe("RequestLogTable optional columns", () => {
       within(cellsOf("plain")("usage.cost")).queryByRole("img"),
     ).toBeNull();
 
-    await userEvent.setup().hover(layers);
+    const user = userEvent.setup();
+    await user.hover(fast);
+    const modelTip = await screen.findByRole("tooltip");
+    expect(modelTip.parentElement).toHaveClass("rounded-control");
+    expect(modelTip.parentElement).not.toHaveClass("rounded-full");
+    expect(modelTip).toHaveTextContent("usage.fastMode");
+    expect(modelTip).toHaveTextContent("usage.reasoningEffort: max");
+    await user.unhover(fast);
+
+    await user.hover(layers);
     const tip = await screen.findByRole("tooltip");
+    expect(tip.parentElement).toHaveClass("rounded-control");
+    expect(tip.parentElement).not.toHaveClass("rounded-full");
     expect(tip).toHaveTextContent("usage.fastMode ×2");
     expect(tip).toHaveTextContent("usage.longContext: usage.longContextRate");
     expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");

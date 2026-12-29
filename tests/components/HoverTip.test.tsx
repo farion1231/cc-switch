@@ -30,4 +30,13 @@ describe("HoverTip", () => {
     act(() => button.focus());
     expect(screen.getByRole("tooltip")).toHaveTextContent("更多操作");
   });
+
+  it("renders a rounded-rectangle container instead of a pill", () => {
+    const button = renderTip();
+    document.documentElement.dataset.keyboard = "";
+    act(() => button.focus());
+    const content = screen.getByRole("tooltip").parentElement;
+    expect(content).toHaveClass("rounded-control");
+    expect(content).not.toHaveClass("rounded-full");
+  });
 });

@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Portal as TooltipPortal } from "@radix-ui/react-tooltip";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 export function ToolErrorMessage({ message }: { message: string }) {
   const textRef = useRef<HTMLDivElement>(null);
@@ -37,20 +37,21 @@ export function ToolErrorMessage({ message }: { message: string }) {
           <div
             ref={textRef}
             tabIndex={isTruncated ? 0 : undefined}
-            className={`truncate text-[11px] text-fg-2${isTruncated ? "cursor-help" : ""}`}
+            className={cn(
+              "truncate text-[11px] text-fg-2",
+              isTruncated && "cursor-help",
+            )}
           >
             {message}
           </div>
         </TooltipTrigger>
-        <TooltipPortal>
-          <TooltipContent
-            side="bottom"
-            align="start"
-            className="max-h-[min(24rem,var(--radix-tooltip-content-available-height))] max-w-[min(36rem,calc(100vw_-_2rem))] select-text overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-          >
-            {message}
-          </TooltipContent>
-        </TooltipPortal>
+        <TooltipContent
+          side="bottom"
+          align="start"
+          className="max-h-[min(24rem,var(--radix-tooltip-content-available-height))] max-w-[min(36rem,calc(100vw_-_2rem))] select-text overflow-y-auto whitespace-pre-wrap break-words font-normal [overflow-wrap:anywhere]"
+        >
+          {message}
+        </TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );
