@@ -272,7 +272,8 @@
         "displayName": "表示名",
         "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと、判明している値が自動入力されます。",
         "effortVariants": "思考レベル",
-        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングと集約モードで有効です。直接接続では Gemini 4（Argon、Carbon、Hydrogen、Neon）のみ有効で、xhigh は Gemini ネイティブプロトコルの Hydrogen と Neon だけ、max は使えません。一覧からモデルを選ぶと自動で入力されます。",
+        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングと集約モードで有効です。直接接続では Gemini 4（Argon、Carbon、Hydrogen、Neon）、gemini-helium、gemini-3.8-flash でのみ有効です。xhigh は Gemini ネイティブプロトコルの Hydrogen、Neon、Helium でのみ使えます。直接接続では max は使えません。一覧からモデルを選ぶと自動で入力されます。",
+        "effortHeliumIdHint": "直接接続で思考レベルを切り替えるには、gemini-helium を使用してください。",
         "imageInput": "画像入力に対応",
         "imageInputHelp": "agy はモデル ID に gemini・claude・gpt を含むモデルにしか画像を読ませず、それ以外は「not supported by the current model」で失敗します。上流モデルが画像を扱えるならオンにしてください。一覧から画像対応と判明しているモデルを選ぶと、自動でオンになります。",
         "imageInputGenaiOnly": "OpenAI 互換プロトコルでは agy が画像を上流に送らないため、このスイッチは Gemini ネイティブプロトコルでのみ有効です。",
@@ -316,6 +317,14 @@
       },
       "grokAccount": {
         "xaiAccount": "xAI アカウント"
+      },
+      "grokDesktopAccount": {
+        "default": "デスクトップ版と連携しない",
+        "defaultDescription": "このカードに切り替えても、デスクトップ版のログインは変わりません",
+        "help": "このカードに切り替えると、Grok Build Desktop も選択したアカウントに切り替わります。切り替える前にデスクトップ版を終了してください。",
+        "label": "連携する Grok Build Desktop アカウント",
+        "manage": "Grok Build Desktop アカウントを管理",
+        "cardHint": "デスクトップ版：{{account}}"
       },
       "officialManaged": {
         "addDescription": "公式アカウントは認証センターで一元設定・管理されます。アカウントを追加すると、プロバイダーページに個別のカードとして自動的に表示され、すぐに切り替えられます。",
@@ -388,7 +397,7 @@
     "switchSuccess": "切り替え成功！",
     "codexRestartRequired": "切り替えました。反映するにはクライアントを再起動してください",
     "geminiRestartRequired": "切り替えました。反映するには Gemini CLI を再起動してください",
-    "grokBuildRestartRequired": "切り替えました。反映するには Grok Build を再起動してください",
+    "grokBuildRestartRequired": "切り替えました。反映するには Grok Build CLI を再起動してください",
     "claudeDesktopRestartRequired": "切り替えました。反映するには Claude Desktop を再起動してください",
     "addToConfigSuccess": "設定に追加しました",
     "removeFromConfigSuccess": "設定から削除しました",
@@ -436,7 +445,16 @@
       "migrationFinished": "古いセッションを {{count}} 件移行しました。Codex を再起動すると続けられます。",
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
-    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます"
+    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop の設定を更新しました。再起動すると反映されます。",
+      "running": "Grok Build Desktop が起動中のため、ログイン中のアカウントは切り替わっていません。終了してから「再試行」をクリックしてください。",
+      "notInitialized": "Grok Build Desktop に新しい Agents Window のデータがまだないため、同期していません。デスクトップ版で Agents Window を一度開いてから「再試行」をクリックしてください。それでも表示される場合、お使いのアカウントでは新しいウィンドウをまだ利用できません。",
+      "hasOwnKeys": "Grok Build Desktop にはご自身で設定した API キーがあるため、変更していません。このプロバイダーを使うには、先にデスクトップ版でキーを削除してください。",
+      "unsupportedCard": "このプロバイダーは Grok Build Desktop に同期できません。インターネットからアクセスできる OpenAI 形式の API と API キーが必要です。完全なリクエスト URL と、claude- または gemini- で始まるモデルは使えません。",
+      "synced": "Grok Build Desktop を同期しました。",
+      "failed": "Grok Build Desktop を同期できませんでした：{{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
@@ -507,7 +525,7 @@
       "confirmDesktopRestartHelp": "オフにすると、通知内の「アプリを再起動」をクリックした際に確認ダイアログを省略し、実行中のデスクトップアプリをすぐに再起動します。"
     },
     "authCenter": {
-      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
+      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1149,7 +1167,7 @@
     "restartFailed": "アプリの再起動に失敗しました。手動で閉じて再度開いてください。",
     "devModeRestartHint": "開発モードでは自動再起動をサポートしていません。手動で再起動してください。",
     "globalProxy": {
-      "hint": "すべてのリクエスト（API、Skills ダウンロードなど）をプロキシ経由で送信します。ローカルルーティング有効時、アプリのリクエストもこのプロキシを経由します。空欄で直接接続。",
+      "hint": "すべてのリクエスト（API、Skills ダウンロードなど）をプロキシ経由で送信します。ローカルルーティング有効時、アプリのリクエストもこのプロキシを経由します。空欄の場合はシステムの HTTP(S) プロキシに従い、設定がなければ直接接続します。システムで SOCKS または自動プロキシ（PAC）のみを使用している場合は、ここに HTTP(S) プロキシのアドレスを入力してください。",
       "username": "ユーザー名（任意）",
       "password": "パスワード（任意）",
       "test": "接続テスト",
@@ -1483,7 +1501,13 @@
     "keyFieldsHint": "デフォルトモデル（models.default）とそれが指すモデルテーブルはプロバイダーに合わせて切り替わります。それ以外は Grok Build のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
     "inactiveFieldCopied": "コピーしました",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
+    "desktopSync": {
+      "label": "Grok Build Desktop に同期",
+      "description": "このプロバイダーに切り替えると、URL と API キーをデスクトップ版にも書き込みます。デスクトップ版の再起動後に反映されます。デスクトップ版のリクエストはキーも含めて Grok Build のサーバーを経由し、Plus プランでは使えません。後からデスクトップ版で追加したキーは、次の切り替え時に置き換えられることがあります。オフの場合は Grok Build CLI だけが切り替わります。",
+      "chip": "デスクトップ版に同期",
+      "chipTitle": "このプロバイダーに切り替えると、URL と API キーを Grok Build Desktop にも書き込みます。"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "タイトル・ディレクトリ・最初と最後のメッセージ・セッション ID で検索",
@@ -1852,11 +1876,11 @@
       "modelflare": "Modelflare は安定・低コストの AI モデルゲートウェイで、1 つのキーで GPT、Claude、Gemini、Grok などの主要モデルを利用できます。CC Switch ユーザー限定特典：初回チャージ時にクーポンコード \"CCSWITCH\" を入力すると 10% オフ！",
       "layso": "LAYSO AI は安定性とコストパフォーマンスに優れた AI API プロバイダーです。100 以上の主要モデルに対応し、GPT は最低 0.025 倍の倍率、中国系モデルは公式価格の 25% から、GPT のコンテキストに追加の 2 倍課金はありません。CC Switch ユーザー専用プロモコード「ccswitch」で、新規ユーザーは初回チャージが 10% オフ！",
       "modelgo": "初回チャージで最大 25 ドルのボーナス、DeepSeek V4.1 Flash 1214 が 50% オフ",
+      "wahoai": "WahoAI は Claude Code、Codex、Gemini CLI に対応しています。同じモデルの価格をチャネルごとに比較して選べ、チャネルを切り替えても API キーはそのまま使えます。CC Switch 専用リンクから登録すると、個人アカウントの初回チャージが 10% オフになり、コードはチャージ画面で自動入力されます。2027 年 1 月 27 日 17:29（UTC+8）まで。",
       "alltokens": "AllTokens は「安定を基に、誠実を本に」を掲げ、すべての AI 呼び出しを安定的で正直、安心して任せられるものにすることを目指しています。信頼できるサービスと透明な課金で、GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi などの主要モデルを 1 つのプラットフォームで利用でき、従量課金と利用上限の設定に対応しています。登録で 1 ドル分のお試しクレジットを進呈！",
       "alltokens_si": "AllTokens SI は「安定を基に、誠実を本に」を掲げる、企業向けの AI トークン中継・チーム協業プラットフォームです。メンバー、キー、使用量、残高を企業コンソールで一元管理し、明確な権限と利用上限の設定により、チームの利用を追跡可能で安心して管理できます。",
       "openmodel": "OpenModel は Codex と Claude Code 向けにクライアント専用割引を提供し、対応モデルを Codex 経由で最大 90% オフ、Claude Code 経由で最大 60% オフで利用できます。CC Switch ユーザーはこのリンクから登録し、プロモコード \"cc-switch\" を使うと初回チャージが 10% オフになります！",
-      "buytoken": "BuyToken は Claude Code、Codex、DeepSeek などの中継サービスを提供し、エンタープライズ級の同時実行と迅速な請求書発行に対応、安定して長く続くサービスを目指しています。CC Switch ユーザーはこのリンクから登録すると 3 元分のお試しクレジットを受け取れ、初回チャージは 10% オフになります！",
-      "ospreyai": "ACS OspreyAI は開発者と企業向けのワンストップ・マルチモデル API サービスプラットフォームです。1 つの API Key で Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、Tencent Hunyuan など国内外の主要モデルを呼び出せます。OpenAI、Anthropic などの主要 API プロトコルに対応し、Claude Code、Codex、OpenCode、Pi、Hermes などの主要 AI ツールでも利用できます。海外モデルは公式価格より 20〜40%、中国国内モデルは 30〜50% お得です。チャージと請求の一元化、使用量の確認、モデルの柔軟な切り替えに対応し、AI アプリ開発、コンテンツ制作、自動化ワークフローなどに適しています。このリンクからアカウントを作成すると特典を受けられ、国内外の主要モデルにすぐ接続できます。"
+      "buytoken": "BuyToken は Claude Code、Codex、DeepSeek などの中継サービスを提供し、エンタープライズ級の同時実行と迅速な請求書発行に対応、安定して長く続くサービスを目指しています。CC Switch ユーザーはこのリンクから登録すると 3 元分のお試しクレジットを受け取れ、初回チャージは 10% オフになります！"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1978,6 +2002,7 @@
     "fetchModelsNeedEndpoint": "先に API エンドポイントを入力してください",
     "fetchModelsNeedConfig": "先に API エンドポイントと API Key を入力してください",
     "fetchModelsAuthFailed": "API Key が無効か、権限がありません",
+    "fetchModelsAccessDenied": "モデル一覧の取得時にアクセス拒否ページが返されました（HTTP {{status}}）。API の URL とアクセス制限を確認してください。",
     "fetchModelsNotSupported": "このプロバイダーはモデル一覧の取得に対応していません",
     "fetchModelsEndpointNotFound": "利用可能なモデル一覧エンドポイントが見つかりません。Base URL を確認するか、プロバイダーが該当 API を公開しているかご確認ください",
     "fetchModelsTimeout": "リクエストがタイムアウトしました。ネットワーク接続を確認してください",
@@ -2380,6 +2405,26 @@
     "regionLabel": "地域"
   },
   "usage": {
+    "export": {
+      "button": "エクスポート…",
+      "title": "使用量データをエクスポート",
+      "description": "ローカルの使用量データベースから使用量統計とリクエストログをエクスポートします。形式と範囲を選び、保存先を指定してください。",
+      "formatLabel": "ファイル形式",
+      "formatExcel": "Excel ワークブック (.xlsx)",
+      "formatExcelHint": "概要、リクエストログ、プロバイダー統計、モデル統計、日別統計、エクスポート情報を含みます。",
+      "formatCsv": "CSV ファイル (.csv)",
+      "formatCsvHint": "リクエストログの行のみ。Excel との互換性のため BOM 付き UTF-8 で書き出します。",
+      "scopeLabel": "エクスポート範囲",
+      "scopeFiltered": "現在のフィルターに一致するレコード",
+      "scopeAll": "利用可能なすべての履歴レコード",
+      "scopeAllHint": "アプリ、プロバイダー、モデル、ステータス、期間のフィルターを無視します。",
+      "currentFilters": "現在のフィルター",
+      "privacyNote": "ローカルでのみエクスポートします。API キー、プロンプト、リクエスト本文は含まれません。エラーメッセージ列にはプロバイダーが返したエラーの原文が入り、認証情報は自動的に取り除かれます。",
+      "action": "エクスポート",
+      "exporting": "エクスポート中…",
+      "success": "{{count}} 件のリクエストレコードを {{path}} にエクスポートしました",
+      "failed": "エクスポートに失敗しました: {{error}}"
+    },
     "subtitle": "AI モデルの利用状況とコスト統計を表示",
     "presetToday": "当日",
     "preset1d": "過去 24 時間",
@@ -2733,6 +2778,12 @@
       "on": "オン",
       "off": "オフ",
       "editLogging": "「リクエストの使用量を記録」を変更",
+      "grokDesktopTitle": "Grok Build Desktop の使用量",
+      "grokDesktopHelpTitle": "デスクトップ版の使用量の記録方法",
+      "grokDesktopHelp": "CC Switch が ~/.cursor/hooks.json に hook を 1 つ追加し、ターンが終わるたびにモデルとトークン数を記録します。サブエージェントの使用量はデスクトップ版のログから読み取ります。会話の内容は記録しません。ご自身の hook には影響せず、オフにするとこの hook は削除されます。",
+      "grokDesktopNote": "オンにした時点から集計します。サブエージェントの使用量は一部漏れることがあり、自分の API キーで動くサブエージェントは集計されません。",
+      "grokDesktopBlocked": "~/.cursor/hooks.json の形式を認識できないため、ファイルは変更していません。デスクトップ版の使用量は記録できません。",
+      "grokDesktopFailed": "設定を変更できませんでした：{{error}}",
       "codexHelpTitle": "Codex 使用量メンテナンスとは",
       "lastSynced": "前回の同期：{{time}}"
     },
@@ -2771,6 +2822,7 @@
     "settings": {
       "title": "使用量の設定",
       "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev / modelinfo.dev から同期することもできます",
+      "exportSummary": "現在の絞り込み結果またはすべての履歴を Excel / CSV ファイルに保存します",
       "managePricing": "料金を管理…"
     }
   },
@@ -2895,6 +2947,7 @@
       "piSseUnsupported": "Pi は SSE 接続の MCP サーバーに対応していません。HTTP（streamable HTTP）を使用してください",
       "piInvalidName": "Pi の MCP サーバー名に使えるのは英数字、_、- のみです：{{id}}",
       "piNameConflict": "Pi は - と _ だけが異なるサーバー名を同一とみなします：{{id}} は既存の {{other}} と競合しています",
+      "agySseUnsupported": "Antigravity は SSE 接続の MCP サーバーに対応していません。HTTP（streamable HTTP）を使用してください",
       "saveFailed": "保存に失敗しました"
     },
     "presets": {
@@ -3999,6 +4052,7 @@
     "desktopHelp": "「インストール」から Claude Desktop の利用可能なインストール方法を確認できます。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここからインストールや更新はできません（アプリ自身が更新します）。CC Switch は選択したエディションの設定ファイル（~/.workbuddy/models.json または ~/.workbuddy-ai/models.json）経由で連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
+    "grokBuildDesktopHelp": "Grok Build Desktop は自動で更新されるため、ここではインストールやアンインストールはできません。サイドバーでは Grok Build CLI と同じ Grok Build の項目を共有し、表示するかどうかは上の Grok Build 行のスイッチで切り替えます。ログインアカウントは認証センターで切り替えられ、プロバイダーで同期をオンにすると URL と API キーも書き込まれます。MCP とプラグインも同期され、Skills は CLI と共用です。インストーラーを使わずに導入した場合は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "dshDesktopHelp": "DeepSeek Harness デスクトップアプリは同梱の dsh CLI とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.dsh 以下の設定・MCP・Skills・プロンプトを DeepSeek Harness CLI と共有し、サイドバーの DeepSeek Harness 項目も共通です。この項目の表示は、上の DeepSeek Harness の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "opencodeDesktopHelp": "OpenCode デスクトップアプリは同梱の opencode-cli とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.config/opencode 以下の設定・MCP・Skills・プロンプトを OpenCode CLI と共有し、サイドバーの OpenCode 項目も共通です。この項目の表示は、上の OpenCode の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
@@ -4307,6 +4361,7 @@
     "failoverHelp": "ここでは各アプリのタイムアウト・再試行・サーキットブレーカーを調整します。キューは各アプリページの「ルーティング」タブで管理します。"
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{label}} 残り {{value}}%",
     "tierUsedUp": "{{label}} 使い切り",
@@ -4465,6 +4520,7 @@
     "deleteBodyApps": "CC Switch と {{apps}} の設定ファイルからこの項目を削除します。元に戻せません。",
     "deleteBody": "CC Switch からこの項目を削除します。元に戻せません。",
     "toast": {
+      "authIgnored": "{{app}} は一部の認証フィールドを無視します：{{ids}}",
       "written": "{{app}} に書き込みました",
       "rowAllOn": "{{id}} を全 {{count}} アプリで有効化しました",
       "rowAllOff": "{{id}} をすべてのアプリでオフにしました",
@@ -4582,6 +4638,8 @@
       "sseAsHttpBody": "{{apps}} は stdio と HTTP（Streamable HTTP）のみに対応しているため、この URL を HTTP サーバーとして接続します。サーバーが SSE のみの場合は接続できません。サーバーが Streamable HTTP にも対応していれば、HTTP に切り替えてください。",
       "sseRejectedTitle": "{{apps}} は SSE に対応していません",
       "sseRejectedBody": "これらのアプリは stdio と HTTP（Streamable HTTP）のみに対応しているため、保存時の書き込みが失敗します。HTTP に切り替えるか、これらのアプリのチェックを外してください。",
+      "authIgnoredTitle": "{{apps}} は一部の認証フィールドを無視します",
+      "authIgnoredBody": "{{fields}} はそのアプリでは使われません。それ以外の設定は通常どおり書き込まれます。サーバーに認証が必要な場合は、アプリ内でログインするか、静的な headers を設定してください。",
       "meta": "説明とリンク",
       "metaHint": "表示名・説明・タグ・ホームページ・ドキュメント",
       "displayName": "表示名",
@@ -4892,7 +4950,7 @@
       "helpTitle": "{{service}} アカウントの使い方",
       "copilotHelp": "Claude Code、Claude Desktop、Codex の GitHub Copilot プリセットと、Copilot CLI の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "chatgptHelp": "Claude Code、Claude Desktop の ChatGPT プリセットと、Codex の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
-      "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
+      "xaiHelp": "Claude Code、Claude Desktop、Codex の xAI プリセットと、Grok Build CLI の公式ログインのバインドで使います。アカウントを指定していないプロバイダーは「デフォルト」のアカウントを使います。",
       "agyHelp": "Antigravity デスクトップと CLI（agy）で共有される公式ログインです。同時にログインできるアカウントは 1 つだけです。「切り替え」を選ぶと選択したアカウントが書き込まれ、デスクトップアプリ側の状態がクリアされ、Antigravity を開き直すと反映されます。「アカウントを追加」は agy 経由でログインリンクを取得し、ブラウザで認証を完了します（古いバージョンの agy はターミナルを開きます。agy が未インストールでもデスクトップアプリがあれば、デスクトップアプリが開くのでそこでログインしてください）。残量は agy 自身の /usage で取得するため、確認できるのは現在ログイン中のアカウントだけです。他のアカウントには切り替え前に最後に取得した残量を表示します。",
       "codebuddyHelp": "CodeBuddy の公式ログイン（中国版・国際版の両方）。アカウントを切り替えるには、アカウントの「…」から「CodeBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「CodeBuddy 公式ログイン」カードを追加します。「アカウントを追加」はターミナルで codebuddy を起動し、ログイン後ここに自動で追加します。ログイン中の場合はいったんログアウトさせ、やめれば元に戻せます。トークンは CodeBuddy 自身が更新します。",
       "qoderHelp": "{{app}} の公式ログイン。中国版と国際版でアカウントは別々です。アカウントを切り替えるには、アカウントの「…」から「{{app}} をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた公式カードを追加します。「アカウントを追加」はブラウザでログインし、{{app}} の現在のアカウントには影響しません。アカウントを削除しても CC Switch に保存したログイン情報が消えるだけで、{{app}} はログアウトしません。",
@@ -4900,6 +4958,7 @@
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
       "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。",
+      "grokbuildDesktopHelp": "Grok Build Desktop の公式ログインです。Grok Build CLI の xAI アカウントとは別に管理されます。CC Switch が代わりにログインすることはできず、現在ログイン中のアカウントを取り込みます。アカウントを切り替えるには、デスクトップ版を終了してからアカウントの「…」で「Grok Build Desktop をこのアカウントに切り替え」を選ぶか、Grok Build の公式カードに連携してください。スナップショットはこの PC でのみ有効で、クラウド同期されません。",
       "stepcodeHelp": "Step Code の公式 Step Plan サインイン（中国版・グローバル版の両方）。アカウントを切り替えるには、アカウントの「…」メニューから「Step Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧で「Step Plan（公式アカウント）」カードを有効にします。「アカウントを追加」はブラウザで OAuth ログインを開き、完了後に自動で追加します。"
     },
     "addAccount": "アカウントを追加",
@@ -4967,6 +5026,8 @@
       "pasteLabel": "認証コードまたはコールバック URL",
       "pasteSubmit": "送信",
       "pasteSubmitted": "送信しました。ログインを完了しています…",
+      "loginVerificationRequired": "Google がこのアカウントの確認を求めているため、再試行してもログインできません。Antigravity デスクトップアプリでこのアカウントにログインするか、ターミナルで agy login を実行して表示されたリンクを開き、確認を済ませてから、ここで「現在のアカウントを取り込む」をクリックしてください。",
+      "loginFailedDetail": "agy のエラー：{{detail}}",
       "pendingNoteDesktop": "agy CLI が見つからないため、デスクトップアプリでのログインに切り替えました：追加したいアカウントで Antigravity デスクトップアプリにログインしてください（現在のログインには影響しません）。完了すると自動的に取り込まれます。同じアカウントでの再ログインは新しいアカウントとして扱われません。先にデスクトップアプリでログアウトしてください。",
       "reopenTerminal": "ターミナルを再度開く",
       "openDesktop": "Antigravity を開く",
@@ -5063,6 +5124,29 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} 保存",
+      "alreadyBody": "別のアカウントを追加するには、Grok Build Desktop を終了し、「別のアカウントでサインイン」をクリックします（この PC のログインだけを消去し、サーバー側からはサインアウトしません）。再び開いたデスクトップ版でサインインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "alreadyTitle": "現在サインイン中のアカウントはすでに保存されています（スナップショットを更新しました）",
+      "empty": "Grok Build Desktop アカウントがまだありません。先にデスクトップアプリでサインインしてから「アカウントを追加」をクリックしてください。",
+      "importNow": "取り込む",
+      "localOnly": "スナップショットはこの PC でのみ有効で（トークンは OS のキーで保護されています）、クラウド同期されません。",
+      "notImportedTitle": "デスクトップ版は現在 {{login}} でサインインしていますが、まだここに取り込まれていません。",
+      "openApp": "Grok Build Desktop を開く",
+      "prepareNewLogin": "別のアカウントでサインイン",
+      "preparedNewLogin": "現在のアカウントを保存し、この PC にあるデスクトップ版のログインを消去しました。Grok Build Desktop で別のアカウントにサインインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "removeNote": "CC Switch 内のスナップショットのみ削除します。Grok Build Desktop からはサインアウトされません。",
+      "runningBody": "アカウントを切り替えるか別のアカウントでサインインする前に、Grok Build Desktop を手動で終了して再試行してください。起動中のままだと終了時に元のセッションが上書きされます。",
+      "runningTitle": "Grok Build Desktop が起動中です",
+      "signedOutBody": "Grok Build Desktop でサインインしてから戻って「アカウントを追加」をクリックしてください。",
+      "signedOutTitle": "Grok Build Desktop は現在サインアウトしています",
+      "statusLoadFailed": "Grok Build Desktop アカウントを読み込めませんでした。再試行してください。",
+      "unrecognizedBody": "現在のセッションのアカウントを識別できません。切り替え前に紛失防止のためそのまま一時退避されます。",
+      "unrecognizedTitle": "Grok Build Desktop のアクティブなセッションを識別できません",
+      "switched": "Grok Build Desktop アカウントを切り替えました。デスクトップアプリを再起動すると反映されます。",
+      "notInstalledTitle": "Grok Build Desktop が検出されません",
+      "notInstalledBody": "この PC にインストールまたはログインの記録が見つかりません。インストールしてログインした後、ここに戻って「アカウントを追加」をクリックしてください。"
     },
     "sections": {
       "button": "カスタマイズ",

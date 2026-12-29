@@ -1326,6 +1326,19 @@ impl SkillService {
                         ) {
                             continue;
                         }
+                        // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着
+                        if !skill.apps.is_enabled_for(&app)
+                            && !Self::get_app_skills_dir(&app).is_ok_and(|dir| {
+                                Self::is_own_deployment(
+                                    &ssot_dir,
+                                    &dir.join(&directory),
+                                    &directory,
+                                    &app,
+                                )
+                            })
+                        {
+                            continue;
+                        }
                         let _ =
                             Self::remove_from_app_preserving(&directory, &app, &preserved_paths);
                     }

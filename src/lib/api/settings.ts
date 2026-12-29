@@ -54,6 +54,14 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface GrokBuildDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -91,6 +99,11 @@ export const settingsApi = {
     disabledFeatures: string[],
   ): Promise<boolean> {
     return await invoke("complete_initial_setup", { apps, disabledFeatures });
+  },
+
+  /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */
+  async getAppsInUse(): Promise<AppId[]> {
+    return await invoke("get_apps_in_use");
   },
 
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
@@ -184,6 +197,10 @@ export const settingsApi = {
 
   async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getGrokBuildDesktopStatus(): Promise<GrokBuildDesktopStatus> {
+    return await invoke("get_grokbuild_desktop_status");
   },
 
   async getDshDesktopStatus(): Promise<DesktopAppStatus> {

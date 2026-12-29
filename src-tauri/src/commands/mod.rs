@@ -15,6 +15,7 @@ mod dsh;
 mod env;
 mod failover;
 mod global_proxy;
+mod grokbuild_desktop_account;
 mod hermes;
 mod import_export;
 mod kimi_oauth;
@@ -74,6 +75,7 @@ pub use dsh::*;
 pub use env::*;
 pub use failover::*;
 pub use global_proxy::*;
+pub use grokbuild_desktop_account::*;
 pub use hermes::*;
 pub use import_export::*;
 pub use kimi_oauth::*;
@@ -130,6 +132,8 @@ where
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) use misc::tool_discovery::{cached_login_shell_path, merge_path_segments};
+#[cfg(target_os = "windows")]
+pub(crate) use misc::tool_process::run_in_tool_wsl_distro;
 pub(crate) use misc::tool_process::{
     detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
     run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,

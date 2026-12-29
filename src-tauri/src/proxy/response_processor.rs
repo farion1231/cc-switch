@@ -186,6 +186,9 @@ pub async fn handle_streaming(
 
     let mut response_headers = response.headers().clone();
     strip_hop_by_hop_response_headers(&mut response_headers);
+    // With a Content-Length, hyper drops the body once that many bytes are written and
+    // never polls the end of the stream, where the usage log is finished.
+    response_headers.remove(axum::http::header::CONTENT_LENGTH);
 
     // Claude /v1/messages 透传：把响应 model 回写为客户端请求 model。rewrite 会改变
     // SSE 字节数，必须剥掉 Content-Length 等实体头，否则下游按旧长度截断/挂起。
@@ -2704,20 +2707,16 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn agy_gemini_stream_logs_inner_error_without_changing_the_wire() {
+    async fn agy_context(state: &ProxyState) -> RequestContext {
         use crate::mode::stack::StackTarget;
         use crate::provider::Provider;
-        use crate::proxy::handler_config::GEMINI_PARSER_CONFIG;
-        let db = Arc::new(Database::memory().unwrap());
-        let state = build_state(db.clone());
         let target = StackTarget {
             provider: Provider::with_id("p".into(), "P".into(), serde_json::json!({}), None),
             upstream_model: "gemini".into(),
             original_model: "gemini".into(),
         };
-        let mut ctx = RequestContext::new(
-            &state,
+        RequestContext::new(
+            state,
             &Value::Null,
             &HeaderMap::new(),
             AppType::Agy,
@@ -2726,7 +2725,31 @@ mod tests {
             Some(target),
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn wait_for_request_log(
+        db: &Database,
+        id: &str,
+    ) -> crate::services::usage_stats::RequestLogDetail {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Some(row) = db.get_request_detail(id).unwrap() {
+                    break row;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing stream log {id}"))
+    }
+
+    #[tokio::test]
+    async fn agy_gemini_stream_logs_inner_error_without_changing_the_wire() {
+        use crate::proxy::handler_config::GEMINI_PARSER_CONFIG;
+        let db = Arc::new(Database::memory().unwrap());
+        let state = build_state(db.clone());
+        let mut ctx = agy_context(&state).await;
         let thought = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"private\"}]}}]}\n\n";
         let error = "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"private\"}}\n\n";
         let usage =
@@ -2767,16 +2790,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(bytes.as_ref(), wire.as_bytes());
-            let row = tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
-                    if let Some(row) = db.get_request_detail(&id).unwrap() {
-                        break row;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("missing agy stream log");
+            let row = wait_for_request_log(&db, &id).await;
             assert_eq!((row.status_code, row.input_tokens), (status, input));
             assert_eq!(row.error_message.as_deref(), reason);
         }
@@ -2790,17 +2804,57 @@ mod tests {
         let mut body = response.into_body().into_data_stream();
         body.next().await.unwrap().unwrap();
         drop(body);
-        let row = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if let Some(row) = db.get_request_detail("agy:s:13").unwrap() {
-                    break row;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("missing cancelled agy stream log");
+        let row = wait_for_request_log(&db, "agy:s:13").await;
         assert_eq!((row.status_code, row.error_message), (200, None));
+    }
+
+    /// hyper stops reading a body once Content-Length bytes are written, so this has to go
+    /// over a real connection: draining the body in-process always reaches its end.
+    #[tokio::test]
+    async fn stream_with_upstream_content_length_is_still_read_to_its_end() {
+        use crate::proxy::handler_config::GEMINI_PARSER_CONFIG;
+        let db = Arc::new(Database::memory().unwrap());
+        let state = build_state(db.clone());
+        let mut ctx = agy_context(&state).await;
+        let thought =
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"t\"}]}}]}\n\n";
+        // The last event has no trailing blank line.
+        let unterminated = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\ndata: {\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":13}}";
+        for (id, wire, status, input) in [
+            ("agy:s:1", thought, 502, 0),
+            ("agy:s:3", "", 200, 0),
+            ("agy:s:5", unterminated, 200, 10),
+        ] {
+            ctx.usage_request_id = Some(id.into());
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", "text/event-stream".parse().unwrap());
+            headers.insert("content-length", wire.len().into());
+            let upstream = ProxyResponse::streamed(
+                http::StatusCode::OK,
+                headers,
+                futures::stream::iter([Ok(Bytes::from(wire))]),
+            );
+            let response =
+                handle_streaming(upstream, &ctx, &state, &GEMINI_PARSER_CONFIG, None).await;
+
+            let reply = Arc::new(std::sync::Mutex::new(Some(response)));
+            let app = axum::Router::new().fallback(move || {
+                let response = reply.lock().unwrap().take().unwrap();
+                async move { response }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let received = client.get(url).send().await.unwrap();
+            assert_eq!(received.status(), 200);
+            assert_eq!(received.headers()["content-type"], "text/event-stream");
+            assert_eq!(received.text().await.unwrap(), wire);
+
+            let row = wait_for_request_log(&db, id).await;
+            assert_eq!((row.status_code, row.input_tokens), (status, input), "{id}");
+            server.abort();
+        }
     }
 
     /// Gemini `alt=sse` 流式响应（Antigravity 等 Gemini 客户端）经透传流后，

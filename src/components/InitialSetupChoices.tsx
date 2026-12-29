@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
@@ -13,7 +14,7 @@ import {
   type FeatureId,
 } from "@/config/features";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
-import type { AppId } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Settings } from "@/types";
 
@@ -46,7 +47,8 @@ export interface InitialSetupDraft {
 }
 
 /**
- * 首启「初始设置」的草稿：应用默认勾上本机检测到的（一个都没检测到就全勾，和不选一样），
+ * 首启「初始设置」的草稿：应用默认勾上本机检测到的和正在用的（老用户的应用可能装在探测不到
+ * 的地方，不勾就会被停用；一个都没检测到就全勾，和不选一样），
  * 功能默认全开；已经有名单的（上次选完、没看完教程就退出了）从名单开始。
  * 用户动过应用勾选之后，后到的检测结果不再改他的选择。
  */
@@ -68,15 +70,26 @@ export function useInitialSetupDraft(
 
   const allApps = orderAppIds(settings?.appOrder);
   const detectionDone = hasInstalledGrouping || timedOut;
+  const { data: appsInUse, isLoading: loadingAppsInUse } = useQuery({
+    queryKey: ["apps-in-use"],
+    queryFn: () => settingsApi.getAppsInUse(),
+    enabled: active,
+    retry: false,
+  });
   const detected = allApps.filter((app) => installedStatus[app] === true);
+  const preselected = allApps.filter(
+    (app) => detected.includes(app) || appsInUse?.includes(app),
+  );
   const defaultApps =
     (settings?.managedApps ?? settings?.disabledFeatures)
       ? allApps.filter((app) => isAppManaged(settings, app))
-      : detected.length > 0
-        ? detected
-        : detectionDone
-          ? allApps
-          : [];
+      : loadingAppsInUse
+        ? []
+        : detected.length > 0
+          ? preselected
+          : detectionDone
+            ? allApps
+            : [];
 
   const [picked, setPicked] = useState<AppId[] | null>(null);
   const [pickedDisabled, setPickedDisabled] = useState<FeatureId[] | null>(

@@ -29,6 +29,18 @@ describe("ProviderIconBox", () => {
     expect(img.className).toContain("object-contain");
   });
 
+  it("renders the black StepFun mark in the text color, ignoring a saved brand color", () => {
+    const { container } = render(
+      <ProviderIconBox icon="stepfun" name="StepFun" color="#16D6D2" />,
+    );
+    const icon = container.querySelector('[title="StepFun"]') as HTMLElement;
+
+    expect(icon.style.color).toBe("");
+    expect(icon.querySelector("path")?.getAttribute("fill")).toBe(
+      "currentColor",
+    );
+  });
+
   it("only marks icons that exist in the icon index", () => {
     const tiles = Object.keys(iconMetadata).filter(isTileIcon);
 

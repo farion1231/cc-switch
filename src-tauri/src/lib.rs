@@ -28,6 +28,9 @@ mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;
 mod grok_config;
+pub mod grok_desktop;
+pub mod grok_desktop_byok;
+mod grok_desktop_usage;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
@@ -118,7 +121,9 @@ pub use session_manager::cli::run_sessions_cli;
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fmt, sync::Arc};
@@ -771,9 +776,29 @@ pub fn run() {
                 }
             }
 
+            let mut require_backup = true;
             let db = loop {
-                match crate::database::Database::init() {
+                let result = if require_backup {
+                    crate::database::Database::init()
+                } else {
+                    crate::database::Database::init_allowing_failed_backup()
+                };
+                match result {
                     Ok(db) => break Arc::new(db),
+                    Err(AppError::PreMigrationBackup(e)) => {
+                        log::error!("Pre-migration backup failed: {e}");
+                        match show_backup_failed_dialog(app.handle(), &db_path, &e) {
+                            BackupFailedChoice::Retry => log::info!("用户选择重试备份"),
+                            BackupFailedChoice::ContinueWithoutBackup => {
+                                log::warn!("用户选择不备份，继续升级数据库");
+                                require_backup = false;
+                            }
+                            BackupFailedChoice::Exit => {
+                                log::info!("用户选择退出程序");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                     Err(e) => {
                         log::error!("Failed to init database: {e}");
 
@@ -1205,6 +1230,13 @@ pub fn run() {
                 let manager = WorkBuddyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::WorkBuddyAccountState(Arc::new(manager)));
             }
+            // Grok Build Desktop 官方账号（授权中心收录、切换 Desktop state.vscdb 登录快照）
+            {
+                use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccountManager;
+                let manager =
+                    GrokBuildDesktopAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::GrokBuildDesktopAccountState(Arc::new(manager)));
+            }
             // CodeBuddy 官方账号（授权中心收录、切 CodeBuddy 的全局登录）
             {
                 use crate::services::codebuddy_account::CodebuddyAccountManager;
@@ -1363,6 +1395,7 @@ pub fn run() {
                 // Session log usage sync: 启动时同步一次，之后每 10 分钟兜底一次（防 CLI 清理旧会话
                 // 文件前漏导入）；用量页打开时由前端按所选间隔加扫
                 let db_for_session_sync = state.db.clone();
+                tauri::async_runtime::spawn_blocking(grok_desktop_usage::reconcile_logged);
                 tauri::async_runtime::spawn(async move {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 10 * 60;
 
@@ -1490,12 +1523,14 @@ pub fn run() {
             commands::update_provider,
             commands::get_provider_editor_view,
             commands::delete_provider,
+            commands::retry_grok_desktop_sync,
             commands::add_provider_to_live_config,
             commands::remove_provider_from_live_config,
             commands::switch_provider,
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_grokbuild_desktop_status,
             commands::get_dsh_desktop_status,
             commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
@@ -1521,6 +1556,7 @@ pub fn run() {
             commands::set_app_managed,
             commands::set_feature_enabled,
             commands::complete_initial_setup,
+            commands::get_apps_in_use,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
             commands::get_codex_session_compression,
@@ -1754,6 +1790,7 @@ pub fn run() {
             commands::get_model_stats,
             commands::get_request_logs,
             commands::get_request_detail,
+            commands::export_usage_data,
             commands::get_model_pricing,
             commands::update_model_pricing,
             commands::delete_model_pricing,
@@ -1764,6 +1801,8 @@ pub fn run() {
             commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
+            commands::get_grok_desktop_usage_status,
+            commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
             commands::fetch_exchange_rates,
@@ -1870,6 +1909,10 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::grokbuild_desktop_account_live_state,
+            commands::grokbuild_desktop_account_import_current,
+            commands::grokbuild_desktop_account_prepare_new_login,
+            commands::grokbuild_desktop_account_open_app,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,
@@ -2489,6 +2532,84 @@ fn show_database_init_error_dialog(
             exit_text.to_string(),
         ))
         .blocking_show()
+}
+
+enum BackupFailedChoice {
+    Retry,
+    ContinueWithoutBackup,
+    Exit,
+}
+
+/// 升级前备份失败时让用户选择。直接关掉对话框按退出处理，数据库保持不变。
+fn show_backup_failed_dialog(
+    app: &tauri::AppHandle,
+    db_path: &std::path::Path,
+    error: &str,
+) -> BackupFailedChoice {
+    let db = db_path.display();
+    let backup_dir = db_path.with_file_name("backups");
+    let backup_dir = backup_dir.display();
+
+    let (title, message, retry, skip, exit) = if is_chinese_locale() {
+        (
+            "升级前备份失败",
+            format!(
+                "这个版本需要升级数据库，升级前的备份没有成功：\n\n{error}\n\n\
+                数据库文件：\n{db}\n\
+                备份目录：\n{backup_dir}\n\n\
+                数据库还没有改动，您的数据没有丢失。\n\n\
+                请检查：\n\
+                1) 磁盘剩余空间是否放得下一份数据库副本\n\
+                2) 备份目录是否可以写入\n\
+                3) 如果提示完整性检查失败，数据库可能已损坏，重试也不会成功\n\n\
+                点击「重试」重新备份并升级\n\
+                点击「不备份，继续升级」直接升级。升级后旧版 CC Switch 打不开这个数据库，也没有升级前的备份可以恢复\n\
+                点击「退出」关闭程序，数据库保持不变"
+            ),
+            "重试",
+            "不备份，继续升级",
+            "退出",
+        )
+    } else {
+        (
+            "Backup Before Upgrade Failed",
+            format!(
+                "This version needs to upgrade the database, but the backup before the upgrade failed:\n\n{error}\n\n\
+                Database file:\n{db}\n\
+                Backup folder:\n{backup_dir}\n\n\
+                The database has not been changed and your data is NOT lost.\n\n\
+                Please check:\n\
+                1) There is enough free disk space for a copy of the database\n\
+                2) The backup folder is writable\n\
+                3) If the integrity check failed, the database may be damaged and retrying will not help\n\n\
+                Click 'Retry' to back up again and upgrade\n\
+                Click 'Upgrade Without Backup' to upgrade anyway. Older CC Switch versions cannot open the upgraded database, and there will be no backup from before the upgrade to restore\n\
+                Click 'Exit' to close the program and leave the database unchanged"
+            ),
+            "Retry",
+            "Upgrade Without Backup",
+            "Exit",
+        )
+    };
+
+    let result = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            retry.to_string(),
+            skip.to_string(),
+            exit.to_string(),
+        ))
+        .blocking_show_with_result();
+    match result {
+        MessageDialogResult::Custom(label) if label == retry => BackupFailedChoice::Retry,
+        MessageDialogResult::Custom(label) if label == skip => {
+            BackupFailedChoice::ContinueWithoutBackup
+        }
+        _ => BackupFailedChoice::Exit,
+    }
 }
 
 // ============================================================

@@ -438,6 +438,28 @@ export const providerPresets: ProviderPreset[] = [
     icon: "modelgo",
   },
   {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：Claude Code 用不带 /v1 的根地址；裸域名 wahoai.com 会 301，必须带 www。
+    // 模型市场未登录时每个品牌只显示 5 条，看得到 Opus 5.6 和 Haiku 5.5；Sonnet 5.6 只在官网的
+    // OpenCode 示例配置里（2026-12-28），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://www.wahoai.com",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -649,24 +671,6 @@ export const providerPresets: ProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    // open.ospreyai.cn/api/pricing（2026-10-30）：Claude 走 /v1/messages，Haiku 只有
-    // 不带日期的 claude-haiku-4-5（没有 haiku-5-5）
-    settingsConfig: {
-      env: {
-        ANTHROPIC_BASE_URL: "https://open.ospreyai.cn",
-        ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-4-5",
-      },
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1946,7 +1950,6 @@ export const providerPresets: ProviderPreset[] = [
     category: "cn_official",
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1968,7 +1971,6 @@ export const providerPresets: ProviderPreset[] = [
     category: "cn_official",
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",

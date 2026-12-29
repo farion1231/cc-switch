@@ -480,6 +480,25 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "modelgo",
   },
   {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    category: "aggregator",
+    baseUrl: "https://www.wahoai.com",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 透传会落到旧型号，所以映射。型号依据同 Claude Code 预设（2026-12-28），未用真 Key 验证
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "claude-haiku-5-5",
+      true,
+    ),
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -677,26 +696,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    category: "aggregator",
-    baseUrl: "https://open.ospreyai.cn",
-    mode: "direct",
-    apiFormat: "anthropic",
-    // open.ospreyai.cn/api/pricing（2026-10-30）：Claude 走 /v1/messages，Haiku 只有
-    // 不带日期的 claude-haiku-4-5（没有 haiku-5-5）
-    modelRoutes: mappedRoutes(
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-      "claude-haiku-4-5",
-      true,
-    ),
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1824,7 +1823,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1839,7 +1837,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",

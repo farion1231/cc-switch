@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
-import { useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
+import { isToolPresent, useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
 import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { copyText } from "@/lib/clipboard";
@@ -209,7 +209,9 @@ export function InstallCommandsDialog({
     manualUpdate ||
       (matchesDetectedEnvironment &&
         (environment?.manual_update_only ||
-          dialogReport?.unmanaged ||
+          // Step Code requires a verified update target even when no CLI is installed.
+          (dialogReport?.unmanaged &&
+            (tool !== "step" || isToolPresent(environment, dialogReport))) ||
           isPrereleaseVersion(environment?.version))),
   );
   const prereleaseUpdate = Boolean(

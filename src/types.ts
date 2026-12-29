@@ -223,6 +223,10 @@ export interface ProviderMeta {
   codexCopilotApiFormat?: string;
   // 通用认证绑定
   authBinding?: AuthBinding;
+  // Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+  grokDesktopAccountId?: string;
+  // Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+  grokDesktopSync?: boolean;
   // Claude 认证字段名
   apiKeyField?: ClaudeApiKeyField;
   // 是否将 base_url 视为完整 API 端点（代理直接使用此 URL，不拼接路径）

@@ -5835,6 +5835,10 @@ wire_api = "responses"
                     )
                     .await
                     .expect("seed second managed Codex OAuth account");
+                state
+                    .codex_oauth_manager
+                    .test_set_refresh_token("acct-managed-b", "refresh-b")
+                    .await;
             });
 
             let managed_provider = |id: &str, account_id: &str, model: &str| {

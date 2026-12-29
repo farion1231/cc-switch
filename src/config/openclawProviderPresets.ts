@@ -451,6 +451,33 @@ const sudoCodeUsModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   },
 ];
 
+const laysoModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "gpt-6.2-sol",
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 272000,
+    maxTokens: 128000,
+  },
+  {
+    id: "deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 384000,
+  },
+];
+
 const modelflareModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
     id: "gpt-6.2-sol",
@@ -1105,32 +1132,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.layso.ai/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "gpt-6.2-sol",
-          name: "GPT-6.2 Sol",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "gpt-6.3-astra",
-          name: "GPT-6.3 Astra",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 272000,
-          maxTokens: 128000,
-        },
-        {
-          id: "deepseek-v4.1-flash",
-          name: "DeepSeek V4.1 Flash",
-          reasoning: true,
-          input: ["text", "image"],
-          contextWindow: 1000000,
-          maxTokens: 384000,
-        },
-      ],
+      models: laysoModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1213,6 +1215,42 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "modelgo/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
         "modelgo/gpt-6-astra": { alias: "GPT-6 Astra" },
         "modelgo/deepseek-flash": { alias: "DeepSeek V4.1 Flash" },
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      baseUrl: "https://www.wahoai.com/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "wahoai/gpt-6.2-sol",
+        fallbacks: ["wahoai/gpt-6.3-astra"],
+      },
+      modelCatalog: {
+        "wahoai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "wahoai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+        "wahoai/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
       },
     },
   },
@@ -1847,38 +1885,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "subrouter/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
       },
     },
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      baseUrl: "https://open.ospreyai.cn",
-      apiKey: "",
-      api: "anthropic-messages",
-      models: grooRouteProModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "ospreyai/claude-opus-5-5",
-        fallbacks: ["ospreyai/claude-sonnet-5-5"],
-      },
-      modelCatalog: {
-        "ospreyai/claude-opus-5-5": { alias: "Opus" },
-        "ospreyai/claude-sonnet-5-5": { alias: "Sonnet" },
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -4284,7 +4290,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -4321,7 +4326,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseUrl: {
         label: "Base URL",

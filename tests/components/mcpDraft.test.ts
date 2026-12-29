@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ignoredAuthFieldsOf,
   connectionOf,
   jsonTextOf,
   parseJsonText,
@@ -107,6 +108,75 @@ describe("mcpDraft paste recognition", () => {
     const fragment = recognizePaste('"fetch": {"command": "uvx"}');
     expect(fragment && fragment.ok && fragment.format).toBe("named");
     expect(fragment && fragment.ok && fragment.items[0].name).toBe("fetch");
+  });
+
+  it("recognizes bare and named legacy serverUrl configs", () => {
+    const single = recognizePaste(
+      JSON.stringify({
+        serverUrl: "https://developerknowledge.googleapis.com/mcp",
+        authProviderType: "google_credentials",
+      }),
+    );
+    expect(single).toEqual({
+      ok: true,
+      format: "single",
+      items: [
+        {
+          name: "",
+          spec: {
+            type: "http",
+            url: "https://developerknowledge.googleapis.com/mcp",
+            authProviderType: "google_credentials",
+          },
+        },
+      ],
+    });
+
+    const named = recognizePaste(
+      JSON.stringify({
+        "google-developer-knowledge": {
+          serverUrl: "https://developerknowledge.googleapis.com/mcp",
+          authProviderType: "google_credentials",
+        },
+      }),
+    );
+    expect(named).toEqual({
+      ok: true,
+      format: "named",
+      items: [
+        {
+          name: "google-developer-knowledge",
+          spec: {
+            type: "http",
+            url: "https://developerknowledge.googleapis.com/mcp",
+            authProviderType: "google_credentials",
+          },
+        },
+      ],
+    });
+  });
+
+  it("lists the auth fields Antigravity ignores, and only for Antigravity", () => {
+    const spec = {
+      type: "http" as const,
+      url: "https://example.test/mcp",
+      authProviderType: "google_credentials",
+      auth_provider_type: "google_credentials",
+      http_headers_helper: "/path/to/helper.py",
+      bearer_token_env_var: " ",
+      env_http_headers: {},
+    };
+    expect(ignoredAuthFieldsOf(spec, "agy")).toEqual([
+      "auth_provider_type",
+      "http_headers_helper",
+    ]);
+    expect(ignoredAuthFieldsOf(spec, "codex")).toEqual([]);
+    expect(
+      ignoredAuthFieldsOf(
+        { command: "node", http_headers_helper: "/path/to/helper.py" },
+        "agy",
+      ),
+    ).toEqual([]);
   });
 
   it("maps streamable-http to http and reports unrecognized text", () => {

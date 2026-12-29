@@ -379,6 +379,42 @@ describe("UnifiedMcpPanel", () => {
     expect(screen.queryByTestId("matrix-column-name")).not.toBeInTheDocument();
   });
 
+  it("warns when Antigravity will ignore a server's auth fields", async () => {
+    mocks.visibleApps = ["codex", "agy"];
+    const helper = {
+      type: "http" as const,
+      url: "https://example.test/mcp",
+      http_headers_helper: "/path/to/helper.py",
+    };
+    mocks.serversMap = {
+      remote: makeServer("remote", { server: helper }),
+      plain: makeServer("plain"),
+    };
+    renderPanel();
+    // 每行依次是 Codex、Antigravity
+    const cells = screen.getAllByRole("button", {
+      name: "appMatrix.cell.off",
+    });
+    expect(cells).toHaveLength(4);
+
+    await userEvent.click(cells[0]);
+    await waitFor(() => expect(mocks.toggle).toHaveBeenCalledTimes(1));
+    await userEvent.click(cells[3]);
+    await waitFor(() => expect(mocks.toggle).toHaveBeenCalledTimes(2));
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+
+    await userEvent.click(cells[1]);
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(1));
+    expect(mocks.toggle).toHaveBeenLastCalledWith({
+      serverId: "remote",
+      app: "agy",
+      enabled: true,
+    });
+    expect(mocks.toastWarning.mock.calls[0][0]).toBe(
+      "mcpPage.toast.authIgnored",
+    );
+  });
+
   it("bulk-enables only the rows left by the search and offers undo", async () => {
     mocks.serversMap = {
       "alpha-one": makeServer("alpha-one"),

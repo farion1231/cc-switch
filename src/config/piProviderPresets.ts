@@ -225,6 +225,15 @@ const volcengineAgentPlanModels = (): PiPresetModel[] => [
   }),
 ];
 
+const laysoModels = (): PiPresetModel[] => [
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+  piModel("openai/gpt-6.3-astra", { id: "gpt-6.3-astra" }),
+  piModel("deepseek/deepseek-flash", {
+    id: "deepseek-v4.1-flash",
+    thinkingProfile: "deepseekV4",
+  }),
+];
+
 const modelflareModels = (): PiPresetModel[] => [
   piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
@@ -578,14 +587,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.layso.ai/v1",
       api: "openai-completions",
       apiKey: "",
-      models: [
-        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
-        piModel("openai/gpt-6.3-astra", { id: "gpt-6.3-astra" }),
-        piModel("deepseek/deepseek-flash", {
-          id: "deepseek-v4.1-flash",
-          thinkingProfile: "deepseekV4",
-        }),
-      ],
+      models: laysoModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -618,6 +620,26 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    providerKey: "cc-switch-wahoai",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "WahoAI",
+      baseUrl: "https://www.wahoai.com/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -874,23 +896,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    providerKey: "cc-switch-ospreyai",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      name: "OspreyAI",
-      baseUrl: "https://open.ospreyai.cn",
-      api: "anthropic-messages",
-      apiKey: "",
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1692,7 +1697,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1710,7 +1714,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun Step Plan",
@@ -1732,7 +1735,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
   },
   {
     name: "ModelScope",

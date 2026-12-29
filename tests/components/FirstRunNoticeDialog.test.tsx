@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   completeInitialSetup: vi.fn(),
   setAppManaged: vi.fn(),
   setFeatureEnabled: vi.fn(),
+  getAppsInUse: vi.fn(),
   settings: undefined as
     | {
         firstRunNoticeConfirmed?: boolean;
@@ -34,6 +35,7 @@ vi.mock("@/lib/api", () => ({
     completeInitialSetup: mocks.completeInitialSetup,
     setAppManaged: mocks.setAppManaged,
     setFeatureEnabled: mocks.setFeatureEnabled,
+    getAppsInUse: mocks.getAppsInUse,
   },
 }));
 vi.mock("@/lib/query", () => ({
@@ -87,6 +89,7 @@ describe("FirstRunNoticeDialog", () => {
       .mockReset()
       .mockResolvedValue({ changed: true, exitedRouteMode: false });
     mocks.setFeatureEnabled.mockReset().mockResolvedValue(true);
+    mocks.getAppsInUse.mockReset().mockResolvedValue([]);
   });
 
   it("walks through the tour and records it once finished", async () => {
@@ -935,6 +938,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
       .mockReset()
       .mockResolvedValue({ changed: true, exitedRouteMode: false });
     mocks.setFeatureEnabled.mockReset().mockResolvedValue(true);
+    mocks.getAppsInUse.mockReset().mockResolvedValue([]);
     // 本机「检测到」Claude Code 和 Codex（应用页共用的安装状态缓存）
     localStorage.setItem(
       "cc-switch-cache:installed-apps",
@@ -958,6 +962,12 @@ describe("FirstRunNoticeDialog initial setup", () => {
     next();
     // 「应用」一步带上勾选
     await screen.findByText("tutorial.setup.appsTitle");
+    // 默认勾选要等「正在用的应用」读回来
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "tutorial.next" }),
+      ).toBeEnabled(),
+    );
   };
   const goToFeatureChoices = async (
     props?: React.ComponentProps<typeof FirstRunNoticeDialog>,
@@ -1085,6 +1095,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     const first = render(withClient(<FirstRunNoticeDialog />));
     next();
     await screen.findByText("tutorial.setup.appsTitle");
+    await waitFor(() => expect(app(/^Codex/)).toBeChecked());
     next();
     next();
     expect(
@@ -1119,6 +1130,35 @@ describe("FirstRunNoticeDialog initial setup", () => {
         false,
       ]),
     );
+  });
+
+  it("keeps apps in use checked even when they were not detected", async () => {
+    mocks.settings = { onboardingTourSeen: true };
+    mocks.completeInitialSetup.mockResolvedValue(false);
+    mocks.getAppsInUse.mockResolvedValue(["claude", "gemini", "opencode"]);
+    await goToAppChoices();
+    // 没检测到，但正在用：勾着，也不收进折叠里
+    expect(app(/^Gemini CLI/)).toBeChecked();
+    expect(app(/^OpenCode/)).toBeChecked();
+    next();
+    goToEnd();
+    click("tutorial.setup.finish");
+    await finished();
+    const kept = ["claude", "codex", "gemini", "opencode"];
+    expect(mocks.setAppManaged.mock.calls).toEqual(
+      APP_IDS.filter((id) => !kept.includes(id)).map((id) => [id, false]),
+    );
+  });
+
+  it("falls back to the detected apps when the apps in use cannot be read", async () => {
+    mocks.getAppsInUse.mockRejectedValue(new Error("db"));
+    await goToAppChoices();
+    expect(
+      await screen.findByRole("checkbox", { name: /^Codex/ }),
+    ).toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: /^Gemini CLI/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("changes nothing when an existing user skips", async () => {

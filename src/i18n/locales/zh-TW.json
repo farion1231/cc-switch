@@ -272,7 +272,8 @@
         "displayName": "顯示名稱",
         "limitsHelp": "agy 只認得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必須填上下文視窗，否則一對話就報錯；只填上下文時輸出只有 4096 tokens。填輸出上限要同時填上下文視窗，上下文至少是輸出的 2 倍。從清單選模型時會自動補上已知的值。",
         "effortVariants": "思考等級",
-        "effortVariantsHelp": "選了哪些檔位，agy 的模型選單裡就能切換哪些思考強度。路由和聚合模式下都生效；直連時只有 Gemini 4（Argon、Carbon、Hydrogen、Neon）生效，其中 xhigh 僅限 Gemini 原生協定下的 Hydrogen 和 Neon，max 不可用。從清單選模型時會自動填好。",
+        "effortVariantsHelp": "選了哪些檔位，agy 的模型選單裡就能切換哪些思考強度。路由和聚合模式下都生效；直連時僅支援 Gemini 4（Argon、Carbon、Hydrogen、Neon）、gemini-helium 和 gemini-3.8-flash。xhigh 僅限 Gemini 原生協定下的 Hydrogen、Neon 和 Helium，max 不可用。從清單選模型時會自動填好。",
+        "effortHeliumIdHint": "直連時，請使用 gemini-helium 才能切換思考等級。",
         "imageInput": "支援圖片輸入",
         "imageInputHelp": "agy 只讓模型 ID 裡含 gemini、claude、gpt 的模型讀圖片，其餘模型讀圖會報「目前模型不支援」。上游模型能看圖就打開它；從列表選模型時，已知能看圖的會自動打開。",
         "imageInputGenaiOnly": "OpenAI 相容協定下 agy 不把圖片傳給上游，這個開關只在 Gemini 原生協定下生效。",
@@ -316,6 +317,14 @@
       },
       "grokAccount": {
         "xaiAccount": "xAI 帳號"
+      },
+      "grokDesktopAccount": {
+        "default": "不聯動桌面版",
+        "defaultDescription": "切換到這張卡時，桌面版的登入保持不變",
+        "help": "切換到這張卡時，Grok Build Desktop 也換成選取的帳號。切換前要先關閉桌面版。",
+        "label": "聯動 Grok Build Desktop 帳號",
+        "manage": "管理 Grok Build Desktop 帳號",
+        "cardHint": "桌面版：{{account}}"
       },
       "officialManaged": {
         "addDescription": "官方帳號在授權中心統一設定與管理。新增帳號後會自動在供應商頁面顯示為獨立卡片，方便隨時切換。",
@@ -388,7 +397,7 @@
     "switchSuccess": "切換成功！",
     "codexRestartRequired": "切換成功，請重新啟動客戶端以套用",
     "geminiRestartRequired": "切換成功，請重新啟動 Gemini CLI 以套用",
-    "grokBuildRestartRequired": "切換成功，請重新啟動 Grok Build 以套用",
+    "grokBuildRestartRequired": "切換成功，請重新啟動 Grok Build CLI 以套用",
     "claudeDesktopRestartRequired": "切換成功，重新啟動 Claude Desktop 後生效",
     "addToConfigSuccess": "已新增至設定",
     "removeFromConfigSuccess": "已從設定移除",
@@ -436,7 +445,16 @@
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
       "migrationFailed": "遷入舊會話失敗：{{error}}。下次啟動 CC Switch 會自動重試"
     },
-    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效"
+    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop 的設定已更新，重新啟動桌面版後生效。",
+      "running": "Grok Build Desktop 正在執行，它的登入帳號沒有切換。請先關閉桌面版，再點「重試」。",
+      "notInitialized": "Grok Build Desktop 還沒有新版 Agents Window 的資料，這次沒有同步。請先在桌面版開啟一次 Agents Window，再點「重試」。開啟後仍然這樣，表示你的帳號還沒有開放新版視窗。",
+      "hasOwnKeys": "Grok Build Desktop 裡已有你自己設定的 API Key，沒有改動。要用這張卡，請先在桌面版裡清空它們。",
+      "unsupportedCard": "這張卡不能同步到 Grok Build Desktop：需要公開網路可存取的 OpenAI 格式介面和 API Key，不能填完整請求位址，模型名稱不能以 claude- 或 gemini- 開頭。",
+      "synced": "Grok Build Desktop 已同步。",
+      "failed": "Grok Build Desktop 沒有同步成功：{{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "刪除供應商",
@@ -507,7 +525,7 @@
       "confirmDesktopRestartHelp": "關閉後，點擊提示中的「重啟應用」將略過確認對話框並直接重啟正在執行的桌面應用。"
     },
     "authCenter": {
-      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
+      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1149,7 +1167,7 @@
     "restartFailed": "應用程式重新啟動失敗，請手動關閉後重新開啟。",
     "devModeRestartHint": "開發模式下不支援自動重新啟動，請手動重新啟動應用程式。",
     "globalProxy": {
-      "hint": "代理所有請求（API、Skills 下載等）。開啟本地路由時，應用程式的請求也會經過此代理伺服器。留空表示直連。",
+      "hint": "代理所有請求（API、Skills 下載等）。開啟本地路由時，應用程式的請求也會經過此代理伺服器。留空時跟隨系統的 HTTP(S) 代理伺服器，系統未開啟代理則直連；系統只開啟 SOCKS 或自動代理（PAC）時，請在這裡填寫 HTTP(S) 代理伺服器位址。",
       "username": "使用者名稱（選填）",
       "password": "密碼（選填）",
       "test": "測試連線",
@@ -1483,7 +1501,13 @@
     "keyFieldsHint": "預設模型（models.default）和它指向的模型表隨供應商切換；其餘是 Grok Build 全域設定，儲存後對所有供應商生效。",
     "inactiveFieldsHint": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下複製 TOML，需要時貼到上方。",
     "inactiveFieldCopied": "已複製",
-    "routeOnlySettingsHint": "以下設定只在路由模式下生效。"
+    "routeOnlySettingsHint": "以下設定只在路由模式下生效。",
+    "desktopSync": {
+      "label": "同步到 Grok Build Desktop",
+      "description": "切換到這張卡時，把位址和 API Key 也寫進桌面版，重新啟動桌面版後生效。桌面版的請求連同 Key 都會經過 Grok Build 的伺服器，Plus 方案不能用。之後你在桌面版裡自己加的 Key，可能在下次切換時被取代。不開啟時，只切換 Grok Build CLI。",
+      "chip": "同步桌面版",
+      "chipTitle": "切換到這張卡時，位址和 API Key 也會寫進 Grok Build Desktop。"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "搜尋標題、目錄、首末訊息或工作階段 ID",
@@ -1852,11 +1876,11 @@
       "modelflare": "Modelflare 是穩定、低成本的 AI 模型閘道，一個 Key 即可呼叫 GPT、Claude、Gemini、Grok 等主流模型。CC Switch 使用者專享福利：首次儲值使用優惠碼「CCSWITCH」可享 9 折優惠！",
       "layso": "LAYSO AI 高穩定、高性價比 AI API 服務商，支援 100+ 主流模型，GPT 最低 0.025x 倍率，中國模型 2.5 折起，GPT 上下文無額外雙倍計費。CC Switch 使用者專屬優惠碼「ccswitch」，新使用者首次儲值享 9 折優惠！",
       "modelgo": "首次儲值最高贈 25 美元，享 5 折 DeepSeek V4.1 Flash 1214",
+      "wahoai": "WahoAI 支援 Claude Code、Codex 和 Gemini CLI。同一模型可比價選通道，換通道不用換 API Key。透過 CC Switch 專屬連結註冊，個人帳戶首次儲值享 9 折，儲值頁自動填碼。活動截至 2027 年 1 月 27 日 17:29（UTC+8）。",
       "alltokens": "AllTokens 秉持「穩定為基，真實為本」，致力於讓每一次 AI 呼叫都穩定、真實、值得託付：服務可靠、計費透明，一個平台接入 GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi 等主流模型，按量計費、支援額度上限。註冊即送 1 美元體驗金！",
       "alltokens_si": "AllTokens SI 秉持「穩定為基，真實為本」，是專為企業打造的 AI Token 中轉與團隊協作平台：成員、金鑰、用量與餘額統一納入企業控制台，以清晰的權限與額度設定，讓團隊協作有據可查、安心可控。",
       "openmodel": "OpenModel 為 Codex 和 Claude Code 提供客戶端專屬折扣，所支援的模型透過 Codex 呼叫最高優惠 90%、透過 Claude Code 呼叫最高優惠 60%。CC Switch 使用者透過此連結註冊並使用優惠碼「cc-switch」，即可享受首次儲值九折優惠！",
-      "buytoken": "BuyToken 提供 Claude Code、Codex、DeepSeek 等各類中轉服務，支援企業級並發、可極速開票，專注做穩定長久站。CC Switch 使用者透過此連結註冊可得 3 元體驗額度，首充享 9 折！",
-      "ospreyai": "ACS OspreyAI 是面向開發者和企業的一站式多模型 API 服務平台。一個 API Key 即可呼叫 Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、騰訊混元等國內外主流模型。平台相容 OpenAI、Anthropic 等主流 API 協定，也可用於 Claude Code、Codex、OpenCode、Pi、Hermes 等主流 AI 工具。海外模型較官方價格可節省 20%—40%，國內模型可節省 30%—50%。支援統一儲值、統一帳單、用量查詢和模型靈活切換，適用於 AI 應用開發、內容生產及自動化工作流程等場景。透過此連結建立帳號，即可獲取優惠，快速接入國內外主流大模型。"
+      "buytoken": "BuyToken 提供 Claude Code、Codex、DeepSeek 等各類中轉服務，支援企業級並發、可極速開票，專注做穩定長久站。CC Switch 使用者透過此連結註冊可得 3 元體驗額度，首充享 9 折！"
     },
     "presets": {
       "ucloud": "優雲智算",
@@ -1978,6 +2002,7 @@
     "fetchModelsNeedEndpoint": "請先填寫 API 端點",
     "fetchModelsNeedConfig": "請先填寫 API 端點和 API Key",
     "fetchModelsAuthFailed": "API Key 無效或無權限",
+    "fetchModelsAccessDenied": "取得模型清單時收到拒絕存取頁面（HTTP {{status}}）。請檢查 API 位址和存取限制。",
     "fetchModelsNotSupported": "該供應商不支援取得模型清單",
     "fetchModelsEndpointNotFound": "未找到可用的模型清單端點，請檢查 Base URL 或確認供應商是否開放該 API",
     "fetchModelsTimeout": "請求逾時，請檢查網路連線",
@@ -2380,6 +2405,26 @@
     "regionLabel": "地區"
   },
   "usage": {
+    "export": {
+      "button": "匯出…",
+      "title": "匯出用量資料",
+      "description": "將本機用量資料庫中的用量統計與請求日誌匯出為檔案。選擇格式與範圍後，再選擇儲存位置。",
+      "formatLabel": "檔案格式",
+      "formatExcel": "Excel 活頁簿 (.xlsx)",
+      "formatExcelHint": "包含總覽、請求日誌、供應商統計、模型統計、每日統計與匯出資訊。",
+      "formatCsv": "CSV 檔案 (.csv)",
+      "formatCsvHint": "僅匯出請求日誌明細，使用含 BOM 的 UTF-8 編碼以相容於 Excel。",
+      "scopeLabel": "匯出範圍",
+      "scopeFiltered": "符合目前篩選條件的記錄",
+      "scopeAll": "本機所有可用的歷史記錄",
+      "scopeAllHint": "忽略目前的應用程式、供應商、模型、狀態與時間篩選條件。",
+      "currentFilters": "目前篩選",
+      "privacyNote": "僅在本機匯出。不會包含 API Key、提示詞與請求內文；錯誤訊息一欄是供應商回傳的錯誤原文，其中的金鑰會自動移除。",
+      "action": "匯出",
+      "exporting": "正在匯出…",
+      "success": "已匯出 {{count}} 筆請求記錄至 {{path}}",
+      "failed": "匯出失敗：{{error}}"
+    },
     "subtitle": "查看 AI 模型的使用情況和成本統計",
     "presetToday": "當天",
     "preset1d": "近 24 小時",
@@ -2733,6 +2778,12 @@
       "on": "已開啟",
       "off": "已關閉",
       "editLogging": "修改「記錄請求用量」",
+      "grokDesktopTitle": "Grok Build Desktop 用量",
+      "grokDesktopHelpTitle": "怎麼記錄桌面版的用量",
+      "grokDesktopHelp": "CC Switch 會在 ~/.cursor/hooks.json 裡加一條 hook，每輪對話結束時記下模型和 token 數；子代理的用量從桌面版的日誌裡讀。都不記對話內容。你自己的 hook 不受影響，關閉後這一條會刪掉。",
+      "grokDesktopNote": "從開啟後開始統計。子代理的用量可能不全，用自帶 Key 跑的子代理統計不到",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 的格式無法識別，沒有改動它，桌面版的用量暫時記不到",
+      "grokDesktopFailed": "沒有改成功：{{error}}",
       "codexHelpTitle": "Codex 用量維護做什麼",
       "lastSynced": "上次同步：{{time}}"
     },
@@ -2771,6 +2822,7 @@
     "settings": {
       "title": "用量設定",
       "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
+      "exportSummary": "將目前的篩選結果或全部歷史存成 Excel / CSV 檔案",
       "managePricing": "管理定價…"
     }
   },
@@ -2895,6 +2947,7 @@
       "piSseUnsupported": "Pi 不支援 SSE 連線方式的 MCP 伺服器，請改用 HTTP（streamable HTTP）",
       "piInvalidName": "Pi 的 MCP 伺服器名稱只能包含字母、數字、_ 和 -：{{id}}",
       "piNameConflict": "Pi 會把只差 - 和 _ 的伺服器名稱視為同一個：{{id}} 與已有的 {{other}} 衝突",
+      "agySseUnsupported": "Antigravity 不支援 SSE 連線方式的 MCP 伺服器，請改用 HTTP（streamable HTTP）",
       "saveFailed": "儲存失敗"
     },
     "presets": {
@@ -3999,6 +4052,7 @@
     "desktopHelp": "點擊「安裝」查看 Claude Desktop 的可用安裝方式。CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
+    "grokBuildDesktopHelp": "Grok Build Desktop 會自行更新，無法在這裡安裝或解除安裝；它和 Grok Build CLI 在側欄共用同一個 Grok Build 入口，是否顯示由上方 Grok Build 一列的開關控制。可以在授權中心切換它的登入帳號，也可以在供應商裡開啟同步，把位址和 API Key 寫進去；MCP 和外掛會一起同步，Skills 和 CLI 共用一份。沒有透過安裝程式安裝的版本可能顯示「未偵測到」，不影響設定。",
     "dshDesktopHelp": "DeepSeek Harness 桌面應用程式會自行更新（連同其隨附的 dsh 命令列），無法在這裡安裝或解除安裝；它與 DeepSeek Harness CLI 共用 ~/.dsh 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 DeepSeek Harness 入口，是否顯示由上方 DeepSeek Harness 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
@@ -4307,6 +4361,7 @@
     "failoverHelp": "這裡調整各應用的逾時、重試和熔斷。佇列在各應用頁的「路由」分頁裡管理。"
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{labelSp}}剩餘 {{value}}%",
     "tierUsedUp": "{{labelSp}}已用完",
@@ -4465,6 +4520,7 @@
     "deleteBodyApps": "會從 CC Switch 以及 {{apps}} 的設定檔裡刪除這一項，無法復原。",
     "deleteBody": "會從 CC Switch 裡刪除這一項，無法復原。",
     "toast": {
+      "authIgnored": "{{app}} 會忽略部分驗證欄位：{{ids}}",
       "written": "已寫入 {{app}}",
       "rowAllOn": "{{id}} 已在全部 {{count}} 個應用啟用",
       "rowAllOff": "{{id}} 已在所有應用關閉",
@@ -4582,6 +4638,8 @@
       "sseAsHttpBody": "{{apps}} 只支援 stdio 和 HTTP（Streamable HTTP），會把這個位址當作 HTTP 連線；伺服器只支援 SSE 時會連不上。伺服器也提供 Streamable HTTP 的話，建議改選 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支援 SSE",
       "sseRejectedBody": "這些應用只支援 stdio 和 HTTP（Streamable HTTP），儲存時會寫入失敗。請改選 HTTP，或取消勾選這些應用。",
+      "authIgnoredTitle": "{{apps}} 會忽略部分驗證欄位",
+      "authIgnoredBody": "{{fields}} 在那裡不會生效，其餘設定照常寫入。伺服器需要驗證的話，請在該應用裡登入，或設定靜態 headers。",
       "meta": "說明與連結",
       "metaHint": "顯示名稱、描述、標籤、首頁、文件",
       "displayName": "顯示名稱",
@@ -4892,7 +4950,7 @@
       "helpTitle": "{{service}} 帳號怎麼用",
       "copilotHelp": "用於 Claude Code、Claude Desktop、Codex 的 GitHub Copilot 預設，以及 Copilot CLI 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
       "chatgptHelp": "用於 Claude Code、Claude Desktop 的 ChatGPT 預設，以及 Codex 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
-      "xaiHelp": "用於 Claude Code、Claude Desktop、Codex 的 xAI 預設，以及 Grok Build 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
+      "xaiHelp": "用於 Claude Code、Claude Desktop、Codex 的 xAI 預設，以及 Grok Build CLI 官方登入綁定。沒指定帳號的供應商用「預設」帳號。",
       "agyHelp": "Antigravity 桌面版與 CLI（agy）共用的官方登入。同時只能登入一個帳號，「切換」會寫入選中的帳號並清理桌面端狀態，重新開啟後即生效。「新增帳號」會透過 agy 在應用程式內取得登入連結並由你在瀏覽器完成授權（舊版 agy 會開啟終端機；沒裝 agy 但裝了桌面端時，會開啟桌面端讓你在裡面登入）。額度用 agy 自己的 /usage 查詢，只查得到目前登入的帳號，其他帳號顯示切走前最後一次查到的。",
       "codebuddyHelp": "CodeBuddy 的官方登入（國內版、國際版都在這裡）。要切換帳號，請在帳號的「…」裡選「將 CodeBuddy 切換到這個帳號」，或在供應商列表裡新增綁定它的「CodeBuddy 官方登入」卡。「新增帳號」會開啟終端機執行 codebuddy，登入後這裡自動收錄；已登入時會先讓 CodeBuddy 暫時登出原來的帳號，放棄可恢復。權杖由 CodeBuddy 自己續期。",
       "qoderHelp": "{{app}} 的官方登入，國內版和國際版各有一套帳號。要切換帳號，請在帳號的「…」裡選「將 {{app}} 切換到這個帳號」，或在供應商列表裡新增綁定它的官方卡。「新增帳號」在瀏覽器裡完成登入，不影響 {{app}} 目前登入的帳號。刪除帳號只移除 CC Switch 儲存的登入資訊，不會讓 {{app}} 登出。",
@@ -4900,6 +4958,7 @@
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",
       "claudeHelpWsl": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。Claude 設定目錄在 WSL 裡時暫不支援，後續會跟進。",
       "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。",
+      "grokbuildDesktopHelp": "Grok Build Desktop 的官方登入，和 Grok Build CLI 的 xAI 帳號各自獨立。CC Switch 不能替它登入，只能收錄它目前登入的帳號。要切換帳號，先關閉桌面版，再在帳號的「…」裡選「將 Grok Build Desktop 切換到這個帳號」，或在 Grok Build 官方卡上聯動它。快照只在這台電腦上有效，不會隨雲同步。",
       "stepcodeHelp": "Step Code 的官方 Step Plan 登入（中國站與海外站都在這裡）。要切換帳號，在帳號的「…」中選擇「切換 Step Code 到這個帳號」，或在供應商列表中啟用綁定了它的「Step Plan（官方帳號）」卡片。「新增帳號」會在瀏覽器中完成 OAuth 登入並自動收錄。"
     },
     "addAccount": "新增帳號",
@@ -4967,6 +5026,8 @@
       "pasteLabel": "授權代碼或回呼網址",
       "pasteSubmit": "送出",
       "pasteSubmitted": "已送出，正在完成登入…",
+      "loginVerificationRequired": "Google 要求先驗證這個帳號，重試也無法登入。請在 Antigravity 桌面端登入它，或在終端機執行 agy login 並開啟它給出的連結，依提示完成驗證，再回來點「收錄目前帳號」。",
+      "loginFailedDetail": "agy 回報錯誤：{{detail}}",
       "pendingNoteDesktop": "未偵測到 agy CLI，已改用桌面端登入：請在 Antigravity 桌面端登入要新增的帳號（目前登入不受影響），完成後這裡會自動收錄。同一個帳號重登不算新帳號，先在桌面端登出再登入。",
       "reopenTerminal": "重新開啟終端機",
       "openDesktop": "開啟 Antigravity",
@@ -5063,6 +5124,29 @@
     "autoQuota": {
       "title": "自動查詢額度",
       "description": "關掉後，官方帳號的額度只在你點重新整理時查詢，開啟授權中心、卡片定時重新整理和懸停系統匣都不會自動去查。"
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}}收錄",
+      "alreadyBody": "要新增另一個帳號：先關閉 Grok Build Desktop，再點「登入另一個帳號」（只清除這台電腦上的登入，不會在伺服器端登出），在重新開啟的桌面版裡登入，然後回到這裡點「新增帳號」。",
+      "alreadyTitle": "目前登入的帳號已在清單裡（副本已更新）",
+      "empty": "還沒有 Grok Build Desktop 帳號。先在桌面版登入，再點「新增帳號」收錄目前登入。",
+      "importNow": "收錄",
+      "localOnly": "快照只在這台電腦上有效（權杖受本機系統金鑰保護），不會隨雲同步。",
+      "notImportedTitle": "桌面版目前登入著 {{login}}，還沒收錄到這裡。",
+      "openApp": "開啟 Grok Build Desktop",
+      "prepareNewLogin": "登入另一個帳號",
+      "preparedNewLogin": "已收錄目前帳號，並清除了桌面版在這台電腦上的登入。請在 Grok Build Desktop 裡登入另一個帳號，再回到這裡點「新增帳號」。",
+      "removeNote": "只刪除 CC Switch 裡的快照，不會讓 Grok Build Desktop 登出。",
+      "runningBody": "切換帳號或登入另一個帳號前，請先手動關閉 Grok Build Desktop 後再重試，否則桌面版結束時會寫回舊登入。",
+      "runningTitle": "Grok Build Desktop 正在執行",
+      "signedOutBody": "在 Grok Build Desktop 裡登入後，回到這裡點「新增帳號」收錄。",
+      "signedOutTitle": "Grok Build Desktop 目前沒有登入",
+      "statusLoadFailed": "無法讀取 Grok Build Desktop 帳號，請重試。",
+      "unrecognizedBody": "目前工作階段暫無法識別身分，切換帳號前會自動將它原樣暫存以免遺失。",
+      "unrecognizedTitle": "認不出 Grok Build Desktop 目前登入的帳號",
+      "switched": "已切換 Grok Build Desktop 帳號，重新開啟桌面版後生效。",
+      "notInstalledTitle": "未偵測到 Grok Build Desktop",
+      "notInstalledBody": "沒有在這台電腦上找到它的安裝或登入記錄。安裝並登入後，回到這裡點「新增帳號」。"
     },
     "sections": {
       "button": "管理分組",

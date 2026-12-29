@@ -182,6 +182,44 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     ).toBeEnabled();
   });
 
+  it("offers a first Step Code install without an anchored update command", async () => {
+    // 弹窗按浏览器标识认平台，不固定的话在 Linux、Windows 上测不到 macOS 的渠道
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      missing.add("step");
+      const versions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await versions(tools)) as ToolVersions).map((info) =>
+          info.name === "step" ? { ...info, env_type: "macos" } : info,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "step"
+                ? { unmanaged: true, command: "", anchored: false }
+                : {},
+            ),
+          ),
+      );
+      await renderApps();
+      fireEvent.click(
+        card("Step Code").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "settings.toolInstall curl",
+        }),
+      ).toBeEnabled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("groups apps into installed and not installed sections", async () => {
     missing.add("codex");
     await renderApps();
@@ -1473,6 +1511,44 @@ describe("AppsPage visibility column", () => {
     );
     await waitFor(() =>
       expect(mocks.getAgyDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
+  it("shows Grok Build under installed when only Grok Build Desktop is detected and refreshes status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("grok");
+    mocks.grokBuildDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "3.33.38",
+      installPath: "D:\\GrokBuild\\Cursor.exe",
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("grokbuild");
+    const subRow = document.querySelector(
+      '[data-tool-row="grokbuild"] [data-desktop-subrow="grokbuild"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(within(subRow).getByText("Grok Build Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("3.33.38")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("D:\\GrokBuild\\Cursor.exe"),
+    ).toBeInTheDocument();
+    expect(
+      within(subRow).getByRole("button", { name: "Grok Build Desktop" }),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getGrokBuildDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getGrokBuildDesktopStatus.mock.calls.length).toBeGreaterThan(
         callsBefore,
       ),
     );
