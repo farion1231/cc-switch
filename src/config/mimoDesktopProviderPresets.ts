@@ -28,7 +28,10 @@ export interface MimoDesktopProviderPreset extends PresetFamilyFields {
 export interface MimoDesktopSettingsConfig {
   npm?: string;
   options?: OpenCodeProviderOptions;
-  models?: Record<string, { name?: string; limit?: { context?: number; output?: number } }>;
+  models?: Record<
+    string,
+    { name?: string; limit?: { context?: number; output?: number } }
+  >;
   // 允许额外的任意字段，与表单 Zod schema 兼容
   [key: string]: unknown;
 }
