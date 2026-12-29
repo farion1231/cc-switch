@@ -2573,13 +2573,12 @@
     "rebuildCodex": {
       "title": "Codex 使用量メンテナンス",
       "description": "ローカルの rollout ログから Codex セッション使用量を再構築します",
-      "warning": "最初にデータベースを自動バックアップします。元の JSONL が削除済みの履歴は再インポートできません。",
       "confirmTitle": "Codex 使用量を再構築しますか？",
       "confirmMessage": "既存の Codex セッション明細と集計を削除し、ローカルの Codex ログから再インポートします。\n\n削除済みログの履歴は失われます。親 rollout がない fork は保留されます。",
       "confirmAction": "バックアップして再構築",
       "completed": "再構築完了：{{imported}} 件インポート、{{errors}} 件エラー、重複候補 {{suspected}} 件、保留ファイル {{deferred}} 件",
       "failed": "Codex 使用量の再構築に失敗しました：{{error}}",
-      "actionEllipsis": "Codex 使用量を再構築"
+      "actionEllipsis": "Codex 使用量を再構築…"
     },
     "totalRecords": "全 {{total}} 件",
     "pageSize": "{{count}} 件/ページ",
@@ -2722,20 +2721,18 @@
       "title": "表示",
       "currency": "通貨",
       "rate": "為替レート",
+      "rateHelp": "レートは表示の換算にのみ使い、費用は引き続き米ドルで記録されます。換算した金額はホバーで米ドルの値を確認できます。「自動取得」では 1 日 1 回更新されます。",
       "rateSource": "レートの取得方法",
       "rateSources": {
         "auto": "自動取得",
         "manual": "手動入力"
       },
-      "rateAutoHint": "1 日 1 回自動で取得し、表示の換算にのみ使います。費用は引き続き米ドルで記録されます。",
       "rateAutoUpdated": "最終更新：{{time}}。",
       "rateAutoNever": "レートをまだ取得していません。",
       "rateAutoFailed": "自動取得に失敗しました。前回のレートを使用します。",
       "rateAttribution": "為替レートの提供：{{provider}}。",
       "rateRefresh": "今すぐ更新",
-      "rateHint": "手動で入力し、表示の換算にのみ使います。費用は引き続き米ドルで記録されます。",
       "rateInvalid": "0 より大きい数値を入力してください",
-      "approxNote": "換算した金額はホバーで米ドルの値を確認できます。",
       "sidebarToday": "サイドバーの「今日」",
       "sidebarTodayItems": {
         "cost": "金額",
@@ -2771,13 +2768,12 @@
     },
     "heatmap": {
       "title": "使用量ヒートマップ",
-      "subtitle": "過去 53 週間の日別使用量。展開すると 53 週間ずつさかのぼり、色の濃さは期間をまたいで比較できます",
+      "help": "1 マスが 1 日の使用量で、既定では過去 53 週間を表示します。展開すると 53 週間ずつさかのぼり、色の濃さは期間をまたいで比較できます。Shift+クリックで範囲を選択できます。",
       "spanSummary": "{{tokens}} トークン · {{requests}} リクエスト · {{cost}}",
       "showMore": "もっと見る",
       "showLess": "折りたたむ",
       "less": "少",
       "more": "多",
-      "rangeHint": "Shift+クリックで範囲選択",
       "dayCount": "{{count}} 日間",
       "applyRange": "フィルターに適用",
       "closeDetail": "詳細を閉じる",
@@ -2880,8 +2876,7 @@
       "editLogging": "「リクエストの使用量を記録」を変更",
       "grokDesktopTitle": "Grok Build Desktop の使用量",
       "grokDesktopHelpTitle": "デスクトップ版の使用量の記録方法",
-      "grokDesktopHelp": "CC Switch が ~/.cursor/hooks.json に hook を 1 つ追加し、ターンが終わるたびにモデルとトークン数を記録します。サブエージェントの使用量はデスクトップ版のログから読み取ります。会話の内容は記録しません。ご自身の hook には影響せず、オフにするとこの hook は削除されます。",
-      "grokDesktopNote": "オンにした時点から集計します。サブエージェントの使用量は一部漏れることがあり、自分の API キーで動くサブエージェントは集計されません。",
+      "grokDesktopHelp": "オンにすると ~/.cursor/hooks.json に hook を 1 つ追加し、ターンごとにモデルとトークン数を記録します。会話の内容は記録しません。ご自身の hook には影響せず、オフにするとこの hook は削除されます。サブエージェントの使用量は一部漏れることがあります。",
       "grokDesktopBlocked": "~/.cursor/hooks.json の形式を認識できないため、ファイルは変更していません。デスクトップ版の使用量は記録できません。",
       "grokDesktopFailed": "設定を変更できませんでした：{{error}}",
       "codexHelpTitle": "Codex 使用量メンテナンスとは",
@@ -2921,8 +2916,8 @@
     "nextMonth": "翌月",
     "settings": {
       "title": "使用量の設定",
-      "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev / modelinfo.dev から同期することもできます",
-      "exportSummary": "現在の絞り込み結果またはすべての履歴を Excel / CSV ファイルに保存します",
+      "pricingSummary": "モデルごとの料金を設定。自動同期もできます",
+      "exportSummary": "Excel または CSV ファイルに保存します",
       "managePricing": "料金を管理…"
     }
   },

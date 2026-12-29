@@ -2505,13 +2505,12 @@
     "rebuildCodex": {
       "title": "Codex Kullanım Bakımı",
       "description": "Yerel kullanıma sunma günlüklerinden Codex oturum kullanımını yeniden oluşturun",
-      "warning": "Öncelikle veritabanı yedeklenir. Kaynağı JSONL silinen geçmiş yeniden içe aktarılamaz.",
       "confirmTitle": "Codex kullanımı yeniden oluşturulsun mu?",
       "confirmMessage": "Bu, mevcut Codex oturum ayrıntılarını ve birleştirmeları temizler, ardından bunları yerel Codex günlüklerinden tekrar içe aktarır.\n\nSilinen günlüklerle geçmiş kaybolacak. Ana kullanıma sunumu eksik olan çatallar ertelenecektir.",
       "confirmAction": "Yedekleme ve Yeniden Oluşturma",
       "completed": "Yeniden oluşturma tamamlandı: {{imported}} içe aktarıldı, {{errors}} hataları, {{suspected}} şüpheli kopyalar, {{deferred}} ertelenmiş dosyalar",
       "failed": "Codex kullanımı yeniden oluşturulamadı: {{error}}",
-      "actionEllipsis": "Codex Kullanımını Yeniden Oluşturun"
+      "actionEllipsis": "Codex Kullanımını Yeniden Oluşturun…"
     },
     "totalRecords": "Toplam {{total}} kayıt",
     "pageSize": "Sayfa başına {{count}} satır",
@@ -2654,20 +2653,18 @@
       "title": "Görüntüleme",
       "currency": "Para birimi",
       "rate": "Döviz kuru",
+      "rateHelp": "Kur yalnızca görüntüleme için kullanılır; maliyetler USD olarak kaydedilmeye devam eder ve dönüştürülmüş tutarın üzerine gelince USD karşılığı görünür. Otomatik kaynakta günde bir kez güncellenir.",
       "rateSource": "Kur kaynağı",
       "rateSources": {
         "auto": "Otomatik (günlük)",
         "manual": "Elle"
       },
-      "rateAutoHint": "Günde bir kez otomatik olarak alınır ve yalnızca görüntüleme amacıyla kullanılır; maliyetler USD olarak kaydedilmeye devam eder.",
       "rateAutoUpdated": "Son güncelleme: {{time}}.",
       "rateAutoNever": "Henüz kur alınmadı.",
       "rateAutoFailed": "Yeni kur alınamadı; önceki kur kullanılmaya devam ediliyor.",
       "rateAttribution": "Kurlar {{provider}} tarafından sağlanır.",
       "rateRefresh": "Şimdi güncelle",
-      "rateHint": "Elle girilir ve yalnızca görüntüleme amacıyla kullanılır; maliyetler USD olarak kaydedilmeye devam eder.",
       "rateInvalid": "0'dan büyük bir sayı girin",
-      "approxNote": "Dönüştürülmüş tutarın üzerine gelerek USD karşılığını görün.",
       "sidebarToday": "Kenar çubuğu \"Bugün\"",
       "sidebarTodayItems": {
         "cost": "Maliyet",
@@ -2703,13 +2700,12 @@
     },
     "heatmap": {
       "title": "Kullanım ısı haritası",
-      "subtitle": "Son 53 haftadaki günlük kullanım; Daha önceki kullanım 53 haftalık aralıklarla devam ediyor ve gölgeleme aralıklar arasında karşılaştırılabilir",
+      "help": "Her kare bir günün kullanımıdır; varsayılan olarak son 53 hafta gösterilir. Daha önceki kullanım 53 haftalık aralıklarla devam eder ve gölgeleme aralıklar arasında karşılaştırılabilir. Aralık seçmek için Shift+tıklayın.",
       "spanSummary": "{{tokens}} tokenleri · {{requests}} istekleri · {{cost}}",
       "showMore": "Daha fazlasını göster",
       "showLess": "Daha az göster",
       "less": "Daha az",
       "more": "Diğer",
-      "rangeHint": "Aralık seçmek için Shift+tıklayın",
       "dayCount": "{{count}} gün",
       "applyRange": "Filtreye uygula",
       "closeDetail": "Ayrıntıları kapat",
@@ -2812,8 +2808,7 @@
       "editLogging": "“İstek kullanımını kaydet” seçeneğini değiştirin",
       "grokDesktopTitle": "Grok Build Desktop kullanımı",
       "grokDesktopHelpTitle": "Masaüstü kullanımı nasıl kaydedilir?",
-      "grokDesktopHelp": "CC Switch, ~/.cursor/hooks.json dosyasına her turun sonunda modeli ve token sayılarını kaydeden bir hook ekler; alt ajanların kullanımını ise masaüstü uygulamasının günlüğünden okur. Konuşma içeriği kaydedilmez. Kendi hook'larınız etkilenmez ve bu ayarı kapattığınızda hook kaldırılır.",
-      "grokDesktopNote": "Açıldığı andan itibaren sayılır. Alt ajanların kullanımı eksik olabilir; kendi API anahtarınızla çalışan alt ajanlar sayılmaz.",
+      "grokDesktopHelp": "Açıldığında ~/.cursor/hooks.json dosyasına, her turun sonunda modeli ve token sayılarını kaydeden bir hook eklenir; konuşma içeriği kaydedilmez. Kendi hook'larınız etkilenmez, kapattığınızda hook kaldırılır. Alt ajanların kullanımı eksik olabilir.",
       "grokDesktopBlocked": "~/.cursor/hooks.json biçimi tanınmadığı için dosya değiştirilmedi ve masaüstü kullanımı kaydedilemiyor.",
       "grokDesktopFailed": "Ayar değiştirilemedi: {{error}}",
       "codexHelpTitle": "Codex kullanım bakımı ne işe yarar?",
@@ -2853,8 +2848,8 @@
     "nextMonth": "Gelecek ay",
     "settings": {
       "title": "Kullanım ayarları",
-      "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
-      "exportSummary": "Geçerli filtre sonuçlarını veya tüm geçmişi Excel ya da CSV dosyası olarak kaydedin.",
+      "pricingSummary": "Model başına fiyatlar; isteğe bağlı otomatik eşitleme",
+      "exportSummary": "Excel veya CSV dosyası olarak kaydedin",
       "managePricing": "Fiyatlandırmayı yönet…"
     }
   },

@@ -2573,13 +2573,12 @@
     "rebuildCodex": {
       "title": "Codex-Nutzungswartung",
       "description": "Codex-Sitzungsnutzung aus lokalen Rollout-Protokollen neu aufbauen",
-      "warning": "Zuerst wird die Datenbank gesichert. Verlauf, dessen JSONL-Quelle gelöscht wurde, lässt sich nicht erneut importieren.",
       "confirmTitle": "Codex-Nutzung neu aufbauen?",
       "confirmMessage": "Dadurch werden vorhandene Codex-Sitzungsdetails und -Aggregate gelöscht und anschließend erneut aus den lokalen Codex-Protokollen importiert.\n\nVerlauf mit gelöschten Protokollen geht verloren. Forks, deren übergeordnetes Rollout fehlt, werden zurückgestellt.",
       "confirmAction": "Sichern und neu aufbauen",
       "completed": "Neuaufbau abgeschlossen: {{imported}} importiert, {{errors}} Fehler, {{suspected}} vermutete Duplikate, {{deferred}} zurückgestellte Dateien",
       "failed": "Neuaufbau der Codex-Nutzung fehlgeschlagen: {{error}}",
-      "actionEllipsis": "Codex-Nutzung neu aufbauen"
+      "actionEllipsis": "Codex-Nutzung neu aufbauen…"
     },
     "totalRecords": "{{total}} Einträge insgesamt",
     "pageSize": "{{count}} pro Seite",
@@ -2722,20 +2721,18 @@
       "title": "Anzeige",
       "currency": "Währung",
       "rate": "Wechselkurs",
+      "rateHelp": "Der Kurs dient nur zur Anzeige; Kosten werden weiterhin in USD erfasst, und beim Überfahren eines umgerechneten Betrags erscheint der USD-Wert. Bei automatischer Quelle wird er einmal täglich aktualisiert.",
       "rateSource": "Kursquelle",
       "rateSources": {
         "auto": "Automatisch (täglich)",
         "manual": "Manuell"
       },
-      "rateAutoHint": "Wird einmal täglich automatisch abgerufen und nur zur Anzeige verwendet; Kosten werden weiterhin in USD erfasst.",
       "rateAutoUpdated": "Zuletzt aktualisiert: {{time}}.",
       "rateAutoNever": "Noch kein Kurs abgerufen.",
       "rateAutoFailed": "Neuer Kurs konnte nicht abgerufen werden; der vorherige bleibt erhalten.",
       "rateAttribution": "Kurse von {{provider}}.",
       "rateRefresh": "Jetzt aktualisieren",
-      "rateHint": "Von Hand eingegeben und nur zur Anzeige verwendet; Kosten werden weiterhin in USD erfasst.",
       "rateInvalid": "Geben Sie eine Zahl größer als 0 ein",
-      "approxNote": "Bewegen Sie den Mauszeiger über einen umgerechneten Betrag, um den USD-Wert zu sehen.",
       "sidebarToday": "Seitenleiste „Heute“",
       "sidebarTodayItems": {
         "cost": "Kosten",
@@ -2771,13 +2768,12 @@
     },
     "heatmap": {
       "title": "Nutzungs-Heatmap",
-      "subtitle": "Tägliche Nutzung der letzten 53 Wochen; frühere Nutzung folgt in Abschnitten von 53 Wochen, die Schattierung ist abschnittsübergreifend vergleichbar",
+      "help": "Jedes Feld steht für die Nutzung eines Tages; standardmäßig sind die letzten 53 Wochen zu sehen. Frühere Nutzung folgt in Abschnitten von 53 Wochen, die Schattierung ist abschnittsübergreifend vergleichbar. Shift+Klick wählt einen Bereich.",
       "spanSummary": "{{tokens}} Token · {{requests}} Anfragen · {{cost}}",
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
       "less": "Weniger",
       "more": "Mehr",
-      "rangeHint": "Shift+Klick für Bereichsauswahl",
       "dayCount": "{{count}} Tage",
       "applyRange": "Auf Filter anwenden",
       "closeDetail": "Details schließen",
@@ -2880,8 +2876,7 @@
       "editLogging": "„Anfragenutzung aufzeichnen“ ändern",
       "grokDesktopTitle": "Nutzung von Grok Build Desktop",
       "grokDesktopHelpTitle": "Wie wird die Desktop-Nutzung erfasst?",
-      "grokDesktopHelp": "CC Switch trägt in ~/.cursor/hooks.json einen Hook ein, der nach jeder Runde Modell und Token-Anzahl speichert, und liest die Nutzung von Subagenten aus dem Protokoll der Desktop-App. Der Gesprächsinhalt wird nie gespeichert. Ihre eigenen Hooks bleiben unberührt; beim Ausschalten wird der Hook entfernt.",
-      "grokDesktopNote": "Zählt ab dem Einschalten. Die Nutzung von Subagenten kann unvollständig sein; Subagenten mit eigenem API-Schlüssel werden nicht erfasst.",
+      "grokDesktopHelp": "Beim Einschalten trägt CC Switch in ~/.cursor/hooks.json einen Hook ein, der nach jeder Runde Modell und Token-Anzahl speichert, nie den Gesprächsinhalt. Ihre eigenen Hooks bleiben unberührt; beim Ausschalten wird der Hook entfernt. Die Nutzung von Subagenten kann unvollständig sein.",
       "grokDesktopBlocked": "Das Format von ~/.cursor/hooks.json wurde nicht erkannt. Die Datei blieb unverändert, die Desktop-Nutzung kann daher nicht erfasst werden.",
       "grokDesktopFailed": "Die Einstellung konnte nicht geändert werden: {{error}}",
       "codexHelpTitle": "Was bewirkt die Codex-Nutzungswartung?",
@@ -2921,8 +2916,8 @@
     "nextMonth": "Nächster Monat",
     "settings": {
       "title": "Nutzungseinstellungen",
-      "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
-      "exportSummary": "Aktuelle Filterergebnisse oder den gesamten Verlauf als Excel- oder CSV-Datei speichern",
+      "pricingSummary": "Preise je Modell, auf Wunsch automatisch synchronisiert",
+      "exportSummary": "Als Excel- oder CSV-Datei speichern",
       "managePricing": "Preise verwalten …"
     }
   },

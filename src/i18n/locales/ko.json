@@ -2568,13 +2568,12 @@
     "rebuildCodex": {
       "title": "Codex 사용량 관리",
       "description": "로컬 rollout 로그에서 Codex 세션 사용량을 재구성합니다",
-      "warning": "데이터베이스가 먼저 백업됩니다. 소스 JSONL이 삭제된 기록은 다시 가져올 수 없습니다.",
       "confirmTitle": "Codex 사용량을 재구성하시겠습니까?",
       "confirmMessage": "기존 Codex 세션 세부 내역과 집계를 지운 후 로컬 Codex 로그에서 다시 가져옵니다.\n\n로그가 삭제된 기록은 사라집니다. 상위 rollout이 없는 분기 세션은 가져오기를 보류합니다.",
       "confirmAction": "백업 및 재구성",
       "completed": "재구성 완료: {{imported}}개 가져옴, 오류 {{errors}}개, 중복 의심 {{suspected}}개, 보류 파일 {{deferred}}개",
       "failed": "Codex 사용량 재구성 실패: {{error}}",
-      "actionEllipsis": "Codex 사용량 재구성"
+      "actionEllipsis": "Codex 사용량 재구성…"
     },
     "totalRecords": "총 기록 {{total}}개",
     "pageSize": "페이지당 {{count}}행",
@@ -2717,20 +2716,18 @@
       "title": "표시",
       "currency": "통화",
       "rate": "환율",
+      "rateHelp": "환율은 표시 금액을 환산하는 데만 사용하며, 비용은 계속 USD로 기록됩니다. 환산된 금액에 마우스를 올리면 USD 값을 볼 수 있습니다. 출처가 자동이면 하루에 한 번 갱신됩니다.",
       "rateSource": "환율 출처",
       "rateSources": {
         "auto": "자동 (매일)",
         "manual": "수동 입력"
       },
-      "rateAutoHint": "하루에 한 번 자동으로 가져오며, 표시 금액을 환산하는 데만 사용합니다. 비용은 계속 USD로 기록됩니다.",
       "rateAutoUpdated": "마지막 업데이트: {{time}}.",
       "rateAutoNever": "아직 환율을 가져오지 않았습니다.",
       "rateAutoFailed": "새 환율을 가져오지 못해 이전 환율을 사용합니다.",
       "rateAttribution": "환율 제공: {{provider}}",
       "rateRefresh": "지금 업데이트",
-      "rateHint": "표시에 사용할 환율을 직접 입력하세요. 비용은 계속 USD로 기록됩니다.",
       "rateInvalid": "0보다 큰 숫자를 입력하세요.",
-      "approxNote": "변환된 금액에 마우스를 올리면 USD 가치를 확인할 수 있습니다.",
       "sidebarToday": "사이드바 \"오늘\"",
       "sidebarTodayItems": {
         "cost": "비용",
@@ -2766,13 +2763,12 @@
     },
     "heatmap": {
       "title": "사용량 히트맵",
-      "subtitle": "최근 53주간의 일별 사용량입니다. 이전 기록은 53주 단위로 펼쳐 볼 수 있으며 각 구간의 색상 농도를 직접 비교할 수 있습니다.",
+      "help": "한 칸이 하루 사용량이며 기본으로 최근 53주를 표시합니다. 펼치면 53주 단위로 이전 기록이 이어지고, 각 구간의 색상 농도를 직접 비교할 수 있습니다. Shift+클릭으로 범위를 선택합니다.",
       "spanSummary": "{{tokens}} 토큰 · {{requests}} 요청 · {{cost}}",
       "showMore": "더 보기",
       "showLess": "간략히 보기",
       "less": "적음",
       "more": "많음",
-      "rangeHint": "Shift+클릭으로 범위 선택",
       "dayCount": "{{count}}일",
       "applyRange": "날짜 필터에 적용",
       "closeDetail": "세부 정보 닫기",
@@ -2875,8 +2871,7 @@
       "editLogging": "‘요청 사용량 기록’ 변경",
       "grokDesktopTitle": "Grok Build Desktop 사용량",
       "grokDesktopHelpTitle": "데스크톱 앱 사용량은 어떻게 기록되나요?",
-      "grokDesktopHelp": "CC Switch가 ~/.cursor/hooks.json에 hook을 하나 추가해 매 턴이 끝날 때 모델과 토큰 수를 기록하고, 하위 에이전트 사용량은 데스크톱 앱의 로그에서 읽습니다. 대화 내용은 기록하지 않습니다. 직접 만든 hook에는 영향이 없으며, 끄면 이 hook은 삭제됩니다.",
-      "grokDesktopNote": "켠 시점부터 집계합니다. 하위 에이전트 사용량은 일부 빠질 수 있으며, 직접 등록한 API 키로 실행된 하위 에이전트는 집계되지 않습니다.",
+      "grokDesktopHelp": "켜면 ~/.cursor/hooks.json에 hook을 하나 추가해 매 턴의 모델과 토큰 수를 기록하며, 대화 내용은 기록하지 않습니다. 직접 만든 hook에는 영향이 없고, 끄면 이 hook은 삭제됩니다. 하위 에이전트 사용량은 일부 빠질 수 있습니다.",
       "grokDesktopBlocked": "~/.cursor/hooks.json 형식을 인식할 수 없어 파일을 변경하지 않았습니다. 데스크톱 앱 사용량을 기록할 수 없습니다.",
       "grokDesktopFailed": "설정을 변경하지 못했습니다: {{error}}",
       "codexHelpTitle": "Codex 사용량 유지관리란?",
@@ -2916,8 +2911,8 @@
     "nextMonth": "다음 달",
     "settings": {
       "title": "사용량 설정",
-      "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
-      "exportSummary": "현재 필터 결과 또는 전체 기록을 Excel / CSV 파일로 저장합니다.",
+      "pricingSummary": "모델별 요금을 설정하며 자동 동기화도 가능합니다",
+      "exportSummary": "Excel 또는 CSV 파일로 저장합니다",
       "managePricing": "요금 관리…"
     },
     "sessionAccountProvider": {

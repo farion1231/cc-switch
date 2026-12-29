@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { useUsageFirstDate, useUsageTrends } from "@/lib/query/usage";
 import { cn } from "@/lib/utils";
@@ -704,21 +705,16 @@ export function UsageHeatmap({
       }}
       className="relative px-4 pb-3 pt-5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2
-            id="usage-heatmap-title"
-            className="m-0 text-body font-semibold text-fg-1"
-          >
-            {t("usage.heatmap.title")}
-          </h2>
-          <p className="m-0 text-caption text-fg-3">
-            {t("usage.heatmap.subtitle")}
-          </p>
-        </div>
-        <span className="select-none text-caption text-fg-3">
-          {t("usage.heatmap.rangeHint")}
-        </span>
+      <div className="flex items-center gap-1">
+        <h2
+          id="usage-heatmap-title"
+          className="m-0 text-body font-semibold text-fg-1"
+        >
+          {t("usage.heatmap.title")}
+        </h2>
+        <HelpTip title={t("usage.heatmap.title")}>
+          {t("usage.heatmap.help")}
+        </HelpTip>
       </div>
 
       {isLoading ? (

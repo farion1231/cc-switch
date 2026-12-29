@@ -2573,13 +2573,12 @@
     "rebuildCodex": {
       "title": "Codex 用量維護",
       "description": "從本機 rollout 日誌重新建構 Codex 工作階段用量",
-      "warning": "重建前會自動備份資料庫。若來源 JSONL 已刪除，對應歷史將無法重新匯入。",
       "confirmTitle": "確認重建 Codex 用量",
       "confirmMessage": "此操作會清除現有 Codex 工作階段明細與彙總，再從本機 Codex 日誌重新匯入。\n\n已刪除日誌對應的歷史將遺失；缺少父 rollout 的 fork 會暫緩匯入。",
       "confirmAction": "備份並重建",
       "completed": "重建完成：匯入 {{imported}} 筆，錯誤 {{errors}}，疑似重複 {{suspected}}，暫緩檔案 {{deferred}}",
       "failed": "Codex 用量重建失敗：{{error}}",
-      "actionEllipsis": "重建 Codex 用量"
+      "actionEllipsis": "重建 Codex 用量…"
     },
     "totalRecords": "共 {{total}} 筆紀錄",
     "pageSize": "每頁 {{count}} 筆",
@@ -2722,20 +2721,18 @@
       "title": "顯示",
       "currency": "幣別",
       "rate": "匯率",
+      "rateHelp": "匯率只用於換算顯示，費用仍以美元記錄，滑鼠移到金額上可看美元原值。來源選「自動取得」時每天更新一次。",
       "rateSource": "匯率來源",
       "rateSources": {
         "auto": "自動取得",
         "manual": "手動填寫"
       },
-      "rateAutoHint": "每天自動取得一次，只用於換算顯示；費用仍以美元記錄。",
       "rateAutoUpdated": "上次更新：{{time}}。",
       "rateAutoNever": "尚未取得匯率。",
       "rateAutoFailed": "自動取得失敗，暫用上次的匯率。",
       "rateAttribution": "匯率資料由 {{provider}} 提供。",
       "rateRefresh": "立即更新",
-      "rateHint": "手動填寫，只用於換算顯示；費用仍以美元記錄。",
       "rateInvalid": "請輸入大於 0 的數字",
-      "approxNote": "換算後的金額，滑鼠移上去可看美元原值。",
       "sidebarToday": "側欄「今日」",
       "sidebarTodayItems": {
         "cost": "金額",
@@ -2771,13 +2768,12 @@
     },
     "heatmap": {
       "title": "用量熱力圖",
-      "subtitle": "最近 53 週的每日用量；展開後每 53 週一段往前排，各段顏色深淺可以直接比較",
+      "help": "每格是一天的用量，預設顯示最近 53 週。展開後每 53 週一段往前排，各段顏色深淺可以直接比較。按住 Shift 點擊可選連續日期。",
       "spanSummary": "{{tokens}} Token · {{requests}} 次請求 · {{cost}}",
       "showMore": "顯示更多",
       "showLess": "收起",
       "less": "少",
       "more": "多",
-      "rangeHint": "按住 Shift 點擊可選擇連續日期",
       "dayCount": "{{count}} 天",
       "applyRange": "套用到主篩選",
       "closeDetail": "收起詳情",
@@ -2880,8 +2876,7 @@
       "editLogging": "修改「記錄請求用量」",
       "grokDesktopTitle": "Grok Build Desktop 用量",
       "grokDesktopHelpTitle": "怎麼記錄桌面版的用量",
-      "grokDesktopHelp": "CC Switch 會在 ~/.cursor/hooks.json 裡加一條 hook，每輪對話結束時記下模型和 token 數；子代理的用量從桌面版的日誌裡讀。都不記對話內容。你自己的 hook 不受影響，關閉後這一條會刪掉。",
-      "grokDesktopNote": "從開啟後開始統計。子代理的用量可能不全，用自帶 Key 跑的子代理統計不到",
+      "grokDesktopHelp": "開啟後在 ~/.cursor/hooks.json 裡加一條 hook，記下每輪的模型和 token 數，不記對話內容；你自己的 hook 不受影響，關閉即刪。子代理的用量可能不全。",
       "grokDesktopBlocked": "~/.cursor/hooks.json 的格式無法識別，沒有改動它，桌面版的用量暫時記不到",
       "grokDesktopFailed": "沒有改成功：{{error}}",
       "codexHelpTitle": "Codex 用量維護做什麼",
@@ -2921,8 +2916,8 @@
     "nextMonth": "下個月",
     "settings": {
       "title": "用量設定",
-      "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
-      "exportSummary": "將目前的篩選結果或全部歷史存成 Excel / CSV 檔案",
+      "pricingSummary": "依模型設定單價，可自動同步",
+      "exportSummary": "存成 Excel 或 CSV 檔案",
       "managePricing": "管理定價…"
     }
   },

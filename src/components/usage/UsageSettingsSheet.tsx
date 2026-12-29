@@ -174,11 +174,11 @@ function GrokDesktopUsageRow({ open }: { open: boolean }) {
         />
       }
     >
-      <p className="m-0 text-caption text-fg-2">
-        {status.blocked
-          ? t("usage.sources.grokDesktopBlocked")
-          : t("usage.sources.grokDesktopNote")}
-      </p>
+      {status.blocked && (
+        <p className="m-0 text-caption text-fg-2">
+          {t("usage.sources.grokDesktopBlocked")}
+        </p>
+      )}
     </SettingsRow>
   );
 }
@@ -425,11 +425,7 @@ export function UsageSettingsSheet({
                     {t("usage.rebuildCodex.actionEllipsis")}
                   </Button>
                 }
-              >
-                <p className="m-0 text-caption text-fg-2">
-                  {t("usage.rebuildCodex.warning")}
-                </p>
-              </SettingsRow>
+              />
             </div>
           </SettingsGroup>
 

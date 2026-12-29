@@ -2573,13 +2573,12 @@
     "rebuildCodex": {
       "title": "Codex Usage Maintenance",
       "description": "Rebuild Codex session usage from local rollout logs",
-      "warning": "The database is backed up first. History whose source JSONL has been deleted cannot be re-imported.",
       "confirmTitle": "Rebuild Codex usage?",
       "confirmMessage": "This clears existing Codex session details and rollups, then imports them again from local Codex logs.\n\nHistory with deleted logs will be lost. Forks whose parent rollout is missing will be deferred.",
       "confirmAction": "Back Up and Rebuild",
       "completed": "Rebuild complete: {{imported}} imported, {{errors}} errors, {{suspected}} suspected duplicates, {{deferred}} deferred files",
       "failed": "Codex usage rebuild failed: {{error}}",
-      "actionEllipsis": "Rebuild Codex Usage"
+      "actionEllipsis": "Rebuild Codex Usage…"
     },
     "totalRecords": "{{total}} records total",
     "pageSize": "{{count}} per page",
@@ -2722,20 +2721,18 @@
       "title": "Display",
       "currency": "Currency",
       "rate": "Exchange rate",
+      "rateHelp": "The rate is used only for display; costs are still recorded in USD, and hovering a converted amount shows the USD value. With the automatic source it updates once a day.",
       "rateSource": "Rate source",
       "rateSources": {
         "auto": "Automatic (daily)",
         "manual": "Manual"
       },
-      "rateAutoHint": "Fetched automatically once a day and used only for display; costs are still recorded in USD.",
       "rateAutoUpdated": "Last updated: {{time}}.",
       "rateAutoNever": "No rate fetched yet.",
       "rateAutoFailed": "Could not fetch a new rate; keeping the previous one.",
       "rateAttribution": "Rates by {{provider}}.",
       "rateRefresh": "Update now",
-      "rateHint": "Entered by hand and used only for display; costs are still recorded in USD.",
       "rateInvalid": "Enter a number greater than 0",
-      "approxNote": "Hover a converted amount to see the USD value.",
       "sidebarToday": "Sidebar \"Today\"",
       "sidebarTodayItems": {
         "cost": "Cost",
@@ -2771,13 +2768,12 @@
     },
     "heatmap": {
       "title": "Usage heatmap",
-      "subtitle": "Daily usage over the last 53 weeks; earlier usage continues in 53-week spans, with shading comparable across spans",
+      "help": "Each cell is one day's usage; the last 53 weeks show by default. Earlier usage continues in 53-week spans, with shading comparable across spans. Shift+click to select a range.",
       "spanSummary": "{{tokens}} tokens · {{requests}} requests · {{cost}}",
       "showMore": "Show more",
       "showLess": "Show less",
       "less": "Less",
       "more": "More",
-      "rangeHint": "Shift+click to select a range",
       "dayCount": "{{count}} days",
       "applyRange": "Apply to filter",
       "closeDetail": "Close details",
@@ -2880,8 +2876,7 @@
       "editLogging": "Change “Record request usage”",
       "grokDesktopTitle": "Grok Build Desktop usage",
       "grokDesktopHelpTitle": "How is desktop usage recorded?",
-      "grokDesktopHelp": "CC Switch adds a hook to ~/.cursor/hooks.json that saves the model and token counts after each turn, and reads subagent usage from the desktop app's log. It never saves the conversation. Your own hooks aren't affected, and turning this off removes the hook.",
-      "grokDesktopNote": "Counts from when this is turned on. Subagent usage may be incomplete, and subagents running on your own API key aren't counted.",
+      "grokDesktopHelp": "Turning this on adds a hook to ~/.cursor/hooks.json that saves the model and token counts after each turn, never the conversation. Your own hooks aren't affected, and turning it off removes the hook. Subagent usage may be incomplete.",
       "grokDesktopBlocked": "The format of ~/.cursor/hooks.json isn't recognized, so it was left unchanged and desktop usage can't be recorded.",
       "grokDesktopFailed": "Couldn't change this setting: {{error}}",
       "codexHelpTitle": "What does Codex usage maintenance do?",
@@ -2921,8 +2916,8 @@
     "nextMonth": "Next month",
     "settings": {
       "title": "Usage settings",
-      "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
-      "exportSummary": "Save the current filter results or all history as an Excel or CSV file",
+      "pricingSummary": "Per-model prices, with optional auto-sync",
+      "exportSummary": "Save as an Excel or CSV file",
       "managePricing": "Manage pricing…"
     }
   },
