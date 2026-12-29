@@ -560,7 +560,16 @@ fn show_arguments_default_and_validate() {
     let tail = show_args(&["show", "--session", "s", "--tail", "-n", "2"]);
     assert_eq!((tail.select, tail.n), (ShowSelect::Tail, 2));
     let around = show_args(&["show", "--session", "s", "--around", "7"]);
-    assert_eq!((around.select, around.n), (ShowSelect::Around(7), 3));
+    assert_eq!(
+        (around.select, around.n),
+        (
+            ShowSelect::Around {
+                index: 7,
+                anchor: None
+            },
+            3
+        )
+    );
     assert_eq!(
         around.target,
         ShowTarget::Session {
@@ -616,6 +625,8 @@ fn show_arguments_default_and_validate() {
         &["show", "--session", "s", "--tail=1"],
         &["show", "--session", "s", "--from", "x"],
         &["show", "--session", "s", "--around", "x"],
+        &["show", "--session", "s", "--anchor", "missing-index"],
+        &["show", "--session", "s", "--around", "0", "--anchor", ""],
         &["show", "--session", "s", "--around", "-1"],
         &["show", "--session", "s", "-n", "0"],
         &["show", "--session", "s", "--from", "1.5"],
@@ -938,6 +949,82 @@ fn show_always_returns_the_centre_message() {
 
 #[test]
 #[serial]
+fn search_anchor_follows_a_moved_message_and_refuses_a_guess() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let first = user("moving", "first question", None);
+    let target = say("moving", "the silver finch is here");
+    let file = add_raw(
+        &fx,
+        "moving",
+        "moving",
+        DELTA_LAST_ACTIVE,
+        &[first.clone(), target.clone()],
+    );
+    fx.sync();
+    let found = fx.run(&["search", "silver finch", "--no-sync"]).json();
+    let snippet = &found["hits"][0]["snippets"][0];
+    let index = snippet["messageIndex"].to_string();
+    let anchor = snippet["anchor"].as_str().unwrap();
+    let read = || {
+        fx.run(&[
+            "show",
+            "--session",
+            "moving",
+            "--around",
+            &index,
+            "--anchor",
+            anchor,
+            "-n",
+            "0",
+        ])
+    };
+    let other = say("moving", "another silver finch");
+    std::fs::write(&file, format!("{first}\n{target}\n{other}\n")).unwrap();
+    assert_eq!(read().json()["messages"][0]["messageIndex"], 1);
+    std::fs::write(&file, format!("{first}\n{other}\n{target}\n")).unwrap();
+    let moved = read().json();
+    assert_eq!(moved["messages"][0]["messageIndex"], 2);
+    assert_eq!(moved["messages"][0]["text"], "the silver finch is here");
+    std::fs::write(&file, format!("{first}\n{other}\n{target}\n{target}\n")).unwrap();
+    read().assert_error("not_found", 4);
+    std::fs::write(&file, format!("{first}\n{other}\n")).unwrap();
+    read().assert_error("not_found", 4);
+}
+
+#[test]
+#[serial]
+fn a_tool_search_anchor_reads_the_call_even_when_the_message_also_has_text() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_tooly(&fx);
+    fx.sync();
+    let found = fx
+        .run(&["search", "cargo run", "--in", "tool", "--no-sync"])
+        .json();
+    let snippet = &found["hits"][0]["snippets"][0];
+    assert_eq!(snippet["in"], "tool");
+    let read = show_tooly(&fx)(&[
+        "--around",
+        &snippet["messageIndex"].to_string(),
+        "--anchor",
+        snippet["anchor"].as_str().unwrap(),
+        "-n",
+        "0",
+    ]);
+    assert_eq!(entries(&read), [text_entry(1), tool_entry(1)]);
+    assert!(read.json()["messages"][1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("cargo run"));
+}
+
+#[test]
+#[serial]
 fn show_tools_counts_messages_not_entries() {
     if skip() {
         return;
@@ -1083,6 +1170,8 @@ fn show_reads_a_subagent_transcript() {
         &agent,
         "--around",
         &around,
+        "--anchor",
+        snippet["anchor"].as_str().unwrap(),
         "-n",
         "0",
         "--match",

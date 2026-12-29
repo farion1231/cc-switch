@@ -426,6 +426,7 @@ pub(crate) struct HighlightOut {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnippetOut {
     pub message_index: usize,
+    pub anchor: String,
     /// `user`、`assistant`，工具行所在的消息不是 Agent 发的时为 `tool`
     pub role: String,
     /// 摘录的范围；正文（[`SearchScope::Text`]）时为 `None`，不输出
@@ -530,6 +531,7 @@ impl From<ContentHit> for HitOut {
                 .into_iter()
                 .map(|snippet| SnippetOut {
                     message_index: snippet.message_index,
+                    anchor: snippet.anchor,
                     role: snippet.role,
                     scope: (snippet.scope != SearchScope::Text).then_some(snippet.scope),
                     agent: snippet.agent,

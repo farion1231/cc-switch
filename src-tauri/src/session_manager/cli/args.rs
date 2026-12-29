@@ -81,6 +81,7 @@ show options (name the session with --provider and --source, or with --session):
   --agent <agent>      Read this subagent transcript of the session (`agent` of an excerpt)
   --tools              Also return tool rows (tool calls, failed results, subagent reports)
   --around <index>     Centre on this messageIndex, returned even when it holds only tool calls
+  --anchor <anchor>    With --around, verify the search excerpt and follow a unique moved match
                        (the next visible message if it holds neither text nor tool calls)
   --from <index>       Read forward from the first visible message at or after this messageIndex
   --tail               Read the last n visible messages
@@ -189,10 +190,13 @@ pub(crate) enum ShowTarget {
 }
 
 /// `show` 取哪些消息（序号都是 `messageIndex`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShowSelect {
     /// 以这条消息为中心，前后各取 n 条
-    Around(usize),
+    Around {
+        index: usize,
+        anchor: Option<String>,
+    },
     /// 从序号不小于它的第一条可见消息起，顺序取 n 条
     From(usize),
     /// 最后 n 条可见消息
@@ -223,93 +227,46 @@ pub(crate) struct ParseContext<'a> {
     pub now_ms: i64,
 }
 
-/// 认识的参数：名字、是否带值
-const OPTIONS: &[(&str, bool)] = &[
-    ("--config-dir", true),
-    ("--json", false),
-    ("--jsonl", false),
-    ("--full", false),
-    ("--provider", true),
-    ("--project", true),
-    ("--since", true),
-    ("--until", true),
-    ("--limit", true),
-    ("--refresh", false),
-    ("--rank", true),
-    ("--in", true),
-    ("--phrase", false),
-    ("--exclude-session", true),
-    ("--snippets", true),
-    ("--snippet-chars", true),
-    ("--no-sync", false),
-    ("--sync-timeout", true),
-    ("--source", true),
-    ("--session", true),
-    ("--around", true),
-    ("--from", true),
-    ("--tail", false),
-    ("-n", true),
-    ("--offset", true),
-    ("--max-chars", true),
-    ("--match", true),
-    ("--agent", true),
-    ("--tools", false),
-];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arity {
+    Flag,
+    Single,
+    Repeated,
+}
 
-/// 各子命令接受的参数（全局参数之外）
-const LIST_OPTIONS: &[&str] = &[
-    "--provider",
-    "--project",
-    "--since",
-    "--until",
-    "--limit",
-    "--offset",
-    "--refresh",
-];
-const SEARCH_OPTIONS: &[&str] = &[
-    "--provider",
-    "--project",
-    "--since",
-    "--until",
-    "--limit",
-    "--rank",
-    "--in",
-    "--phrase",
-    "--exclude-session",
-    "--session",
-    "--snippets",
-    "--snippet-chars",
-    "--no-sync",
-    "--sync-timeout",
-];
-const SHOW_OPTIONS: &[&str] = &[
-    "--provider",
-    "--source",
-    "--session",
-    "--around",
-    "--from",
-    "--tail",
-    "-n",
-    "--max-chars",
-    "--match",
-    "--agent",
-    "--tools",
-];
-/// 可以重复给的参数
-const REPEATABLE: &[&str] = &["--provider", "--exclude-session", "--session", "--in"];
+/// 参数名、取值方式和允许的命令放在一起。命令列表为空的是全局参数。
+fn option(name: &str) -> Option<(Arity, &'static [&'static str])> {
+    use Arity::*;
+    Some(match name {
+        "--config-dir" => (Single, &[]),
+        "--json" | "--jsonl" | "--full" => (Flag, &[]),
+        "--provider" => (Repeated, &["list", "search", "show"]),
+        "--project" | "--since" | "--until" | "--limit" => (Single, &["list", "search"]),
+        "--offset" => (Single, &["list"]),
+        "--refresh" => (Flag, &["list"]),
+        "--rank" | "--snippets" | "--snippet-chars" | "--sync-timeout" => (Single, &["search"]),
+        "--in" | "--exclude-session" => (Repeated, &["search"]),
+        "--phrase" | "--no-sync" => (Flag, &["search"]),
+        "--session" => (Repeated, &["search", "show"]),
+        "--source" | "--around" | "--anchor" | "--from" | "-n" | "--max-chars" | "--match"
+        | "--agent" => (Single, &["show"]),
+        "--tail" | "--tools" => (Flag, &["show"]),
+        _ => return None,
+    })
+}
 
 /// 切分好的命令行：子命令、位置参数、按出现顺序的参数
 struct Tokens {
     subcommand: Option<String>,
     positionals: Vec<String>,
-    options: Vec<(&'static str, Option<String>)>,
+    options: Vec<(String, Option<String>)>,
 }
 
 impl Tokens {
     fn values(&self, name: &str) -> Vec<String> {
         self.options
             .iter()
-            .filter(|(option, _)| *option == name)
+            .filter(|(option, _)| option == name)
             .filter_map(|(_, value)| value.clone())
             .collect()
     }
@@ -319,7 +276,7 @@ impl Tokens {
     }
 
     fn flag(&self, name: &str) -> bool {
-        self.options.iter().any(|(option, _)| *option == name)
+        self.options.iter().any(|(option, _)| option == name)
     }
 }
 
@@ -336,14 +293,11 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
             "--version" => return Ok(Parsed::Version),
             _ => {}
         }
-        if arg.starts_with('-') && !arg.contains('=') {
-            let takes_value = OPTIONS
-                .iter()
-                .find(|(known, _)| *known == arg)
-                .is_some_and(|(_, takes)| *takes);
-            if takes_value {
-                let _ = scan.next();
-            }
+        if arg.starts_with('-')
+            && !arg.contains('=')
+            && option(arg).is_some_and(|(arity, _)| arity != Arity::Flag)
+        {
+            let _ = scan.next();
         }
     }
     let tokens = tokenize(args)?;
@@ -365,23 +319,20 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
             "missing command; expected one of: list, sync, search, show, docs",
         ));
     };
-    let allowed: &[&str] = match subcommand.as_str() {
-        "list" => LIST_OPTIONS,
-        "sync" => &[],
-        "search" => SEARCH_OPTIONS,
-        "show" => SHOW_OPTIONS,
-        "docs" => &[],
-        other => {
+    if !matches!(
+        subcommand.as_str(),
+        "list" | "sync" | "search" | "show" | "docs"
+    ) {
+        return Err(CliError::usage(format!(
+            "unknown command `{subcommand}`; expected one of: list, sync, search, show, docs"
+        )));
+    }
+    for (name, _) in &tokens.options {
+        if option(name).is_some_and(|(_, allowed)| {
+            !allowed.is_empty() && !allowed.contains(&subcommand.as_str())
+        }) {
             return Err(CliError::usage(format!(
-                "unknown command `{other}`; expected one of: list, sync, search, show, docs"
-            )))
-        }
-    };
-    for (option, _) in &tokens.options {
-        let global = matches!(*option, "--config-dir" | "--json" | "--jsonl" | "--full");
-        if !global && !allowed.contains(option) {
-            return Err(CliError::usage(format!(
-                "{option} is not an option of `{subcommand}`"
+                "{name} is not an option of `{subcommand}`"
             )));
         }
     }
@@ -512,6 +463,15 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
         }
     };
     let around = number_option(tokens, "--around")?;
+    let anchor = tokens.single("--anchor");
+    if anchor
+        .as_ref()
+        .is_some_and(|value| around.is_none() || value.trim().is_empty())
+    {
+        return Err(CliError::usage(
+            "--anchor needs --around and the anchor of a search excerpt",
+        ));
+    }
     let from = number_option(tokens, "--from")?;
     let tail = tokens.flag("--tail");
     if [around.is_some(), from.is_some(), tail]
@@ -525,12 +485,12 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
         ));
     }
     let select = match (around, from) {
-        (Some(around), _) => ShowSelect::Around(around),
+        (Some(index), _) => ShowSelect::Around { index, anchor },
         (None, Some(from)) => ShowSelect::From(from),
         (None, None) if tail => ShowSelect::Tail,
         (None, None) => ShowSelect::From(0),
     };
-    let around_mode = matches!(select, ShowSelect::Around(_));
+    let around_mode = matches!(select, ShowSelect::Around { .. });
     let n = match number_option(tokens, "-n")? {
         Some(n) => n,
         None if around_mode => SHOW_AROUND_DEFAULT_N,
@@ -641,10 +601,10 @@ fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {
             Some((name, value)) => (name.to_string(), Some(value.to_string())),
             None => (arg.clone(), None),
         };
-        let Some(&(name, takes_value)) = OPTIONS.iter().find(|(known, _)| *known == name) else {
+        let Some((arity, _)) = option(&name) else {
             return Err(CliError::usage(format!("unknown option {name}")));
         };
-        let value = if takes_value {
+        let value = if arity != Arity::Flag {
             match inline {
                 Some(value) => Some(value),
                 None => {
@@ -665,7 +625,7 @@ fn tokenize(args: Vec<String>) -> Result<Tokens, CliError> {
             }
             None
         };
-        if !REPEATABLE.contains(&name) && tokens.options.iter().any(|(seen, _)| *seen == name) {
+        if arity != Arity::Repeated && tokens.flag(&name) {
             return Err(CliError::usage(format!("{name} is given more than once")));
         }
         tokens.options.push((name, value));
@@ -678,7 +638,7 @@ fn is_known_option_token(arg: &str) -> bool {
         return true;
     }
     let name = arg.split_once('=').map_or(arg, |(name, _)| name);
-    OPTIONS.iter().any(|(known, _)| *known == name)
+    option(name).is_some()
 }
 
 fn expect_positionals(tokens: &Tokens, subcommand: &str, count: usize) -> Result<(), CliError> {

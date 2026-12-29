@@ -110,6 +110,10 @@ const LEASE_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 pub struct ContentSnippet {
     /// 摘录所在消息在会话里的序号（与 `load_messages` 的下标一致）
     pub message_index: usize,
+    /// CLI 校验命中用，基于完整的索引行，和摘录长度、查询词、消息位置无关。
+    #[cfg(any(test, feature = "sessions-cli"))]
+    #[serde(skip)]
+    pub anchor: String,
     /// 这条消息是谁说的：`user` 或 `assistant`（`message_body.role`）
     pub role: String,
     /// 命中词附近的一段正文（纯文本，空白已压缩）
@@ -123,6 +127,32 @@ pub struct ContentSnippet {
     /// `message_index` 是那份转录里的序号；其余范围为 `None`。不序列化给 GUI（D85）
     #[serde(skip)]
     pub agent: Option<String>,
+}
+
+/// 用索引已有的内容校验回读，无需重建库。工具行传入的是遮盖后的文本。
+#[cfg(any(test, feature = "sessions-cli"))]
+pub(super) fn message_anchor(
+    scope: SearchScope,
+    role: &str,
+    agent: Option<&str>,
+    text: &str,
+) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+
+    let kind = match scope {
+        SearchScope::Text => "text",
+        SearchScope::Tool => "tool",
+        SearchScope::Agent => "agent",
+    };
+    let digest = Sha256::new()
+        .chain_update(role)
+        .chain_update([0])
+        .chain_update(agent.unwrap_or_default())
+        .chain_update([0])
+        .chain_update(text)
+        .finalize();
+    format!("{kind}-{}", URL_SAFE_NO_PAD.encode(&digest[..12]))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2163,18 +2193,22 @@ fn read_snippets(
                 let raw: String = row.get(1)?;
                 task.check()?;
                 let (text, highlights) = render(owners[&rowid], &raw);
+                let role: String = row.get(2)?;
+                let agent: Option<String> = match scope {
+                    SearchScope::Agent => row.get(3)?,
+                    SearchScope::Text | SearchScope::Tool => None,
+                };
                 by_row.insert(
                     (scope, rowid),
                     ContentSnippet {
                         message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
-                        role: row.get(2)?,
+                        #[cfg(any(test, feature = "sessions-cli"))]
+                        anchor: message_anchor(scope, &role, agent.as_deref(), &raw),
+                        role,
                         text,
                         highlights,
                         scope,
-                        agent: match scope {
-                            SearchScope::Agent => row.get(3)?,
-                            SearchScope::Text | SearchScope::Tool => None,
-                        },
+                        agent,
                     },
                 );
             }

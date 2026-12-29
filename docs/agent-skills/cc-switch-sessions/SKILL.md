@@ -24,8 +24,8 @@ Matching is a case-insensitive substring match, not a semantic search: use disti
 ## Workflow: search, then show
 
 1. `cc-switch-sessions search "<words>" [--project .] [--provider claude] [--since 7d]`. Add `--exclude-session <your own sessionId>` when you run inside a session (often the first hit: `lastActiveAt` within minutes, excerpts from this conversation).
-2. Pick a hit. Name its session: `--session <sessionId>`, or, when the hit has `sourcePath`, `--provider <providerId> --source <sourcePath>`. Take a `snippets[].messageIndex`. If that excerpt has `agent`, add `--agent <agent>` (as is) in step 3: its `messageIndex` counts in that subagent transcript, not in the session.
-3. `cc-switch-sessions show --session <sessionId> [--agent <agent>] --around <messageIndex> -n 0 --match <the same query>` reads that message, a tool call or result included (`"in":"tool"`); `-n 3` adds three on each side. Read on with `--from <nextFrom>` while `nextFrom` is present; `--tail -n 5` reads the end. Add `--tools` to also see the tool calls and failed results between the messages. `-n 0` needs `--around`.
+2. Pick an excerpt. Use `--session <sessionId>`, or `--provider <providerId> --source <sourcePath>` if the hit has a path. For subagents add `--agent <agent>`. For `"in":"tool"` add `--tools`, including when a message has both text and a call.
+3. `cc-switch-sessions show --session <sessionId> --around <messageIndex> --anchor <anchor> -n 0 --match <query>` verifies and reads that excerpt. On `not_found`, sync and search again. Use `-n 3` for context, `--from <nextFrom>` to continue or `--tail -n 5` for the end.
 
 With several words, hits come in three levels, closest first: no `level` (a message has the query as written), `"level":"message"` (a message has all the words), `"level":"session"` (the words are in different messages, perhaps unrelated: check the excerpts).
 
@@ -55,7 +55,7 @@ Empty optional fields are omitted, so test for presence. On failure stdout holds
 | `list` | `--provider <id>`, `--project <dir>`, `--since <time>`, `--until <time>`, `--limit <n>` (50), `--offset <k>`, `--refresh` |
 | `sync` | none. Rescans sessions and updates the content index. Run it on `index_not_built`. |
 | `search <query>` | the `list` filters, `--phrase`, `--in <text,tool,agent\|all>` (all), `--limit <n>` (20, at most 200), `--rank <recent\|bm25>`, `--session <id>`, `--exclude-session <id>`, `--snippets <n>` (3), `--snippet-chars <n>` (120), `--no-sync`, `--sync-timeout <s>` (10) |
-| `show` | `--session <id>` or `--provider <id> --source <path>`; `--agent <agent>`, `--tools`, `--around <i>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
+| `show` | `--session <id>` or `--provider <id> --source <path>`; `--agent <agent>`, `--tools`, `--around <i>`, `--anchor <anchor>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
 
 `<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or relative (`30m`, `24h`, `7d`, `2w`). `--provider`, `--in`, `--session` and `--exclude-session` repeat in `list`/`search` (single in `show`). `search` needs "message content search" on in CC Switch (Sessions page); it refreshes the index first when it can (`sync`, `stale`, `incomplete`). `show` reads the file directly.
 
@@ -117,6 +117,7 @@ In `list` (each of `sessions`), `search` (each of `hits`) and `show` (`session`)
 | `matchIn.tool`, `matchIn.agent` | number, optional | when greater than 0 | same | Matching messages in that scope. |
 | `hits[].snippets` | array | yes | yes | Excerpts; absent with `--snippets 0`. |
 | `snippets[].messageIndex` | number | yes | yes | Use with `show --around`. |
+| `snippets[].anchor` | string | yes | yes | Pass to `--anchor` to check the indexed content. |
 | `snippets[].role` | `"user"`, `"assistant"` or `"tool"` | yes | yes | Who wrote the message; `tool` for a tool result. |
 | `snippets[].in` | `"tool"` or `"agent"`, optional | when not `text` | same | Scope of the excerpt; absent for `text`. |
 | `snippets[].agent` | string, optional | when `in` is `agent` | same | The subagent transcript; `messageIndex` counts in it. |

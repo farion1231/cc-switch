@@ -30,7 +30,8 @@ use super::super::children;
 use super::super::meta::{self, MetaFilter};
 use super::super::model::SessionMessage;
 use super::super::search::{
-    first_match_char_offset, visible_message, IndexError, MessageRow, SearchScope,
+    first_match_char_offset, message_anchor, truncate_chars, visible_message, IndexError,
+    MessageRow, SearchScope, MAX_ROW_CHARS,
 };
 use super::super::tool_rows::tool_rows_with_source;
 use super::super::{content, load_validated, SessionMeta};
@@ -67,18 +68,27 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
     let messages = &transcript.messages;
     // 子代理转录只有正文（spec「设计 1」）
     let main_source = args.agent.is_none();
+    let tools = args.tools
+        || matches!(
+            &args.select,
+            ShowSelect::Around { anchor: Some(anchor), .. } if anchor.starts_with("tool-")
+        );
     let mut units = units(
         messages,
-        if args.tools && main_source {
+        if tools && main_source {
             tool_rows_with_source(messages, Some(&validated))
         } else {
             Vec::new()
         },
     );
     let total_messages = units.len();
-    if let ShowSelect::Around(around) = args.select {
-        if !args.tools && main_source {
-            insert_tool_centre(&mut units, messages, Some(&validated), around);
+    if let ShowSelect::Around {
+        index,
+        anchor: None,
+    } = args.select
+    {
+        if !tools && main_source {
+            insert_tool_centre(&mut units, messages, Some(&validated), index);
         }
     }
     let (start, end) = window(&units, args)?;
@@ -200,15 +210,49 @@ fn insert_tool_centre(
     );
 }
 
+/// 先校验原位置。转录被改写后只跟随唯一相同的索引行，不猜测重复内容的位置。
+fn anchored_center(
+    units: &[VisibleUnit],
+    index: usize,
+    anchor: &str,
+    agent: Option<&str>,
+) -> Result<usize, CliError> {
+    let matches = |unit: &VisibleUnit| {
+        unit.entries.iter().any(|entry| {
+            let scope = if agent.is_some() {
+                SearchScope::Agent
+            } else {
+                entry.scope.unwrap_or(SearchScope::Text)
+            };
+            let text = truncate_chars(&entry.text, MAX_ROW_CHARS);
+            message_anchor(scope, entry.role, agent, &text) == anchor
+        })
+    };
+    if let Ok(at) = units.binary_search_by_key(&index, |unit| unit.index) {
+        if matches(&units[at]) {
+            return Ok(at);
+        }
+    }
+    let mut candidates = units.iter().enumerate().filter(|(_, unit)| matches(unit));
+    match (candidates.next(), candidates.next()) {
+        (Some((at, _)), None) => Ok(at),
+        _ => Err(CliError::not_found(
+            "the search excerpt changed or is ambiguous; sync and search again",
+        )),
+    }
+}
+
 /// 要显示的区间 `[start, end)`（可见消息的下标）
 fn window(units: &[VisibleUnit], args: &ShowArgs) -> Result<(usize, usize), CliError> {
     match args.select {
-        ShowSelect::Around(around) => {
-            // 它之后（含它）最近的一条可见消息
-            let center = units.partition_point(|unit| unit.index < around);
+        ShowSelect::Around { index, ref anchor } => {
+            let center = match anchor {
+                Some(anchor) => anchored_center(units, index, anchor, args.agent.as_deref())?,
+                None => units.partition_point(|unit| unit.index < index),
+            };
             if center == units.len() {
                 return Err(CliError::not_found(format!(
-                    "no visible message at or after messageIndex {around}"
+                    "no visible message at or after messageIndex {index}"
                 )));
             }
             let start = center.saturating_sub(args.n);
