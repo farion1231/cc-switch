@@ -27,6 +27,7 @@ const modelFetchMocks = vi.hoisted(() => ({
   fetchCodexOauthModels: vi.fn(),
   fetchModelsForConfig: vi.fn(),
 }));
+const defaultRoutesMock = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/model-fetch")>();
@@ -95,7 +96,7 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
 
 vi.mock("@/lib/api/providers", () => ({
   providersApi: {
-    getClaudeDesktopDefaultRoutes: () => Promise.resolve([]),
+    getClaudeDesktopDefaultRoutes: () => defaultRoutesMock(),
   },
 }));
 
@@ -126,6 +127,8 @@ describe("ClaudeDesktopProviderForm", () => {
     toastMocks.success.mockReset();
     modelFetchMocks.fetchCodexOauthModels.mockReset();
     modelFetchMocks.fetchModelsForConfig.mockReset();
+    defaultRoutesMock.mockReset();
+    defaultRoutesMock.mockResolvedValue([]);
   });
 
   it("托管 OAuth 供应商也能获取模型并在映射行里选择（#8426）", async () => {
@@ -969,6 +972,120 @@ describe("ClaudeDesktopProviderForm", () => {
         maxEffort: "high",
       },
     });
+  });
+
+  it("编辑已有模型的名称时保留未设置的最大强度", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "old-model" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    fireEvent.change(screen.getByDisplayValue("old-model"), {
+      target: { value: "new-model" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes).toEqual({
+      "claude-sonnet-5": {
+        model: "new-model",
+        labelOverride: "new-model",
+      },
+    });
+  });
+
+  it("非 Anthropic 模型映射卡全空或全停用时在第一行阻止保存", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "OpenAI Proxy",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          apiFormat: "openai_chat",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "gpt-4o", enabled: false },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const save = screen.getByRole("button", { name: "保存" });
+    const [firstEnable] = screen.getAllByLabelText("启用");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      firstEnable.id,
+      "至少填写一个模型映射",
+    );
+
+    fireEvent.click(firstEnable);
+    const [firstModel] = screen.getAllByPlaceholderText("deepseek-flash");
+    fireEvent.change(firstModel, { target: { value: "" } });
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      firstModel.id,
+      "至少填写一个模型映射",
+    );
+  });
+
+  it("重新打开已保存的空映射直通卡时不回填 ANTHROPIC_MODEL", async () => {
+    defaultRoutesMock.mockResolvedValue([
+      {
+        routeId: "claude-sonnet-5",
+        envKey: "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        supports1m: true,
+      },
+    ]);
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Pass-Through Proxy",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+            ANTHROPIC_MODEL: "stale-model",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {},
+        },
+      },
+      onSubmit,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByPlaceholderText("deepseek-flash")).toHaveLength(4),
+    );
+    expect(screen.queryByDisplayValue("stale-model")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes).toEqual({});
   });
 
   it("a Copilot route can be set to the virtual model while other roles stay concrete, saving without strategy meta", async () => {

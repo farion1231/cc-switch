@@ -152,6 +152,32 @@ fn normalize_max_effort(value: Option<&str>) -> Option<String> {
         .then_some(trimmed)
 }
 
+/// 合并两条指向同一上游模型的档位的 `maxEffort`：任意一条未设上限时保持不设上限，
+/// 否则取更高的档位。
+pub(crate) fn merge_max_effort(lhs: &Option<String>, rhs: &Option<String>) -> Option<String> {
+    let (Some(a), Some(b)) = (lhs.as_deref(), rhs.as_deref()) else {
+        return None;
+    };
+    let rank = |level: &str| {
+        MAX_EFFORT_LEVELS
+            .iter()
+            .position(|candidate| *candidate == level)
+    };
+    match (rank(a), rank(b)) {
+        (Some(ra), Some(rb)) if rb > ra => Some(b.to_string()),
+        (Some(_), Some(_)) => Some(a.to_string()),
+        _ => None,
+    }
+}
+
+fn can_pass_through_without_routes(provider: &Provider) -> bool {
+    match ProviderKind::of(provider) {
+        Some(ProviderKind::GitHubCopilot) => true,
+        Some(ProviderKind::CodexOAuth | ProviderKind::XaiOAuth) => false,
+        None => provider_uses_anthropic_messages_format(provider),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InferenceModelSpec {
     name: String,
@@ -569,24 +595,12 @@ pub fn validate_proxy_provider(provider: &Provider) -> Result<(), AppError> {
     }
 
     let routes = proxy_model_routes(provider)?;
-    if routes.is_empty() {
-        // 没配映射时请求按原样直通，上游收到的是 Anthropic Messages 请求，所以仍要求这张卡
-        // 是原生 Anthropic 格式（地址和凭据在下面单独校验）。
-        if let Some(api_format) = provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.api_format.as_deref())
-        {
-            if !matches!(api_format, "" | "anthropic") {
-                return Err(AppError::localized(
-                    "claude_desktop.provider.api_format_unsupported",
-                    format!("Claude Desktop 第一阶段只支持原生 Anthropic Messages API（{api_format}）"),
-                    format!(
-                        "Claude Desktop phase 1 only supports native Anthropic Messages API ({api_format})"
-                    ),
-                ));
-            }
-        }
+    if routes.is_empty() && !can_pass_through_without_routes(provider) {
+        return Err(AppError::localized(
+            "claude_desktop.provider.pass_through_requires_anthropic",
+            "非 Anthropic 格式的供应商不支持直通，请至少启用一个模型映射",
+            "Non-Anthropic providers cannot pass through; enable at least one model mapping",
+        ));
     }
 
     if !has_proxy_base_url_and_key(provider) {
@@ -660,7 +674,7 @@ fn direct_inference_model_specs(provider: &Provider) -> Result<Vec<InferenceMode
     for (route_id, route) in routes {
         let supports_1m = route.supports_1m.unwrap_or(false);
         let route_id = route_id.trim();
-        if route_id.is_empty() {
+        if route_id.is_empty() || route.enabled == Some(false) {
             continue;
         }
         if !is_claude_safe_model_id(route_id) {
@@ -1312,7 +1326,7 @@ pub fn route_profile(
             name: model.id.clone(),
             label_override: Some(model.label.clone()),
             supports_1m: model.supports_1m,
-            max_effort: None,
+            max_effort: model.max_effort.clone(),
         }))
         .collect::<Vec<_>>();
     if model_specs.len() > MAX_INFERENCE_MODELS {
@@ -1478,8 +1492,9 @@ fn profile_with_inference_models(mut profile: Value, decision: &InferenceModelsD
 
 /// 区分磁盘上的 `inferenceModels` 哪些是我们写的、哪些是用户的。
 ///
-/// 有快照时逐条比：和快照一致的是我们的。没有快照（升级后第一次）才用还没提交的上一家重算；
-/// 整份对不上就不删。`claude-fable-ccs-*` 不在本次要写的列表里就去掉，退出聚合也不会把这个 id 发给上游。
+/// 有快照时逐条比：和快照一致的是我们的。没有快照（升级后第一次）才用还没提交的上一家重算
+/// （含升级前写进的默认四档列表）；整份对不上就不删。`claude-fable-ccs-*` 总是聚合生成的 id，
+/// 不会当成用户的列表暂存。
 fn reconcile_inference_models(
     db: &Database,
     paths: &ClaudeDesktopPaths,
@@ -1490,16 +1505,11 @@ fn reconcile_inference_models(
     let record = load_inference_models_record(db, &paths.device);
     let snapshot = record.owned;
     let previous_stash = record.user;
-    let incoming_names: Vec<String> = incoming_entries
-        .iter()
-        .flatten()
-        .map(inference_model_entry_name)
-        .collect();
 
     let mut user_from_disk = Vec::new();
     let mut dropped_owned = false;
     for entry in &disk_entries {
-        if stack_entry_not_in_incoming(entry, &incoming_names) {
+        if crate::mode::stack::is_desktop_stack_id(&inference_model_entry_name(entry)) {
             dropped_owned = true;
             continue;
         }
@@ -1514,16 +1524,19 @@ fn reconcile_inference_models(
     }
 
     if snapshot.is_none() && !disk_entries.is_empty() {
-        if let Some(recomputed) = recompute_previous_inference_models(db, paths) {
-            let kept: Vec<Value> = disk_entries
-                .iter()
-                .filter(|entry| !stack_entry_not_in_incoming(entry, &incoming_names))
-                .cloned()
-                .collect();
-            if !kept.is_empty() && kept == recomputed {
-                user_from_disk.clear();
-                dropped_owned = true;
-            }
+        let kept: Vec<Value> = disk_entries
+            .iter()
+            .filter(|entry| {
+                !crate::mode::stack::is_desktop_stack_id(&inference_model_entry_name(entry))
+            })
+            .cloned()
+            .collect();
+        if !kept.is_empty()
+            && recompute_previous_inference_models(db, paths)
+                .is_some_and(|candidates| candidates.contains(&kept))
+        {
+            user_from_disk.clear();
+            dropped_owned = true;
         }
     }
 
@@ -1560,12 +1573,6 @@ fn reconcile_inference_models(
         owned: None,
         stash,
     }
-}
-
-fn stack_entry_not_in_incoming(entry: &Value, incoming_names: &[String]) -> bool {
-    let name = inference_model_entry_name(entry);
-    crate::mode::stack::is_desktop_stack_id(&name)
-        && !incoming_names.iter().any(|item| item == &name)
 }
 
 fn inference_model_entry_name(entry: &Value) -> String {
@@ -1726,11 +1733,25 @@ fn clear_legacy_inference_model_settings(db: &Database) {
     }
 }
 
-/// 升级后还没有快照时，用还没提交的上一家重算它会写进菜单的列表。算不出就返回 `None`，调用方不删。
+/// 升级前 `<= v4.0.65` 在路由模式下给空映射直连卡写的默认四档模型列表。
+fn legacy_default_proxy_inference_models() -> Vec<Value> {
+    let mut routes: Vec<&str> = DEFAULT_PROXY_ROUTES
+        .iter()
+        .map(|route| route.route_id)
+        .collect();
+    routes.sort_by_key(|route_id| (claude_role_rank(route_id), *route_id));
+    routes
+        .into_iter()
+        .map(|route_id| Value::String(route_id.to_string()))
+        .collect()
+}
+
+/// 升级后还没有快照时，用还没提交的上一家重算它会写进菜单的非聚合模型列表。
+/// 算不出就返回 `None`，调用方不删。
 fn recompute_previous_inference_models(
     db: &Database,
     paths: &ClaudeDesktopPaths,
-) -> Option<Vec<Value>> {
+) -> Option<Vec<Vec<Value>>> {
     let mode =
         crate::mode::state::mode_state(&paths.device, AppType::ClaudeDesktop.as_str()).ok()?;
     let provider = if mode.is_proxy() {
@@ -1744,7 +1765,7 @@ fn recompute_previous_inference_models(
             .flatten()?
     };
     if is_official_provider(&provider) {
-        return Some(Vec::new());
+        return Some(vec![Vec::new()]);
     }
     let mut specs = if mode.is_proxy() {
         proxy_model_routes(&provider)
@@ -1760,42 +1781,21 @@ fn recompute_previous_inference_models(
     } else {
         direct_inference_model_specs(&provider).ok()?
     };
-    if mode.is_proxy() {
-        if let Ok(stack) = crate::mode::state::stack(&paths.device, AppType::ClaudeDesktop.as_str())
-        {
-            if stack.enabled {
-                specs.extend(stack_inference_specs(db, &stack));
-            }
-        }
-    }
     if specs.len() > MAX_INFERENCE_MODELS {
         specs.truncate(MAX_INFERENCE_MODELS);
     }
-    Some(specs.iter().map(inference_model_json).collect())
-}
-
-fn stack_inference_specs(
-    db: &Database,
-    stack: &crate::mode::state::StackState,
-) -> Vec<InferenceModelSpec> {
-    let mut specs = Vec::new();
-    for member_id in &stack.members {
-        let Ok(Some(provider)) = db.get_provider_by_id(member_id, &AppType::ClaudeDesktop) else {
-            continue;
-        };
-        let Some(key) = stack.key_of(member_id) else {
-            continue;
-        };
-        for model in crate::mode::stack::desktop_models(key, &provider) {
-            specs.push(InferenceModelSpec {
-                name: model.id,
-                label_override: Some(model.label),
-                supports_1m: model.supports_1m,
-                max_effort: None,
-            });
-        }
+    let mut candidates = vec![specs.iter().map(inference_model_json).collect()];
+    if mode.is_proxy()
+        && !is_official_provider(&provider)
+        && !needs_routing(&provider)
+        && provider
+            .meta
+            .as_ref()
+            .is_none_or(|meta| meta.claude_desktop_model_routes.is_empty())
+    {
+        candidates.push(legacy_default_proxy_inference_models());
     }
-    specs
+    Some(candidates)
 }
 
 /// Desktop 的几个文件作为一次操作写入，`target`（直连指针、模式状态）在文件都写完之后
@@ -4102,6 +4102,145 @@ mod tests {
             profile["inferenceModels"],
             json!([{ "name": "claude-sonnet-4-6", "labelOverride": "Mine" }])
         );
+    }
+
+    #[test]
+    fn claude_desktop_upgrade_clears_legacy_default_four_tier_list() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let native = direct_provider("native");
+        db.save_provider(&AppType::ClaudeDesktop, &native)
+            .expect("save native");
+        operation::commit_target(
+            &db,
+            &paths.device,
+            AppType::ClaudeDesktop.as_str(),
+            &PendingTarget::mode(state::ModeState {
+                mode: Some(state::Mode::Proxy),
+                attached: true,
+                proxy_route: Some(native.id.clone()),
+                contract: None,
+            }),
+        )
+        .expect("seed proxy mode");
+
+        fs::create_dir_all(&paths.config_library_path).expect("config library dir");
+        write_json_file(
+            &paths.profile_path,
+            &json!({
+                "inferenceProvider": "gateway",
+                "inferenceModels": [
+                    "claude-sonnet-5",
+                    "claude-opus-5",
+                    "claude-fable-5",
+                    "claude-haiku-4-5"
+                ]
+            }),
+        )
+        .expect("seed legacy profile");
+
+        apply_provider_to_paths(&db, &native, &paths).expect("apply native");
+        let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert!(profile.get("inferenceModels").is_none(), "{profile}");
+        let record = load_inference_models_record(&db, &paths.device);
+        assert!(record.user.is_empty(), "{record:?}");
+    }
+
+    #[test]
+    fn claude_desktop_upgrade_in_stack_mode_does_not_stash_owned_or_stack_entries() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let mut route_card = proxy_provider("route");
+        let route_meta = route_card.meta.as_mut().expect("meta");
+        route_meta.api_format = Some("anthropic".to_string());
+        route_meta.claude_desktop_model_routes = std::collections::HashMap::from([(
+            "claude-sonnet-5".to_string(),
+            ClaudeDesktopModelRoute {
+                model: "upstream-sonnet".to_string(),
+                label_override: None,
+                supports_1m: None,
+                max_effort: None,
+                enabled: None,
+            },
+        )]);
+        db.save_provider(&AppType::ClaudeDesktop, &route_card)
+            .expect("save route card");
+        operation::commit_target(
+            &db,
+            &paths.device,
+            AppType::ClaudeDesktop.as_str(),
+            &PendingTarget::mode(state::ModeState {
+                mode: Some(state::Mode::Proxy),
+                attached: true,
+                proxy_route: Some(route_card.id.clone()),
+                contract: None,
+            }),
+        )
+        .expect("seed proxy mode");
+
+        fs::create_dir_all(&paths.config_library_path).expect("config library dir");
+        write_json_file(
+            &paths.profile_path,
+            &json!({
+                "inferenceProvider": "gateway",
+                "inferenceModels": [
+                    "claude-sonnet-5",
+                    { "name": "claude-fable-ccs-473908", "labelOverride": "Other / Model" }
+                ]
+            }),
+        )
+        .expect("seed stack profile");
+
+        let stack = vec![DesktopStackModel {
+            id: "claude-fable-ccs-473908".to_string(),
+            upstream: "other-model".to_string(),
+            label: "Other / Model".to_string(),
+            provider_name: "Other".to_string(),
+            supports_1m: false,
+            max_effort: Some("high".to_string()),
+        }];
+        let profile =
+            route_profile(&db, &route_card, "http://127.0.0.1:15721", &stack).expect("profile");
+        run_at_paths(
+            &db,
+            &paths,
+            state::op::APPLY,
+            Some(DesktopTarget::Profile(&profile)),
+            PendingTarget::default(),
+        )
+        .expect("reapply stack profile");
+
+        let record = load_inference_models_record(&db, &paths.device);
+        assert!(record.user.is_empty(), "{record:?}");
+        let on_disk: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert_eq!(on_disk["inferenceModels"][1]["maxEffort"], json!("high"));
+    }
+
+    #[test]
+    fn claude_desktop_pass_through_checks_provider_kind_and_legacy_api_format() {
+        let mut legacy = direct_provider("legacy-openai");
+        legacy.meta.as_mut().expect("meta").api_format = None;
+        legacy.settings_config["api_format"] = json!("openai_chat");
+        validate_proxy_provider(&legacy)
+            .expect_err("settings_config api_format must block pass-through");
+
+        for kind in ["codex_oauth", "xai_oauth"] {
+            let mut oauth = direct_provider(kind);
+            let meta = oauth.meta.as_mut().expect("meta");
+            meta.provider_type = Some(kind.to_string());
+            meta.claude_desktop_mode = Some(ClaudeDesktopMode::Proxy);
+            meta.api_format = Some("anthropic".to_string());
+            validate_proxy_provider(&oauth).expect_err("OAuth card cannot pass through");
+        }
+
+        let mut copilot = direct_provider("github_copilot");
+        let meta = copilot.meta.as_mut().expect("meta");
+        meta.provider_type = Some("github_copilot".to_string());
+        meta.claude_desktop_mode = Some(ClaudeDesktopMode::Proxy);
+        meta.api_format = Some("openai_chat".to_string());
+        validate_proxy_provider(&copilot).expect("Copilot normalizes Claude model names");
     }
 
     #[test]

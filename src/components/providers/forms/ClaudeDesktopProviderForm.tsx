@@ -36,7 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { BasicFormFields } from "./BasicFormFields";
+import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
@@ -191,6 +191,8 @@ type RouteRowValues = Omit<RouteRow, "rowId">;
 const MODEL_MODE_FIELD = "claude-desktop-model-mode";
 const BILLING_MULTIPLIER_FIELD = "claude-desktop-billing-multiplier";
 const routeField = (row: RouteRow) => `claude-desktop-route-${row.rowId}`;
+const routeEnabledField = (row: RouteRow) =>
+  `claude-desktop-route-enabled-${row.rowId}`;
 type RouteRole = ClaudeDesktopRoleId;
 
 const CLAUDE_ROUTE_PREFIX = "claude-";
@@ -452,13 +454,18 @@ export function ClaudeDesktopProviderForm({
     queryKey: ["claudeDesktopDefaultRoutes"],
     queryFn: () => providersApi.getClaudeDesktopDefaultRoutes(),
   });
+  const hasSavedProxyRoutes =
+    initialMode === "proxy" &&
+    initialData?.meta?.claudeDesktopModelRoutes !== undefined;
   const defaultProxyRouteRows = useMemo(
     () =>
       defaultRouteRows(
         defaultRoutes,
-        envString(initialData?.settingsConfig, "ANTHROPIC_MODEL"),
+        hasSavedProxyRoutes
+          ? ""
+          : envString(initialData?.settingsConfig, "ANTHROPIC_MODEL"),
       ),
-    [defaultRoutes, initialData?.settingsConfig],
+    [defaultRoutes, hasSavedProxyRoutes, initialData?.settingsConfig],
   );
 
   const defaultValues: ProviderFormData = useMemo(
@@ -536,11 +543,42 @@ export function ClaudeDesktopProviderForm({
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
+  // Gemini format takes precedence in backend auth detection. Clear it only
+  // when saving Copilot, keeping the local selection if the URL changes back.
+  const savedApiFormat =
+    usesAutomaticCopilotFormat && apiFormat === "gemini_native"
+      ? "anthropic"
+      : apiFormat;
+  const canPassThrough =
+    usesAutomaticCopilotFormat ||
+    (activeProviderType !== "codex_oauth" &&
+      activeProviderType !== "xai_oauth" &&
+      savedApiFormat === "anthropic");
+
   // 直连：填了的行都要是 Claude Desktop 认的模型名，重复的行保存时会合成一条；
-  // 模型映射：允许全留空或全停用（交由上游按模型名直通），不做非空拦截。
+  // 模型映射：允许直通的卡可留空或全停用，其余卡至少启用一档。
   const routeIssues = (): FormIssue[] => {
     if (needsModelMapping) {
-      return [];
+      if (canPassThrough) {
+        return [];
+      }
+      if (routes.some((route) => route.enabled && route.model.trim())) {
+        return [];
+      }
+      const firstEnabled = routes.find((route) => route.enabled);
+      const field = firstEnabled
+        ? routeField(firstEnabled)
+        : routes[0]
+          ? routeEnabledField(routes[0])
+          : MODEL_MODE_FIELD;
+      return [
+        {
+          field,
+          message: t("claudeDesktop.routesRequired", {
+            defaultValue: "至少填写一个模型映射",
+          }),
+        },
+      ];
     }
     const seen = new Set<string>();
     return routes.flatMap((row): FormIssue[] => {
@@ -725,10 +763,16 @@ export function ClaudeDesktopProviderForm({
         const labelFollowsModel = label
           ? label === row.model.trim()
           : fillEmptyLabel;
+        const fillDefaultMaxEffort =
+          effectiveMode === "proxy" &&
+          !row.model.trim() &&
+          Boolean(model.trim()) &&
+          !row.maxEffort;
         return {
           ...row,
           model,
           labelOverride: labelFollowsModel ? model : row.labelOverride,
+          maxEffort: fillDefaultMaxEffort ? DEFAULT_MAX_EFFORT : row.maxEffort,
         };
       }),
     );
@@ -1081,12 +1125,6 @@ export function ClaudeDesktopProviderForm({
       return acc;
     }, {});
 
-    // Gemini format takes precedence in backend auth detection. Clear it only
-    // when saving Copilot, keeping the local selection if the URL changes back.
-    const savedApiFormat =
-      usesAutomaticCopilotFormat && apiFormat === "gemini_native"
-        ? "anthropic"
-        : apiFormat;
     const meta: ProviderMeta = {
       ...(initialData?.meta ?? {}),
       claudeDesktopMode: effectiveMode,
@@ -1431,7 +1469,11 @@ export function ClaudeDesktopProviderForm({
                   <div className="space-y-3">
                     <div className="space-y-1 border-t border-border pt-4">
                       <div className="flex items-center justify-between">
-                        <Label>
+                        <Label
+                          className={
+                            !canPassThrough ? REQUIRED_LABEL : undefined
+                          }
+                        >
                           {t("claudeDesktop.routeMapTitle", {
                             defaultValue: "模型映射",
                           })}
@@ -1460,6 +1502,10 @@ export function ClaudeDesktopProviderForm({
                             "为 Sonnet、Opus、Fable、Haiku 各档分别填写实际请求模型；取消勾选或留空的档不写进映射。最大强度是该模型允许的最高努力程度，更高档位在 Claude Desktop 里会被隐藏。",
                         })}
                       </p>
+                      <FieldError
+                        field={MODEL_MODE_FIELD}
+                        message={errorFor(MODEL_MODE_FIELD)}
+                      />
                     </div>
 
                     <div className="hidden grid-cols-[52px_104px_1fr_1fr_140px_104px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
@@ -1519,6 +1565,11 @@ export function ClaudeDesktopProviderForm({
                         >
                           <label className="flex h-9 items-center justify-center">
                             <Checkbox
+                              id={routeEnabledField(route)}
+                              {...fieldErrorProps(
+                                routeEnabledField(route),
+                                errorFor(routeEnabledField(route)),
+                              )}
                               checked={route.enabled}
                               onCheckedChange={(checked) =>
                                 updateRoute(index, {
@@ -1547,17 +1598,15 @@ export function ClaudeDesktopProviderForm({
                             <div className="flex gap-1">
                               <ImeSafeInput
                                 id={routeField(route)}
+                                {...fieldErrorProps(
+                                  routeField(route),
+                                  errorFor(routeField(route)),
+                                )}
                                 value={route.model}
                                 disabled={!route.enabled}
-                                onValueChange={(next) => {
-                                  updateRouteModel(index, next);
-                                  // 第一次填模型时把最大强度预选成高强度，用户可以再改。
-                                  if (next && !route.maxEffort) {
-                                    updateRoute(index, {
-                                      maxEffort: DEFAULT_MAX_EFFORT,
-                                    });
-                                  }
-                                }}
+                                onValueChange={(next) =>
+                                  updateRouteModel(index, next)
+                                }
                                 placeholder="deepseek-flash"
                                 className="flex-1"
                               />
@@ -1568,15 +1617,18 @@ export function ClaudeDesktopProviderForm({
                                   onSelect={(id) => {
                                     if (!route.enabled) return;
                                     updateRouteModel(index, id, true);
-                                    if (!route.maxEffort) {
-                                      updateRoute(index, {
-                                        maxEffort: DEFAULT_MAX_EFFORT,
-                                      });
-                                    }
                                   }}
                                 />
                               )}
                             </div>
+                            <FieldError
+                              field={routeField(route)}
+                              message={errorFor(routeField(route))}
+                            />
+                            <FieldError
+                              field={routeEnabledField(route)}
+                              message={errorFor(routeEnabledField(route))}
+                            />
                           </div>
                           <Select
                             value={route.maxEffort || NO_MAX_EFFORT}
