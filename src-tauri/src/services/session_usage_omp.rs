@@ -33,6 +33,7 @@ pub(crate) const OMP: Flavor = Flavor {
     // Oh My Pi's subagents (its `task` tool) keep their own session files;
     // Pi's official `subagent` example extension contract is Pi-only.
     subagent_tool_results: false,
+    step_auto_clm_usage: false,
     session_files,
 };
 
@@ -131,14 +132,20 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            let rows: Vec<(String, i64, i64, String)> = conn
+            let rows: Vec<(String, i64, i64, String, Option<i64>)> = conn
                 .prepare(
-                    "SELECT app_type, input_tokens, latency_ms, total_cost_usd
+                    "SELECT app_type, input_tokens, latency_ms, total_cost_usd, first_token_ms
                      FROM proxy_request_logs WHERE data_source = 'omp_session'
                      ORDER BY created_at",
                 )?
                 .query_map([], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
                 })?
                 .collect::<Result<_, _>>()?;
             assert_eq!(rows.len(), 4);
@@ -156,6 +163,8 @@ mod tests {
             );
             // Oh My Pi records the measured generation time itself.
             assert_eq!(rows[0].2, 6744);
+            assert_eq!(rows[0].4, Some(6193));
+            assert_eq!(rows[1].4, None);
 
             let aborted: (i64, String) = conn.query_row(
                 "SELECT status_code, error_message FROM proxy_request_logs

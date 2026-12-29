@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode ve Qoder CLI için Hepsi Bir Arada Yönetici
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code için Hepsi Bir Arada Yönetici
 
 **API sağlayıcılarını tek tıkla değiştirin; MCP, Skills ve Prompts'u tek yerden yönetin — JSON / TOML / YAML yapılandırma dosyalarını elle düzenlemeye son.**
 
@@ -90,18 +90,23 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için LAYSO AI'a teşekkürler! LAYSO AI; Claude Code, Codex, Gemini, DeepSeek, Kimi ve GLM dahil 100'den fazla popüler yapay zeka modelini destekleyen, yüksek kararlılığa sahip ve uygun maliyetli bir yapay zeka API sağlayıcısıdır. GPT 0,025x çarpandan, Çin modelleri resmi fiyatın %25'inden başlar; GPT bağlamı için ek 2 kat ücretlendirme yoktur. Kurumsal özel hat, akıllı yönlendirme ve fatura hizmeti de sunulur. LAYSO AI, CC Switch kullanıcılarına özel bir avantaj sağlar: <a href="https://www.layso.ai/?aff=ccswitch">Bu bağlantı</a> üzerinden kaydolan yeni kullanıcılar, ilk yüklemelerinin ödemesinde <strong>"ccswitch"</strong> promosyon kodunu girerek %10 indirim kazanır!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için ModelGo'ya teşekkürler! ModelGo, tek noktadan hizmet veren bir yapay zeka model toplama platformudur. Tek bir API anahtarıyla Claude, GPT, Gemini, DeepSeek ve diğer popüler modellerin yanı sıra görsel, ses ve video modellerine de erişirsiniz. OpenAI ve Anthropic protokolleriyle uyumludur; Claude Code, Codex ve Cursor gibi araçlara sorunsuz bağlanır. %99,99 hizmet erişilebilirliği ve 7/24 teknik destek sunar. Her çağrının ücreti tek tek görüntülenebilir; görsel bir gösterge paneli ile bütçe ve harcama limiti yönetimi de vardır. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">Bu bağlantı</a> üzerinden kaydolun, en yeni DeepSeek V4.1 Flash'ı (1214 sürümü) %50 indirimle kullanın ve ilk yüklemenizde 25 $'a varan bonus kazanın!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için GrooRoute Pro'ya teşekkürler! GrooRoute Pro; OpenAI, Claude, DeepSeek ve diğer ana akım modellere erişim sunan, güvenilir ve akıcı bir yapay zeka API aktarma platformudur. Yurt dışı sunucularda çalışır, kendi fiyat çarpanı kademenizi seçmenize olanak tanır ve kullandıkça öde ile abonelik planlarını birlikte sunar; böylece size en uygun şekilde kullanabilirsiniz — kararlı rotalar ve hızlı yanıtlar her türlü yapay zeka yeteneğini çağırmayı kolaylaştırır. CC Switch kullanıcılarına özel avantaj: <a href="https://grooroute.pro/sign-up?aff=qqm9">bu bağlantıdan</a> kayıt olarak ¥5 ücretsiz deneme kredisi kazanın!</td>
+<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
 </tr>
 
 <tr>
@@ -144,11 +149,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için RunAPI'ye teşekkürler! RunAPI, yüksek performanslı ve güvenilir bir yapay zeka model API ağ geçididir — tek bir API anahtarıyla OpenAI, Claude, Gemini, DeepSeek ve Grok dahil 150'den fazla ana akım modele erişirsiniz; fiyatlar resmi oranın %10'u kadar düşük, kararlılık ise mükemmeldir. Claude Code, OpenClaw ve diğer araçlarla sorunsuz çalışır. CC Switch kullanıcılarına özel avantaj: <a href="https://runapi.site/register?aff=iOKB">bu bağlantıdan</a> kayıt olun ve ilk yüklemenizde %10 indirimden yararlanın!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için OspreyAI'ye teşekkürler! ACS OspreyAI, geliştiriciler ve işletmeler için tek durak bir çoklu model API platformudur. Tek bir API anahtarı; Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişim sağlar. Platform; OpenAI, Anthropic ve diğer ana akım API protokolleriyle uyumludur ve Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zeka araçlarıyla çalışır. Uluslararası modeller resmi fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik yüklemeler, birleşik faturalandırma, kullanım takibi ve esnek model değiştirme, onu yapay zeka uygulaması geliştirme, içerik üretimi ve otomatik iş akışları için uygun kılar. <a href="https://open.ospreyai.cn">Bu bağlantıdan</a> hesap oluşturarak indirim kazanın ve Çin ile dünyanın önde gelen modellerine hızla bağlanın.</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code, Codex ve Gemini CLI gibi yapay zeka kodlama araçlarının her biri
 
 **CC Switch** bunların hepsini tek bir masaüstü uygulamasında toplar: bir hazır ayar seçin, anahtarınızı girin ve tek tıkla geçin. Geçiş yalnızca bağlantı ayrıntılarını — uç nokta, anahtar ve model — değiştirir; böylece eklentileriniz, hook'larınız, MCP'leriniz ve kendi eklediğiniz yorumlar olduğu gibi kalır.
 
-- **Tek Uygulama, On Dokuz Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode ve Qoder CLI
+- **Tek Uygulama, Yirmi Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code
 - **Elle Düzenlemeye Son** — AWS Bedrock, NVIDIA NIM ve topluluk aktarma hizmetleri dahil 90'dan fazla sağlayıcı hazır ayarı
 - **Doğrudan, Yönlendirme veya Birleştirme — Seçim Sizin** — Doğrudan, aracı doğrudan sağlayıcıya bağlar; Yönlendirme, istekleri makineniz üzerinden iletir, API biçimlerini dönüştürür ve otomatik yük devri yapar; böylece Claude Code'da GPT'yi, Codex'te Claude'u kullanabilirsiniz; Birleştirme ise birden fazla sağlayıcının modellerini Claude Code, Claude Desktop, Codex veya Antigravity'de tek bir model listesine koyar ve her istek seçtiğiniz modelin sağlayıcısına gider
 - **Merkezi MCP, Skills ve İstemler** — MCP sunucularını ve Skills'i bir kez ekleyin, ardından hangi araçlarla eşitleneceğini seçin; istemler her araç için ayrı ayrı tutulur
@@ -336,9 +336,9 @@ En son Linux derlemesini [Releases](../../releases) sayfasından indirin:
 - **Skills**: Kenar çubuğunda "Skills"e tıklayın → "Becerileri Keşfedin" → skills.sh'de arama yapın veya GitHub depolarına göz atın → Desteklenen araçlara tek tıkla kurun
 - **Projeler**: Önce "Ayarlar → Genel"de "Proje değiştiriciyi göster"i açın, ardından Claude Code, Claude Desktop veya Codex sayfasında üstteki proje değiştiriciyi açın → Mevcut yapılandırmayı kaydetmek için "Yeni proje"; daha sonra tüm kurulumu bir anda değiştirmek için değiştiriciden seçin
 - **Oturumlar**: Kenar çubuğunda "Oturumlar"a tıklayın → Konuşma geçmişine göz atın ve arayın, okuma görünümünü açın veya her aracın oturumlarını geri yükleyin
-- **Hesaplar**: GitHub Copilot, ChatGPT, xAI (Grok) ve Kimi Code hesaplarında oturum açmak ve aboneliklerinizi sağlayıcı olarak kullanmak için kenar çubuğunda "Hesaplar"a tıklayın. Kimi Code, her biri ayrı kimlik bilgilerine ve yerel bir sağlayıcıya sahip birden fazla resmi hesabı destekler; ilk giriş Kimi'nin yerel varsayılan kimlik bilgisi yuvasını kullanır. Oturum açma, yeniden kimlik doğrulama ve oturum kapatmayı buradan yönetin. Yerel yapılandırmada hâlâ bulunan resmi Kimi OAuth düğümleri sağlayıcı sayfasında korunur; kayıtlı profiller, yerel düğümleri kaldırıldıktan sonra silinebilir.
+- **Hesaplar**: Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy ve Qoder hesaplarındaki oturumları yönetmek ve aboneliklerinizi sağlayıcı olarak kullanmak için kenar çubuğunda "Hesaplar"a tıklayın. Kimi Code, her biri ayrı kimlik bilgilerine ve yerel bir sağlayıcıya sahip birden fazla resmi hesabı destekler; ilk giriş Kimi'nin yerel varsayılan kimlik bilgisi yuvasını kullanır. Oturum açma, yeniden kimlik doğrulama ve oturum kapatmayı buradan yönetin. Yerel yapılandırmada hâlâ bulunan resmi Kimi OAuth düğümleri sağlayıcı sayfasında korunur; kayıtlı profiller, yerel düğümleri kaldırıldıktan sonra silinebilir.
 
-> **Not**: İlk açılışta CC Switch, mevcut Claude Code, Codex, Gemini CLI ve Grok Build yapılandırmanızı `default` adlı bir sağlayıcı olarak otomatik içe aktarır ve bu araçların ile Claude Desktop'ın her biri için bir resmi sağlayıcı ekler; böylece yapılandırdığınız hiçbir şey kaybolmaz.
+> **Not**: İlk açılışta CC Switch, mevcut Claude Code, Codex, Gemini CLI, Grok Build ve Antigravity yapılandırmanızı `default` adlı bir sağlayıcı olarak otomatik içe aktarır ve bu araçların ile Claude Desktop'ın her biri için bir resmi sağlayıcı ekler; böylece yapılandırdığınız hiçbir şey kaybolmaz.
 
 Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri ve daha fazlasını kapsayan, her özelliğe ilişkin ayrıntılı kılavuzlar için **[Kullanım Kılavuzu](docs/user-manual/en/README.md)**'na göz atın.
 
@@ -369,6 +369,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 | CodeBuddy CLI | Birlikte | – | – | Ekle | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Geçiş**: aynı anda yalnızca bir sağlayıcı etkindir; **Birlikte**: birden fazla sağlayıcı aynı anda aracın kendi yapılandırmasına yazılır ve birini aracın içinden seçersiniz. GitHub Copilot CLI'nin kendi modelini getir (BYOK) kartları birlikte yaşar, resmi giriş kartı ise yalnızca terminal açar: kart aracın yapılandırmasına yazmaz, karttan açılan terminal aracı bu kartla başlatır.
 - **Yerel Yönlendirme**: CC Switch istekleri makinenizde iletir ve API biçimlerini dönüştürür; aşağıdaki [Yerel Yönlendirme ve Yük Devretme](#yerel-yönlendirme-ve-yük-devretme) bölümüne bakın. Claude Desktop'ın da Doğrudan ve Yönlendirme modları vardır ve aynı yerel yönlendirmeden geçer, ancak yük devri yapılmaz; "Model Eşleme" sağlayıcıları (Claude dışı modeller) yalnızca Yönlendirme modunda çalışır.
@@ -383,14 +384,14 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 - **90'dan fazla sağlayıcı hazır ayarı** — Bir hazır ayar seçip anahtarınızı girerek sağlayıcı ekleyin veya özel bir yapılandırma oluşturun. Ekleme paneli ad (Çince adlar dahil) ve alan adına göre aramaya izin verir; bir sağlayıcının farklı planları ve bölgeleri tek satırda birleştirilir
 - **Yalnızca anahtar alanlar** — Geçiş yalnızca uç nokta, anahtar ve model gibi bağlantı ayrıntılarını değiştirir; eklentiler, hook'lar, MCP, kendi eklediğiniz ayarlar ve yorumlar olduğu gibi kalır. Düzenleyici, geçişten sonra yapılandırma dosyasının nasıl görüneceğini gösterir ve CC Switch her yapılandırma dosyasını ilk kez yeniden yazmadan önce otomatik yedekler
 - **Projeler** — Claude Code'un veya Codex'in mevcut sağlayıcı, MCP, Skills ve istem dosyalarını bir proje olarak kaydedin (Claude Desktop için yalnızca sağlayıcı kaydedilir), ardından sayfanın üstündeki proje değiştiriciden veya tepsiden tüm kurulumu tek tıkla değiştirin; başka bir projeye geçtiğinizde mevcut durum otomatik olarak önceki projeye geri kaydedilir. Proje değiştirici varsayılan olarak gizlidir; "Ayarlar → Genel"de "Proje değiştiriciyi göster"i açın
-- **Hesaplar (Beta)** — Kenar çubuğundaki "Hesaplar"da birden fazla GitHub Copilot, ChatGPT ve xAI (Grok) hesabında oturum açın ve bu abonelikleri Claude Code, Claude Desktop ve Codex'te sağlayıcı olarak kullanın (Codex'in OpenAI Official'ı dışındakilerin tümü Yönlendirme modunda kullanılmalıdır). Bir aboneliği resmi istemci dışında kullanmak sağlayıcının hizmet şartlarını ihlal edebilir; riski kendiniz değerlendirin
+- **Hesaplar (Beta)** — Kenar çubuğundaki "Hesaplar"da birden fazla Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy ve Qoder hesabında ve DeepSeek Harness resmî hesabında (tek hesap) oturum açın ve bu abonelikleri sağlayıcı olarak kullanın (Claude Code, Claude Desktop ve Codex'te ters vekil olarak kullanılan Copilot, Codex OAuth ve xAI OAuth kartları Yönlendirme modunda kullanılmalıdır). Bir aboneliği resmi istemci dışında kullanmak sağlayıcının hizmet şartlarını ihlal edebilir; riski kendiniz değerlendirin
 - **Claude Desktop için üçüncü taraf sağlayıcılar** — Anthropic uyumlu uç noktalara doğrudan bağlanın; Claude olmayan modeller için "Model Eşleme"yi seçerek Sonnet, Opus ve Haiku gibi katmanları yerel yönlendirme üzerinden sağlayıcının gerçek modellerine eşleyin
 - **Evrensel sağlayıcılar** — Tek bir yapılandırma Claude Code, Codex ve Gemini CLI ile eşitlenir
 - Tek tıkla geçiş, sistem tepsisinden hızlı geçiş (geçiş modundaki araçlar sağlayıcı değiştirir, birlikte yaşama modundaki araçlar sağlayıcı ekler), sürükle-bırak sıralama, içe/dışa aktarma
 
 ### Yerel Yönlendirme ve Yük Devretme
 
-- **API biçimi dönüştürme** — Yerel yönlendirme, istekleri Anthropic Messages, OpenAI Chat Completions, OpenAI Responses ve Gemini Native arasında dönüştürür: Claude Code ve Claude Desktop, OpenAI veya Gemini biçimli sağlayıcıları; Codex ve Grok Build ise Chat Completions veya Anthropic Messages sağlayıcılarını kullanabilir
+- **API biçimi dönüştürme** — Yerel yönlendirme, istekleri Anthropic Messages, OpenAI Chat Completions, OpenAI Responses ve Gemini Native arasında dönüştürür: Claude Code ve Claude Desktop, OpenAI veya Gemini biçimli sağlayıcıları; Codex ve Grok Build ise Chat Completions, Anthropic Messages veya Gemini Native sağlayıcılarını kullanabilir
 - **Araç başına anahtar** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build ve Antigravity ayrı ayrı Yönlendirme moduna girebilir: sayfanın üstündeki "Yönlendirme" sekmesinde "Yönlendirmeyi başlat"a tıklayın. Yönlendirme modunda sağlayıcı değiştirmek sonraki istekler için hemen geçerli olur (geçiş modeli değiştiriyorsa Codex, Gemini CLI ve Grok Build'in yine de yeniden başlatılması gerekebilir; Claude Desktop ve Antigravity masaüstü uygulaması yeni model listesini görmek için yeniden başlatılmalıdır). CC Switch'ten çıktığınızda önce doğrudan yapılandırmayı geri yazar ve bir sonraki açılışta yeniden bağlanır (Claude Desktop hariç: yapılandırmasını yalnızca açılışta okuduğu için yönlendirme yapılandırması yerinde kalır; kullandığınız sürece CC Switch'i açık tutun)
 - **Otomatik yük devri** — Her araç için bir yük devri kuyruğu yapılandırın (Claude Desktop hariç); bir istek başarısız olduğunda CC Switch otomatik olarak kuyruktaki sonraki sağlayıcıya geçer; devre kesici ve sağlayıcı sağlık izleme ile desteklenir
 - **Düzeltici** — Bazı yukarı akışların işleyemediği belirli istekleri otomatik düzeltir (ör. Thinking imzaları veya görseller desteklenmediğinde geri dönüş)
@@ -417,7 +418,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 
 - **Kullanım panosu** — Yerel yönlendirme olmadan çalışır: varsayılan olarak her aracın yerel oturum günlüklerini otomatik tarar ve istekleri, token'ları, önbellek isabet oranını, çıktı hızını ve harcamayı sağlayıcı ve model bazında; trend grafikleri, tüm yılı kapsayan ısı haritası ve istek başına günlüklerle izler
 - **Kotalar ve bakiyeler** — Sağlayıcı kartları ve tepsi, kalanı ve sıfırlanma geri sayımını gösterir, ör. "5h 94% left": resmi abonelik kotaları (Claude, ChatGPT, Gemini, SuperGrok), Coding Plan 5 saatlik / haftalık / aylık kotaları (Kimi, Zhipu GLM, MiniMax, Volcengine Ark vb.) ve hesap bakiyeleri (DeepSeek, OpenRouter, SiliconFlow vb.); bazıları önce sağlayıcı kartındaki "Kullanım sorgusunu yapılandırma" ile açılmalıdır, diğer sağlayıcılar için özel bir kullanım betiği yazabilirsiniz. ChatGPT abonelikleri ayrıca kalan limit sıfırlamalarını ve Codex Credits bakiyesini gösterir
-- **Özel fiyatlandırma** — Model başına fiyat belirleyin veya models.dev'den içe aktarın
+- **Özel fiyatlandırma** — Model başına fiyat belirleyin veya models.dev veya modelinfo.dev'den içe aktarın
 
 ### Oturum Yöneticisi ve Çalışma Alanı
 
@@ -439,7 +440,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 <details>
 <summary><strong>CC Switch hangi yapay zeka araçlarını destekliyor?</strong></summary>
 
-CC Switch on dokuz aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
+CC Switch yirmi aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
 
 </details>
 
@@ -473,7 +474,7 @@ Claude Code etkilenmez: birleştirilmiş modellerdeki değişiklikler hemen geç
 <details>
 <summary><strong>Sağlayıcı değiştirmek eklentilerimi, hook'larımı veya diğer ayarlarımı değiştirir mi?</strong></summary>
 
-Hayır. Claude Code, Codex, Gemini CLI, Grok Build veya Antigravity için sağlayıcı değiştirdiğinizde CC Switch yapılandırma dosyasında yalnızca **anahtar alanları** değiştirir: uç nokta, anahtar, model adı ve API protokolü (ayrıca Codex için akıl yürütme düzeyi ve Gemini CLI için kimlik doğrulama yöntemi) ile sağlayıcıya ait birkaç uyumluluk seçeneği (ör. Claude Code'un "Artifact Aracını Devre Dışı Bırak" seçeneği ve bağlam penceresi). Eklentiler, hook'lar, izinler, MCP, kendi eklediğiniz ortam değişkenleri, yorumlar ve biçimlendirme olduğu gibi kalır ve her sağlayıcı için geçerlidir.
+Hayır. Claude Code, Codex, Gemini CLI, Grok Build veya Antigravity için sağlayıcı değiştirdiğinizde CC Switch yapılandırma dosyasında yalnızca **anahtar alanları** değiştirir: uç nokta, anahtar, model adı ve API protokolü (ayrıca Codex için akıl yürütme düzeyi ve Gemini CLI için kimlik doğrulama yöntemi) ile sağlayıcıya ait birkaç uyumluluk seçeneği (ör. Claude Code'un bağlam penceresi). Eklentiler, hook'lar, izinler, MCP, kendi eklediğiniz ortam değişkenleri, yorumlar ve biçimlendirme olduğu gibi kalır ve her sağlayıcı için geçerlidir.
 
 Bu ortak ayarları aracın kendisinde veya yapılandırma dosyasını elle düzenleyerek değiştirebilirsiniz. CC Switch'te de herhangi bir sağlayıcıyı düzenleyebilirsiniz: düzenleyici "bu sağlayıcıya geçtikten sonra yapılandırma dosyasının nasıl görüneceğini" gösterir. Kaydettiğinizde anahtar alanlar o sağlayıcıda saklanır, diğer tüm değişiklikler ise yapılandırma dosyasına yazılır ve her sağlayıcı için geçerli olur.
 
@@ -495,7 +496,7 @@ Eski sürümler, başka bir sağlayıcıya geçerken tüm yapılandırma dosyas�
 
 CC Switch "asgari müdahale" tasarım ilkesini izler — uygulamayı kaldırsanız bile araçlarınız normal çalışmaya devam eder.
 
-Bu nedenle aynı anda tek bir etkin sağlayıcı kullanan araçlarda (Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity) sistem her zaman kullanımda bir yapılandırma tutar, çünkü tüm yapılandırmaları silmek ilgili aracı kullanılamaz hâle getirir; silmek için önce başka bir sağlayıcıya geçin. Aynı şekilde Birleştirme modundaki varsayılan sağlayıcı da kaldırılamaz; önce başka bir sağlayıcıyı varsayılan yapın. Birlikte yaşama modundaki araçlar (OpenCode, OpenClaw, Hermes, Pi ve MiniMax Code) bu kısıtlamaya tabi değildir — herhangi bir sağlayıcıyı doğrudan silebilirsiniz. Bir aracı nadiren kullanıyorsanız "Uygulamalar" sayfasında kenar çubuğundan gizleyebilirsiniz. Resmi girişe geri dönmek için sonraki soruya bakın.
+Bu nedenle aynı anda tek bir etkin sağlayıcı kullanan araçlarda (Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity) sistem her zaman kullanımda bir yapılandırma tutar, çünkü tüm yapılandırmaları silmek ilgili aracı kullanılamaz hâle getirir; silmek için önce başka bir sağlayıcıya geçin. Aynı şekilde Birleştirme modundaki varsayılan sağlayıcı da kaldırılamaz; önce başka bir sağlayıcıyı varsayılan yapın. Birlikte yaşama modundaki araçlar (OpenCode, OpenClaw, Hermes, Pi, MiniMax Code ve bu moddaki diğer araçlar) bu kısıtlamaya tabi değildir — herhangi bir sağlayıcıyı doğrudan silebilirsiniz. Bir aracı nadiren kullanıyorsanız "Uygulamalar" sayfasında kenar çubuğundan gizleyebilirsiniz. Resmi girişe geri dönmek için sonraki soruya bakın.
 
 </details>
 
@@ -526,7 +527,7 @@ Yönlendirme modunda geçiş yapmak, yönlendirmenin kullandığı sağlayıcıy
 
 Evet, ancak Yönlendirme'yi kullanmanız gerekir. Sağlayıcıyı düzenlerken "Gelişmiş Seçenekler" altındaki "Yukarı Akış Formatı"nı sağlayıcının API'sine uyacak şekilde ayarlayın: yalnızca Chat Completions uç noktası sunan hizmetler için (birçok yerel model sunucusunda olduğu gibi) "OpenAI Sohbet Tamamlamaları"nı, Responses uç noktası sunan hizmetler için "OpenAI Yanıtları API"yi, Gemini için "Gemini yerel generateContent"i seçin. Ardından Claude Code sayfasının "Yönlendirme" sekmesinde "Yönlendirmeyi başlat"a tıklayın. Yanlış biçimi seçmek veya yönlendirmeyi başlatmamak genellikle 404 veya 405 hatasıyla sonuçlanır.
 
-Tersine, Codex veya Grok Build'de "Yukarı Akış Formatı" olarak "Anthropic Mesajlar"ı seçmek Claude biçimli sağlayıcıları kullanmanızı sağlar; bu da Yönlendirme gerektirir. Ayrıntılar için [Claude Code'da GPT Kullanımı](docs/guides/claude-codex-routing-guide-en.md) ve [Codex'te Claude Kullanımı](docs/guides/codex-claude-routing-guide-en.md) kılavuzlarına bakın.
+Tersine, Codex veya Grok Build'de "Yukarı Akış Formatı" olarak "Chat Completions", "Anthropic Mesajlar" veya "Gemini Native" seçmek bu biçimlerdeki sağlayıcıları kullanmanızı sağlar; bu da Yönlendirme gerektirir. Ayrıntılar için [Claude Code'da GPT Kullanımı](docs/guides/claude-codex-routing-guide-en.md) ve [Codex'te Claude Kullanımı](docs/guides/codex-claude-routing-guide-en.md) kılavuzlarına bakın.
 
 </details>
 
@@ -547,7 +548,8 @@ Varsayılan olarak her şey ana dizininizdeki `.cc-switch` klasöründe saklanı
 - **Yedekler**: `backups/` (varsayılan olarak her 24 saatte bir otomatik yedeklenir, en son 10 yedek tutulur; "Ayarlar → Veri → Yedekleme ve Geri Yükleme"den ayarlanabilir; altındaki "Diğer Yedeklemeler" diğer tüm yedeklerin konumunu ve boyutunu listeler, bunları kategoriye göre temizleyebilirsiniz)
 - **Skills**: `skills/` (Ayarlar'da `~/.agents/skills` olarak değiştirilebilir), varsayılan olarak sembolik bağlarla her araca eşitlenir, başarısız olursa kopyalamaya geri döner
 - **Skill Yedekleri**: `skill-backups/` (bir skill kaldırılmadan veya güncellenmeden önce otomatik oluşturulur, en son 20 yedek tutulur)
-- **OAuth giriş kimlik bilgileri**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`
+- **OAuth ve hesap giriş kimlik bilgileri**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`, `claude_accounts.json`, `agy_accounts.json`, `kimi_accounts.json`, `qoder_accounts.json`, `codebuddy_accounts.json`, `workbuddy_accounts.json` ve `claude-accounts/`
+- **Oturum arama dizini**: `session-index.db` (Oturum Yöneticisi için yerel tam metin arama dizini)
 - **Günlükler**: `logs/cc-switch.log` ve `crash.log` — sorun bildirirken lütfen ekleyin
 - **Cihaz durumu**: `live-state.json` (her aracın şu anda Doğrudan, Yönlendirme veya Birleştirme modunda olup olmadığı ve en son nelerin yazıldığı), `codex-login-stash.json` (üçüncü taraf bir sağlayıcıya geçtiğinizde kenara alınan resmi Codex girişi; resmi bir sağlayıcıya geri döndüğünüzde geri yüklenir)
 - **Özgün yapılandırma dosyaları**: `backups/live-first-write/` (CC Switch'in ilk kez yeniden yazmasından önceki hâliyle her aracın yapılandırma dosyası)

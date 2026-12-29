@@ -474,20 +474,33 @@ fn spawn_login(
 pub fn apply_account_env(cmd: &mut std::process::Command, config_dir: &Path) {
     clear_account_env(cmd);
     cmd.env("CLAUDE_CONFIG_DIR", config_dir);
-    apply_global_proxy_env(cmd);
+    apply_account_proxy_env(cmd);
 }
 
-/// 把设置里的全局代理交给 Claude Code 子进程。
+/// 把代理交给后台运行的 Claude Code（登录、登录状态、`/usage`）：设置里的全局代理，
+/// 没配时跟随系统代理。
 ///
-/// 全局代理只作用于进程内的 reqwest 客户端；Claude Code（Node）只认 `HTTPS_PROXY`
-/// 这类环境变量、不读系统代理设置，不传的话登录换令牌、`/usage` 都会直连出去。
-/// 只传 http(s)：Claude Code 不支持 SOCKS 代理。大小写两套都设，Node 优先读小写。
-/// 没配全局代理时不动，子进程照旧继承 CC Switch 的环境变量。
+/// 全局代理只作用于进程内的 reqwest 客户端；Claude Code 只认 `HTTPS_PROXY` 这类环境
+/// 变量、不读系统代理设置，不传的话浏览器走代理、换令牌却直连出去（#9038、#11062）。
+pub fn apply_account_proxy_env(cmd: &mut std::process::Command) {
+    if let Some(url) =
+        crate::proxy::http_client::subprocess_proxy_url("https://platform.claude.com/")
+    {
+        set_proxy_env(cmd, &url);
+    }
+}
+
+/// 把设置里的全局代理交给安装、升级工具的子进程。没配全局代理时不动，子进程照旧继承
+/// CC Switch 的环境变量。
 pub fn apply_global_proxy_env(cmd: &mut std::process::Command) {
-    let Some(url) = crate::proxy::http_client::get_current_proxy_url() else {
-        return;
-    };
-    for (key, value) in global_proxy_env(&url, false, |key| std::env::var_os(key).is_some()) {
+    if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+        set_proxy_env(cmd, &url);
+    }
+}
+
+/// 只传 http(s)：Claude Code 不支持 SOCKS 代理。大小写两套都设，Node 优先读小写。
+fn set_proxy_env(cmd: &mut std::process::Command, url: &str) {
+    for (key, value) in global_proxy_env(url, false, |key| std::env::var_os(key).is_some()) {
         cmd.env(key, value);
     }
 }

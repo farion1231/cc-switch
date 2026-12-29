@@ -733,6 +733,23 @@ requires_openai_auth = true`,
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 文档 docs.laysoai.com/en/tools/codex-provider：地址带 /v1、wire_api=responses。价格表给
+    // gpt-6.2-sol 只标了 Chat，同分组的 gpt-6-astra 标了 Responses（2026-12-26），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "layso_ai",
+      "https://api.layso.ai/v1",
+      "gpt-6.2-sol",
+    ),
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -749,6 +766,23 @@ requires_openai_auth = true`,
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 官网「使用密钥」：Codex 地址带 /v1、wire_api=responses；gpt-6.2-sol 在模型市场里
+    // （wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "wahoai",
+      "https://www.wahoai.com/v1",
+      "gpt-6.2-sol",
+    ),
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -780,8 +814,6 @@ requires_openai_auth = true`,
       "https://grooroute.pro/v1",
       "https://grooroute.xyz/v1",
     ],
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1072,23 +1104,6 @@ requires_openai_auth = true`,
     icon: "subrouter",
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    category: "aggregator",
-    auth: generateThirdPartyAuth(""),
-    // 目录（open.ospreyai.cn/api/pricing，2026-12-07）有 gpt-6.2-sol，令牌选 GPT 分组；
-    // /v1/responses 假 Key 探测 401，未用真 Key 验证
-    config: generateThirdPartyConfig(
-      "ospreyai",
-      "https://open.ospreyai.cn/v1",
-      "gpt-6.2-sol",
-    ),
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -1133,14 +1148,10 @@ model_reasoning_effort = "high"
 
 [model_providers.custom]
 name = "APIKEY.FUN"
-base_url = "https://api.apikey.fan/v1"
+base_url = "https://ai.api.tm/v1"
 wire_api = "responses"
 requires_openai_auth = true`,
-    endpointCandidates: [
-      "https://api.apikey.fan/v1",
-      "https://api.apikey.fun/v1",
-      "https://slb.apikey.fun/v1",
-    ],
+    endpointCandidates: ["https://ai.api.tm/v1", "https://slb.api.tm/v1"],
     apiFormat: "openai_responses",
     isPartner: true,
     partnerPromotionKey: "apikeyfun",
@@ -1540,7 +1551,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.ccsub.net/v1"],
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1733,6 +1743,29 @@ requires_openai_auth = true`,
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    category: "aggregator",
+    // Key 用 default / OpenAI / Codex 等 GPT 分组的（deeprouter.top/api/pricing，2026-12-25）
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "deeprouter",
+      "https://deeprouter.top/v1",
+      "gpt-6.2-sol",
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top/v1",
+      "https://www.deeprouter.top/v1",
+      "https://us.deeprouter.top/v1",
+      "https://www.henapi.top/v1",
+    ],
+    apiFormat: "openai_responses",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -3128,7 +3161,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunApiModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun API en",
@@ -3149,7 +3181,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunApiModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun",
@@ -3169,7 +3200,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -3189,7 +3219,6 @@ requires_openai_auth = true`,
     modelCatalog: stepFunModels(),
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",
@@ -4846,10 +4875,10 @@ requires_openai_auth = true`,
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "opencode_go",
-      "https://opencode.ai/zen/go/v1",
+      "https://opencode.ai/inference/go/openai/v1",
       "glm-5.3",
     ),
-    endpointCandidates: ["https://opencode.ai/zen/go/v1"],
+    endpointCandidates: ["https://opencode.ai/inference/go/openai/v1"],
     apiFormat: "openai_chat",
     // OpenCode Zen 网关：统一接受顶层 reasoning_effort（其自家客户端同款参数），
     // 但合法档位逐模型（见各条目 reasoningLevels，镜像 models.dev；opencode
@@ -4922,10 +4951,10 @@ requires_openai_auth = true`,
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "opencode_zen",
-      "https://opencode.ai/zen/v1",
+      "https://opencode.ai/inference/openai/v1",
       "gpt-6.2-sol",
     ),
-    endpointCandidates: ["https://opencode.ai/zen/v1"],
+    endpointCandidates: ["https://opencode.ai/inference/openai/v1"],
     category: "aggregator",
     icon: "opencode",
     iconColor: "#211E1E",

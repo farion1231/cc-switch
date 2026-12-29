@@ -11,8 +11,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const CLAUDE_AUTO_MODE_SERVER_ENV = "CLAUDE_CODE_AUTO_MODE_SERVER";
 
 /**
- * 新增 Claude 供应商时补上网关默认值：除官方和云服务商（Bedrock、Vertex 直连，服务端
- * 检查随平台上线）外，默认关掉 auto mode 的服务端检查。预设自己写了的以预设为准。
+ * 新增 Claude 供应商时补上网关默认值：除官方（含直连 https://api.anthropic.com 的 API Key 卡）
+ * 和云服务商（Bedrock、Vertex 直连，服务端检查随平台上线）外，默认关掉 auto mode 的服务端检查。
+ * 预设自己写了的以预设为准。
  */
 export function withClaudeGatewayDefaults(
   fields: Record<string, unknown>,
@@ -22,7 +23,14 @@ export function withClaudeGatewayDefaults(
     return fields;
   }
   const env = isRecord(fields.env) ? fields.env : {};
-  if (CLAUDE_AUTO_MODE_SERVER_ENV in env) {
+  const baseUrl =
+    typeof env.ANTHROPIC_BASE_URL === "string"
+      ? env.ANTHROPIC_BASE_URL.trim().replace(/\/+$/, "")
+      : "";
+  if (
+    baseUrl === "https://api.anthropic.com" ||
+    CLAUDE_AUTO_MODE_SERVER_ENV in env
+  ) {
     return fields;
   }
   return { ...fields, env: { ...env, [CLAUDE_AUTO_MODE_SERVER_ENV]: "0" } };

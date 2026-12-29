@@ -5,6 +5,7 @@ import {
   extractGrokBuildBaseUrl,
   hasDefaultGrokModelTable,
   parseGrokBuildConfig,
+  supportsGrokDesktopSync,
   updateGrokBuildConfig,
   validateGrokBuildConfigSyntax,
 } from "./grokBuildConfig";
@@ -132,5 +133,34 @@ context_window = 500000
     expect(validateGrokBuildConfigSyntax('[ui]\ntheme = "dark"\n')).toBeNull();
     expect(validateGrokBuildConfigSyntax("[models")).not.toBeNull();
     expect(validateGrokBuildConfigSyntax("not = [valid")).not.toBeNull();
+  });
+
+  it("knows which cards Grok Build Desktop can use", () => {
+    const card = {
+      baseUrl: "https://relay.example.com/v1",
+      model: "grok-4.7",
+      apiFormat: "openai_responses" as const,
+      isFullUrl: false,
+    };
+    const can = (
+      overrides: Partial<Parameters<typeof supportsGrokDesktopSync>[0]>,
+    ) => supportsGrokDesktopSync({ ...card, ...overrides });
+    expect(can({})).toBe(true);
+    expect(can({ apiFormat: "openai_chat" })).toBe(true);
+    // 还没填地址时不提前报
+    expect(can({ baseUrl: "" })).toBe(true);
+    expect(can({ apiFormat: "anthropic" })).toBe(false);
+    expect(can({ apiFormat: "gemini_native" })).toBe(false);
+    expect(can({ isFullUrl: true })).toBe(false);
+    expect(can({ model: "claude-opus-5-6" })).toBe(false);
+    expect(can({ model: "gemini-helium" })).toBe(false);
+    for (const host of [
+      "localhost:8080",
+      "127.0.0.1",
+      "[::1]:3000",
+      "api.localhost",
+    ]) {
+      expect(can({ baseUrl: `http://${host}/v1` }), host).toBe(false);
+    }
   });
 });

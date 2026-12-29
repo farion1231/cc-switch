@@ -499,21 +499,6 @@ export function ClaudeDesktopProviderForm({
     [],
   );
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
   // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
@@ -1217,9 +1202,7 @@ export function ClaudeDesktopProviderForm({
           <ProviderPresetSelector
             selectedPresetId={selectedPresetId}
             presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
             onPresetChange={handlePresetChange}
-            category={activePreset?.category}
           />
         )}
 
@@ -1529,15 +1512,6 @@ export function ClaudeDesktopProviderForm({
                               : t("claudeDesktop.routeRoleSonnet", {
                                   defaultValue: "Sonnet",
                                 });
-                      // Haiku 档示范映射到轻量模型（flash），其余档映射到 pro；
-                      // 两列占位联动，保持每行「菜单显示名 ↔ 实际请求模型」品牌一致。
-                      const isHaikuRole = role === "haiku";
-                      const labelPlaceholder = isHaikuRole
-                        ? "DeepSeek V4 Flash"
-                        : "DeepSeek V4 Pro";
-                      const modelPlaceholder = isHaikuRole
-                        ? "deepseek-v4-flash"
-                        : "deepseek-v4-pro";
                       return (
                         <div
                           key={route.rowId}
@@ -1567,40 +1541,42 @@ export function ClaudeDesktopProviderForm({
                                 labelOverride: next,
                               })
                             }
-                            placeholder={labelPlaceholder}
+                            placeholder="DeepSeek V4.1 Flash"
                           />
-                          <div className="flex gap-1">
-                            <ImeSafeInput
-                              id={routeField(route)}
-                              value={route.model}
-                              disabled={!route.enabled}
-                              onValueChange={(next) => {
-                                updateRouteModel(index, next);
-                                // 第一次填模型时把最大强度预选成高强度，用户可以再改。
-                                if (next && !route.maxEffort) {
-                                  updateRoute(index, {
-                                    maxEffort: DEFAULT_MAX_EFFORT,
-                                  });
-                                }
-                              }}
-                              placeholder={modelPlaceholder}
-                              className="flex-1"
-                            />
-                            {dropdownModels.length > 0 && (
-                              <ModelDropdown
-                                models={dropdownModels}
+                          <div className="space-y-1">
+                            <div className="flex gap-1">
+                              <ImeSafeInput
+                                id={routeField(route)}
+                                value={route.model}
                                 disabled={!route.enabled}
-                                onSelect={(id) => {
-                                  if (!route.enabled) return;
-                                  updateRouteModel(index, id, true);
-                                  if (!route.maxEffort) {
+                                onValueChange={(next) => {
+                                  updateRouteModel(index, next);
+                                  // 第一次填模型时把最大强度预选成高强度，用户可以再改。
+                                  if (next && !route.maxEffort) {
                                     updateRoute(index, {
                                       maxEffort: DEFAULT_MAX_EFFORT,
                                     });
                                   }
                                 }}
+                                placeholder="deepseek-flash"
+                                className="flex-1"
                               />
-                            )}
+                              {dropdownModels.length > 0 && (
+                                <ModelDropdown
+                                  models={dropdownModels}
+                                  disabled={!route.enabled}
+                                  onSelect={(id) => {
+                                    if (!route.enabled) return;
+                                    updateRouteModel(index, id, true);
+                                    if (!route.maxEffort) {
+                                      updateRoute(index, {
+                                        maxEffort: DEFAULT_MAX_EFFORT,
+                                      });
+                                    }
+                                  }}
+                                />
+                              )}
+                            </div>
                           </div>
                           <Select
                             value={route.maxEffort || NO_MAX_EFFORT}
@@ -1682,7 +1658,7 @@ export function ClaudeDesktopProviderForm({
                   <p className="text-xs leading-relaxed text-fg-2">
                     {t("claudeDesktop.directModelListHint", {
                       defaultValue:
-                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
+                        "配置 Claude Desktop 可用的 Sonnet、Opus、Fable、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空不会改写已有模型列表，请求按模型名原样直通。勾选 1M 会声明支持 1M 上下文。",
                     })}
                   </p>
 
@@ -1707,7 +1683,7 @@ export function ClaudeDesktopProviderForm({
                                     route: next,
                                   })
                                 }
-                                placeholder="claude-sonnet-4-6"
+                                placeholder="claude-sonnet-5-5"
                                 className="flex-1"
                               />
                               {dropdownModels.length > 0 && (

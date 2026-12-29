@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
+import i18next, { type TFunction } from "i18next";
+import de from "@/i18n/locales/de.json";
+import en from "@/i18n/locales/en.json";
+import ja from "@/i18n/locales/ja.json";
+import ko from "@/i18n/locales/ko.json";
+import ru from "@/i18n/locales/ru.json";
+import tr from "@/i18n/locales/tr.json";
+import zhTW from "@/i18n/locales/zh-TW.json";
+import zh from "@/i18n/locales/zh.json";
 import {
   balanceLine,
   barPercent,
@@ -11,6 +19,7 @@ import {
   hasPendingTimestamp,
   lineHint,
   pickLines,
+  remainingLimitLine,
   resetCreditsLine,
   resolveQuotaLine,
   shortDate,
@@ -22,10 +31,14 @@ const t = ((key: string, options?: Record<string, unknown>) => {
   const templates: Record<string, string> = {
     "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
     "quota.tierUsedUp": "{{labelSp}}已用完",
+    "quota.percent": "{{value}}%",
     "quota.left": "剩余 {{value}}%",
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
     "quota.balance": "余额 {{value}}",
+    "quota.remainingLimit": "Key left {{value}}",
+    "quota.remainingLimitFull": "Remaining limit {{value}}",
+    "quota.usedAmount": "Used {{value}}",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.resetCredits.left": "重置剩余 {{count}} 次",
     "quota.resetCredits.short": "重置 {{count}} 次",
@@ -150,6 +163,115 @@ describe("quota lines", () => {
     });
     expect(balanceLine(t, { remaining: -0 }).text).toBe("余额 0.00");
     expect(balanceLine(t, { remaining: -0.004 }).text).toBe("余额 0.00");
+  });
+
+  it("labels OpenRouter key limits as remaining or used, never as balance", () => {
+    const line = (
+      display: "left" | "used",
+      {
+        remaining = 42.5,
+        total = 50,
+        used = 7.5,
+      }: {
+        remaining?: number;
+        total?: number | null;
+        used?: number | null;
+      } = {},
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left")).toMatchObject({
+      text: "Key left 42.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "left",
+      emphasis: "42.50 USD",
+    });
+    expect(barPercent(line("left"))).toBe(85);
+
+    expect(line("used")).toMatchObject({
+      text: "Used 7.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "used",
+      emphasis: "7.50 USD",
+      bar: 15,
+    });
+    expect(barPercent(line("used"))).toBe(15);
+
+    expect(line("used", { remaining: 5, total: 100, used: 95 })).toMatchObject({
+      text: "Used 95.00 USD",
+      tone: "warning",
+      left: 5,
+    });
+    expect(line("used", { remaining: 0, total: 50, used: 50 })).toMatchObject({
+      text: "Used 50.00 USD",
+      tone: "danger",
+      emphasis: undefined,
+    });
+
+    expect(
+      remainingLimitLine(t, {
+        remaining: 42.5,
+        total: 50,
+        used: null,
+        unit: "USD",
+        display: "used",
+      }).text,
+    ).toBe("Used 7.50 USD");
+    expect(barPercent(line("left", { total: null }))).toBe(100);
+  });
+
+  it("compacts key-limit amounts from 1,000 upward without changing small values", () => {
+    const line = (
+      display: "left" | "used",
+      remaining: number,
+      total: number,
+      used: number,
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left", 2000, 5000, 3000)).toMatchObject({
+      text: "Key left 2K USD",
+      emphasis: "2K USD",
+      left: 40,
+    });
+    expect(line("used", 2000, 5000, 3000)).toMatchObject({
+      text: "Used 3K USD",
+      emphasis: "3K USD",
+      bar: 60,
+    });
+    expect(line("left", 12_345.67, 20_000, 7_654.33).text).toBe(
+      "Key left 12.3K USD",
+    );
+    expect(line("left", 2_500_000, 5_000_000, 2_500_000).text).toBe(
+      "Key left 2.5M USD",
+    );
+    expect(line("used", 1_200_000_000, 2_500_000_000, 1_300_000_000).text).toBe(
+      "Used 1.3B USD",
+    );
+    expect(
+      line("left", 999_999_999_999.99, 1_999_999_999_999.98, 1e12).text,
+    ).toBe("Key left 1T USD");
+    expect(line("left", 999.99, 2000, 1000.01).text).toBe(
+      "Key left 999.99 USD",
+    );
+    expect(line("left", 999.999, 2000, 1000.001).text).toBe("Key left 1K USD");
+    expect(line("left", -2000, 5000, 3000).text).toBe("Key left -2K USD");
   });
 
   it("shows a failed query as a red line plus a gray reason", () => {
@@ -547,4 +669,35 @@ describe("live quota line helpers", () => {
       ["不会过期", "2 次"],
     ]);
   });
+});
+
+describe("percentage spelling per language", () => {
+  // 上色靠在句子里找 emphasis：德语「88 %」、土耳其语「%88」，写法对不上就会整句变色
+  it.each(Object.entries({ de, en, ja, ko, ru, tr, "zh-TW": zhTW, zh }))(
+    "%s: every sentence contains the colored percentage",
+    (lng, messages) => {
+      const i18n = i18next.createInstance();
+      void i18n.init({
+        lng,
+        resources: { [lng]: { translation: messages } },
+        interpolation: { escapeValue: false },
+        initImmediate: false,
+      });
+      const tier = { name: "five_hour", utilization: 12, resetsAt: null };
+      for (const display of ["left", "used"] as const) {
+        for (const compact of [false, true]) {
+          const line = tierLine(i18n.t, tier, "Fable 5", {
+            short: "Fable 5",
+            display,
+            compact,
+          });
+          const shown = display === "left" ? "88" : "12";
+          expect(line.emphasis).toMatch(new RegExp(`^%?${shown} ?%?$`));
+          expect(line.text).toContain(line.emphasis);
+          expect(line.value).toContain(line.emphasis);
+          expect(line.short).toContain(line.emphasis);
+        }
+      }
+    },
+  );
 });

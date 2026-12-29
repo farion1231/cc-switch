@@ -7,9 +7,6 @@ import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
 import {
   ProviderPresetSelector,
-  filterPresetEntries,
-  getPresetDisplayName,
-  getVisiblePresetEntries,
   getVisiblePresetRows,
   type PresetEntry,
 } from "@/components/providers/forms/ProviderPresetSelector";
@@ -21,6 +18,7 @@ import {
   PRESET_GROUP_ORDER,
   domainBody,
   groupPresetRows,
+  presetDisplayName,
   presetGroup,
   presetVersionLayout,
   sectionPresetRows,
@@ -196,9 +194,7 @@ describe("preset helpers", () => {
 
   it("sorts only by name, with Chinese names placed by pinyin initial", () => {
     expect(
-      getVisiblePresetEntries(entries, { query: "", t }).map(
-        (entry) => entry.id,
-      ),
+      getVisiblePresetRows(entries, { query: "", t }).map(({ row }) => row.key),
     ).toEqual([
       "alpha",
       "bedrock",
@@ -230,7 +226,7 @@ describe("preset helpers", () => {
     // FastAIToken 登记了正权重，排在第三方平台最后
     expect(thirdpartyRows()).toEqual(["gamma", "zeta", "fastaitoken"]);
     expect(
-      getVisiblePresetEntries(withWeighted, { query: "", t }).at(-1)?.id,
+      getVisiblePresetRows(withWeighted, { query: "", t }).at(-1)?.row.key,
     ).toBe("fastaitoken");
 
     // 负权重排在前面
@@ -245,11 +241,11 @@ describe("preset helpers", () => {
   it("searches display names, domains and aliases but not TLDs", () => {
     expect(domainBody("api.gamma.com")).toBe("gamma");
     const ids = (query: string) =>
-      filterPresetEntries(entries, query, t).map((entry) => entry.id);
+      getVisiblePresetRows(entries, { query, t }).map(({ row }) => row.key);
     expect(ids("智谱")).toEqual(["zhipu"]);
     expect(ids("bigmodel")).toEqual(["zhipu"]);
     expect(ids("com")).toEqual([]);
-    expect(getPresetDisplayName(entries[1].preset, t)).toBe("Alpha 本地名");
+    expect(presetDisplayName(entries[1].preset, t)).toBe("Alpha 本地名");
   });
 });
 

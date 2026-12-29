@@ -190,6 +190,43 @@ pub(crate) fn compaction_incomplete_reason(finish_reason: Option<&str>) -> Optio
     }
 }
 
+/// Chat / Anthropic / Gemini 转换给推理条目合成的 id 前缀（`rs_<回复 id>_<序号>`，回复 id
+/// 一律以 `resp_` 开头，见 `transform_codex_chat::chat_reasoning_item_id`）。
+const CONVERTED_REASONING_ID_PREFIX: &str = "rs_resp_";
+
+/// 原生 Responses 格式的第三方上游：去掉转换合成的推理 id，返回去掉的数量。
+///
+/// 这种 id 没有哪家上游存过。Codex 切到原生 Responses 供应商后会原样回放，上游按 id 查不到
+/// 就拒绝整条请求（#10613、#5825）。id 在输入里可省略，思考文字、工具调用都照旧。
+///
+/// 别的条目都不动：不带密文的推理条目也可能是这家自己签发的（MiniMax）；带密文的靠密文
+/// 还原，不按 id 查。不能改在生成时省掉 id，原因见 `chat_reasoning_item_id`。
+pub(crate) fn strip_converted_reasoning_ids(body: &mut Value) -> usize {
+    let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+
+    let mut stripped = 0;
+    for item in items {
+        let converted = item.get("type").and_then(Value::as_str) == Some("reasoning")
+            && item
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(CONVERTED_REASONING_ID_PREFIX))
+            && item
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+        if converted {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("id");
+                stripped += 1;
+            }
+        }
+    }
+    stripped
+}
+
 /// 原生 Responses 格式的第三方上游：压缩触发是 Codex 私有协议，普通 Responses 网关收到
 /// 只会回一条普通消息（Codex 照样 Fatal），这里改成和 Chat / Anthropic 转换一样的摘要回合；
 /// CC Switch 包装的压缩摘要谁都解不开，转成用户消息。
@@ -270,6 +307,26 @@ fn request_has_tools(body: &Value) -> bool {
                     .is_some_and(|tools| !tools.is_empty())
             })
         })
+}
+
+/// Codex 的本地压缩（provider 名字不是 "OpenAI" 时走这条）是一个普通的 `/responses` 请求：
+/// 没有 `compaction_trigger`，固定带 `tools: []`、`tool_choice: "auto"` 和
+/// `parallel_tool_calls: false`。严格的上游不收没有工具的 `tool_choice`，每次压缩都失败，
+/// 会话从此卡住（#10850、openai/codex#46773）；流式请求的这个 400 还可能包在 HTTP 200 的
+/// `response.failed` 里，等不到报错后重试，所以在发送前去掉。
+///
+/// 只认 `"auto"`：它就是省略时的默认值，没有工具时两个字段都不起作用，去掉前后语义相同。
+/// 请求里有可调用工具、或 `tool_choice` 是别的值时逐字节不变。返回是否改了请求。
+pub(crate) fn drop_auto_tool_choice_without_tools(body: &mut Value) -> bool {
+    if body.get("tool_choice").and_then(Value::as_str) != Some("auto") || request_has_tools(body) {
+        return false;
+    }
+    let Some(obj) = body.as_object_mut() else {
+        return false;
+    };
+    obj.remove("tool_choice");
+    obj.remove("parallel_tool_calls");
+    true
 }
 
 /// 压缩回合只要一段摘要：有可调用工具时强制 `tool_choice: "none"` 不发起新的工具调用，
@@ -705,6 +762,47 @@ mod tests {
     }
 
     #[test]
+    fn auto_tool_choice_is_dropped_only_without_callable_tools() {
+        // Codex 0.177 本地压缩请求的实际形态（#10850）。
+        let local_compaction = json!({
+            "model": "glm-5.3-flash",
+            "stream": true,
+            "input": [{ "type": "message", "role": "user", "content": COMPACT_PROMPT }],
+            "tools": [],
+            "tool_choice": "auto",
+            "parallel_tool_calls": false
+        });
+        let mut body = local_compaction.clone();
+        assert!(drop_auto_tool_choice_without_tools(&mut body));
+        let mut expected = local_compaction.clone();
+        let obj = expected.as_object_mut().unwrap();
+        obj.remove("tool_choice");
+        obj.remove("parallel_tool_calls");
+        assert_eq!(body, expected);
+        assert!(!drop_auto_tool_choice_without_tools(&mut body));
+
+        // 没有 `tools` 键同样处理。
+        let mut body = local_compaction.clone();
+        body.as_object_mut().unwrap().remove("tools");
+        assert!(drop_auto_tool_choice_without_tools(&mut body));
+        assert!(body.get("tool_choice").is_none());
+
+        // 有可调用工具（含 Responses Lite 放在 input 里的）、或不是 "auto"：一个字节都不动。
+        let tools = json!([{ "type": "function", "name": "shell" }]);
+        let mut with_tools = local_compaction.clone();
+        with_tools["tools"] = tools.clone();
+        let mut with_input_tools = local_compaction.clone();
+        with_input_tools["input"] = json!([{ "type": "additional_tools", "tools": tools }]);
+        let mut none_choice = local_compaction.clone();
+        none_choice["tool_choice"] = json!("none");
+        for request in [with_tools, with_input_tools, none_choice] {
+            let mut body = request.clone();
+            assert!(!drop_auto_tool_choice_without_tools(&mut body));
+            assert_eq!(body.to_string(), request.to_string());
+        }
+    }
+
+    #[test]
     fn summary_turn_with_input_additional_tools_forces_tool_choice_none() {
         // Codex Desktop code_mode 下 exec 经 input 内 additional_tools 注入、顶层 tools
         // 可以为空：摘要回合同样必须 tool_choice: "none"，否则模型可能继续输出工具调用，
@@ -953,5 +1051,41 @@ mod tests {
         )
         .await;
         assert_eq!(empty.last().unwrap()["type"], "response.failed");
+    }
+
+    #[test]
+    fn converted_reasoning_ids_are_stripped_without_touching_other_items() {
+        use crate::proxy::providers::transform_codex_chat::{
+            chat_reasoning_item_id, response_id_from_chat_id,
+        };
+        let chat_id = chat_reasoning_item_id(&response_id_from_chat_id(Some("chatcmpl-1")), 0);
+        let no_id = chat_reasoning_item_id(&response_id_from_chat_id(None), 0);
+        let mut body = json!({
+            "store": false,
+            "input": [
+                { "type": "reasoning", "id": chat_id, "encrypted_content": null,
+                  "summary": [{ "type": "summary_text", "text": "kept" }],
+                  "content": [{ "type": "reasoning_text", "text": "kept" }] },
+                { "type": "reasoning", "id": no_id, "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "070fee_rs", "summary": [],
+                  "content": [{ "type": "reasoning_text", "text": "native" }] },
+                { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "rs_resp_1_0", "summary": [], "encrypted_content": "gAAAA" },
+                { "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "f", "arguments": "{}" },
+                { "type": "message", "id": "msg_1", "role": "assistant", "content": [] }
+            ]
+        });
+        let mut expected = body.clone();
+        for index in [0, 1] {
+            expected["input"][index]
+                .as_object_mut()
+                .unwrap()
+                .remove("id");
+        }
+
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 2);
+        assert_eq!(body, expected);
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 0);
+        assert_eq!(body, expected);
     }
 }

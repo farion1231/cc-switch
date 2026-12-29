@@ -202,6 +202,7 @@ export function useUsageSummary(
         effective.model,
       );
     },
+    enabled: options?.enabled ?? true,
     placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
@@ -456,5 +457,26 @@ export function useDeleteModelPricing() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
+  });
+}
+
+const grokDesktopUsageKey = ["grok-desktop-usage"] as const;
+
+export function useGrokDesktopUsageStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: grokDesktopUsageKey,
+    queryFn: usageApi.getGrokDesktopUsageStatus,
+    enabled,
+  });
+}
+
+export function useSetGrokDesktopUsageEnabled() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: usageApi.setGrokDesktopUsageEnabled,
+    // 失败也重读：多半是 hooks.json 刚被改坏，要显示原因
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: grokDesktopUsageKey }),
   });
 }

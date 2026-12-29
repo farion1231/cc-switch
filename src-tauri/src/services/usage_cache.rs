@@ -20,6 +20,8 @@ pub struct UsageCache {
     xai_account: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 授权中心的 Antigravity 账号，按账号 id 存（托盘逐个账号显示额度）
     agy_account: RwLock<HashMap<String, SubscriptionQuota>>,
+    /// 授权中心的 Kimi 账号（每张 Kimi 官方卡就是一个账号），按账号 id（= 供应商 id）存
+    kimi_account: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 脚本型用量结果与写入时间戳（Unix 毫秒），供托盘面板固定时间进度基点
     script: RwLock<HashMap<(AppType, String), (UsageResult, i64)>>,
 }
@@ -104,6 +106,30 @@ impl UsageCache {
             .and_then(|r| r.get(account_id).map(f))
     }
 
+    pub fn put_kimi_account(&self, account_id: String, quota: SubscriptionQuota) {
+        if let Ok(mut w) = self.kimi_account.write() {
+            w.insert(account_id, quota);
+        }
+    }
+
+    pub fn with_kimi_account<R>(
+        &self,
+        account_id: &str,
+        f: impl FnOnce(&SubscriptionQuota) -> R,
+    ) -> Option<R> {
+        self.kimi_account
+            .read()
+            .ok()
+            .and_then(|r| r.get(account_id).map(f))
+    }
+
+    /// 登录或移除 Kimi 账号后调用：重新登录可能落回同一个账号 id、却换了人，旧额度不能再显示。
+    pub fn invalidate_kimi_accounts(&self) {
+        if let Ok(mut w) = self.kimi_account.write() {
+            w.clear();
+        }
+    }
+
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
             w.insert(
@@ -183,6 +209,7 @@ impl UsageCache {
         if let Ok(mut accounts) = self.agy_account.write() {
             accounts.clear();
         }
+        self.invalidate_kimi_accounts();
     }
 }
 
@@ -267,6 +294,7 @@ mod tests {
         let cache = UsageCache::new();
         cache.put_subscription(AppType::Claude, fake_quota());
         cache.put_codex_oauth("account-1".to_string(), fake_quota());
+        cache.put_kimi_account("account-1".to_string(), fake_quota());
         cache.put_script(AppType::Codex, "provider".to_string(), fake_result());
 
         cache.invalidate_all();
@@ -279,6 +307,9 @@ mod tests {
             .is_none());
         assert!(cache
             .with_codex_oauth("account-1", |quota| quota.success)
+            .is_none());
+        assert!(cache
+            .with_kimi_account("account-1", |quota| quota.success)
             .is_none());
     }
 }

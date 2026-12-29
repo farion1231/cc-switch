@@ -187,6 +187,52 @@ describe("新增对话框的草稿投影", () => {
     );
   });
 
+  it.each(["gemini", "agy"] as const)(
+    "%s saves the Gemini API preset without Google OAuth",
+    async (app) => {
+      const bases: Base[] = [];
+      const onSubmit = vi.fn();
+      renderForm(app, bases, onSubmit);
+      await nextBase(bases, 0);
+      const seen = bases.length;
+      clickPreset("Gemini API");
+      await nextBase(bases, seen);
+      if (app === "gemini") {
+        expect(document.getElementById("gemini-model")).toHaveValue(
+          "gemini-helium",
+        );
+      }
+      fireEvent.change(document.getElementById("apiKey")!, {
+        target: { value: "fixture-key" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "save" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      const [row] = onSubmit.mock.calls[0];
+      expect(row.presetCategory).toBe("cn_official");
+      expect(row.meta?.partnerPromotionKey).not.toBe("google-official");
+      const settings = JSON.parse(row.settingsConfig);
+      expect(settings.env).toMatchObject({
+        GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com",
+        GEMINI_API_KEY: "fixture-key",
+        GEMINI_MODEL: "gemini-helium",
+        GEMINI_SANDBOX: "docker",
+      });
+      if (app === "agy") {
+        expect(settings.gateway).toMatchObject({
+          models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+          defaultModel: "gemini-4-hydrogen",
+          modelOptions: {
+            "gemini-4-hydrogen": {
+              effortVariants: ["low", "medium", "high", "xhigh"],
+            },
+          },
+        });
+      } else {
+        expect(settings.gateway).toBeUndefined();
+      }
+    },
+  );
+
   it.each([
     ["agy", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]],
     ["gemini", undefined],

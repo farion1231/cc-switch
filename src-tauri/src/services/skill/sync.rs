@@ -126,6 +126,7 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
+                | AppType::StepCode
         ) {
             return Ok(());
         }
@@ -216,6 +217,26 @@ impl SkillService {
         ))
     }
 
+    /// 应用目录里的这一项是不是 CC Switch 放的：指向主副本目录的链接，或者内容和主副本一样。
+    /// 没勾选的应用里可能有用户自己的同名 Skill，清理前先问这一句。
+    pub(super) fn is_own_deployment(
+        ssot_dir: &Path,
+        destination: &Path,
+        directory: &str,
+        app: &AppType,
+    ) -> bool {
+        Self::is_symlink_to_ssot(destination, ssot_dir)
+            || matches!(
+                Self::inspect_pi_skill_destination(
+                    &ssot_dir.join(directory),
+                    destination,
+                    directory,
+                    app,
+                ),
+                Ok(Some(_))
+            )
+    }
+
     pub(super) fn remove_verified_pi_destination(
         source: &Path,
         destination: &Path,
@@ -290,12 +311,16 @@ impl SkillService {
         crate::settings::get_skill_sync_method()
     }
 
-    /// Antigravity（AGY）的 skills 目录只能放真实目录，所有平台都以复制方式落盘：
-    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载（#10422）；
-    /// - agy 1.5.29 起：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
+    /// 旧版 Antigravity（AGY）读不了链接进 skills 目录的技能，所以默认以复制方式落盘：
+    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载
+    ///   （#10422，agy 1.6.2 修复）；
+    /// - agy 1.5.29 ~ 1.6.0：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
     ///   会命中 “hardcoded system protection boundary rule”，技能列得出来但 SKILL.md 读不了。
+    ///
+    /// 用户明确选了「只用软链接」就照办（#10949）。不按版本判断：桌面版和 CLI 共用这个目录，
+    /// 版本号却是两套。
     pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
-        matches!(app, AppType::Agy)
+        matches!(app, AppType::Agy) && Self::get_sync_method() != SyncMethod::Symlink
     }
 
     /// 计算应用与目标路径实际应采用的同步方式。
@@ -304,7 +329,7 @@ impl SkillService {
         if Self::app_requires_copy_sync(app) {
             if sync_method != SyncMethod::Copy {
                 log::debug!(
-                    "{:?} 读不了链接进来的 Skill，改用真实目录复制: {}",
+                    "{:?} 旧版读不了链接进来的 Skill，改用真实目录复制: {}",
                     app,
                     dest.display()
                 );
@@ -355,6 +380,7 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
+                | AppType::StepCode
         ) && (dest.exists() || Self::is_symlink(&dest))
         {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
@@ -556,6 +582,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             ) {
                 let source = ssot_dir.join(&directory);
                 Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
@@ -567,8 +594,11 @@ impl SkillService {
         Ok(())
     }
 
-    /// 同步所有已启用的 Skills 到指定应用
+    /// 同步所有已启用的 Skills 到指定应用。应用停用着（[`crate::scope`]）就什么都不做。
     pub fn sync_to_app(db: &Arc<Database>, app: &AppType) -> Result<()> {
+        if !Feature::Skills.enabled_for(app) {
+            return Ok(());
+        }
         let _state_guard = skill_state_read_guard();
         Self::sync_to_app_unlocked(db, app).map(|_| ())
     }
@@ -588,7 +618,8 @@ impl SkillService {
     /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp 不由这里同步，不在结果里）。
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
         let _state_guard = skill_state_read_guard();
-        AppType::all()
+        Feature::Skills
+            .apps()
             .filter(Self::is_sync_managed_app)
             .map(|app| {
                 let (error, failed_skills) = match Self::sync_to_app_unlocked(db, &app) {
@@ -640,6 +671,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             )
         {
             for entry in fs::read_dir(&app_dir)? {
@@ -653,7 +685,13 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
-                        Self::remove_path(&path)?;
+                        if Self::is_own_deployment(&ssot_dir, &path, &skill.directory, app) {
+                            Self::remove_path(&path)?;
+                        } else {
+                            log::debug!(
+                                "{app:?} 里的同名 Skill {dir_name} 不是 CC Switch 放的，保留"
+                            );
+                        }
                     }
                     continue;
                 }
@@ -686,10 +724,16 @@ impl SkillService {
     }
 
     /// 启动自愈：把 AGY skills 目录里旧版本建的符号链接 / 目录联接换成真实目录副本，
-    /// 原因见 `app_requires_copy_sync`。
+    /// 原因见 `app_requires_copy_sync`；用户选了「只用软链接」时链接就是想要的结果，不动。
     /// 指向外部目录的链接（用户自己建的）会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
     pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+        if !Feature::Skills.enabled_for(&AppType::Agy) {
+            return Ok(0);
+        }
         let _state_guard = skill_state_write_guard();
+        if !Self::app_requires_copy_sync(&AppType::Agy) {
+            return Ok(0);
+        }
         let skills = db.get_all_installed_skills()?;
         let agy_dirs: Vec<String> = skills
             .into_values()
