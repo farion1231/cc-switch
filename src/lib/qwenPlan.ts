@@ -2,11 +2,14 @@ import type { TFunction } from "i18next";
 import type { UsageData } from "@/types";
 import type { QuotaTier } from "@/types/subscription";
 
+export function qwenErrorKey(error: unknown) {
+  return typeof error === "string" && /^qwen[A-Za-z]+$/.test(error)
+    ? error
+    : "qwenNetwork";
+}
+
 export function qwenError(t: TFunction, error: unknown) {
-  const key =
-    typeof error === "string" && /^qwen[A-Za-z]+$/.test(error)
-      ? error
-      : "qwenNetwork";
+  const key = qwenErrorKey(error);
   return t("usageScript." + key, { defaultValue: t("usage.queryFailed") });
 }
 

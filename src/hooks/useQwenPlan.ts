@@ -3,11 +3,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { usageKeys } from "@/lib/query/usage";
-import { onScriptReset, scriptUsageScope } from "@/lib/query/queries";
+import {
+  clearScriptSnapshot,
+  onScriptReset,
+  scriptUsageScope,
+} from "@/lib/query/queries";
 import { subscriptionApi } from "@/lib/api/subscription";
 import type { AppId } from "@/lib/api/types";
 import type { QuotaTier } from "@/types/subscription";
-import { qwenError, qwenTiers } from "@/lib/qwenPlan";
+import { qwenError, qwenErrorKey, qwenTiers } from "@/lib/qwenPlan";
 
 // The flow ID cancels only this dialog's login. The credentials never cross IPC.
 export function useQwenPlan(
@@ -31,9 +35,13 @@ export function useQwenPlan(
   // before the save must not cancel or overwrite a newer manual query.
   function beginOperation() {
     const current = ++generation.current;
-    const scope = scriptUsageScope(cache, queryKey);
+    let scope = scriptUsageScope(cache, queryKey);
     return {
       current,
+      clearPreviousAccount: () => {
+        const entry = cache.getQueryCache().find({ queryKey, exact: true });
+        if (entry) scope = clearScriptSnapshot(entry);
+      },
       isCurrent: () =>
         generation.current === current &&
         (!saved || scriptUsageScope(cache, queryKey) === scope),
@@ -75,7 +83,8 @@ export function useQwenPlan(
   }, [active, app, providerId, cache]);
 
   async function check(login = false) {
-    const { current, isCurrent } = beginOperation();
+    const { current, isCurrent, clearPreviousAccount } = beginOperation();
+    let signedIn = false;
     setBusy(true);
     setError("");
     setPreview(undefined);
@@ -86,7 +95,10 @@ export function useQwenPlan(
         await subscriptionApi.qwenPlanLogin(app, providerId, flow);
         if (!isCurrent()) return;
         pending.current = undefined;
-        if (!saved) draft.current = flow;
+        signedIn = true;
+        // The native session has changed even if preview fails or the dialog closes.
+        if (saved) clearPreviousAccount();
+        else draft.current = flow;
         setConnected(true);
       }
       const result = await subscriptionApi.qwenPlanUsage(app, providerId);
@@ -103,12 +115,17 @@ export function useQwenPlan(
       toast.success(t("usageScript.testSuccess"));
     } catch (cause) {
       if (!isCurrent() || cause === "qwenCancelled") return;
-      if (cause === "qwenSignInRequired") {
-        setConnected(false);
-        if (saved)
-          cache.setQueryData(queryKey, { success: false, error: cause });
+      const error = qwenErrorKey(cause);
+      if (error === "qwenSignInRequired") setConnected(false);
+      if (
+        saved &&
+        (signedIn || error === "qwenSignInRequired" || error === "qwenNoPlan")
+      ) {
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!isCurrent()) return;
+        cache.setQueryData(queryKey, { success: false, error });
       }
-      setError(typeof cause === "string" ? cause : "qwenNetwork");
+      setError(error);
     } finally {
       if (generation.current === current) {
         pending.current = undefined;
