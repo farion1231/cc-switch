@@ -1396,8 +1396,12 @@ fn refresh_manager_bins_locked(method: Option<InstallMethod>) {
         return;
     }
     let checked = std::time::Instant::now();
-    let paths = discover_manager_bins(&queries);
+    let (observed_gen, paths) = discover_manager_bins(&queries);
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
+        // 在写锁内复核代数，防止失效前的在途查询在 cache.clear() 后回填旧目录。
+        if host_env_generation() != observed_gen {
+            return;
+        }
         for (query, path, transient_failure) in paths {
             if cache
                 .get(query)
@@ -1472,8 +1476,11 @@ fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBu
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
 }
 
-fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>, bool)> {
+fn discover_manager_bins(
+    queries: &[&'static str],
+) -> (u64, Vec<(&'static str, Option<PathBuf>, bool)>) {
     let env = host_env_snapshot();
+    let observed_gen = env.generation;
     #[cfg(not(target_os = "windows"))]
     let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
@@ -1514,7 +1521,7 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
         }
     }
     if runnable_queries.is_empty() {
-        return results;
+        return (observed_gen, results);
     }
     let discovered: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = runnable_queries
@@ -1544,7 +1551,7 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
             .collect()
     });
     results.extend(discovered);
-    results
+    (observed_gen, results)
 }
 
 fn npm_supports_script_allowlist(version: &str) -> Option<bool> {

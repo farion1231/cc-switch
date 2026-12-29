@@ -4454,7 +4454,10 @@ pub(crate) fn cli_installation_is_runnable(path: &Path, deadline: Option<Command
     };
     let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let probe_path = format!("{};{}", dir.display(), env.effective_path);
+    let probe_path = {
+        let dir = windows_shell_compatible_path(dir);
+        merge_path_segments_win(&[&dir.to_string_lossy(), &env.effective_path])
+    };
     #[cfg(not(target_os = "windows"))]
     let probe_path = prepend_search_dir_to_path(dir, &env.merged_path);
     run_probe_version_command(path, &probe_path, Some(deadline))
