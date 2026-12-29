@@ -1715,10 +1715,16 @@ fn try_get_version(tool: &str) -> (ShellProbe, Option<ResolvedPathDefault>) {
 
     let located_volta = verified_volta_manager(&entry.launcher).is_some();
     let env = host_env_snapshot();
-    let probe_path = entry.launcher.parent().map_or_else(
-        || env.merged_path.clone(),
-        |dir| prepend_search_dir_to_path(dir, &env.merged_path),
-    );
+    // 只有 Volta shim 需要把所在目录前置到 PATH；其余工具沿用登录 shell 的 PATH 顺序，
+    // 避免入口目录里并存的旧版 Node 覆盖排在前面的新版 Node。
+    let probe_path = if located_volta {
+        entry.launcher.parent().map_or_else(
+            || env.merged_path.clone(),
+            |dir| prepend_search_dir_to_path(dir, &env.merged_path),
+        )
+    } else {
+        env.merged_path.clone()
+    };
     let output = run_probe_version_command(&entry.launcher, &probe_path, deadline);
 
     match output {
@@ -2073,6 +2079,61 @@ mod tests {
             super::homebrew_release_version(&openclaw, "formula", "openclaw-cli").as_deref(),
             Some("2026.12.12")
         );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn try_get_version_preserves_path_order_for_non_volta_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let new_bin = dir.path().join("new-bin");
+        let old_bin = dir.path().join("old-bin");
+        std::fs::create_dir_all(&new_bin).unwrap();
+        std::fs::create_dir_all(&old_bin).unwrap();
+
+        let write_exe = |path: &Path, body: &str| {
+            std::fs::write(path, body).unwrap();
+            let mut perms = std::fs::metadata(path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(path, perms).unwrap();
+        };
+
+        write_exe(&new_bin.join("node"), "#!/bin/sh\necho 2.3.4\n");
+        write_exe(
+            &old_bin.join("node"),
+            "#!/bin/sh\necho old-node >&2\nexit 1\n",
+        );
+        write_exe(&old_bin.join("claude"), "#!/bin/sh\nexec node --version\n");
+
+        // 保留继承的 PATH 末尾，避免并发运行的其它测试找不到 sh 等系统命令。
+        let joined_path =
+            std::env::join_paths([new_bin.clone(), old_bin.clone()].into_iter().chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+            ))
+            .unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("PATH", joined_path)
+            .set("HOME", dir.path())
+            .set("SHELL", "/bin/sh");
+        invalidate_tool_probe_caches();
+
+        let (probe, located) = try_get_version("claude");
+        invalidate_tool_probe_caches();
+
+        assert_eq!(
+            located.as_ref().map(|entry| entry.launcher.as_path()),
+            Some(old_bin.join("claude").as_path())
+        );
+        match probe {
+            ShellProbe::Found(version) => assert_eq!(version, "2.3.4"),
+            ShellProbe::FoundButFailed(err) => {
+                panic!("expected Found(2.3.4), got FoundButFailed({err})")
+            }
+            ShellProbe::NotFound(err) => panic!("expected Found(2.3.4), got NotFound({err})"),
+            ShellProbe::Failed(err) => panic!("expected Found(2.3.4), got Failed({err})"),
+        }
     }
 
     #[test]
