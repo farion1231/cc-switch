@@ -327,9 +327,14 @@ describe("ClaudeDesktopProviderForm", () => {
         },
       });
 
-      fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-        target: { value: finalUrl },
-      });
+      fireEvent.change(
+        screen.getByLabelText("providerForm.apiEndpoint", {
+          selector: "input",
+        }),
+        {
+          target: { value: finalUrl },
+        },
+      );
       if (finalUrl.includes("githubcopilot.com")) {
         expect(
           screen.getByText("copilot.automaticFormat").closest("button"),
@@ -368,7 +373,9 @@ describe("ClaudeDesktopProviderForm", () => {
       screen.queryByText("copilot.automaticFormatHint"),
     ).not.toBeInTheDocument();
 
-    const endpoint = screen.getByLabelText("providerForm.apiEndpoint");
+    const endpoint = screen.getByLabelText("providerForm.apiEndpoint", {
+      selector: "input",
+    });
     fireEvent.change(endpoint, {
       target: { value: "https://api.business.githubcopilot.com" },
     });
