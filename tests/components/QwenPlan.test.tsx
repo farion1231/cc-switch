@@ -453,16 +453,35 @@ describe("Native Qwen Token Plan", () => {
     expect(container.textContent).not.toContain("8.8%");
   });
 
+  it("refreshes a saved browser plan through the native card and tray query without saving", async () => {
+    const saved = { ...legacy, autoQueryInterval: 0 };
+    const next = { success: true, data: [usage(25)] };
+    const read = vi.spyOn(usageApi, "query").mockResolvedValue(next);
+    const preview = vi
+      .spyOn(subscriptionApi, "qwenPlanUsage")
+      .mockResolvedValue(next);
+    const { client, container } = card(usage(42), "left", true, "all", saved);
+    const modal = dialog(saved, true, client);
+    await screen.findByText(zh.usageScript.qwenConnected);
+    await userEvent.click(screen.getByText(zh.subscription.refresh));
+    await waitFor(() => expect(container).toHaveTextContent("剩余 75%"));
+    modal.unmount();
+    expect(modal.onSave).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledWith(provider.id, "claude");
+    expect(preview).not.toHaveBeenCalled();
+  });
+
   it("signs in only on click and saves no account secrets or inference key", async () => {
     const login = vi
       .spyOn(subscriptionApi, "qwenPlanLogin")
       .mockResolvedValue();
     const query = vi
-      .spyOn(subscriptionApi, "qwenPlanUsage")
+      .spyOn(usageApi, "query")
       .mockResolvedValue({ success: true, data: [usage()] });
     const { client, onSave } = dialog();
     const key = usageKeys.script(provider.id, "claude");
-    client.setQueryData(key, { success: true, data: [usage(11)] });
+    expect(client.getQueryState(key)).toBeUndefined();
     expect(screen.queryByPlaceholderText("LTAI...")).not.toBeInTheDocument();
     expect(login).not.toHaveBeenCalled();
     await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
@@ -473,7 +492,7 @@ describe("Native Qwen Token Plan", () => {
       provider.id,
       expect.stringMatching(/^[0-9a-f-]{36}$/),
     );
-    expect(query).toHaveBeenCalledWith("claude", provider.id);
+    expect(query).toHaveBeenCalledWith(provider.id, "claude");
     expect(client.getQueryData(key)).toEqual({
       success: true,
       data: [usage()],
@@ -494,6 +513,7 @@ describe("Native Qwen Token Plan", () => {
       .spyOn(subscriptionApi, "qwenPlanDisconnect")
       .mockResolvedValue();
     const query = vi.spyOn(subscriptionApi, "qwenPlanUsage");
+    const savedRead = vi.spyOn(usageApi, "query");
     const { unmount } = dialog();
     await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
     await screen.findByRole("status");
@@ -504,6 +524,7 @@ describe("Native Qwen Token Plan", () => {
       login.mock.calls[0][2],
     );
     expect(query).not.toHaveBeenCalled();
+    expect(savedRead).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -513,11 +534,15 @@ describe("Native Qwen Token Plan", () => {
     "drops the old quota on %s after signing in without saving",
     async (cause, error) => {
       vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
-      vi.spyOn(subscriptionApi, "qwenPlanUsage").mockRejectedValue(cause);
+      const query = vi.spyOn(usageApi, "query");
+      // The native saved query resolves deterministic failures and rejects transport errors.
+      if (cause === "qwenNoPlan")
+        query.mockResolvedValue({ success: false, error });
+      else query.mockRejectedValue(cause);
       const untouched = { success: true, data: [usage(81)] };
-      const query = vi.spyOn(usageApi, "query").mockResolvedValue(untouched);
       const saved = { ...script, autoQueryInterval: 0 };
       const { client, container } = card(usage(42), "left", true, "all", saved);
+      client.setDefaultOptions({ queries: { retry: 1 } });
       const other = usageKeys.script(provider.id, "pi");
       client.setQueryData(other, untouched);
       const modal = dialog(saved, false, client);
@@ -528,18 +553,21 @@ describe("Native Qwen Token Plan", () => {
       );
       modal.unmount();
       expect(modal.onSave).not.toHaveBeenCalled();
-      expect(
-        client.getQueryData(usageKeys.script(provider.id, "claude")),
-      ).toEqual({
-        success: false,
-        error,
-      });
+      const state = client.getQueryState(
+        usageKeys.script(provider.id, "claude"),
+      );
+      if (cause === "qwenNoPlan")
+        expect(state?.data).toEqual({ success: false, error });
+      else {
+        expect(state?.data).toBeUndefined();
+        expect(state?.error).toBe(error);
+      }
       await waitFor(() =>
         expect(container).toHaveTextContent(zh.usageScript[error]),
       );
       expect(container).not.toHaveTextContent("剩余 58%");
       expect(client.getQueryData(other)).toEqual(untouched);
-      expect(query).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledOnce();
     },
   );
 
@@ -549,9 +577,7 @@ describe("Native Qwen Token Plan", () => {
       vi.spyOn(subscriptionApi, "qwenPlanLogin").mockRejectedValue(
         "qwenNetwork",
       );
-      vi.spyOn(subscriptionApi, "qwenPlanUsage").mockRejectedValue(
-        "qwenNetwork",
-      );
+      const read = vi.spyOn(usageApi, "query").mockRejectedValue("qwenNetwork");
       const { client } = dialog(script, connected);
       const key = usageKeys.script(provider.id, "claude");
       const previous = { success: true, data: [usage()] };
@@ -562,6 +588,7 @@ describe("Native Qwen Token Plan", () => {
         ),
       );
       await screen.findByText(zh.usageScript.qwenNetwork);
+      expect(read).toHaveBeenCalledTimes(connected ? 1 : 0);
       expect(client.getQueryData(key)).toEqual(previous);
     },
   );
@@ -574,36 +601,33 @@ describe("Native Qwen Token Plan", () => {
       text: zh.usageScript.qwenLogin,
     },
   ])(
-    "refetches an abandoned login preview and shows $text without the old fallback",
+    "keeps the new card read alive after closing and shows $text without the old fallback",
     async ({ next, text }) => {
       const old = { success: true, data: [usage(42)] };
       let finish!: (value: typeof old) => void;
       const oldRead = new Promise<typeof old>((resolve) => {
         finish = resolve;
       });
+      let finishNew!: (value: typeof next) => void;
+      const newRead = new Promise<typeof next>((resolve) => {
+        finishNew = resolve;
+      });
       const read = vi
         .spyOn(usageApi, "query")
         .mockReturnValueOnce(oldRead)
-        .mockResolvedValue(next);
+        .mockReturnValueOnce(newRead);
       vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
-      const preview = vi
-        .spyOn(subscriptionApi, "qwenPlanUsage")
-        .mockImplementation(async () => {
-          await oldRead;
-          throw "qwenNoPlan";
-        });
       const saved = { ...script, autoQueryInterval: 0 };
       const { client, container } = card(usage(42), "left", true, "all", saved);
       const key = usageKeys.script(provider.id, "claude");
       const pending = client.refetchQueries({ queryKey: key, exact: true });
       const modal = dialog(saved, false, client);
       await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
-      await waitFor(() => expect(preview).toHaveBeenCalledOnce());
-      expect(client.getQueryData(key)).toBeUndefined();
-      expect(read).toHaveBeenCalledOnce();
-      modal.unmount();
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(client.getQueryData(key)).toBeUndefined();
+      modal.unmount();
       expect(read).toHaveBeenLastCalledWith(provider.id, "claude");
+      finishNew(next);
       await waitFor(() => expect(container).toHaveTextContent(text));
       await act(async () => {
         finish(old);
@@ -617,6 +641,7 @@ describe("Native Qwen Token Plan", () => {
   );
 
   it("does not replace saved AccessKey usage when a draft login has no plan", async () => {
+    const read = vi.spyOn(usageApi, "query");
     vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
     vi.spyOn(subscriptionApi, "qwenPlanUsage").mockRejectedValue("qwenNoPlan");
     vi.spyOn(subscriptionApi, "qwenPlanDisconnect").mockResolvedValue();
@@ -633,6 +658,7 @@ describe("Native Qwen Token Plan", () => {
     await screen.findByText(zh.usageScript.qwenNoPlan);
     unmount();
     expect(client.getQueryData(key)).toEqual(saved);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("disconnects and removes the previous result from the card cache", async () => {
@@ -684,7 +710,7 @@ describe("Native Qwen Token Plan", () => {
     [true, false],
     [false, false],
   ])(
-    "drops an old browser preview without a query entry (saved=%s, restore=%s)",
+    "drops an old browser read started with no query entry (saved=%s, restore=%s)",
     async (saved, restore) => {
       const old = { success: true, data: [usage(10)] };
       vi.spyOn(subscriptionApi, "qwenPlanDisconnect").mockResolvedValue();
@@ -692,18 +718,19 @@ describe("Native Qwen Token Plan", () => {
         .spyOn(subscriptionApi, "qwenPlanLogin")
         .mockResolvedValue();
       let finish!: (value: typeof old) => void;
-      const preview = vi
-        .spyOn(subscriptionApi, "qwenPlanUsage")
-        .mockReturnValue(
-          new Promise<typeof old>((resolve) => {
-            finish = resolve;
-          }),
-        );
+      const request = new Promise<typeof old>((resolve) => {
+        finish = resolve;
+      });
+      const preview = saved
+        ? vi.spyOn(usageApi, "query").mockReturnValue(request)
+        : vi.spyOn(subscriptionApi, "qwenPlanUsage").mockReturnValue(request);
       const { client } = dialog(
         saved
           ? legacy
           : { ...legacy, accessKeyId: "mock-id", secretAccessKey: "mock-sk" },
       );
+      const key = usageKeys.script(provider.id, "claude");
+      expect(client.getQueryState(key)).toBeUndefined();
       if (!saved)
         await userEvent.click(screen.getByText(zh.usageScript.qwenUseBrowser));
       await userEvent.click(await screen.findByText(zh.usageScript.qwenLogin));
@@ -713,8 +740,9 @@ describe("Native Qwen Token Plan", () => {
         provider.id,
         expect.any(String),
       );
-      const key = usageKeys.script(provider.id, "claude");
-      expect(client.getQueryState(key)).toBeUndefined();
+      expect(client.getQueryState(key)?.fetchStatus).toBe(
+        saved ? "fetching" : undefined,
+      );
       await act(async () => {
         if (restore) acceptScriptGeneration(client, 1);
         else resetScriptUsage(client, provider.id, "claude");
@@ -732,7 +760,7 @@ describe("Native Qwen Token Plan", () => {
     const old = { success: true, data: [usage(10)] };
     const latest = { success: true, data: [usage(60)] };
     let finish!: (value: typeof old) => void;
-    const preview = vi.spyOn(subscriptionApi, "qwenPlanUsage").mockReturnValue(
+    const preview = vi.spyOn(usageApi, "query").mockReturnValue(
       new Promise<typeof old>((resolve) => {
         finish = resolve;
       }),

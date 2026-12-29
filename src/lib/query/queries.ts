@@ -222,8 +222,8 @@ export function resetScriptUsage(
   listeners.forEach((notify) => notify(hash));
 }
 
-// A login supplies its own preview. Drop the old read and last-good fallback
-// without starting a second request or restarting the dialog that signed in.
+// The sign-in dialog starts its own card query after clearing the previous
+// account. Don't restart that dialog or schedule a second request.
 export function clearScriptSnapshot(entry: Query) {
   const reset = Symbol();
   scriptResets.set(entry, reset);
@@ -233,14 +233,6 @@ export function clearScriptSnapshot(entry: Query) {
 
 function resetScriptEntry(client: QueryClient, entry: Query) {
   const reset = clearScriptSnapshot(entry);
-  refetchClearedScript(client, entry, reset);
-}
-
-export function refetchClearedScript(
-  client: QueryClient,
-  entry: Query,
-  reset: symbol,
-) {
   if (!entry.isActive()) return;
 
   // Native list sync has no save handler to refetch a mounted card. Let the

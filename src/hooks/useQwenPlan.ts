@@ -6,10 +6,10 @@ import { usageKeys } from "@/lib/query/usage";
 import {
   clearScriptSnapshot,
   onScriptReset,
-  refetchClearedScript,
   scriptUsageScope,
 } from "@/lib/query/queries";
 import { subscriptionApi } from "@/lib/api/subscription";
+import { usageApi } from "@/lib/api/usage";
 import type { AppId } from "@/lib/api/types";
 import type { QuotaTier } from "@/types/subscription";
 import { qwenError, qwenErrorKey, qwenTiers } from "@/lib/qwenPlan";
@@ -29,7 +29,6 @@ export function useQwenPlan(
   const [error, setError] = useState("");
   const pending = useRef<string | undefined>(undefined);
   const draft = useRef<string | undefined>(undefined);
-  const refetchOnClose = useRef<(() => void) | undefined>(undefined);
   const generation = useRef(0);
   const queryKey = usageKeys.script(providerId, app);
 
@@ -40,15 +39,26 @@ export function useQwenPlan(
     let scope = scriptUsageScope(cache, queryKey);
     return {
       current,
-      clearPreviousAccount: () => {
-        const entry = cache.getQueryCache().find({ queryKey, exact: true });
-        if (!entry) return;
-        const reset = clearScriptSnapshot(entry);
-        scope = reset;
-        // Closing during preview discards its reply. A mounted card still
-        // needs a result even when periodic refresh is disabled.
-        refetchOnClose.current = () =>
-          refetchClearedScript(cache, entry, reset);
+      read: (newLogin: boolean) => {
+        if (!saved) return subscriptionApi.qwenPlanUsage(app, providerId);
+        if (newLogin) {
+          const entry = cache.getQueryCache().find({ queryKey, exact: true });
+          if (entry) clearScriptSnapshot(entry);
+        }
+        // The card owns this read even after the dialog closes. Its native
+        // query also publishes to the tray under the saved provider revision.
+        const request = cache.fetchQuery({
+          queryKey,
+          staleTime: 0,
+          retry: false,
+          queryFn: () =>
+            usageApi.query(providerId, app).catch((cause) => {
+              throw qwenErrorKey(cause);
+            }),
+        });
+        // fetchQuery can create the card's first query or follow a login reset.
+        scope = scriptUsageScope(cache, queryKey);
+        return request;
       },
       isCurrent: () =>
         generation.current === current &&
@@ -60,7 +70,6 @@ export function useQwenPlan(
     if (!active) return;
     const refresh = () => {
       const current = ++generation.current;
-      refetchOnClose.current = undefined;
       pending.current = undefined;
       draft.current = undefined;
       setError("");
@@ -81,8 +90,6 @@ export function useQwenPlan(
     return () => {
       unsubscribe();
       generation.current++;
-      refetchOnClose.current?.();
-      refetchOnClose.current = undefined;
       const flow = pending.current ?? draft.current;
       pending.current = undefined;
       draft.current = undefined;
@@ -94,8 +101,7 @@ export function useQwenPlan(
   }, [active, app, providerId, cache]);
 
   async function check(login = false) {
-    const { current, isCurrent, clearPreviousAccount } = beginOperation();
-    let signedIn = false;
+    const { current, isCurrent, read } = beginOperation();
     setBusy(true);
     setError("");
     setPreview(undefined);
@@ -106,36 +112,20 @@ export function useQwenPlan(
         await subscriptionApi.qwenPlanLogin(app, providerId, flow);
         if (!isCurrent()) return;
         pending.current = undefined;
-        signedIn = true;
-        // The native session has changed even if preview fails or the dialog closes.
-        if (saved) clearPreviousAccount();
-        else draft.current = flow;
+        if (!saved) draft.current = flow;
         setConnected(true);
       }
-      const result = await subscriptionApi.qwenPlanUsage(app, providerId);
+      const result = await read(login);
       if (!isCurrent()) return;
       const tiers = qwenTiers(result.data ?? []);
       if (!result.success || !tiers.length)
         throw result.error || "qwenInvalidResponse";
-      if (saved) {
-        await cache.cancelQueries({ queryKey, exact: true });
-        if (!isCurrent()) return;
-        cache.setQueryData(queryKey, result);
-      }
       setPreview(tiers);
       toast.success(t("usageScript.testSuccess"));
     } catch (cause) {
       if (!isCurrent() || cause === "qwenCancelled") return;
       const error = qwenErrorKey(cause);
       if (error === "qwenSignInRequired") setConnected(false);
-      if (
-        saved &&
-        (signedIn || error === "qwenSignInRequired" || error === "qwenNoPlan")
-      ) {
-        await cache.cancelQueries({ queryKey, exact: true });
-        if (!isCurrent()) return;
-        cache.setQueryData(queryKey, { success: false, error });
-      }
       setError(error);
     } finally {
       if (generation.current === current) {
