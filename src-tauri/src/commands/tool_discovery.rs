@@ -3194,31 +3194,29 @@ fn windows_pathext_list(pathext: Option<&str>) -> Vec<String> {
     let raw = pathext
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(".COM;.EXE;.BAT;.CMD");
+        .unwrap_or(".com;.exe;.bat;.cmd");
     let mut exts: Vec<String> = Vec::new();
     for entry in raw.split(';') {
         let trimmed = entry.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let normalized = if trimmed.starts_with('.') {
-            trimmed.to_string()
+        let lower = trimmed.to_ascii_lowercase();
+        let normalized = if lower.starts_with('.') {
+            lower
         } else {
-            format!(".{trimmed}")
+            format!(".{lower}")
         };
-        if !exts
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&normalized))
-        {
+        if !exts.contains(&normalized) {
             exts.push(normalized);
         }
     }
     if exts.is_empty() {
         vec![
-            ".COM".to_string(),
-            ".EXE".to_string(),
-            ".BAT".to_string(),
-            ".CMD".to_string(),
+            ".com".to_string(),
+            ".exe".to_string(),
+            ".bat".to_string(),
+            ".cmd".to_string(),
         ]
     } else {
         exts
