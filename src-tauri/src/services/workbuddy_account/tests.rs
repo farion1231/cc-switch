@@ -1073,6 +1073,7 @@ fn parses_package_expiries_like_workbuddy_does() {
                 {
                     // 按天切片的资源：今晚就到期，不进列表
                     "ResourceId": "r-slice",
+                    "PackageCode": "TCACA_code_008_cfWoLwvjU4",
                     "CapacityType": 4,
                     "SlicePeriodUsageDetails": [{"SlicePeriodCapacityRemainPrecise": "20"}],
                     "CycleEndTime": "2026-11-12 23:59:59",
@@ -1081,6 +1082,7 @@ fn parses_package_expiries_like_workbuddy_does() {
                 {
                     // 用完的不提醒
                     "ResourceId": "r-used-up",
+                    "PackageCode": "TCACA_code_008_cfWoLwvjU4",
                     "CycleEndTime": "2026-11-20 00:00:00",
                     "CycleCapacityRemainPrecise": "0",
                 },
@@ -1101,7 +1103,12 @@ fn parses_package_expiries_like_workbuddy_does() {
                     "ExpiredTime": "2049-12-31 23:59:59",
                 },
                 // 两个接口都回了同一个资源：只算一次
-                {"ResourceId": "r-bonus", "CycleCapacityRemainPrecise": "1500", "CycleEndTime": "2026-12-12 11:43:24"},
+                {
+                    "ResourceId": "r-bonus",
+                    "PackageCode": "TCACA_code_030_BjSt89qTvr",
+                    "CycleCapacityRemainPrecise": "1500",
+                    "CycleEndTime": "2026-12-12 11:43:24",
+                },
             ],
         }
     });
