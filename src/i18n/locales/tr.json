@@ -39,9 +39,9 @@
   },
   "firstRunNotice": {
     "title": "CC Switch’e hoş geldiniz",
-    "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
-    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydeder; önceki ayarlarınız kaybolmaz.",
-    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yaparken yalnızca uç nokta, anahtar ve model değişir; yapılandırma dosyanızdaki diğer ayarlar olduğu gibi kalır, böylece güvenle geçiş yapabilirsiniz."
+    "bodyDefault": "Claude Code, Codex ve diğer yapay zeka kodlama araçlarında tek tıkla sağlayıcı değiştirin; MCP, Beceriler ve oturumları tek yerden yönetin.",
+    "bodyBackup": "Mevcut kurulumunuz otomatik olarak “default” adlı bir sağlayıcı olarak kaydedilir; hiçbir şey kaybolmaz.",
+    "bodyOfficial": "Geçişte yalnızca uç nokta, anahtar ve model değişir; diğer ayarlarınız olduğu gibi kalır. İstediğiniz zaman “Official” ön ayarına dönebilirsiniz."
   },
   "tutorial": {
     "open": "Eğitim",
@@ -57,7 +57,7 @@
     },
     "providers": {
       "title": "Sağlayıcı değiştirin ve yönetin",
-      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "body": "Bir sağlayıcıyı kullanmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür.",
       "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın."
     },
     "add": {
@@ -68,11 +68,11 @@
       "title": "Bağlantı modları",
       "body": "Desteklenen uygulamalarda üst çubuktan isteklerin nasıl iletileceğini seçebilirsiniz:",
       "directTitle": "Doğrudan",
-      "directDesc": "Varsayılan mod. Uygulama yerel proxy olmadan doğrudan seçili sağlayıcıya bağlanır.",
+      "directDesc": "Varsayılan. Uygulama doğrudan seçili sağlayıcıya bağlanır.",
       "routeTitle": "Yönlendirme",
-      "routeDesc": "İstekler CC Switch'in yerel yönlendirme hizmetinden geçer; anlık geçiş, yedekleme sırası ve kullanım takibi sağlar.",
+      "routeDesc": "İstekler bu bilgisayar üzerinden geçer; anlık geçiş ve yük devretme sağlar.",
       "stackTitle": "Birleştirme",
-      "stackDesc": "Claude Code, Codex, Antigravity ve Claude Desktop için üst sekmelerden doğrudan Birleştirme'ye geçerek birden fazla sağlayıcının modellerini aynı anda model listesine ekleyebilirsiniz.",
+      "stackDesc": "Birden fazla sağlayıcının modellerini model listesinde bir araya getirir.",
       "unavailable": "Geçerli uygulamada bağlantı modu geçişi yok. Üstteki mod sekmelerini görmek için Claude Code, Codex, Gemini CLI, Grok Build, Antigravity veya Claude Desktop seçin."
     },
     "shared": {
@@ -120,13 +120,13 @@
       "finish": "Kaydet ve başla",
       "failed": "İlk kurulum kaydedilemedi",
       "featureDesc": {
-        "mcp": "Uygulamalarınızdaki mevcut MCP sunucularını içe aktarır, tek yerden yönetir ve uygulamalar arasında eşitler.",
-        "skills": "Skills yükler ve yönetir, her uygulamanın skills klasörüne eşitler.",
-        "prompts": "Her uygulamanın istem dosyasını (CLAUDE.md veya AGENTS.md gibi) yönetir.",
-        "plugins": "Her uygulamanın resmi eklentilerini yükler, açar veya kapatır.",
-        "sessions": "Uygulamalarınızın geçmiş oturumlarına göz atar, arar ve devam ettirir.",
-        "auth": "Resmî hesaplarda oturum açar ve onları yönetir. Yalnızca API anahtarı kullanıyorsanız gerekmez.",
-        "usage": "Oturum günlüklerinden token kullanımını ve maliyeti hesaplar.",
+        "mcp": "Mevcut MCP sunucularını içe aktarır ve uygulamalar arasında eşitler",
+        "skills": "Skills yükler ve her uygulamaya eşitler",
+        "prompts": "CLAUDE.md veya AGENTS.md gibi",
+        "plugins": "Resmi eklentileri yükler, açar veya kapatır",
+        "sessions": "Geçmiş oturumlara göz atar ve devam ettirir",
+        "auth": "Resmî hesaplarda oturum açar. Yalnızca API anahtarı kullanıyorsanız gerekmez",
+        "usage": "Token kullanımını ve maliyeti hesaplar",
         "routing": "İstekleri bu bilgisayar üzerinden gönderir; yük devretme ve biçim dönüştürme sunar. Bazı sağlayıcılar için gereklidir.",
         "stack": "Birden çok sağlayıcının modellerini istemcinin model listesinde toplar. Yönlendirme gerektirir."
       }

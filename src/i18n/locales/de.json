@@ -39,9 +39,9 @@
   },
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
-    "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
-    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, speichert CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“, sodass keine Konfiguration verloren geht.",
-    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Beim Wechseln ändert CC Switch nur Endpunkt, Schlüssel und Modell – Ihre übrigen Einstellungen in der Konfigurationsdatei bleiben erhalten. Sie können also bedenkenlos hin- und herwechseln."
+    "bodyDefault": "Wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex und weitere KI-Coding-Tools und verwalten Sie MCP, Skills und Sitzungen zentral.",
+    "bodyBackup": "Ihre bestehende Einrichtung wird automatisch als Anbieter „default“ gespeichert, es geht nichts verloren.",
+    "bodyOfficial": "Beim Wechseln ändern sich nur Endpunkt, Schlüssel und Modell; Ihre übrigen Einstellungen bleiben erhalten. Zur Voreinstellung „Official“ können Sie jederzeit zurückwechseln."
   },
   "tutorial": {
     "open": "Einführung",
@@ -57,7 +57,7 @@
     },
     "providers": {
       "title": "Anbieter wechseln & verwalten",
-      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
+      "body": "Klicken Sie rechts auf der Karte auf „Wechseln“, um diesen Anbieter zu nutzen. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“.",
       "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“."
     },
     "add": {
@@ -68,11 +68,11 @@
       "title": "Verbindungsmodi",
       "body": "Bei unterstützten Apps legen Sie in der oberen Leiste fest, wie Anfragen gesendet werden:",
       "directTitle": "Direkt",
-      "directDesc": "Standardmodus. Die App verbindet sich ohne lokalen Proxy direkt mit dem aktiven Anbieter.",
+      "directDesc": "Standard. Die App verbindet sich direkt mit dem aktiven Anbieter.",
       "routeTitle": "Routing",
-      "routeDesc": "Anfragen laufen über den lokalen Routing-Dienst von CC Switch – für nahtlosen Wechsel, Failover-Warteschlangen und Nutzungserfassung.",
+      "routeDesc": "Anfragen laufen über diesen Computer, mit nahtlosem Wechsel und Failover.",
       "stackTitle": "Aggregation",
-      "stackDesc": "Für Claude Code, Codex, Antigravity und Claude Desktop direkt in den oberen Tabs auswählbar, um Modelle mehrerer Anbieter gemeinsam bereitzustellen.",
+      "stackDesc": "Nimmt Modelle mehrerer Anbieter gemeinsam in die Modellliste auf.",
       "unavailable": "Die aktuelle App verwendet keine Verbindungsmodi. Wählen Sie Claude Code, Codex, Gemini CLI, Grok Build, Antigravity oder Claude Desktop, um die Modus-Tabs oben anzuzeigen."
     },
     "shared": {
@@ -120,13 +120,13 @@
       "finish": "Speichern und loslegen",
       "failed": "Ersteinrichtung konnte nicht gespeichert werden",
       "featureDesc": {
-        "mcp": "Importiert die MCP-Server, die Ihre Apps bereits haben, und verwaltet und synchronisiert sie über alle Apps.",
-        "skills": "Installiert und verwaltet Skills und synchronisiert sie in den Skills-Ordner jeder App.",
-        "prompts": "Verwaltet die Prompt-Datei jeder App (etwa CLAUDE.md oder AGENTS.md).",
-        "plugins": "Installiert die offiziellen Plugins jeder App und schaltet sie ein oder aus.",
-        "sessions": "Durchsucht vergangene Sitzungen Ihrer Apps und setzt sie fort.",
-        "auth": "Meldet offizielle Konten an und verwaltet sie. Nicht nötig, wenn Sie nur API-Schlüssel nutzen.",
-        "usage": "Zählt Token-Verbrauch und Kosten aus den Sitzungsprotokollen.",
+        "mcp": "Importiert vorhandene MCP-Server und synchronisiert sie über alle Apps",
+        "skills": "Installiert Skills und synchronisiert sie in jede App",
+        "prompts": "Etwa CLAUDE.md oder AGENTS.md",
+        "plugins": "Installiert offizielle Plugins und schaltet sie ein oder aus",
+        "sessions": "Durchsucht vergangene Sitzungen und setzt sie fort",
+        "auth": "Meldet offizielle Konten an. Nicht nötig, wenn Sie nur API-Schlüssel nutzen",
+        "usage": "Zählt Token-Verbrauch und Kosten",
         "routing": "Leitet Anfragen über diesen Computer, mit Failover und Formatumwandlung. Manche Anbieter brauchen es.",
         "stack": "Nimmt Modelle mehrerer Anbieter in die Modellliste des Clients auf. Benötigt Routing."
       }
