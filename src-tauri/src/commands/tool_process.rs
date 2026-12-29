@@ -479,17 +479,12 @@ fn detected_unix_tool_command(
     let dir = tool_path
         .parent()
         .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-    let inherited = std::env::var_os("PATH").unwrap_or_default();
-    let login_env = login_shell_env(deadline);
-    let path = match login_env.as_ref().and_then(|env| env.path.as_deref()) {
-        Some(login_path) => merge_path_segments(login_path, &inherited.to_string_lossy()).into(),
-        None => inherited,
-    };
+    let env = host_env_snapshot();
     let mut cmd = std::process::Command::new(&tool_path);
     cmd.args(args)
-        .env("PATH", prepend_search_dir_to_path(dir, &path));
-    if let Some(env) = login_env {
-        apply_login_shell_vars(&mut cmd, &env.vars);
+        .env("PATH", prepend_search_dir_to_path(dir, &env.merged_path));
+    if let Some(login_env) = env.login_shell.as_ref() {
+        apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
     if verified_volta_manager(&tool_path).is_some() {
         let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;

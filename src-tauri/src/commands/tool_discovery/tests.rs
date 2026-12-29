@@ -1533,25 +1533,8 @@ mod anchored_upgrade {
         );
         assert_eq!(first_abs_path_line("welcome\nbye\n"), None);
 
-        // `.zshrc` 在标记之前打印了无关绝对路径（甚至另一个二进制路径）时不能截胡
-        assert_eq!(
-            command_v_abs_path_line(&format!(
-                "/opt/homebrew/bin/pnpm\n{COMMAND_V_MARKER}\n/Users/me/Library/pnpm/bin/pi\n"
-            )),
-            Some("/Users/me/Library/pnpm/bin/pi")
-        );
-        // 工具是 shell 别名时，标记之后没有绝对路径，绝不能退回去捡标记前的路径
-        assert_eq!(
-            command_v_abs_path_line(&format!(
-                "/opt/homebrew/bin/pnpm\n{COMMAND_V_MARKER}\nalias pi='pnpm install'\n"
-            )),
-            None
-        );
-        assert_eq!(
-            command_v_abs_path_line("/Users/me/.local/bin/pi\n"),
-            Some("/Users/me/.local/bin/pi")
-        );
-
+        // 仅保留对 `first_abs_path_line` 与 `merge_path_segments` 的回归覆盖；
+        // Unix 默认入口解析已改为纯 Rust PATH 扫描，见 `find_launchable_in_path_checks_abs_executable_only`。
         assert_eq!(
             merge_path_segments(
                 "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin",
@@ -1560,6 +1543,59 @@ mod anchored_upgrade {
             "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin:/usr/sbin"
         );
         assert_eq!(merge_path_segments("/usr/bin::/bin", ""), "/usr/bin:/bin");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn find_launchable_in_path_checks_abs_executable_only() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir1 = tempfile::tempdir().unwrap();
+        let dir2 = tempfile::tempdir().unwrap();
+        let dir3 = tempfile::tempdir().unwrap();
+
+        // dir1 contains a non-executable file with the same name — must be skipped.
+        let non_exec = dir1.path().join("claude");
+        std::fs::write(&non_exec, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // dir2 contains a directory with the same name — must be skipped.
+        std::fs::create_dir(dir2.path().join("claude")).unwrap();
+
+        // dir3 contains the real executable.
+        let real = dir3.path().join("claude");
+        std::fs::write(&real, "#!/bin/sh\necho 1.0.0\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Relative and empty segments must never match.
+        let path = format!(
+            ":relative/bin:{}:{}:{}",
+            dir1.path().display(),
+            dir2.path().display(),
+            dir3.path().display()
+        );
+        assert_eq!(
+            find_launchable_in_path("claude", std::ffi::OsStr::new(&path)),
+            Some(real.clone())
+        );
+
+        // Non-UTF-8 segment before valid segment survives merge and does not block lookup.
+        let inherited = std::ffi::OsStr::from_bytes(b"/bad-\xff:/usr/bin");
+        let merged = merge_path_segments_os(Some("/usr/bin::/local/bin"), inherited);
+        assert_eq!(
+            merged.as_bytes(),
+            b"/usr/bin:/local/bin:/bad-\xff"
+        );
+    }
+
+    #[test]
+    fn invalidate_host_env_snapshot_bumps_generation_and_clears_cache() {
+        let before = HOST_ENV_CACHE.read().unwrap().generation;
+        invalidate_host_env_snapshot();
+        let state = HOST_ENV_CACHE.read().unwrap();
+        assert_eq!(state.generation, before.wrapping_add(1));
+        assert!(state.snapshot.is_none());
     }
 
     #[test]
@@ -2260,24 +2296,21 @@ fn windows_path_lookup_ignores_same_named_file_in_current_directory() {
     let expected = path_dir.path().join("codex.cmd");
     std::fs::write(&expected, "@echo path\r\n").unwrap();
 
-    let effective_path = std::env::join_paths([path_dir.path()]).unwrap();
-    let output = windows_path_lookup_command("codex", &effective_path)
-        .current_dir(current_dir.path())
-        .output()
-        .expect("where.exe should execute");
-    let stderr = decode_command_output(&output.stderr);
-    let matches = decode_command_output(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect::<Vec<_>>();
+    // Relative segment `.` and empty segment must be ignored; only absolute PATH dirs match.
+    let effective_path = format!(".;;{}", path_dir.path().display());
+    let matched = windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD"));
+    assert_eq!(matched, Some(expected));
 
-    assert!(output.status.success(), "where.exe failed: {stderr}");
-    assert_eq!(matches.len(), 1);
+    // PATHEXT order selects the shadowed sibling in the same directory.
+    let exe = path_dir.path().join("codex.exe");
+    std::fs::write(&exe, "mz").unwrap();
     assert_eq!(
-        std::fs::canonicalize(&matches[0]).unwrap(),
-        std::fs::canonicalize(&expected).unwrap()
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD")),
+        Some(exe)
+    );
+    assert_eq!(
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.CMD;.EXE")),
+        Some(path_dir.path().join("codex.cmd"))
     );
 }
 

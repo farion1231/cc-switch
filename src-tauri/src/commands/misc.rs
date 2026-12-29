@@ -534,7 +534,10 @@ impl ToolLifecycleCoordinator {
         tokio::task::spawn_blocking(move || {
             let _execution_guard = execution_guard;
             let _tool_guards = tool_guards;
-            operation(&tools)
+            let result = operation(&tools);
+            // 安装/升级/卸载后可能变更了工具路径、版本或包管理器目录，失效环境快照。
+            invalidate_host_env_snapshot();
+            result
         })
         .await
         .map_err(|e| format!("tool lifecycle task join error: {e}"))?
@@ -620,30 +623,33 @@ pub async fn get_tool_installation_updates(
         return Ok(Vec::new());
     }
     let selected = tool.clone();
-    let installs = tokio::task::spawn_blocking(move || {
-        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
-            .into_iter()
-            .map(|install| {
-                let launcher = Path::new(&install.path);
-                let package_version = (!install.runnable)
-                    .then(|| global_node_package_version(&selected, launcher, &install.real))
-                    .flatten();
-                let plan = plan_selected_tool_update(&selected, &install);
-                let can_check_latest = install.runnable
-                    && (plan.is_some()
-                        || tool_version::installation_supports_update_check(
-                            &selected,
-                            launcher,
-                            &install.real,
-                            install.version.as_deref(),
-                        ));
-                (install, package_version, plan, can_check_latest)
-            })
-            .collect::<Vec<_>>();
-        Ok::<_, String>(installs)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let installs = {
+        let _permit = local_probe_semaphore().acquire().await.ok();
+        tokio::task::spawn_blocking(move || {
+            let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
+                .into_iter()
+                .map(|install| {
+                    let launcher = Path::new(&install.path);
+                    let package_version = (!install.runnable)
+                        .then(|| global_node_package_version(&selected, launcher, &install.real))
+                        .flatten();
+                    let plan = plan_selected_tool_update(&selected, &install);
+                    let can_check_latest = install.runnable
+                        && (plan.is_some()
+                            || tool_version::installation_supports_update_check(
+                                &selected,
+                                launcher,
+                                &install.real,
+                                install.version.as_deref(),
+                            ));
+                    (install, package_version, plan, can_check_latest)
+                })
+                .collect::<Vec<_>>();
+            Ok::<_, String>(installs)
+        })
+        .await
+        .map_err(|error| error.to_string())??
+    };
     let client = crate::proxy::http_client::get();
     Ok(futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
@@ -1133,25 +1139,14 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
         ("curl", "curl"),
         ("homebrew", "brew"),
     ];
+    let env = host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
-    let login_env = login_shell_env(CommandDeadline::from_timeout(Some(
-        std::time::Duration::from_secs(10),
-    )));
-    #[cfg(not(target_os = "windows"))]
-    let path = {
-        let inherited = std::env::var("PATH").unwrap_or_default();
-        login_env
-            .as_ref()
-            .and_then(|env| env.path.clone())
-            .map_or_else(
-                || inherited.clone(),
-                |path| merge_path_segments(&path, &inherited),
-            )
-    };
+    let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
-    let path = effective_path_string();
+    let path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let vars = login_env
+    let vars = env
+        .login_shell
         .as_ref()
         .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
@@ -1160,17 +1155,14 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
         .into_iter()
         .map(|(key, executable)| {
             #[cfg(not(target_os = "windows"))]
-            let available = std::process::Command::new("/bin/sh")
-                .args(["-c", &format!("command -v {executable}")])
-                .env("PATH", &path)
-                .output()
-                .is_ok_and(|output| output.status.success());
+            let available = find_launchable_in_path(executable, &env.merged_path).is_some();
             #[cfg(target_os = "windows")]
-            let available = resolve_path_default_entry(
+            let available = windows_find_path_default_in(
                 executable,
-                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+                &env.effective_path,
+                env.pathext.as_deref(),
             )
-            .is_ok_and(|entry| entry.is_some());
+            .is_some();
             let available = available
                 && (key != "yarn"
                     || !methods.contains(&InstallMethod::Yarn)
@@ -1399,22 +1391,16 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
 }
 
 fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
+    let env = host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
-    let env = login_shell_env(CommandDeadline::from_timeout(Some(
-        std::time::Duration::from_secs(10),
-    )));
-    #[cfg(not(target_os = "windows"))]
-    let path = env
-        .as_ref()
-        .and_then(|env| env.path.as_deref())
-        .map_or_else(
-            || std::env::var("PATH").unwrap_or_default(),
-            |path| merge_path_segments(path, &std::env::var("PATH").unwrap_or_default()),
-        );
+    let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
-    let path = effective_path_string();
+    let path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let vars = env.as_ref().map_or(&[][..], |env| env.vars.as_slice());
+    let vars = env
+        .login_shell
+        .as_ref()
+        .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
     let vars = &[][..];
     std::thread::scope(|scope| {
@@ -1784,11 +1770,9 @@ fn run_tool_lifecycle_silently(
         // Yarn delegation or package-manager configuration from an inherited CWD.
         .current_dir(crate::config::get_home_dir());
     // GUI 启动时，安装脚本的 node/npm 子进程也需要登录 shell 的 PATH 和 Vite+ 目录。
-    if let Some(login_env) = login_shell_env(None) {
-        if let Some(login_path) = login_env.path.as_deref() {
-            let inherited = std::env::var("PATH").unwrap_or_default();
-            cmd.env("PATH", merge_path_segments(login_path, &inherited));
-        }
+    let env = host_env_snapshot();
+    if let Some(login_env) = env.login_shell.as_ref() {
+        cmd.env("PATH", &env.merged_path);
         apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
@@ -3002,7 +2986,9 @@ async fn tool_installation_reports(
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
     }
-    let mut reports: Vec<ToolInstallationReport> = tokio::task::spawn_blocking(move || {
+    let mut reports: Vec<ToolInstallationReport> = {
+        let _permit = local_probe_semaphore().acquire().await.ok();
+        tokio::task::spawn_blocking(move || {
         if install_method.is_some() || apps_listing {
             refresh_manager_bins(
                 if matches!(
@@ -3096,7 +3082,8 @@ async fn tool_installation_reports(
             .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))??;
+    .map_err(|e| format!("probe task join error: {e}"))??
+    };
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {

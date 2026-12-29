@@ -3206,12 +3206,12 @@ pub(super) fn manager_probe_command(
     let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
-        let login_env = cached_login_shell_env();
+        let env = host_env_snapshot();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
             dir,
             &inherited,
-            login_env.and_then(|env| env.path.as_deref()),
+            env.login_shell.as_ref().and_then(|s| s.path.as_deref()),
         );
         let mut cmd = std::process::Command::new(manager);
         cmd.args(args)
@@ -3219,8 +3219,8 @@ pub(super) fn manager_probe_command(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(env) = login_env {
-            apply_login_shell_vars(&mut cmd, &env.vars);
+        if let Some(login_env) = env.login_shell.as_ref() {
+            apply_login_shell_vars(&mut cmd, &login_env.vars);
         }
         isolate_child_process_group(&mut cmd);
         cmd
