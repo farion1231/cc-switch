@@ -3496,7 +3496,7 @@
       "open": "Depolama ve eşitleme",
       "resync": "Şimdi yeniden eşitle et",
       "resyncing": "Yeniden eşitle ediliyor…",
-      "resyncHint": "Değişiklikler yalnızca daha sonra etkinleştirdiğiniz veya güncellediğiniz Beceriler için geçerlidir. Zaten etkin olan Becerileri değiştirmek için şimdi yeniden eşitle edin.",
+      "resyncHint": "Zaten etkin olan Beceriler ancak yeniden eşitlendikten sonra bu yönteme geçer.",
       "resyncDone": "Geçerli yöntemi kullanarak Beceriler her uygulamaya yeniden eşitle edildi",
       "resyncPartial": "{{count}} uygulamaları tam olarak eşitle edilemedi: {{apps}}",
       "resyncSkillItem": "{{directory}}: {{error}}",
@@ -3516,10 +3516,9 @@
       "syncTitle": "Beceriler her uygulamaya nasıl ulaşır?",
       "syncAuto": "Otomatik: önce sembolik bağlantı, başarısız olursa kopyala (önerilir)",
       "syncSymlink": "Yalnızca sembolik bağlantı",
-      "syncSymlinkDesc": "Geliştirici Modu kapalı Windows'ta bunun yerine dizin bağlantısı (junction) kullanılır; yönetici izni gerekmez",
+      "syncSymlinkDesc": "Geliştirici Modu kapalıysa bunun yerine dizin bağlantısı (junction) kullanılır",
       "syncCopy": "Yalnızca kopyala",
-      "syncCopyDesc": "Daha fazla disk alanı kullanır; her güncellemeden sonra tekrar kopyalandı",
-      "moveHint": "Geçiş, {{count}} Becerilerini yeni konuma taşır."
+      "syncCopyDesc": "Daha fazla disk alanı kullanır; her güncellemeden sonra tekrar kopyalandı"
     },
     "updatesIncomplete": "Güncelleme bulunamadı ancak {{count}} depoları okunamadı"
   },
@@ -4839,7 +4838,7 @@
       "submit": "{{count}}'yi içe aktar"
     },
     "restore": {
-      "lead": "Dosyalarını geri yüklemek için bir yedek seçin ve onu {{apps}}'de etkinleştirilen listeye geri ekleyin (Keşfet'te \"Yükle\" ile ayarlanır)."
+      "lead": "Geri yüklenen Beceriler {{apps}} içinde etkinleştirilir."
     },
     "missing": {
       "title": "{{count}} Skill'in dosyaları yok",

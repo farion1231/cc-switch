@@ -3564,7 +3564,7 @@
       "open": "저장 및 동기화",
       "resync": "지금 다시 동기화",
       "resyncing": "재동기화 중…",
-      "resyncHint": "변경 사항은 나중에 활성화하거나 업데이트하는 스킬에만 적용됩니다. 이미 활성화된 스킬을 전환하려면 지금 다시 동기화하세요.",
+      "resyncHint": "이미 활성화된 스킬은 다시 동기화해야 현재 방식으로 바뀝니다.",
       "resyncDone": "현재 방법을 사용하여 모든 앱에 스킬을 다시 동기화했습니다.",
       "resyncPartial": "앱 {{count}}개가 완전히 동기화되지 않았습니다: {{apps}}",
       "resyncSkillItem": "{{directory}}: {{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "앱별 스킬 동기화 방식",
       "syncAuto": "자동: 먼저 심볼릭 링크를 연결하고, 실패하면 복사합니다(권장)",
       "syncSymlink": "심볼릭 링크만",
-      "syncSymlinkDesc": "Windows에서 개발자 모드가 꺼져 있으면 대신 디렉터리 정션(junction)을 사용합니다(관리자 권한 불필요).",
+      "syncSymlinkDesc": "개발자 모드가 꺼져 있으면 대신 디렉터리 정션(junction)을 사용합니다",
       "syncCopy": "복사만 사용",
-      "syncCopyDesc": "더 많은 디스크 공간을 사용합니다. 업데이트할 때마다 다시 복사됨",
-      "moveHint": "전환하면 스킬 {{count}}개가 새 위치로 이동됩니다."
+      "syncCopyDesc": "더 많은 디스크 공간을 사용합니다. 업데이트할 때마다 다시 복사됨"
     },
     "updatesIncomplete": "업데이트를 찾지 못했지만, 저장소 {{count}}개를 읽지 못해 일부 스킬은 확인하지 못했습니다."
   },
@@ -4907,7 +4906,7 @@
       "submit": "{{count}}개 가져오기"
     },
     "restore": {
-      "lead": "복원할 백업을 선택하면 파일을 복원하고 목록에 다시 추가하며 {{apps}}에서 활성화합니다 (탐색의 “설치 대상” 설정 사용)."
+      "lead": "복원하면 {{apps}}에서 활성화됩니다."
     },
     "missing": {
       "title": "Skill {{count}}개의 파일이 없습니다",

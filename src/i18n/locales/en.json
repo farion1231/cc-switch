@@ -3564,7 +3564,7 @@
       "open": "Storage and sync",
       "resync": "Resync now",
       "resyncing": "Resyncing…",
-      "resyncHint": "Changes only apply to Skills you enable or update afterwards. To switch Skills that are already enabled, resync now.",
+      "resyncHint": "Skills that are already enabled switch to this method only after a resync.",
       "resyncDone": "Resynced Skills to every app using the current method",
       "resyncPartial": "{{count}} apps didn't fully sync: {{apps}}",
       "resyncSkillItem": "{{directory}}: {{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "How Skills reach each app",
       "syncAuto": "Automatic: symlink first, copy if that fails (recommended)",
       "syncSymlink": "Symlink only",
-      "syncSymlinkDesc": "On Windows without Developer Mode, a directory junction is used instead (no admin rights needed)",
+      "syncSymlinkDesc": "Without Developer Mode, a directory junction is used instead",
       "syncCopy": "Copy only",
-      "syncCopyDesc": "Uses more disk space; copied again after each update",
-      "moveHint": "Switching moves {{count}} Skills to the new location."
+      "syncCopyDesc": "Uses more disk space; copied again after each update"
     },
     "updatesIncomplete": "No updates found, but {{count}} repositories couldn't be read"
   },
@@ -4907,7 +4906,7 @@
       "submit": "Import {{count}}"
     },
     "restore": {
-      "lead": "Pick a backup to restore its files and add it back to the list, enabled in {{apps}} (set by “Install to” in Discover)."
+      "lead": "Restored Skills are enabled in {{apps}}."
     },
     "missing": {
       "title": "Files are missing for {{count}} Skills",

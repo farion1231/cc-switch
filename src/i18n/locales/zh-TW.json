@@ -3564,7 +3564,7 @@
       "open": "儲存與同步",
       "resync": "立即重新同步",
       "resyncing": "正在重新同步…",
-      "resyncHint": "修改只對之後啟用或更新的 Skill 生效。要讓已啟用的 Skill 也換成目前方式，點「立即重新同步」。",
+      "resyncHint": "已啟用的 Skill 要重新同步後，才會換成目前方式。",
       "resyncDone": "已按目前方式把 Skill 重新同步到各應用",
       "resyncPartial": "{{count}} 個應用沒有同步完整：{{apps}}",
       "resyncSkillItem": "{{directory}}：{{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "同步到各應用的方式",
       "syncAuto": "自動：優先用軟連結，失敗時複製（推薦）",
       "syncSymlink": "只用軟連結",
-      "syncSymlinkDesc": "Windows 未開啟開發人員模式時改用目錄連接（junction），不需要系統管理員權限",
+      "syncSymlinkDesc": "未開啟開發人員模式時改用目錄連接（junction）",
       "syncCopy": "只用複製",
-      "syncCopyDesc": "佔用更多空間，更新後會重新複製",
-      "moveHint": "切換位置會把 {{count}} 個 Skill 移動過去。"
+      "syncCopyDesc": "佔用更多空間，更新後會重新複製"
     },
     "updatesIncomplete": "沒有發現更新，但有 {{count}} 個倉庫沒有讀到"
   },
@@ -4907,7 +4906,7 @@
       "submit": "匯入 {{count}} 個"
     },
     "restore": {
-      "lead": "選一個備份，把檔案還原到本機並重新加入列表，並在 {{apps}} 啟用（「探索」裡的「安裝到」決定）。"
+      "lead": "還原後會在 {{apps}} 啟用。"
     },
     "missing": {
       "title": "{{count}} 個 Skill 的檔案已不在",

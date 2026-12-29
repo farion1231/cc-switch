@@ -3564,7 +3564,7 @@
       "open": "存储与同步",
       "resync": "立即重新同步",
       "resyncing": "正在重新同步…",
-      "resyncHint": "修改只对之后启用或更新的 Skill 生效。要让已启用的 Skill 也换成当前方式，点「立即重新同步」。",
+      "resyncHint": "已启用的 Skill 要重新同步后，才会换成当前方式。",
       "resyncDone": "已按当前方式把 Skill 重新同步到各应用",
       "resyncPartial": "{{count}} 个应用没有同步完整：{{apps}}",
       "resyncSkillItem": "{{directory}}：{{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "同步到各应用的方式",
       "syncAuto": "自动：优先用软链接，失败时复制（推荐）",
       "syncSymlink": "只用软链接",
-      "syncSymlinkDesc": "Windows 没开开发者模式时改用目录联接（junction），无需管理员权限",
+      "syncSymlinkDesc": "没开开发者模式时改用目录联接（junction）",
       "syncCopy": "只用复制",
-      "syncCopyDesc": "占用更多空间，更新后会重新复制",
-      "moveHint": "切换位置会把 {{count}} 个 Skill 移动过去。"
+      "syncCopyDesc": "占用更多空间，更新后会重新复制"
     },
     "updatesIncomplete": "没有发现更新，但有 {{count}} 个仓库没有读到"
   },
@@ -4907,7 +4906,7 @@
       "submit": "导入 {{count}} 个"
     },
     "restore": {
-      "lead": "选一个备份，把文件恢复到本地并重新加入列表，并在 {{apps}} 启用（「发现」里的「安装到」决定）。"
+      "lead": "恢复后会在 {{apps}} 启用。"
     },
     "missing": {
       "title": "{{count}} 个 Skill 的文件已不在",

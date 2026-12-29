@@ -3564,7 +3564,7 @@
       "open": "Speicherung und Synchronisierung",
       "resync": "Jetzt neu synchronisieren",
       "resyncing": "Wird neu synchronisiert …",
-      "resyncHint": "Änderungen gelten nur für Skills, die Sie danach aktivieren oder aktualisieren. Um bereits aktivierte Skills umzustellen, synchronisieren Sie jetzt neu.",
+      "resyncHint": "Bereits aktivierte Skills wechseln erst nach einer erneuten Synchronisierung zu dieser Methode.",
       "resyncDone": "Skills mit der aktuellen Methode für jede App neu synchronisiert",
       "resyncPartial": "{{count}} Apps wurden nicht vollständig synchronisiert: {{apps}}",
       "resyncSkillItem": "{{directory}}: {{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "Wie Skills zu den Apps gelangen",
       "syncAuto": "Automatisch: zuerst Symlink, bei Fehlschlag kopieren (empfohlen)",
       "syncSymlink": "Nur Symlink",
-      "syncSymlinkDesc": "Unter Windows ohne Entwicklermodus wird stattdessen eine Verzeichnisverbindung (Junction) verwendet, ohne Administratorrechte",
+      "syncSymlinkDesc": "Ohne Entwicklermodus wird stattdessen eine Verzeichnisverbindung (Junction) verwendet",
       "syncCopy": "Nur kopieren",
-      "syncCopyDesc": "Belegt mehr Speicherplatz; wird nach jedem Update erneut kopiert",
-      "moveHint": "Beim Umstellen werden {{count}} Skills an den neuen Ort verschoben."
+      "syncCopyDesc": "Belegt mehr Speicherplatz; wird nach jedem Update erneut kopiert"
     },
     "updatesIncomplete": "Keine Updates gefunden, aber {{count}} Repositories konnten nicht gelesen werden"
   },
@@ -4907,7 +4906,7 @@
       "submit": "{{count}} importieren"
     },
     "restore": {
-      "lead": "Wählen Sie eine Sicherung aus, um ihre Dateien wiederherzustellen und sie wieder zur Liste hinzuzufügen, aktiviert in {{apps}} (festgelegt durch „Installieren für“ unter „Entdecken“)."
+      "lead": "Wiederhergestellte Skills werden in {{apps}} aktiviert."
     },
     "missing": {
       "title": "Bei {{count}} Skills fehlen die Dateien",

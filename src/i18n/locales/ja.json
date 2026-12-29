@@ -3564,7 +3564,7 @@
       "open": "保存と同期",
       "resync": "今すぐ再同期",
       "resyncing": "再同期中…",
-      "resyncHint": "変更はこの後に有効化または更新した Skill にのみ適用されます。有効な Skill も現在の方式に切り替えるには「今すぐ再同期」を押してください。",
+      "resyncHint": "有効な Skill は、再同期してから現在の方式に切り替わります。",
       "resyncDone": "現在の方式で Skill を各アプリに再同期しました",
       "resyncPartial": "{{count}} 個のアプリで同期が完了しませんでした：{{apps}}",
       "resyncSkillItem": "{{directory}}：{{error}}",
@@ -3584,10 +3584,9 @@
       "syncTitle": "各アプリへの同期方式",
       "syncAuto": "自動：シンボリックリンクを優先し、失敗したらコピー（推奨）",
       "syncSymlink": "シンボリックリンクのみ",
-      "syncSymlinkDesc": "Windows で開発者モードがオフのときはディレクトリ ジャンクション（junction）を使います（管理者権限は不要）",
+      "syncSymlinkDesc": "開発者モードがオフのときはディレクトリ ジャンクション（junction）を使います",
       "syncCopy": "コピーのみ",
-      "syncCopyDesc": "ディスク容量を多く使い、更新のたびにコピーし直します",
-      "moveHint": "場所を切り替えると {{count}} 個の Skill を移動します。"
+      "syncCopyDesc": "ディスク容量を多く使い、更新のたびにコピーし直します"
     },
     "updatesIncomplete": "更新は見つかりませんでしたが、{{count}} 個のリポジトリを読み込めませんでした"
   },
@@ -4907,7 +4906,7 @@
       "submit": "{{count}} 件を取り込む"
     },
     "restore": {
-      "lead": "バックアップを選ぶとファイルを復元してリストに戻し、{{apps}} で有効にします（「見つける」の「インストール先」で決まります）。"
+      "lead": "復元後は {{apps}} で有効になります。"
     },
     "missing": {
       "title": "{{count}} 個の Skill のファイルが見つかりません",
