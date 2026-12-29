@@ -48,7 +48,8 @@
 //!
 //! DSH 也支持把会话持久化到 `sessions/.segments/sessions.sqlite`。SQLite 后端的
 //! `session_events` 视图已经展开了分叉会话的祖先事件；读取后重建成同样的事件封套，
-//! 复用下面的解析、去重和计价逻辑。
+//! 复用下面的解析、去重和计价逻辑。codec 254 的冷归档事件会从相邻的
+//! `sessions.sqlite.cold/*.jsonl.zst` 校验后恢复。
 //! ```
 
 use crate::database::{lock_conn, Database};
@@ -224,6 +225,9 @@ fn is_session_log(path: &Path) -> bool {
 }
 
 const DSH_SQLITE_APPLICATION_ID: i64 = 0x4453_5043;
+const DSH_SQLITE_COLD_CODEC: i64 = 254;
+const DSH_SQLITE_MAX_COLD_ARCHIVE_BYTES: i64 = 257 * 1024 * 1024;
+const DSH_SQLITE_MAX_COLD_ARCHIVE_TEXT_BYTES: usize = 256 * 1024 * 1024;
 
 /// 从 DSH 的 SQLite 会话库导入用量。
 ///
@@ -242,6 +246,7 @@ fn sync_dsh_sqlite_usage(
 
     let metadata = fs::metadata(&path).map_err(|error| AppError::io(&path, error))?;
     let modified = metadata_modified_nanos(&metadata);
+    let cold_root = path.with_file_name("sessions.sqlite.cold");
     let conn =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| {
@@ -281,8 +286,16 @@ fn sync_dsh_sqlite_usage(
             continue;
         }
         let key = dsh_sqlite_cursor_key(&path, &session_id);
-        match sync_dsh_sqlite_session(db, &conn, modified, &session_id, event_count, &key, cursors)
-        {
+        match sync_dsh_sqlite_session(
+            db,
+            &conn,
+            &cold_root,
+            modified,
+            &session_id,
+            event_count,
+            &key,
+            cursors,
+        ) {
             Ok(part) => result.merge(part),
             Err(error) => result.errors.push(format!(
                 "DeepSeek Harness SQLite 会话 {session_id} 同步失败: {error}"
@@ -330,6 +343,7 @@ fn validate_dsh_sqlite_schema(conn: &rusqlite::Connection, path: &Path) -> Resul
 fn sync_dsh_sqlite_session(
     db: &Database,
     conn: &rusqlite::Connection,
+    cold_root: &Path,
     modified: i64,
     session_id: &str,
     event_count: i64,
@@ -353,14 +367,22 @@ fn sync_dsh_sqlite_session(
     let mut context = LogContext::default();
     let mut already_synced = Vec::new();
     if replay_prefix {
-        already_synced = collect_sqlite_requests(conn, session_id, 0, stored_offset, &mut context)?;
+        already_synced =
+            collect_sqlite_requests(conn, cold_root, session_id, 0, stored_offset, &mut context)?;
     } else if stored_offset > 0 {
         if let Some(state) = cursor.and_then(|cursor| cursor.parser_state.as_deref()) {
             context = LogContext::decode(state)?;
         }
     }
     let pending = if stored_offset < event_count {
-        collect_sqlite_requests(conn, session_id, stored_offset, event_count, &mut context)?
+        collect_sqlite_requests(
+            conn,
+            cold_root,
+            session_id,
+            stored_offset,
+            event_count,
+            &mut context,
+        )?
     } else {
         Vec::new()
     };
@@ -381,6 +403,7 @@ fn sync_dsh_sqlite_session(
 
 fn collect_sqlite_requests(
     conn: &rusqlite::Connection,
+    cold_root: &Path,
     session_id: &str,
     start: i64,
     end: i64,
@@ -388,7 +411,7 @@ fn collect_sqlite_requests(
 ) -> Result<Vec<PendingRequest>, AppError> {
     let mut stmt = conn
         .prepare(
-            "SELECT seq, type, time, codec, data
+            "SELECT seq, type, time, codec, data, segment_id
              FROM session_events
              WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3
              ORDER BY seq",
@@ -398,6 +421,7 @@ fn collect_sqlite_requests(
         .query(rusqlite::params![session_id, start, end])
         .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话事件失败: {error}")))?;
     let mut requests = Vec::new();
+    let mut cold_archives = HashMap::<i64, HashMap<i64, Value>>::new();
     while let Some(row) = rows
         .next()
         .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话事件失败: {error}")))?
@@ -414,25 +438,137 @@ fn collect_sqlite_requests(
         let codec: i64 = row.get(3).map_err(|error| {
             AppError::Database(format!("读取 DSH SQLite 事件编码失败: {error}"))
         })?;
-        let data = decode_dsh_sqlite_event(
-            row.get_ref(4).map_err(|error| {
-                AppError::Database(format!("读取 DSH SQLite 事件数据失败: {error}"))
-            })?,
-            codec,
-            session_id,
-            seq,
-        )?;
-        let event = serde_json::json!({
-            "type": event_type,
-            "seq": seq,
-            "time": time,
-            "data": data,
-        });
+        let segment_id: i64 = row.get(5).map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite 事件分段失败: {error}"))
+        })?;
+        let event = if codec == DSH_SQLITE_COLD_CODEC {
+            if !cold_archives.contains_key(&segment_id) {
+                let archive =
+                    load_dsh_sqlite_cold_archive(conn, cold_root, segment_id, session_id)?;
+                cold_archives.insert(segment_id, archive);
+            }
+            let event = cold_archives
+                .get(&segment_id)
+                .and_then(|events| events.get(&seq))
+                .cloned()
+                .ok_or_else(|| {
+                    AppError::Message(format!("DSH SQLite 冷归档缺少会话 {session_id} 事件 {seq}"))
+                })?;
+            let archived_type = event.get("type").and_then(Value::as_str);
+            let archived_time = event.get("time").and_then(Value::as_i64);
+            if archived_type != Some(event_type.as_str()) || archived_time != Some(time) {
+                return Err(AppError::Message(format!(
+                    "DSH SQLite 冷归档中的会话 {session_id} 事件 {seq} 与索引不一致"
+                )));
+            }
+            event
+        } else {
+            let data = decode_dsh_sqlite_event(
+                row.get_ref(4).map_err(|error| {
+                    AppError::Database(format!("读取 DSH SQLite 事件数据失败: {error}"))
+                })?,
+                codec,
+                session_id,
+                seq,
+            )?;
+            serde_json::json!({
+                "type": event_type,
+                "seq": seq,
+                "time": time,
+                "data": data,
+            })
+        };
         let bytes = serde_json::to_vec(&event)
             .map_err(|error| AppError::Message(format!("重建 DSH SQLite 事件失败: {error}")))?;
         requests.extend(collect_requests(&bytes, session_id, context));
     }
     Ok(requests)
+}
+
+fn load_dsh_sqlite_cold_archive(
+    conn: &rusqlite::Connection,
+    cold_root: &Path,
+    segment_id: i64,
+    session_id: &str,
+) -> Result<HashMap<i64, Value>, AppError> {
+    let (archive, expected_sha256, expected_bytes): (String, String, i64) = conn
+        .query_row(
+            "SELECT archive, sha256, bytes FROM cold_segments WHERE segment_id = ?1",
+            [segment_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|error| {
+            AppError::Database(format!(
+                "读取 DSH SQLite 会话 {session_id} 的冷归档索引失败: {error}"
+            ))
+        })?;
+    if expected_bytes <= 0 || expected_bytes > DSH_SQLITE_MAX_COLD_ARCHIVE_BYTES {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档大小无效: {expected_bytes}"
+        )));
+    }
+    if archive.is_empty()
+        || archive == "."
+        || archive == ".."
+        || archive.contains('/')
+        || archive.contains('\\')
+    {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档名称无效"
+        )));
+    }
+    let archive_path = cold_root.join(format!("{archive}.jsonl.zst"));
+    let compressed = fs::read(&archive_path).map_err(|error| AppError::io(&archive_path, error))?;
+    if compressed.len() as i64 != expected_bytes {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档长度校验失败"
+        )));
+    }
+    let actual_sha256 = format!("{:x}", Sha256::digest(&compressed));
+    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档 SHA-256 校验失败"
+        )));
+    }
+    let text = zstd::stream::decode_all(compressed.as_slice()).map_err(|error| {
+        AppError::Message(format!(
+            "解压 DSH SQLite 会话 {session_id} 的冷归档失败: {error}"
+        ))
+    })?;
+    if text.len() > DSH_SQLITE_MAX_COLD_ARCHIVE_TEXT_BYTES {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档解压后过大"
+        )));
+    }
+    let mut lines = text.split(|byte| *byte == b'\n');
+    let header = lines.next().ok_or_else(|| {
+        AppError::Message(format!("DSH SQLite 会话 {session_id} 的冷归档缺少会话头"))
+    })?;
+    if header.is_empty() || serde_json::from_slice::<Value>(header).is_err() {
+        return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 的冷归档会话头无效"
+        )));
+    }
+    let mut events = HashMap::new();
+    for line in lines {
+        if line.iter().all(|byte| byte.is_ascii_whitespace()) {
+            continue;
+        }
+        let event: Value = serde_json::from_slice(line).map_err(|error| {
+            AppError::Message(format!(
+                "解析 DSH SQLite 会话 {session_id} 的冷归档事件失败: {error}"
+            ))
+        })?;
+        let seq = event.get("seq").and_then(Value::as_i64).ok_or_else(|| {
+            AppError::Message(format!("DSH SQLite 会话 {session_id} 的冷归档事件缺少序号"))
+        })?;
+        if events.insert(seq, event).is_some() {
+            return Err(AppError::Message(format!(
+                "DSH SQLite 会话 {session_id} 的冷归档包含重复事件 {seq}"
+            )));
+        }
+    }
+    Ok(events)
 }
 
 fn decode_dsh_sqlite_event(
@@ -1162,7 +1298,8 @@ mod tests {
                  time INTEGER NOT NULL,
                  codec INTEGER NOT NULL,
                  data BLOB NOT NULL,
-                 event_no INTEGER NOT NULL
+                 event_no INTEGER NOT NULL,
+                 segment_id INTEGER NOT NULL
              );
              CREATE VIEW session_summary AS
                  SELECT session_id, event_count, 0 AS created_at, 0 AS last_event_time
@@ -1170,7 +1307,7 @@ mod tests {
              CREATE VIEW session_events AS
                  SELECT session_id, seq, type, time, NULL AS surface_op,
                         NULL AS source_seqs, NULL AS ignorable, codec, data,
-                        event_no
+                        segment_id, event_no
                  FROM events;",
         )
         .unwrap();
@@ -1207,8 +1344,8 @@ mod tests {
                 data
             };
             conn.execute(
-                "INSERT INTO events (session_id, seq, type, time, codec, data, event_no)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2)",
+                "INSERT INTO events (session_id, seq, type, time, codec, data, event_no, segment_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, 1)",
                 rusqlite::params![
                     session_id,
                     seq,
@@ -1258,6 +1395,141 @@ mod tests {
         let incremental = sync_dsh_usage_from(&db, dir.path()).unwrap();
         assert_eq!(incremental.imported, 1);
         assert_eq!(row_count(&db), 3);
+    }
+
+    #[test]
+    fn dsh_usage_imports_sqlite_cold_archives_and_continues_with_hot_events() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sqlite_path = dir.path().join(".segments").join("sessions.sqlite");
+        let cold_root = dir.path().join(".segments").join("sessions.sqlite.cold");
+        fs::create_dir_all(&cold_root).unwrap();
+        let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+        conn.execute_batch(
+            "PRAGMA application_id = 0x44535043;
+             PRAGMA user_version = 3;
+             CREATE TABLE sessions (session_id TEXT PRIMARY KEY, event_count INTEGER NOT NULL);
+             CREATE TABLE events (
+                 session_id TEXT NOT NULL,
+                 seq INTEGER NOT NULL,
+                 type TEXT NOT NULL,
+                 time INTEGER NOT NULL,
+                 codec INTEGER NOT NULL,
+                 data BLOB NOT NULL,
+                 event_no INTEGER NOT NULL,
+                 segment_id INTEGER NOT NULL
+             );
+             CREATE TABLE cold_segments (
+                 segment_id INTEGER PRIMARY KEY,
+                 archive TEXT NOT NULL,
+                 sha256 TEXT NOT NULL,
+                 bytes INTEGER NOT NULL
+             );
+             CREATE VIEW session_summary AS
+                 SELECT session_id, event_count, 0 AS created_at, 0 AS last_event_time
+                 FROM sessions;
+             CREATE VIEW session_events AS
+                 SELECT session_id, seq, type, time, NULL AS surface_op,
+                        NULL AS source_seqs, NULL AS ignorable, codec, data,
+                        segment_id, event_no
+                 FROM events;",
+        )
+        .unwrap();
+
+        let session_id = "session-cold";
+        let start = step_start(1, 1, 1_700_000_000_000);
+        let first = assistant_message(
+            1,
+            1,
+            "cold-m1",
+            1_700_000_003_000,
+            "deepseek-flash",
+            100,
+            50,
+            900,
+            1_700_000_000_200,
+        );
+        let header = json!({"id": session_id, "version": 4});
+        let mut archived_start = start.clone();
+        archived_start["seq"] = json!(0);
+        let mut archived_first = first.clone();
+        archived_first["seq"] = json!(1);
+        let archive_text = [header, archived_start, archived_first]
+            .into_iter()
+            .map(|event| format!("{event}\n"))
+            .collect::<String>();
+        let compressed = zstd::stream::encode_all(archive_text.as_bytes(), 12).unwrap();
+        let archive = "cold-session";
+        fs::write(cold_root.join(format!("{archive}.jsonl.zst")), &compressed).unwrap();
+
+        let insert = |conn: &rusqlite::Connection, seq: i64, event: &Value, codec: i64| {
+            let data = if codec == DSH_SQLITE_COLD_CODEC {
+                Vec::new()
+            } else {
+                serde_json::to_vec(&event["data"]).unwrap()
+            };
+            conn.execute(
+                "INSERT INTO events (session_id, seq, type, time, codec, data, event_no, segment_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, 7)",
+                rusqlite::params![
+                    session_id,
+                    seq,
+                    event["type"].as_str().unwrap(),
+                    event["time"].as_i64().unwrap(),
+                    codec,
+                    data,
+                ],
+            )
+            .unwrap();
+        };
+        insert(&conn, 0, &start, DSH_SQLITE_COLD_CODEC);
+        insert(&conn, 1, &first, DSH_SQLITE_COLD_CODEC);
+        conn.execute(
+            "INSERT INTO cold_segments (segment_id, archive, sha256, bytes)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                7i64,
+                archive,
+                format!("{:x}", Sha256::digest(&compressed)),
+                compressed.len() as i64,
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (session_id, event_count) VALUES (?1, ?2)",
+            rusqlite::params![session_id, 2i64],
+        )
+        .unwrap();
+        drop(conn);
+
+        let initial = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(initial.imported, 1);
+        assert_eq!(row_count(&db), 1);
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 0);
+
+        let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+        let second = assistant_message(
+            1,
+            2,
+            "cold-m2",
+            1_700_000_012_500,
+            "deepseek-flash",
+            20,
+            10,
+            1_000,
+            1_700_000_010_300,
+        );
+        insert(&conn, 2, &second, 0);
+        conn.execute(
+            "UPDATE sessions SET event_count = 3 WHERE session_id = ?1",
+            [session_id],
+        )
+        .unwrap();
+        drop(conn);
+
+        let incremental = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(incremental.imported, 1);
+        assert_eq!(row_count(&db), 2);
     }
 
     #[test]
