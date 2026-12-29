@@ -6,7 +6,8 @@ import type { QuotaPace } from "./quotaPace";
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
  * 余额、Credits、重置次数始终写剩下的。颜色一律按剩余算，只给数值上色（见 emphasis）：平时绿色；
  * 任一档剩余不到 20% 橙色（余额不算，见 balanceLine）；用完 / 过期 / 没查到整句红色。卡片最多两行：
- * 档数更多时，第一行固定写窗口最短的那档，其余并成一行（见 cardRows）。
+ * 超过两档时，第一行固定写窗口最短的那档，第二行写其余里剩余最少的一档，全部档位在下拉里
+ * （见 collapseInlineGroups）；只有 Credits、重置次数会并进第二行（见 cardRows）。
  */
 /** 按档的百分比写剩余还是已用（设置 `quotaDisplay`，#8024） */
 export type QuotaDisplay = "left" | "used";
@@ -393,7 +394,9 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   seven_day_fable: 2,
   seven_day_opus: 2,
   seven_day_sonnet: 2,
+  agy_gemini_weekly: 2,
   agy_gemini_argon_weekly: 2,
+  agy_third_party_weekly: 2,
   weekly_limit: 2,
   "30_day": 3,
   monthly: 3,
@@ -403,6 +406,10 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   premium: 3,
 };
 const UNKNOWN_WINDOW = 9;
+
+export function tierWindowOrder(name: string): number {
+  return TIER_WINDOW_ORDER[name] ?? UNKNOWN_WINDOW;
+}
 
 /**
  * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
@@ -458,7 +465,7 @@ export function tierLine(
       short === undefined
         ? undefined
         : t("quota.tierShort", { label: short, value: shown }),
-    window: TIER_WINDOW_ORDER[tier.name] ?? UNKNOWN_WINDOW,
+    window: tierWindowOrder(tier.name),
   };
 }
 
