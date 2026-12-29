@@ -6,7 +6,8 @@ import type { QuotaPace } from "./quotaPace";
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
  * 余额、Credits、重置次数始终写剩下的。颜色一律按剩余算，只给数值上色（见 emphasis）：平时绿色；
  * 任一档剩余不到 20% 橙色（余额不算，见 balanceLine）；用完 / 过期 / 没查到整句红色。卡片最多两行：
- * 档数更多时，第一行固定写窗口最短的那档，其余并成一行（见 cardRows）。
+ * 超过两档时，第一行固定写窗口最短的那档，第二行写其余里剩余最少的一档，全部档位在下拉里
+ * （见 collapseInlineGroups）；只有 Credits、重置次数会并进第二行（见 cardRows）。
  */
 /** 按档的百分比写剩余还是已用（设置 `quotaDisplay`，#8024） */
 export type QuotaDisplay = "left" | "used";

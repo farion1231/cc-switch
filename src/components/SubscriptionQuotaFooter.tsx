@@ -14,6 +14,7 @@ import {
   creditsBreakdownItem,
   creditsLine,
   failedLines,
+  parseTimestampMs,
   resetCreditsLine,
   tierLine,
   tierWindowOrder,
@@ -165,13 +166,18 @@ export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
     )
     .slice(0, MAX_INLINE_TIERS - 1);
   const headIndices = new Set(heads.map(({ index }) => index));
-  const util = (tier: QuotaTier) =>
-    typeof tier.utilization === "number" && Number.isFinite(tier.utilization)
-      ? tier.utilization
-      : 0;
+  // 按卡片上写的整数剩余比；一样多时（如都用完）留重置更晚的，那才是要等的时间
+  const left = (tier: QuotaTier) =>
+    Math.max(0, Math.round(100 - (tier.utilization || 0)));
+  const resetMs = (tier: QuotaTier) => parseTimestampMs(tier.resetsAt) ?? 0;
   const tails = indexed
     .filter(({ index }) => !headIndices.has(index))
-    .sort((a, b) => util(b.tier) - util(a.tier) || a.index - b.index)
+    .sort(
+      (a, b) =>
+        left(a.tier) - left(b.tier) ||
+        resetMs(b.tier) - resetMs(a.tier) ||
+        a.index - b.index,
+    )
     .slice(0, MAX_INLINE_TIERS - heads.length)
     .sort((a, b) => a.index - b.index);
   return [...heads, ...tails].map(({ tier }) => tier);

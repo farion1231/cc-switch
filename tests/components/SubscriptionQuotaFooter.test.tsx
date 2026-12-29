@@ -132,6 +132,12 @@ describe("Claude Fable subscription quota", () => {
         .getByRole("button", { name: "点击重新查询" })
         .getAttribute("title"),
     ).toContain("Fable · 2d12h后重置");
+    // 收进下拉的每周那档也写在悬停说明里
+    expect(
+      screen
+        .getByRole("button", { name: "点击重新查询" })
+        .getAttribute("title"),
+    ).toContain("每周 剩余 75%");
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "各档额度" });
     expect(
@@ -386,6 +392,38 @@ describe("Kimi monthly quota", () => {
       expect.stringContaining("5d08h后重置"),
     ]);
   });
+
+  it.each([
+    ["both used up", 100, 100],
+    // 卡片上都写「已用完」，按显示的整数比
+    ["equal after rounding", 100, 99.6],
+    ["both untouched", 0, 0],
+  ])(
+    "keeps the tier that resets last when the rest are tied: %s",
+    (_name, weekly, monthly) => {
+      const at = (hours: number) =>
+        new Date(now + hours * 3600_000).toISOString();
+      renderQuota(
+        [
+          { name: "five_hour", utilization: 10, resetsAt: at(3) },
+          { name: "weekly_limit", utilization: weekly, resetsAt: at(56) },
+          { name: "monthly", utilization: monthly, resetsAt: at(480) },
+        ],
+        true,
+        { tool: "coding_plan" },
+      );
+      const rows = screen
+        .getByRole("button", { name: "查看各档额度" })
+        .querySelectorAll("[data-quota-row]");
+      expect(rows[1]).toHaveTextContent("每月");
+      expect(rows[1]).toHaveTextContent("20d00h");
+      expect(
+        screen
+          .getByRole("button", { name: "点击重新查询" })
+          .getAttribute("title"),
+      ).toContain("每周 · 2d08h后重置");
+    },
+  );
 
   it("shows the tightest tier and its own reset on UsageFooter API-key cards with 4 Kimi tiers or 3 custom token_plan tiers", async () => {
     const providerId = "kimi-11112-api-key";

@@ -337,7 +337,7 @@ interface QuotaLinesProps {
   loading?: boolean;
   /** 返回 refetch() 的 Promise 时，点击后的 ✓ / ✗ 也认请求本身的成败 */
   onRefresh?: () => unknown;
-  /** 卡片上放不下的各档：整列做成一个下拉（Antigravity 四档，见 tierBreakdown） */
+  /** 卡片上放不下的各档：整列做成一个下拉（超过两档时，见 tierBreakdown） */
   breakdown?: QuotaBreakdown;
 }
 
@@ -399,6 +399,11 @@ export function QuotaLines({
   }, [layoutKind]);
   if (rows.length === 0) return null;
 
+  // 只在下拉里列出的档也写进悬停说明，不点开也能看到
+  const shownTiers = new Set(resolvedLines.map((line) => line.tierName));
+  const hiddenItems = (breakdown?.items ?? []).filter(
+    (item) => item.paceLine && !shownTiers.has(item.paceLine.tierName),
+  );
   const title = [
     ...resolvedLines.map((line) =>
       [
@@ -410,6 +415,20 @@ export function QuotaLines({
         .filter(Boolean)
         .join(" · "),
     ),
+    ...hiddenItems.map((item) => {
+      const reset = resetText(t, item, now);
+      return [
+        reset ? `${item.label} · ${reset}` : `${item.label} ${item.value}`,
+        showQuotaPace && item.paceLine
+          ? formatQuotaPaceHint(
+              t,
+              quotaLinePace(item.paceLine, { now, queriedAt }),
+            )
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }),
     queriedAt
       ? t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })
       : null,
