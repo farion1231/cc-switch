@@ -17,7 +17,7 @@
 //!
 //! 每组里原文只在 `*_body` 存一份；`*_text`（trigram）与 `*_short`（短词）都是 contentless
 //! 表，只存倒排。九张表共用同一种 id：「源 id × 2^24 + 消息序号」，同一条消息的正文行与工具行
-//! 在各自的表里 id 相同；重建一个来源时九张表按这个区间一起删除，不必扫全表。
+//! 在各自的表里 id 相同。更新时按组保留未变的前缀，删除时按来源 id 区间清除九张表。
 
 use crate::sync_utils::MutexExt;
 use std::cell::Cell;
@@ -533,24 +533,19 @@ impl SourceRows {
         }
     }
 
-    /// 各组表与要写进去的行
-    fn groups(&self) -> Vec<(TableGroup, &[MessageRow])> {
+    /// 与 TABLE_GROUPS 顺序一致。主来源和子来源可以互换，缺失的组也要按空组清理。
+    fn groups(&self) -> [&[MessageRow]; 3] {
         match self {
-            Self::Main { text, tool } => {
-                vec![
-                    (TEXT_TABLES, text.as_slice()),
-                    (TOOL_TABLES, tool.as_slice()),
-                ]
-            }
-            Self::Child { text, .. } => vec![(AGENT_TABLES, text.as_slice())],
+            Self::Main { text, tool } => [text, tool, &[]],
+            Self::Child { text, .. } => [&[], &[], text],
         }
     }
 
     /// 全部行的正文字节数
     fn text_bytes(&self) -> usize {
         self.groups()
-            .iter()
-            .flat_map(|(_, rows)| rows.iter())
+            .into_iter()
+            .flatten()
             .map(|row| row.text.len())
             .sum()
     }
@@ -1557,8 +1552,7 @@ impl SessionIndex {
         })
     }
 
-    /// 用新解析的各范围的行替换一个来源（主来源或子来源）的全部索引行：九张表里该来源的
-    /// 旧行一起删掉，按 [`SourceRows`] 写进对应的组，`indexed_sources` 的指纹与父信息一起更新。
+    /// 用新解析的各范围的行更新一个来源，`indexed_sources` 的指纹与父信息一起更新。
     /// 幂等整事务，BUSY 时整体重试。同步经 [`SourceWriter`] 写入，这个入口留给测试
     #[cfg(test)]
     pub fn write_source(
@@ -2633,7 +2627,7 @@ fn replace_source_rows(
         source_path,
         fingerprint,
         (None, None),
-        &[(TEXT_TABLES, rows)],
+        [rows, &[], &[]],
     )
 }
 
@@ -2651,19 +2645,19 @@ fn write_source_rows(
         source_path,
         fingerprint,
         rows.parent(),
-        &rows.groups(),
+        rows.groups(),
     )
 }
 
-/// 删掉一个来源在九张正文表里的全部行（同一个 rowid 区间），更新或插入它在
-/// `indexed_sources` 里的指纹与父信息，再把 `groups` 里的行写进各自的表。由调用方开事务
+/// 同一事务中更新来源指纹、父信息和各组索引。解析器仍处理整份转录，追加的工具结果
+/// 可以改变之前的行，不能仅凭文件变长就跳过旧内容。
 fn write_rows(
     conn: &Connection,
     provider_id: &str,
     source_path: &str,
     fingerprint: StoredFingerprint,
     (parent_path, agent): (Option<&str>, Option<&str>),
-    groups: &[(TableGroup, &[MessageRow])],
+    groups: [&[MessageRow]; 3],
 ) -> rusqlite::Result<()> {
     let existing: Option<i64> = conn
         .prepare_cached(
@@ -2673,7 +2667,6 @@ fn write_rows(
         .optional()?;
     let id = match existing {
         Some(id) => {
-            delete_rows(conn, id)?;
             conn.prepare_cached(
                 "UPDATE indexed_sources SET modified_ns = ?1, len = ?2, parent_path = ?3, agent = ?4
                  WHERE id = ?5",
@@ -2704,14 +2697,17 @@ fn write_rows(
             conn.last_insert_rowid()
         }
     };
-    for (group, rows) in groups {
+    for (group, mut rows) in TABLE_GROUPS.into_iter().zip(groups) {
+        if existing.is_some() {
+            rows = changed_suffix(conn, id, group, rows)?;
+        }
         if rows.is_empty() {
             continue;
         }
         let mut body_insert = conn.prepare_cached(group.insert_body_sql)?;
         let mut text_insert = conn.prepare_cached(group.insert_text_sql)?;
         let mut short_insert = conn.prepare_cached(group.insert_short_sql)?;
-        for row in *rows {
+        for row in rows {
             let rowid = (id << ROW_SHIFT) + row.index as i64;
             let normalized = row.text.to_lowercase();
             body_insert.execute(params![rowid, row.role, row.text])?;
@@ -2721,6 +2717,41 @@ fn write_rows(
         }
     }
     Ok(())
+}
+
+/// 按消息原始序号比较原文表，遇到第一处不同就移除这组旧行的余下部分。
+/// 只追加时循环读到末尾，三张表都不用删，只需写入新行。
+fn changed_suffix<'a>(
+    conn: &Connection,
+    source_id: i64,
+    group: TableGroup,
+    rows: &'a [MessageRow],
+) -> rusqlite::Result<&'a [MessageRow]> {
+    use rusqlite::types::ValueRef::Text;
+
+    let (start, end) = (source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT);
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT id, role, text FROM {} WHERE id >= ?1 AND id < ?2 ORDER BY id",
+        group.body
+    ))?;
+    let mut stored = stmt.query(params![start, end])?;
+    let mut same = 0;
+    while let Some(previous) = stored.next()? {
+        let id: i64 = previous.get(0)?;
+        let role = previous.get_ref(1)?;
+        let text = previous.get_ref(2)?;
+        if !rows.get(same).is_some_and(|row| {
+            id == start + row.index as i64
+                && role == Text(row.role.as_bytes())
+                && text == Text(row.text.as_bytes())
+        }) {
+            drop(stored);
+            delete_group_range(conn, group, id, end)?;
+            break;
+        }
+        same += 1;
+    }
+    Ok(&rows[same..])
 }
 
 /// [`SessionIndex::remove_source`] 的事务体；由调用方开事务
@@ -2737,7 +2768,9 @@ fn remove_source_rows(
         )
         .optional()?;
     if let Some(id) = existing {
-        delete_rows(conn, id)?;
+        for group in TABLE_GROUPS {
+            delete_group_range(conn, group, id << ROW_SHIFT, (id + 1) << ROW_SHIFT)?;
+        }
         conn.execute("DELETE FROM indexed_sources WHERE id = ?1", params![id])?;
     }
     Ok(())
@@ -2816,23 +2849,18 @@ fn retry_busy<T>(mut attempt: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::
     }
 }
 
-/// 删除一个来源在三组九张正文表里的全部行（同一个 rowid 区间）
-fn delete_rows(conn: &Connection, source_id: i64) -> rusqlite::Result<()> {
-    let (start, end) = (source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT);
-    for group in TABLE_GROUPS {
-        for sql in [
-            format!(
-                "DELETE FROM {} WHERE rowid >= ?1 AND rowid < ?2",
-                group.short
-            ),
-            format!(
-                "DELETE FROM {} WHERE rowid >= ?1 AND rowid < ?2",
-                group.text
-            ),
-            format!("DELETE FROM {} WHERE id >= ?1 AND id < ?2", group.body),
-        ] {
-            conn.execute(&sql, params![start, end])?;
-        }
+/// 同一组的原文与两张倒排表使用相同的 rowid（原文表 id 为 INTEGER PRIMARY KEY）。
+fn delete_group_range(
+    conn: &Connection,
+    group: TableGroup,
+    start: i64,
+    end: i64,
+) -> rusqlite::Result<()> {
+    for table in [group.short, group.text, group.body] {
+        conn.prepare_cached(&format!(
+            "DELETE FROM {table} WHERE rowid >= ?1 AND rowid < ?2"
+        ))?
+        .execute(params![start, end])?;
     }
     Ok(())
 }
@@ -6707,6 +6735,64 @@ mod tests {
             assert_eq!(paths(query, &[SearchScope::Tool]), ["/tool.jsonl"]);
         }
         assert_eq!(index.search("rg", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn appended_rows_leave_the_prefix_untouched_and_edits_match_a_clean_index() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let initial = main_rows(&["first", "second"], &[(1, "initial tool")]);
+        index.write_source("claude", "/a", fp(1), &initial).unwrap();
+        // 已有正文不能先删除再写回。工具结果可能变动，与正文单独比较。
+        index
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER keep_prefix BEFORE DELETE ON message_body
+             BEGIN SELECT RAISE(ABORT, 'rewrote the prefix'); END;",
+            )
+            .unwrap();
+        let appended = main_rows(
+            &["first", "second", "新的一行"],
+            &[(1, "updated tool"), (4, "more")],
+        );
+        index
+            .write_source("claude", "/a", fp(2), &appended)
+            .unwrap();
+        index
+            .conn
+            .execute_batch("DROP TRIGGER keep_prefix")
+            .unwrap();
+        assert_eq!(group_counts(&index.conn), [[3; 3], [2; 3], [0; 3]]);
+        assert_eq!(index.search("新", None, 10).unwrap().len(), 1);
+
+        let mut edited = rows(&["first", "second", "different"]);
+        edited[1].role = "assistant";
+        edited[2].index = 5;
+        let rewritten = SourceRows::Main {
+            text: edited,
+            tool: vec![row(0, "moved")],
+        };
+        for next in [
+            rewritten,
+            main_rows(&["first"], &[]),
+            child_rows("/p", "agent-a", &["child"]),
+        ] {
+            index.write_source("claude", "/a", fp(3), &next).unwrap();
+            let mut clean = SessionIndex::open_in_memory().unwrap();
+            clean.write_source("claude", "/a", fp(3), &next).unwrap();
+            for group in TABLE_GROUPS {
+                assert_eq!(
+                    bodies(&index.conn, group.body),
+                    bodies(&clean.conn, group.body)
+                );
+            }
+            assert_eq!(group_counts(&index.conn), group_counts(&clean.conn));
+            for word in ["新", "first", "different", "second"] {
+                assert_eq!(
+                    index.search(word, None, 10).unwrap(),
+                    clean.search(word, None, 10).unwrap()
+                );
+            }
+        }
     }
 
     #[test]
