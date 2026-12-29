@@ -101,12 +101,28 @@ impl SkillService {
         remote_skills: &[DiscoverableSkill],
         installed: &InstalledSkill,
     ) -> Option<PathBuf> {
+        // Provisional lock imports are bound to the local manifest hash. When the
+        // remote manifest still matches we resolve through it; otherwise we fall
+        // through to the normal resolution so update detection is not skipped.
         if Self::provisional_lock_import(installed) {
-            let hash = Self::installed_manifest_hash(&Self::get_ssot_dir().ok()?, installed)?;
-            let skill = Self::provisional_import_source(installed, &hash, remote_skills)?;
-            let path =
-                Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
-            return Self::resolve_skill_doc_path(root, path);
+            if let Some(hash) = Self::get_ssot_dir()
+                .ok()
+                .and_then(|ssot| Self::installed_manifest_hash(&ssot, installed))
+            {
+                if let Some(skill) =
+                    Self::provisional_import_source(installed, &hash, remote_skills)
+                {
+                    if let Some(path) = skill
+                        .readme_url
+                        .as_deref()
+                        .and_then(|url| Self::skill_install_doc_path(url, &skill.repo_branch))
+                    {
+                        if let Some(source) = Self::resolve_skill_doc_path(root, path) {
+                            return Some(source);
+                        }
+                    }
+                }
+            }
         }
         if let Some(source) = Self::saved_skill_doc_path(installed)
             .and_then(|path| Self::resolve_skill_doc_path(root, path))
@@ -123,8 +139,19 @@ impl SkillService {
             &installed.directory,
             installed.readme_url.as_deref(),
         )?;
-        let path = Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
-        Self::resolve_skill_doc_path(root, path)
+        // Prefer the remote manifest's persisted doc path; fall back to
+        // directory-based resolution when the remote skill has no usable
+        // readme_url (e.g. locally scanned fixtures).
+        if let Some(path) = skill
+            .readme_url
+            .as_deref()
+            .and_then(|url| Self::skill_install_doc_path(url, &skill.repo_branch))
+        {
+            if let Some(source) = Self::resolve_skill_doc_path(root, path) {
+                return Some(source);
+            }
+        }
+        Self::resolve_skill_source_dir(root, &skill.directory)
     }
 
     pub(super) fn source_skill_name<'a>(root: &Path, source: &'a Path, repo: &'a str) -> &'a str {
