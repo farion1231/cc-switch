@@ -312,12 +312,14 @@ export function BackupListSection({
             </Select>
           </div>
         </div>
-        <p className="text-xs text-fg-2">
-          {t("settings.backupManager.maxTotalHint", {
-            defaultValue:
-              "Off by default. When set, the oldest backups are deleted once the backups folder grows past this size. The newest backup and any backup used by a restore are always kept, so the folder can stay above the limit when a single backup is larger. Applies at the next backup or the daily maintenance run.",
-          })}
-        </p>
+        {maxTotalValue !== "0" && (
+          <p className="text-xs text-fg-2">
+            {t("settings.backupManager.maxTotalHint", {
+              defaultValue:
+                "Past this size, the oldest backups are deleted first; the newest one is always kept. Applies at the next backup or the daily maintenance run.",
+            })}
+          </p>
+        )}
       </div>
 
       {/* Backup list */}
