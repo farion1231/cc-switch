@@ -61,6 +61,8 @@ interface StackSubagentFieldsProps {
   value: StackSubagentValue;
   onChange: (next: StackSubagentValue) => void;
   disabled?: boolean;
+  /** 接在「子代理模型」说明卡正文后面的一句（确认框用来说明之后在哪里改）。 */
+  modelHelpNote?: string;
 }
 
 /**
@@ -72,6 +74,7 @@ export function StackSubagentFields({
   value,
   onChange,
   disabled,
+  modelHelpNote,
 }: StackSubagentFieldsProps) {
   const { t } = useTranslation();
   const [forcesMultiAgentV2, setForcesMultiAgentV2] = useState(false);
@@ -132,6 +135,9 @@ export function StackSubagentFields({
           </label>
           <HelpTip title={modelLabel}>
             {t("mode.stackSettings.subagentModelHelp")}
+            {modelHelpNote && (
+              <span className="mt-1 block">{modelHelpNote}</span>
+            )}
           </HelpTip>
         </div>
         <Select

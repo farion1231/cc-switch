@@ -4323,7 +4323,7 @@
       "stackNoteEmpty": "No other providers added yet, so only the default is available. You can add more on the Aggregation tab later.",
       "stackNoteNoFailover": "Aggregation has no failover. The queue and its settings are kept and come back with routing.",
       "stackNoteRestartCodex": "Restart {{app}} to see the aggregated models; quit the desktop app completely and reopen it.",
-      "stackSubagentLead": "Sub-agents follow the main model by default; you can also pick an aggregated model (change it any time later in Aggregation settings).",
+      "stackSubagentHelpNote": "You can change this any time later in Aggregation settings.",
       "leaveStackNote": "The ccs- aggregated models disappear from /model; if you're using one, pick a regular model. The aggregation list is kept.",
       "desktopLeaveStackNote": "Aggregated models are withdrawn from the Claude Desktop model list after a restart; if you're using one, pick a regular model. The aggregation list is kept.",
       "exitTitle": "Switch {{app}} from “{{from}}” back to direct?",

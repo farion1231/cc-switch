@@ -4255,7 +4255,7 @@
       "stackNoteEmpty": "Henüz başka sağlayıcı eklenmediğinden yalnızca varsayılan kullanılabilir. Daha sonra Birleştirme sekmesine daha fazlasını ekleyebilirsiniz.",
       "stackNoteNoFailover": "Birleştirmenın yedek sağlayıcıya geçiş özelliği yoktur. Kuyruk ve ayarları tutulur ve yönlendirme ile geri gelir.",
       "stackNoteRestartCodex": "Toplu modelleri görmek için {{app}}'yi yeniden başlatın; masaüstü uygulamasından tamamen çıkın ve yeniden açın.",
-      "stackSubagentLead": "Alt aracılar varsayılan olarak ana modeli izler; isterseniz birleştirilmiş bir model seçebilirsiniz (bunu daha sonra Birleştirme ayarlarından değiştirebilirsiniz).",
+      "stackSubagentHelpNote": "Bunu daha sonra Birleştirme ayarlarından değiştirebilirsiniz.",
       "leaveStackNote": "ccs- ile başlayan birleştirme modelleri /model'den kaybolur; birini kullanıyorsanız normal bir model seçin. Birleştirme listesi korunur.",
       "desktopLeaveStackNote": "Yeniden başlatmanın ardından birleştirilmiş modeller Claude Desktop'ın model listesinden kaldırılır; birini kullanıyorsanız normal bir model seçin. Birleştirme listesi korunur.",
       "exitTitle": "{{app}} doğrudan bağlantıya geri dönsün mü? ({{from}})",

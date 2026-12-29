@@ -4323,7 +4323,7 @@
       "stackNoteEmpty": "還沒有加入其他供應商，切換後只有預設供應商；可以之後在「聚合」分頁裡加入。",
       "stackNoteNoFailover": "聚合模式不做故障轉移；佇列和設定會保留，回到路由模式後恢復。",
       "stackNoteRestartCodex": "需要重新啟動 {{app}} 才能看到聚合的模型；桌面版要徹底結束後重新開啟。",
-      "stackSubagentLead": "子代理預設跟隨主模型，也可以選聚合裡的一個模型（之後在「聚合設定」裡隨時能改）。",
+      "stackSubagentHelpNote": "之後在「聚合設定」裡隨時能改。",
       "leaveStackNote": "ccs- 開頭的聚合模型會從 /model 裡消失，正在用的要換回一般模型；聚合名單保留。",
       "desktopLeaveStackNote": "聚合的模型會從 Claude Desktop 的模型清單撤下，重新啟動後生效；正在用的要換回一般模型。聚合名單保留。",
       "exitTitle": "把 {{app}} 從「{{from}}」切回直連？",

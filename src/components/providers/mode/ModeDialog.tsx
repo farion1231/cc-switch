@@ -355,15 +355,13 @@ function EnterBody({
       </div>
 
       {showSubagent && subagent && (
-        <div className="space-y-2 border-t border-border pt-4">
-          <p className="text-caption text-fg-2">
-            {t("mode.dialog.stackSubagentLead")}
-          </p>
+        <div className="border-t border-border pt-4">
           <StackSubagentFields
             models={subagentModels}
             value={subagent}
             onChange={setSubagent}
             disabled={busy}
+            modelHelpNote={t("mode.dialog.stackSubagentHelpNote")}
           />
         </div>
       )}

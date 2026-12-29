@@ -4323,7 +4323,7 @@
       "stackNoteEmpty": "Noch keine weiteren Anbieter hinzugefügt, daher ist nur der Standard verfügbar. Weitere können Sie später im Tab „Aggregation“ hinzufügen.",
       "stackNoteNoFailover": "Die Aggregation hat kein Failover. Warteschlange und Einstellungen bleiben erhalten und kehren mit dem Routing zurück.",
       "stackNoteRestartCodex": "Starten Sie {{app}} neu, um die aggregierten Modelle zu sehen; beenden Sie die Desktop-App vollständig und öffnen Sie sie erneut.",
-      "stackSubagentLead": "Sub-Agenten folgen standardmäßig dem Hauptmodell; Sie können auch ein aggregiertes Modell wählen (später jederzeit in den Aggregations-Einstellungen änderbar).",
+      "stackSubagentHelpNote": "Später jederzeit in den Aggregations-Einstellungen änderbar.",
       "leaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus /model; wenn Sie eines verwenden, wählen Sie ein reguläres Modell. Die Aggregationsliste bleibt erhalten.",
       "desktopLeaveStackNote": "Aggregierte Modelle werden nach einem Neustart aus der Modellliste von Claude Desktop entfernt; wenn Sie eines verwenden, wählen Sie ein reguläres Modell. Die Aggregationsliste bleibt erhalten.",
       "exitTitle": "{{app}} von „{{from}}“ zurück zu Direkt wechseln?",
