@@ -371,6 +371,9 @@ async fn wsl_latest_version(
         ("hermes", _) => fetch_hermes_latest_version(client, local).await,
         ("agy", _) => fetch_agy_latest_version(client).await,
         ("step", _) => fetch_step_latest_version(client).await,
+        ("grok", _) if is_grok_unified_version(local) => {
+            fetch_grok_unified_latest_version(client, false).await
+        }
         ("opencode", Some(package)) => {
             if package == OPENCODE_V2_NPM_PACKAGE {
                 fetch_opencode_v2_npm_with_fallback(client, local).await
@@ -516,6 +519,15 @@ pub(super) async fn latest_version_for_installation(
             _ => {}
         }
     }
+    if tool == "grok"
+        && launcher
+            .to_str()
+            .zip(real.to_str())
+            .is_some_and(|(l, r)| is_grok_native_install(l, r))
+        && is_grok_unified_install(launcher, real, local)
+    {
+        return fetch_grok_unified_latest_version(client, cfg!(target_os = "windows")).await;
+    }
     if is_native_npm_installer(tool, launcher, real) {
         return fetch_npm_latest_for_tool(
             client,
@@ -564,6 +576,9 @@ async fn fallback_latest_version(
         "hermes" => fetch_hermes_latest_version(client, local).await,
         "agy" => fetch_agy_latest_version(client).await,
         "step" => fetch_step_latest_version(client).await,
+        "grok" if is_grok_unified_version(local) => {
+            fetch_grok_unified_latest_version(client, cfg!(target_os = "windows")).await
+        }
         _ => {
             let package = fallback_npm_package(tool, local)?;
             if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE {
@@ -572,6 +587,72 @@ async fn fallback_latest_version(
             fetch_npm_latest_for_tool(client, package, tool, local).await
         }
     }
+}
+
+fn is_grok_unified_version(local: Option<&str>) -> bool {
+    local
+        .and_then(parse_semver)
+        .is_some_and(|([major, ..], _)| major >= 2)
+}
+
+fn is_grok_unified_install(launcher: &Path, real: &Path, local: Option<&str>) -> bool {
+    if is_grok_unified_version(local) {
+        return true;
+    }
+    if [launcher, real].into_iter().any(|path| {
+        path.to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/.grok/downloads/agent-host-")
+    }) {
+        return true;
+    }
+    [real, launcher].into_iter().any(|path| {
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        let is_grok_bin = parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+            && parent
+                .parent()
+                .and_then(|root| root.file_name())
+                .is_some_and(|name| name.eq_ignore_ascii_case(".grok"));
+        is_grok_bin
+            && ["agent-host.version", "agent-host.exe", "agent-host"]
+                .into_iter()
+                .any(|marker| parent.join(marker).exists())
+    })
+}
+
+async fn fetch_grok_unified_pointer(client: &reqwest::Client, url: &str) -> Option<String> {
+    let response = client
+        .get(url)
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let text = response.text().await.ok()?;
+    release_display_version(text.trim())
+}
+
+async fn fetch_grok_unified_latest_version(
+    client: &reqwest::Client,
+    windows: bool,
+) -> Option<String> {
+    let pointer = if windows { "latest-windows" } else { "latest" };
+    let primary_url = format!("https://x.ai/cli/unified/{pointer}");
+    let fallback_url =
+        format!("https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/{pointer}");
+    hedge_with_fallback(
+        fetch_grok_unified_pointer(client, &primary_url),
+        || async move { fetch_grok_unified_pointer(client, &fallback_url).await },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
+    .await
 }
 
 fn omp_checked_latest_version(stdout: &str, stderr: &str, current: Option<&str>) -> Option<String> {
@@ -3209,5 +3290,47 @@ mod tests {
         .await;
         assert_eq!(both_stalled, None);
         assert_eq!(start.elapsed(), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn grok_unified_version_detection() {
+        assert!(is_grok_unified_version(Some("2.0.31")));
+        assert!(!is_grok_unified_version(Some("1.0.122")));
+        assert!(!is_grok_unified_version(None));
+
+        let temp = tempfile::tempdir().unwrap();
+        let grok_bin = temp.path().join(".grok").join("bin");
+        std::fs::create_dir_all(&grok_bin).unwrap();
+        let grok_exe = grok_bin.join("grok.exe");
+        std::fs::write(&grok_exe, b"MZ\x90\x00").unwrap();
+
+        // Stock 1.x install without agent-host markers stays on legacy npm feed.
+        assert!(!is_grok_unified_install(
+            &grok_exe,
+            &grok_exe,
+            Some("1.0.122")
+        ));
+        assert!(!is_grok_unified_install(&grok_exe, &grok_exe, None));
+
+        // 2.x version or agent-host download path uses unified feed.
+        assert!(is_grok_unified_install(
+            &grok_exe,
+            &grok_exe,
+            Some("2.0.31")
+        ));
+        let agent_host_dl = temp
+            .path()
+            .join(".grok")
+            .join("downloads")
+            .join("agent-host-2.0.31-macos-aarch64");
+        assert!(is_grok_unified_install(
+            &temp.path().join(".local/bin/grok"),
+            &agent_host_dl,
+            Some("1.0.122")
+        ));
+
+        // Sibling agent-host.version marker identifies unified Windows install.
+        std::fs::write(grok_bin.join("agent-host.version"), "2.0.31\n").unwrap();
+        assert!(is_grok_unified_install(&grok_exe, &grok_exe, None));
     }
 }

@@ -3677,6 +3677,15 @@ mod tests {
         }
         assert!(app_install_command("codex", InstallMethod::Curl, "windows").is_err());
         assert_eq!(
+            app_install_command("grok", InstallMethod::Powershell, "windows"),
+            Ok("irm https://grok.com/product/build/install.ps1 | iex")
+        );
+        for platform in ["macos", "linux"] {
+            let cmd = app_install_command("grok", InstallMethod::Curl, platform).unwrap();
+            assert!(cmd.contains("https://x.ai/cli/unified/install.sh"), "{cmd}");
+            assert!(!cmd.contains("https://x.ai/cli/install.sh"), "{cmd}");
+        }
+        assert_eq!(
             app_install_command("codebuddy", InstallMethod::Npm, "windows"),
             Ok("npm install -g @tencent-ai/codebuddy-code")
         );

@@ -518,12 +518,27 @@ const GROK_PLATFORMS: [&str; 6] = [
     "windows-x86_64.exe",
 ];
 
-/// Names the official Grok installer writes: `bin/grok`, `bin/grok-<version>` (0.2.112+),
-/// `downloads/grok-<platform>` and `downloads/grok-<version>-<platform>`.
+/// Names the official Grok installer writes: legacy `bin/grok`, `bin/grok-<version>` (0.2.112+),
+/// `downloads/grok-<platform>`, `downloads/grok-<version>-<platform>`, and unified
+/// `bin/{agent-host,agent,gork}[.exe]` plus `downloads/agent-host-<version>-<platform>[.exe]`.
 fn is_grok_binary_name(dir: &str, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let Some(rest) = name.strip_prefix("grok-") else {
-        return dir == "bin" && matches!(name.as_str(), "grok" | "grok.exe");
+    let Some(rest) = name
+        .strip_prefix("grok-")
+        .or_else(|| name.strip_prefix("agent-host-"))
+    else {
+        return dir == "bin"
+            && matches!(
+                name.as_str(),
+                "grok"
+                    | "grok.exe"
+                    | "agent-host"
+                    | "agent-host.exe"
+                    | "agent"
+                    | "agent.exe"
+                    | "gork"
+                    | "gork.exe"
+            );
     };
     match dir {
         "bin" => is_grok_version(rest.strip_suffix(".exe").unwrap_or(rest)),
@@ -573,7 +588,17 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
             if metadata.file_type().is_symlink() {
                 // Only installer launchers that still point at one of its binaries.
                 let launcher = kind == "bin"
-                    && matches!(name.as_str(), "grok" | "grok.exe" | "agent" | "agent.exe");
+                    && matches!(
+                        name.as_str(),
+                        "grok"
+                            | "grok.exe"
+                            | "agent"
+                            | "agent.exe"
+                            | "gork"
+                            | "gork.exe"
+                            | "agent-host"
+                            | "agent-host.exe"
+                    );
                 if launcher
                     && std::fs::canonicalize(&path)
                         .is_ok_and(|target| grok_native_root(&target).as_deref() == Some(root))
@@ -585,6 +610,28 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
                 && is_native_executable(&path)
             {
                 binaries.push(path);
+            }
+        }
+    }
+    if let Some(local_bin) = root.parent().map(|home| home.join(".local").join("bin")) {
+        if let Ok(entries) = std::fs::read_dir(local_bin) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if !metadata.file_type().is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "grok" | "agent" | "gork" | "agent-host" | "cursor-agent"
+                ) && std::fs::canonicalize(&path)
+                    .is_ok_and(|target| grok_native_root(&target).as_deref() == Some(root))
+                {
+                    launchers.push(path);
+                }
             }
         }
     }
@@ -2218,6 +2265,89 @@ mod tests {
             assert!(kept.exists());
         }
         assert!(std::fs::symlink_metadata(&foreign_agent).is_ok());
+    }
+
+    #[test]
+    fn grok_unified_native_removal_recognizes_agent_host_layout() {
+        assert!(is_grok_binary_name(
+            "downloads",
+            "agent-host-2.0.31-windows-x86_64.exe"
+        ));
+        assert!(is_grok_binary_name(
+            "downloads",
+            "agent-host-2.0.31-macos-aarch64"
+        ));
+        for name in [
+            "grok",
+            "grok.exe",
+            "agent-host",
+            "agent-host.exe",
+            "agent",
+            "agent.exe",
+            "gork",
+            "gork.exe",
+        ] {
+            assert!(is_grok_binary_name("bin", name), "{name}");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let root = home.join(".grok");
+        let bin = root.join("bin");
+        let downloads = root.join("downloads");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let dl = downloads.join("agent-host-2.0.31-windows-x86_64.exe");
+        let agent_host = bin.join("agent-host.exe");
+        let grok = bin.join("grok.exe");
+        let agent = bin.join("agent.exe");
+        let gork = bin.join("gork.exe");
+        for path in [&dl, &agent_host, &grok, &agent, &gork] {
+            std::fs::write(path, b"MZ\x90\x00").unwrap();
+        }
+        assert_eq!(grok_native_root(&dl).as_deref(), Some(root.as_path()));
+        let inst = ToolInstallation {
+            path: grok.to_string_lossy().into_owned(),
+            ..installation(&dl)
+        };
+        assert!(known_native_install("grok", &inst));
+        let files = grok_installer_files(&root);
+        for expected in [&dl, &agent_host, &grok, &agent, &gork] {
+            assert!(files.contains(expected), "{}", expected.display());
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let unix_dl = downloads.join("agent-host-2.0.31-macos-aarch64");
+            std::fs::write(&unix_dl, [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
+            let unix_host = bin.join("agent-host");
+            symlink("../downloads/agent-host-2.0.31-macos-aarch64", &unix_host).unwrap();
+            for name in ["grok", "agent", "gork"] {
+                symlink("agent-host", bin.join(name)).unwrap();
+            }
+            let local_bin = home.join(".local/bin");
+            std::fs::create_dir_all(&local_bin).unwrap();
+            for name in ["grok", "agent", "gork", "agent-host", "cursor-agent"] {
+                symlink(bin.join(name), local_bin.join(name)).unwrap();
+            }
+            let foreign = home.join("other/cursor-agent");
+            std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+            std::fs::write(&foreign, [0x7f, b'E', b'L', b'F']).unwrap();
+            let foreign_link = local_bin.join("cursor-agent-other");
+            symlink(&foreign, &foreign_link).unwrap();
+
+            let unix_files = grok_installer_files(&root);
+            for name in ["grok", "agent", "gork", "agent-host", "cursor-agent"] {
+                assert!(unix_files.contains(&local_bin.join(name)), "{name}");
+            }
+            assert!(!unix_files.contains(&foreign_link));
+            let _ = std::fs::remove_file(&local_bin.join("cursor-agent"));
+            symlink(&foreign, local_bin.join("cursor-agent")).unwrap();
+            let unix_files_with_foreign = grok_installer_files(&root);
+            assert!(!unix_files_with_foreign.contains(&local_bin.join("cursor-agent")));
+        }
     }
     #[test]
     fn qoder_native_uninstall_removes_only_its_edition_binaries() {

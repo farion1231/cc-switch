@@ -92,7 +92,7 @@ const CLAUDE_INSTALL_UNIX: &str =
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 pub(super) const GROK_INSTALL_UNIX: &str =
-    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/unified/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 /// MiniMax Code 官方 installer：用 npm `--prefix` 装进 `~/.minimax-code`（`MCODE_INSTALL_DIR`
 /// 可改），系统 Node 不达标时自带隔离 Node；重跑即升级（已是最新则跳过），全程无交互提示。
 pub(super) const MCODE_INSTALL_UNIX: &str =
@@ -176,7 +176,7 @@ const STEP_INSTALL_UNIX: &str =
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
 #[cfg(target_os = "windows")]
-const GROK_INSTALL_WINDOWS_SCRIPT: &str = "irm https://x.ai/cli/install.ps1 | iex";
+const GROK_INSTALL_WINDOWS_SCRIPT: &str = "irm https://grok.com/product/build/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
@@ -874,6 +874,15 @@ pub(super) fn wsl_tool_action_shell_command(
             }
         }
         ToolLifecycleAction::Update if tool == "opencode" => bare_official_update_command(tool),
+        ToolLifecycleAction::Update if tool == "grok" => Some(chain_update_commands(
+            format!(
+                "{}{}",
+                npm_scripts_env_prefix("@xai-official/grok"),
+                bare_official_update_command(tool)?
+            ),
+            GROK_INSTALL_UNIX.to_string(),
+            LifecycleCommandShell::Posix,
+        )),
         ToolLifecycleAction::Update => {
             tool_action_shell_command_for_shell(tool, action, LifecycleCommandShell::Posix)
         }
@@ -1258,15 +1267,19 @@ pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
 }
 
 /// xAI's native installer uses `~/.grok/bin` for its launchers and
-/// `~/.grok/downloads/grok-<platform>` for the downloaded binary. The launcher
-/// directory also covers the default Windows layout, where the executable is
-/// copied instead of symlinked. Checking the real target additionally supports
-/// a custom `$GROK_BIN_DIR` on POSIX, whose launcher still points into the
-/// standard downloads directory.
+/// `~/.grok/downloads/grok-<platform>` (legacy) or
+/// `~/.grok/downloads/agent-host-<version>-<platform>` (unified) for the
+/// downloaded binary. The launcher directory also covers the default Windows
+/// layout, where the executable is copied instead of symlinked. Checking the
+/// real target additionally supports `~/.local/bin/grok` and a custom
+/// `$GROK_BIN_DIR` on POSIX, whose launcher still points into the standard
+/// downloads directory.
 pub(super) fn is_grok_native_install(bin_path: &str, real_target: &str) -> bool {
     [bin_path, real_target].iter().any(|path| {
         let normalized = path.replace('\\', "/").to_ascii_lowercase();
-        normalized.contains("/.grok/bin/") || normalized.contains("/.grok/downloads/grok-")
+        normalized.contains("/.grok/bin/")
+            || normalized.contains("/.grok/downloads/grok-")
+            || normalized.contains("/.grok/downloads/agent-host-")
     })
 }
 
@@ -2059,7 +2072,6 @@ fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
 
 /// POSIX 官方自升级内部再调 npm 时，用环境变量放行该包的 postinstall 与 optional
 /// dependency（含义同 `npm_install_extra_args`），只作用于紧随其后的那条命令。
-#[cfg(not(target_os = "windows"))]
 fn npm_scripts_env_prefix(pkg: &str) -> String {
     format!("npm_config_allow_scripts={pkg} npm_config_ignore_scripts=false npm_config_include=optional ")
 }
@@ -5752,6 +5764,30 @@ mod tests {
                 )
             );
             assert!(!grok.contains("|| call") && !grok.contains("npm"), "{grok}");
+        }
+
+        #[test]
+        fn grok_unified_install_commands_and_detection() {
+            assert!(GROK_INSTALL_UNIX.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(!GROK_INSTALL_UNIX.contains("https://x.ai/cli/install.sh"));
+            assert!(is_grok_native_install(
+                "/Users/me/.local/bin/grok",
+                "/Users/me/.grok/downloads/agent-host-2.0.31-macos-aarch64",
+            ));
+            #[cfg(target_os = "windows")]
+            {
+                assert_eq!(
+                    GROK_INSTALL_WINDOWS_SCRIPT,
+                    "irm https://grok.com/product/build/install.ps1 | iex"
+                );
+                let wsl_install =
+                    wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
+                let wsl_update =
+                    wsl_tool_action_shell_command("grok", ToolLifecycleAction::Update).unwrap();
+                assert!(wsl_install.contains("https://x.ai/cli/unified/install.sh"));
+                assert!(wsl_update.contains("https://x.ai/cli/unified/install.sh"));
+                assert!(!wsl_update.contains("npm install -g"));
+            }
         }
 
         #[test]
