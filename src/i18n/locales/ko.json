@@ -3273,7 +3273,7 @@
     "userAgentHint": "일부 공급자는 브라우저 User-Agent가 없는 요청을 거부합니다. 접근이 거부될 때만 켜세요.",
     "env": {
       "title": "환경 변수",
-      "editorHint": "env 전체를 JSON으로 편집합니다. env.vars, env.shellEnv 같은 중첩 객체도 지원합니다.",
+      "editorHint": "openclaw.json의 env 섹션(JSON)입니다. env.vars, env.shellEnv 같은 중첩 객체도 쓸 수 있습니다.",
       "objectRequired": "OpenClaw의 env는 JSON 객체여야 합니다.",
       "invalidJson": "OpenClaw의 env는 유효한 JSON이어야 합니다.",
       "empty": "OpenClaw의 env는 비워 둘 수 없습니다. 빈 객체는 {}를 사용하세요.",
@@ -3301,10 +3301,8 @@
     },
     "agents": {
       "title": "에이전트 설정",
-      "description": "openclaw.json의 agents.defaults 설정(기본 모델, 실행 매개변수 등)을 관리합니다",
       "modelSection": "모델 설정",
       "primaryModel": "기본 모델",
-      "primaryModelHint": "설정된 공급자의 모델 중에서 기본 모델을 선택하세요.",
       "notSet": "설정되지 않음",
       "fallbackModels": "대체 모델",
       "fallbackModelsHint": "기본 모델을 사용할 수 없는 경우 대체 모델을 우선순위 순서대로 시도합니다.",
@@ -5033,14 +5031,14 @@
       "chatgptHelp": "Claude Code와 Claude Desktop의 ChatGPT 프리셋 및 Codex의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build CLI의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "agyHelp": "Antigravity 데스크톱과 CLI(agy)가 공유하는 공식 로그인입니다. 한 번에 하나의 계정만 로그인할 수 있습니다. '전환'을 선택하면 선택한 계정이 기록되고 데스크톱 앱 상태가 정리되며, Antigravity를 다시 열면 적용됩니다. '계정 추가'는 agy로 로그인 링크를 받아 브라우저에서 인증을 완료합니다(구버전 agy는 터미널을 엽니다. agy가 설치되어 있지 않아도 데스크톱 앱이 설치되어 있다면 데스크톱 앱이 열리니 거기서 로그인하세요). 사용량은 agy 자체 /usage로 조회하므로 현재 로그인된 계정만 확인할 수 있고, 다른 계정은 캐시된 마지막 값을 표시합니다.",
-      "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다.",
+      "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다. 계정은 이 컴퓨터에만 저장되며 클라우드로 동기화되지 않습니다.",
       "qoderHelp": "{{app}}의 공식 로그인입니다. 중국 에디션과 국제 에디션은 계정을 따로 관리합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 공식 카드의 추가를 클릭하세요. ‘계정 추가’는 브라우저에서 로그인하며 {{app}}의 현재 계정에는 영향을 주지 않습니다. 계정을 삭제해도 CC Switch에 저장된 로그인 정보만 제거되고 {{app}}은(는) 로그인된 상태로 유지됩니다.",
       "workbuddyHelp": "{{app}} 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 {{app}}에 로그인할 수 없으며, {{app}}에 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
       "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다.",
       "grokbuildDesktopHelp": "Grok Build Desktop의 공식 로그인이며, Grok Build CLI의 xAI 계정과는 별개입니다. CC Switch가 대신 로그인할 수는 없고, 현재 로그인된 계정만 저장할 수 있습니다. 계정을 전환하려면 데스크톱 앱을 종료한 뒤 계정의 '…' 메뉴에서 'Grok Build Desktop에서 이 계정 사용'을 선택하거나, Grok Build 공식 카드에 연동하세요. 스냅샷은 이 컴퓨터에서만 유효하며 클라우드에 동기화되지 않습니다.",
-      "stepcodeHelp": "Step Code 공식 Step Plan 로그인(중국 및 글로벌 사이트). 계정을 전환하려면 계정의 … 메뉴에서 \"Step Code를 이 계정으로 전환\"을 선택하거나 공급자 목록에서 \"Step Plan (공식 계정)\" 카드를 활성화하세요. \"계정 추가\"를 누르면 브라우저에서 OAuth 로그인을 완료한 뒤 자동으로 추가됩니다."
+      "stepcodeHelp": "Step Code 공식 Step Plan 로그인(중국 및 글로벌 사이트). 계정을 전환하려면 계정의 … 메뉴에서 \"Step Code를 이 계정으로 전환\"을 선택하거나 공급자 목록에서 \"Step Plan (공식 계정)\" 카드를 활성화하세요. \"계정 추가\"를 누르면 브라우저에서 OAuth 로그인을 완료한 뒤 자동으로 추가됩니다. 계정은 이 컴퓨터에만 저장되며 클라우드로 동기화되지 않습니다."
     },
     "addAccount": "계정 추가",
     "accountMenu": "{{login}}의 추가 작업",
@@ -5135,7 +5133,6 @@
       "pendingNote": "터미널에서 codebuddy를 열었습니다. 안내에 따라 로그인하세요(로그인 화면이 나타나지 않으면 /login 입력). 완료되면 계정이 여기에 추가됩니다.",
       "reopenTerminal": "터미널 다시 열기",
       "removeNote": "CC Switch의 사본만 삭제합니다. CodeBuddy는 로그인 상태로 유지됩니다.",
-      "localOnly": "계정 사본은 이 컴퓨터에만 저장되며 클라우드로 동기화되지 않습니다. 다른 컴퓨터에서는 계정을 다시 추가해야 합니다.",
       "quota": {
         "credits": "크레딧",
         "enterprise": "엔터프라이즈",
@@ -5162,7 +5159,6 @@
       },
       "importNow": "추가",
       "removeNote": "CC Switch의 스냅샷만 삭제하며 {{app}}는 로그인 상태로 유지됩니다.",
-      "localOnly": "로그인 정보가 이 기기에 연결되어 있으므로 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다. 다른 컴퓨터에서는 계정을 다시 추가해야 합니다.",
       "unrecognizedTitle": "{{app}}의 현재 계정을 인식할 수 없습니다",
       "unrecognizedBody": "로그인 파일 형식이 변경되었을 수 있어 현재 계정을 아직 추가할 수 없습니다. 공급자 목록에서 다른 계정으로 전환하기 전에 현재 로그인 파일을 원본 그대로 임시 보관합니다.",
       "notImportedTitle": "{{app}}가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
@@ -5212,7 +5208,6 @@
       "alreadyTitle": "현재 로그인된 계정이 이미 저장되어 있습니다(스냅샷 업데이트됨)",
       "empty": "Grok Build Desktop 계정이 아직 없습니다. 먼저 데스크톱 앱에서 로그인한 뒤 '계정 추가'를 눌러 현재 세션을 저장하세요.",
       "importNow": "가져오기",
-      "localOnly": "스냅샷은 이 컴퓨터에서만 유효하며(OS 키 저장소로 보호됨) 클라우드 동기화되지 않습니다.",
       "notImportedTitle": "데스크톱 앱에 현재 {{login}} 계정으로 로그인되어 있으며 아직 저장되지 않았습니다.",
       "openApp": "Grok Build Desktop 열기",
       "prepareNewLogin": "다른 계정으로 로그인",
@@ -5251,8 +5246,7 @@
       "statusLoadFailed": "Step Code 계정을 읽을 수 없습니다. 다시 시도하세요.",
       "empty": "아직 Step Code 계정이 없습니다. 계정 추가를 클릭해 로그인하거나 현재 로그인된 계정을 추가하세요.",
       "current": "Step Code에서 사용 중",
-      "removeNote": "CC Switch에 저장된 사본만 제거합니다. Step Code 로그인은 유지됩니다.",
-      "localOnly": "계정 사본은 이 컴퓨터에만 저장되며 동기화되지 않습니다. 다른 컴퓨터에서는 다시 추가하세요."
+      "removeNote": "CC Switch에 저장된 사본만 제거합니다. Step Code 로그인은 유지됩니다."
     }
   },
   "kimi": {
@@ -5276,7 +5270,7 @@
       "primaryHidden": "Kimi Code 자체 로그인 계정을 목록에서 제거했습니다. 같은 계정으로 다시 로그인하면 되찾을 수 있습니다.",
       "removeCurrentHint": "사용 중인 계정입니다. 제거하기 전에 다른 계정으로 전환하세요.",
       "managedHint": "먼저 이 공식 계정을 제거하거나, 인증 센터에서 로그인 정보와 함께 삭제하세요.",
-      "connectionManaged": "연결 및 로그인은 인증 센터에서 관리하며, 여기서는 모델만 편집합니다. ‘모델 목록 가져오기’를 누르면 이 계정에서 현재 사용할 수 있는 공식 모델 목록을 불러옵니다.",
+      "connectionManaged": "계정은 인증 센터에서 관리하며, 여기서는 모델만 편집합니다.",
       "primaryShort": "Kimi Code 자체 로그인",
       "empty": "아직 Kimi 계정이 없습니다. Kimi Code에 로그인된 계정이 자동으로 여기에 표시됩니다.",
       "help": "Kimi 코딩 요금제 계정을 여러 개 추가할 수 있습니다. 각 계정에는 Kimi Code의 개별 공급자와 모델이 생깁니다. “이 계정 사용”을 누르면 Kimi Code의 기본 모델이 해당 계정의 모델로 변경되며 이후 새 세션에서 사용됩니다. Kimi Code 자체 로그인 계정은 자동으로 표시되며 웹 검색과 웹 페이지 가져오기에 항상 사용됩니다. 여기에서 제거해도 목록에서만 숨겨지며 Kimi Code에서 로그아웃되지 않습니다."
@@ -5321,7 +5315,7 @@
     "form": {
       "discoveryType": "모델 자동 검색",
       "discoveryOff": "끔",
-      "discoveryHint": "활성화하면 Oh My Pi가 API에서 제공하는 모델 목록을 가져옵니다. 모델을 하나씩 직접 입력할 필요가 없으며, 새 모델도 자동으로 표시됩니다. 대부분의 온라인 서비스는 「OpenAI 모델 목록」을 선택하고, 로컬에서 실행하는 모델은 해당 프로그램을 선택하세요. Anthropic 형식의 API는 일반적으로 모델 목록을 제공하지 않으므로 자동 검색을 꺼 두세요. 수동으로 추가한 모델도 계속 적용됩니다.",
+      "discoveryHint": "켜면 Oh My Pi가 API에 모델 목록을 직접 조회하며, 수동으로 추가한 모델도 계속 적용됩니다. Anthropic 형식의 API는 보통 목록이 없으므로 자동 검색을 꺼 두세요.",
       "discoveryTypes": {
         "openaiModelsList": "OpenAI 모델 목록 (대부분의 온라인 서비스)",
         "proxy": "프록시 (모델별 API 형식 사용)",
@@ -5488,7 +5482,7 @@
     "vision": "이미지 입력",
     "configJsonSchema": "설정은 JSON 객체여야 합니다",
     "modelSelectionHint": "이 모델들은 Qoder의 /model 목록에 표시됩니다. Qoder의 기본 모델은 「더 보기」 메뉴의 「기본값으로 설정」에서 고릅니다.",
-    "officialCardManaged": "이 카드는 인증 센터의 Qoder 계정 하나에 해당합니다. 로그인과 계정 삭제는 인증 센터에서 합니다.",
+    "officialCardManaged": "계정은 인증 센터에서 관리합니다.",
     "providerDefaultModelHint": "「더 보기」에서 이 공급자를 기본값으로 설정하면서 모델을 고르지 않았을 때 사용됩니다.",
     "empty": {
       "title": "아직 Qoder 공급자가 없습니다",

@@ -199,9 +199,6 @@ export const StepcodeAccountSection: React.FC<{
         onRetry: auth.retryAuth,
       }}
     >
-      <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-caption text-fg-2">
-        {t("authCenter.stepcode.localOnly")}
-      </p>
       <ManagedAccountRemoveDialog
         target={removeTarget}
         serviceName="Step Code"

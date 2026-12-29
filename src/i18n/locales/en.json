@@ -3273,7 +3273,7 @@
     "userAgentHint": "Some providers reject requests without a browser User-Agent. Turn this on only if access is refused.",
     "env": {
       "title": "Environment Variables",
-      "editorHint": "Edit the full env section as JSON. Nested objects such as env.vars and env.shellEnv are supported.",
+      "editorHint": "The env section of openclaw.json, as JSON. Nested objects such as env.vars and env.shellEnv work.",
       "objectRequired": "OpenClaw env must be a JSON object.",
       "invalidJson": "OpenClaw env must be valid JSON.",
       "empty": "OpenClaw env cannot be empty. Use {} for an empty object.",
@@ -3301,10 +3301,8 @@
     },
     "agents": {
       "title": "Agents Config",
-      "description": "Manage agents.defaults in openclaw.json (default model, runtime parameters, etc.)",
       "modelSection": "Model Configuration",
       "primaryModel": "Default Model",
-      "primaryModelHint": "Select from models of configured providers",
       "notSet": "Not set",
       "fallbackModels": "Fallback Models",
       "fallbackModelsHint": "When the primary model is unavailable, fallbacks are tried in order",
@@ -5033,14 +5031,14 @@
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
       "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build CLI's official-login binding. Providers without a chosen account use the Default one.",
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
-      "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
+      "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens. Accounts are kept only on this computer and are not synced.",
       "qoderHelp": "The official sign-in for {{app}}. The China and international editions each have their own accounts. To switch accounts, choose \"Switch {{app}} to this account\" in the account's … menu, or add the official card linked to it in the provider list. \"Add account\" signs in through your browser and leaves {{app}}'s current account as it is. Deleting an account only removes the sign-in saved in CC Switch; {{app}} stays signed in.",
       "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
       "grokbuildDesktopHelp": "Official sign-ins for Grok Build Desktop, separate from Grok Build CLI's xAI accounts. CC Switch can't sign in for it; it can only save the account that is signed in now. To switch accounts, close the desktop app, then choose \"Switch Grok Build Desktop to this account\" from the account's \"…\" menu, or link the account to a Grok Build official card. Snapshots only work on this computer and aren't cloud synced.",
-      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish."
+      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish. Accounts are kept only on this computer and are not synced."
     },
     "addAccount": "Add account",
     "accountMenu": "More actions for {{login}}",
@@ -5135,7 +5133,6 @@
       "pendingNote": "Opened codebuddy in a terminal. Follow the prompts to sign in (type /login if no sign-in screen appears); the account is added here once you finish.",
       "reopenTerminal": "Reopen terminal",
       "removeNote": "Only removes CC Switch's copy. CodeBuddy stays signed in.",
-      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer.",
       "quota": {
         "credits": "Credits",
         "enterprise": "Enterprise",
@@ -5165,7 +5162,6 @@
       },
       "importNow": "Add",
       "removeNote": "Only deletes the snapshot in CC Switch; {{app}} stays signed in.",
-      "localOnly": "Snapshots only work on this computer (the sign-in is bound to this device) and are not synced. Add accounts again on another computer.",
       "runningEditionTitle": "{{app}} is running",
       "runningEditionBody": "Quit {{app}} completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
       "notInstalledTitle": "No {{app}} client detected",
@@ -5212,7 +5208,6 @@
       "alreadyTitle": "Current signed-in account is already saved (snapshot updated)",
       "empty": "No Grok Build Desktop accounts yet. Sign in inside the Desktop app first, then click \"Add account\" to save the current session.",
       "importNow": "Import",
-      "localOnly": "Snapshots only work on this computer (tokens are protected by OS key storage) and do not cloud sync.",
       "notImportedTitle": "The desktop app is signed in as {{login}}, which isn't saved here yet.",
       "openApp": "Open Grok Build Desktop",
       "prepareNewLogin": "Sign in with another account",
@@ -5251,8 +5246,7 @@
       "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
       "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
       "current": "In use by Step Code",
-      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
-      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer."
+      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in."
     }
   },
   "kimi": {
@@ -5276,7 +5270,7 @@
       "primaryHidden": "Kimi Code's own login was removed from the list; sign in to the same account to bring it back",
       "removeCurrentHint": "This account is in use. Switch to another account before removing it.",
       "managedHint": "Remove this official account first, or delete it (with its login) in the Authorization Center.",
-      "connectionManaged": "The connection and login are managed in the Authorization Center; edit only the models here. Fetching models reads the official models currently available to this account.",
+      "connectionManaged": "The account is managed in the Authorization Center; edit only the models here.",
       "primaryShort": "Kimi Code's own login",
       "empty": "No Kimi accounts yet. The account signed in to Kimi Code shows up here automatically.",
       "help": "Add several Kimi coding plan accounts; each gets its own provider and models in Kimi Code. \"Use this account\" switches Kimi Code's default model to that account, and new sessions use it from then on. The account Kimi Code itself is signed in with shows up here automatically and is always used for web search and fetch; removing it here only hides it from the list and never signs Kimi Code out."
@@ -5321,7 +5315,7 @@
     "form": {
       "discoveryType": "Model discovery",
       "discoveryOff": "Off",
-      "discoveryHint": "When on, Oh My Pi asks the endpoint which models it offers, so you don't have to list them by hand and new models show up on their own. Most online services use “OpenAI model list”; for models running on your machine, pick the matching app. Anthropic-format endpoints usually have no model list, so leave this off. Manually added models still apply.",
+      "discoveryHint": "When on, Oh My Pi asks the endpoint for its models; manually added ones still apply. Anthropic-format endpoints usually have no model list, so leave this off.",
       "discoveryTypes": {
         "openaiModelsList": "OpenAI model list (most online services)",
         "proxy": "Proxy (each model sets its own format)",
@@ -5488,7 +5482,7 @@
     "vision": "Image input",
     "configJsonSchema": "The configuration must be a JSON object",
     "modelSelectionHint": "These models appear in Qoder's /model list. Use Set as default in the More menu to choose Qoder's default.",
-    "officialCardManaged": "This card stands for a Qoder account in the Authorization Center. Sign in and remove accounts there.",
+    "officialCardManaged": "The account is managed in the Authorization Center.",
     "providerDefaultModelHint": "Used when you set this provider as default from the More menu without picking a model.",
     "empty": {
       "title": "No Qoder providers yet",

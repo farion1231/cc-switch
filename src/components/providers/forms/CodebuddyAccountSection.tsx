@@ -206,7 +206,7 @@ export const CodebuddyAccountSection: React.FC<
       iconName="codebuddy"
       help={t("authCenter.group.codebuddyHelp", {
         defaultValue:
-          "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
+          "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。账号只存在本机，不随云同步。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -259,12 +259,6 @@ export const CodebuddyAccountSection: React.FC<
         onReopen: login.reopenTerminal,
       }}
     >
-      <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-caption text-fg-2">
-        {t("authCenter.codebuddy.localOnly", {
-          defaultValue:
-            "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。",
-        })}
-      </p>
       <CodebuddyLoginConfirmDialog {...login.confirmDialogProps} />
       <ManagedAccountRemoveDialog
         target={removeTarget}

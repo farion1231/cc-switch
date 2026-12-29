@@ -3206,7 +3206,7 @@
     "userAgentHint": "Bazı sağlayıcılar tarayıcı User-Agent'ı olmayan istekleri reddeder. Yalnızca erişim reddedilirse açın.",
     "env": {
       "title": "Ortam Değişkenleri",
-      "editorHint": "Env bölümünün tamamını JSON olarak düzenleyin. env.vars ve env.shellEnv gibi iç içe geçmiş nesneler desteklenir.",
+      "editorHint": "openclaw.json içindeki env bölümü (JSON). env.vars ve env.shellEnv gibi iç içe nesneler yazılabilir.",
       "objectRequired": "OpenClaw env bir JSON nesnesi olmalıdır.",
       "invalidJson": "OpenClaw ortamı geçerli JSON olmalıdır.",
       "empty": "OpenClaw env boş olamaz. Boş bir nesne için {} kullanın.",
@@ -3234,10 +3234,8 @@
     },
     "agents": {
       "title": "Aracılar Yapılandırması",
-      "description": "openclaw.json'daki Agent.defaults'u yönetin (varsayılan model, çalışma zamanı parametreleri vb.)",
       "modelSection": "Model Yapılandırması",
       "primaryModel": "Varsayılan Model",
-      "primaryModelHint": "Yapılandırılmış sağlayıcıların modelleri arasından seçim yapın",
       "notSet": "Ayarlanmadı",
       "fallbackModels": "Geri Dönüş Modelleri",
       "fallbackModelsHint": "Birincil model kullanılamadığında geri dönüşler sırayla denenir",
@@ -4966,14 +4964,14 @@
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build CLI'nın resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota agy'nin kendi /usage komutuyla sorgulanır, bu yüzden yalnızca şu anda oturum açmış hesap kontrol edilebilir; diğer hesaplar önbellekteki son kotayı gösterir.",
-      "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
+      "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler. Hesaplar yalnızca bu bilgisayarda saklanır ve eşitlenmez.",
       "qoderHelp": "{{app}} için resmî oturum. Çin ve uluslararası sürümlerin hesapları ayrıdır. Hesap değiştirmek için hesabın … menüsünden \"{{app}} için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı resmî kartı ekleyin. \"Hesap ekle\" oturumu tarayıcıda açar ve {{app}} uygulamasının geçerli hesabını değiştirmez. Hesabı silmek yalnızca CC Switch'te kayıtlı oturumu kaldırır; {{app}} oturumu açık kalır.",
       "claudeHelpTerminal": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü Ayarlar'da geçersiz kılınmış, bu yüzden kart değiştirmek Claude Code'un oturumunu değiştirmez. Resmi bir kartta hesap seçin ve karttaki Terminal aç seçeneğini kullanın.",
       "claudeHelpWsl": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü WSL'deyken henüz desteklenmiyor.",
       "claudeHelp": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Resmi bir Claude kartında hesap seçin: karta geçtiğinizde Claude Code'un oturumu hemen o hesaba değişir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın. Oturum belirteçleri bu bilgisayarda kalır; hiçbir zaman yüklenmez, yenilenmez veya oturumu kapatılmaz. İlk geçişte Claude Code'un o an oturum açtığı hesap kaydedilir; geçiş yapmak Remote Control'ü sonlandırır ve istem önbelleğini yeniden oluşturur.",
       "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
       "grokbuildDesktopHelp": "Grok Build Desktop'ın resmi oturumları; Grok Build CLI'nın xAI hesaplarından ayrıdır. CC Switch onun yerine oturum açamaz, yalnızca o anda açık olan hesabı kaydeder. Hesap değiştirmek için masaüstü uygulamasını kapatın, ardından hesabın \"…\" menüsünden \"Grok Build Desktop için bu hesaba geç\" seçeneğini kullanın veya hesabı bir Grok Build resmi kartına bağlayın. Anlık görüntüler yalnızca bu bilgisayarda geçerlidir ve bulutla eşitlenmez.",
-      "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler."
+      "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler. Hesaplar yalnızca bu bilgisayarda saklanır ve eşitlenmez."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5068,7 +5066,6 @@
       "pendingNote": "codebuddy bir terminalde açıldı. Oturum açmak için yönergeleri izleyin (oturum açma ekranı çıkmazsa /login yazın); bitince hesap buraya eklenir.",
       "reopenTerminal": "Terminali yeniden aç",
       "removeNote": "Yalnızca CC Switch'teki kopyayı siler. CodeBuddy oturumu açık kalır.",
-      "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda saklanır ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "quota": {
         "credits": "Kredi",
         "enterprise": "Kurumsal",
@@ -5102,7 +5099,6 @@
       "empty": "Henüz {{app}} hesabı yok. {{app}}'de oturum açın, ardından açık olan hesabı ekleyin.",
       "importNow": "Ekle",
       "removeNote": "Yalnızca CC Switch'teki anlık görüntüyü siler; {{app}} oturumu açık kalır.",
-      "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (oturum bu cihaza bağlıdır) ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "unrecognizedTitle": "{{app}}'nin geçerli hesabı tanınamadı",
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
       "notImportedTitle": "{{app}} şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
@@ -5145,7 +5141,6 @@
       "alreadyTitle": "Geçerli giriş yapılan hesap zaten kayıtlı (anlık görüntü güncellendi)",
       "empty": "Henüz Grok Build Desktop hesabı yok. Önce Desktop uygulamasında giriş yapın, ardından geçerli oturumu kaydetmek için \"Hesap ekle\"ye tıklayın.",
       "importNow": "İçe aktar",
-      "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (belirteçler işletim sistemi anahtar deposuyla korunur) ve bulutla eşzamanlanmaz.",
       "notImportedTitle": "Masaüstü uygulamasında {{login}} hesabı açık, ancak henüz buraya kaydedilmedi.",
       "openApp": "Grok Build Desktop'ı Aç",
       "prepareNewLogin": "Başka bir hesapla giriş yap",
@@ -5184,8 +5179,7 @@
       "statusLoadFailed": "Step Code hesapları okunamadı. Tekrar deneyin.",
       "empty": "Henüz Step Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya Step Code'un oturum açtığı hesabı ekleyin.",
       "current": "Step Code tarafından kullanılıyor",
-      "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır.",
-      "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda tutulur ve senkronize edilmez. Başka bir bilgisayarda hesapları tekrar ekleyin."
+      "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır."
     }
   },
   "kimi": {
@@ -5209,7 +5203,7 @@
       "primaryHidden": "Kimi Code'un kendi oturumu listeden kaldırıldı; yeniden görünmesi için aynı hesapla oturum açın",
       "removeCurrentHint": "Bu hesap kullanımda. Kaldırmadan önce başka bir hesaba geçin.",
       "managedHint": "Önce bu resmî hesabı kaldırın veya Yetkilendirme Merkezi'nde oturumuyla birlikte silin.",
-      "connectionManaged": "Bağlantı ve oturum açma, Yetkilendirme Merkezi'nden yönetilir; burada yalnızca modelleri düzenleyebilirsiniz. Modelleri getir seçeneği, bu hesap için şu anda kullanılabilen resmî modelleri listeler.",
+      "connectionManaged": "Hesap, Yetkilendirme Merkezi'nden yönetilir; burada yalnızca modelleri düzenleyebilirsiniz.",
       "primaryShort": "Kimi Code'un kendi oturumu",
       "empty": "Henüz Kimi hesabı yok. Kimi Code'da oturum açılmış hesap burada otomatik olarak görünür.",
       "help": "Birden fazla Kimi kodlama planı hesabı ekleyin; her hesap için Kimi Code'da ayrı bir sağlayıcı ve model kümesi oluşturulur. “Bu hesabı kullan” seçeneği Kimi Code'un varsayılan modelini o hesaba geçirir ve bundan sonra açılan oturumlar bu hesabı kullanır. Kimi Code'un kendi oturum açtığı hesap burada otomatik olarak görünür ve web aramasıyla veri getirme işlemlerinde her zaman kullanılır. Bu hesabı buradan kaldırmak yalnızca listeden gizler; Kimi Code oturumunu kapatmaz."
@@ -5254,7 +5248,7 @@
     "form": {
       "discoveryType": "Model keşfi",
       "discoveryOff": "Kapalı",
-      "discoveryHint": "Açıkken Oh My Pi uç noktaya hangi modelleri sunduğunu sorar; modelleri tek tek yazmanız gerekmez ve yeni modeller kendiliğinden görünür. Çevrimiçi servislerin çoğunda “OpenAI model list”, kendi bilgisayarınızda çalışan modellerde ilgili uygulamayı seçin. Anthropic biçimli uç noktalarda genellikle model listesi yoktur, kapalı bırakın. Elle eklenen modeller geçerliliğini korur.",
+      "discoveryHint": "Açıkken Oh My Pi uç noktaya modellerini sorar; elle eklenenler geçerliliğini korur. Anthropic biçimli uç noktalarda genellikle model listesi yoktur, kapalı bırakın.",
       "discoveryTypes": {
         "openaiModelsList": "OpenAI model listesi (çevrimiçi hizmetlerin çoğu)",
         "proxy": "Proxy (her model kendi biçimini kullanır)",
@@ -5488,7 +5482,7 @@
     "vision": "Görsel girdisi",
     "configJsonSchema": "Yapılandırma bir JSON nesnesi olmalıdır",
     "modelSelectionHint": "Bu modeller Qoder'ın /model listesinde görünür. Qoder'ın varsayılanını Diğer menüsündeki Varsayılan yap ile seçin.",
-    "officialCardManaged": "Bu kart Yetkilendirme Merkezi'ndeki bir Qoder hesabını temsil eder. Oturum açma ve hesap kaldırma orada yapılır.",
+    "officialCardManaged": "Hesap, Yetkilendirme Merkezi'nden yönetilir.",
     "providerDefaultModelHint": "Diğer menüsünden bu sağlayıcıyı model seçmeden varsayılan yaptığınızda kullanılır.",
     "empty": {
       "title": "Henüz Qoder sağlayıcısı yok",

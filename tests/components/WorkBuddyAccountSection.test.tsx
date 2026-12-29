@@ -193,11 +193,10 @@ describe("WorkBuddyAccountSection", () => {
     const current = screen.getByText("u-1").parentElement!;
     expect(within(current).getByText("WorkBuddy 在用")).toBeInTheDocument();
     expect(screen.getByText(/personal/)).toBeInTheDocument();
+    // 「只在本机有效」写在分组的「?」里，页面上不再常驻一行
     expect(
-      screen.getByText(
-        "快照只在这台电脑上有效（登录凭据绑定本机），不会随云同步，换电脑后需要重新收录。",
-      ),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "WorkBuddy 账号怎么用" }),
+    ).toHaveAccessibleDescription(/快照只在这台电脑上有效，不会随云同步。/);
 
     // 分组没有「删除全部账号」：只能逐个删除
     expect(

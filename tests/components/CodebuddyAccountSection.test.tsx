@@ -140,8 +140,10 @@ describe("CodebuddyAccountSection", () => {
     expect(screen.getAllByText(/国内版/).length).toBeGreaterThan(0);
     // 名字各不相同：和 WorkBuddy 一样不显示 UID
     expect(screen.queryByText(/UID/)).not.toBeInTheDocument();
-    // 底部说明副本只在本机
-    expect(screen.getByText(/账号副本只保存在这台电脑上/)).toBeInTheDocument();
+    // 「只存在本机」写在分组的「?」里，页面上不再常驻一行
+    expect(
+      screen.getByRole("button", { name: "CodeBuddy 账号怎么用" }),
+    ).toHaveAccessibleDescription(/账号只存在本机，不随云同步。/);
     expect(screen.getByText(/登录已过期，需要重新登录/)).toBeInTheDocument();
 
     // 分组没有「删除全部账号」：只能逐个删除

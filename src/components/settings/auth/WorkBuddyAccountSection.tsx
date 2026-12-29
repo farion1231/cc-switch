@@ -515,12 +515,6 @@ function WorkBuddyEditionAccountSection({
         onRetry: () => importMutation.mutate(),
       }}
     >
-      <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-caption text-fg-2">
-        {t("authCenter.workbuddy.localOnly", {
-          defaultValue:
-            "快照只在这台电脑上有效（登录凭据绑定本机），不会随云同步，换电脑后需要重新收录。",
-        })}
-      </p>
       <ManagedAccountRemoveDialog
         target={removeTarget}
         serviceName={appName}

@@ -3273,7 +3273,7 @@
     "userAgentHint": "Manche Anbieter lehnen Anfragen ohne Browser-User-Agent ab. Nur einschalten, wenn der Zugriff verweigert wird.",
     "env": {
       "title": "Umgebungsvariablen",
-      "editorHint": "Bearbeiten Sie den gesamten env-Abschnitt als JSON. Verschachtelte Objekte wie env.vars und env.shellEnv werden unterstützt.",
+      "editorHint": "Der env-Abschnitt von openclaw.json als JSON. Verschachtelte Objekte wie env.vars und env.shellEnv funktionieren.",
       "objectRequired": "OpenClaw env muss ein JSON-Objekt sein.",
       "invalidJson": "OpenClaw env muss gültiges JSON sein.",
       "empty": "OpenClaw env darf nicht leer sein. Verwenden Sie {} für ein leeres Objekt.",
@@ -3301,10 +3301,8 @@
     },
     "agents": {
       "title": "Agent-Konfiguration",
-      "description": "agents.defaults in openclaw.json verwalten (Standardmodell, Laufzeitparameter usw.)",
       "modelSection": "Modellkonfiguration",
       "primaryModel": "Standardmodell",
-      "primaryModelHint": "Aus den Modellen der konfigurierten Anbieter auswählen",
       "notSet": "Nicht festgelegt",
       "fallbackModels": "Fallback-Modelle",
       "fallbackModelsHint": "Wenn das primäre Modell nicht verfügbar ist, werden die Fallbacks der Reihe nach versucht",
@@ -5033,14 +5031,14 @@
       "chatgptHelp": "Wird von ChatGPT-Vorlagen in Claude Code und Claude Desktop sowie von der Bindung an die offizielle Codex-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "xaiHelp": "Wird von xAI-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Anmeldung der Grok Build CLI verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "agyHelp": "Die gemeinsame offizielle Anmeldung für Antigravity Desktop und CLI (agy). Es kann nur ein Konto gleichzeitig angemeldet sein. „Wechseln“ schreibt das ausgewählte Konto und räumt den Zustand der Desktop-App auf; nach dem erneuten Öffnen von Antigravity ist es aktiv. „Konto hinzufügen“ ruft über agy einen Anmeldelink zur Autorisierung im Browser ab (ältere agy-Versionen öffnen ein Terminal; ist agy nicht installiert, aber die Desktop-App vorhanden, öffnet sich die Desktop-App zur Anmeldung). Das Kontingent wird über agys eigenes /usage abgefragt, sodass nur das aktuell angemeldete Konto geprüft werden kann; andere Konten zeigen das zuletzt zwischengespeicherte Kontingent.",
-      "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst.",
+      "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst. Konten werden nur auf diesem Computer gespeichert und nicht synchronisiert.",
       "qoderHelp": "Die offizielle Anmeldung für {{app}}. Die China- und die internationale Edition haben jeweils eigene Konten. Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte offizielle Karte hinzu. „Konto hinzufügen“ meldet Sie über den Browser an und lässt das aktuelle Konto von {{app}} unverändert. Beim Löschen eines Kontos wird nur die in CC Switch gespeicherte Anmeldung entfernt; {{app}} bleibt angemeldet.",
       "workbuddyHelp": "Die offizielle Anmeldung der {{app}}-Desktop-App. CC Switch kann sich nicht für Sie bei {{app}} anmelden; es kann nur das Konto speichern, mit dem {{app}} angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
       "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf.",
       "grokbuildDesktopHelp": "Offizielle Anmeldungen für Grok Build Desktop, unabhängig von den xAI-Konten der Grok Build CLI. CC Switch kann sich nicht selbst dort anmelden, sondern nur das gerade angemeldete Konto speichern. Zum Wechseln schließen Sie die Desktop-App und wählen im Menü „…“ des Kontos „Grok Build Desktop auf dieses Konto umstellen“ oder verknüpfen es mit einer offiziellen Grok Build-Karte. Schnappschüsse gelten nur auf diesem Computer und werden nicht in die Cloud synchronisiert.",
-      "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu."
+      "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu. Konten werden nur auf diesem Computer gespeichert und nicht synchronisiert."
     },
     "addAccount": "Konto hinzufügen",
     "accountMenu": "Weitere Aktionen für {{login}}",
@@ -5135,7 +5133,6 @@
       "pendingNote": "codebuddy wurde in einem Terminal geöffnet. Folgen Sie den Anweisungen zur Anmeldung (geben Sie /login ein, falls kein Anmeldebildschirm erscheint); das Konto wird hier hinzugefügt, sobald Sie fertig sind.",
       "reopenTerminal": "Terminal erneut öffnen",
       "removeNote": "Entfernt nur die Kopie in CC Switch. CodeBuddy bleibt angemeldet.",
-      "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "quota": {
         "credits": "Credits",
         "enterprise": "Enterprise",
@@ -5162,7 +5159,6 @@
       },
       "importNow": "Hinzufügen",
       "removeNote": "Löscht nur den Snapshot in CC Switch; {{app}} bleibt angemeldet.",
-      "localOnly": "Snapshots funktionieren nur auf diesem Computer (die Anmeldung ist an dieses Gerät gebunden) und werden nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "unrecognizedTitle": "Das aktuelle Konto von {{app}} wird nicht erkannt",
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
       "notImportedTitle": "{{app}} ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
@@ -5212,7 +5208,6 @@
       "alreadyTitle": "Aktuell angemeldetes Konto ist bereits gespeichert (Schnappschuss aktualisiert)",
       "empty": "Noch keine Grok Build Desktop-Konten. Melden Sie sich zuerst in der Desktop-App an und klicken Sie dann auf „Konto hinzufügen“.",
       "importNow": "Importieren",
-      "localOnly": "Schnappschüsse funktionieren nur auf diesem Computer (Tokens durch OS-Schlüsselspeicher geschützt) und werden nicht per Cloud synchronisiert.",
       "notImportedTitle": "Die Desktop-App ist als {{login}} angemeldet, das Konto ist hier aber noch nicht gespeichert.",
       "openApp": "Grok Build Desktop öffnen",
       "prepareNewLogin": "Mit anderem Konto anmelden",
@@ -5251,8 +5246,7 @@
       "statusLoadFailed": "Step Code-Konten konnten nicht gelesen werden. Bitte erneut versuchen.",
       "empty": "Noch keine Step Code-Konten. Klicken Sie auf Konto hinzufügen oder übernehmen Sie das aktuell angemeldete Konto.",
       "current": "Von Step Code verwendet",
-      "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet.",
-      "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie Konten auf einem anderen Computer erneut hinzu."
+      "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet."
     }
   },
   "kimi": {
@@ -5276,7 +5270,7 @@
       "primaryHidden": "Die eigene Anmeldung von Kimi Code wurde aus der Liste entfernt; melden Sie sich beim selben Konto an, um sie zurückzuholen",
       "removeCurrentHint": "Dieses Konto ist in Verwendung. Wechseln Sie zu einem anderen Konto, bevor Sie es entfernen.",
       "managedHint": "Entfernen Sie zuerst dieses offizielle Konto oder löschen Sie es (samt Anmeldung) in der Kontoverwaltung.",
-      "connectionManaged": "Verbindung und Anmeldung werden in der Kontoverwaltung verwaltet; bearbeiten Sie hier nur die Modelle. „Modelle abrufen“ liest die offiziellen Modelle, die diesem Konto derzeit zur Verfügung stehen.",
+      "connectionManaged": "Das Konto wird in der Kontoverwaltung verwaltet; bearbeiten Sie hier nur die Modelle.",
       "primaryShort": "Eigene Anmeldung von Kimi Code",
       "empty": "Noch keine Kimi-Konten. Das in Kimi Code angemeldete Konto erscheint hier automatisch.",
       "help": "Fügen Sie mehrere Kimi-Coding-Plan-Konten hinzu; jedes erhält in Kimi Code einen eigenen Anbieter samt Modellen. „Dieses Konto verwenden“ stellt das Standardmodell von Kimi Code auf dieses Konto um, und neue Sitzungen nutzen es ab dann. Das Konto, mit dem Kimi Code selbst angemeldet ist, erscheint hier automatisch und wird immer für Websuche und Abruf verwendet; es hier zu entfernen blendet es nur aus der Liste aus und meldet Kimi Code nie ab."
@@ -5321,7 +5315,7 @@
     "form": {
       "discoveryType": "Modellerkennung",
       "discoveryOff": "Aus",
-      "discoveryHint": "Wenn aktiviert, fragt Oh My Pi den Endpunkt, welche Modelle er anbietet, sodass Sie sie nicht von Hand auflisten müssen und neue Modelle von selbst erscheinen. Die meisten Online-Dienste verwenden „OpenAI-Modellliste“; für Modelle, die auf Ihrem Rechner laufen, wählen Sie die passende App. Endpunkte im Anthropic-Format haben meist keine Modellliste, lassen Sie die Option dann aus. Manuell hinzugefügte Modelle gelten weiterhin.",
+      "discoveryHint": "Wenn aktiviert, fragt Oh My Pi den Endpunkt nach seinen Modellen; manuell hinzugefügte gelten weiterhin. Endpunkte im Anthropic-Format haben meist keine Modellliste, lassen Sie die Option dann aus.",
       "discoveryTypes": {
         "openaiModelsList": "OpenAI-Modellliste (die meisten Online-Dienste)",
         "proxy": "Proxy (jedes Modell legt sein eigenes Format fest)",
@@ -5488,7 +5482,7 @@
     "vision": "Bildeingabe",
     "configJsonSchema": "Die Konfiguration muss ein JSON-Objekt sein",
     "modelSelectionHint": "Diese Modelle erscheinen in der /model-Liste von Qoder. Über „Als Standard festlegen“ im Menü „Mehr“ wählst du das Standardmodell von Qoder.",
-    "officialCardManaged": "Diese Karte steht für ein Qoder-Konto im Autorisierungscenter. Anmelden und Konten entfernen erfolgt dort.",
+    "officialCardManaged": "Das Konto wird im Autorisierungscenter verwaltet.",
     "providerDefaultModelHint": "Wird verwendet, wenn du diesen Anbieter im Menü „Mehr“ als Standard festlegst, ohne ein Modell zu wählen.",
     "empty": {
       "title": "Noch keine Qoder-Anbieter",

@@ -3273,7 +3273,7 @@
     "userAgentHint": "部分供应商会拒绝没有浏览器 User-Agent 的请求，访问被拒时再打开。",
     "env": {
       "title": "环境变量",
-      "editorHint": "以 JSON 形式编辑整个 env 节点。支持 env.vars、env.shellEnv 等嵌套对象。",
+      "editorHint": "openclaw.json 里的 env 节点（JSON），可以写 env.vars、env.shellEnv 等嵌套对象。",
       "objectRequired": "OpenClaw 的 env 必须是 JSON 对象。",
       "invalidJson": "OpenClaw 的 env 必须是合法 JSON。",
       "empty": "OpenClaw 的 env 不能为空。空对象请使用 {}。",
@@ -3301,10 +3301,8 @@
     },
     "agents": {
       "title": "Agents 配置",
-      "description": "管理 openclaw.json 中的 agents.defaults 配置（默认模型、运行参数等）",
       "modelSection": "模型配置",
       "primaryModel": "默认模型",
-      "primaryModelHint": "从已配置供应商的模型中选择默认模型",
       "notSet": "未设置",
       "fallbackModels": "回退模型",
       "fallbackModelsHint": "当主模型不可用时，按优先级依次尝试以下回退模型",
@@ -5033,14 +5031,14 @@
       "chatgptHelp": "用于 Claude Code、Claude Desktop 的 ChatGPT 预设，以及 Codex 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "xaiHelp": "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设，以及 Grok Build CLI 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "agyHelp": "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
-      "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
+      "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。账号只存在本机，不随云同步。",
       "qoderHelp": "{{app}} 的官方登录，国内版和国际版各有一套账号。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的官方卡。「添加账号」在浏览器里完成登录，不影响 {{app}} 现在登着的号。删除账号只移除 CC Switch 保存的登录信息，不会让 {{app}} 退出登录。",
       "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
       "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
       "grokbuildDesktopHelp": "Grok Build Desktop 的官方登录，和 Grok Build CLI 的 xAI 账号各自独立。CC Switch 不能替它登录，只能收录它当前登着的账号。要切换账号，先关闭桌面端，再在账号的「…」里选「切换 Grok Build Desktop 到这个账号」，或在 Grok Build 官方卡上联动它。快照只在这台电脑上有效，不会随云同步。",
-      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。"
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。账号只存在本机，不随云同步。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -5135,7 +5133,6 @@
       "pendingNote": "已在终端打开 codebuddy，按提示登录（没有出现登录界面就输入 /login），完成后这里会自动收录。",
       "reopenTerminal": "重新打开终端",
       "removeNote": "只删除 CC Switch 里的副本，不会让 CodeBuddy 退出登录。",
-      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。",
       "quota": {
         "credits": "积分",
         "enterprise": "企业版",
@@ -5165,7 +5162,6 @@
       },
       "importNow": "收录",
       "removeNote": "只删除 CC Switch 里的快照，不会让 {{app}} 退出登录。",
-      "localOnly": "快照只在这台电脑上有效（登录凭据绑定本机），不会随云同步，换电脑后需要重新收录。",
       "runningEditionTitle": "{{app}} 正在运行",
       "runningEditionBody": "切换账号或登录另一个账号前，请先完全退出 {{app}}（含菜单栏/托盘），否则它会把当前登录写回去。",
       "notInstalledTitle": "未检测到 {{app}} 客户端",
@@ -5212,7 +5208,6 @@
       "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
       "empty": "还没有 Grok Build Desktop 账号。先在桌面端登录，再点「添加账号」收录当前登录。",
       "importNow": "收录",
-      "localOnly": "快照只在这台电脑上有效（令牌受本机系统密钥保护），不会随云同步。",
       "notImportedTitle": "桌面端当前登着 {{login}}，还没收录到这里。",
       "openApp": "打开 Grok Build Desktop",
       "prepareNewLogin": "登录另一个账号",
@@ -5251,8 +5246,7 @@
       "statusLoadFailed": "无法读取 Step Code 账号，请重试。",
       "empty": "还没有 Step Code 账号。点「添加账号」登录，或收录 Step Code 当前登录的号。",
       "current": "Step Code 在用",
-      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。",
-      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。"
+      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。"
     }
   },
   "kimi": {
@@ -5276,7 +5270,7 @@
       "primaryHidden": "Kimi Code 自己的登录已移出列表，重新登录同一账号即可找回",
       "removeCurrentHint": "这个账号正在使用，请先切换到其他账号再删除",
       "managedHint": "先移除这个官方账号，或到授权中心删除它（连登录一起删）。",
-      "connectionManaged": "连接和登录由授权中心管理，这里只编辑模型。拉取模型会读取这个账号当前可用的官方模型。",
+      "connectionManaged": "账号在授权中心管理，这里只编辑模型。",
       "primaryShort": "Kimi Code 自己的登录",
       "empty": "还没有 Kimi 账号。Kimi Code 里已登录的号会自动出现在这里。",
       "help": "可添加多个 Kimi 编程套餐账号，每个号在 Kimi Code 里有自己的供应商和模型。「使用此账号」会把 Kimi Code 的默认模型换成这个号的，之后新开的会话都用它。Kimi Code 自己登着的号会自动出现在这里，联网搜索和网页抓取始终用它；在这里删掉它只会移出列表，不会让 Kimi Code 退出登录。"
@@ -5321,7 +5315,7 @@
     "form": {
       "discoveryType": "模型自动发现",
       "discoveryOff": "不自动发现",
-      "discoveryHint": "开启后，Oh My Pi 会自己去接口查有哪些模型，不用逐个手填，新上的模型也会自动出现。在线服务大多选「OpenAI 模型列表」，本机运行的模型选对应的软件；Anthropic 格式的接口通常查不到列表，保持「不自动发现」即可。手动添加的模型仍然生效。",
+      "discoveryHint": "开启后 Oh My Pi 会自己向接口查询模型，手动添加的仍然生效。Anthropic 格式的接口通常查不到，保持「不自动发现」。",
       "discoveryTypes": {
         "openaiModelsList": "OpenAI 模型列表（大多数在线服务）",
         "proxy": "代理（每个模型自带格式）",
@@ -5488,7 +5482,7 @@
     "vision": "图片输入",
     "configJsonSchema": "配置必须是一个 JSON 对象",
     "modelSelectionHint": "这些模型会出现在 Qoder 的 /model 列表里。在「更多」菜单的「设为默认」里选 Qoder 默认用哪个。",
-    "officialCardManaged": "这张卡对应授权中心里的一个 Qoder 账号，登录和移除账号都在授权中心。",
+    "officialCardManaged": "账号在授权中心管理。",
     "providerDefaultModelHint": "在「更多」里把这家设为默认、又没选具体模型时用它。",
     "empty": {
       "title": "还没有 Qoder 供应商",
