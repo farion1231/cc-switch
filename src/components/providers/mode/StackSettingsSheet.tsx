@@ -125,9 +125,6 @@ export function StackSettingsSheet({
                 {t("mode.stackSettings.autoReviewDescription")}
               </HelpTip>
             </div>
-            <p className="text-caption text-fg-2">
-              {t("mode.stackSettings.autoReviewRestartNote")}
-            </p>
             <Select
               value={autoReviewModel ?? CODEX_DEFAULT_REVIEWER}
               onValueChange={(next) =>
@@ -169,6 +166,9 @@ export function StackSettingsSheet({
                 {t("mode.stackSettings.autoReviewUnavailable")}
               </p>
             )}
+            <p className="text-caption text-fg-2">
+              {t("mode.stackSettings.autoReviewRestartNote")}
+            </p>
           </div>
         </SheetBody>
       </SheetContent>
