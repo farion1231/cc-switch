@@ -1396,19 +1396,22 @@ fn refresh_manager_bins_locked(method: Option<InstallMethod>) {
         return;
     }
     let checked = std::time::Instant::now();
-    let (observed_gen, paths) = discover_manager_bins(&queries);
+    let discovery = discover_manager_bins(&queries);
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
         // 在写锁内复核代数，防止失效前的在途查询在 cache.clear() 后回填旧目录。
-        if host_env_generation() != observed_gen {
+        if host_env_generation() != discovery.observed_gen {
             return;
         }
-        for (query, path, transient_failure) in paths {
+        for item in discovery.entries {
+            let query = item.query;
             if cache
                 .get(query)
                 .is_none_or(|entry| entry.started <= checked)
             {
-                let path = path.or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
-                let ttl = if transient_failure && path.is_none() {
+                let path = item
+                    .path
+                    .or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
+                let ttl = if item.transient_failure && path.is_none() {
                     MANAGER_BIN_FAILURE_TTL
                 } else {
                     MANAGER_BIN_CACHE_TTL
@@ -1478,9 +1481,18 @@ fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBu
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
 }
 
-fn discover_manager_bins(
-    queries: &[&'static str],
-) -> (u64, Vec<(&'static str, Option<PathBuf>, bool)>) {
+struct DiscoveredManagerBin {
+    query: &'static str,
+    path: Option<PathBuf>,
+    transient_failure: bool,
+}
+
+struct ManagerBinDiscovery {
+    observed_gen: u64,
+    entries: Vec<DiscoveredManagerBin>,
+}
+
+fn discover_manager_bins(queries: &[&'static str]) -> ManagerBinDiscovery {
     let env = host_env_snapshot();
     let observed_gen = env.generation;
     #[cfg(not(target_os = "windows"))]
@@ -1494,11 +1506,15 @@ fn discover_manager_bins(
         .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
     let vars = &[][..];
-    let mut results = Vec::with_capacity(queries.len());
+    let mut entries = Vec::with_capacity(queries.len());
     let mut runnable_queries = Vec::with_capacity(queries.len());
     for &query in queries {
         if let Some(dir) = manager_dir_from_env(query, vars) {
-            results.push((query, Some(dir), false));
+            entries.push(DiscoveredManagerBin {
+                query,
+                path: Some(dir),
+                transient_failure: false,
+            });
             continue;
         }
         let installed = manager_executable_for_query(query).is_some_and(|executable| {
@@ -1519,11 +1535,18 @@ fn discover_manager_bins(
         if installed {
             runnable_queries.push(query);
         } else {
-            results.push((query, None, false));
+            entries.push(DiscoveredManagerBin {
+                query,
+                path: None,
+                transient_failure: false,
+            });
         }
     }
     if runnable_queries.is_empty() {
-        return (observed_gen, results);
+        return ManagerBinDiscovery {
+            observed_gen,
+            entries,
+        };
     }
     let discovered: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = runnable_queries
@@ -1543,7 +1566,11 @@ fn discover_manager_bins(
                         }
                     });
                     let transient_failure = directory.is_none();
-                    (query, directory, transient_failure)
+                    DiscoveredManagerBin {
+                        query,
+                        path: directory,
+                        transient_failure,
+                    }
                 })
             })
             .collect();
@@ -1552,8 +1579,11 @@ fn discover_manager_bins(
             .filter_map(|handle| handle.join().ok())
             .collect()
     });
-    results.extend(discovered);
-    (observed_gen, results)
+    entries.extend(discovered);
+    ManagerBinDiscovery {
+        observed_gen,
+        entries,
+    }
 }
 
 fn npm_supports_script_allowlist(version: &str) -> Option<bool> {
