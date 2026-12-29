@@ -125,6 +125,14 @@ pub fn encode(app: &AppType, key: &str, model: &str, one_m: bool) -> String {
     }
 }
 
+/// 聚合写进 Desktop 菜单的 id：`claude-fable-ccs-` 加 6 位数字。用户自己维护的列表里不会有这种名字。
+pub fn is_desktop_stack_id(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix(DESKTOP_PREFIX) else {
+        return false;
+    };
+    rest.len() == DESKTOP_CODE_DIGITS && rest.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// Claude Desktop Stack 模型 id 里的数字：key 和上游模型名的 FNV-1a 散列取 6 位。不用标准库的
 /// 散列：它不保证跨版本稳定，客户端会一直带着选中过的 id。
 fn desktop_code(key: &str, model: &str) -> String {
@@ -482,6 +490,8 @@ pub struct DesktopStackModel {
     pub provider_name: String,
     /// 映射表里这个模型标了 1M。
     pub supports_1m: bool,
+    /// 映射表里这个模型的最大强度；同模型多档去重时任一档未设上限则不设上限，否则取最高档。
+    pub max_effort: Option<String>,
 }
 
 /// Claude Desktop 行发布的模型：映射表的目标模型，按模型名去重（任何一条标了 1M 就按 1M），
@@ -497,6 +507,10 @@ pub fn desktop_models(key: &str, provider: &Provider) -> Vec<DesktopStackModel> 
             .find(|model| model.upstream == route.upstream_model)
         {
             existing.supports_1m |= route.supports_1m;
+            existing.max_effort = crate::claude_desktop_config::merge_max_effort(
+                &existing.max_effort,
+                &route.max_effort,
+            );
             continue;
         }
         let name = route
@@ -508,6 +522,7 @@ pub fn desktop_models(key: &str, provider: &Provider) -> Vec<DesktopStackModel> 
             provider_name: provider.name.clone(),
             upstream: route.upstream_model,
             supports_1m: route.supports_1m,
+            max_effort: route.max_effort,
         });
     }
     models
@@ -1946,6 +1961,8 @@ mod tests {
                                 model: model.to_string(),
                                 label_override: label.map(str::to_string),
                                 supports_1m: one_m.then_some(true),
+                                max_effort: None,
+                                enabled: None,
                             },
                         )
                     })
@@ -2118,6 +2135,57 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec!["glm-5.2"]
             );
+        }
+
+        #[test]
+        fn desktop_models_preserve_and_merge_max_effort() {
+            let make_route = |model: &str, max_effort: Option<&str>| ClaudeDesktopModelRoute {
+                model: model.to_string(),
+                label_override: None,
+                supports_1m: None,
+                max_effort: max_effort.map(str::to_string),
+                enabled: None,
+            };
+            let mut card = Provider::with_id(
+                "effort".to_string(),
+                "Effort".to_string(),
+                json!({"env": {"ANTHROPIC_BASE_URL": "https://api.example.com", "ANTHROPIC_AUTH_TOKEN": "k"}}),
+                None,
+            );
+            card.meta = Some(ProviderMeta {
+                claude_desktop_mode: Some(ClaudeDesktopMode::Proxy),
+                api_format: Some("anthropic".to_string()),
+                claude_desktop_model_routes: [
+                    (
+                        "claude-sonnet-5".to_string(),
+                        make_route("m-capped", Some("medium")),
+                    ),
+                    (
+                        "claude-opus-5".to_string(),
+                        make_route("m-capped", Some("xhigh")),
+                    ),
+                    (
+                        "claude-fable-5".to_string(),
+                        make_route("m-open", Some("high")),
+                    ),
+                    ("claude-haiku-4-5".to_string(), make_route("m-open", None)),
+                ]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            });
+
+            let models = desktop_models("effort", &card);
+            let effort_of = |upstream: &str| {
+                models
+                    .iter()
+                    .find(|model| model.upstream == upstream)
+                    .expect(upstream)
+                    .max_effort
+                    .as_deref()
+            };
+            assert_eq!(effort_of("m-capped"), Some("xhigh"));
+            assert_eq!(effort_of("m-open"), None);
         }
 
         #[test]

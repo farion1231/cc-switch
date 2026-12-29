@@ -4490,6 +4490,8 @@ fn desktop_card(id: &str, mapping: bool) -> Provider {
                 model: upstream.to_string(),
                 label_override: None,
                 supports_1m: None,
+                max_effort: None,
+                enabled: None,
             },
         )]
         .into_iter()
@@ -4630,19 +4632,11 @@ async fn claude_desktop_native_direct_card_can_enter_routing_before_becoming_a_m
     assert!(profile["inferenceGatewayBaseUrl"]
         .as_str()
         .is_some_and(|url| url.ends_with("/claude-desktop")));
-    let models = profile["inferenceModels"]
-        .as_array()
-        .expect("default native model routes");
-    assert_eq!(
-        profile["inferenceModels"],
-        json!([
-            "claude-sonnet-5",
-            "claude-opus-5",
-            "claude-fable-5",
-            "claude-haiku-4-5"
-        ])
+    // 没存模型映射：不写模型列表，Desktop 里那份归用户；请求按原样直通。
+    assert!(
+        profile.get("inferenceModels").is_none(),
+        "a card without a saved mapping must not get a written model list: {profile}"
     );
-    assert!(models.iter().all(Value::is_string), "no synthetic 1M claim");
 
     let stored_native = state
         .db
@@ -4672,6 +4666,8 @@ async fn claude_desktop_native_direct_card_can_enter_routing_before_becoming_a_m
             model: "edited-native-model".to_string(),
             label_override: None,
             supports_1m: None,
+            max_effort: None,
+            enabled: None,
         },
     )]
     .into_iter()
@@ -4792,6 +4788,102 @@ async fn claude_desktop_stack_mode_lists_the_members_after_the_default() {
     assert_eq!(profile["inferenceModels"], json!(["claude-sonnet-5"]));
     assert_eq!(profile["modelDiscoveryEnabled"], json!(true));
     assert!(settled_stack(&desktop).unwrap().is_member("other"));
+}
+
+#[tokio::test]
+#[serial]
+async fn claude_desktop_stack_mode_keeps_default_tiers_first_when_default_disables_all_routes() {
+    let home = Home::new();
+    let _dirs = DesktopDirs::under(&home);
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    let desktop = AppType::ClaudeDesktop;
+    let mut other = desktop_card("other", true);
+    if let Some(meta) = other.meta.as_mut() {
+        for route in meta.claude_desktop_model_routes.values_mut() {
+            route.model = "glm-5.2".to_string();
+        }
+    }
+    let map = desktop_card("map", true);
+    for card in [desktop_card("direct", false), map.clone(), other] {
+        state
+            .db
+            .save_provider(&desktop, &card)
+            .expect("save desktop card");
+    }
+    crate::settings::set_current_provider(&desktop, Some("direct")).expect("desktop current");
+
+    enter_with_route(&state, &desktop, true, Some("map"))
+        .await
+        .expect("enter desktop stack");
+    set_stack_member(&state, &desktop, "other", true)
+        .await
+        .expect("add other");
+
+    // 停用默认卡的所有档位后，聚合模式下默认四档仍排在成员模型之前，避免首项落到 other。
+    let mut disabled = map;
+    for route in disabled
+        .meta
+        .as_mut()
+        .expect("meta")
+        .claude_desktop_model_routes
+        .values_mut()
+    {
+        route.enabled = Some(false);
+    }
+    let update_state = state.clone();
+    let update_app = desktop.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::services::provider::ProviderService::update(
+            &update_state,
+            update_app,
+            None,
+            disabled,
+        )
+    })
+    .await
+    .expect("join provider update")
+    .expect("disable all routes on default card");
+
+    let profile = desktop_profile();
+    let models = profile["inferenceModels"].as_array().expect("models");
+    assert_eq!(models.len(), 5, "{models:?}");
+    assert_eq!(
+        &models[..4],
+        &[
+            json!("claude-sonnet-5"),
+            json!("claude-opus-5"),
+            json!("claude-fable-5"),
+            json!("claude-haiku-4-5"),
+        ]
+    );
+    assert!(models[4]["name"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("claude-fable-ccs-")));
+
+    let resolved = stack::resolve(
+        &state.db,
+        &DeviceStore::for_device(),
+        &desktop,
+        models[0].as_str().expect("first model id"),
+    )
+    .expect("resolve first model");
+    assert!(
+        matches!(resolved, stack::Resolved::Plain),
+        "expected Plain, got {resolved:?}"
+    );
+    assert_eq!(
+        current::provider_in_use(&state.db, &desktop)
+            .expect("provider in use")
+            .expect("active provider")
+            .id,
+        "map"
+    );
 }
 
 #[tokio::test]

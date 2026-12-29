@@ -158,13 +158,41 @@ type RouteRow = {
   model: string;
   labelOverride: string;
   supports1m: boolean;
+  /** 取消勾选的档不写进映射，等同没配这一档。 */
+  enabled: boolean;
+  /** 这个模型允许的最高努力程度（profile 的 `maxEffort`）；空串表示不设上限。 */
+  maxEffort: string;
 };
+
+/** Claude Desktop 认的努力程度档位，和 `inferenceModels[].maxEffort` 的取值一致。 */
+const MAX_EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** 新加一行时预选的最大强度。 */
+const DEFAULT_MAX_EFFORT = "high";
+/** Select 不接受空字符串当 value，用这个哨兵表示「不设置上限」。 */
+const NO_MAX_EFFORT = "__unset__";
+
+function maxEffortLabelKey(effort: string) {
+  switch (effort) {
+    case "low":
+      return "claudeDesktop.effortLow";
+    case "medium":
+      return "claudeDesktop.effortMedium";
+    case "high":
+      return "claudeDesktop.effortHigh";
+    case "xhigh":
+      return "claudeDesktop.effortXHigh";
+    default:
+      return "claudeDesktop.effortMax";
+  }
+}
 
 type RouteRowValues = Omit<RouteRow, "rowId">;
 
 const MODEL_MODE_FIELD = "claude-desktop-model-mode";
 const BILLING_MULTIPLIER_FIELD = "claude-desktop-billing-multiplier";
 const routeField = (row: RouteRow) => `claude-desktop-route-${row.rowId}`;
+const routeEnabledField = (row: RouteRow) =>
+  `claude-desktop-route-enabled-${row.rowId}`;
 type RouteRole = ClaudeDesktopRoleId;
 
 const CLAUDE_ROUTE_PREFIX = "claude-";
@@ -245,6 +273,9 @@ function initialRouteRows(
         value.labelOverride ??
         (!isClaudeSafeRoute(route) ? value.model || route : ""),
       supports1m: value.supports1m ?? false,
+      // 没有 enabled 字段的旧配置按启用处理。
+      enabled: value.enabled !== false,
+      maxEffort: value.maxEffort ?? "",
     });
   });
 }
@@ -263,6 +294,10 @@ function normalizeProxyRows(rows: RouteRow[]): RouteRow[] {
       model: match?.model ?? "",
       labelOverride: match?.labelOverride ?? "",
       supports1m: match?.supports1m ?? false,
+      // 没存过这一档就是没启用。不能默认勾上：取消勾选且没填模型的档不会落库，
+      // 重新打开时如果按「没有记录 = 启用」会又变回勾选。
+      enabled: match?.enabled ?? false,
+      maxEffort: match?.maxEffort ?? "",
     });
   });
 }
@@ -295,6 +330,8 @@ function defaultRouteRows(
       model: index === 0 ? defaultModel : "",
       labelOverride: "",
       supports1m: route.supports1m,
+      enabled: true,
+      maxEffort: "",
     }),
   );
 }
@@ -421,9 +458,11 @@ export function ClaudeDesktopProviderForm({
     () =>
       defaultRouteRows(
         defaultRoutes,
-        envString(initialData?.settingsConfig, "ANTHROPIC_MODEL"),
+        initialMode === "proxy"
+          ? ""
+          : envString(initialData?.settingsConfig, "ANTHROPIC_MODEL"),
       ),
-    [defaultRoutes, initialData?.settingsConfig],
+    [defaultRoutes, initialMode, initialData?.settingsConfig],
   );
 
   const defaultValues: ProviderFormData = useMemo(
@@ -501,21 +540,42 @@ export function ClaudeDesktopProviderForm({
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
+  // Gemini format takes precedence in backend auth detection. Clear it only
+  // when saving Copilot, keeping the local selection if the URL changes back.
+  const savedApiFormat =
+    usesAutomaticCopilotFormat && apiFormat === "gemini_native"
+      ? "anthropic"
+      : apiFormat;
+  const canPassThrough =
+    usesAutomaticCopilotFormat ||
+    (activeProviderType !== "codex_oauth" &&
+      activeProviderType !== "xai_oauth" &&
+      savedApiFormat === "anthropic");
+
   // 直连：填了的行都要是 Claude Desktop 认的模型名，重复的行保存时会合成一条；
-  // 模型映射：至少填一档，标在第一行
+  // 模型映射：允许直通的卡可留空或全停用，其余卡至少启用一档。
   const routeIssues = (): FormIssue[] => {
     if (needsModelMapping) {
-      return routes.some((route) => route.model.trim())
-        ? []
-        : [
-            {
-              // 四档还没加载出来时没有行可标，指到「接入方式」
-              field: routes[0] ? routeField(routes[0]) : MODEL_MODE_FIELD,
-              message: t("claudeDesktop.routesRequired", {
-                defaultValue: "至少填写一个模型映射",
-              }),
-            },
-          ];
+      if (canPassThrough) {
+        return [];
+      }
+      if (routes.some((route) => route.enabled && route.model.trim())) {
+        return [];
+      }
+      const firstEnabled = routes.find((route) => route.enabled);
+      const field = firstEnabled
+        ? routeField(firstEnabled)
+        : routes[0]
+          ? routeEnabledField(routes[0])
+          : MODEL_MODE_FIELD;
+      return [
+        {
+          field,
+          message: t("claudeDesktop.routesRequired", {
+            defaultValue: "至少填写一个模型映射",
+          }),
+        },
+      ];
     }
     const seen = new Set<string>();
     return routes.flatMap((row): FormIssue[] => {
@@ -614,6 +674,8 @@ export function ClaudeDesktopProviderForm({
               model: "",
               labelOverride: route.labelOverride ?? "",
               supports1m: route.supports1m,
+              enabled: true,
+              maxEffort: "",
             }),
           )
         : [],
@@ -628,6 +690,8 @@ export function ClaudeDesktopProviderForm({
               model: r.upstreamModel,
               labelOverride: r.labelOverride ?? "",
               supports1m: r.supports1m,
+              enabled: true,
+              maxEffort: "",
             }),
           ),
         ),
@@ -696,10 +760,16 @@ export function ClaudeDesktopProviderForm({
         const labelFollowsModel = label
           ? label === row.model.trim()
           : fillEmptyLabel;
+        const fillDefaultMaxEffort =
+          effectiveMode === "proxy" &&
+          !row.model.trim() &&
+          Boolean(model.trim()) &&
+          !row.maxEffort;
         return {
           ...row,
           model,
           labelOverride: labelFollowsModel ? model : row.labelOverride,
+          maxEffort: fillDefaultMaxEffort ? DEFAULT_MAX_EFFORT : row.maxEffort,
         };
       }),
     );
@@ -1014,25 +1084,10 @@ export function ClaudeDesktopProviderForm({
       .filter((route) => route.route || route.model);
 
     if (effectiveMode === "proxy") {
-      // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
-      // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
-      // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // 没勾启用的档也存下来（模型名、显示名、最大强度都留着，下次编辑还能看到），
+      // 只是不发布；完全没填模型的档不存。一档都不发布时这张卡按直通处理。
       // 某档可单独填 copilot-fusion-auto 走 /auto，其余档照常填具体模型。
-      const primary = routeEntries.find((route) => route.model);
-      if (!primary) return; // blockSave 已经拦过；只为收窄类型
-      for (const route of routeEntries) {
-        if (!route.model) {
-          route.model = primary.model;
-          if (!route.labelOverride) {
-            route.labelOverride = primary.labelOverride || primary.model;
-          }
-          // 回填的是同一个上游模型，1M 能力声明应与 primary 一致，
-          // 避免同模型在不同档声明不同 1M（除非该档用户已显式勾选）。
-          if (!route.supports1m) {
-            route.supports1m = primary.supports1m;
-          }
-        }
-      }
+      routeEntries = routeEntries.filter((route) => route.model);
     }
 
     const settingsConfig = clonePlainRecord(initialData?.settingsConfig);
@@ -1060,16 +1115,13 @@ export function ClaudeDesktopProviderForm({
           route.labelOverride ||
           (effectiveMode === "proxy" ? route.model : undefined),
         supports1m: route.supports1m || undefined,
+        maxEffort: route.maxEffort || undefined,
+        // 启用的档不写这个键，旧版读到时按启用处理；只有停用才落库。
+        enabled: route.enabled ? undefined : false,
       };
       return acc;
     }, {});
 
-    // Gemini format takes precedence in backend auth detection. Clear it only
-    // when saving Copilot, keeping the local selection if the URL changes back.
-    const savedApiFormat =
-      usesAutomaticCopilotFormat && apiFormat === "gemini_native"
-        ? "anthropic"
-        : apiFormat;
     const meta: ProviderMeta = {
       ...(initialData?.meta ?? {}),
       claudeDesktopMode: effectiveMode,
@@ -1414,7 +1466,11 @@ export function ClaudeDesktopProviderForm({
                   <div className="space-y-3">
                     <div className="space-y-1 border-t border-border pt-4">
                       <div className="flex items-center justify-between">
-                        <Label className={REQUIRED_LABEL}>
+                        <Label
+                          className={
+                            !canPassThrough ? REQUIRED_LABEL : undefined
+                          }
+                        >
                           {t("claudeDesktop.routeMapTitle", {
                             defaultValue: "模型映射",
                           })}
@@ -1440,7 +1496,7 @@ export function ClaudeDesktopProviderForm({
                       <p className="text-xs leading-relaxed text-fg-2">
                         {t("claudeDesktop.routeMapHint", {
                           defaultValue:
-                            "为 Sonnet、Opus、Haiku 三档分别填写实际请求模型；菜单显示名可写 DeepSeek、Kimi 等品牌名。留空的档会自动沿用 Sonnet（或第一个已填档）的模型，确保子 agent 调用的 Haiku 始终可用。",
+                            "为 Sonnet、Opus、Fable、Haiku 各档分别填写实际请求模型；取消勾选或留空的档不写进映射。最大强度是该模型允许的最高努力程度，更高档位在 Claude Desktop 里会被隐藏。",
                         })}
                       </p>
                       <FieldError
@@ -1449,7 +1505,12 @@ export function ClaudeDesktopProviderForm({
                       />
                     </div>
 
-                    <div className="hidden grid-cols-[140px_1fr_1fr_116px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
+                    <div className="hidden grid-cols-[52px_104px_1fr_1fr_140px_104px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
+                      <span>
+                        {t("claudeDesktop.routeEnabledLabel", {
+                          defaultValue: "启用",
+                        })}
+                      </span>
                       <span>
                         {t("claudeDesktop.routeModelLabel", {
                           defaultValue: "模型角色",
@@ -1463,6 +1524,11 @@ export function ClaudeDesktopProviderForm({
                       <span>
                         {t("claudeDesktop.upstreamModelLabel", {
                           defaultValue: "实际请求模型",
+                        })}
+                      </span>
+                      <span>
+                        {t("claudeDesktop.maxEffortLabel", {
+                          defaultValue: "最大强度",
                         })}
                       </span>
                       <span>
@@ -1492,13 +1558,32 @@ export function ClaudeDesktopProviderForm({
                       return (
                         <div
                           key={route.rowId}
-                          className="grid grid-cols-1 gap-2 md:grid-cols-[140px_1fr_1fr_116px]"
+                          className="grid grid-cols-1 gap-2 md:grid-cols-[52px_104px_1fr_1fr_140px_104px]"
                         >
+                          <label className="flex h-9 items-center justify-center">
+                            <Checkbox
+                              id={routeEnabledField(route)}
+                              {...fieldErrorProps(
+                                routeEnabledField(route),
+                                errorFor(routeEnabledField(route)),
+                              )}
+                              checked={route.enabled}
+                              onCheckedChange={(checked) =>
+                                updateRoute(index, {
+                                  enabled: checked === true,
+                                })
+                              }
+                              aria-label={t("claudeDesktop.routeEnabledLabel", {
+                                defaultValue: "启用",
+                              })}
+                            />
+                          </label>
                           <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
                             {roleLabel}
                           </div>
                           <ImeSafeInput
                             value={route.labelOverride}
+                            disabled={!route.enabled}
                             onValueChange={(next) =>
                               updateRoute(index, {
                                 labelOverride: next,
@@ -1515,6 +1600,7 @@ export function ClaudeDesktopProviderForm({
                                   errorFor(routeField(route)),
                                 )}
                                 value={route.model}
+                                disabled={!route.enabled}
                                 onValueChange={(next) =>
                                   updateRouteModel(index, next)
                                 }
@@ -1524,9 +1610,11 @@ export function ClaudeDesktopProviderForm({
                               {dropdownModels.length > 0 && (
                                 <ModelDropdown
                                   models={dropdownModels}
-                                  onSelect={(id) =>
-                                    updateRouteModel(index, id, true)
-                                  }
+                                  disabled={!route.enabled}
+                                  onSelect={(id) => {
+                                    if (!route.enabled) return;
+                                    updateRouteModel(index, id, true);
+                                  }}
                                 />
                               )}
                             </div>
@@ -1534,10 +1622,44 @@ export function ClaudeDesktopProviderForm({
                               field={routeField(route)}
                               message={errorFor(routeField(route))}
                             />
+                            <FieldError
+                              field={routeEnabledField(route)}
+                              message={errorFor(routeEnabledField(route))}
+                            />
                           </div>
+                          <Select
+                            value={route.maxEffort || NO_MAX_EFFORT}
+                            disabled={!route.enabled}
+                            onValueChange={(value) =>
+                              updateRoute(index, {
+                                maxEffort: value === NO_MAX_EFFORT ? "" : value,
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              aria-label={t("claudeDesktop.maxEffortLabel", {
+                                defaultValue: "最大强度",
+                              })}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={NO_MAX_EFFORT}>
+                                {t("claudeDesktop.maxEffortUnset", {
+                                  defaultValue: "不设置",
+                                })}
+                              </SelectItem>
+                              {MAX_EFFORT_OPTIONS.map((effort) => (
+                                <SelectItem key={effort} value={effort}>
+                                  {t(maxEffortLabelKey(effort))}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                           <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
                             <Checkbox
                               checked={route.supports1m}
+                              disabled={!route.enabled}
                               onCheckedChange={(checked) =>
                                 updateRoute(index, {
                                   supports1m: checked === true,
@@ -1572,6 +1694,8 @@ export function ClaudeDesktopProviderForm({
                             model: "",
                             labelOverride: "",
                             supports1m: false,
+                            enabled: true,
+                            maxEffort: "",
                           }),
                         ]),
                       t("claudeDesktop.addModel", {
@@ -1583,7 +1707,7 @@ export function ClaudeDesktopProviderForm({
                   <p className="text-xs leading-relaxed text-fg-2">
                     {t("claudeDesktop.directModelListHint", {
                       defaultValue:
-                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
+                        "配置 Claude Desktop 可用的 Sonnet、Opus、Fable、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空不会改写已有模型列表，请求按模型名原样直通。勾选 1M 会声明支持 1M 上下文。",
                     })}
                   </p>
 

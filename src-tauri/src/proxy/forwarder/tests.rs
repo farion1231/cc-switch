@@ -6494,6 +6494,8 @@ mod bookkeeping {
                     model: "kimi-k2".to_string(),
                     label_override: None,
                     supports_1m: None,
+                    max_effort: None,
+                    enabled: None,
                 },
             )]
             .into_iter()
@@ -6553,6 +6555,8 @@ mod bookkeeping {
                         model: upstream_model.to_string(),
                         label_override: None,
                         supports_1m: None,
+                        max_effort: None,
+                        enabled: None,
                     },
                 )]
                 .into_iter()
