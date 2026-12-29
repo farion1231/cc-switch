@@ -1231,7 +1231,7 @@ describe("AppsPage visibility column", () => {
     expect(
       within(row).getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
-    // 除了「已安装」组的拖动把手，行内按钮是说明问号、安装按钮和版本切换两个选项
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号、安装按钮、侧栏显示切换和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
@@ -1242,6 +1242,9 @@ describe("AppsPage visibility column", () => {
     ).toEqual([
       within(row).getByRole("button", { name: "WorkBuddy" }),
       within(row).getByRole("button", { name: "settings.toolInstall" }),
+      within(row).getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      }),
       within(row).getByRole("button", { name: "workbuddy.globalEdition" }),
       within(row).getByRole("button", { name: "workbuddy.chinaEdition" }),
     ]);
@@ -1340,10 +1343,44 @@ describe("AppsPage visibility column", () => {
     }
   });
 
+  it("hides an enabled app from the sidebar without disabling it", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
+    mocks.settings = {};
+    try {
+      await renderApps();
+      const row = card("Codex");
+      expect(
+        row.getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).toBeChecked();
+      const hide = row.getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      });
+      // 可见时图标和点击区保留，但图标不常驻，悬停或键盘聚焦才显示
+      expect(hide).toHaveClass("opacity-0", "group-hover:opacity-100");
+      expect(hide).toBeEnabled();
+      fireEvent.click(hide);
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false, claude: true }),
+      });
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false, claude: true }),
+      });
+      // 只隐藏界面入口，不改变启用名单，也不调用停用应用的后端命令
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      await waitFor(() => expect(hide).toBeEnabled());
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
   it("marks an enabled app that is hidden from the sidebar and can show it again", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    mocks.setAppManaged.mockClear();
     mocks.settings = { visibleApps: { codebuddy: false } };
     try {
       await renderApps();
@@ -1353,16 +1390,106 @@ describe("AppsPage visibility column", () => {
         row.getByRole("switch", { name: /appsPage\.enableApp/ }),
       ).toBeChecked();
       expect(
-        card("Codex").queryByRole("button", {
-          name: /appsPage\.showInSidebar/,
+        row.queryByRole("button", {
+          name: /appsPage\.hideFromSidebar/,
         }),
       ).toBeNull();
-      fireEvent.click(
-        row.getByRole("button", { name: /appsPage\.showInSidebar/ }),
-      );
+      const show = row.getByRole("button", {
+        name: /appsPage\.showInSidebar/,
+      });
+      expect(show).toBeEnabled();
+      fireEvent.click(show);
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codebuddy: true, kimi: true }),
+      });
       expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
         visibleApps: expect.objectContaining({ codebuddy: true, kimi: true }),
       });
+      expect(mocks.setAppManaged).not.toHaveBeenCalled();
+      await waitFor(() => expect(show).toBeEnabled());
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("restores the previous sidebar visibility when saving fails", async () => {
+    vi.resetModules();
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings
+      .mockReset()
+      .mockRejectedValueOnce(new Error("settings write failed"));
+    mocks.settings = {};
+    try {
+      await renderApps();
+      const hide = card("Codex").getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      });
+      fireEvent.click(hide);
+      await waitFor(() =>
+        expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+          visibleApps: undefined,
+        }),
+      );
+      await waitFor(() => expect(hide).toBeEnabled());
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("serializes sidebar and enable actions while a save is pending", async () => {
+    vi.resetModules();
+    const save = deferred<null>();
+    mocks.autoSaveSettings.mockReset().mockReturnValueOnce(save.promise);
+    mocks.settings = {};
+    try {
+      await renderApps();
+      const codexRow = card("Codex");
+      const hideCodex = codexRow.getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      });
+      const row = card("Gemini CLI");
+      const hideGemini = row.getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      });
+      const enableGemini = row.getByRole("switch", {
+        name: /appsPage\.enableApp/,
+      });
+      fireEvent.click(hideCodex);
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledTimes(1),
+      );
+      expect(hideCodex).toBeDisabled();
+      expect(hideGemini).toBeDisabled();
+      expect(enableGemini).toBeDisabled();
+      fireEvent.click(hideGemini);
+      expect(mocks.autoSaveSettings).toHaveBeenCalledTimes(1);
+      expect(mocks.updateSettings).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        save.resolve(null);
+        await save.promise;
+      });
+      await waitFor(() => expect(hideGemini).toBeEnabled());
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("disables the sidebar toggle for an app that is turned off", async () => {
+    vi.resetModules();
+    mocks.settings = { managedApps: APP_IDS.filter((app) => app !== "codex") };
+    try {
+      await renderApps();
+      const row = card("Codex");
+      expect(
+        row.getByRole("switch", { name: /appsPage\.enableApp/ }),
+      ).not.toBeChecked();
+      const toggle = row.getByRole("button", {
+        name: /appsPage\.showInSidebar/,
+      });
+      expect(toggle).toBeDisabled();
+      fireEvent.click(toggle);
+      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+      expect(mocks.updateSettings).not.toHaveBeenCalled();
     } finally {
       mocks.settings = {};
     }
@@ -1403,7 +1530,13 @@ describe("AppsPage visibility column", () => {
       });
       expect(toggle).toBeChecked();
       expect(toggle).toBeDisabled();
+      const hide = card("CodeBuddy CLI").getByRole("button", {
+        name: /appsPage\.hideFromSidebar/,
+      });
+      expect(hide).toBeDisabled();
+      fireEvent.click(hide);
       fireEvent.click(toggle);
+      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
       expect(mocks.updateSettings).not.toHaveBeenCalled();
       expect(mocks.setAppManaged).not.toHaveBeenCalled();
     } finally {

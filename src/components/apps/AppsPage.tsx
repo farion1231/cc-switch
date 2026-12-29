@@ -40,6 +40,7 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
+  Eye,
   EyeOff,
   RefreshCw,
   Trash2,
@@ -494,10 +495,10 @@ export function AppsPage() {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
+  const [pendingAppAction, setPendingAppAction] = useState<AppId | null>(null);
 
   const setManaged = async (app: AppId, managed: boolean) => {
-    if (!settings || togglingApp) return;
+    if (!settings || pendingAppAction) return;
     // 至少留一个应用在侧栏
     if (!managed && shownApps[app] && shownCount <= 1) return;
     const name = APP_DISPLAY_NAME[app];
@@ -509,7 +510,7 @@ export function AppsPage() {
         ? [...current, app]
         : current.filter((id) => id !== app),
     });
-    setTogglingApp(app);
+    setPendingAppAction(app);
     try {
       const result = await settingsApi.setAppManaged(app, managed);
       // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
@@ -536,43 +537,73 @@ export function AppsPage() {
         description: extractErrorMessage(error) || undefined,
       });
     } finally {
-      setTogglingApp(null);
+      setPendingAppAction(null);
     }
   };
 
-  const showInSidebar = (app: AppId) => {
-    if (!settings) return;
-    const next = { ...sidebarVisible, [app]: true };
+  const setSidebarVisible = async (app: AppId, visible: boolean) => {
+    if (!settings || pendingAppAction) return;
+    if (!isAppManaged(settings, app) || sidebarVisible[app] === visible) return;
+    // 至少留一个既启用、又显示在侧栏的应用
+    if (!visible && shownApps[app] && shownCount <= 1) return;
+    const next = { ...sidebarVisible, [app]: visible };
     const previous = settings.visibleApps;
     updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
-    );
+    setPendingAppAction(app);
+    try {
+      await autoSaveSettings({ visibleApps: next });
+    } catch {
+      updateSettings({ visibleApps: previous });
+    } finally {
+      setPendingAppAction(null);
+    }
   };
 
   const visibilitySwitch = (app: AppId) => {
     const managed = isAppManaged(settings, app);
+    const visible = managed && sidebarVisible[app];
     const name = APP_DISPLAY_NAME[app];
+    const lastVisible = visible && shownCount <= 1;
+    const label = visible
+      ? t("appsPage.hideFromSidebar", { name })
+      : t("appsPage.showInSidebar", { name });
+    const tip = !managed
+      ? t("appsPage.sidebarDisabled", { name })
+      : lastVisible
+        ? t("appsPage.keepOneVisible")
+        : visible
+          ? label
+          : t("appsPage.hiddenInSidebar");
     return (
-      <span className="flex items-center gap-1">
-        {managed && !sidebarVisible[app] && (
-          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
+      <span className="flex items-center gap-1.5">
+        <span title={tip} className="inline-flex">
           <button
             type="button"
-            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            title={t("appsPage.hiddenInSidebar")}
-            aria-label={t("appsPage.showInSidebar", { name })}
-            onClick={() => showInSidebar(app)}
+            // 显示了就不常驻图标，但保留同尺寸的按钮和点击区；悬停或键盘聚焦时再露出来。
+            // 已隐藏时斜杠眼睛常驻，直接点它恢复显示。
+            className={cn(
+              "flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-3 outline-none transition-[color,background-color,opacity] hover:bg-subtle hover:text-fg-1 focus-visible:bg-subtle focus-visible:text-fg-1 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+              visible && "opacity-0 group-hover:opacity-100",
+            )}
+            disabled={
+              !settings || !managed || pendingAppAction !== null || lastVisible
+            }
+            aria-label={label}
+            onClick={() => void setSidebarVisible(app, !visible)}
           >
-            <EyeOff className="h-3.5 w-3.5" />
+            {visible ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
           </button>
-        )}
+        </span>
         <Switch
           size="sm"
           checked={managed}
           disabled={
             !settings ||
-            togglingApp !== null ||
+            pendingAppAction !== null ||
             (managed && shownApps[app] && shownCount <= 1)
           }
           onCheckedChange={(checked) => void setManaged(app, checked)}
