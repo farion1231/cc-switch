@@ -566,38 +566,55 @@ describe("Native Qwen Token Plan", () => {
     },
   );
 
-  it("cancels the old read and forgets its fallback before a replacement preview settles", async () => {
-    const old = { success: true, data: [usage(42)] };
-    let finish!: (value: typeof old) => void;
-    const oldRead = new Promise<typeof old>((resolve) => {
-      finish = resolve;
-    });
-    const read = vi.spyOn(usageApi, "query").mockReturnValue(oldRead);
-    vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
-    const preview = vi
-      .spyOn(subscriptionApi, "qwenPlanUsage")
-      .mockImplementation(async () => {
-        await oldRead;
-        throw "qwenNoPlan";
+  it.each([
+    { next: { success: true, data: [usage(25)] }, text: "剩余 75%" },
+    { next: { success: false, error: "HTTP 503" }, text: "HTTP 503" },
+    {
+      next: { success: false, error: "qwenSignInRequired" },
+      text: zh.usageScript.qwenLogin,
+    },
+  ])(
+    "refetches an abandoned login preview and shows $text without the old fallback",
+    async ({ next, text }) => {
+      const old = { success: true, data: [usage(42)] };
+      let finish!: (value: typeof old) => void;
+      const oldRead = new Promise<typeof old>((resolve) => {
+        finish = resolve;
       });
-    const { client, container } = card(usage(42));
-    const key = usageKeys.script(provider.id, "claude");
-    const pending = client.refetchQueries({ queryKey: key, exact: true });
-    const modal = dialog(script, false, client);
-    await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
-    await waitFor(() => expect(preview).toHaveBeenCalledOnce());
-    modal.unmount();
-    expect(client.getQueryData(key)).toBeUndefined();
-    await act(async () => {
-      finish(old);
-      await pending;
-    });
-    expect(client.getQueryData(key)).toBeUndefined();
-    expect(read).toHaveBeenCalledOnce();
-    client.setQueryData(key, { success: false, error: "HTTP 503" });
-    await waitFor(() => expect(container).toHaveTextContent("HTTP 503"));
-    expect(container).not.toHaveTextContent("剩余 58%");
-  });
+      const read = vi
+        .spyOn(usageApi, "query")
+        .mockReturnValueOnce(oldRead)
+        .mockResolvedValue(next);
+      vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
+      const preview = vi
+        .spyOn(subscriptionApi, "qwenPlanUsage")
+        .mockImplementation(async () => {
+          await oldRead;
+          throw "qwenNoPlan";
+        });
+      const saved = { ...script, autoQueryInterval: 0 };
+      const { client, container } = card(usage(42), "left", true, "all", saved);
+      const key = usageKeys.script(provider.id, "claude");
+      const pending = client.refetchQueries({ queryKey: key, exact: true });
+      const modal = dialog(saved, false, client);
+      await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
+      await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+      expect(client.getQueryData(key)).toBeUndefined();
+      expect(read).toHaveBeenCalledOnce();
+      modal.unmount();
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(read).toHaveBeenLastCalledWith(provider.id, "claude");
+      await waitFor(() => expect(container).toHaveTextContent(text));
+      await act(async () => {
+        finish(old);
+        await pending;
+      });
+      expect(client.getQueryData(key)).toEqual(next);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(container).toHaveTextContent(text);
+      expect(container).not.toHaveTextContent("剩余 58%");
+    },
+  );
 
   it("does not replace saved AccessKey usage when a draft login has no plan", async () => {
     vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();

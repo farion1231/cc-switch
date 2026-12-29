@@ -233,6 +233,14 @@ export function clearScriptSnapshot(entry: Query) {
 
 function resetScriptEntry(client: QueryClient, entry: Query) {
   const reset = clearScriptSnapshot(entry);
+  refetchClearedScript(client, entry, reset);
+}
+
+export function refetchClearedScript(
+  client: QueryClient,
+  entry: Query,
+  reset: symbol,
+) {
   if (!entry.isActive()) return;
 
   // Native list sync has no save handler to refetch a mounted card. Let the

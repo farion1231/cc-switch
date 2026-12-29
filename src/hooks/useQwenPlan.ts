@@ -6,6 +6,7 @@ import { usageKeys } from "@/lib/query/usage";
 import {
   clearScriptSnapshot,
   onScriptReset,
+  refetchClearedScript,
   scriptUsageScope,
 } from "@/lib/query/queries";
 import { subscriptionApi } from "@/lib/api/subscription";
@@ -28,6 +29,7 @@ export function useQwenPlan(
   const [error, setError] = useState("");
   const pending = useRef<string | undefined>(undefined);
   const draft = useRef<string | undefined>(undefined);
+  const refetchOnClose = useRef<(() => void) | undefined>(undefined);
   const generation = useRef(0);
   const queryKey = usageKeys.script(providerId, app);
 
@@ -40,7 +42,13 @@ export function useQwenPlan(
       current,
       clearPreviousAccount: () => {
         const entry = cache.getQueryCache().find({ queryKey, exact: true });
-        if (entry) scope = clearScriptSnapshot(entry);
+        if (!entry) return;
+        const reset = clearScriptSnapshot(entry);
+        scope = reset;
+        // Closing during preview discards its reply. A mounted card still
+        // needs a result even when periodic refresh is disabled.
+        refetchOnClose.current = () =>
+          refetchClearedScript(cache, entry, reset);
       },
       isCurrent: () =>
         generation.current === current &&
@@ -52,6 +60,7 @@ export function useQwenPlan(
     if (!active) return;
     const refresh = () => {
       const current = ++generation.current;
+      refetchOnClose.current = undefined;
       pending.current = undefined;
       draft.current = undefined;
       setError("");
@@ -72,6 +81,8 @@ export function useQwenPlan(
     return () => {
       unsubscribe();
       generation.current++;
+      refetchOnClose.current?.();
+      refetchOnClose.current = undefined;
       const flow = pending.current ?? draft.current;
       pending.current = undefined;
       draft.current = undefined;
