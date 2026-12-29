@@ -541,13 +541,9 @@ pub enum RouteWrite {
     OfficialMirror { supports_websockets: bool },
     /// 第三方（直连或代理契约）：选路写 custom。
     Custom(Table),
-    /// 直连用户自己起 id 的第三方卡：选路和表都用这个 id。live 里已有 custom 表时和官方
-    /// 直连一样改成休眠形态（不留上一家的真实 Key）。
-    Own {
-        id: String,
-        table: Table,
-        dormant_base_url: String,
-    },
+    /// 直连用户自己起 id 的第三方卡：选路和表都用这个 id。live 里已有 custom 表时改写成
+    /// 休眠形态（官方地址、走官方登录，不留上一家的真实 Key 或本地代理占位地址）。
+    Own { id: String, table: Table },
     /// Codex 内置的其他 provider。
     BuiltIn { id: String, table: Option<Table> },
     /// 第三方行没有路由：不写选路。
@@ -953,14 +949,11 @@ impl CodexConfigPatch {
             RouteWrite::Custom(table) => {
                 put_table(providers, ROUTE_ID, table.clone(), container_inline);
             }
-            RouteWrite::Own {
-                id,
-                table,
-                dormant_base_url,
-            } => {
+            RouteWrite::Own { id, table } => {
                 put_table(providers, id, table.clone(), container_inline);
                 if providers.contains_key(ROUTE_ID) {
-                    let dormant = proxy_route_table(ROUTE_ID, dormant_base_url, false);
+                    // 直连模式下本地代理不跑：休眠表不写代理地址，避免旧 custom 会话一直重连。
+                    let dormant = official_mirror_table(None, false);
                     put_table(providers, ROUTE_ID, dormant, container_inline);
                 }
             }
@@ -1264,7 +1257,6 @@ mod tests {
             RouteWrite::Own {
                 id: "mine".to_string(),
                 table,
-                dormant_base_url: "http://127.0.0.1:15721/v1".to_string(),
             },
             live,
         );
@@ -1273,10 +1265,15 @@ mod tests {
             doc["model_providers"]["mine"]["base_url"].as_str(),
             Some("https://mine.example/v1")
         );
+        let dormant = &doc["model_providers"]["custom"];
+        assert!(dormant.get("base_url").is_none(), "{doc}");
         assert_eq!(
-            doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
-            Some(PROXY_TOKEN_PLACEHOLDER)
+            dormant.get("requires_openai_auth").and_then(Item::as_bool),
+            Some(true),
+            "{doc}"
         );
+        assert!(dormant.get("experimental_bearer_token").is_none(), "{doc}");
+        assert!(dormant.get("name").is_some(), "{doc}");
         assert_eq!(
             doc["model_providers"]["other"]["base_url"].as_str(),
             Some("https://other.example/v1")

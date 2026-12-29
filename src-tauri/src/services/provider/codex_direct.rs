@@ -705,7 +705,6 @@ pub(crate) fn plan(
                     RouteWrite::Own {
                         id: id.clone(),
                         table: table.clone(),
-                        dormant_base_url: configured_proxy_base_url(db),
                     },
                     Some(*kind),
                     auth,
