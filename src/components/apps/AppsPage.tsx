@@ -643,11 +643,12 @@ export function AppsPage() {
     </Button>
   );
 
+  // 和 CLI 共用配置的三个桌面版说的是同一件事，共用一段说明
   const companions: Partial<Record<ToolName, CompanionDesktop>> = {
     agy: {
       status: agyDesktopStatus,
       pending: isAgyDesktopStatusPending,
-      help: "appsPage.agyDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
     grok: {
       status: grokBuildDesktopStatus,
@@ -657,12 +658,12 @@ export function AppsPage() {
     dsh: {
       status: dshDesktopStatus,
       pending: isDshDesktopStatusPending,
-      help: "appsPage.dshDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
     opencode: {
       status: opencodeDesktopStatus,
       pending: isOpencodeDesktopStatusPending,
-      help: "appsPage.opencodeDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
   };
 
