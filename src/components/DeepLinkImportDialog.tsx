@@ -1067,11 +1067,6 @@ export function DeepLinkImportDialog() {
                         </div>
                       )}
                   </>
-
-                  {/* Warning */}
-                  <div className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">
-                    {t("deeplink.warning")}
-                  </div>
                 </>
               )}
             </div>
