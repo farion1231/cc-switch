@@ -238,8 +238,17 @@ pub async fn put_bytes(
     auth: &WebDavAuth,
     bytes: Vec<u8>,
     content_type: &str,
+    condition: Option<(&'static str, &str)>,
 ) -> Result<(), AppError> {
-    put_bytes_with_client(&http_client::get(), url, auth, bytes, content_type).await
+    put_bytes_with_client(
+        &http_client::get(),
+        url,
+        auth,
+        bytes,
+        content_type,
+        condition,
+    )
+    .await
 }
 
 async fn put_bytes_with_client(
@@ -248,18 +257,23 @@ async fn put_bytes_with_client(
     auth: &WebDavAuth,
     bytes: Vec<u8>,
     content_type: &str,
+    condition: Option<(&'static str, &str)>,
 ) -> Result<(), AppError> {
     let timeout = transfer_timeout(bytes.len() as u64);
     let bytes = Bytes::from(bytes);
     let request = || {
-        apply_auth(
+        let request = apply_auth(
             client
                 .put(url)
                 .header("Content-Type", content_type)
                 .timeout(timeout)
                 .body(bytes.clone()),
             auth,
-        )
+        );
+        match condition {
+            Some((name, value)) => request.header(name, value),
+            None => request,
+        }
     };
     let mut result = request().send().await;
     // PUT replaces the same resource. Its immutable body can be replayed once after a dropped response.
@@ -274,6 +288,26 @@ async fn put_bytes_with_client(
         return Ok(());
     }
     Err(webdav_status_error("PUT", resp.status(), url))
+}
+
+pub(crate) async fn delete_artifact(url: &str, auth: &WebDavAuth) -> Result<(), AppError> {
+    let resp = apply_auth(http_client::get().delete(url), auth)
+        .timeout(transfer_timeout(0))
+        .send()
+        .await
+        .map_err(|e| {
+            webdav_transport_error(
+                "webdav.delete_failed",
+                "DELETE 请求",
+                "DELETE request",
+                url,
+                e,
+            )
+        })?;
+    if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(webdav_status_error("DELETE", resp.status(), url))
 }
 
 fn is_incomplete_http_response(error: &reqwest::Error) -> bool {
@@ -536,9 +570,16 @@ mod tests {
 
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
-            put_bytes_with_client(&client, &url, &None, b"data".to_vec(), "application/sql")
-                .await
-                .unwrap();
+            put_bytes_with_client(
+                &client,
+                &url,
+                &None,
+                b"data".to_vec(),
+                "application/sql",
+                None,
+            )
+            .await
+            .unwrap();
             server.await.unwrap();
         })
         .await

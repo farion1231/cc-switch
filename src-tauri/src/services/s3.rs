@@ -388,6 +388,7 @@ pub(crate) async fn put_object(
     key: &str,
     bytes: Vec<u8>,
     content_type: &str,
+    condition: Option<(&'static str, &str)>,
 ) -> Result<(), AppError> {
     let url_str = build_object_url(creds, key);
     let url = Url::parse(&url_str).map_err(|e| {
@@ -402,6 +403,14 @@ pub(crate) async fn put_object(
     let body_hash = sha256_hex(&bytes);
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("content-type", content_type.parse().unwrap());
+    if let Some((name, value)) = condition {
+        headers.insert(
+            name,
+            value
+                .parse()
+                .map_err(|_| AppError::Config("Invalid manifest ETag".into()))?,
+        );
+    }
     sign_request(
         "PUT",
         &url,
@@ -498,6 +507,31 @@ pub(crate) async fn get_object(
         bytes.extend_from_slice(&chunk);
     }
     Ok(Some((bytes, etag)))
+}
+
+pub(crate) async fn delete_artifact(creds: &S3Credentials, key: &str) -> Result<(), AppError> {
+    let url_str = build_object_url(creds, key);
+    let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    sign_request(
+        "DELETE",
+        &url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    let resp = http_client::get()
+        .delete(url)
+        .headers(headers)
+        .timeout(transfer_timeout(0))
+        .send()
+        .await
+        .map_err(|e| s3_transport_error("s3.delete_failed", "DELETE 请求", "DELETE request", e))?;
+    if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(s3_status_error("DELETE", resp.status(), &url_str))
 }
 
 /// Retrieve the ETag of an S3 object via HEAD. Returns `None` on 404.
@@ -978,7 +1012,7 @@ mod integration_tests {
         let data = br#"{"test":true,"ts":12345}"#;
 
         // PUT
-        let r = put_object(&creds, key, data.to_vec(), "application/json").await;
+        let r = put_object(&creds, key, data.to_vec(), "application/json", None).await;
         assert!(r.is_ok(), "PUT failed: {:?}", r.err());
         println!("PASS: put_object {} bytes", data.len());
 

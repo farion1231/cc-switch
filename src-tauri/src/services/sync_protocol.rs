@@ -347,6 +347,12 @@ pub(crate) struct SyncManifest {
     pub created_at: String,
     pub artifacts: BTreeMap<String, ArtifactMeta>,
     pub snapshot_id: String,
+    // Absent on snapshots using the original fixed object names. Use typed
+    // identifiers so a remote manifest cannot supply arbitrary paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_generation: Option<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encryption: Option<SyncEncryptionMeta>,
 }
@@ -357,7 +363,26 @@ pub(crate) struct ArtifactMeta {
     pub size: u64,
 }
 
+pub(crate) fn artifact_key(generation: Option<uuid::Uuid>, name: &str) -> String {
+    match generation {
+        Some(id) => format!("{id}-{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Protect the manifest read during preflight. Weak ETags cannot satisfy
+/// If-Match. Even without validators, independent writers never mix files.
+pub(crate) fn manifest_condition(exists: bool, etag: Option<&str>) -> Option<(&'static str, &str)> {
+    if !exists {
+        return Some(("if-none-match", "*"));
+    }
+    etag.filter(|tag| tag.starts_with('"') && tag.ends_with('"'))
+        .map(|tag| ("if-match", tag))
+}
+
 pub(crate) struct LocalSnapshot {
+    pub generation: uuid::Uuid,
+    pub expired: Vec<String>,
     pub db_sql: Vec<u8>,
     pub skills_zip: Vec<u8>,
     pub manifest_bytes: Vec<u8>,
@@ -384,6 +409,7 @@ impl RemoteLayout {
 pub(crate) fn build_local_snapshot(
     db: &crate::database::Database,
     encryption_key: &str,
+    previous: Option<&SyncManifest>,
 ) -> Result<LocalSnapshot, AppError> {
     // Keep the DB's skill rows and the filesystem SSOT at one logical point in
     // time. Skill writers take the matching write guard around both mutations.
@@ -438,7 +464,21 @@ pub(crate) fn build_local_snapshot(
     };
 
     let snapshot_id = compute_snapshot_id(&artifacts);
+    let generation = uuid::Uuid::new_v4();
+    let previous_generation = previous.and_then(|m| m.generation);
+    // Retain the previous generation. Only retire generated keys after the
+    // replacement manifest has committed. Never delete legacy fixed names.
+    let mut expired = Vec::new();
+    if let Some(id) = previous.and_then(|m| m.previous_generation) {
+        if Some(id) != previous_generation && id != generation {
+            expired.extend(
+                [REMOTE_DB_SQL, REMOTE_SKILLS_ZIP].map(|name| artifact_key(Some(id), name)),
+            );
+        }
+    }
     let manifest = SyncManifest {
+        generation: Some(generation),
+        previous_generation,
         format: PROTOCOL_FORMAT.to_string(),
         version: PROTOCOL_VERSION,
         db_compat_version: Some(DB_COMPAT_VERSION),
@@ -453,6 +493,8 @@ pub(crate) fn build_local_snapshot(
     let manifest_hash = sha256_hex(&manifest_bytes);
 
     Ok(LocalSnapshot {
+        generation,
+        expired,
         db_sql,
         skills_zip,
         manifest_bytes,
@@ -884,6 +926,8 @@ mod tests {
             created_at: "2026-02-12T00:00:00Z".to_string(),
             artifacts,
             snapshot_id: "snap-1".to_string(),
+            generation: None,
+            previous_generation: None,
             encryption: None,
         }
     }
@@ -1170,3 +1214,6 @@ mod tests {
         assert!(validate_download_against_remote_encryption(&remote, "wrong-key").is_err());
     }
 }
+
+#[cfg(test)]
+mod upload_tests;

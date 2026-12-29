@@ -16,9 +16,9 @@ use crate::services::webdav::{
 use crate::settings::{update_webdav_sync_status, WebDavSyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    apply_snapshot, artifact_key, build_local_snapshot, decrypt_artifact_from_download,
     effective_db_compat_version, encrypt_artifact_for_upload, inspect_remote_encryption, localized,
-    persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
+    manifest_condition, persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
     validate_download_against_remote_encryption, validate_manifest_compat,
     validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
     SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
@@ -78,7 +78,8 @@ pub async fn upload(
     let dir_segs = remote_dir_segments(settings, RemoteLayout::Current);
     ensure_remote_directories(&settings.base_url, &dir_segs, &auth).await?;
 
-    let snapshot = build_local_snapshot(db, enc_key)?;
+    let snapshot =
+        build_local_snapshot(db, enc_key, existing_remote.as_ref().map(|s| &s.manifest))?;
 
     // Optionally encrypt artifacts before upload (content type becomes opaque
     // binary when encryption is active).
@@ -87,12 +88,13 @@ pub async fn upload(
     let (skills_bytes, skills_mime) =
         encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
 
-    // Upload order: artifacts first, manifest last (best-effort consistency)
-    let db_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_DB_SQL)?;
-    put_bytes(&db_url, &auth, db_bytes, db_mime).await?;
+    // A single conditional manifest PUT publishes both immutable objects.
+    let key = |name: &str| artifact_key(Some(snapshot.generation), name);
+    let db_url = remote_file_url(settings, RemoteLayout::Current, &key(REMOTE_DB_SQL))?;
+    put_bytes(&db_url, &auth, db_bytes, db_mime, None).await?;
 
-    let skills_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_SKILLS_ZIP)?;
-    put_bytes(&skills_url, &auth, skills_bytes, skills_mime).await?;
+    let skills_url = remote_file_url(settings, RemoteLayout::Current, &key(REMOTE_SKILLS_ZIP))?;
+    put_bytes(&skills_url, &auth, skills_bytes, skills_mime, None).await?;
 
     let manifest_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_MANIFEST)?;
     put_bytes(
@@ -100,8 +102,21 @@ pub async fn upload(
         &auth,
         snapshot.manifest_bytes,
         MANIFEST_CONTENT_TYPE,
+        manifest_condition(
+            existing_remote.is_some(),
+            existing_remote
+                .as_ref()
+                .and_then(|s| s.manifest_etag.as_deref()),
+        ),
     )
     .await?;
+    for name in snapshot.expired {
+        if let Ok(url) = remote_file_url(settings, RemoteLayout::Current, &name) {
+            if let Err(err) = super::webdav::delete_artifact(&url, &auth).await {
+                log::warn!("[WebDAV] Failed to retire {name}: {err}");
+            }
+        }
+    }
 
     // Fetch etag (best-effort, don't fail the upload)
     let etag = match head_etag(&manifest_url, &auth).await {
@@ -151,6 +166,7 @@ pub async fn download(
         snapshot.layout,
         REMOTE_DB_SQL,
         &snapshot.manifest.artifacts,
+        snapshot.manifest.generation,
     )
     .await?;
     let skills_zip = download_and_verify(
@@ -159,6 +175,7 @@ pub async fn download(
         snapshot.layout,
         REMOTE_SKILLS_ZIP,
         &snapshot.manifest.artifacts,
+        snapshot.manifest.generation,
     )
     .await?;
 
@@ -271,6 +288,7 @@ async fn download_and_verify(
     layout: RemoteLayout,
     artifact_name: &str,
     artifacts: &BTreeMap<String, ArtifactMeta>,
+    generation: Option<uuid::Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let meta = artifacts.get(artifact_name).ok_or_else(|| {
         localized(
@@ -281,7 +299,7 @@ async fn download_and_verify(
     })?;
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
-    let url = remote_file_url(settings, layout, artifact_name)?;
+    let url = remote_file_url(settings, layout, &artifact_key(generation, artifact_name))?;
     let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {
