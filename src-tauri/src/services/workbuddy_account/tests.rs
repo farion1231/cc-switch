@@ -1141,12 +1141,10 @@ fn parses_package_expiries_like_workbuddy_does() {
     );
 
     let refused = json!({"code": 11001, "data": null});
-    assert!(quota::parse_package_expiries(
-        &[serde_json::to_vec(&refused).unwrap()],
-        &summary,
-        now
-    )
-    .is_err());
+    assert!(
+        quota::parse_package_expiries(&[serde_json::to_vec(&refused).unwrap()], &summary, now)
+            .is_err()
+    );
 }
 
 /// 已知答案：和 WorkBuddy 自带的 `workbuddy_ipc` 客户端算法逐字节一致（同一算法对真实 WorkBuddy 握手通过）。

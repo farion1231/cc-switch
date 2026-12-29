@@ -701,7 +701,9 @@ fn quota_package_details_follow_summary_plans() {
 
 #[test]
 fn quota_expiries_only_count_packages_in_summary() {
-    use crate::services::workbuddy_account::quota::{parse_package_expiries, WorkBuddyCreditExpiry};
+    use crate::services::workbuddy_account::quota::{
+        parse_package_expiries, WorkBuddyCreditExpiry,
+    };
     // 2026-12-29 00:00:00 +08:00
     let now = 1_798_473_600_000;
     let expires_at = 1_798_732_799_000; // 2026-12-31 23:59:59 +08:00
