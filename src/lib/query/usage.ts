@@ -444,7 +444,7 @@ export function useUpdateModelPricing() {
         params.cacheCreationCost,
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
   });
 }
@@ -455,7 +455,7 @@ export function useDeleteModelPricing() {
   return useMutation({
     mutationFn: (modelId: string) => usageApi.deleteModelPricing(modelId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
   });
 }
