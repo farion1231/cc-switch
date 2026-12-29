@@ -54,9 +54,9 @@ impl SkillService {
             && !windows_device
             && alias.split('-').all(|part| {
                 !part.is_empty()
-                    && part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
             })
     }
 
@@ -91,11 +91,6 @@ impl SkillService {
             return Ok(install_name.to_string());
         }
 
-        occupied.extend(
-            installed
-                .values()
-                .map(|skill| skill.name.to_ascii_lowercase()),
-        );
         if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
             if !Self::valid_skill_alias(alias) {
                 return Err(anyhow!(format_skill_error(

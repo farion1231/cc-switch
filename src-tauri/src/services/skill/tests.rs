@@ -4058,6 +4058,85 @@ async fn same_named_repo_skills_keep_their_sources_and_aliases_through_updates()
 
 #[tokio::test]
 #[serial_test::serial]
+async fn alias_accepts_underscores_for_custom_names() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+
+    let repo = tempdir().unwrap();
+    write_skill(&repo.path().join("skills/brainstorming"), "brainstorming");
+    let service = SkillService {
+        repo_fixture: Some(repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+
+    let installed = service
+        .install(
+            &db,
+            &repo_skill("opengame", "skills/brainstorming", "brainstorming"),
+            &AppType::Claude,
+            Some("game_ideas"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(installed.directory, "game_ideas");
+    assert_eq!(installed.name, "game_ideas");
+    assert!(SkillService::get_installed_skill_dir("game_ideas")
+        .unwrap()
+        .join("SKILL.md")
+        .is_file());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn alias_collision_ignores_unrelated_display_names() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+
+    // The first skill's frontmatter name differs from its install directory, so
+    // its display name must not reserve the alias namespace.
+    let first_repo = tempdir().unwrap();
+    write_skill(&first_repo.path().join("skills/dir-a"), "shared-name");
+    let first_service = SkillService {
+        repo_fixture: Some(first_repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let first = first_service
+        .install(
+            &db,
+            &repo_skill("first-repo", "skills/dir-a", "shared-name"),
+            &AppType::Claude,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.directory, "dir-a");
+    assert_eq!(first.name, "shared-name");
+
+    let second_repo = tempdir().unwrap();
+    write_skill(&second_repo.path().join("skills/other"), "other");
+    let second_service = SkillService {
+        repo_fixture: Some(second_repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let aliased = second_service
+        .install(
+            &db,
+            &repo_skill("second-repo", "skills/other", "other"),
+            &AppType::Claude,
+            Some("shared-name"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(aliased.directory, "shared-name");
+    assert_eq!(aliased.name, "shared-name");
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn repository_install_offers_an_alias_for_an_unmanaged_skill_in_another_app() {
     let home = tempdir().unwrap();
     let _home = TestHomeGuard::set(home.path());
