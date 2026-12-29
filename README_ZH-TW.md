@@ -100,6 +100,11 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>感謝 WahoAI 贊助本專案！換通道，不換 API Key。在 WahoAI 模型市場，你可以比較同一模型在不同通道的價格、成功率和首字延遲，再把 Claude Code、Codex 或 Gemini CLI 的設定一鍵匯入 CC Switch。透過 <a href="https://www.wahoai.com/s/2/en">CC Switch 專屬連結</a>註冊，個人帳戶首次儲值享 9 折，儲值頁自動填碼。活動截至 2027 年 1 月 27 日 17:29（UTC+8）。</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>感謝 OpenModel 贊助本專案！OpenModel 針對特定用戶端提供專屬折扣：在支援的模型上，Codex 最高 1 折、Claude Code 最高 4 折，幫助開發者在不改變使用習慣的前提下降低 API 成本。只需連接你的 OpenModel API Key，照常使用 Codex 或 Claude Code 即可，系統會自動偵測支援的用戶端並套用折扣路由，無需額外參數或手動設定路由。你還可以為每個 API Key 單獨設定備援行為，選擇在折扣路由暫時不可用時以標準價格繼續使用，或直接停止。CC Switch 用戶可透過<a href="https://www.openmodel.ai?ref=cc-switch">此連結</a>註冊，並使用優惠碼 <strong>「cc-switch」</strong> 享首次儲值 9 折優惠。</td>
 </tr>

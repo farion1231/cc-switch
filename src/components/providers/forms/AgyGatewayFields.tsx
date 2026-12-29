@@ -593,6 +593,7 @@ export function AgyGatewayFields({
           <div className="space-y-2">
             {value.models.map((row) => {
               const isDefault = row === defaultRow;
+              const showHeliumHint = row.id.trim() === "gemini-4-helium";
               const idError = errorFor?.(row.rowId);
               const isExpanded = expanded.has(row.rowId);
               const issue = agyModelRowIssue(row);
@@ -620,7 +621,12 @@ export function AgyGatewayFields({
                     <Input
                       id={row.rowId}
                       aria-describedby={
-                        isDefault ? `${row.rowId}-default` : undefined
+                        [
+                          isDefault && `${row.rowId}-default`,
+                          showHeliumHint && `${row.rowId}-helium`,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
                       }
                       {...fieldErrorProps(row.rowId, idError)}
                       value={row.id}
@@ -700,6 +706,14 @@ export function AgyGatewayFields({
                     message={idError}
                     className="ml-9 [overflow-wrap:anywhere]"
                   />
+                  {showHeliumHint && (
+                    <p
+                      id={`${row.rowId}-helium`}
+                      className="ml-10 text-caption text-fg-2"
+                    >
+                      {t("provider.form.agy.effortHeliumIdHint")}
+                    </p>
+                  )}
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">

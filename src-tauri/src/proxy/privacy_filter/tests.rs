@@ -833,9 +833,12 @@ fn detection_and_output_match_the_naive_gate() {
     corpus.sort();
     corpus.dedup();
 
-    let triples = |spans: &[Span]| -> Vec<(usize, usize, Kind)> {
-        spans.iter().map(|s| (s.start, s.end, s.kind)).collect()
-    };
+    fn triples<'a>(spans: &[Span<'a>]) -> Vec<(usize, usize, Replacement<'a>)> {
+        spans
+            .iter()
+            .map(|s| (s.start, s.end, s.replacement))
+            .collect()
+    }
     for text in &corpus {
         let naive_raw = filter.secrets.detect_naive(text);
         assert_eq!(
@@ -847,7 +850,7 @@ fn detection_and_output_match_the_naive_gate() {
         spans.extend(naive_raw);
         let naive_merged = merge_spans(spans);
         assert_eq!(
-            triples(&filter.detect(text)[..]),
+            triples(&filter.detect(text, ZH)[..]),
             triples(&naive_merged[..]),
             "merged spans differ for {text:?}"
         );
@@ -857,7 +860,7 @@ fn detection_and_output_match_the_naive_gate() {
             let mut prev = 0;
             for s in &naive_merged {
                 expected.push_str(&text[prev..s.start]);
-                expected.push_str(ph.label(s.kind));
+                expected.push_str(s.replacement.resolve(ph));
                 prev = s.end;
             }
             expected.push_str(&text[prev..]);
@@ -993,9 +996,404 @@ fn pii_prechecks_preserve_digit_free_email_and_numeric_entities() {
         assert!(
             super::pii::detect(text)
                 .iter()
-                .any(|span| span.kind == kind),
+                .any(|span| span.replacement == Replacement::Kind(kind)),
             "{text}"
         );
     }
     assert!(super::pii::detect("纯中文和普通标点。没有个人资料").is_empty());
+}
+
+// --- 自定义规则与内置规则覆写 ---
+
+fn custom_rule(
+    id: &str,
+    match_type: crate::proxy::types::PrivacyRuleMatchType,
+    pattern: &str,
+    case_insensitive: bool,
+    replacement: &str,
+) -> crate::proxy::types::PrivacyCustomRule {
+    crate::proxy::types::PrivacyCustomRule {
+        id: id.to_string(),
+        name: id.to_string(),
+        enabled: true,
+        match_type,
+        pattern: pattern.to_string(),
+        case_insensitive,
+        replacement: replacement.to_string(),
+    }
+}
+
+#[test]
+fn custom_keyword_and_regex_rules_work_with_placeholders() {
+    use crate::proxy::types::{PrivacyFilterConfig, PrivacyRuleMatchType};
+    let config = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![
+            // 含正则元字符，字面匹配不应被当成正则解释
+            custom_rule(
+                "kw-meta",
+                PrivacyRuleMatchType::Keyword,
+                "proj$1[v2].*",
+                false,
+                "",
+            ),
+            // 忽略大小写字面匹配 + 自定义占位符
+            custom_rule(
+                "kw-ci",
+                PrivacyRuleMatchType::Keyword,
+                "ProjectPhoenix",
+                true,
+                "[内部项目]",
+            ),
+            // 含非空捕获组的正则：只替换第一个非空捕获组，保留前缀
+            custom_rule(
+                "re-group",
+                PrivacyRuleMatchType::Regex,
+                r"corp_key=([A-Z0-9-]+)",
+                false,
+                "[企业密钥]",
+            ),
+            // 不含捕获组的正则：整段替换
+            custom_rule(
+                "re-whole",
+                PrivacyRuleMatchType::Regex,
+                r"(?i)INTERNAL-[0-9]{4}",
+                false,
+                "",
+            ),
+        ],
+        builtin_overrides: BTreeMap::new(),
+    };
+    let filter = Filter::from_config(&config);
+    let en = Placeholders::for_language("en");
+
+    let zh_res = filter.redact(
+        "检查 proj$1[v2].* 与 projectphoenix，配置 corp_key=KX-7788-ALPHA 和 internal-1234",
+        ZH,
+    );
+    assert_eq!(
+        zh_res.redacted,
+        "检查 [已脱敏] 与 [内部项目]，配置 corp_key=[企业密钥] 和 [已脱敏]"
+    );
+    assert_eq!(zh_res.count, 4);
+
+    let en_res = filter.redact("proj$1[v2].* internal-5678", en);
+    assert_eq!(en_res.redacted, "[REDACTED] [REDACTED]");
+    assert_eq!(en_res.count, 2);
+
+    // 未开启的自定义规则不生效
+    let mut disabled = config;
+    disabled.custom_rules[0].enabled = false;
+    let res = Filter::from_config(&disabled).redact("proj$1[v2].*", ZH);
+    assert_eq!(res.redacted, "proj$1[v2].*");
+    assert_eq!(res.count, 0);
+}
+
+#[test]
+fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
+    use crate::proxy::types::{PrivacyFilterConfig, PrivacyRuleMatchType};
+    let config = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![
+            // 与内置邮箱规则起点相同，自定义占位符优先
+            custom_rule(
+                "corp-email",
+                PrivacyRuleMatchType::Regex,
+                r"[A-Za-z0-9._%+\-]+@mycorp\.com",
+                false,
+                "[内部邮箱]",
+            ),
+            // 与内置邮箱规则重叠但起点靠后：也应由自定义规则胜出，不漏出前缀
+            custom_rule(
+                "acme-domain",
+                PrivacyRuleMatchType::Keyword,
+                "acme.com",
+                false,
+                "[CORP]",
+            ),
+            // 跨规则占位符：ACME -> [COMPANY]，COMPANY -> [ORG] 在多遍过滤下不能二次展开成 [[ORG]]
+            custom_rule(
+                "acme-name",
+                PrivacyRuleMatchType::Keyword,
+                "ACME",
+                false,
+                "[COMPANY]",
+            ),
+            custom_rule(
+                "company-word",
+                PrivacyRuleMatchType::Keyword,
+                "COMPANY",
+                false,
+                "[ORG]",
+            ),
+            // 位于上下文口令位置：第二遍不能被 RE_CONTEXT_SECRET 覆写为 [密钥]
+            custom_rule(
+                "proj-name",
+                PrivacyRuleMatchType::Keyword,
+                "SecretProj",
+                false,
+                "[项目名]",
+            ),
+            // 默认占位符出现在口令上下文中同样必须幂等
+            custom_rule(
+                "proj-default",
+                PrivacyRuleMatchType::Keyword,
+                "InternalCode",
+                false,
+                "",
+            ),
+            // 自包含替换：替换结果里仍包含命中关键词
+            custom_rule(
+                "self-pass",
+                PrivacyRuleMatchType::Keyword,
+                "pass",
+                true,
+                "[PASS]",
+            ),
+            custom_rule(
+                "self-foo",
+                PrivacyRuleMatchType::Keyword,
+                "foo",
+                false,
+                "foobar",
+            ),
+        ],
+        builtin_overrides: BTreeMap::new(),
+    };
+
+    let filter = Filter::from_config(&config);
+    let first = filter.redact(
+        "联系 alice@mycorp.com 与 bob@acme.com，欢迎来到 ACME，token = SecretProj，密码是 InternalCode，pass=foo",
+        ZH,
+    );
+    assert_eq!(
+        first.redacted,
+        "联系 [内部邮箱] 与 [CORP]，欢迎来到 [COMPANY]，token = [项目名]，密码是 [已脱敏]，[PASS]=foobar"
+    );
+
+    // 连续多遍过滤均应为 noop（模拟 forwarder 的 client → copilot → override → upstream）
+    let mut current = first.redacted.clone();
+    for pass in 2..=4 {
+        let next = filter.redact(&current, ZH);
+        assert_eq!(next.redacted, current, "pass {pass} mutated output");
+        assert_eq!(next.count, 0, "pass {pass} reported spurious hits");
+        current = next.redacted;
+    }
+
+    // 内置占位符内部子串同样不能在多遍过滤时被自定义规则二次替换
+    let en = Placeholders::for_language("en");
+    let builtin_ph_filter = Filter::from_config(&PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![custom_rule(
+            "email-word",
+            PrivacyRuleMatchType::Keyword,
+            "EMAIL",
+            false,
+            "[TAG]",
+        )],
+        builtin_overrides: BTreeMap::new(),
+    });
+    let pass1 = builtin_ph_filter.redact("mail alice@example.com", en);
+    assert_eq!(pass1.redacted, "mail [EMAIL]");
+    for pass in 2..=4 {
+        let next = builtin_ph_filter.redact(&pass1.redacted, en);
+        assert_eq!(next.redacted, "mail [EMAIL]", "pass {pass}");
+        assert_eq!(next.count, 0, "pass {pass} reported spurious hits");
+    }
+    // 整词字面量 [EMAIL] 在密码上下文中仍须被脱敏为 [SECRET]，不得被自定义子串规则劫持
+    let literal_pw = builtin_ph_filter.redact("password = [EMAIL]", en);
+    assert_eq!(literal_pw.redacted, "password = [SECRET]");
+}
+
+#[test]
+fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
+    use crate::proxy::types::{PrivacyBuiltinOverride, PrivacyFilterConfig};
+    let mut overrides = BTreeMap::new();
+    // 禁用 IPv4
+    overrides.insert(
+        "pii:ip".to_string(),
+        PrivacyBuiltinOverride {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    );
+    // 自定义邮箱占位符
+    overrides.insert(
+        "pii:email".to_string(),
+        PrivacyBuiltinOverride {
+            replacement: Some("[工作邮箱]".to_string()),
+            ..Default::default()
+        },
+    );
+    // 自定义 gitleaks 规则占位符（仍保留原规则的正则与预筛/熵/白名单/整段匹配逻辑）
+    overrides.insert(
+        "gitleaks:1password-secret-key".to_string(),
+        PrivacyBuiltinOverride {
+            replacement: Some("[1PW]".to_string()),
+            ..Default::default()
+        },
+    );
+    // 禁用高熵规则
+    overrides.insert(
+        "secret:high-entropy".to_string(),
+        PrivacyBuiltinOverride {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    );
+
+    let config = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: Vec::new(),
+        builtin_overrides: overrides,
+    };
+    let filter = Filter::from_config(&config);
+    let op_key = ["A3-9X4K2M-", "7Q1W8E-5R3T6-", "Y2U9I-", "0O4P7-", "A8S5D"].join("");
+    let text =
+        format!("IP 192.168.1.10 邮箱 bob@example.com 密钥 {op_key} 熵串 aB3xK9pLmN2qR7sT5vW1zY");
+    let first = filter.redact(&text, ZH);
+    assert_eq!(
+        first.redacted,
+        "IP 192.168.1.10 邮箱 [工作邮箱] 密钥 [1PW] 熵串 aB3xK9pLmN2qR7sT5vW1zY"
+    );
+    let second = filter.redact(&first.redacted, ZH);
+    assert_eq!(second.redacted, first.redacted);
+    assert_eq!(second.count, 0);
+
+    // 禁用上下文口令规则
+    let mut disable_ctx = BTreeMap::new();
+    disable_ctx.insert(
+        "secret:context-secret".to_string(),
+        PrivacyBuiltinOverride {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    );
+    let ctx_filter = Filter::from_config(&PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: Vec::new(),
+        builtin_overrides: disable_ctx,
+    });
+    assert_eq!(
+        ctx_filter.redact("我的密码是 Hunter2xyz", ZH).redacted,
+        "我的密码是 Hunter2xyz"
+    );
+}
+
+#[test]
+fn builtin_metadata_matches_compiled_catalog_exactly() {
+    use crate::proxy::types::PrivacyBuiltinCategory;
+    use std::collections::BTreeSet;
+
+    let meta_ids: BTreeSet<String> = builtin_rules()
+        .into_iter()
+        .filter(|r| r.category == PrivacyBuiltinCategory::Gitleaks)
+        .map(|r| r.id)
+        .collect();
+    let compiled_ids: BTreeSet<String> = BUILTIN_CATALOG
+        .gitleaks
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(
+        meta_ids, compiled_ids,
+        "UNCOMPILABLE_GITLEAKS_IDS is out of sync with compiled gitleaks catalog"
+    );
+}
+
+#[test]
+fn builtin_catalog_normalization_and_validation() {
+    use crate::proxy::types::{
+        PrivacyBuiltinOverride, PrivacyFilterConfig, PrivacyRuleErrorCode, PrivacyRuleMatchType,
+    };
+
+    let catalog = builtin_rules();
+    assert!(catalog.len() > 100);
+    assert!(catalog.iter().any(|r| r.id == "pii:email"));
+    assert!(catalog.iter().any(|r| r.id == "secret:context-secret"));
+    assert!(catalog
+        .iter()
+        .any(|r| r.id == "gitleaks:1password-secret-key"));
+
+    // 归一化移除与默认值相同的覆写
+    let mut noop_overrides = BTreeMap::new();
+    noop_overrides.insert(
+        "pii:email".to_string(),
+        PrivacyBuiltinOverride {
+            enabled: Some(true),
+            replacement: Some("   ".to_string()),
+        },
+    );
+    let mut config = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: Vec::new(),
+        builtin_overrides: noop_overrides,
+    };
+    normalize_config(&mut config);
+    assert!(config.builtin_overrides.is_empty());
+    assert!(!config.has_rule_customizations());
+
+    // 校验错误检测：空模式、非法正则、匹配空串的正则、未知内置 ID，并断言错误码
+    let mut bad_overrides = BTreeMap::new();
+    bad_overrides.insert(
+        "pii:nonexistent".to_string(),
+        PrivacyBuiltinOverride {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    );
+    let bad_config = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![
+            custom_rule("empty", PrivacyRuleMatchType::Keyword, "  ", false, ""),
+            custom_rule(
+                "invalid",
+                PrivacyRuleMatchType::Regex,
+                "[unclosed",
+                false,
+                "",
+            ),
+            custom_rule(
+                "matches-empty",
+                PrivacyRuleMatchType::Regex,
+                "a*",
+                false,
+                "",
+            ),
+        ],
+        builtin_overrides: bad_overrides,
+    };
+    let errors = validate_config(&bad_config);
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert_eq!(errors[0].code, PrivacyRuleErrorCode::EmptyPattern);
+    assert_eq!(errors[1].code, PrivacyRuleErrorCode::InvalidRegex);
+    assert_eq!(errors[2].code, PrivacyRuleErrorCode::RegexMatchesEmpty);
+    assert_eq!(errors[3].code, PrivacyRuleErrorCode::UnknownBuiltinRule);
+
+    let preview_res = preview(&bad_config, "", ZH);
+    assert_eq!(preview_res.errors.len(), 4);
+
+    // 正则模式忽略残留的 case_insensitive 标记（须通过内联 (?i) 声明）
+    let regex_ci_cfg = PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![custom_rule(
+            "re-flag-ignored",
+            PrivacyRuleMatchType::Regex,
+            "ProjectFoo",
+            true,
+            "",
+        )],
+        builtin_overrides: BTreeMap::new(),
+    };
+    let regex_ci_preview = preview(&regex_ci_cfg, "projectfoo ProjectFoo", ZH);
+    assert_eq!(regex_ci_preview.redacted, "projectfoo [已脱敏]");
+    assert_eq!(regex_ci_preview.count, 1);
 }

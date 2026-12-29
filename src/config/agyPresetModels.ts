@@ -1,6 +1,6 @@
 /**
- * Antigravity 直连时能调思考强度的 Gemini 型号（同后端 `live/project/agy.rs` 的
- * `DIRECT_EFFORT_MODELS`）。上下文、输出上限和档位取自 models.dev（2026-12-07）。
+ * Antigravity 预设和深链接自动补全的 Gemini 4 型号（同后端 `live/project/agy.rs` 的
+ * `GEMINI_4_PRESET_MODELS`）。上下文、输出上限和档位取自 models.dev（2026-12-07）。
  * 深链接导入在后端补同一份选项（`gemini_4_model_options`），`tests/config/agyGemini4Models.json`
  * 保证两边一致。
  */

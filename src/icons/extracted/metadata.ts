@@ -871,6 +871,12 @@ export const iconMetadata: Record<string, IconMetadata> = {
     ],
     defaultColor: "#00AAE7",
   },
+  wahoai: {
+    name: "wahoai",
+    displayName: "WahoAI",
+    category: "ai-provider",
+    keywords: ["wahoai", "waho", "aggregator", "gateway", "claude", "codex"],
+  },
   openmodel: {
     name: "openmodel",
     displayName: "OpenModel",
@@ -982,7 +988,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "StepFun",
     category: "ai-provider",
     keywords: ["stepfun", "step", "jieyue", "阶跃星辰"],
-    defaultColor: "#005AFF",
+    defaultColor: "currentColor",
   },
   streamlake: {
     name: "streamlake",

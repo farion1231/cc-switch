@@ -270,7 +270,8 @@
         "displayName": "표시 이름",
         "limitsHelp": "agy는 Gemini, GPT, Claude 계열 모델의 컨텍스트 창 크기를 자동으로 인식합니다. 다른 모델(예: DeepSeek, Kimi, Qwen)은 이 값을 입력해야 대화할 수 있습니다. 컨텍스트 창 크기만 입력하면 출력 한도는 4096토큰입니다. 출력 한도를 입력할 때는 컨텍스트 창 크기도 지정해야 하며, 그 값은 출력 한도의 2배 이상이어야 합니다. 목록에서 모델을 선택하면 알려진 값이 자동으로 입력됩니다.",
         "effortVariants": "추론 수준",
-        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon)에만 적용되며, xhigh는 Gemini 네이티브 프로토콜의 Hydrogen과 Neon에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon), gemini-helium, gemini-3.8-flash에만 적용됩니다. xhigh는 Gemini 네이티브 프로토콜의 Hydrogen, Neon, Helium에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "effortHeliumIdHint": "직접 연결에서 추론 수준을 전환하려면 gemini-helium을 사용하세요.",
         "imageInput": "이미지 입력 지원",
         "imageInputHelp": "agy는 모델 ID에 gemini, claude, gpt가 들어간 모델만 이미지를 읽게 하고, 나머지 모델은 \"not supported by the current model\" 오류가 납니다. 업스트림 모델이 이미지를 볼 수 있으면 켜세요. 목록에서 이미지를 볼 수 있다고 알려진 모델을 고르면 자동으로 켜집니다.",
         "imageInputGenaiOnly": "OpenAI 호환 프로토콜에서는 agy가 이미지를 업스트림으로 보내지 않으므로, 이 스위치는 Gemini 네이티브 프로토콜에서만 적용됩니다.",
@@ -566,7 +567,112 @@
         "description": "이 기능을 켜면 프록시가 요청을 전달하기 전에 사용자 입력과 시스템 프롬프트에 포함된 개인정보(이메일 주소, 휴대전화 번호, 신분증 번호, 카드 번호, IP 주소)와 비밀 정보(API 키, 토큰, 비밀번호, 개인 키 등)를 [EMAIL], [SECRET] 같은 대체 텍스트로 바꿉니다. 끄면 요청을 그대로 전달합니다. 대체 텍스트는 지원되는 인터페이스 언어에 따라 표시됩니다. 로컬 규칙 기반 필터로, 대체된 정보는 원래 내용으로 복원할 수 없습니다. 라우팅 모드와 통합 모드에 적용되며, 직접 연결 모드에서는 요청이 CC Switch를 거치지 않으므로 필터링되지 않습니다. 모델 응답, 추론(thinking) 블록, 도구 호출 인자, 이미지는 변경하지 않습니다. 도구 실행 결과는 기본적으로 필터링하지 않으며, 아래 스위치를 켜면 필터링 대상에 포함됩니다. 127.0.0.1 같은 루프백 주소는 IP 주소 필터링 대상에서 제외됩니다. packyme/privacy-filter에서 이식했습니다.",
         "enabled": "개인정보 필터 사용",
         "filterToolResults": "도구 결과도 필터링",
-        "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요."
+        "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요.",
+        "rulesLabel": "필터 규칙",
+        "rulesSummaryDefault": "내장 규칙 사용 중(사용자 지정 규칙 없음)",
+        "rulesSummaryCustom": "활성 사용자 지정 규칙 {{customCount}}개 · 수정된 내장 규칙 {{builtinCount}}개",
+        "manageRules": "규칙 관리",
+        "placeholders": {
+          "email": "[EMAIL]",
+          "phone": "[PHONE]",
+          "idCard": "[ID_CARD]",
+          "bankCard": "[BANK_CARD]",
+          "ip": "[IP]",
+          "secret": "[SECRET]",
+          "custom": "[REDACTED]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "이메일 주소",
+            "description": "SSH 및 git 원격 대상을 제외하고 이메일 주소를 찾습니다."
+          },
+          "phone": {
+            "name": "휴대전화 번호",
+            "description": "선택적 +86 접두사가 있는 중국 본토 휴대전화 번호를 찾습니다."
+          },
+          "idCard": {
+            "name": "신분증 번호",
+            "description": "18자리 주민 신분증 번호를 찾습니다."
+          },
+          "bankCard": {
+            "name": "은행 카드 번호",
+            "description": "Luhn 검증과 BIN 접두사 또는 카드 문맥을 충족하는 13–19자리 숫자를 찾습니다."
+          },
+          "ip": {
+            "name": "IPv4 주소",
+            "description": "루프백, 미지정, 브로드캐스트 주소를 제외하고 IPv4 주소를 찾습니다."
+          },
+          "contextSecret": {
+            "name": "문맥 기반 비밀 정보",
+            "description": "password, token, secret, api_key 등의 키워드 뒤에 할당된 값을 가립니다."
+          },
+          "highEntropy": {
+            "name": "고엔트로피 토큰",
+            "description": "무작위 자격 증명으로 보이는 긴 고엔트로피 문자열을 가립니다."
+          }
+        },
+        "editor": {
+          "title": "개인정보 필터 규칙",
+          "tabsLabel": "규칙 섹션",
+          "tabCustom": "사용자 지정 규칙",
+          "tabBuiltin": "내장 규칙",
+          "addRule": "규칙 추가",
+          "addFirstRule": "첫 규칙 추가",
+          "resetAllBuiltin": "모두 기본값으로 복원",
+          "customHint": "일치 구간이 겹치면 사용자 지정 규칙이 내장 규칙보다 우선합니다. 대체 텍스트를 비워 두면 기본 대체 텍스트를 사용합니다. 프로젝트나 폴더 이름을 키워드로 등록하면 시스템 프롬프트의 작업 디렉터리 경로(예: /Users/me/[REDACTED]/src)도 함께 바뀌어 파일 탐색에 영향을 줄 수 있습니다.",
+          "emptyTitle": "사용자 지정 규칙이 없습니다",
+          "emptyDescription": "민감한 프로젝트 이름용 키워드나 비정형 토큰용 정규식을 추가하세요.",
+          "toggleCustomRule": "사용자 지정 규칙 {{name}} 사용",
+          "matchTypeLabel": "일치 방식",
+          "matchKeyword": "키워드",
+          "matchRegex": "정규식",
+          "ruleNameLabel": "규칙 메모",
+          "ruleNamePlaceholder": "메모(선택 사항)",
+          "caseInsensitive": "대소문자 무시",
+          "regexHelpTitle": "정규식 구문",
+          "regexHelpBody": "Rust regex 구문을 사용합니다(전방/후방 탐색 미지원). 대소문자 무시는 (?i)를 사용하세요. 캡처 그룹 (...)이 비어 있지 않게 일치하면 첫 번째 비어 있지 않은 그룹만 바꿉니다.",
+          "deleteRule": "규칙 삭제",
+          "keywordLabel": "키워드(문자열 일치)",
+          "keywordPlaceholder": "예: ProjectPhoenix",
+          "regexLabel": "정규식",
+          "regexPlaceholder": "예: CORP-[A-Z0-9]{8} 또는 key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "대체 텍스트",
+          "defaultPlaceholderHint": "기본값: {{placeholder}}",
+          "patternEmpty": "패턴은 비워 둘 수 없습니다",
+          "errorRegexMatchesEmpty": "빈 문자열과 일치하는 정규식은 사용할 수 없습니다",
+          "errorInvalidRegex": "잘못된 정규식: {{detail}}",
+          "errorUnknownBuiltin": "알 수 없는 내장 규칙 ID입니다",
+          "searchPlaceholder": "내장 규칙, 정규식, 키워드 검색...",
+          "clearSearch": "검색 지우기",
+          "categoryLabel": "규칙 분류",
+          "categoryAll": "전체",
+          "categoryPii": "개인정보",
+          "categorySecret": "휴리스틱",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "규칙 상태",
+          "statusAll": "전체",
+          "statusModified": "수정됨 ({{count}})",
+          "loadingBuiltins": "내장 규칙을 불러오는 중...",
+          "noMatchingBuiltins": "현재 필터와 일치하는 내장 규칙이 없습니다.",
+          "badgeModified": "수정됨",
+          "badgeDisabled": "비활성",
+          "resetRule": "기본값으로 복원",
+          "editRule": "규칙 편집",
+          "collapseRule": "편집 닫기",
+          "keywordsHint": "사전 필터 키워드: {{keywords}}",
+          "previewTitle": "테스트 미리보기",
+          "previewChecking": "확인 중...",
+          "previewHits": "{{count}}개 대체",
+          "previewErrors": "오류 {{count}}개",
+          "previewInputLabel": "샘플 입력",
+          "previewInputPlaceholder": "현재 규칙으로 어떻게 가려지는지 확인할 텍스트를 입력하세요...",
+          "previewOutputLabel": "대체 결과",
+          "previewOutputPlaceholder": "미리보기가 여기에 표시됩니다",
+          "saveSuccess": "개인정보 필터 규칙을 저장했습니다",
+          "discardTitle": "저장하지 않은 변경 사항을 버릴까요?",
+          "discardMessage": "개인정보 필터 규칙의 변경 사항이 아직 저장되지 않았습니다.",
+          "discardConfirm": "변경 사항 버리기"
+        }
       },
       "optimizer": {
         "title": "Bedrock 요청 최적화",
@@ -1166,7 +1272,7 @@
     "restartFailed": "애플리케이션을 다시 시작하지 못했습니다. 수동으로 닫았다가 다시 열어보세요.",
     "devModeRestartHint": "개발자 모드: 자동 다시 시작이 지원되지 않습니다. 애플리케이션을 수동으로 다시 시작하세요.",
     "globalProxy": {
-      "hint": "모든 요청(API, 스킬 다운로드 등)을 프록시합니다. 로컬 라우팅이 활성화되면 앱 트래픽도 이 프록시를 통해 라우팅됩니다. 직접 연결하려면 비워 두세요.",
+      "hint": "모든 요청(API, 스킬 다운로드 등)을 프록시합니다. 로컬 라우팅이 활성화되면 앱 트래픽도 이 프록시를 통해 라우팅됩니다. 비워 두면 시스템의 HTTP(S) 프록시를 따르고, 없으면 직접 연결합니다. 시스템에서 SOCKS 또는 자동 프록시(PAC)만 사용하는 경우 여기에 HTTP(S) 프록시 주소를 입력하세요.",
       "username": "사용자 이름(선택 사항)",
       "password": "비밀번호(선택 사항)",
       "test": "연결 테스트",
@@ -1871,6 +1977,7 @@
       "modelflare": "Modelflare는 안정적이고 저렴한 AI 모델 게이트웨이입니다. API 키 하나로 GPT, Claude, Gemini, Grok 등 주요 모델을 사용할 수 있습니다. CC Switch 사용자 전용: 첫 충전 시 \"CCSWITCH\" 코드를 사용하면 10% 할인을 받을 수 있습니다!",
       "layso": "LAYSO AI는 안정성과 가성비가 뛰어난 AI API 제공업체로 100개 이상의 주요 모델을 지원합니다. GPT는 최저 0.025배 배율, 중국 모델은 공식 가격의 25%부터이며, GPT 컨텍스트에 추가 2배 과금이 없습니다. CC Switch 사용자 전용 프로모션 코드 \"ccswitch\"로 신규 사용자는 첫 충전 시 10% 할인을 받을 수 있습니다!",
       "modelgo": "첫 충전 시 최대 $25 보너스, DeepSeek V4.1 Flash 1214 50% 할인",
+      "wahoai": "WahoAI는 Claude Code, Codex, Gemini CLI를 지원합니다. 같은 모델의 가격을 채널별로 비교해 선택할 수 있고, 채널을 바꿔도 API 키는 그대로 사용합니다. CC Switch 전용 링크로 가입하면 개인 계정 첫 충전 시 10% 할인을 받으며, 코드는 충전 페이지에 자동으로 입력됩니다. 2027년 1월 27일 17:29(UTC+8)까지.",
       "alltokens": "AllTokens는 모든 AI 호출을 안정적이고 진실되고 신뢰할 수 있게 만드는 것을 목표로 안정성과 정직성을 기반으로 구축되었습니다. 신뢰할 수 있는 서비스, 투명한 청구, GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi 및 기타 주요 모델을 위한 단일 플랫폼과 종량제 가격 책정 및 지출 한도가 적용됩니다. 가입 시 무료 평가판 크레딧 1달러를 받으세요!",
       "alltokens_si": "AllTokens SI는 안정성과 정직성을 바탕으로 구축되었으며 기업용 AI 토큰 릴레이 및 팀 협업 플랫폼입니다. 구성원, 키, 사용량 및 잔액은 모두 하나의 회사 콘솔에 있으며 명확한 권한과 지출 한도를 통해 팀 사용량을 추적하고 제어할 수 있습니다.",
       "openmodel": "OpenModel은 지원되는 모델 전반에 걸쳐 Codex의 경우 최대 90%, Claude Code의 경우 최대 60%의 클라이언트별 할인을 제공합니다. 이 링크를 통해 등록하고 프로모션 코드 \"cc-switch\"를 사용하는 CC Switch 사용자는 첫 충전 시 10% 할인을 받습니다!",
@@ -2767,6 +2874,12 @@
       "on": "켜짐",
       "off": "꺼짐",
       "editLogging": "‘요청 사용량 기록’ 변경",
+      "grokDesktopTitle": "Grok Build Desktop 사용량",
+      "grokDesktopHelpTitle": "데스크톱 앱 사용량은 어떻게 기록되나요?",
+      "grokDesktopHelp": "CC Switch가 ~/.cursor/hooks.json에 hook을 하나 추가해 매 턴이 끝날 때 모델과 토큰 수를 기록하고, 하위 에이전트 사용량은 데스크톱 앱의 로그에서 읽습니다. 대화 내용은 기록하지 않습니다. 직접 만든 hook에는 영향이 없으며, 끄면 이 hook은 삭제됩니다.",
+      "grokDesktopNote": "켠 시점부터 집계합니다. 하위 에이전트 사용량은 일부 빠질 수 있으며, 직접 등록한 API 키로 실행된 하위 에이전트는 집계되지 않습니다.",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 형식을 인식할 수 없어 파일을 변경하지 않았습니다. 데스크톱 앱 사용량을 기록할 수 없습니다.",
+      "grokDesktopFailed": "설정을 변경하지 못했습니다: {{error}}",
       "codexHelpTitle": "Codex 사용량 유지관리란?",
       "lastSynced": "마지막 동기화: {{time}}"
     },
@@ -2935,6 +3048,7 @@
       "piSseUnsupported": "Pi는 SSE 방식의 MCP 서버를 지원하지 않습니다. 대신 HTTP(Streamable HTTP)를 사용하세요.",
       "piInvalidName": "Pi MCP 서버 이름에는 영문자, 숫자, _ 및 -만 사용할 수 있습니다: {{id}}",
       "piNameConflict": "Pi는 -와 _만 다른 서버 이름을 같은 이름으로 처리합니다. {{id}}이(가) 기존 {{other}}와(과) 충돌합니다.",
+      "agySseUnsupported": "Antigravity는 SSE 방식의 MCP 서버를 지원하지 않습니다. 대신 HTTP(Streamable HTTP)를 사용하세요.",
       "saveFailed": "저장 실패"
     },
     "presets": {
@@ -4018,7 +4132,6 @@
     "installDownload": "공식 문서",
     "installManagerMissing": "PATH에서 {{manager}} 또는 런타임을 찾을 수 없습니다",
     "installAlreadyInstalled": "설치됨",
-    "installedFromOfficialClient": "공식 클라이언트",
     "installDownloadChina": "중국 본토 사이트",
     "installDownloadGlobal": "국제 사이트",
     "installWslDetectionHint": "WSL을 선택하면 Linux 명령이 표시됩니다. WSL에서 도구를 감지하려면 설정에서 이 도구의 WSL 구성 디렉터리를 지정하세요.",
@@ -4038,7 +4151,7 @@
     "visibleHelp": "끄면 CC Switch가 이 앱을 더 이상 관리하지 않습니다. 앱이 사이드바, 트레이 메뉴, MCP / 스킬의 앱 열, 프롬프트 및 세션의 앱 선택기에 표시되지 않으며, CC Switch가 해당 앱의 설정 파일을 읽거나 쓰지 않고 세션 사용량도 가져오지 않습니다. 공급자와 MCP 서버 등의 데이터는 그대로 남고 앱 자체 설정 파일도 변경되지 않습니다. 다시 켜면 동기화가 재개됩니다. 라우팅 모드인 앱은 먼저 직접 연결로 되돌립니다.",
     "desktopHelp": "설치를 눌러 Claude Desktop에서 사용할 수 있는 설치 방법을 확인하세요. CC Switch는 설정 파일을 통해 연결합니다.",
     "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
-    "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
+    "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "grokBuildDesktopHelp": "Grok Build Desktop은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. 사이드바에서는 Grok Build CLI와 같은 Grok Build 항목을 함께 사용하며, 표시 여부는 위의 Grok Build 행 스위치로 정합니다. 로그인 계정은 인증 센터에서 전환할 수 있고, 공급자에서 동기화를 켜면 URL과 API 키도 기록됩니다. MCP와 플러그인도 함께 동기화되며, 스킬은 CLI와 함께 사용합니다. 설치 프로그램으로 설치하지 않은 경우 '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
@@ -4077,6 +4190,7 @@
     "installSourceUnknown": "설치 출처 알 수 없음",
     "desktopInstallation": "데스크톱 앱",
     "detectedInstalled": "설치됨",
+    "bundledCli": "내장 CLI",
     "bundledCliVersion": "내장 CLI {{version}}",
     "updateNeedsNode": "새 버전 {{version}}에는 Node {{required}}가 필요하지만 이 설치는 Node {{current}}을(를) 사용합니다. 먼저 Node를 업그레이드하세요.",
     "toolQueued": "대기 중, 다른 앱의 작업이 끝나기를 기다리는 중입니다",
@@ -4348,6 +4462,7 @@
     "failoverHelp": "각 앱의 제한 시간, 재시도 및 서킷 브레이커를 설정합니다. 대기열은 각 앱의 라우팅 탭에서 관리합니다."
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{label}} {{value}}% 남음",
     "tierUsedUp": "{{label}} 소진됨",
@@ -4506,6 +4621,7 @@
     "deleteBodyApps": "이렇게 하면 CC Switch 및 {{apps}}의 설정 파일에서 제거됩니다. 이 작업은 취소할 수 없습니다.",
     "deleteBody": "이렇게 하면 CC Switch에서 제거됩니다. 이 작업은 취소할 수 없습니다.",
     "toast": {
+      "authIgnored": "{{app}}에서는 일부 인증 필드를 무시합니다: {{ids}}",
       "written": "{{app}}에 저장했습니다",
       "rowAllOn": "모든 앱 {{count}}개에서 {{id}} 활성화를 완료했습니다.",
       "rowAllOff": "모든 앱에서 {{id}} 비활성화를 완료했습니다.",
@@ -4623,6 +4739,8 @@
       "sseAsHttpBody": "{{apps}}에서는 stdio와 HTTP(Streamable HTTP)만 지원하므로 이 주소에 HTTP 방식으로 연결합니다. 서버가 SSE만 지원하면 연결할 수 없습니다. 서버가 Streamable HTTP도 지원한다면 HTTP를 선택하는 것이 좋습니다.",
       "sseRejectedTitle": "{{apps}}에서 SSE를 지원하지 않습니다",
       "sseRejectedBody": "이 앱들은 stdio와 HTTP(Streamable HTTP)만 지원하므로 SSE 설정은 해당 앱에 저장할 수 없습니다. HTTP를 선택하거나 해당 앱의 선택을 해제하세요.",
+      "authIgnoredTitle": "{{apps}}에서는 일부 인증 필드를 무시합니다",
+      "authIgnoredBody": "{{fields}} 필드는 해당 앱에서 사용되지 않으며, 나머지 설정은 그대로 저장됩니다. 서버에 인증이 필요하면 앱에서 로그인하거나 정적 headers를 설정하세요.",
       "meta": "설명 및 링크",
       "metaHint": "표시 이름, 설명, 태그, 홈페이지, 문서",
       "displayName": "표시 이름",

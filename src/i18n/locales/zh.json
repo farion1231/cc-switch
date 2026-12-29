@@ -272,7 +272,8 @@
         "displayName": "显示名",
         "limitsHelp": "agy 只认得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必须填上下文窗口，否则一对话就报错；只填上下文时输出只给 4096 tokens。填输出上限要同时填上下文窗口，上下文至少是输出的 2 倍。从列表选模型时会自动补上已知的值。",
         "effortVariants": "思考等级",
-        "effortVariantsHelp": "选了哪些档位，agy 的模型菜单里就能切换哪些思考强度。路由和聚合模式下都生效；直连时只有 Gemini 4（Argon、Carbon、Hydrogen、Neon）生效，其中 xhigh 仅限 Gemini 原生协议下的 Hydrogen 和 Neon，max 不可用。从列表选模型时会自动填好。",
+        "effortVariantsHelp": "选了哪些档位，agy 的模型菜单里就能切换哪些思考强度。路由和聚合模式下都生效；直连时仅支持 Gemini 4（Argon、Carbon、Hydrogen、Neon）、gemini-helium 和 gemini-3.8-flash。xhigh 仅限 Gemini 原生协议下的 Hydrogen、Neon 和 Helium，max 不可用。从列表选模型时会自动填好。",
+        "effortHeliumIdHint": "直连时，请使用 gemini-helium 才能切换思考等级。",
         "imageInput": "支持图片输入",
         "imageInputHelp": "agy 只让模型 ID 里含 gemini、claude、gpt 的模型读图片，其余模型读图会报「当前模型不支持」。上游模型能看图就打开它；从列表选模型时，已知能看图的会自动打开。",
         "imageInputGenaiOnly": "OpenAI 兼容协议下 agy 不把图片发给上游，这个开关只在 Gemini 原生协议下生效。",
@@ -566,7 +567,112 @@
         "description": "开启后，代理转发请求前会把用户输入和系统提示中的个人信息（邮箱、手机号、身份证、银行卡、IP）和密钥（API Key、Token、密码、私钥等）替换为 [邮箱]、[密钥] 等占位符；关闭后请求原样转发。占位符跟随界面语言。本地规则匹配，替换不可逆，作用于路由和聚合模式；直连模式下请求不经过 CC Switch，不会被过滤。模型回复、思考块、工具调用参数和图片不受影响；工具结果默认不处理，可用下方子开关开启。回环地址（如 127.0.0.1）不算 IP。移植自 packyme/privacy-filter。",
         "enabled": "启用隐私过滤",
         "filterToolResults": "同时过滤工具结果",
-        "filterToolResultsDescription": "文件内容、命令输出等工具结果也会被替换。模型只能看到占位符：Edit / apply_patch 可能因对不上原文而失败，整文件重写时占位符可能被写回你的真实文件。请确认能接受后再开启。"
+        "filterToolResultsDescription": "文件内容、命令输出等工具结果也会被替换。模型只能看到占位符：Edit / apply_patch 可能因对不上原文而失败，整文件重写时占位符可能被写回你的真实文件。请确认能接受后再开启。",
+        "rulesLabel": "过滤规则",
+        "rulesSummaryDefault": "使用内置规则（暂无自定义规则）",
+        "rulesSummaryCustom": "{{customCount}} 条已启用自定义规则 · {{builtinCount}} 条已修改内置规则",
+        "manageRules": "管理规则",
+        "placeholders": {
+          "email": "[邮箱]",
+          "phone": "[电话]",
+          "idCard": "[身份证]",
+          "bankCard": "[银行卡]",
+          "ip": "[IP]",
+          "secret": "[密钥]",
+          "custom": "[已脱敏]"
+        },
+        "builtinRules": {
+          "email": {
+            "name": "电子邮箱",
+            "description": "匹配邮箱地址，自动跳过 SSH 和 git 远程地址。"
+          },
+          "phone": {
+            "name": "手机号码",
+            "description": "匹配中国大陆手机号（支持可选 +86 前缀）。"
+          },
+          "idCard": {
+            "name": "身份证号",
+            "description": "匹配 18 位居民身份证号码。"
+          },
+          "bankCard": {
+            "name": "银行卡号",
+            "description": "匹配 13–19 位数字，经 Luhn 校验且需符合卡组织前缀或卡号上下文。"
+          },
+          "ip": {
+            "name": "IPv4 地址",
+            "description": "匹配 IPv4 地址，跳过回环、未指定和广播地址。"
+          },
+          "contextSecret": {
+            "name": "上下文口令",
+            "description": "脱敏密码、口令、密钥、password、token、api_key 等赋值后的值。"
+          },
+          "highEntropy": {
+            "name": "高熵令牌",
+            "description": "兜底脱敏疑似随机密钥的长高熵字符串。"
+          }
+        },
+        "editor": {
+          "title": "隐私过滤规则",
+          "tabsLabel": "规则分组",
+          "tabCustom": "自定义规则",
+          "tabBuiltin": "内置规则",
+          "addRule": "添加规则",
+          "addFirstRule": "添加第一条规则",
+          "resetAllBuiltin": "全部恢复默认",
+          "customHint": "命中位置重叠时，自定义规则优先于内置规则；占位符留空则使用当前语言对应的默认占位符。注意：若将项目名或目录名设为关键词，系统提示中的工作目录路径（如 /Users/me/[已脱敏]/src）也会被一并替换，可能影响模型按路径查找文件。",
+          "emptyTitle": "暂无自定义规则",
+          "emptyDescription": "可添加关键词用于保护敏感项目名称，或添加正则匹配非常规格式密钥。",
+          "toggleCustomRule": "启用自定义规则 {{name}}",
+          "matchTypeLabel": "匹配方式",
+          "matchKeyword": "关键词",
+          "matchRegex": "正则",
+          "ruleNameLabel": "规则备注",
+          "ruleNamePlaceholder": "备注（可选）",
+          "caseInsensitive": "忽略大小写",
+          "regexHelpTitle": "正则语法说明",
+          "regexHelpBody": "使用 Rust regex 语法（不支持前后向断言）。可用 (?i) 忽略大小写；若包含捕获组 (...) 且匹配非空内容，将仅替换第一个非空捕获组。",
+          "deleteRule": "删除规则",
+          "keywordLabel": "关键词（按原文匹配）",
+          "keywordPlaceholder": "例如：ProjectPhoenix",
+          "regexLabel": "正则表达式",
+          "regexPlaceholder": "例如：CORP-[A-Z0-9]{8} 或 key=([A-Za-z0-9_-]+)",
+          "replacementLabel": "替换占位符",
+          "defaultPlaceholderHint": "默认：{{placeholder}}",
+          "patternEmpty": "匹配内容不能为空",
+          "errorRegexMatchesEmpty": "正则表达式不能匹配空文本",
+          "errorInvalidRegex": "无效的正则表达式：{{detail}}",
+          "errorUnknownBuiltin": "未知的内置规则 ID",
+          "searchPlaceholder": "搜索内置规则、正则或关键词...",
+          "clearSearch": "清除搜索",
+          "categoryLabel": "规则分类",
+          "categoryAll": "全部",
+          "categoryPii": "个人信息",
+          "categorySecret": "通用密钥",
+          "categoryGitleaks": "Gitleaks",
+          "statusLabel": "规则状态",
+          "statusAll": "全部",
+          "statusModified": "已修改 ({{count}})",
+          "loadingBuiltins": "正在加载内置规则...",
+          "noMatchingBuiltins": "没有符合当前筛选条件的内置规则。",
+          "badgeModified": "已修改",
+          "badgeDisabled": "已停用",
+          "resetRule": "恢复默认",
+          "editRule": "编辑规则",
+          "collapseRule": "收起编辑",
+          "keywordsHint": "预筛关键词：{{keywords}}",
+          "previewTitle": "测试预览",
+          "previewChecking": "校验中...",
+          "previewHits": "命中 {{count}} 处",
+          "previewErrors": "{{count}} 处错误",
+          "previewInputLabel": "测试文本",
+          "previewInputPlaceholder": "输入或粘贴示例文本，实时查看当前规则的脱敏结果...",
+          "previewOutputLabel": "脱敏结果",
+          "previewOutputPlaceholder": "脱敏预览将显示在这里",
+          "saveSuccess": "隐私过滤规则已保存",
+          "discardTitle": "放弃未保存的修改？",
+          "discardMessage": "你对隐私过滤规则的修改尚未保存。",
+          "discardConfirm": "放弃修改"
+        }
       },
       "optimizer": {
         "title": "Bedrock 请求优化器",
@@ -1166,7 +1272,7 @@
     "restartFailed": "应用重启失败，请手动关闭后重新打开。",
     "devModeRestartHint": "开发模式下不支持自动重启，请手动重新启动应用。",
     "globalProxy": {
-      "hint": "代理所有请求（API、Skills 下载等）。开启本地路由时，应用的请求也会经过此代理。留空表示直连。",
+      "hint": "代理所有请求（API、Skills 下载等）。开启本地路由时，应用的请求也会经过此代理。留空时跟随系统的 HTTP(S) 代理，系统没开代理则直连；系统只开了 SOCKS 或自动代理（PAC）时，请在这里填写 HTTP(S) 代理地址。",
       "username": "用户名（可选）",
       "password": "密码（可选）",
       "test": "测试连接",
@@ -1871,6 +1977,7 @@
       "modelflare": "Modelflare 是稳定、低成本的 AI 模型网关，一个 Key 即可调用 GPT、Claude、Gemini、Grok 等主流模型。CC Switch 用户专享福利：首次充值使用优惠码 \"CCSWITCH\" 可享 9 折优惠！",
       "layso": "LAYSO AI 高稳定、高性价比 AI API 服务商，支持 100+ 主流模型，GPT 最低 0.025x 倍率，国产模型 2.5 折起，GPT 上下文无额外双倍计费。CC Switch 用户专属优惠码 \"ccswitch\"，新用户首充享 9 折优惠！",
       "modelgo": "首充最高赠 25 美元，享 5 折 DeepSeek V4.1 Flash 1214",
+      "wahoai": "WahoAI 支持 Claude Code、Codex 和 Gemini CLI。同一模型可比价选渠道，换渠道不用换 API Key。通过 CC Switch 专属链接注册，个人账户首充 9 折，充值页自动填码。活动截至 2027 年 1 月 27 日 17:29（北京时间）。",
       "alltokens": "AllTokens 秉持「稳定为基，真实为本」，致力于让每一次 AI 调用都稳定、真实、值得托付：服务可靠、计费透明，一个平台接入 GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi 等主流模型，按量计费、支持配额上限。注册即送 1 美元体验金！",
       "alltokens_si": "AllTokens SI 秉持「稳定为基，真实为本」，是专为企业打造的 AI Token 中转与团队协作平台：成员、密钥、用量与余额统一纳入企业控制台，以清晰的权限与额度配置，让团队协作有据可查、安心可控。",
       "openmodel": "OpenModel 为 Codex 和 Claude Code 提供客户端专属折扣，所支持的模型通过 Codex 调用最高优惠 90%、通过 Claude Code 调用最高优惠 60%。CC Switch 用户通过此链接注册并使用优惠码 \"cc-switch\"，即可享受首次充值九折优惠！",
@@ -2772,6 +2879,12 @@
       "on": "已开启",
       "off": "已关闭",
       "editLogging": "修改「记录请求用量」",
+      "grokDesktopTitle": "Grok Build Desktop 用量",
+      "grokDesktopHelpTitle": "怎么记录桌面版的用量",
+      "grokDesktopHelp": "CC Switch 会在 ~/.cursor/hooks.json 里加一条 hook，每轮对话结束时记下模型和 token 数；子代理的用量从桌面版的日志里读。都不记对话内容。你自己的 hook 不受影响，关闭后这一条会删掉。",
+      "grokDesktopNote": "从开启后开始统计。子代理的用量可能不全，用自带 Key 跑的子代理统计不到",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 的格式无法识别，没有改动它，桌面版的用量暂时记不到",
+      "grokDesktopFailed": "没有改成功：{{error}}",
       "codexHelpTitle": "Codex 用量维护做什么",
       "lastSynced": "上次同步：{{time}}"
     },
@@ -2935,6 +3048,7 @@
       "piSseUnsupported": "Pi 不支持 SSE 连接方式的 MCP 服务器，请改用 HTTP（streamable HTTP）",
       "piInvalidName": "Pi 的 MCP 服务器名只能包含字母、数字、_ 和 -：{{id}}",
       "piNameConflict": "Pi 把只差 - 和 _ 的服务器名视为同一个：{{id}} 与已有的 {{other}} 冲突",
+      "agySseUnsupported": "Antigravity 不支持 SSE 连接方式的 MCP 服务器，请改用 HTTP（streamable HTTP）",
       "saveFailed": "保存失败"
     },
     "presets": {
@@ -4018,7 +4132,6 @@
     "installDownload": "官方文档",
     "installManagerMissing": "{{manager}} 或其运行环境未在 PATH 中找到",
     "installAlreadyInstalled": "已安装",
-    "installedFromOfficialClient": "官方客户端",
     "installDownloadChina": "国内站",
     "installDownloadGlobal": "国际站",
     "installWslDetectionHint": "选择 WSL 会显示 Linux 安装命令。要让 CC Switch 在 WSL 中检测此工具，请在设置中选择对应的 WSL 配置目录。",
@@ -4038,7 +4151,7 @@
     "visibleHelp": "关掉后，CC Switch 不再管这个应用：它不再出现在侧栏、托盘菜单、MCP / Skills 的应用列，以及提示词和会话的应用下拉里，CC Switch 也不再读写它的配置文件、不再导入它的会话用量。已有的供应商、MCP 等数据都留着，它自己的配置文件保持原样；重新打开后恢复同步。在路由模式的应用会先切回直连。",
     "desktopHelp": "点击“安装”查看 Claude Desktop 的可用安装方式。CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
-    "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
+    "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "grokBuildDesktopHelp": "Grok Build Desktop 会自行更新，不能在这里安装或卸载；它和 Grok Build CLI 在侧栏共用同一个 Grok Build 入口，是否显示由上方 Grok Build 一行的开关控制。可以在授权中心切换它的登录账号，也可以在供应商里打开同步，把地址和 API Key 写进去；MCP 和插件会一起同步，Skills 和 CLI 共用一份。没有通过安装程序安装的版本可能显示「未检测到」，不影响配置。",
     "dshDesktopHelp": "DeepSeek Harness 桌面应用会自行更新（连同其自带的 dsh 命令行），不能在这里安装或卸载；它与 DeepSeek Harness CLI 共用 ~/.dsh 下的配置、MCP、Skills 和提示词，并在侧栏共用同一个 DeepSeek Harness 入口，是否显示由上方 DeepSeek Harness 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "opencodeDesktopHelp": "OpenCode 桌面应用会自行更新（连同其自带的 opencode-cli 命令行），不能在这里安装或卸载；它与 OpenCode CLI 共用 ~/.config/opencode 下的配置、MCP、Skills 和提示词，并在侧栏共用同一个 OpenCode 入口，是否显示由上方 OpenCode 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
@@ -4077,6 +4190,7 @@
     "installSourceUnknown": "来源未知",
     "desktopInstallation": "桌面应用",
     "detectedInstalled": "已安装",
+    "bundledCli": "内置 CLI",
     "bundledCliVersion": "内置 CLI {{version}}",
     "updateNeedsNode": "新版本 {{version}} 要求 Node {{required}}，这处安装用的是 Node {{current}}，需要先升级 Node。",
     "toolQueued": "排队中，等前一个应用完成",
@@ -4348,6 +4462,7 @@
     "failoverHelp": "这里调各应用的超时、重试和熔断。队列在各应用页的「路由」页签里管理。"
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{labelSp}}剩余 {{value}}%",
     "tierUsedUp": "{{labelSp}}已用完",
@@ -4506,6 +4621,7 @@
     "deleteBodyApps": "会从 CC Switch 以及 {{apps}} 的配置文件里删除这一项，无法撤销。",
     "deleteBody": "会从 CC Switch 里删除这一项，无法撤销。",
     "toast": {
+      "authIgnored": "{{app}} 会忽略部分鉴权字段：{{ids}}",
       "written": "已写入 {{app}}",
       "rowAllOn": "{{id}} 已在全部 {{count}} 个应用启用",
       "rowAllOff": "{{id}} 已在所有应用关闭",
@@ -4623,6 +4739,8 @@
       "sseAsHttpBody": "{{apps}} 只支持 stdio 和 HTTP（Streamable HTTP），会把这个地址当作 HTTP 连接；服务端只支持 SSE 时会连不上。服务端也提供 Streamable HTTP 的话，建议改选 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支持 SSE",
       "sseRejectedBody": "这些应用只支持 stdio 和 HTTP（Streamable HTTP），保存时会写入失败。请改选 HTTP，或取消勾选这些应用。",
+      "authIgnoredTitle": "{{apps}} 会忽略部分鉴权字段",
+      "authIgnoredBody": "{{fields}} 在那里不会生效，其余配置照常写入。服务器需要鉴权的话，请在该应用里登录，或配置静态 headers。",
       "meta": "说明与链接",
       "metaHint": "显示名、描述、标签、主页、文档",
       "displayName": "显示名",

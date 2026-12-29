@@ -30,6 +30,7 @@ mod grok_auth;
 mod grok_config;
 pub mod grok_desktop;
 pub mod grok_desktop_byok;
+mod grok_desktop_usage;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
@@ -1382,6 +1383,7 @@ pub fn run() {
                 // Session log usage sync: 启动时同步一次，之后每 10 分钟兜底一次（防 CLI 清理旧会话
                 // 文件前漏导入）；用量页打开时由前端按所选间隔加扫
                 let db_for_session_sync = state.db.clone();
+                tauri::async_runtime::spawn_blocking(grok_desktop_usage::reconcile_logged);
                 tauri::async_runtime::spawn(async move {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 10 * 60;
 
@@ -1555,6 +1557,8 @@ pub fn run() {
             commands::set_optimizer_config,
             commands::get_privacy_filter_config,
             commands::set_privacy_filter_config,
+            commands::get_privacy_filter_builtin_rules,
+            commands::preview_privacy_filter,
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
@@ -1787,6 +1791,8 @@ pub fn run() {
             commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
+            commands::get_grok_desktop_usage_status,
+            commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
             commands::fetch_exchange_rates,

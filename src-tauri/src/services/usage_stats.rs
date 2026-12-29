@@ -613,6 +613,7 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_gemini_session' THEN 'Gemini (Session)' \
          WHEN '_opencode_session' THEN 'OpenCode (Session)' \
          WHEN '_grok_session' THEN 'Grok Build (Session)' \
+         WHEN '_grok_desktop_session' THEN 'Grok Build Desktop' \
          WHEN '_agy_session' THEN 'Antigravity (Session)' \
          WHEN '_kimi_session' THEN 'Kimi Code (Session)' \
          WHEN '_copilot_session' THEN 'Copilot CLI (Session)' \
@@ -3009,6 +3010,13 @@ fn find_direct_model_pricing_row(
     model_id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
     let cleaned = clean_model_id_for_pricing(model_id);
+    if let Some(raw) = raw_exact_pricing_model_id(model_id) {
+        if raw != cleaned {
+            if let Some(row) = conn.exact(&raw)? {
+                return Ok(Some(row));
+            }
+        }
+    }
     if is_placeholder_pricing_model(&cleaned) {
         return Ok(None);
     }
@@ -3090,6 +3098,18 @@ fn lookup_model_pricing(
         }
     }
 
+    // Volcengine / BytePlus spell version dots as dashes (`kimi-k3-2-flash`,
+    // `glm-5-4-261123`). Last, so rows stored under the dashed spelling (imported from
+    // models.dev or added by hand) keep pricing whatever they already match; exact-only,
+    // so a missing dotted row never borrows a sibling's price.
+    for candidate in &candidates {
+        if let Some(dotted) = dashed_version_dot(&candidate.model_id) {
+            if let Some(row) = conn.exact(&dotted)? {
+                return Ok(Some(row));
+            }
+        }
+    }
+
     Ok(None)
 }
 
@@ -3109,8 +3129,10 @@ fn log_pricing_scope_matches(
     .flatten()
     .any(|field| {
         model_pricing_candidates(field).iter().any(|candidate| {
+            let dotted = dashed_version_dot(&candidate.model_id);
             target_candidates.iter().any(|target| {
                 target.model_id == candidate.model_id
+                    || dotted.as_deref() == Some(target.model_id.as_str())
                     || (candidate.allow_prefix_match
                         && should_try_pricing_prefix_match(&candidate.model_id)
                         && target
@@ -3324,11 +3346,27 @@ fn query_model_pricing_prefix(
 
 fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
     let cleaned = clean_model_id_for_pricing(model_id);
+    let mut candidates = Vec::new();
+    if let Some(raw) = raw_exact_pricing_model_id(model_id) {
+        if raw != cleaned {
+            candidates.push(PricingCandidate {
+                model_id: raw.clone(),
+                allow_prefix_match: false,
+            });
+            if let Some(raw_base) = strip_reasoning_effort_suffix(&raw) {
+                if !is_placeholder_pricing_model(&raw_base) && raw_base != cleaned {
+                    candidates.push(PricingCandidate {
+                        model_id: raw_base,
+                        allow_prefix_match: false,
+                    });
+                }
+            }
+        }
+    }
     if is_placeholder_pricing_model(&cleaned) {
-        return Vec::new();
+        return candidates;
     }
 
-    let mut candidates = Vec::new();
     let mut queue = VecDeque::from([PricingCandidate {
         model_id: cleaned,
         allow_prefix_match: true,
@@ -3436,6 +3474,11 @@ pub(crate) fn codex_pricing_model(model: &str) -> String {
     let model = clean_model_id_for_pricing(model);
     let model = strip_reasoning_effort_suffix(&model).unwrap_or(model);
     strip_model_date_suffix(&model).unwrap_or(model)
+}
+
+fn raw_exact_pricing_model_id(model_id: &str) -> Option<String> {
+    let raw = model_id.trim().to_ascii_lowercase();
+    (!is_placeholder_pricing_model(&raw)).then_some(raw)
 }
 
 fn clean_model_id_for_pricing(model_id: &str) -> String {
@@ -3697,6 +3740,29 @@ fn fireworks_version_dots(model_id: &str) -> Option<String> {
         })
         .collect();
     changed.then_some(dotted)
+}
+
+/// `kimi-k3-2-flash` -> `kimi-k3.2-flash`: the first dash between a one- or two-digit
+/// major version and a single-digit minor version, so snapshot suffixes (`-0731`,
+/// `-261123`) and sizes (`-27b`) stay as they are. Skips `claude-*`, whose official IDs use
+/// dashes, and `gpt-*`, whose Codex surcharges are keyed on the dotted name: pricing the
+/// dashed one would store a cost without them, and backfill only revisits zero-cost rows.
+fn dashed_version_dot(model_id: &str) -> Option<String> {
+    if model_id.contains("claude-") || model_id.contains("gpt-") {
+        return None;
+    }
+    let bytes = model_id.as_bytes();
+    let (at, _) = model_id.match_indices('-').find(|&(at, _)| {
+        let major_digits = bytes[..at]
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        matches!(major_digits, 1 | 2)
+            && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
+            && bytes.get(at + 2).is_none_or(|b| *b == b'-')
+    })?;
+    Some(format!("{}.{}", &model_id[..at], &model_id[at + 1..]))
 }
 
 fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {

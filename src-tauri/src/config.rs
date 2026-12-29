@@ -579,7 +579,7 @@ pub fn atomic_write_private(path: &Path, data: &[u8]) -> Result<(), AppError> {
     atomic_write_with_unix_mode(path, data, Some(0o600))
 }
 
-fn atomic_write_with_unix_mode(
+pub(crate) fn atomic_write_with_unix_mode(
     path: &Path,
     data: &[u8],
     unix_mode: Option<u32>,
