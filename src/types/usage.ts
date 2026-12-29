@@ -243,10 +243,10 @@ export interface UsageRangeSelection {
  * only ever show a partial number and mislead users into reading it as the
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
- * `opencode`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`, `workbuddy`,
- * `codebuddy`, `zcode` and `qoder` have no proxy handler; their usage reaches
- * this dashboard through session importers. `openclaw` / `hermes` appear only
- * as managed apps elsewhere.
+ * `opencode`, `openclaw`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`,
+ * `workbuddy`, `codebuddy`, `zcode` and `qoder` have no proxy handler; their
+ * usage reaches this dashboard through session importers. `hermes` appears only
+ * as a managed app elsewhere.
  */
 export type AppType =
   | "claude"
@@ -254,6 +254,7 @@ export type AppType =
   | "gemini"
   | "grokbuild"
   | "opencode"
+  | "openclaw"
   | "pi"
   | "mcode"
   | "kimi"
@@ -275,6 +276,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "gemini",
   "grokbuild",
   "opencode",
+  "openclaw",
   "pi",
   "mcode",
   "kimi",

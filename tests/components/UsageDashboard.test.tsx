@@ -579,7 +579,7 @@ describe("UsageDashboard", () => {
 
   it("renders only the All chip when no usage apps are visible", async () => {
     setSettings({
-      visibleApps: onlyVisibleApps("openclaw", "hermes"),
+      visibleApps: onlyVisibleApps("hermes"),
     });
     renderDashboard();
 
