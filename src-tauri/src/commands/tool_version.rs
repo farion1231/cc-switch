@@ -596,17 +596,43 @@ fn is_grok_unified_version(local: Option<&str>) -> bool {
 }
 
 fn is_grok_unified_install(launcher: &Path, real: &Path, local: Option<&str>) -> bool {
-    if is_grok_unified_version(local) {
+    let real_norm = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let launcher_norm = launcher
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if [real_norm.as_str(), launcher_norm.as_str()]
+        .into_iter()
+        .any(|path| path.contains("/.grok/downloads/agent-host-"))
+        || real
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower == "agent-host"
+                    || lower == "agent-host.exe"
+                    || lower.starts_with("agent-host-")
+            })
+    {
         return true;
     }
-    if [launcher, real].into_iter().any(|path| {
-        path.to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase()
-            .contains("/.grok/downloads/agent-host-")
-    }) {
-        return true;
+    if real_norm.contains("/.grok/downloads/grok-")
+        || (real_norm.contains("/.grok/bin/")
+            && real
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_lowercase().starts_with("grok-")))
+    {
+        return is_grok_unified_version(local);
     }
+
+    if let Some(([major, ..], _)) = local.and_then(parse_semver) {
+        return major >= 2;
+    }
+
     [real, launcher].into_iter().any(|path| {
         let Some(parent) = path.parent() else {
             return false;
@@ -618,10 +644,18 @@ fn is_grok_unified_install(launcher: &Path, real: &Path, local: Option<&str>) ->
                 .parent()
                 .and_then(|root| root.file_name())
                 .is_some_and(|name| name.eq_ignore_ascii_case(".grok"));
-        is_grok_bin
-            && ["agent-host.version", "agent-host.exe", "agent-host"]
-                .into_iter()
-                .any(|marker| parent.join(marker).exists())
+        if !is_grok_bin {
+            return false;
+        }
+        for host_name in ["agent-host.exe", "agent-host"] {
+            let host_path = parent.join(host_name);
+            if host_path.is_file() {
+                return tool_uninstall::files_have_identical_bytes(path, &host_path);
+            }
+        }
+        std::fs::read_to_string(parent.join("agent-host.version"))
+            .ok()
+            .is_some_and(|text| is_grok_unified_version(Some(text.trim())))
     })
 }
 
@@ -3302,7 +3336,7 @@ mod tests {
         let grok_bin = temp.path().join(".grok").join("bin");
         std::fs::create_dir_all(&grok_bin).unwrap();
         let grok_exe = grok_bin.join("grok.exe");
-        std::fs::write(&grok_exe, b"MZ\x90\x00").unwrap();
+        std::fs::write(&grok_exe, b"MZ\x90\x00legacy-1.0.122").unwrap();
 
         // Stock 1.x install without agent-host markers stays on legacy npm feed.
         assert!(!is_grok_unified_install(
@@ -3328,9 +3362,41 @@ mod tests {
             &agent_host_dl,
             Some("1.0.122")
         ));
+        assert!(is_grok_unified_install(
+            &temp.path().join(".local/bin/grok"),
+            &agent_host_dl,
+            None
+        ));
 
-        // Sibling agent-host.version marker identifies unified Windows install.
+        // Sibling agent-host.version alone identifies unified install when entry info is absent.
         std::fs::write(grok_bin.join("agent-host.version"), "2.0.31\n").unwrap();
+        assert!(is_grok_unified_install(&grok_exe, &grok_exe, None));
+
+        // Coexisting sibling agent-host markers must not misroute a known 1.x entry.
+        let agent_host_exe = grok_bin.join("agent-host.exe");
+        std::fs::write(&agent_host_exe, b"MZ\x90\x00unified-2.0.31").unwrap();
+        assert!(!is_grok_unified_install(
+            &grok_exe,
+            &grok_exe,
+            Some("1.0.122")
+        ));
+        // Even without local version, non-matching bytes next to agent-host.exe stay on legacy.
+        assert!(!is_grok_unified_install(&grok_exe, &grok_exe, None));
+        // Legacy explicit target paths stay on legacy even with agent-host.version beside bin/grok.
+        let legacy_dl = temp
+            .path()
+            .join(".grok")
+            .join("downloads")
+            .join("grok-macos-aarch64");
+        assert!(!is_grok_unified_install(&grok_exe, &legacy_dl, None));
+        assert!(!is_grok_unified_install(
+            &grok_exe,
+            &grok_bin.join("grok-1.0.122"),
+            None
+        ));
+
+        // Matching bytes with sibling agent-host.exe identifies a unified Windows copy.
+        std::fs::write(&grok_exe, b"MZ\x90\x00unified-2.0.31").unwrap();
         assert!(is_grok_unified_install(&grok_exe, &grok_exe, None));
     }
 }

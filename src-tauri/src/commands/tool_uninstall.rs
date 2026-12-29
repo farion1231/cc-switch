@@ -519,26 +519,16 @@ const GROK_PLATFORMS: [&str; 6] = [
 ];
 
 /// Names the official Grok installer writes: legacy `bin/grok`, `bin/grok-<version>` (0.2.112+),
-/// `downloads/grok-<platform>`, `downloads/grok-<version>-<platform>`, and unified
-/// `bin/{agent-host,agent,gork}[.exe]` plus `downloads/agent-host-<version>-<platform>[.exe]`.
+/// `downloads/grok-<platform>`, `downloads/grok-<version>-<platform>`, and unified versioned
+/// downloads `downloads/agent-host-<version>-<platform>[.exe]`. Bare `agent-host`, `agent`, and
+/// `gork` files in `bin/` are only accepted after ownership verification in `grok_installer_files`.
 fn is_grok_binary_name(dir: &str, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let Some(rest) = name
         .strip_prefix("grok-")
         .or_else(|| name.strip_prefix("agent-host-"))
     else {
-        return dir == "bin"
-            && matches!(
-                name.as_str(),
-                "grok"
-                    | "grok.exe"
-                    | "agent-host"
-                    | "agent-host.exe"
-                    | "agent"
-                    | "agent.exe"
-                    | "gork"
-                    | "gork.exe"
-            );
+        return dir == "bin" && matches!(name.as_str(), "grok" | "grok.exe");
     };
     match dir {
         "bin" => is_grok_version(rest.strip_suffix(".exe").unwrap_or(rest)),
@@ -551,6 +541,69 @@ fn is_grok_binary_name(dir: &str, name: &str) -> bool {
         }),
         _ => false,
     }
+}
+
+pub(super) fn files_have_identical_bytes(left: &Path, right: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(left_meta), Ok(right_meta)) = (std::fs::metadata(left), std::fs::metadata(right))
+    else {
+        return false;
+    };
+    if !left_meta.is_file() || !right_meta.is_file() || left_meta.len() != right_meta.len() {
+        return false;
+    }
+    let (Ok(mut left_file), Ok(mut right_file)) =
+        (std::fs::File::open(left), std::fs::File::open(right))
+    else {
+        return false;
+    };
+    let mut left_buf = [0u8; 8192];
+    let mut right_buf = [0u8; 8192];
+    loop {
+        let n = match left_file.read(&mut left_buf) {
+            Ok(0) => return matches!(right_file.read(&mut right_buf), Ok(0)),
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if right_file.read_exact(&mut right_buf[..n]).is_err() || left_buf[..n] != right_buf[..n] {
+            return false;
+        }
+    }
+}
+
+fn grok_stamp_matches(stamp: &serde_json::Value, len: u64, secs: u64, nanos: u32) -> bool {
+    stamp.get("len").and_then(|v| v.as_u64()) == Some(len)
+        && stamp.get("modified").is_some_and(|m| {
+            m.get("secs_since_epoch").and_then(|v| v.as_u64()) == Some(secs)
+                && m.get("nanos_since_epoch").and_then(|v| v.as_u64()) == Some(u64::from(nanos))
+        })
+}
+
+fn grok_channel_switch_owns_source(root: &Path, candidate: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(candidate) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(root.join("channel-switch.json")) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    if record.get("binary").and_then(|v| v.as_str()) != Some("agent-host") {
+        return false;
+    }
+    record
+        .get("copied")
+        .and_then(|c| c.get("source"))
+        .is_some_and(|source| {
+            grok_stamp_matches(source, meta.len(), dur.as_secs(), dur.subsec_nanos())
+        })
 }
 
 fn is_grok_version(version: &str) -> bool {
@@ -574,7 +627,9 @@ fn grok_native_root(real: &Path) -> Option<PathBuf> {
 /// them. Removing only the current binary would leave the others and a working `agent`.
 fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
     let mut launchers = Vec::new();
+    let mut bin_symlinks = Vec::new();
     let mut binaries = Vec::new();
+    let mut alias_files = Vec::new();
     for kind in ["bin", "downloads"] {
         let Ok(entries) = std::fs::read_dir(root.join(kind)) else {
             continue;
@@ -586,8 +641,7 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
             };
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if metadata.file_type().is_symlink() {
-                // Only installer launchers that still point at one of its binaries.
-                let launcher = kind == "bin"
+                if kind == "bin"
                     && matches!(
                         name.as_str(),
                         "grok"
@@ -598,19 +652,58 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
                             | "gork.exe"
                             | "agent-host"
                             | "agent-host.exe"
-                    );
-                if launcher
-                    && std::fs::canonicalize(&path)
-                        .is_ok_and(|target| grok_native_root(&target).as_deref() == Some(root))
+                    )
                 {
-                    launchers.push(path);
+                    bin_symlinks.push(path);
                 }
-            } else if metadata.is_file()
-                && is_grok_binary_name(kind, &name)
-                && is_native_executable(&path)
+            } else if metadata.is_file() && is_native_executable(&path) {
+                if is_grok_binary_name(kind, &name) {
+                    binaries.push(path);
+                } else if kind == "bin"
+                    && matches!(
+                        name.as_str(),
+                        "agent-host"
+                            | "agent-host.exe"
+                            | "agent"
+                            | "agent.exe"
+                            | "gork"
+                            | "gork.exe"
+                    )
+                {
+                    alias_files.push((name, path));
+                }
+            }
+        }
+    }
+    // Verify unified `agent-host` source copies first via channel-switch.json or download bytes.
+    let mut remaining_aliases = Vec::new();
+    for (name, path) in alias_files {
+        if matches!(name.as_str(), "agent-host" | "agent-host.exe") {
+            if grok_channel_switch_owns_source(root, &path)
+                || binaries
+                    .iter()
+                    .any(|binary| files_have_identical_bytes(&path, binary))
             {
                 binaries.push(path);
             }
+        } else {
+            remaining_aliases.push(path);
+        }
+    }
+    // Regular-file `agent` / `gork` aliases are only included when identical to a verified binary.
+    for path in remaining_aliases {
+        if binaries
+            .iter()
+            .any(|binary| files_have_identical_bytes(&path, binary))
+        {
+            binaries.push(path);
+        }
+    }
+    for path in bin_symlinks {
+        if std::fs::canonicalize(&path).is_ok_and(|target| {
+            grok_native_root(&target).as_deref() == Some(root) || binaries.contains(&target)
+        }) {
+            launchers.push(path);
         }
     }
     if let Some(local_bin) = root.parent().map(|home| home.join(".local").join("bin")) {
@@ -627,9 +720,9 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
                 if matches!(
                     name.as_str(),
                     "grok" | "agent" | "gork" | "agent-host" | "cursor-agent"
-                ) && std::fs::canonicalize(&path)
-                    .is_ok_and(|target| grok_native_root(&target).as_deref() == Some(root))
-                {
+                ) && std::fs::canonicalize(&path).is_ok_and(|target| {
+                    grok_native_root(&target).as_deref() == Some(root) || binaries.contains(&target)
+                }) {
                     launchers.push(path);
                 }
             }
@@ -2277,9 +2370,9 @@ mod tests {
             "downloads",
             "agent-host-2.0.31-macos-aarch64"
         ));
-        for name in [
-            "grok",
-            "grok.exe",
+        assert!(is_grok_binary_name("bin", "grok"));
+        assert!(is_grok_binary_name("bin", "grok.exe"));
+        for bare_alias in [
             "agent-host",
             "agent-host.exe",
             "agent",
@@ -2287,7 +2380,7 @@ mod tests {
             "gork",
             "gork.exe",
         ] {
-            assert!(is_grok_binary_name("bin", name), "{name}");
+            assert!(!is_grok_binary_name("bin", bare_alias), "{bare_alias}");
         }
 
         let temp = tempfile::tempdir().unwrap();
@@ -2298,14 +2391,16 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&downloads).unwrap();
 
+        let unified_bytes = b"MZ\x90\x00unified-2.0.31";
         let dl = downloads.join("agent-host-2.0.31-windows-x86_64.exe");
         let agent_host = bin.join("agent-host.exe");
         let grok = bin.join("grok.exe");
         let agent = bin.join("agent.exe");
         let gork = bin.join("gork.exe");
-        for path in [&dl, &agent_host, &grok, &agent, &gork] {
-            std::fs::write(path, b"MZ\x90\x00").unwrap();
+        for path in [&dl, &agent_host, &grok, &agent] {
+            std::fs::write(path, unified_bytes).unwrap();
         }
+        std::fs::write(&gork, b"MZ\x90\x00foreign-gork").unwrap();
         assert_eq!(grok_native_root(&dl).as_deref(), Some(root.as_path()));
         let inst = ToolInstallation {
             path: grok.to_string_lossy().into_owned(),
@@ -2313,9 +2408,67 @@ mod tests {
         };
         assert!(known_native_install("grok", &inst));
         let files = grok_installer_files(&root);
-        for expected in [&dl, &agent_host, &grok, &agent, &gork] {
+        for expected in [&dl, &agent_host, &grok, &agent] {
             assert!(files.contains(expected), "{}", expected.display());
         }
+        assert!(!files.contains(&gork));
+
+        // Once gork.exe matches the verified unified binary, it is included in cleanup.
+        std::fs::write(&gork, unified_bytes).unwrap();
+        assert!(grok_installer_files(&root).contains(&gork));
+
+        // Legacy grok.exe coexisting with unrelated same-named executables only deletes grok.exe.
+        let legacy_temp = tempfile::tempdir().unwrap();
+        let legacy_root = std::fs::canonicalize(legacy_temp.path())
+            .unwrap()
+            .join(".grok");
+        let legacy_bin = legacy_root.join("bin");
+        std::fs::create_dir_all(&legacy_bin).unwrap();
+        let legacy_grok = legacy_bin.join("grok.exe");
+        let foreign_gork = legacy_bin.join("gork.exe");
+        let foreign_agent = legacy_bin.join("agent");
+        let foreign_host = legacy_bin.join("agent-host.exe");
+        std::fs::write(&legacy_grok, b"MZ\x90\x00legacy-1.0").unwrap();
+        std::fs::write(&foreign_gork, b"MZ\x90\x00other-gork").unwrap();
+        std::fs::write(&foreign_agent, b"\x7fELFother-agent").unwrap();
+        std::fs::write(&foreign_host, b"MZ\x90\x00other-host").unwrap();
+        let legacy_inst = installation(&legacy_grok);
+        let (_plan, removals) = plan_and_removals("grok", &legacy_inst).unwrap();
+        assert_eq!(removals, vec![legacy_grok.clone()]);
+        remove_native_files(&legacy_inst, &removals).unwrap();
+        assert!(!legacy_grok.exists());
+        for kept in [&foreign_gork, &foreign_agent, &foreign_host] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+
+        // channel-switch.json source stamp verifies agent-host.exe even without downloads/.
+        let stamp_meta = std::fs::metadata(&foreign_host).unwrap();
+        let stamp_dur = stamp_meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        std::fs::write(
+            legacy_root.join("channel-switch.json"),
+            serde_json::json!({
+                "binary": "agent-host",
+                "copied": {
+                    "source": {
+                        "len": stamp_meta.len(),
+                        "modified": {
+                            "secs_since_epoch": stamp_dur.as_secs(),
+                            "nanos_since_epoch": stamp_dur.subsec_nanos()
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let stamped_files = grok_installer_files(&legacy_root);
+        assert!(stamped_files.contains(&foreign_host));
+        assert!(!stamped_files.contains(&foreign_gork));
+        assert!(!stamped_files.contains(&foreign_agent));
 
         #[cfg(unix)]
         {
