@@ -25,8 +25,6 @@ pub(super) struct CustomDetector {
     /// 忽略大小写的字面关键词规则 + 正则规则，先用 RegexSet 一遍预筛
     pattern_rules: Vec<PatternRule>,
     pattern_set: Option<RegexSet>,
-    /// 所有启用的自定义规则的非空自定义占位符（供上下文口令 / 高熵规则豁免）
-    custom_replacements: Vec<String>,
 }
 
 impl Default for CustomDetector {
@@ -42,7 +40,6 @@ impl CustomDetector {
             literal_automaton: None,
             pattern_rules: Vec::new(),
             pattern_set: None,
-            custom_replacements: Vec::new(),
         }
     }
 
@@ -50,18 +47,12 @@ impl CustomDetector {
         let mut literal_rules = Vec::new();
         let mut pattern_rules = Vec::new();
         let mut set_patterns = Vec::new();
-        let mut custom_replacements = Vec::new();
 
         for (order, rule) in rules.iter().enumerate() {
             if !rule.enabled || rule.pattern.trim().is_empty() {
                 continue;
             }
             let replacement = non_empty_replacement(&rule.replacement);
-            if let Some(ref rep) = replacement {
-                if !custom_replacements.contains(rep) {
-                    custom_replacements.push(rep.clone());
-                }
-            }
 
             match rule.match_type {
                 PrivacyRuleMatchType::Keyword if !rule.case_insensitive => {
@@ -151,12 +142,7 @@ impl CustomDetector {
             literal_automaton,
             pattern_rules,
             pattern_set,
-            custom_replacements,
         }
-    }
-
-    pub(super) fn custom_replacements(&self) -> &[String] {
-        &self.custom_replacements
     }
 
     pub(super) fn detect<'a>(
