@@ -680,6 +680,74 @@ describe("Native Qwen Token Plan", () => {
     );
   });
 
+  it.each([
+    "unchanged",
+    "rotation",
+    "restore",
+    "new login",
+    "during cancellation",
+  ])(
+    "applies a disconnect after closing only to its original account (%s)",
+    async (change) => {
+      let finish!: () => void;
+      const disconnected = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      vi.spyOn(subscriptionApi, "qwenPlanDisconnect").mockReturnValue(
+        disconnected,
+      );
+      const saved = { ...script, autoQueryInterval: 0 };
+      const { client, container } = card(usage(42), "left", true, "all", saved);
+      const key = usageKeys.script(provider.id, "claude");
+      const modal = dialog(saved, true, client);
+      await userEvent.click(
+        await screen.findByText(zh.usageScript.qwenDisconnect),
+      );
+      modal.unmount();
+
+      const next = { success: true, data: [usage(25)] };
+      if (change === "new login") {
+        vi.spyOn(subscriptionApi, "qwenPlanLogin").mockResolvedValue();
+        vi.spyOn(usageApi, "query").mockResolvedValue(next);
+        const replacement = dialog(saved, false, client);
+        await userEvent.click(
+          await screen.findByText(zh.usageScript.qwenLogin),
+        );
+        await waitFor(() => expect(client.getQueryData(key)).toEqual(next));
+        replacement.unmount();
+      } else if (change === "rotation" || change === "restore") {
+        act(() => {
+          if (change === "restore") acceptScriptGeneration(client, 1);
+          else resetScriptUsage(client, provider.id, "claude");
+          client.setQueryData(key, next);
+        });
+      }
+      const cancel = vi.spyOn(client, "cancelQueries");
+      await act(async () => {
+        finish();
+        await disconnected;
+        if (change === "during cancellation") {
+          expect(cancel).toHaveBeenCalledOnce();
+          resetScriptUsage(client, provider.id, "claude");
+          client.setQueryData(key, next);
+        }
+      });
+      if (change === "unchanged") {
+        expect(client.getQueryData(key)).toEqual({
+          success: false,
+          error: "qwenSignInRequired",
+        });
+        await waitFor(() =>
+          expect(container).toHaveTextContent(zh.usageScript.qwenLogin),
+        );
+      } else {
+        if (change !== "during cancellation")
+          expect(cancel).not.toHaveBeenCalled();
+        expect(client.getQueryData(key)).toEqual(next);
+      }
+    },
+  );
+
   it("treats auto-detected Qwen with blank credentials as the saved browser login", async () => {
     vi.spyOn(subscriptionApi, "qwenPlanDisconnect").mockResolvedValue();
     const { client } = dialog(

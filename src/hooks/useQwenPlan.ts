@@ -37,8 +37,10 @@ export function useQwenPlan(
   function beginOperation() {
     const current = ++generation.current;
     let scope = scriptUsageScope(cache, queryKey);
+    const sameBinding = () => scriptUsageScope(cache, queryKey) === scope;
     return {
       current,
+      sameBinding,
       read: (newLogin: boolean) => {
         if (!saved) return subscriptionApi.qwenPlanUsage(app, providerId);
         if (newLogin) {
@@ -61,8 +63,7 @@ export function useQwenPlan(
         return request;
       },
       isCurrent: () =>
-        generation.current === current &&
-        (!saved || scriptUsageScope(cache, queryKey) === scope),
+        generation.current === current && (!saved || sameBinding()),
     };
   }
 
@@ -136,20 +137,23 @@ export function useQwenPlan(
   }
 
   async function disconnect() {
-    const { current, isCurrent } = beginOperation();
+    const { current, isCurrent, sameBinding } = beginOperation();
     const flow = pending.current;
     setBusy(true);
     try {
       await subscriptionApi.qwenPlanDisconnect(app, providerId, flow);
-      if (!isCurrent()) return;
-      pending.current = undefined;
-      draft.current = undefined;
-      setConnected(false);
-      setPreview(undefined);
-      setError("");
-      if (saved) {
+      if (isCurrent()) {
+        pending.current = undefined;
+        draft.current = undefined;
+        setConnected(false);
+        setPreview(undefined);
+        setError("");
+      }
+      // The saved card outlives this dialog. A newer login or provider reset
+      // must supersede the disconnect before it can cancel or replace a read.
+      if (saved && sameBinding()) {
         await cache.cancelQueries({ queryKey, exact: true });
-        if (!isCurrent()) return;
+        if (!sameBinding()) return;
         cache.setQueryData(queryKey, {
           success: false,
           error: "qwenSignInRequired",
