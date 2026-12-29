@@ -1188,10 +1188,7 @@ export function useToolManagement(
               ? TOOL_NAMES.filter((tool) => {
                   const item = overviews[tool];
                   return Boolean(
-                    !item ||
-                      item.installs.length ||
-                      item.error ||
-                      item.is_wsl,
+                    !item || item.installs.length || item.error || item.is_wsl,
                   );
                 })
               : [...TOOL_NAMES];

@@ -1583,10 +1583,7 @@ mod anchored_upgrade {
         // Non-UTF-8 segment before valid segment survives merge and does not block lookup.
         let inherited = std::ffi::OsStr::from_bytes(b"/bad-\xff:/usr/bin");
         let merged = merge_path_segments_os(Some("/usr/bin::/local/bin"), inherited);
-        assert_eq!(
-            merged.as_bytes(),
-            b"/usr/bin:/local/bin:/bad-\xff"
-        );
+        assert_eq!(merged.as_bytes(), b"/usr/bin:/local/bin:/bad-\xff");
     }
 
     #[test]

@@ -1461,10 +1461,7 @@ pub(super) fn scan_cli_version_in_with_location(
                 Ok(out) => out,
                 Err(e) => {
                     silent_diagnostic.get_or_insert_with(|| {
-                        (
-                            format_probe_launch_error(&tool_path, e),
-                            resolved_entry(),
-                        )
+                        (format_probe_launch_error(&tool_path, e), resolved_entry())
                     });
                     continue;
                 }
@@ -3009,7 +3006,11 @@ pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
     let _init = HOST_ENV_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let observed_gen = {
         let state = HOST_ENV_CACHE.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(snapshot) = state.snapshot.clone().filter(|snapshot| snapshot.is_usable()) {
+        if let Some(snapshot) = state
+            .snapshot
+            .clone()
+            .filter(|snapshot| snapshot.is_usable())
+        {
             return snapshot;
         }
         state.generation
@@ -3205,7 +3206,10 @@ fn windows_pathext_list(pathext: Option<&str>) -> Vec<String> {
         } else {
             format!(".{trimmed}")
         };
-        if !exts.iter().any(|existing| existing.eq_ignore_ascii_case(&normalized)) {
+        if !exts
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&normalized))
+        {
             exts.push(normalized);
         }
     }

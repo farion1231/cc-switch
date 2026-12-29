@@ -1765,11 +1765,13 @@ fn try_get_version(tool: &str) -> (ShellProbe, Option<ResolvedPathDefault>) {
             }
         }
         Err(error) => (
-            ShellProbe::FoundButFailed(if located_volta || error.starts_with("Command timed out") {
-                error
-            } else {
-                format!("failed to launch {}: {error}", entry.launcher.display())
-            }),
+            ShellProbe::FoundButFailed(
+                if located_volta || error.starts_with("Command timed out") {
+                    error
+                } else {
+                    format!("failed to launch {}: {error}", entry.launcher.display())
+                },
+            ),
             Some(entry),
         ),
     }

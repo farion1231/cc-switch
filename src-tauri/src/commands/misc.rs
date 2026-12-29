@@ -1457,7 +1457,9 @@ fn manager_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
 fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBuf> {
     let dir = match query {
         "pnpm" => manager_env_var(vars, "PNPM_HOME").map(PathBuf::from),
-        "bun-bin" => manager_env_var(vars, "BUN_INSTALL").map(|root| PathBuf::from(root).join("bin")),
+        "bun-bin" => {
+            manager_env_var(vars, "BUN_INSTALL").map(|root| PathBuf::from(root).join("bin"))
+        }
         "npm-prefix" => manager_env_var(vars, "npm_config_prefix")
             .or_else(|| manager_env_var(vars, "NPM_CONFIG_PREFIX"))
             .map(|prefix| {
@@ -3112,100 +3114,104 @@ async fn tool_installation_reports(
     let mut reports: Vec<ToolInstallationReport> = {
         let _permit = local_probe_semaphore().acquire().await.ok();
         tokio::task::spawn_blocking(move || {
-        if install_method.is_some() || apps_listing {
-            refresh_manager_bins(
-                if matches!(
-                    install_method,
-                    Some(InstallMethod::Curl | InstallMethod::Powershell)
-                ) && requested.contains(&"openclaw")
-                {
-                    Some(InstallMethod::Npm)
-                } else {
-                    install_method
-                },
-            );
-        }
-        let tools = requested.into_iter();
-        // The Apps row already has a signed desktop installation.
-        // Independent CLI probes remain available via explicit diagnostics.
-        #[cfg(target_os = "macos")]
-        let tools = tools.filter(|&tool| {
-            !(apps_listing
-                && tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some())
-        });
-        #[cfg(not(target_os = "macos"))]
-        let _ = apps_listing;
-        #[cfg(not(target_os = "windows"))]
-        let _ = native_only;
+            if install_method.is_some() || apps_listing {
+                refresh_manager_bins(
+                    if matches!(
+                        install_method,
+                        Some(InstallMethod::Curl | InstallMethod::Powershell)
+                    ) && requested.contains(&"openclaw")
+                    {
+                        Some(InstallMethod::Npm)
+                    } else {
+                        install_method
+                    },
+                );
+            }
+            let tools = requested.into_iter();
+            // The Apps row already has a signed desktop installation.
+            // Independent CLI probes remain available via explicit diagnostics.
+            #[cfg(target_os = "macos")]
+            let tools = tools.filter(|&tool| {
+                !(apps_listing
+                    && tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some())
+            });
+            #[cfg(not(target_os = "macos"))]
+            let _ = apps_listing;
+            #[cfg(not(target_os = "windows"))]
+            let _ = native_only;
 
-        tools
-            .map(|tool| {
-                // WSL lifecycle actions resolve inside the configured distro. Windows
-                // paths cannot describe that installation or confirm its update plan.
-                #[cfg(target_os = "windows")]
-                let uses_wsl = !native_only && wsl_distro_for_tool(tool).is_some();
-                #[cfg(not(target_os = "windows"))]
-                let uses_wsl = false;
-                let installs = if uses_wsl {
-                    Vec::new()
-                } else {
-                    enumerate_tool_installations(tool)?
-                };
-                let package_version = default_install(&installs)
-                    .filter(|install| !install.runnable)
-                    .and_then(|install| {
-                        global_node_package_version(tool, Path::new(&install.path), &install.real)
-                    });
-                let update_plan = default_install(&installs)
-                    .and_then(|install| plan_selected_tool_update(tool, install));
-                let (update, needs_confirmation) = if uses_wsl {
+            tools
+                .map(|tool| {
+                    // WSL lifecycle actions resolve inside the configured distro. Windows
+                    // paths cannot describe that installation or confirm its update plan.
                     #[cfg(target_os = "windows")]
-                    let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
-                        .map_or(UpdateCommand::Unmanaged, |_| {
-                            UpdateCommand::Static(String::new())
-                        });
+                    let uses_wsl = !native_only && wsl_distro_for_tool(tool).is_some();
                     #[cfg(not(target_os = "windows"))]
-                    let cmd = UpdateCommand::Static(String::new());
-                    (cmd, false)
-                } else {
-                    plan_command_for(tool, &installs)
-                };
-                let (command, anchored, unmanaged) = if let Some(plan) = update_plan.as_ref() {
-                    (plan.command.clone(), true, false)
-                } else {
-                    match update {
-                        UpdateCommand::Anchored(command) => (command, true, false),
-                        UpdateCommand::Static(command) => (command, false, false),
-                        UpdateCommand::Unmanaged => (String::new(), false, true),
-                    }
-                };
-                let is_conflict = is_conflicting(&installs);
-                Ok(ToolInstallationReport {
-                    tool: tool.to_string(),
-                    confirmation_token: (!unmanaged
-                        && (needs_confirmation
-                            || (!apps_listing
-                                && !uses_wsl
-                                && default_install(&installs).is_some())))
-                    .then(|| update_confirmation_token(tool, &command, &installs)),
-                    installs,
-                    is_conflict,
-                    needs_confirmation,
-                    command,
-                    anchored,
-                    unmanaged,
-                    package_version,
-                    update_plan,
+                    let uses_wsl = false;
+                    let installs = if uses_wsl {
+                        Vec::new()
+                    } else {
+                        enumerate_tool_installations(tool)?
+                    };
+                    let package_version = default_install(&installs)
+                        .filter(|install| !install.runnable)
+                        .and_then(|install| {
+                            global_node_package_version(
+                                tool,
+                                Path::new(&install.path),
+                                &install.real,
+                            )
+                        });
+                    let update_plan = default_install(&installs)
+                        .and_then(|install| plan_selected_tool_update(tool, install));
+                    let (update, needs_confirmation) = if uses_wsl {
+                        #[cfg(target_os = "windows")]
+                        let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                            .map_or(UpdateCommand::Unmanaged, |_| {
+                                UpdateCommand::Static(String::new())
+                            });
+                        #[cfg(not(target_os = "windows"))]
+                        let cmd = UpdateCommand::Static(String::new());
+                        (cmd, false)
+                    } else {
+                        plan_command_for(tool, &installs)
+                    };
+                    let (command, anchored, unmanaged) = if let Some(plan) = update_plan.as_ref() {
+                        (plan.command.clone(), true, false)
+                    } else {
+                        match update {
+                            UpdateCommand::Anchored(command) => (command, true, false),
+                            UpdateCommand::Static(command) => (command, false, false),
+                            UpdateCommand::Unmanaged => (String::new(), false, true),
+                        }
+                    };
+                    let is_conflict = is_conflicting(&installs);
+                    Ok(ToolInstallationReport {
+                        tool: tool.to_string(),
+                        confirmation_token: (!unmanaged
+                            && (needs_confirmation
+                                || (!apps_listing
+                                    && !uses_wsl
+                                    && default_install(&installs).is_some())))
+                        .then(|| update_confirmation_token(tool, &command, &installs)),
+                        installs,
+                        is_conflict,
+                        needs_confirmation,
+                        command,
+                        anchored,
+                        unmanaged,
+                        package_version,
+                        update_plan,
+                    })
                 })
-            })
-            // The Apps page also loads per-tool overviews with partial paths and errors.
-            // Keep other tools' details, but fail closed for explicit action previews.
-            .filter(|report| !apps_listing || report.is_ok())
-            .collect::<Result<Vec<_>, String>>()
-    })
-    .await
-    .map_err(|e| format!("probe task join error: {e}"))??
+                // The Apps page also loads per-tool overviews with partial paths and errors.
+                // Keep other tools' details, but fail closed for explicit action previews.
+                .filter(|report| !apps_listing || report.is_ok())
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .await
+        .map_err(|e| format!("probe task join error: {e}"))??
     };
     if pin_updates {
         let client = crate::proxy::http_client::get();
@@ -3673,7 +3679,10 @@ mod tests {
         }
         let vars = vec![
             ("PNPM_HOME".to_string(), pnpm.to_string_lossy().into_owned()),
-            ("BUN_INSTALL".to_string(), bun.to_string_lossy().into_owned()),
+            (
+                "BUN_INSTALL".to_string(),
+                bun.to_string_lossy().into_owned(),
+            ),
             (
                 "npm_config_prefix".to_string(),
                 npm_prefix.to_string_lossy().into_owned(),
