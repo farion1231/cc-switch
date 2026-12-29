@@ -443,10 +443,11 @@ fn tool_env_type_and_wsl_distro(_tool: &str) -> (String, Option<String>) {
     ("unknown".to_string(), None)
 }
 
-/// 手动强刷时使宿主环境快照失效，下次探测重新捕获登录 shell / 注册表环境。
+/// 手动强刷时使宿主环境快照、包管理器目录缓存及探测结果缓存全部失效。
 #[tauri::command]
 pub fn refresh_tool_probe_env() {
-    invalidate_host_env_snapshot();
+    invalidate_tool_probe_caches();
+    invalidate_manager_bin_cache();
 }
 
 #[tauri::command]
@@ -541,8 +542,9 @@ impl ToolLifecycleCoordinator {
             let _execution_guard = execution_guard;
             let _tool_guards = tool_guards;
             let result = operation(&tools);
-            // 安装/升级/卸载后可能变更了工具路径、版本或包管理器目录，失效环境快照。
-            invalidate_host_env_snapshot();
+            // 安装/升级/卸载后可能变更了工具路径、版本或包管理器目录，失效所有探测缓存。
+            invalidate_tool_probe_caches();
+            invalidate_manager_bin_cache();
             result
         })
         .await
@@ -1293,6 +1295,8 @@ fn manager_query(
     .map(|output| decode_command_output(&output.stdout))
 }
 
+const MANAGER_BIN_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 struct ManagerBinEntry {
     started: std::time::Instant,
     published: std::time::Instant,
@@ -1301,6 +1305,12 @@ struct ManagerBinEntry {
 type ManagerBinCache = HashMap<&'static str, ManagerBinEntry>;
 static MANAGER_BIN_CACHE: LazyLock<std::sync::Mutex<ManagerBinCache>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+pub(super) fn invalidate_manager_bin_cache() {
+    if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
+        cache.clear();
+    }
+}
 
 fn manager_bin_queries(method: Option<InstallMethod>) -> &'static [&'static str] {
     match method {
@@ -1346,7 +1356,7 @@ pub(super) fn configured_yarn_global_dir() -> Option<PathBuf> {
         .lock()
         .ok()?
         .get("yarn-dir")
-        .is_some_and(|entry| entry.published.elapsed().as_secs() < 2);
+        .is_some_and(|entry| entry.published.elapsed() < MANAGER_BIN_CACHE_TTL);
     if !fresh {
         refresh_manager_bins(Some(InstallMethod::Yarn));
     }
@@ -1365,7 +1375,7 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
             .filter(|query| {
                 cache
                     .get(query)
-                    .is_none_or(|entry| entry.published.elapsed().as_secs() >= 2)
+                    .is_none_or(|entry| entry.published.elapsed() >= MANAGER_BIN_CACHE_TTL)
             })
             .collect()
     } else {
@@ -1406,6 +1416,45 @@ fn manager_executable_for_query(query: &str) -> Option<&'static str> {
     }
 }
 
+fn manager_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
+    if let Some(value) = std::env::var_os(name) {
+        let s = value.to_string_lossy();
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    vars.iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// 优先从进程环境或登录 shell 快照环境变量解析包管理器全局目录，避免为已有显式配置的
+/// 管理器（如 `PNPM_HOME`、`BUN_INSTALL`、`npm_config_prefix`、`YARN_GLOBAL_FOLDER`）
+/// 再起子进程查询。
+fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBuf> {
+    let dir = match query {
+        "pnpm" => manager_env_var(vars, "PNPM_HOME").map(PathBuf::from),
+        "bun-bin" => manager_env_var(vars, "BUN_INSTALL").map(|root| PathBuf::from(root).join("bin")),
+        "npm-prefix" => manager_env_var(vars, "npm_config_prefix")
+            .or_else(|| manager_env_var(vars, "NPM_CONFIG_PREFIX"))
+            .map(|prefix| {
+                #[cfg(not(target_os = "windows"))]
+                {
+                    PathBuf::from(prefix).join("bin")
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    PathBuf::from(prefix)
+                }
+            }),
+        "yarn-dir" => manager_env_var(vars, "YARN_GLOBAL_FOLDER").map(PathBuf::from),
+        _ => None,
+    }?;
+    (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
 fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
     let env = host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
@@ -1422,6 +1471,10 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
     let mut results = Vec::with_capacity(queries.len());
     let mut runnable_queries = Vec::with_capacity(queries.len());
     for &query in queries {
+        if let Some(dir) = manager_dir_from_env(query, vars) {
+            results.push((query, Some(dir)));
+            continue;
+        }
         let installed = manager_executable_for_query(query).is_some_and(|executable| {
             #[cfg(not(target_os = "windows"))]
             {
@@ -3542,6 +3595,69 @@ mod tests {
             ),
             "{command}"
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn manager_dir_from_env_resolves_existing_absolute_dirs() {
+        struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(v) => unsafe { std::env::set_var(name, v) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+            }
+        }
+        let keys = [
+            "PNPM_HOME",
+            "BUN_INSTALL",
+            "npm_config_prefix",
+            "NPM_CONFIG_PREFIX",
+            "YARN_GLOBAL_FOLDER",
+        ];
+        let _guard = EnvGuard(
+            keys.iter()
+                .map(|&name| {
+                    let prev = std::env::var_os(name);
+                    unsafe { std::env::remove_var(name) };
+                    (name, prev)
+                })
+                .collect(),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let pnpm = dir.path().join("pnpm");
+        let bun = dir.path().join("bun");
+        let bun_bin = bun.join("bin");
+        let npm_prefix = dir.path().join("npm");
+        let npm_bin = npm_prefix.join("bin");
+        let yarn = dir.path().join("yarn");
+        for path in [&pnpm, &bun_bin, &npm_bin, &yarn] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let vars = vec![
+            ("PNPM_HOME".to_string(), pnpm.to_string_lossy().into_owned()),
+            ("BUN_INSTALL".to_string(), bun.to_string_lossy().into_owned()),
+            (
+                "npm_config_prefix".to_string(),
+                npm_prefix.to_string_lossy().into_owned(),
+            ),
+            (
+                "YARN_GLOBAL_FOLDER".to_string(),
+                yarn.to_string_lossy().into_owned(),
+            ),
+        ];
+        assert_eq!(manager_dir_from_env("pnpm", &vars), Some(pnpm));
+        assert_eq!(manager_dir_from_env("bun-bin", &vars), Some(bun_bin));
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_bin));
+        #[cfg(target_os = "windows")]
+        assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_prefix));
+        assert_eq!(manager_dir_from_env("yarn-dir", &vars), Some(yarn));
+        assert_eq!(manager_dir_from_env("yarn-bin", &vars), None);
     }
 
     #[cfg(unix)]

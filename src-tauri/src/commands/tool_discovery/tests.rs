@@ -1645,6 +1645,129 @@ mod anchored_upgrade {
         );
     }
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn tool_probe_cache_hits_and_invalidates_on_file_or_path_change() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-cli");
+        std::fs::write(&bin, "v1").unwrap();
+        let calls = AtomicUsize::new(0);
+        let run = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: b"1.0.0\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+
+        let path_a = std::ffi::OsStr::new("/usr/bin");
+        let path_b = std::ffi::OsStr::new("/opt/bin");
+        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Different PATH uses a distinct cache entry (e.g. #!/usr/bin/env node).
+        assert!(run_probe_command_cached(&bin, "--version", path_b, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Changing file length invalidates the cached fingerprint immediately.
+        std::fs::write(&bin, "v2-longer").unwrap();
+        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        // Explicit cache invalidation clears entries.
+        clear_tool_probe_caches();
+        assert!(run_probe_command_cached(&bin, "--version", path_a, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn tool_probe_cache_coalesces_concurrent_single_flight_and_does_not_cache_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("slow-cli");
+        std::fs::write(&bin, "slow").unwrap();
+        let path = std::ffi::OsStr::new("/usr/bin");
+
+        // 1. Concurrent success calls coalesce into one execution.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let calls = Arc::clone(&calls);
+                    let barrier = Arc::clone(&barrier);
+                    let bin = bin.clone();
+                    scope.spawn(move || {
+                        barrier.wait();
+                        run_probe_command_cached(&bin, "--version", path, || {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            Ok(std::process::Output {
+                                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                                stdout: b"2.0.0\n".to_vec(),
+                                stderr: Vec::new(),
+                            })
+                        })
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let out = handle.join().unwrap().unwrap();
+                assert_eq!(out.stdout, b"2.0.0\n");
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 2. Concurrent transient errors coalesce, and are NOT persisted for subsequent calls.
+        let err_bin = dir.path().join("err-cli");
+        std::fs::write(&err_bin, "err").unwrap();
+        let err_calls = Arc::new(AtomicUsize::new(0));
+        let err_barrier = Arc::new(std::sync::Barrier::new(3));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..3)
+                .map(|_| {
+                    let err_calls = Arc::clone(&err_calls);
+                    let err_barrier = Arc::clone(&err_barrier);
+                    let err_bin = err_bin.clone();
+                    scope.spawn(move || {
+                        err_barrier.wait();
+                        run_probe_command_cached(&err_bin, "--version", path, || {
+                            err_calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            Err("Command timed out after 10s".to_string())
+                        })
+                    })
+                })
+                .collect();
+            for handle in handles {
+                assert_eq!(
+                    handle.join().unwrap().unwrap_err(),
+                    "Command timed out after 10s"
+                );
+            }
+        });
+        assert_eq!(err_calls.load(Ordering::SeqCst), 1);
+
+        let retried = run_probe_command_cached(&err_bin, "--version", path, || {
+            err_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: b"recovered\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(retried.stdout, b"recovered\n");
+        assert_eq!(err_calls.load(Ordering::SeqCst), 2);
+    }
+
     #[test]
     fn pi_search_paths_include_managed_install_bin() {
         let home = crate::config::get_home_dir();

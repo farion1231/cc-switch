@@ -1088,7 +1088,24 @@ export function useToolManagement(
         : stale.filter(
             (name) => !toolManagementState.pendingToolVersionRequests.has(name),
           );
-      if (names.length === 0) {
+      // 已拿到安装概览时优先探测已安装 / WSL / 扫描出错的工具，保持按工具渐进渲染。
+      const overviews = toolManagementState.overviews;
+      const orderedNames = overviews
+        ? [...names].sort((a, b) => {
+            const aActive = Boolean(
+              overviews[a]?.installs.length ||
+                overviews[a]?.is_wsl ||
+                overviews[a]?.error,
+            );
+            const bActive = Boolean(
+              overviews[b]?.installs.length ||
+                overviews[b]?.is_wsl ||
+                overviews[b]?.error,
+            );
+            return Number(bActive) - Number(aActive);
+          })
+        : names;
+      if (orderedNames.length === 0) {
         // 快速重挂（含 StrictMode）复用已在途的全量探测，避免重复触发。
         if (!force && inflightToolVersionsLoad) {
           await runTracked(() => inflightToolVersionsLoad!);
@@ -1103,7 +1120,7 @@ export function useToolManagement(
         load = (async () => {
           try {
             await Promise.all(
-              names.map((toolName) =>
+              orderedNames.map((toolName) =>
                 refreshToolVersions([toolName], wslShellByTool),
               ),
             );
@@ -1160,26 +1177,38 @@ export function useToolManagement(
         (options?.force ||
           (!installReportsComplete && !inflightInstallationDetails))
       ) {
-        const requestId = ++toolInstallationRequestSequence;
         updateToolManagementState({ installationReportsPending: true });
         let details!: Promise<void>;
-        details = settingsApi
-          .getToolInstallationReports([...TOOL_NAMES])
-          .then((reports) => {
+        details = (async () => {
+          try {
+            // 先等轻量的纯 Rust 扫盘概览返回，只为有安装 / WSL / 扫描出错的工具拉详细报告。
+            await overview;
+            const overviews = toolManagementState.overviews;
+            const targetTools = overviews
+              ? TOOL_NAMES.filter((tool) => {
+                  const item = overviews[tool];
+                  return Boolean(
+                    item?.installs.length || item?.error || item?.is_wsl,
+                  );
+                })
+              : [...TOOL_NAMES];
+            if (targetTools.length === 0) return;
+            const requestId = ++toolInstallationRequestSequence;
+            const reports =
+              await settingsApi.getToolInstallationReports(targetTools);
             commitInstallReports(reports, requestId);
-          })
-          .catch((error) =>
+          } catch (error) {
             console.error(
               "[useToolManagement] getToolInstallationReports failed",
               error,
-            ),
-          )
-          .finally(() => {
+            );
+          } finally {
             if (inflightInstallationDetails === details) {
               inflightInstallationDetails = null;
               updateToolManagementState({ installationReportsPending: false });
             }
-          });
+          }
+        })();
         inflightInstallationDetails = details;
       }
       await Promise.all([overview, inflightInstallationDetails]);

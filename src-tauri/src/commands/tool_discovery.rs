@@ -1297,9 +1297,11 @@ pub(super) fn probe_path_default_version_with_location(
         Err(error) => return (ShellProbe::Failed(error), None),
     };
     let current_path = host_env_snapshot().effective_path.clone();
+    let dir = windows_shell_compatible_path(entry.real.parent().unwrap_or(Path::new("")));
+    let probe_path = merge_path_segments_win(&[&dir.to_string_lossy(), &current_path]);
     match run_probe_version_command(
         &entry.real,
-        &current_path,
+        &probe_path,
         CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
     ) {
         Ok(out) => {
@@ -3018,11 +3020,25 @@ pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
     snapshot
 }
 
+/// 返回当前 [`HOST_ENV_CACHE`] 的代数，供探测缓存将条目绑定到所属宿主环境快照。
+pub(super) fn host_env_generation() -> u64 {
+    HOST_ENV_CACHE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .generation
+}
+
 /// 使当前 [`HostEnvSnapshot`] 失效，下次探测会重新捕获登录 shell / 注册表环境。
 pub(super) fn invalidate_host_env_snapshot() {
     let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
     state.generation = state.generation.wrapping_add(1);
     state.snapshot = None;
+}
+
+/// 使宿主环境快照以及所有依赖它的进程内探测缓存（版本探测、`step --help`、`mise which`）失效。
+pub(super) fn invalidate_tool_probe_caches() {
+    invalidate_host_env_snapshot();
+    clear_tool_probe_caches();
 }
 
 /// 本地 CLI 子进程探测并发上限：与网络拉取最新版本号解耦，避免十几个 Node/Python CLI
@@ -3326,6 +3342,224 @@ fn install_probe_base_path(
     path
 }
 
+const TOOL_PROBE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const TOOL_PROBE_CACHE_MAX_ENTRIES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ToolProbeKey {
+    env_gen: u64,
+    real_path: PathBuf,
+    launcher_name: Option<std::ffi::OsString>,
+    mtime_nanos: Option<u128>,
+    len: u64,
+    arg: &'static str,
+    new_path: std::ffi::OsString,
+}
+
+#[derive(Clone)]
+struct ToolProbeEntry {
+    checked_at: std::time::Instant,
+    output: std::process::Output,
+}
+
+type ToolProbeFlightSlot = Arc<(
+    std::sync::Mutex<Option<Result<std::process::Output, String>>>,
+    std::sync::Condvar,
+)>;
+
+struct ToolProbeCacheState {
+    entries: std::collections::HashMap<ToolProbeKey, ToolProbeEntry>,
+    in_flight: std::collections::HashMap<ToolProbeKey, ToolProbeFlightSlot>,
+}
+
+static TOOL_PROBE_CACHE: std::sync::LazyLock<std::sync::Mutex<ToolProbeCacheState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(ToolProbeCacheState {
+            entries: std::collections::HashMap::new(),
+            in_flight: std::collections::HashMap::new(),
+        })
+    });
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MiseShimCacheKey {
+    env_gen: u64,
+    tool: String,
+    real_path: PathBuf,
+    mtime_nanos: Option<u128>,
+    len: u64,
+}
+
+#[cfg(not(target_os = "windows"))]
+struct MiseShimCacheEntry {
+    checked_at: std::time::Instant,
+    target: Option<PathBuf>,
+}
+
+#[cfg(not(target_os = "windows"))]
+static MISE_SHIM_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<MiseShimCacheKey, MiseShimCacheEntry>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn clear_tool_probe_caches() {
+    let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entries.clear();
+    drop(cache);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut mise = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        mise.clear();
+    }
+}
+
+fn file_mtime_nanos_and_len(path: &Path) -> Option<(Option<u128>, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let mtime_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    Some((mtime_nanos, metadata.len()))
+}
+
+fn tool_probe_key(
+    env_gen: u64,
+    tool_path: &Path,
+    arg: &'static str,
+    new_path: &std::ffi::OsStr,
+) -> Option<ToolProbeKey> {
+    let real_path = std::fs::canonicalize(tool_path).ok()?;
+    let (mtime_nanos, len) = file_mtime_nanos_and_len(&real_path)?;
+    Some(ToolProbeKey {
+        env_gen,
+        real_path,
+        launcher_name: tool_path.file_name().map(std::ffi::OsStr::to_os_string),
+        mtime_nanos,
+        len,
+        arg,
+        new_path: new_path.to_os_string(),
+    })
+}
+
+struct ToolProbeFlightGuard {
+    key: ToolProbeKey,
+    slot: ToolProbeFlightSlot,
+    completed: bool,
+}
+
+impl ToolProbeFlightGuard {
+    fn finish(mut self, result: &Result<std::process::Output, String>) {
+        self.completed = true;
+        {
+            let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+            if let Ok(output) = result {
+                if host_env_generation() == self.key.env_gen {
+                    if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                        cache
+                            .entries
+                            .retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+                    }
+                    if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                        cache.entries.clear();
+                    }
+                    cache.entries.insert(
+                        self.key.clone(),
+                        ToolProbeEntry {
+                            checked_at: std::time::Instant::now(),
+                            output: output.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *slot_result = Some(result.clone());
+        cvar.notify_all();
+    }
+}
+
+impl Drop for ToolProbeFlightGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if slot_result.is_none() {
+            *slot_result = Some(Err("probe task panicked".to_string()));
+        }
+        cvar.notify_all();
+    }
+}
+
+fn run_probe_command_cached(
+    tool_path: &Path,
+    arg: &'static str,
+    new_path: &std::ffi::OsStr,
+    run: impl FnOnce() -> Result<std::process::Output, String>,
+) -> Result<std::process::Output, String> {
+    let env_gen = host_env_generation();
+    let Some(key) = tool_probe_key(env_gen, tool_path, arg, new_path) else {
+        return run();
+    };
+    enum Lookup {
+        Hit(std::process::Output),
+        Wait(ToolProbeFlightSlot),
+        Lead(ToolProbeFlightGuard),
+    }
+    let lookup = {
+        let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.entries.get(&key) {
+            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
+                Lookup::Hit(entry.output.clone())
+            } else {
+                cache.entries.remove(&key);
+                let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+                cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+                Lookup::Lead(ToolProbeFlightGuard {
+                    key,
+                    slot,
+                    completed: false,
+                })
+            }
+        } else if let Some(slot) = cache.in_flight.get(&key) {
+            Lookup::Wait(Arc::clone(slot))
+        } else {
+            let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+            cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+            Lookup::Lead(ToolProbeFlightGuard {
+                key,
+                slot,
+                completed: false,
+            })
+        }
+    };
+    match lookup {
+        Lookup::Hit(output) => Ok(output),
+        Lookup::Wait(slot) => {
+            let (lock, cvar) = &*slot;
+            let mut result = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while result.is_none() {
+                result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+            }
+            result
+                .clone()
+                .unwrap_or_else(|| Err("probe task ended without result".to_string()))
+        }
+        Lookup::Lead(guard) => {
+            let result = run();
+            guard.finish(&result);
+            result
+        }
+    }
+}
+
 pub(super) fn run_probe_version_command(
     tool_path: &Path,
     #[cfg(windows)] new_path: &str,
@@ -3335,56 +3569,64 @@ pub(super) fn run_probe_version_command(
     run_probe_command(tool_path, "--version", new_path, deadline)
 }
 
-/// 带超时的 CLI 探测（非 Windows）。与 `scan_cli_version` 的裸 `output()`
-/// 不同：stdin 显式置 null、经 `isolate_child_process_group` 进独立会话，超时可整组击杀。
+/// 带超时的 CLI 探测（非 Windows），自动走进程内 TTL + 单飞缓存。
+/// 与 `scan_cli_version` 的裸 `output()` 不同：stdin 显式置 null、经
+/// `isolate_child_process_group` 进独立会话，超时可整组击杀。
 /// `new_path` 取 `&OsStr` 而非 `&str`：与 `prepend_search_dir_to_path` 同一约定，
 /// 非 UTF-8 的 PATH 段不能在传递途中被有损转换丢弃。
 #[cfg(not(target_os = "windows"))]
 fn run_probe_command(
     tool_path: &Path,
-    arg: &str,
+    arg: &'static str,
     new_path: &std::ffi::OsStr,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    use std::process::{Command, Stdio};
+    // 先确保宿主环境快照就绪，再读取代数构造缓存键，避免与首次捕获竞态。
+    let env = host_env_snapshot();
+    run_probe_command_cached(tool_path, arg, new_path, || {
+        use std::process::{Command, Stdio};
 
-    let mut cmd = Command::new(tool_path);
-    cmd.arg(arg)
-        .env("PATH", new_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(env) = host_env_snapshot().login_shell.as_ref() {
-        apply_login_shell_vars(&mut cmd, &env.vars);
-    }
-    if verified_volta_manager(tool_path).is_some() {
-        let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;
-        cmd.env("VOLTA_HOME", root);
-    }
-    isolate_child_process_group(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    wait_child_output(child, deadline)
+        let mut cmd = Command::new(tool_path);
+        cmd.arg(arg)
+            .env("PATH", new_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(login_env) = env.login_shell.as_ref() {
+            apply_login_shell_vars(&mut cmd, &login_env.vars);
+        }
+        if verified_volta_manager(tool_path).is_some() {
+            let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;
+            cmd.env("VOLTA_HOME", root);
+        }
+        isolate_child_process_group(&mut cmd);
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        wait_child_output(child, deadline)
+    })
 }
 
-/// 带超时的 CLI 探测（Windows）。命令构造与 `run_windows_tool_version_command`
-/// 完全一致（.cmd/.bat 经 `cmd /C call`、其余直连），但改 spawn + `wait_child_output`：
-/// 挂死的 .cmd shim / CLI 到点由 `terminate_child_tree`（taskkill /T /F）整树击杀，
-/// 预检不再被单个候选卡死。scan 路径保持原 helper 不受影响。
+/// 带超时的 CLI 探测（Windows），自动走进程内 TTL + 单飞缓存。命令构造与
+/// `run_windows_tool_version_command` 完全一致（.cmd/.bat 经 `cmd /C call`、其余直连），
+/// 但改 spawn + `wait_child_output`：挂死的 .cmd shim / CLI 到点由
+/// `terminate_child_tree`（taskkill /T /F）整树击杀，预检不再被单个候选卡死。
 #[cfg(target_os = "windows")]
 fn run_probe_command(
     tool_path: &Path,
-    arg: &str,
+    arg: &'static str,
     new_path: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    use std::process::Stdio;
+    let _ = host_env_snapshot();
+    run_probe_command_cached(tool_path, arg, std::ffi::OsStr::new(new_path), || {
+        use std::process::Stdio;
 
-    let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    wait_child_output(child, deadline)
+        let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        wait_child_output(child, deadline)
+    })
 }
 
 /// 工具的一处安装位置：只定位，不跑 `--version`。
@@ -4225,6 +4467,24 @@ fn mise_shim_target(
         return None;
     }
 
+    let env_gen = host_env_generation();
+    let cache_key = file_mtime_nanos_and_len(real).map(|(mtime_nanos, len)| MiseShimCacheKey {
+        env_gen,
+        tool: tool.to_string(),
+        real_path: real.to_path_buf(),
+        mtime_nanos,
+        len,
+    });
+    if let Some(ref key) = cache_key {
+        let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(key) {
+            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
+                return entry.target.clone();
+            }
+            cache.remove(key);
+        }
+    }
+
     let mut cmd = Command::new(real);
     cmd.args(["which", tool])
         .stdin(Stdio::null())
@@ -4233,13 +4493,33 @@ fn mise_shim_target(
     // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
     cmd.current_dir(crate::config::get_home_dir());
     isolate_child_process_group(&mut cmd);
-    let out = wait_child_output(cmd.spawn().ok()?, deadline).ok()?;
-    if !out.status.success() {
-        return None;
+    let target = wait_child_output(cmd.spawn().ok()?, deadline)
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            let raw = decode_command_output(&out.stdout);
+            let target = std::path::PathBuf::from(first_abs_path_line(&raw)?);
+            target.is_file().then_some(target)
+        });
+    if let Some(key) = cache_key {
+        if host_env_generation() == key.env_gen {
+            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                cache.retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+            }
+            if cache.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(
+                key,
+                MiseShimCacheEntry {
+                    checked_at: std::time::Instant::now(),
+                    target: target.clone(),
+                },
+            );
+        }
     }
-    let raw = decode_command_output(&out.stdout);
-    let target = std::path::PathBuf::from(first_abs_path_line(&raw)?);
-    target.is_file().then_some(target)
+    target
 }
 
 #[cfg(test)]
