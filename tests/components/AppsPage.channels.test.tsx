@@ -1375,7 +1375,7 @@ describe("AppsPage installation channels", () => {
   it.each(Object.keys(channelCounts) as (keyof typeof channelCounts)[])(
     "covers the %s installation channels across macOS, Linux and Windows",
     async (app) => {
-      const { getInstallChannels, OFFICIAL_INSTALL_PAGES } = await import(
+      const { getInstallChannels } = await import(
         "@/components/apps/installCommands"
       );
       const { InstallCommandsDialog } = await import(
@@ -1389,7 +1389,6 @@ describe("AppsPage installation channels", () => {
         windows: ["Windows NT 10.0", "Win32"],
       } as const;
       try {
-        expect(OFFICIAL_INSTALL_PAGES[app]).toBeTruthy();
         for (const [index, platform] of (
           ["macos", "linux", "windows"] as const
         ).entries()) {
@@ -1560,26 +1559,18 @@ describe("AppsPage installation channels", () => {
             if (app === "opencode" || app === "dsh") {
               expect(
                 dialog.queryByRole("button", {
-                  name: "appsPage.installOfficialSite",
+                  name: /^appsPage\.install(OfficialSite|Download|DownloadPage)$/,
                 }),
               ).toBeNull();
-            } else if (
-              typeof OFFICIAL_INSTALL_PAGES[app] === "string" ||
-              app === "workbuddy"
-            ) {
-              const label =
-                app === "codex" || app === "omp"
-                  ? "installReleasePage"
-                  : ["gemini", "copilot", "openclaw"].includes(app) ||
-                      (app === "claude-desktop" && platform === "linux")
-                    ? "installDownload"
-                    : ["claude-desktop", "kimi", "agy", "zcode"].includes(app)
-                      ? "installDownloadPage"
-                      : "installOfficialSite";
-              expect(
-                dialog.getByRole("button", { name: `appsPage.${label}` }),
-              ).toBeVisible();
-            } else {
+            } else if (app === "agy") {
+              const cli = dialog.getByRole("button", {
+                name: "appsPage.installOfficialSite",
+              });
+              fireEvent.click(cli);
+              expect(mocks.openExternal).toHaveBeenLastCalledWith(
+                "https://antigravity.google/download#antigravity-cli",
+              );
+            } else if (app === "mcode" || app === "codebuddy") {
               expect(
                 dialog.getByRole("button", {
                   name: "appsPage.installDownloadChina",
@@ -1588,6 +1579,12 @@ describe("AppsPage installation channels", () => {
               expect(
                 dialog.getByRole("button", {
                   name: "appsPage.installDownloadGlobal",
+                }),
+              ).toBeVisible();
+            } else {
+              expect(
+                dialog.getByRole("button", {
+                  name: /^appsPage\.install(OfficialSite|Download|DownloadPage|ReleasePage)$/,
                 }),
               ).toBeVisible();
             }

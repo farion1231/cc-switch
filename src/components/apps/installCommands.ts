@@ -16,16 +16,11 @@ type InstallChannelLabelKey =
   keyof typeof import("@/i18n/locales/en.json").appsPage.installChannelLabels;
 
 type GuideOptions = {
-  desktop?: boolean;
   labelKey?: InstallChannelLabelKey;
   destination?: "download" | "release";
 };
 
-type InstallChannel = {
-  name: string;
-  desktop?: boolean;
-  labelKey?: InstallChannelLabelKey;
-} & (
+type InstallChannel = { name: string; labelKey?: InstallChannelLabelKey } & (
   | { command: string; method?: InstallMethod; guide?: never }
   | ({ guide: string; command?: never; method?: never } & GuideOptions)
 );
@@ -87,42 +82,74 @@ const isPnpmInstallChannel = (channel: InstallChannel) =>
 
 export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
-export const OFFICIAL_INSTALL_PAGES: Record<
+type InstallPage = {
+  url: string;
+  destination: "official" | "docs" | "download" | "release";
+};
+
+const page = (
+  url: string,
+  destination: InstallPage["destination"],
+): InstallPage => ({
+  url,
+  destination,
+});
+
+const OFFICIAL_INSTALL_PAGES: Record<
   InstallApp,
-  string | { china: string; global: string }
+  | InstallPage
+  | { destination: "regional" | "edition"; china: string; global: string }
 > = {
-  claude: "https://claude.com/product/claude-code",
-  codex: "https://github.com/openai/codex/releases/latest",
-  gemini: "https://geminicli.com/docs/get-started/installation/",
-  grok: "https://x.ai/build",
-  opencode: "https://opencode.ai/docs/#cli",
-  openclaw: "https://docs.openclaw.ai/install",
-  hermes: "https://hermes-agent.nousresearch.com/desktop",
-  pi: "https://pi.dev/",
+  claude: page("https://claude.com/product/claude-code", "official"),
+  codex: page("https://github.com/openai/codex/releases/latest", "release"),
+  gemini: page("https://geminicli.com/docs/get-started/installation/", "docs"),
+  grok: page("https://x.ai/build", "official"),
+  opencode: page("https://opencode.ai/docs/#cli", "docs"),
+  openclaw: page("https://docs.openclaw.ai/install", "docs"),
+  hermes: page("https://hermes-agent.nousresearch.com/desktop", "official"),
+  pi: page("https://pi.dev/", "official"),
   mcode: {
+    destination: "regional",
     china: "https://code.minimax.cn/about",
     global: "https://code.minimax.io/about",
   },
-  kimi: "https://www.kimi.com/products/download",
-  dsh: "https://www.deepseek.com/en/harness/",
-  agy: "https://antigravity.google/download#antigravity-cli",
-  omp: "https://github.com/can1357/oh-my-pi/releases/latest",
+  kimi: page("https://www.kimi.com/products/download", "download"),
+  dsh: page("https://www.deepseek.com/en/harness/", "download"),
+  agy: page("https://antigravity.google/download#antigravity-cli", "official"),
+  omp: page("https://github.com/can1357/oh-my-pi/releases/latest", "release"),
   codebuddy: {
+    destination: "regional",
     china: "https://www.codebuddy.cn/",
     global: "https://www.codebuddy.ai/",
   },
   workbuddy: {
+    destination: "edition",
     china: "https://www.workbuddy.cn/",
     global: "https://www.workbuddy.ai/",
   },
-  "claude-desktop": "https://claude.com/download",
-  zcode: "https://zcode.z.ai/#all-downloads",
-  step: "https://github.com/stepfun-ai/Step-Code",
-  qoder: "https://qoder.com/",
-  qodercn: "https://qoder.com.cn/",
-  copilot:
+  "claude-desktop": page("https://claude.com/download", "download"),
+  zcode: page("https://zcode.z.ai/#all-downloads", "download"),
+  step: page("https://github.com/stepfun-ai/Step-Code", "official"),
+  qoder: page("https://qoder.com/", "official"),
+  qodercn: page("https://qoder.com.cn/", "official"),
+  copilot: page(
     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    "docs",
+  ),
 };
+
+export function getOfficialInstallPage(
+  tool: InstallApp,
+  platform: InstallPlatform,
+) {
+  if (tool === "claude-desktop" && platform === "linux") {
+    return page(
+      "https://code.claude.com/docs/en/desktop-linux#install",
+      "docs",
+    );
+  }
+  return OFFICIAL_INSTALL_PAGES[tool];
+}
 
 const opencodeV2Channels: InstallChannel[] = [
   packageChannel("opencode", "npm-legacy", "npm ≤ 11.15"),
@@ -138,7 +165,6 @@ const stepDesktop = guide(
   "Step Code Desktop",
   "https://platform.stepfun.com/step-code",
   {
-    desktop: true,
     destination: "download",
   },
 );
@@ -199,7 +225,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
   zcode: {
     all: [
       guide("Desktop downloads", "https://zcode.z.ai/docs/install", {
-        desktop: true,
         labelKey: "desktopDownloads",
       }),
     ],
@@ -231,7 +256,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("codex", "yarn", "Yarn"),
       packageChannel("codex", "bun", "Bun"),
       guide("ChatGPT Desktop", "https://chatgpt.com/download/", {
-        desktop: true,
         destination: "download",
       }),
     ],
@@ -274,7 +298,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
         labelKey: "cliBinaries",
       }),
       guide("Desktop downloads", "https://opencode.ai/docs/#desktop", {
-        desktop: true,
         labelKey: "desktopDownloads",
       }),
       guide("Docker", "https://opencode.ai/docs/#docker"),
@@ -329,7 +352,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide(
         "Desktop (MSIX)",
         "https://hermesagent.com/docs/getting-started/installation#desktop-packages-on-macos-windows-and-linux",
-        { desktop: true, labelKey: "desktopMsix" },
+        { labelKey: "desktopMsix" },
       ),
       packageChannel("hermes", "powershell", "PowerShell"),
     ],
@@ -366,7 +389,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
         "DeepSeek Harness Desktop",
         "https://www.deepseek.com/en/harness/",
         {
-          desktop: true,
           destination: "download",
         },
       ),
@@ -380,7 +402,6 @@ const channels: Record<InstallApp, PlatformChannels> = {
   agy: {
     all: [
       guide("Antigravity Desktop", "https://antigravity.google/download", {
-        desktop: true,
         destination: "download",
       }),
     ],

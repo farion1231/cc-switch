@@ -433,7 +433,15 @@ describe("AppsPage install commands", () => {
     );
     await user.click(
       installDialog.getByRole("button", {
-        name: "appsPage.installDownloadPage",
+        name: "appsPage.installDownloadPage Antigravity Desktop",
+      }),
+    );
+    expect(mocks.openExternal).toHaveBeenLastCalledWith(
+      "https://antigravity.google/download",
+    );
+    await user.click(
+      installDialog.getByRole("button", {
+        name: "appsPage.installOfficialSite",
       }),
     );
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
@@ -1092,23 +1100,20 @@ describe("AppsPage install commands", () => {
             name: "appsPage.installOfficialSite",
           }),
         ).toBeNull();
-        const desktop = dialog.queryByRole("button", {
+        const desktop = dialog.getByRole("button", {
           name: "appsPage.installDownload Desktop downloads",
         });
-        if (wsl) {
-          expect(desktop).toBeNull();
-        } else {
-          expect(desktop).toBeVisible();
-          expect(
-            desktop!.compareDocumentPosition(
-              dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
-            ) & Node.DOCUMENT_POSITION_FOLLOWING,
-          ).toBeTruthy();
-          await user.click(desktop!);
-          expect(mocks.openExternal).toHaveBeenLastCalledWith(
-            "https://opencode.ai/docs/#desktop",
-          );
-        }
+        const npm = dialog.getByRole("button", {
+          name: "common.copy npm ≤ 11.15",
+        });
+        expect(
+          npm.compareDocumentPosition(desktop) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        await user.click(desktop);
+        expect(mocks.openExternal).toHaveBeenLastCalledWith(
+          "https://opencode.ai/docs/#desktop",
+        );
         await user.click(
           dialog.getByRole("button", {
             name: "appsPage.installDownload CLI binaries",
@@ -1118,9 +1123,7 @@ describe("AppsPage install commands", () => {
           "https://opencode.ai/docs/#cli",
         );
         expect(dialog.queryByText(/claude-code@latest/)).toBeNull();
-        await user.click(
-          dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
-        );
+        await user.click(npm);
         expect(mocks.copyText).toHaveBeenLastCalledWith(
           "npm install -g --ignore-scripts=false @opencode/cli",
         );

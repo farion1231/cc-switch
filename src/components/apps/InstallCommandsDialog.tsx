@@ -29,7 +29,7 @@ import { isPrereleaseVersion } from "@/lib/version";
 import {
   getInstallChannels,
   isDesktopInstallApp,
-  OFFICIAL_INSTALL_PAGES,
+  getOfficialInstallPage,
   OPENCODE_V2_MIGRATION_URL,
   type InstallApp,
 } from "./installCommands";
@@ -288,11 +288,7 @@ export function InstallCommandsDialog({
         ),
       ]
     : [];
-  // 桌面下载排在命令前，WSL 不提供宿主机的桌面安装包。保留命令之间的顺序。
-  const available = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
-  const channels = isWsl
-    ? available.filter((channel) => !channel.desktop)
-    : available.sort((a, b) => Number(!!b.desktop) - Number(!!a.desktop));
+  const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
   const activeTerminal = preferredTerminal?.trim() || null;
   const canInstallMethod = (method: InstallMethod | undefined) => {
     if (!method) return false;
@@ -323,29 +319,23 @@ export function InstallCommandsDialog({
       cancelled = true;
     };
   }, [tool, platform, isWsl, activeTerminal]);
-  const pages =
-    tool === "claude-desktop" && platform === "linux"
-      ? "https://code.claude.com/docs/en/desktop-linux#install"
-      : OFFICIAL_INSTALL_PAGES[tool];
+  const pages = getOfficialInstallPage(tool, platform);
   const wslSetupRequired =
     canSelectEnvironment && isWsl && environment?.env_type !== "wsl";
-  const pageLabel =
-    tool === "codex" || tool === "omp"
-      ? t("appsPage.installReleasePage")
-      : ["gemini", "copilot", "openclaw", "opencode"].includes(tool) ||
-          (tool === "claude-desktop" && platform === "linux")
-        ? t("appsPage.installDownload")
-        : ["claude-desktop", "kimi", "agy", "zcode"].includes(tool)
-          ? t("appsPage.installDownloadPage")
-          : t("appsPage.installOfficialSite");
+  const pageLabels = {
+    official: t("appsPage.installOfficialSite"),
+    docs: t("appsPage.installDownload"),
+    download: t("appsPage.installDownloadPage"),
+    release: t("appsPage.installReleasePage"),
+  };
   const downloadLinks = (
-    typeof pages === "string"
-      ? [{ url: pages, label: pageLabel }]
-      : tool === "workbuddy"
+    "url" in pages
+      ? [{ url: pages.url, label: pageLabels[pages.destination] }]
+      : pages.destination === "edition"
         ? [
             {
               url: pages[downloadEdition === "cn" ? "china" : "global"],
-              label: t("appsPage.installOfficialSite"),
+              label: pageLabels.official,
             },
           ]
         : [
@@ -609,12 +599,7 @@ export function InstallCommandsDialog({
                       : channel.name;
                     if (channel.command === undefined) {
                       const { guide, name, destination } = channel;
-                      const action =
-                        destination === "download"
-                          ? t("appsPage.installDownloadPage")
-                          : destination === "release"
-                            ? t("appsPage.installReleasePage")
-                            : t("appsPage.installDownload");
+                      const action = pageLabels[destination ?? "docs"];
                       return (
                         <li
                           key={name}
