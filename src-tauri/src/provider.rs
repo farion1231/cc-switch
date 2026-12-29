@@ -397,7 +397,7 @@ pub struct ProviderManager {
 }
 
 /// 用量查询脚本配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct UsageScript {
     pub enabled: bool,
     pub language: String,
@@ -432,11 +432,11 @@ pub struct UsageScript {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "codingPlanProvider")]
     pub coding_plan_provider: Option<String>,
-    /// 火山方舟控制面 OpenAPI 的 AccessKey ID（用量查询签名用，与推理 Key 是两套凭据）
+    /// 火山方舟或千问控制面 OpenAPI 的 AccessKey ID（用量查询签名用，与推理 Key 是两套凭据）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "accessKeyId")]
     pub access_key_id: Option<String>,
-    /// 火山方舟控制面 OpenAPI 的 SecretAccessKey（同上）
+    /// 火山方舟或千问控制面 OpenAPI 的 SecretAccessKey（同上）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "secretAccessKey")]
     pub secret_access_key: Option<String>,
@@ -448,6 +448,16 @@ pub struct UsageScript {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "teamProjectId")]
     pub team_project_id: Option<String>,
+}
+
+// Scripts may contain inline secrets as well as dedicated credential fields.
+impl std::fmt::Debug for UsageScript {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UsageScript")
+            .field("enabled", &self.enabled)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 /// 档名能确定周期时沿用默认规则；来源可以提供真实周期，或标明档名是推断的。
@@ -1391,6 +1401,17 @@ pub struct ZCodeModelModalities {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usage_script_debug_omits_secrets_without_changing_storage() {
+        let value = serde_json::json!({
+            "enabled": true, "language": "javascript", "code": "example-script",
+            "accessKeyId": "example-id", "secretAccessKey": "example-secret"
+        });
+        let script: super::UsageScript = serde_json::from_value(value.clone()).unwrap();
+        assert!(!format!("{script:?}").contains("example"));
+        assert_eq!(serde_json::to_value(script).unwrap(), value);
+    }
+
     use super::{
         ClaudeModelConfig, CodexCopilotApiFormat, CodexModelConfig, GeminiModelConfig,
         LocalProxyRequestOverrides, OpenCodeProviderConfig, Provider, ProviderManager,

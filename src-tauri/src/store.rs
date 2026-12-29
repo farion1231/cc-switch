@@ -57,11 +57,17 @@ impl AppState {
             crate::config::get_app_config_dir(),
         )));
         let proxy_service = ProxyService::new(db.clone());
+        let usage_cache = {
+            let mut registered = db.usage_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let cache = registered.upgrade().unwrap_or_default();
+            *registered = Arc::downgrade(&cache);
+            cache
+        };
 
         let state = Self {
             db,
             proxy_service,
-            usage_cache: Arc::new(UsageCache::new()),
+            usage_cache,
             codex_oauth_manager,
             xai_oauth_manager,
         };

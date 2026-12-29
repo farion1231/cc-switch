@@ -1581,6 +1581,7 @@ mod tests {
                     rusqlite::Connection::open(path).unwrap(),
                 )),
                 read_cache: Default::default(),
+                usage_cache: Default::default(),
                 log_count_cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 route_revisions: Default::default(),
             };

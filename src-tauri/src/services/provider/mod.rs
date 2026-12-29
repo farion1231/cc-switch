@@ -6538,12 +6538,16 @@ impl ProviderService {
         if app_type.spec().additive {
             return Self::add(state, app_type, provider, false);
         }
+        crate::scope::require_enabled(&app_type)?;
         let mut provider = provider;
         Self::prepare_new_provider(&app_type, &mut provider)?;
-        // 和切换互斥：等着的切换不能看到只存了一半的行
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
-        state.db.save_provider(&app_type, &provider)?;
-        Ok(true)
+        let card = (app_type.clone(), provider.id.clone());
+        super::qwen_token_plan::with_provider_change(state, card, || {
+            // 和切换互斥：等着的切换不能看到只存了一半的行
+            let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+            state.db.save_provider(&app_type, &provider)?;
+            Ok(true)
+        })
     }
 
     /// Add a new provider
@@ -6562,7 +6566,15 @@ impl ProviderService {
         provider: Provider,
         add_to_live: bool,
     ) -> Result<ProviderMutationResult, AppError> {
-        crate::scope::require_enabled(&app_type)?;
+        Self::add_from_editor_with_outcome(state, app_type, provider, add_to_live, None)
+    }
+
+    fn add_inner(
+        state: &AppState,
+        app_type: AppType,
+        provider: Provider,
+        add_to_live: bool,
+    ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Kimi
             && crate::kimi_config::is_official_provider(&provider.settings_config)
@@ -6918,7 +6930,11 @@ impl ProviderService {
         add_to_live: bool,
         editor: Option<EditorSave>,
     ) -> Result<ProviderMutationResult, AppError> {
-        match (app_type, editor) {
+        // Admit both ordinary and editor adds before taking any card or client lock.
+        crate::scope::require_enabled(&app_type)?;
+        // Some "add" paths upsert a caller-supplied ID, including Codex.
+        let card = (app_type.clone(), provider.id.clone());
+        super::qwen_token_plan::with_provider_change(state, card, || match (app_type, editor) {
             (AppType::Claude, Some(editor)) => {
                 Self::add_claude_from_editor(state, provider, editor)
             }
@@ -6934,8 +6950,8 @@ impl ProviderService {
                     EditorSaveKind::Add,
                 )
             }
-            (app_type, _) => Self::add_with_outcome(state, app_type, provider, add_to_live),
-        }
+            (app_type, _) => Self::add_inner(state, app_type, provider, add_to_live),
+        })
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
@@ -6952,6 +6968,22 @@ impl ProviderService {
     }
 
     pub fn update_from_editor_with_outcome(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+        editor: Option<EditorSave>,
+    ) -> Result<ProviderMutationResult, AppError> {
+        let card = (
+            app_type.clone(),
+            original_id.unwrap_or(&provider.id).to_owned(),
+        );
+        super::qwen_token_plan::with_provider_change(state, card, || {
+            Self::update_inner(state, app_type, original_id, provider, editor)
+        })
+    }
+
+    fn update_inner(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
@@ -6984,7 +7016,7 @@ impl ProviderService {
                     EditorSaveKind::Update,
                 )
             }
-            (app_type, _) => Self::update_with_outcome(state, app_type, original_id, provider),
+            (app_type, _) => Self::update_row(state, app_type, original_id, provider),
         }
     }
 
@@ -7298,6 +7330,15 @@ impl ProviderService {
     }
 
     pub fn update_with_outcome(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+    ) -> Result<ProviderMutationResult, AppError> {
+        Self::update_from_editor_with_outcome(state, app_type, original_id, provider, None)
+    }
+
+    fn update_row(
         state: &AppState,
         app_type: AppType,
         original_id: Option<&str>,
@@ -7753,7 +7794,11 @@ impl ProviderService {
         id: &str,
         script: crate::provider::UsageScript,
     ) -> Result<bool, AppError> {
-        pi::update_usage_script(state, app_type, id, script)
+        super::qwen_token_plan::with_provider_change(
+            state,
+            (app_type.clone(), id.to_owned()),
+            || pi::update_usage_script(state, app_type, id, script),
+        )
     }
 
     pub fn set_stepcode_default_model(
@@ -7773,6 +7818,18 @@ impl ProviderService {
     }
 
     pub fn delete_with_outcome(
+        state: &AppState,
+        app_type: AppType,
+        id: &str,
+    ) -> Result<ProviderMutationResult, AppError> {
+        super::qwen_token_plan::with_provider_change(
+            state,
+            (app_type.clone(), id.to_owned()),
+            || Self::delete_checked(state, app_type, id),
+        )
+    }
+
+    fn delete_checked(
         state: &AppState,
         app_type: AppType,
         id: &str,

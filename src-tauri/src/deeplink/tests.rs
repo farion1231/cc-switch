@@ -563,6 +563,23 @@ fn deeplink_coding_plan_auto_detection_rules() {
     assert_eq!(script.code, code);
     assert_eq!(script.template_type, None);
 
+    let mut qwen = plan_request(
+        "codex",
+        "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    );
+    let script = imported_usage_script(AppType::Codex, &qwen).unwrap();
+    assert_eq!(
+        script.coding_plan_provider.as_deref(),
+        Some("qwen_token_plan")
+    );
+    assert!(!script.enabled);
+    qwen.usage_enabled = Some(true);
+    assert!(
+        imported_usage_script(AppType::Codex, &qwen)
+            .unwrap()
+            .enabled
+    );
+
     // 火山只预选套餐、默认关闭；显式 usageEnabled=true 时照办
     let script = imported_usage_script(
         AppType::OpenCode,

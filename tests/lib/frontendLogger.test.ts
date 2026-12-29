@@ -19,6 +19,20 @@ describe("frontendLogger", () => {
     writeErrorLog.mockClear();
   });
 
+  it("redacts quota credentials in text and structured errors", () => {
+    const text = redactFrontendLogText(
+      'accessKeyId=example-id secret_access_key="example secret" cliAccessToken=example-token',
+    );
+    expect(text).not.toContain("example");
+    reportFrontendError("window.error", {
+      accessKeyId: "example-id",
+      secretAccessKey: "example secret",
+      cliAccessToken: "example-token",
+    });
+    expect(writeErrorLog).toHaveBeenCalledOnce();
+    expect(writeErrorLog.mock.calls[0][0]).not.toContain("example");
+  });
+
   it("redacts URL parameters and named credentials", () => {
     const redacted = redactFrontendLogText(
       "https://example.test/path?apiKey=query-secret&name=alice\n" +

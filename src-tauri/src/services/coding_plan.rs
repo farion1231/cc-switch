@@ -1,7 +1,7 @@
 //! Token Plan / 编程套餐额度查询服务
 //!
 //! 支持 Kimi For Coding、智谱 GLM、MiniMax、ZenMux、火山方舟、OpenCode Go、Command Code、
-//! Ollama Cloud、小米 MiMo Token Plan、OpenKodo 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
+//! Ollama Cloud、小米 MiMo Token Plan、OpenKodo、千问 Token Plan 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
 
 use super::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_FIVE_HOUR,
@@ -43,6 +43,12 @@ enum CodingPlanProvider {
     /// StepFun Step Plan（`https://api.stepfun.com/step_plan[/v1]` 国内站、
     /// `https://api.stepfun.ai/step_plan[/v1]` 海外站）。按量付费的 `/v1` 走余额查询，不在此命中。
     StepFun,
+    /// 千问AI平台 Token Plan（阿里云百炼个人订阅，base_url 形如
+    /// `https://token-plan.maas.qianwenaiapi.com/...` 或
+    /// `https://token-plan.cn-beijing.maas.aliyuncs.com/...`）。套餐 Key（sk-sp-）只
+    /// 授权推理。浏览器授权见 qwen_token_plan，本模块保留阿里云 AK/SK 路径。
+    /// 国际站（qwencloudapi / ap-southeast-1）网关不同，不在此命中。
+    QwenTokenPlan,
 }
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
@@ -84,6 +90,8 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
         Some(CodingPlanProvider::OpenKodo)
     } else if host_is(&["api.stepfun.com", "api.stepfun.ai"]) && path_starts(&["/step_plan"]) {
         Some(CodingPlanProvider::StepFun)
+    } else if qwen_token_plan_host_matches(base_url) {
+        Some(CodingPlanProvider::QwenTokenPlan)
     } else {
         None
     }
@@ -113,6 +121,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         CodingPlanProvider::MimoTokenPlan => "mimo",
         CodingPlanProvider::OpenKodo => "openkodo",
         CodingPlanProvider::StepFun => "stepfun",
+        CodingPlanProvider::QwenTokenPlan => "qwen_token_plan",
     })
 }
 
@@ -2020,6 +2029,583 @@ async fn query_zhipu_team_at(
     Ok(zhipu_quota_from_body(&body))
 }
 
+// ── 千问AI平台 Token Plan（阿里云百炼个人订阅）─────────────────
+//
+// 与火山一样是控制面查询，且为两步链路（单请求 usage_script 装不下，必须内置 provider）：
+//   1. 用阿里云账号 AK/SK 以 ACS3-HMAC-SHA256 签名调 Model Studio OpenAPI
+//      `GenerateCLIAccessToken` 换临时 console access_token；
+//   2. 用该 token（Bearer）经百炼控制台网关 `/cli/api.json` 查个人 Token Plan 用量。
+// 套餐 Key（sk-sp-）只授权推理，直接请求网关会返回 `BailianGateway.Login.NotLogined`
+// （#7484 实测）。链路与官方 bailian-cli（modelstudioai/cli）`bl usage token-plan` 一致；
+// 网关无公开文档，错误码按契约防御式解析。仅匹配国内站：国际站（qwencloudapi /
+// ap-southeast-1）网关不同且未验证，刻意不命中。
+
+const QWEN_MODELSTUDIO_HOST: &str = "modelstudio.cn-beijing.aliyuncs.com";
+const QWEN_TOKEN_API_PATH: &str = "/modelstudio/cli/generateAccessToken";
+const QWEN_TOKEN_API_ACTION: &str = "GenerateCLIAccessToken";
+const QWEN_TOKEN_API_VERSION: &str = "2026-02-10";
+const QWEN_CONSOLE_GATEWAY: &str = "https://bailian-cs.console.aliyun.com/cli/api.json";
+const QWEN_USAGE_API: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+const QWEN_DEFAULT_REGION: &str = "cn-beijing";
+const QWEN_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+// Match only domestic endpoints supported by the Beijing console exchange.
+fn qwen_token_plan_host_matches(base_url: &str) -> bool {
+    matches!(
+        crate::codex_config::codex_url_host(base_url).as_str(),
+        "token-plan.maas.qianwenaiapi.com" | "token-plan.cn-beijing.maas.aliyuncs.com"
+    )
+}
+
+/// ACS3-HMAC-SHA256（阿里云 OpenAPI V3）签名，对照官方 bailian-cli
+/// packages/core/src/client/acs.ts 逐项核对。与火山变体的差异：canonical headers 按
+/// 字母序、Action/Version 走 x-acs-* 头、StringToSign 两行、签名密钥用裸 SK（无日期派生）。
+/// 返回 `(Authorization, x-acs-date, x-acs-signature-nonce, x-acs-content-sha256)`；
+/// `now`/`nonce` 作参数传入便于写确定性单测。
+#[allow(clippy::too_many_arguments)] // 签名参数逐项对照官方 acs.ts，保持平铺便于金标准测试
+fn qwen_acs3_sign(
+    access_key_id: &str,
+    secret_access_key: &str,
+    host: &str,
+    path: &str,
+    action: &str,
+    version: &str,
+    body: &[u8],
+    now: chrono::DateTime<chrono::Utc>,
+    nonce: &str,
+) -> (String, String, String, String) {
+    let date = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let hashed_body = volc_sha256_hex(body);
+    // 签名头：host + content-type + x-acs-*，按字母序（ACS3 规范）。
+    let headers = [
+        ("content-type", "application/json".to_string()),
+        ("host", host.to_string()),
+        ("x-acs-action", action.to_string()),
+        ("x-acs-content-sha256", hashed_body.clone()),
+        ("x-acs-date", date.clone()),
+        ("x-acs-signature-nonce", nonce.to_string()),
+        ("x-acs-version", version.to_string()),
+    ];
+    let canonical_headers = headers
+        .iter()
+        .map(|(k, v)| format!("{k}:{v}\n"))
+        .collect::<String>();
+    let signed_headers = headers
+        .iter()
+        .map(|(k, _)| *k)
+        .collect::<Vec<_>>()
+        .join(";");
+    // query 为空（Action/Version 走头）；headers 块以空行结束后接 SignedHeaders。
+    let canonical_request =
+        format!("POST\n{path}\n\n{canonical_headers}\n{signed_headers}\n{hashed_body}");
+    let string_to_sign = format!(
+        "ACS3-HMAC-SHA256\n{}",
+        volc_sha256_hex(canonical_request.as_bytes())
+    );
+    let mut signature = String::with_capacity(64);
+    for byte in volc_hmac_sha256(secret_access_key.as_bytes(), string_to_sign.as_bytes()) {
+        use std::fmt::Write;
+        let _ = write!(signature, "{byte:02x}");
+    }
+    let authorization = format!(
+        "ACS3-HMAC-SHA256 Credential={access_key_id},SignedHeaders={signed_headers},Signature={signature}"
+    );
+    (authorization, date, nonce.to_string(), hashed_body)
+}
+
+struct QwenCachedToken {
+    token: String,
+    obtained_at: std::time::Instant,
+}
+
+// Match the trimmed signing inputs. Frame the ID so different splits of the
+// same bytes cannot alias. This fingerprint never leaves the process.
+pub(super) fn qwen_access_key_fingerprint(ak: &str, sk: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let ak = ak.trim();
+    Sha256::new()
+        .chain_update((ak.len() as u64).to_be_bytes())
+        .chain_update(ak.as_bytes())
+        .chain_update(sk.trim().as_bytes())
+        .finalize()
+        .into()
+}
+
+type QwenTokenCache = std::collections::HashMap<([u8; 32], String), QwenCachedToken>;
+
+fn qwen_token_cache() -> &'static std::sync::Mutex<QwenTokenCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<QwenTokenCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+// A late exchange or 401 for a previous secret must not replace or evict
+// another card's token, even when both cards have the same AccessKey ID.
+fn qwen_cache_key(ak: &str, sk: &str, region: &str) -> ([u8; 32], String) {
+    (qwen_access_key_fingerprint(ak, sk), region.to_owned())
+}
+
+fn qwen_cache_get(access_key_id: &str, secret_access_key: &str, region: &str) -> Option<String> {
+    let key = qwen_cache_key(access_key_id, secret_access_key, region);
+    let mut cache = qwen_token_cache().lock().ok()?;
+    let entry = cache.get(&key)?;
+    if entry.obtained_at.elapsed() >= QWEN_TOKEN_TTL {
+        cache.remove(&key);
+        return None;
+    }
+    Some(entry.token.clone())
+}
+
+fn qwen_cache_put(access_key_id: &str, secret_access_key: &str, region: &str, token: &str) {
+    if let Ok(mut cache) = qwen_token_cache().lock() {
+        cache.retain(|_, entry| entry.obtained_at.elapsed() < QWEN_TOKEN_TTL);
+        cache.insert(
+            qwen_cache_key(access_key_id, secret_access_key, region),
+            QwenCachedToken {
+                token: token.to_string(),
+                obtained_at: std::time::Instant::now(),
+            },
+        );
+    }
+}
+
+fn qwen_cache_invalidate(ak: &str, sk: &str, region: &str, rejected: &str) {
+    if let Ok(mut cache) = qwen_token_cache().lock() {
+        let key = qwen_cache_key(ak, sk, region);
+        if cache.get(&key).is_some_and(|entry| entry.token == rejected) {
+            cache.remove(&key);
+        }
+    }
+}
+
+/// 判断阿里云 OpenAPI 错误码是否属于鉴权/权限类（需提示检查 AK/SK 与 RAM 授权）。
+fn qwen_is_auth_error_code(code: &str) -> bool {
+    let c = code.to_lowercase();
+    c.contains("signature")
+        || c.contains("invalidaccesskey")
+        || c.contains("forbidden")
+        || c.contains("nopermission")
+        || c.contains("accessdenied")
+        || c.contains("unauthorized")
+        || c.contains("auth")
+        || c.contains("credential")
+        || c.contains("securitytoken")
+}
+
+fn qwen_is_transient_status(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::REQUEST_TIMEOUT
+            | reqwest::StatusCode::TOO_EARLY
+            | reqwest::StatusCode::TOO_MANY_REQUESTS
+    ) || status.is_server_error()
+}
+
+fn qwen_is_transient_error_code(code: &str) -> bool {
+    let c = code.to_ascii_lowercase();
+    c.contains("throttl")
+        || c.contains("ratelimit")
+        || c.contains("rate_limit")
+        || c.contains("timeout")
+        || c.contains("temporar")
+        || c.contains("unavailable")
+        || c.contains("internal")
+}
+
+fn qwen_envelope_layers(body: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let mut layers = Vec::new();
+    let mut current = body;
+    for _ in 0..6 {
+        layers.push(current);
+        let Some(next) = current.get("DataV2").or_else(|| current.get("data")) else {
+            break;
+        };
+        if !next.is_object() {
+            break;
+        }
+        current = next;
+    }
+    layers
+}
+
+fn qwen_value_string(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.as_i64().map(|value| value.to_string()))
+}
+
+// Keep service text out of UI, logs and crash diagnostics. Errors may echo credentials.
+fn qwen_envelope_error(body: &serde_json::Value) -> Option<String> {
+    for layer in qwen_envelope_layers(body).into_iter().rev() {
+        let code = layer
+            .get("errorCode")
+            .and_then(qwen_value_string)
+            .filter(|v| !v.trim().is_empty());
+        let success = layer.get("success").and_then(|v| v.as_bool());
+        let response = layer.get("successResponse").and_then(|v| v.as_bool());
+        if success == Some(false)
+            || response == Some(false)
+            || layer.get("failed").and_then(|v| v.as_bool()) == Some(true)
+            || (success != Some(true)
+                && response != Some(true)
+                && code.as_deref().is_some_and(|v| v != "0" && v != "200"))
+        {
+            return Some(
+                code.or_else(|| layer.get("code").and_then(qwen_value_string))
+                    .unwrap_or_default(),
+            );
+        }
+        if let Some(entry) = layer
+            .get("ret")
+            .and_then(|v| v.as_array())
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .find(|v| !v.starts_with("SUCCESS::"))
+            })
+        {
+            return Some(entry.split("::").next().unwrap_or_default().to_string());
+        }
+    }
+    None
+}
+
+/// 从 GenerateCLIAccessToken 响应取 console token（缺失/空白视为失败）。
+fn qwen_extract_token(body: &serde_json::Value) -> Option<String> {
+    body.get("cliAccessToken")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 调 GenerateCLIAccessToken 换 console token。`openapi_base` 生产为
+/// `https://modelstudio.cn-beijing.aliyuncs.com`，测试可注入本地 mock。
+async fn qwen_generate_token_at(
+    openapi_base: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+) -> VolcCall {
+    let host = crate::codex_config::codex_url_host(openapi_base);
+    let body: &[u8] = b"";
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let (authorization, date, nonce, hashed_body) = qwen_acs3_sign(
+        access_key_id,
+        secret_access_key,
+        &host,
+        QWEN_TOKEN_API_PATH,
+        QWEN_TOKEN_API_ACTION,
+        QWEN_TOKEN_API_VERSION,
+        body,
+        chrono::Utc::now(),
+        &nonce,
+    );
+    let url = format!("{openapi_base}{QWEN_TOKEN_API_PATH}");
+    let client = match crate::proxy::http_client::no_redirect_for_url(&url) {
+        Ok(client) => client,
+        Err(_) => return VolcCall::Transient("HTTP client unavailable".into()),
+    };
+    let resp = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("x-acs-action", QWEN_TOKEN_API_ACTION)
+        .header("x-acs-version", QWEN_TOKEN_API_VERSION)
+        .header("x-acs-date", date)
+        .header("x-acs-signature-nonce", nonce)
+        .header("x-acs-content-sha256", hashed_body)
+        .header("Authorization", authorization)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(_) => return VolcCall::Transient("Network error".into()),
+    };
+    let status = resp.status();
+    if qwen_is_transient_status(status) {
+        return VolcCall::Transient(format!("API unavailable (HTTP {status})"));
+    }
+    let raw = match super::qwen_token_plan::bounded_body(resp).await {
+        Ok(b) => b,
+        Err("qwenNetwork") => return VolcCall::Transient("Failed to read console response".into()),
+        Err(_) => return VolcCall::Soft("Console response too large".into()),
+    };
+    let body: serde_json::Value = match serde_json::from_slice(&raw) {
+        Ok(v) => v,
+        Err(_) => {
+            if status == reqwest::StatusCode::UNAUTHORIZED
+                || status == reqwest::StatusCode::FORBIDDEN
+            {
+                return VolcCall::Auth(format!("Authentication failed (HTTP {status})"));
+            }
+            return VolcCall::Soft(format!("Failed to parse response (HTTP {status})"));
+        }
+    };
+    // 阿里云 OpenAPI 业务错误常以 200 + Success:false + Code/Message 返回。
+    let code = body.get("Code").and_then(|v| v.as_str()).unwrap_or("");
+
+    let failed =
+        !status.is_success() || body.get("Success").and_then(|v| v.as_bool()) == Some(false);
+    if failed {
+        if qwen_is_auth_error_code(code)
+            || status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN
+        {
+            return VolcCall::Auth(format!(
+                "Authentication failed (HTTP {status}). Check the AccessKey ID / Secret and the RAM permission modelstudio:GenerateCLIAccessToken."
+            ));
+        }
+        if qwen_is_transient_error_code(code) {
+            return VolcCall::Transient(format!("API temporarily unavailable (HTTP {status})"));
+        }
+        return VolcCall::Soft(format!("API error (HTTP {status})"));
+    }
+    VolcCall::Body(body)
+}
+
+/// 控制台网关单次调用的归类结果。
+enum QwenGateway {
+    Body(serde_json::Value),
+    /// console token 失效/未登录：换 token 重试一次。
+    NotLogined,
+    /// RAM 用户未被授权进百炼业务空间：引导授权（AK/SK 本身有效）。
+    NotAuthorised,
+    Auth(String),
+    Soft(String),
+    Transient(String),
+}
+
+/// 经百炼控制台网关查个人 Token Plan 用量。`gateway_base` 生产为
+/// `QWEN_CONSOLE_GATEWAY`（含 /cli/api.json），测试可注入本地 mock。
+async fn qwen_gateway_usage_at(gateway_base: &str, token: &str, region: &str) -> QwenGateway {
+    let params = serde_json::json!({
+        "Api": QWEN_USAGE_API,
+        "V": "1.0",
+        "Data": {
+            "cornerstoneParam": {
+                "protocol": "V2",
+                "console": "ONE_CONSOLE",
+                "productCode": "p_efm",
+                "switchUserType": 3,
+                "consoleSite": "BAILIAN_ALIYUN"
+            }
+        }
+    });
+    let url = format!(
+        "{gateway_base}?action=BroadScopeAspnGateway&product=sfm_bailian&api={}",
+        volc_uri_encode(QWEN_USAGE_API)
+    );
+    let form = format!(
+        "params={}&region={}",
+        volc_uri_encode(&params.to_string()),
+        volc_uri_encode(region)
+    );
+    let client = match crate::proxy::http_client::no_redirect_for_url(&url) {
+        Ok(client) => client,
+        Err(_) => return QwenGateway::Transient("HTTP client unavailable".into()),
+    };
+    let resp = client
+        .post(&url)
+        .header("Accept", "*/*")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(form)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(_) => return QwenGateway::Transient("Network error".into()),
+    };
+    let status = resp.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return QwenGateway::NotLogined;
+    }
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return QwenGateway::Auth(format!("Authentication failed (HTTP {status})"));
+    }
+    if qwen_is_transient_status(status) {
+        return QwenGateway::Transient(format!("API unavailable (HTTP {status})"));
+    }
+    let raw = match super::qwen_token_plan::bounded_body(resp).await {
+        Ok(b) => b,
+        Err("qwenNetwork") => {
+            return QwenGateway::Transient("Failed to read console response".into())
+        }
+        Err(_) => return QwenGateway::Soft("Console response too large".into()),
+    };
+    let body: serde_json::Value = match serde_json::from_slice(&raw) {
+        Ok(v) => v,
+        Err(_) => {
+            return QwenGateway::Soft(format!("Failed to parse response (HTTP {status})"));
+        }
+    };
+    if !status.is_success() {
+        return QwenGateway::Soft(format!("API error (HTTP {status})"));
+    }
+    if !body.is_object() {
+        return QwenGateway::Soft("Invalid console response".to_string());
+    }
+    if let Some(error_code) = qwen_envelope_error(&body) {
+        if error_code.contains("NotLogined") {
+            return QwenGateway::NotLogined;
+        }
+        if error_code.contains("NotAuthorised") || error_code.contains("NotAuthorized") {
+            return QwenGateway::NotAuthorised;
+        }
+        if qwen_is_auth_error_code(&error_code) {
+            return QwenGateway::Auth("Console authentication failed".to_string());
+        }
+        if qwen_is_transient_error_code(&error_code) {
+            return QwenGateway::Transient("Console temporarily unavailable".to_string());
+        }
+        return QwenGateway::Soft("Console usage query failed".to_string());
+    }
+    QwenGateway::Body(body)
+}
+
+/// 剥控制台网关 DataV2 双信封：data.DataV2.data.data，容忍内层缺失
+/// （与官方 CLI unwrapResponse 一致）。
+fn qwen_unwrap_usage(body: &serde_json::Value) -> &serde_json::Value {
+    qwen_envelope_layers(body).last().copied().unwrap_or(body)
+}
+
+/// 把 per* 额度字段映射为 tier。percentage 是 [0,1] 的已用比值（官方 CLI
+/// renderGauge(percentage*100) 佐证）。只映射已知三档
+/// （5 小时 / 周 / 月），未知窗口容忍但不展示（需上游补充标签映射后再显示）。
+pub(super) fn parse_qwen_token_plan_tiers(payload: &serde_json::Value) -> Vec<QuotaTier> {
+    let mut tiers = Vec::new();
+    for (pct_field, reset_field, name) in [
+        ("per5HourPercentage", "per5HourResetTime", TIER_FIVE_HOUR),
+        ("per1WeekPercentage", "per1WeekResetTime", TIER_WEEKLY_LIMIT),
+        ("per1MonthPercentage", "per1MonthResetTime", TIER_MONTHLY),
+    ] {
+        let Some(ratio) = payload.get(pct_field).and_then(|v| v.as_f64()) else {
+            continue;
+        };
+        if !(0.0..=1.0).contains(&ratio) {
+            continue;
+        }
+        let utilization = ratio * 100.0;
+        let resets_at = payload
+            .get(reset_field)
+            .and_then(|v| v.as_i64())
+            .filter(|ms| (1_000_000_000_000..=253_402_300_799_999).contains(ms))
+            .and_then(millis_to_iso8601);
+        tiers.push(QuotaTier {
+            name: name.to_string(),
+            utilization,
+            resets_at,
+            pace_window: PaceWindow::ByTier,
+            used_value_usd: None,
+            max_value_usd: None,
+        });
+    }
+    tiers
+}
+
+async fn query_qwen_token_plan(
+    base_url: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+) -> Result<SubscriptionQuota, String> {
+    query_qwen_token_plan_at(
+        base_url,
+        access_key_id,
+        secret_access_key,
+        &format!("https://{QWEN_MODELSTUDIO_HOST}"),
+        QWEN_CONSOLE_GATEWAY,
+    )
+    .await
+}
+
+/// 两步链路：换 console token（带缓存）→ 网关查用量；NotLogined 时刷新 token 重试一次。
+/// 瞬时传输失败返回 Err（前端 reject → retry + 保留上次成功值）；确定性失败返回
+/// Ok(success:false) 透出文案。`openapi_base`/`gateway_base` 可注入以便 mock 测试。
+async fn query_qwen_token_plan_at(
+    base_url: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+    openapi_base: &str,
+    gateway_base: &str,
+) -> Result<SubscriptionQuota, String> {
+    let region = QWEN_DEFAULT_REGION;
+
+    if !qwen_token_plan_host_matches(base_url) {
+        return Ok(coding_plan_not_found(
+            "Unsupported Qwen Token Plan endpoint",
+        ));
+    }
+    let mut refreshed = false;
+    loop {
+        let token = match qwen_cache_get(access_key_id, secret_access_key, region) {
+            Some(token) => token,
+            None => match qwen_generate_token_at(openapi_base, access_key_id, secret_access_key)
+                .await
+            {
+                VolcCall::Body(body) => {
+                    let Some(token) = qwen_extract_token(&body) else {
+                        return Ok(make_error(
+                            "GenerateCLIAccessToken response missing cliAccessToken".to_string(),
+                        ));
+                    };
+                    qwen_cache_put(access_key_id, secret_access_key, region, &token);
+                    token
+                }
+                VolcCall::Auth(d) => return Ok(expired_key_error(d)),
+                VolcCall::Transient(d) => return Err(format!("GenerateCLIAccessToken: {d}")),
+                VolcCall::Soft(d) => return Ok(make_error(d)),
+            },
+        };
+        match qwen_gateway_usage_at(gateway_base, &token, region).await {
+            QwenGateway::Body(body) => {
+                let payload = qwen_unwrap_usage(&body);
+                let tiers = parse_qwen_token_plan_tiers(payload);
+                if tiers.is_empty() {
+                    return Ok(make_error(
+                        "No supported individual Token Plan usage window".to_owned(),
+                    ));
+                }
+                return Ok(SubscriptionQuota {
+                    tool: "coding_plan".to_string(),
+                    credential_status: CredentialStatus::Valid,
+                    credential_message: None,
+                    success: true,
+                    tiers,
+                    extra_usage: None,
+                    reset_credits: None,
+                    credits_balance: None,
+                    plan_name: None,
+                    error: None,
+                    queried_at: Some(now_millis()),
+                });
+            }
+            QwenGateway::NotLogined => {
+                qwen_cache_invalidate(access_key_id, secret_access_key, region, &token);
+                if refreshed {
+                    return Ok(expired_key_error(
+                        "Console token rejected (NotLogined). Check the AccessKey has modelstudio:GenerateCLIAccessToken permission and the account is authorised in the Bailian workspace."
+                            .to_string(),
+                    ));
+                }
+                refreshed = true;
+            }
+            QwenGateway::NotAuthorised => return Ok(make_error(
+                "Bailian workspace not authorised. Check RAM membership and workspace permissions."
+                    .to_string(),
+            )),
+            QwenGateway::Auth(d) => {
+                qwen_cache_invalidate(access_key_id, secret_access_key, region, &token);
+                return Ok(expired_key_error(d));
+            }
+            QwenGateway::Transient(d) => return Err(format!("Token Plan usage: {d}")),
+            QwenGateway::Soft(d) => return Ok(make_error(d)),
+        }
+    }
+}
+
 /// 查询编程套餐额度。瞬时传输失败（网络/超时/读体中断）返回 `Err`（前端 reject →
 /// retry + 保留上次成功值）；确定性失败（凭据缺失/未知域名/鉴权/非 2xx/业务错误）
 /// 返回 `Ok(success:false)` 立即透出文案。判定按 reqwest 错误种类在折叠点完成。
@@ -2086,17 +2672,41 @@ pub(crate) async fn query_coding_plan(
         None => return Ok(Quota(coding_plan_not_found("Unknown coding plan provider"))),
     };
 
-    // 火山方舟走控制面 AK/SK 签名（区别于其他供应商的数据面 Bearer api_key），凭据
+    // Never sign for a different account service after a provider URL or selection changes.
+    if let Some(selected) = coding_plan_provider {
+        if (matches!(selected, "qwen_token_plan" | "volcengine")
+            || matches!(
+                provider,
+                CodingPlanProvider::Volcengine | CodingPlanProvider::QwenTokenPlan
+            ))
+            && detect_provider_id(base_url) != Some(selected)
+        {
+            return Ok(Quota(coding_plan_not_found(
+                "Selected plan does not match the provider endpoint",
+            )));
+        }
+    }
+
+    // 火山与千问走控制面 AK/SK 签名（区别于其他供应商的数据面 Bearer api_key），凭据
     // 校验与查询路径都不同，单独分支提前处理。
-    if let CodingPlanProvider::Volcengine = provider {
+    if let CodingPlanProvider::Volcengine | CodingPlanProvider::QwenTokenPlan = provider {
         let ak = access_key_id.unwrap_or("").trim();
         let sk = secret_access_key.unwrap_or("").trim();
         if ak.is_empty() || sk.is_empty() {
-            return Ok(Quota(coding_plan_not_found(
-                "Volcengine usage query needs the account AccessKey ID + Secret (not the inference API key)",
-            )));
+            let hint = match provider {
+                CodingPlanProvider::Volcengine => {
+                    "Volcengine usage query needs the account AccessKey ID + Secret (not the inference API key)"
+                }
+                _ => {
+                    "Sign in to Qianwen in usage settings or provide both Alibaba Cloud AccessKey fields"
+                }
+            };
+            return Ok(Quota(coding_plan_not_found(hint)));
         }
-        return query_volcengine(base_url, ak, sk).await.map(Quota);
+        return match provider {
+            CodingPlanProvider::Volcengine => query_volcengine(base_url, ak, sk).await.map(Quota),
+            _ => query_qwen_token_plan(base_url, ak, sk).await.map(Quota),
+        };
     }
 
     // 其余供应商：数据面 Bearer api_key。
@@ -2119,9 +2729,9 @@ pub(crate) async fn query_coding_plan(
         CodingPlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key).await,
         CodingPlanProvider::OpenKodo => query_openkodo(api_key).await,
         CodingPlanProvider::StepFun => query_stepfun(base_url, api_key).await,
-        // 火山已在上面的 AK/SK 分支提前返回，此处不可达。
-        CodingPlanProvider::Volcengine => {
-            unreachable!("volcengine handled via AK/SK branch above")
+        // 火山 / 千问 Token Plan 已在上面的 AK/SK 分支提前返回，此处不可达。
+        CodingPlanProvider::Volcengine | CodingPlanProvider::QwenTokenPlan => {
+            unreachable!("AK/SK providers handled via the branch above")
         }
     };
     quota.map(Quota)
@@ -2133,8 +2743,10 @@ mod tests {
         detect_provider, detect_provider_id, kimi_quota_base, parse_afp_tiers,
         parse_coding_plan_tiers, parse_command_code_quota, parse_mimo_token_plan_tiers,
         parse_minimax_tiers, parse_ollama_cloud_tiers, parse_opencode_go_tiers,
-        parse_zhipu_token_tiers, query_command_code_at, query_kimi_at, query_openkodo_at,
-        query_zhipu_at, query_zhipu_team_at, volcengine_canonical_query,
+        parse_qwen_token_plan_tiers, parse_zhipu_token_tiers, query_command_code_at, query_kimi_at,
+        query_openkodo_at, query_qwen_token_plan_at, query_zhipu_at, query_zhipu_team_at,
+        qwen_acs3_sign, qwen_cache_get, qwen_cache_invalidate, qwen_cache_put, qwen_envelope_error,
+        qwen_is_auth_error_code, qwen_unwrap_usage, volcengine_canonical_query,
         volcengine_is_auth_error_code, volcengine_plan, volcengine_region,
         volcengine_response_error, volcengine_sign, zhipu_outcome_from_body, zhipu_quota_base,
         CodingPlanOutcome, CodingPlanProvider, CredentialStatus, VolcenginePlan, TIER_CREDITS,
@@ -4111,5 +4723,372 @@ mod tests {
             zhipu_quota_base("https://relay.example.com/open.bigmodel.cn/api"),
             "https://api.z.ai"
         );
+    }
+
+    // ── 千问AI平台 Token Plan ──
+
+    #[test]
+    fn qwen_host_detection_matches_domestic_only() {
+        for (url, expected) in [
+            (
+                "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+                Some("qwen_token_plan"),
+            ),
+            (
+                "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+                Some("qwen_token_plan"),
+            ),
+            (
+                "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                Some("qwen_token_plan"),
+            ),
+            (
+                "HTTPS://TOKEN-PLAN.CN-BEIJING.MAAS.ALIYUNCS.COM/",
+                Some("qwen_token_plan"),
+            ),
+            ("https://token-plan.cn-hangzhou.maas.aliyuncs.com/v1", None),
+            (
+                "https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1",
+                None,
+            ),
+            ("https://token-plan.maas.qwencloudapi.com/v1", None),
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1", None),
+            (
+                "https://relay.example.com/token-plan.maas.qianwenaiapi.com/v1",
+                None,
+            ),
+            (
+                "https://token-plan.maas.qianwenaiapi.com.example.com/v1",
+                None,
+            ),
+        ] {
+            assert_eq!(detect_provider_id(url), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn qwen_acs3_sign_golden_vector() {
+        // 与独立实现（Node crypto，照官方 acs.ts）交叉计算，锁定 canonical 形状。
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-10T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let (auth, date, nonce, sha) = qwen_acs3_sign(
+            "LTAI5tTestAccessKeyId",
+            "TestSecretAccessKey0123456789",
+            "modelstudio.cn-beijing.aliyuncs.com",
+            "/modelstudio/cli/generateAccessToken",
+            "GenerateCLIAccessToken",
+            "2026-02-10",
+            b"",
+            now,
+            "00000000-0000-4000-8000-000000000000",
+        );
+        assert_eq!(date, "2026-12-10T00:00:00Z");
+        assert_eq!(nonce, "00000000-0000-4000-8000-000000000000");
+        assert_eq!(
+            sha,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(auth, "ACS3-HMAC-SHA256 Credential=LTAI5tTestAccessKeyId,SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version,Signature=e3d52e4d26d878b23e5c62d6a305df5c215de13351a28e111a4ec68e8c881134");
+    }
+
+    #[test]
+    fn qwen_unwrap_usage_envelope_variants() {
+        let full = json!({"data":{"success":true,"DataV2":{"data":{"data":{"per1MonthPercentage":0.25}}}}});
+        assert_eq!(qwen_unwrap_usage(&full)["per1MonthPercentage"], json!(0.25));
+        let top_level = json!({"DataV2":{"data":{"data":{"per1MonthPercentage":0.2}}}});
+        assert_eq!(
+            qwen_unwrap_usage(&top_level)["per1MonthPercentage"],
+            json!(0.2)
+        );
+        let no_inner = json!({"data":{"DataV2":{"data":{"per1MonthPercentage":0.5}}}});
+        assert_eq!(
+            qwen_unwrap_usage(&no_inner)["per1MonthPercentage"],
+            json!(0.5)
+        );
+        let no_datav2 = json!({"data":{"data":{"per1MonthPercentage":0.1}}});
+        assert_eq!(
+            qwen_unwrap_usage(&no_datav2)["per1MonthPercentage"],
+            json!(0.1)
+        );
+    }
+
+    #[test]
+    fn qwen_cache_late_token_and_rejection_do_not_displace_rotated_secret() {
+        let ak = "mock-concurrent-rotation";
+        let region = "cn-beijing";
+        qwen_cache_put(ak, "mock-new", region, "fresh");
+        qwen_cache_put(ak, "mock-old", region, "late");
+        assert_eq!(
+            qwen_cache_get(ak, "mock-new", region).as_deref(),
+            Some("fresh")
+        );
+        assert_eq!(
+            qwen_cache_get(ak, "mock-old", region).as_deref(),
+            Some("late")
+        );
+        qwen_cache_invalidate(ak, "mock-old", region, "late");
+        assert!(qwen_cache_get(ak, "mock-old", region).is_none());
+        assert_eq!(
+            qwen_cache_get(ak, "mock-new", region).as_deref(),
+            Some("fresh")
+        );
+        assert!(qwen_cache_get(ak, "mock-new", "other-region").is_none());
+    }
+
+    #[test]
+    fn qwen_cache_is_invalidated_by_secret_rotation() {
+        let access_key = "LTAI-cache-isolation-test";
+        let region = "cn-beijing-cache-isolation-test";
+        qwen_cache_invalidate(access_key, "old-secret", region, "old-token");
+        qwen_cache_put(access_key, "old-secret", region, "old-token");
+        assert_eq!(
+            qwen_cache_get(access_key, "old-secret", region).as_deref(),
+            Some("old-token")
+        );
+        assert!(qwen_cache_get(access_key, "new-secret", region).is_none());
+        qwen_cache_invalidate(access_key, "old-secret", region, "old-token");
+    }
+
+    #[test]
+    fn qwen_envelope_errors_are_found_at_any_supported_layer() {
+        let response = json!({
+            "data": {"DataV2": {"data": {
+                "success": false,
+                "errorCode": "BailianGateway.Login.NotLogined",
+                "errorMsg": "session expired"
+            }}}
+        });
+        let code = qwen_envelope_error(&response).expect("nested error");
+        assert_eq!(code, "BailianGateway.Login.NotLogined");
+        assert_eq!(
+            qwen_envelope_error(&json!({"ret":["FAIL::private"]})).as_deref(),
+            Some("FAIL")
+        );
+        assert!(qwen_envelope_error(&json!({"success":true,"code":"OK","errorCode":""})).is_none());
+    }
+
+    #[test]
+    fn qwen_tiers_three_windows_and_reset() {
+        let payload = json!({
+            "per5HourPercentage": 0.5, "per5HourResetTime": 1786000000000_i64,
+            "per1WeekPercentage": 0.25, "per1WeekResetTime": 1786100000000_i64,
+            "per1MonthPercentage": 0.1, "per1MonthResetTime": 1786200000000_i64,
+            "hasQuotaData": true, "someFutureField": 123
+        });
+        let tiers = parse_qwen_token_plan_tiers(&payload);
+        assert_eq!(tiers.len(), 3);
+        assert_eq!(tiers[0].name, TIER_FIVE_HOUR);
+        assert!((tiers[0].utilization - 50.0).abs() < 1e-9);
+        assert!(tiers[0].resets_at.is_some());
+        assert_eq!(tiers[1].name, TIER_WEEKLY_LIMIT);
+        assert_eq!(tiers[2].name, TIER_MONTHLY);
+    }
+
+    #[test]
+    fn qwen_tiers_monthly_only_zero_usage() {
+        let tiers = parse_qwen_token_plan_tiers(&json!({"per1MonthPercentage": 0.0}));
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].name, TIER_MONTHLY);
+        assert_eq!(tiers[0].utilization, 0.0);
+        assert!(tiers[0].resets_at.is_none());
+    }
+
+    #[test]
+    fn qwen_tiers_missing_unlimited_and_defensive() {
+        assert!(
+            parse_qwen_token_plan_tiers(&json!({"per1WeekResetTime": 1786100000000_i64}))
+                .is_empty()
+        );
+        let payload = json!({"per5HourPercentage": 42.0, "per1WeekPercentage": -0.1, "per1MonthPercentage": 0.2, "per2DayPercentage": 0.9});
+        let tiers = parse_qwen_token_plan_tiers(&payload);
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].name, TIER_MONTHLY);
+        let tiers = parse_qwen_token_plan_tiers(
+            &json!({"per1MonthPercentage": 1.0, "per1MonthResetTime": "broken", "per1WeekPercentage": "NaN"}),
+        );
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].utilization, 100.0);
+        assert!(tiers[0].resets_at.is_none());
+    }
+
+    #[test]
+    fn qwen_auth_error_code_classification() {
+        assert!(qwen_is_auth_error_code("SignatureDoesNotMatch"));
+        assert!(qwen_is_auth_error_code("InvalidAccessKeyId.NotFound"));
+        assert!(qwen_is_auth_error_code("Forbidden.RAM"));
+        assert!(qwen_is_auth_error_code("NoPermission"));
+        assert!(!qwen_is_auth_error_code("Throttling"));
+        assert!(!qwen_is_auth_error_code("InvalidParameter"));
+    }
+
+    #[tokio::test]
+    async fn qwen_rejects_cross_provider_credentials_before_signing() {
+        for (url, selected) in [
+            ("https://token-plan.maas.qianwenaiapi.com/v1", "volcengine"),
+            (
+                "https://ark.cn-beijing.volces.com/api/plan/v3",
+                "qwen_token_plan",
+            ),
+        ] {
+            let q = get_coding_plan_quota(url, "", None, None, Some(selected), None, None)
+                .await
+                .unwrap();
+            assert!(q.error.unwrap().contains("does not match"));
+        }
+    }
+
+    #[tokio::test]
+    async fn qwen_rejected_token_is_evicted_after_one_retry() {
+        ensure_no_proxy_for_loopback();
+        let token = http_response("200 OK", r#"{"cliAccessToken":"temporary"}"#);
+        let denied = http_response("401 Unauthorized", "session");
+        let (base, paths, handle) = spawn_sequence_server(vec![
+            Some(token.clone()),
+            Some(denied.clone()),
+            Some(token),
+            Some(denied),
+        ]);
+        let q = query_qwen_token_plan_at(
+            "https://token-plan.maas.qianwenaiapi.com/v1",
+            "test-401",
+            "test",
+            &base,
+            &base,
+        )
+        .await
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(paths.lock().unwrap().len(), 4);
+        assert!(!q.success);
+        assert!(qwen_cache_get("test-401", "test", "cn-beijing").is_none());
+    }
+
+    #[tokio::test]
+    async fn qwen_does_not_echo_service_errors_and_retries_only_transient_failures() {
+        ensure_no_proxy_for_loopback();
+        for (status, body, transient) in [
+            (
+                "200 OK",
+                r#"{"data":{"success":false,"errorCode":"echo-secret","errorMsg":"echo-secret"}}"#,
+                false,
+            ),
+            ("429 Too Many Requests", "echo-secret", true),
+            ("200 OK", "null", false),
+        ] {
+            let (base, handle) = spawn_once_server(Some(http_response(status, body)));
+            let outcome = super::qwen_gateway_usage_at(&base, "echo-secret", "cn-beijing").await;
+            handle.join().unwrap();
+            match outcome {
+                super::QwenGateway::Soft(msg) if !transient => {
+                    assert!(!msg.contains("echo-secret"))
+                }
+                super::QwenGateway::Transient(msg) if transient => {
+                    assert!(!msg.contains("echo-secret"))
+                }
+                _ => panic!("unexpected gateway outcome for {status}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn qwen_missing_aksk_returns_not_found() {
+        let q = get_coding_plan_quota(
+            "https://token-plan.maas.qianwenaiapi.com/v1",
+            "sk-sp-x",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!q.success);
+        assert!(matches!(q.credential_status, CredentialStatus::NotFound));
+    }
+
+    #[tokio::test]
+    async fn qwen_chain_success_two_windows() {
+        ensure_no_proxy_for_loopback();
+        let token_resp = http_response("200 OK", r#"{"cliAccessToken":"tok-abc","Success":true}"#);
+        let usage_resp = http_response(
+            "200 OK",
+            r#"{"code":"200","data":{"success":true,"DataV2":{"data":{"data":{"per5HourPercentage":0.5,"per5HourResetTime":1786000000000,"per1MonthPercentage":0.25,"per1MonthResetTime":1786200000000}}}}}"#,
+        );
+        let (base, paths, handle) = spawn_sequence_server(vec![Some(token_resp), Some(usage_resp)]);
+        let q = query_qwen_token_plan_at(
+            "https://token-plan.maas.qianwenaiapi.com/v1",
+            "LTAI-chain-success",
+            "sk",
+            &base,
+            &base,
+        )
+        .await
+        .unwrap();
+        assert!(q.success, "{:?}", q.error);
+        assert_eq!(q.tiers.len(), 2);
+        handle.join().unwrap();
+        assert!(paths.lock().unwrap()[0].contains("/modelstudio/cli/generateAccessToken"));
+    }
+
+    #[tokio::test]
+    async fn qwen_notlogined_refreshes_token_once() {
+        ensure_no_proxy_for_loopback();
+        let token_resp = || {
+            http_response(
+                "200 OK",
+                r#"{"cliAccessToken":"tok-refresh","Success":true}"#,
+            )
+        };
+        let not_logined = http_response(
+            "200 OK",
+            r#"{"data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}"#,
+        );
+        let usage_resp = http_response(
+            "200 OK",
+            r#"{"data":{"success":true,"DataV2":{"data":{"data":{"per1MonthPercentage":0.1}}}}}"#,
+        );
+        let (base, _paths, handle) = spawn_sequence_server(vec![
+            Some(token_resp()),
+            Some(not_logined),
+            Some(token_resp()),
+            Some(usage_resp),
+        ]);
+        let q = query_qwen_token_plan_at(
+            "https://token-plan.maas.qianwenaiapi.com/v1",
+            "LTAI-chain-refresh",
+            "sk",
+            &base,
+            &base,
+        )
+        .await
+        .unwrap();
+        assert!(q.success, "{:?}", q.error);
+        assert_eq!(q.tiers.len(), 1);
+        handle.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn qwen_not_authorised_gives_workspace_hint() {
+        ensure_no_proxy_for_loopback();
+        let token_resp = http_response("200 OK", r#"{"cliAccessToken":"tok-na","Success":true}"#);
+        let na = http_response(
+            "200 OK",
+            r#"{"data":{"success":false,"errorCode":"BailianGateway.Team.NotAuthorised","errorMsg":"not in workspace"}}"#,
+        );
+        let (base, _p, handle) = spawn_sequence_server(vec![Some(token_resp), Some(na)]);
+        let q = query_qwen_token_plan_at(
+            "https://token-plan.maas.qianwenaiapi.com/v1",
+            "LTAI-chain-na",
+            "sk",
+            &base,
+            &base,
+        )
+        .await
+        .unwrap();
+        assert!(!q.success);
+        assert!(q.error.unwrap().contains("workspace"));
+        handle.join().unwrap();
     }
 }

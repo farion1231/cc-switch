@@ -1,9 +1,17 @@
 import { useRef } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  hashKey,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { AppId } from "@/lib/api/types";
+import { APP_IDS } from "@/config/appSpecs";
 import type { Provider, UsageResult, SessionMeta } from "@/types";
 import { usageKeys } from "@/lib/query/usage";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -111,6 +119,137 @@ export interface LastGoodSnapshot<T> {
 
 /** 脚本路径 UsageResult 的快照类型（历史别名）。 */
 export type LastGoodUsage = LastGoodSnapshot<UsageResult>;
+
+// Card and footer share the same query. Clear their fallback synchronously,
+// even if React batches a reset and the next account's first network error.
+const scriptResets = new WeakMap<Query, symbol>();
+interface ScriptState {
+  generation: number;
+  cards: Map<string, { sequence?: number; reset?: symbol }>;
+  listeners: Set<(hash?: string) => void>;
+}
+const scriptStates = new WeakMap<QueryClient, ScriptState>();
+function scriptState(client: QueryClient): ScriptState {
+  let state = scriptStates.get(client);
+  if (!state) {
+    state = { generation: 0, cards: new Map(), listeners: new Set() };
+    scriptStates.set(client, state);
+  }
+  return state;
+}
+
+export function onScriptReset(
+  client: QueryClient,
+  providerId: string,
+  app: AppId,
+  refresh: () => void,
+) {
+  const hash = hashKey(usageKeys.script(providerId, app));
+  const { listeners } = scriptState(client);
+  const listener = (changed?: string) => {
+    if (!changed || changed === hash) refresh();
+  };
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+// Either the restore event or the first result from the restored DB may
+// arrive first. Advance exactly once, and ignore older queued events.
+export function acceptScriptGeneration(
+  client: QueryClient,
+  generation = 0,
+  card?: {
+    providerId: string;
+    appType: AppId;
+    sequence: number;
+    resetSequence?: number;
+  },
+) {
+  const state = scriptState(client);
+  if (generation < state.generation) return false;
+  const restored = generation > state.generation;
+  if (restored) {
+    state.generation = generation;
+    state.cards.clear();
+    for (const entry of client
+      .getQueryCache()
+      .findAll({ queryKey: usageKeys.all })) {
+      const key = entry.queryKey;
+      if (key.length === 3 && APP_IDS.includes(key[2] as AppId)) {
+        resetScriptEntry(client, entry);
+      }
+    }
+    state.listeners.forEach((notify) => notify());
+  }
+  // Delivery can lag a credential rotation within the same database.
+  // Compare event order only for the affected app and provider.
+  if (card?.sequence != null) {
+    const hash = hashKey(usageKeys.script(card.providerId, card.appType));
+    const previous = state.cards.get(hash);
+    if (card.sequence <= (previous?.sequence ?? 0)) return false;
+    state.cards.set(hash, { ...previous, sequence: card.sequence });
+    // A new result can overtake the reset. Cancel the old invoke before
+    // applying this result, even if its IPC reply is already in the queue.
+    if (!restored && (card.resetSequence ?? 0) > (previous?.sequence ?? 0)) {
+      resetScriptUsage(client, card.providerId, card.appType);
+    }
+  }
+  return true;
+}
+
+export function scriptUsageScope(
+  client: QueryClient,
+  key: ReturnType<typeof usageKeys.script>,
+) {
+  const hash = hashKey(key);
+  const entry = client.getQueryCache().get(hash);
+  // A dialog can start a preview before a query for this card exists.
+  if (entry) return scriptResets.get(entry) ?? entry;
+  const state = scriptState(client);
+  return state.cards.get(hash)?.reset ?? state.generation;
+}
+
+export function resetScriptUsage(
+  client: QueryClient,
+  providerId: string,
+  appId: AppId,
+) {
+  const hash = hashKey(usageKeys.script(providerId, appId));
+  const entry = client.getQueryCache().get(hash);
+  if (entry) resetScriptEntry(client, entry);
+  const { cards, listeners } = scriptState(client);
+  cards.set(hash, { ...cards.get(hash), reset: Symbol() });
+  listeners.forEach((notify) => notify(hash));
+}
+
+// The sign-in dialog starts its own card query after clearing the previous
+// account. Don't restart that dialog or schedule a second request.
+export function clearScriptSnapshot(entry: Query) {
+  const reset = Symbol();
+  scriptResets.set(entry, reset);
+  entry.reset();
+  return reset;
+}
+
+function resetScriptEntry(client: QueryClient, entry: Query) {
+  const reset = clearScriptSnapshot(entry);
+  if (!entry.isActive()) return;
+
+  // Native list sync has no save handler to refetch a mounted card. Let the
+  // event bridge apply any accompanying result before starting a new read.
+  queueMicrotask(() => {
+    if (
+      scriptResets.get(entry) !== reset ||
+      entry.state.status !== "pending" ||
+      entry.state.fetchStatus !== "idle"
+    )
+      return;
+    void client.refetchQueries(
+      { type: "active", predicate: (query) => query === entry },
+      { cancelRefetch: false },
+    );
+  });
+}
 
 /** 在最近一次成功后多久内，失败仍继续展示该成功值。 */
 export const KEEP_LAST_GOOD_MS = 10 * 60 * 1000; // 10 分钟
@@ -252,8 +391,10 @@ export const useUsageQuery = (
       ? autoQueryInterval * 60 * 1000 // 与刷新间隔保持一致
       : 5 * 60 * 1000; // 默认 5 分钟
 
+  const client = useQueryClient();
+  const queryKey = usageKeys.script(providerId, appId);
   const query = useQuery<UsageResult>({
-    queryKey: usageKeys.script(providerId, appId),
+    queryKey,
     queryFn: async () => usageApi.query(providerId, appId),
     enabled: enabled && !!providerId,
     refetchInterval:
@@ -273,16 +414,19 @@ export const useUsageQuery = (
   });
 
   // Keep-last-good：失败时在 10 分钟窗口内继续展示上一次成功值（见 resolveDisplayUsage）。
-  // 每个 hook 实例各持一份 ref（按卡片维度）；ref 写入是幂等的（同份成功重复写无副作用）。
-  const lastGoodRef = useRef<LastGoodUsage | null>(null);
+  const scope = scriptUsageScope(client, queryKey);
+  const previous = useRef<{
+    scope: typeof scope;
+    snapshot: LastGoodUsage | null;
+  }>({ scope, snapshot: null });
   const { data, lastQueriedAt, lastGood } = resolveDisplayUsage(
     query.data,
     query.dataUpdatedAt,
-    lastGoodRef.current,
+    previous.current.scope === scope ? previous.current.snapshot : null,
     Date.now(),
     { rejected: query.isError },
   );
-  lastGoodRef.current = lastGood;
+  previous.current = { scope, snapshot: lastGood };
 
   return {
     ...query,

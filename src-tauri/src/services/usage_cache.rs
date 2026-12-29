@@ -4,14 +4,24 @@
 //! 进程重启即空，由下一次自动查询或托盘悬停触发的刷新重新填充。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
+use super::qwen_token_plan::{lock_for_publish, usage_binding, Binding, Revision};
 use crate::app_config::AppType;
-use crate::provider::UsageResult;
+use crate::provider::{Provider, UsageResult};
 use crate::services::subscription::SubscriptionQuota;
+
+struct ScriptSnapshot {
+    result: UsageResult,
+    queried_at: i64,
+    binding: Option<Binding>,
+}
 
 #[derive(Default)]
 pub struct UsageCache {
+    pub(crate) qwen: super::qwen_token_plan::Sessions,
+    script_sequence: AtomicU64,
     subscription: RwLock<HashMap<AppType, SubscriptionQuota>>,
     codex_oauth: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 绑了账号的 Claude 官方卡，按授权中心的账号 id 存（和 Codex 托管账号一样不进应用级缓存）
@@ -23,7 +33,7 @@ pub struct UsageCache {
     /// 授权中心的 Kimi 账号（每张 Kimi 官方卡就是一个账号），按账号 id（= 供应商 id）存
     kimi_account: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 脚本型用量结果与写入时间戳（Unix 毫秒），供托盘面板固定时间进度基点
-    script: RwLock<HashMap<(AppType, String), (UsageResult, i64)>>,
+    script: RwLock<HashMap<(AppType, String), ScriptSnapshot>>,
 }
 
 impl UsageCache {
@@ -130,11 +140,66 @@ impl UsageCache {
         }
     }
 
+    // Order emitted results and invalidations even after the last reader
+    // drops the weakly held card revision. Compared per card in the bridge.
+    pub(super) fn next_script_sequence(&self) -> u64 {
+        self.script_sequence.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    // The row belongs to the read, not a second DB lookup at publication time.
+    // Resolve the binding before taking the publication locks (OMP can read .env).
+    pub(crate) async fn publish_script(
+        &self,
+        card: (AppType, String),
+        provider: Option<&Provider>,
+        revision: Revision<'_>,
+        version: u64,
+        result: Result<UsageResult, String>,
+        notify: impl FnOnce(serde_json::Value),
+    ) -> Result<UsageResult, String> {
+        let binding = provider.and_then(|p| usage_binding(&card.0, p));
+        let publication = lock_for_publish(revision, version).await?;
+        let snapshot = result?;
+        let mut payload = serde_json::json!({
+            "kind": "script",
+            "generation": publication.generation.id,
+            "sequence": self.next_script_sequence(),
+            "appType": card.0.as_str(),
+            "providerId": &card.1,
+            "data": &snapshot,
+        });
+        if let Some(reset) = publication.generation.resets.get(&card) {
+            payload["resetSequence"] = (*reset).into();
+        }
+        self.store_script(card, binding, snapshot.clone());
+        notify(payload);
+        Ok(snapshot)
+    }
+
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
+        self.put_provider_script(app_type, provider_id, None, result);
+    }
+
+    pub(crate) fn put_provider_script(
+        &self,
+        app_type: AppType,
+        provider_id: String,
+        provider: Option<&Provider>,
+        result: UsageResult,
+    ) {
+        let binding = provider.and_then(|p| usage_binding(&app_type, p));
+        self.store_script((app_type, provider_id), binding, result);
+    }
+
+    fn store_script(&self, card: (AppType, String), binding: Option<Binding>, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
             w.insert(
-                (app_type, provider_id),
-                (result, chrono::Utc::now().timestamp_millis()),
+                card,
+                ScriptSnapshot {
+                    result,
+                    queried_at: chrono::Utc::now().timestamp_millis(),
+                    binding,
+                },
             );
         }
     }
@@ -160,11 +225,48 @@ impl UsageCache {
     ) -> Option<R> {
         self.script.read().ok().and_then(|r| {
             r.get(&(app_type.clone(), provider_id.to_string()))
-                .map(|(result, ts)| f(result, *ts))
+                .map(|snapshot| f(&snapshot.result, snapshot.queried_at))
         })
     }
 
+    pub(crate) fn with_provider_script<R>(
+        &self,
+        app: &AppType,
+        provider_id: &str,
+        provider: &Provider,
+        f: impl FnOnce(&UsageResult, i64) -> R,
+    ) -> Option<R> {
+        let binding = usage_binding(app, provider);
+        let scripts = self.script.read().ok()?;
+        // Keep the tray's lookup key. The row is only an identity check.
+        let snapshot = scripts.get(&(app.clone(), provider_id.to_owned()))?;
+        (snapshot.binding == binding).then(|| f(&snapshot.result, snapshot.queried_at))
+    }
+
     pub fn invalidate_script(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, |_| true);
+    }
+
+    // A browser login can be an unsaved preview over an active AccessKey plan.
+    // Only a committed provider change may discard that manual snapshot.
+    pub(crate) fn invalidate_qwen_browser(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, |snapshot| {
+            matches!(snapshot.binding, Some(Binding::Browser(_)))
+        });
+    }
+
+    // A disabled tray row can be stale or pending rollback. Only the
+    // committed change under the card lock may evict an account-bound quota.
+    pub(crate) fn invalidate_unbound_script(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, |snapshot| snapshot.binding.is_none());
+    }
+
+    fn remove_script(
+        &self,
+        app_type: &AppType,
+        provider_id: &str,
+        should_remove: impl FnOnce(&ScriptSnapshot) -> bool,
+    ) {
         // 热路径会对每个禁用脚本的 provider 在托盘重建时调用一次：先走读锁
         // `contains_key` 快速放行"本来就不在缓存里"的常见情况，避免无谓的写锁升级。
         let key = (app_type.clone(), provider_id.to_string());
@@ -172,7 +274,9 @@ impl UsageCache {
             return;
         }
         if let Ok(mut w) = self.script.write() {
-            w.remove(&key);
+            if w.get(&key).is_some_and(should_remove) {
+                w.remove(&key);
+            }
         }
     }
 
@@ -191,11 +295,16 @@ impl UsageCache {
 
     /// Drop all process-local usage snapshots after a database/provider restore.
     pub fn invalidate_all(&self) {
+        {
+            let generation = self.qwen.clear();
+            self.script
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            crate::usage_events::notify_scripts_invalidated(generation.id);
+        }
         if let Ok(mut subscriptions) = self.subscription.write() {
             subscriptions.clear();
-        }
-        if let Ok(mut scripts) = self.script.write() {
-            scripts.clear();
         }
         if let Ok(mut accounts) = self.codex_oauth.write() {
             accounts.clear();

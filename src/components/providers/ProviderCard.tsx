@@ -77,6 +77,7 @@ import {
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
 import { appHas } from "@/config/appSpecs";
+import { effectiveCodingPlanProvider } from "@/config/codingPlanProviders";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
 
@@ -453,6 +454,9 @@ export function ProviderCard({
 
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
+  const isQwen =
+    scriptUsageActive &&
+    effectiveCodingPlanProvider(appId, provider) === "qwen_token_plan";
   // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
   const hasMultiplePlans =
     scriptUsageActive &&
@@ -778,6 +782,19 @@ export function ProviderCard({
                     />
                   )
                 ) : null
+              ) : isQwen &&
+                usage?.error === "qwenSignInRequired" &&
+                onConfigureUsage ? (
+                <button
+                  type="button"
+                  className="text-caption text-fg-2 underline underline-offset-2 hover:text-fg-1"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onConfigureUsage(provider);
+                  }}
+                >
+                  {t("usageScript.qwenLogin")}
+                </button>
               ) : hasMultiplePlans ? (
                 <span className="text-caption text-fg-2">
                   {t("usage.multiplePlans", {

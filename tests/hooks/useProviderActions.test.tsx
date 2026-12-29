@@ -825,7 +825,7 @@ describe("useProviderActions", () => {
     });
 
     await act(async () => {
-      await result.current.saveUsageScript(provider, script);
+      expect(await result.current.saveUsageScript(provider, script)).toBe(true);
     });
 
     expect(providersApiUpdateMock).toHaveBeenCalledWith(
@@ -859,7 +859,9 @@ describe("useProviderActions", () => {
     });
 
     await act(async () => {
-      await result.current.saveUsageScript(provider, script);
+      expect(await result.current.saveUsageScript(provider, script)).toBe(
+        false,
+      );
     });
 
     expect(toastErrorMock).toHaveBeenCalledTimes(1);

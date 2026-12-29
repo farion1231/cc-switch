@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { createUsageScript } from "@/types";
 import {
   detectCodingPlanProvider,
+  effectiveCodingPlanProvider,
   extractBaseUrlForUsageDetection,
   injectCodingPlanUsageScript,
 } from "./codingPlanProviders";
@@ -328,6 +330,33 @@ describe("injectCodingPlanUsageScript", () => {
     ).toMatchObject({ enabled: false, codingPlanProvider: "volcengine" });
   });
 
+  it("preselects Qwen Token Plan without enabling it before authorization", () => {
+    expect(
+      inject("opencode", {
+        settingsConfig: {
+          options: {
+            baseURL:
+              "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
+          },
+        },
+      }).meta?.usage_script,
+    ).toMatchObject({
+      enabled: false,
+      templateType: "token_plan",
+      codingPlanProvider: "qwen_token_plan",
+    });
+    expect(
+      inject("claude", {
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL:
+              "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          },
+        },
+      }).meta?.usage_script,
+    ).toMatchObject({ enabled: false, codingPlanProvider: "qwen_token_plan" });
+  });
+
   it("never overwrites an existing usage_script", () => {
     const provider: TestProvider = {
       settingsConfig: {
@@ -340,4 +369,123 @@ describe("injectCodingPlanUsageScript", () => {
       templateType: "custom",
     });
   });
+});
+
+describe("effectiveCodingPlanProvider", () => {
+  const host = "https://token-plan.cn-beijing.maas.aliyuncs.com/v1";
+  const legacy = createUsageScript({ templateType: "token_plan" });
+  const settingsConfig = { env: { ANTHROPIC_BASE_URL: host } };
+
+  it.each([undefined, null, "", "kimi", "future_plan", "qwen_token_plan"])(
+    "only falls back for missing or null IDs (%j)",
+    (id) => {
+      const usage_script = {
+        ...legacy,
+        codingPlanProvider: id as string | undefined,
+      };
+      expect(
+        effectiveCodingPlanProvider("claude", {
+          settingsConfig,
+          meta: { usage_script },
+        }),
+      ).toBe(id ?? "qwen_token_plan");
+    },
+  );
+
+  it("ignores non-plan scripts, arbitrary script URLs and PAYG inference URLs", () => {
+    const general = createUsageScript({
+      codingPlanProvider: "qwen_token_plan",
+    });
+    expect(
+      effectiveCodingPlanProvider("claude", {
+        settingsConfig,
+        meta: { usage_script: general },
+      }),
+    ).toBeNull();
+    for (const url of [
+      "https://maas.qianwenaiapi.com",
+      "https://dashscope.aliyuncs.com/v1",
+      "https://example.com",
+    ]) {
+      const row = {
+        settingsConfig: { env: { ANTHROPIC_BASE_URL: url } },
+        meta: { usage_script: { ...legacy, baseUrl: host } },
+      };
+      expect(effectiveCodingPlanProvider("claude", row)).toBeNull();
+      expect(
+        effectiveCodingPlanProvider("claude", {
+          ...row,
+          meta: {
+            usage_script: { ...legacy, codingPlanProvider: "qwen_token_plan" },
+          },
+        }),
+      ).toBe("qwen_token_plan");
+    }
+  });
+
+  it.each([
+    [
+      "codex",
+      {
+        config: OPENCODE_GO_CODEX_TOML.replace(
+          "https://opencode.ai/zen/go/v1",
+          host,
+        ),
+      },
+    ],
+    ["agy", { env: { GOOGLE_GEMINI_BASE_URL: host } }],
+    ["qoder", { baseUrl: host }],
+    ["copilot", { provider: { baseUrl: host } }],
+    ["copilot", { env: { COPILOT_PROVIDER_BASE_URL: host } }],
+    ["codebuddy", { url: host + "/chat/completions/" }],
+    ["workbuddy", { models: [{ url: host + "/chat/completions" }] }],
+    ["opencode", { options: { baseURL: host } }],
+  ] as const)("uses the native endpoint for %s", (appId, config) => {
+    expect(
+      effectiveCodingPlanProvider(appId, {
+        settingsConfig: config,
+        meta: { usage_script: legacy },
+      }),
+    ).toBe("qwen_token_plan");
+  });
+
+  it.each(["pi", "omp", "stepcode"])(
+    "prefers the provider URL, then the first non-empty model URL for %s",
+    (appId) => {
+      const models = [{}, { baseUrl: host }];
+      const resolve = (baseUrl: string) =>
+        effectiveCodingPlanProvider(appId, {
+          settingsConfig: { baseUrl, models },
+          meta: { usage_script: legacy },
+        });
+      expect(resolve("")).toBe("qwen_token_plan");
+      expect(resolve("https://api.kimi.com/coding/v1")).toBe("kimi");
+    },
+  );
+});
+
+describe("detectCodingPlanProvider (Qwen Token Plan)", () => {
+  it.each([
+    "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  ])("recognizes domestic Qwen Token Plan for %s", (baseUrl) => {
+    expect(detectCodingPlanProvider(baseUrl)).toBe("qwen_token_plan");
+  });
+
+  it.each([
+    "https://token-plan.cn-hangzhou.maas.aliyuncs.com/v1",
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1",
+    "https://token-plan.maas.qwencloudapi.com/v1",
+    "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "https://relay.example.com/token-plan.maas.qianwenaiapi.com/v1",
+    "https://token-plan.maas.qianwenaiapi.com.example.com/v1",
+    "https://relay.token-plan.maas.qianwenaiapi.com/v1",
+    "https://relay.token-plan.cn-beijing.maas.aliyuncs.com/v1",
+  ])(
+    "ignores international / relay / look-alike hosts such as %s",
+    (baseUrl) => {
+      expect(detectCodingPlanProvider(baseUrl)).toBeNull();
+    },
+  );
 });

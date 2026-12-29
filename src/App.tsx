@@ -2140,11 +2140,11 @@ function App() {
             appId={activeApp}
             isOpen={Boolean(usageProvider)}
             onClose={() => setUsageProvider(null)}
-            onSave={(script) => {
-              if (usageProvider) {
-                void saveUsageScript(usageProvider, script);
-              }
-            }}
+            onSave={(script) =>
+              usageProvider
+                ? saveUsageScript(usageProvider, script)
+                : Promise.resolve(false)
+            }
           />
         )}
       </Suspense>

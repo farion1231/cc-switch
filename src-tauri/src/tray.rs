@@ -1623,6 +1623,9 @@ fn usage_view(
     // 当前脚本是否启用：禁用/删除时不再沿用旧 UsageCache 结果，
     // 并顺手 invalidate，防止后续重建继续命中过期数据。
     let source = tray_usage_source(app_type, provider);
+    if !usage_cache.qwen.matches_snapshot(app_type, provider) {
+        return None;
+    }
     if !matches!(
         source,
         Some(TrayUsageSource::ManagedCodex(_) | TrayUsageSource::Subscription)
@@ -1631,10 +1634,17 @@ fn usage_view(
         usage_cache.invalidate_subscription(app_type);
     }
     if source.is_none() {
-        usage_cache.invalidate_script(app_type, provider_id);
+        usage_cache.invalidate_unbound_script(app_type, provider_id);
         return None;
     }
-    cached_usage_view(usage_cache, texts, app_type, provider_id, source.as_ref())
+    cached_usage_view(
+        usage_cache,
+        texts,
+        app_type,
+        provider_id,
+        provider,
+        source.as_ref(),
+    )
 }
 
 /// 只读缓存的额度（不清缓存）：托盘面板给子面板里每一家写额度时用，
@@ -1644,6 +1654,7 @@ fn cached_usage_view(
     texts: &TrayTexts,
     app_type: &AppType,
     provider_id: &str,
+    provider: &Provider,
     source: Option<&TrayUsageSource>,
 ) -> Option<QuotaView> {
     let subscription = |quota: &_| format_subscription_quota(texts, quota);
@@ -1654,11 +1665,12 @@ fn cached_usage_view(
         TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
         TrayUsageSource::KimiAccount(id) => usage_cache.with_kimi_account(id, subscription),
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
-        TrayUsageSource::Script => {
-            usage_cache.with_script(app_type, provider_id, |result, queried_at| {
-                format_script_result(texts, result, queried_at)
-            })
-        }
+        TrayUsageSource::Script => usage_cache.with_provider_script(
+            app_type,
+            provider_id,
+            provider,
+            |result, queried_at| format_script_result(texts, result, queried_at),
+        ),
     }
     .flatten()
 }
@@ -3309,7 +3321,8 @@ fn panel_rows(
             }
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
                 let provider = rows.get(provider_id)?;
-                let source = tray_usage_source(&snapshot.app, provider);
+                let source = tray_usage_source(&snapshot.app, provider)
+                    .filter(|_| usage_cache.qwen.matches_snapshot(&snapshot.app, provider));
                 Some(PanelProvider {
                     name: provider.name.clone(),
                     hint: snapshot
@@ -3324,6 +3337,7 @@ fn panel_rows(
                         texts,
                         &snapshot.app,
                         provider_id,
+                        provider,
                         source.as_ref(),
                     )
                     .map(|view| panel_quota(texts, &view, now)),
@@ -4627,7 +4641,7 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             let interval = std::time::Duration::from_secs(interval_minutes * 60);
             let cached = app_state
                 .usage_cache
-                .with_script(app_type, id, |_, _| ())
+                .with_provider_script(app_type, id, provider, |_, _| ())
                 .is_some();
             let key = (app_type.clone(), id.clone());
             let mut queried = PANEL_SCRIPT_QUERIES.lock_recover();

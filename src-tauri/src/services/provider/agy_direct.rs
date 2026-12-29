@@ -67,6 +67,18 @@ pub(crate) fn save_from_editor(
     save_from_editor_with_outcome(state, accounts, provider, editor).map(|_| true)
 }
 
+// Direct Agy adds bypass ProviderService's editor dispatch. Keep admission
+// separate from updates, which share the same underlying save path.
+pub(crate) fn add_from_editor_with_outcome(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<super::ProviderMutationResult, AppError> {
+    crate::scope::require_enabled(&AppType::Agy)?;
+    save_from_editor_with_outcome(state, accounts, provider, editor)
+}
+
 /// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
 /// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
 /// 只存行，不碰文件和登录。
@@ -80,7 +92,10 @@ pub(crate) fn save_from_editor_with_outcome(
     editor: Option<EditorSave>,
 ) -> Result<super::ProviderMutationResult, AppError> {
     let third_party = !is_official(&provider);
-    let saved = save_row(state, accounts, provider, editor)?;
+    let card = (AppType::Agy, provider.id.clone());
+    let saved = crate::services::qwen_token_plan::with_provider_change(state, card, || {
+        save_row(state, accounts, provider, editor)
+    })?;
     if third_party {
         // 第三方卡在用时 agy 登不了 Google：先备好回官方的那张卡（#10539）。补卡失败不影响这次保存。
         let local: Vec<String> = tauri::async_runtime::block_on(accounts.list())

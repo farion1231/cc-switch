@@ -12,6 +12,8 @@ import {
 } from "@/components/SubscriptionQuotaFooter";
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
+import { qwenError, qwenTiers } from "@/lib/qwenPlan";
+import { effectiveCodingPlanProvider } from "@/config/codingPlanProviders";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   balanceLine,
@@ -133,6 +135,9 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
 
+  const isQwen =
+    effectiveCodingPlanProvider(appId, provider) === "qwen_token_plan";
+
   // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
   const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
 
@@ -154,8 +159,15 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   if (!usageEnabled || (!usage && !isError)) return null;
 
   // 错误状态（业务失败，或无缓存成功值的 reject）
-  if (!usage || !usage.success) {
-    const reason = usage?.error || t("usage.queryFailed");
+  const qwen =
+    isQwen && usage?.success ? qwenTiers(usage.data ?? []) : undefined;
+  const invalidQwen = qwen?.length === 0;
+  if (!usage || !usage.success || invalidQwen) {
+    const reason = invalidQwen
+      ? qwenError(t, "qwenInvalidResponse")
+      : isQwen && (!usage || usage.error?.startsWith("qwen"))
+        ? qwenError(t, usage?.error)
+        : usage?.error || t("usage.queryFailed");
     if (inline) {
       return (
         <QuotaLines
@@ -190,42 +202,12 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
   // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
   // 账户余额（单位是币种不是 %），走下面的余额样式。
-  if (isTokenPlan && usageDataList.every((d) => d.unit === "%")) {
-    const tiers = usageDataList.map((d) => toQuotaTier(d));
-    const planLabel = tiers[0]?.planLabel;
-    const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;
-    const rows = visibleTiers.map((tier, index) => {
-      const label = tierLabel(t, tier.name, inline);
-      const line = tierLine(t, tier, label, {
-        short: tierShortLabel(t, tier.name, inline),
-        display,
-      });
-      return {
-        label,
-        line: {
-          ...line,
-          key: `${index}-${tier.name}`,
-          detail: [planLabel, line.detail].filter(Boolean).join(" · "),
-        },
-      };
-    });
-    return inline ? (
-      <QuotaLines
-        lines={rows.map((row) => row.line)}
-        queriedAt={lastQueriedAt}
-        loading={loading}
-        onRefresh={refresh}
-        breakdown={
-          tierBreakdown(t, tiers, display, {
-            queriedAt: lastQueriedAt,
-          }) ?? undefined
-        }
-      />
-    ) : (
-      <QuotaBars
-        className="mt-3"
-        title={planLabel || t("usage.planUsage")}
-        rows={rows}
+  if (qwen || (isTokenPlan && usageDataList.every((d) => d.unit === "%"))) {
+    return (
+      <TokenPlanQuota
+        tiers={qwen ?? usageDataList.map(toQuotaTier)}
+        isQwen={isQwen}
+        inline={inline}
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
@@ -271,5 +253,76 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     />
   );
 };
+
+export function TokenPlanQuota({
+  tiers,
+  isQwen = false,
+  inline = false,
+  queriedAt,
+  loading,
+  onRefresh,
+}: {
+  tiers: QuotaTier[];
+  isQwen?: boolean;
+  inline?: boolean;
+  queriedAt?: number | null;
+  loading?: boolean;
+  onRefresh?: () => unknown;
+}) {
+  const { t, i18n } = useTranslation();
+  const display = useQuotaDisplay();
+  const planLabel = tiers[0]?.planLabel;
+  const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;
+  const rows = visibleTiers.map((tier, index) => {
+    const label = tierLabel(t, tier.name, inline);
+    const line = tierLine(t, tier, label, {
+      short: tierShortLabel(t, tier.name, inline),
+      display,
+      fractional: isQwen,
+    });
+    const reset =
+      isQwen && tier.resetsAt
+        ? new Date(tier.resetsAt).toLocaleString(i18n.language, {
+            hour12: false,
+          })
+        : null;
+    return {
+      label,
+      line: {
+        ...line,
+        key: `${index}-${tier.name}`,
+        detail: [
+          planLabel,
+          line.detail,
+          reset && `${t("usageScript.resetDate")} ${reset}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      },
+    };
+  });
+  return inline ? (
+    <QuotaLines
+      lines={rows.map((row) => row.line)}
+      queriedAt={queriedAt}
+      loading={loading}
+      onRefresh={onRefresh}
+      breakdown={
+        tierBreakdown(t, tiers, display, {
+          queriedAt,
+        }) ?? undefined
+      }
+    />
+  ) : (
+    <QuotaBars
+      className="mt-3"
+      title={planLabel || t("usage.planUsage")}
+      rows={rows}
+      queriedAt={queriedAt}
+      loading={loading}
+      onRefresh={onRefresh}
+    />
+  );
+}
 
 export default UsageFooter;

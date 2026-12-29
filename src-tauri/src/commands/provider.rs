@@ -177,7 +177,7 @@ pub async fn add_provider(
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && add_to_live {
-            return agy_direct::save_from_editor_with_outcome(
+            return agy_direct::add_from_editor_with_outcome(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
@@ -773,30 +773,47 @@ pub async fn queryProviderUsage(
     //      不写失败快照、不 emit：保留上一份托盘快照，与前端 react-query reject
     //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写
     //      回 query 缓存，抹掉 reject 本该保留的旧值。
+    let revision = state
+        .usage_cache
+        .qwen
+        .revision(&(app_type.clone(), providerId.clone()));
+    let guard = revision.clone().lock_owned().await;
+    let version = guard.version;
+    // Retain the exact row used for the read so the tray can compare its
+    // own snapshot without re-reading a newer (or tentative) identity.
+    let providers = state
+        .db
+        .get_provider_rows(&app_type)
+        .map_err(|e| format!("Failed to get providers: {e}"))?;
+    let provider = providers
+        .get(&providerId)
+        .map_err(|e| format!("Failed to get providers: {e}"))?;
     let inner = query_provider_usage_inner(
         &state,
         &copilot_state,
         &xai_state,
         app_type.clone(),
         &providerId,
+        provider,
+        guard,
     )
     .await;
-    if let Ok(snapshot) = &inner {
-        let payload = serde_json::json!({
-            "kind": "script",
-            "appType": app_type.as_str(),
-            "providerId": &providerId,
-            "data": snapshot,
-        });
-        if let Err(e) = app_handle.emit("usage-cache-updated", payload) {
-            log::error!("emit usage-cache-updated (script) 失败: {e}");
-        }
-        state
-            .usage_cache
-            .put_script(app_type, providerId, snapshot.clone());
-        crate::tray::schedule_tray_refresh(&app_handle);
-    }
-    inner
+    state
+        .usage_cache
+        .publish_script(
+            (app_type, providerId),
+            provider,
+            revision,
+            version,
+            inner,
+            |payload| {
+                if let Err(e) = app_handle.emit("usage-cache-updated", payload) {
+                    log::error!("emit usage-cache-updated (script) 失败: {e}");
+                }
+                crate::tray::schedule_tray_refresh(&app_handle);
+            },
+        )
+        .await
 }
 
 /// Resolve `(base_url, api_key)` for native usage queries, delegating to the
@@ -849,15 +866,9 @@ async fn query_provider_usage_inner(
     xai_state: &XaiOAuthState,
     app_type: AppType,
     provider_id: &str,
+    provider: Option<&Provider>,
+    guard: crate::services::qwen_token_plan::CardGuard,
 ) -> Result<crate::provider::UsageResult, String> {
-    // 从数据库读取供应商信息，检查特殊模板类型
-    let providers = state
-        .db
-        .get_provider_rows(&app_type)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
-    let provider = providers
-        .get(provider_id)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());
@@ -870,6 +881,7 @@ async fn query_provider_usage_inner(
     let copilot_proxy =
         app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
     if template_type == TEMPLATE_TYPE_GITHUB_COPILOT || copilot_proxy {
+        drop(guard);
         let copilot_account_id = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));
@@ -908,6 +920,11 @@ async fn query_provider_usage_inner(
 
     // ── Coding Plan 专用路径 ──
     if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
+        // A usage reset can reach a mounted card before its new props do.
+        // Honour the committed row before accessing either login or AccessKey.
+        if !usage_script.is_some_and(|script| script.enabled) {
+            return Err("Usage query is disabled".into());
+        }
         let (base_url, api_key) =
             resolve_coding_plan_credentials(&app_type, provider, usage_script);
 
@@ -921,6 +938,21 @@ async fn query_provider_usage_inner(
         let team_organization_id = usage_script.and_then(|s| s.team_organization_id.clone());
         let team_project_id = usage_script.and_then(|s| s.team_project_id.clone());
 
+        if let (Some(script), Some(provider)) = (usage_script, provider) {
+            if crate::services::qwen_token_plan::browser_mode(script, &base_url) {
+                let card = (app_type, provider_id.to_owned());
+                return match state.usage_cache.qwen.query(&card, provider, guard).await {
+                    Ok(usage) => Ok(usage),
+                    Err(key @ ("qwenNetwork" | "qwenCancelled")) => Err(key.to_string()),
+                    Err(key) => Ok(crate::provider::UsageResult {
+                        success: false,
+                        data: None,
+                        error: Some(key.to_owned()),
+                    }),
+                };
+            }
+        }
+        drop(guard);
         let outcome = crate::services::coding_plan::query_coding_plan(
             &base_url,
             &api_key,
@@ -1016,6 +1048,7 @@ async fn query_provider_usage_inner(
     }
 
     // ── 官方余额查询路径 ──
+    drop(guard);
     if template_type == TEMPLATE_TYPE_BALANCE {
         // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
         let (base_url, api_key) = resolve_native_credentials(&app_type, provider);
@@ -1476,6 +1509,61 @@ mod native_query_credentials_tests {
             secret_access_key: None,
             team_organization_id: None,
             team_project_id: None,
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn qwen_refetch_checks_the_saved_enabled_flag_before_native_dispatch() {
+        use crate::proxy::providers::copilot_auth::CopilotAuthManager;
+        use std::sync::Arc;
+
+        let home = crate::test_support::TempUserHome::new();
+        let state = super::AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
+        let copilot = super::CopilotAuthState(Arc::new(tokio::sync::RwLock::new(
+            CopilotAuthManager::new(home.path().to_path_buf()),
+        )));
+        let xai = super::XaiOAuthState(state.xai_oauth_manager.clone());
+        let mut provider = Provider::with_id(
+            "plan".into(),
+            "Plan".into(),
+            json!({
+                "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+                "apiKey": "mock-pi"
+            }),
+            None,
+        );
+        // No session and an incomplete key pair keep both controls offline.
+        for (enabled, manual) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut script = usage_script(None, None, None);
+            script.enabled = enabled;
+            script.access_key_id = manual.then(|| "mock-ak".into());
+            provider.meta = Some(super::ProviderMeta {
+                usage_script: Some(script),
+                ..Default::default()
+            });
+            let card = (AppType::Pi, provider.id.clone());
+            let guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
+            let result = super::query_provider_usage_inner(
+                &state,
+                &copilot,
+                &xai,
+                card.0,
+                &card.1,
+                Some(&provider),
+                guard,
+            )
+            .await;
+            if enabled {
+                let error = result.unwrap().error.unwrap();
+                if manual {
+                    assert!(error.contains("AccessKey"));
+                } else {
+                    assert_eq!(error, "qwenSignInRequired");
+                }
+            } else {
+                assert_eq!(result.unwrap_err(), "Usage query is disabled");
+            }
         }
     }
 
