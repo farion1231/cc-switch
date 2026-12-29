@@ -853,8 +853,15 @@ impl RequestForwarder {
         let mut last_provider = None;
         let mut attempted_providers = 0usize;
 
-        // 单 Provider 场景下跳过熔断器检查（故障转移关闭时）；Stack 模型的请求不碰熔断器。
-        let bypass_circuit_breaker = providers.len() == 1 || !self.routing_state_enabled();
+        // The router may have filtered a failover chain down to one recovering
+        // provider. That provider still needs to acquire the half-open permit.
+        let bypass_circuit_breaker = !self.routing_state_enabled()
+            || (providers.len() == 1
+                && (!self.failover_chain
+                    || !super::provider_router::provider_supports_failover(
+                        app_type,
+                        &providers[0],
+                    )));
 
         // 依次尝试每个供应商
         for provider in providers.iter() {
@@ -877,7 +884,6 @@ impl RequestForwarder {
             }
 
             // 发起请求前先获取熔断器放行许可（HalfOpen 会占用探测名额）
-            // 单 Provider 场景下跳过此检查，避免熔断器阻塞所有请求
             // 占用了 HalfOpen 名额时，`_half_open_permit` 一直持有到这次尝试结束（continue /
             // return，或客户端断开把整个 future 丢掉），drop 时归还名额。
             let (allowed, used_half_open_permit, _half_open_permit) = if bypass_circuit_breaker {

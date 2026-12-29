@@ -6080,6 +6080,37 @@ mod bookkeeping {
     }
 
     #[tokio::test]
+    async fn last_failover_candidate_respects_a_held_probe() {
+        let up = upstream(vec![ok()]).await;
+        let fwd = forwarder(2, "p1").failover_chain(true);
+        let app = AppType::Claude;
+        drop(fwd.router.allow_provider_request("p1", &app).await);
+        fwd.router
+            .update_app_configs(
+                &app,
+                crate::proxy::circuit_breaker::CircuitBreakerConfig {
+                    failure_threshold: 1,
+                    timeout_seconds: 0,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let _ = fwd
+            .router
+            .record_result("p1", &app, false, false, Some("seed".into()))
+            .await;
+        let held = fwd.router.allow_provider_request("p1", &app).await;
+        assert!(held.used_half_open_permit);
+        let err = expect_err(send(&fwd, vec![provider("p1", &up)], plain_body()).await);
+        assert!(matches!(err.error, ProxyError::NoAvailableProvider));
+        assert!(up.requests.lock().await.is_empty());
+        drop(held);
+        assert!(send(&fwd, vec![provider("p1", &up)], plain_body())
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
     async fn open_breakers_reject_every_provider_without_sending() {
         let up1 = upstream(vec![]).await;
         let up2 = upstream(vec![]).await;
