@@ -90,6 +90,15 @@
     "restartToApply": false
   },
   {
+    "id": "mimo-desktop",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
     "id": "kimi",
     "additive": true,
     "localProxy": false,

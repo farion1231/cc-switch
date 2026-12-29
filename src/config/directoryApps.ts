@@ -80,6 +80,13 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "mimo-desktop",
+    field: "mimoDesktopConfigDir",
+    defaultFolder: ".config/mimocode",
+    placeholderKey: "settings.browsePlaceholderMimoDesktop",
+    syncsLive: false,
+  },
+  {
     app: "kimi",
     field: "kimiConfigDir",
     defaultFolder: ".kimi-code",

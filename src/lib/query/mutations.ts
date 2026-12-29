@@ -124,8 +124,15 @@ export const useAddProviderMutation = (appId: AppId) => {
         id = generateUUID();
       }
 
-      const newProvider: Provider = {
+      const parsedProvider = {
         ...rest,
+        ...(typeof rest.settingsConfig === "string"
+          ? { settingsConfig: JSON.parse(rest.settingsConfig) }
+          : {}),
+      };
+
+      const newProvider: Provider = {
+        ...parsedProvider,
         id,
         createdAt: Date.now(),
       };
@@ -275,14 +282,18 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       originalId?: string;
       editorSave?: ProviderEditorSave;
     }) => {
+      const updatedProvider =
+        typeof provider.settingsConfig === "string"
+          ? { ...provider, settingsConfig: JSON.parse(provider.settingsConfig) }
+          : provider;
       const mutation = await providersApi.update(
-        provider,
+        updatedProvider,
         appId,
         originalId,
         editorSave,
       );
       return {
-        provider,
+        provider: updatedProvider,
         clientConfigChanged: extractClientConfigChanged(mutation),
       };
     },

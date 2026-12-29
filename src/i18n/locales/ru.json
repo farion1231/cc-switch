@@ -5461,5 +5461,9 @@
       "removeHint": "В Step Code одновременно может быть активен только один аккаунт Step Plan. Переключитесь на другую карточку для смены.",
       "noSubscription": "Нет доступной квоты Step Plan"
     }
+  },
+  "preset": {
+    "miMo": "Xiaomi MiMo",
+    "miMoTokenPlan": "Xiaomi MiMo Token Plan (Китай)"
   }
 }

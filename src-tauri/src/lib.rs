@@ -53,6 +53,7 @@ mod macos_tray_menu;
 mod macos_tray_window;
 mod mcode_config;
 mod mcp;
+mod mimo_config;
 pub mod mode;
 mod model_capabilities;
 mod omp_config;

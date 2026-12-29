@@ -1349,6 +1349,7 @@ describe("AppsPage installation channels", () => {
     hermes: [3, 3, 3],
     pi: [5, 5, 5],
     mcode: [2, 2, 2],
+    mimocode: [1, 1, 1],
     kimi: [5, 5, 5],
     dsh: [6, 6, 6],
     agy: [3, 2, 2],

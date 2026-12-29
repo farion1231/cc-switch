@@ -84,7 +84,7 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::ZCode => Some("enabled_zcode"),
         AppType::Qoder => Some("enabled_qoder"),
         AppType::StepCode => Some("enabled_stepcode"),
-        AppType::ClaudeDesktop | AppType::OpenClaw => None,
+        AppType::ClaudeDesktop | AppType::OpenClaw | AppType::MimoDesktop => None,
     }
 }
 

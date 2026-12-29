@@ -5,6 +5,12 @@
       "command": "brew install --cask claude"
     }
   },
+  "mimocode": {
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @mimo-ai/cli@latest"
+    }
+  },
   "claude": {
     "curl": {
       "platforms": ["macos", "linux"],

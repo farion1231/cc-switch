@@ -94,6 +94,13 @@ pub async fn get_config_status(
                 path: file.parent().unwrap().to_string_lossy().into_owned(),
             })
         }
+        AppType::MimoDesktop => {
+            let dir = crate::mimo_config::config_dir();
+            Ok(ConfigStatus {
+                exists: crate::mimo_config::config_path().exists(),
+                path: dir.to_string_lossy().to_string(),
+            })
+        }
         AppType::Pi => {
             let config_path = crate::pi_config::get_pi_models_path()?;
             let path = crate::pi_config::get_pi_agent_dir()?
@@ -271,6 +278,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
             .parent()
             .unwrap()
             .to_path_buf(),
+        AppType::MimoDesktop => crate::mimo_config::config_dir(),
         AppType::Agy => crate::agy_config::effective_config_dir(),
         AppType::Copilot => crate::copilot_config::copilot_dir(),
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),

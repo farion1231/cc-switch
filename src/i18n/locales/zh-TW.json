@@ -5461,5 +5461,9 @@
       "removeHint": "Step Code 同時只能登入一個 Step Plan 帳號，切換到其他卡片即可更換",
       "noSubscription": "暫無 Step Plan 額度"
     }
+  },
+  "preset": {
+    "miMo": "小米 MiMo",
+    "miMoTokenPlan": "小米 MiMo 套餐（中國大陸）"
   }
 }

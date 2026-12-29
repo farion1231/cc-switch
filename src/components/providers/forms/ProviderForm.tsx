@@ -163,6 +163,11 @@ import {
   type AgyGatewayFieldsActions,
 } from "./AgyGatewayFields";
 import { McodeProviderForm } from "./McodeProviderForm";
+import { MimoDesktopProviderForm } from "./MimoDesktopProviderForm";
+import {
+  mimoDesktopProviderPresets,
+  type MimoDesktopProviderPreset,
+} from "@/config/mimoDesktopProviderPresets";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
@@ -242,6 +247,7 @@ type PresetEntry = {
     | OpenCodeProviderPreset
     | OpenClawProviderPreset
     | HermesProviderPreset
+    | MimoDesktopProviderPreset
     | ZCodeProviderPreset;
 };
 
@@ -445,6 +451,8 @@ export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")
     return <McodeProviderForm {...props} />;
+  if (props.appId === "mimo-desktop")
+    return <MimoDesktopProviderForm {...props} />;
   if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "codebuddy") return <CodebuddyProviderForm {...props} />;
   if (appHas(props.appId, "piFamily")) {
@@ -1108,6 +1116,11 @@ function ProviderFormFull({
     } else if (appId === "hermes") {
       return hermesProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `hermes-${index}`,
+        preset,
+      }));
+    } else if (appId === "mimo-desktop") {
+      return mimoDesktopProviderPresets.map<PresetEntry>((preset, index) => ({
+        id: `mimo-desktop-${index}`,
         preset,
       }));
     } else if (appId === "zcode") {
@@ -2760,13 +2773,28 @@ function ProviderFormFull({
       return;
     }
 
+    // MiMo Desktop preset handling
+    if (appId === "mimo-desktop") {
+      const preset = entry.preset as MimoDesktopProviderPreset;
+      const config = preset.settingsConfig;
+
+      form.reset({
+        name: preset.nameKey ? t(preset.nameKey) : preset.name,
+        notes: "",
+        websiteUrl: preset.websiteUrl || "",
+        settingsConfig: JSON.stringify(config, null, 2),
+        icon: preset.icon || "",
+        iconColor: preset.iconColor || "",
+      });
+      return;
+    }
+
     // ZCode preset handling
     if (appId === "zcode") {
       const preset = entry.preset as ZCodeProviderPreset;
       const config = preset.settingsConfig;
 
       zcodeForm.resetZcodeState(config);
-
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
         websiteUrl: preset.websiteUrl ?? "",

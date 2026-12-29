@@ -5461,5 +5461,9 @@
       "removeHint": "Step Code verwendet immer nur ein aktives Step Plan-Konto. Wechseln Sie zu einer anderen Karte, um es zu ändern.",
       "noSubscription": "Kein Step Plan-Kontingent verfügbar"
     }
+  },
+  "preset": {
+    "miMo": "Xiaomi MiMo",
+    "miMoTokenPlan": "Xiaomi MiMo Token Plan (China)"
   }
 }

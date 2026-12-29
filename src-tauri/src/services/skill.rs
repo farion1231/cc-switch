@@ -810,6 +810,11 @@ impl SkillService {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::Qoder => {}
+            AppType::MimoDesktop => {
+                return Err(anyhow!(
+                    "MiMo Desktop skills sync is deferred to a follow-up PR"
+                ));
+            }
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -854,6 +859,11 @@ impl SkillService {
             AppType::StepCode => crate::stepcode_config::get_stepcode_skills_dir()?,
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
+            AppType::MimoDesktop => {
+                return Err(anyhow!(
+                    "MiMo Desktop skills sync is deferred to a follow-up PR"
+                ));
+            }
         })
     }
 
@@ -912,7 +922,7 @@ impl SkillService {
     fn validate_skill_storage_destination(ssot_dir: &Path) -> Result<()> {
         // 不看启用：只比较路径；存储目录撞上任何一个应用的 Skills 目录都不行，停用的也一样
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::MimoDesktop) {
                 continue;
             }
             let app_dir = Self::get_app_skills_dir(&app)?;
@@ -1440,7 +1450,7 @@ impl SkillService {
         };
         // 不看启用：和卸载一样，要清掉 CC Switch 自己建的失效链接，停用的应用里也不留
         let app_dirs: Vec<(AppType, PathBuf)> = AppType::all()
-            .filter(|app| !matches!(app, AppType::ClaudeDesktop))
+            .filter(|app| !matches!(app, AppType::ClaudeDesktop | AppType::MimoDesktop))
             .filter_map(|app| Self::get_app_skills_dir(&app).ok().map(|dir| (app, dir)))
             .collect();
 

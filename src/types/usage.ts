@@ -256,6 +256,7 @@ export type AppType =
   | "opencode"
   | "pi"
   | "mcode"
+  | "mimo-desktop"
   | "kimi"
   | "dsh"
   | "agy"
@@ -277,6 +278,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "opencode",
   "pi",
   "mcode",
+  "mimo-desktop",
   "kimi",
   "dsh",
   "agy",
