@@ -4863,7 +4863,7 @@
   "pluginsPage": {
     "title": "Eklentiler",
     "helpTitle": "Eklentiler",
-    "help": "Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi ve Antigravity CLI eklentilerini yükleyin, etkinleştirin ve kaldırın. CC Switch her uygulamanın kendi CLI'ını çalıştırır; sonuç terminalde eklenti komutunu kullanmakla aynıdır. Pi'de eklentiler Pi paketleridir ve katalog npm'den gelir.",
+    "help": "CC Switch her uygulamanın kendi CLI'ını çalıştırır; sonuç terminalde eklenti komutunu kullanmakla aynıdır. Pi'de eklentiler Pi paketleridir ve katalog npm'den gelir.",
     "appAria": "Uygulama",
     "viewAria": "Eklenti görünümleri",
     "viewInstalled": "Yüklü",
@@ -4913,6 +4913,8 @@
     "addMarketplaceBody": "GitHub owner/repo, bir Git URL'si veya yerel bir klasör (eğik çizgi kullanın, boşluk olmasın).",
     "addMarketplaceWaiting": "Pazar yeri deposu indiriliyor. Büyük depolar birkaç dakika sürebilir (en fazla 5). Bu pencereyi kapatabilirsiniz; bittiğinde bildirim alırsınız.",
     "sourceLabel": "Kaynak",
+    "sourcePlaceholder": "owner/repo, Git URL'si veya yerel klasör",
+    "sourceHelp": "Yerel klasör yolunda eğik çizgi kullanın; yol boşluk içermemelidir.",
     "removeMarketplace": "Kaldır",
     "confirmUninstallTitle": "{{name}} kaldırılsın mı?",
     "confirmUninstallBody": "Eklentiyi ve önbellek dosyalarını {{app}} uygulamasından kaldırır. Keşfet'ten yeniden yükleyebilirsiniz.",

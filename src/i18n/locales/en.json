@@ -4931,7 +4931,7 @@
   "pluginsPage": {
     "title": "Plugins",
     "helpTitle": "Plugins",
-    "help": "Install, enable and remove plugins for Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi and Antigravity CLI. CC Switch runs each app's own CLI, so the result is the same as using its plugin command in a terminal. For Pi, plugins are Pi packages and the catalog comes from npm.",
+    "help": "CC Switch runs each app's own CLI, so the result is the same as using its plugin command in a terminal. For Pi, plugins are Pi packages and the catalog comes from npm.",
     "appAria": "App",
     "viewAria": "Plugin views",
     "viewInstalled": "Installed",
@@ -4981,6 +4981,8 @@
     "addMarketplaceBody": "A GitHub owner/repo, a Git URL, or a local folder (use forward slashes, no spaces).",
     "addMarketplaceWaiting": "Downloading the marketplace repository. Large repositories can take a few minutes (up to 5). You can close this window; you'll be notified when it finishes.",
     "sourceLabel": "Source",
+    "sourcePlaceholder": "owner/repo, Git URL, or local folder",
+    "sourceHelp": "For a local folder, use forward slashes and no spaces in the path.",
     "removeMarketplace": "Remove",
     "confirmUninstallTitle": "Uninstall {{name}}?",
     "confirmUninstallBody": "Removes the plugin and its cached files from {{app}}. You can install it again from Discover.",

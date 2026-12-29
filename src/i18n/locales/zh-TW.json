@@ -4931,7 +4931,7 @@
   "pluginsPage": {
     "title": "外掛",
     "helpTitle": "外掛",
-    "help": "安裝、啟用、移除 Claude Code、Codex、Grok Build、MiniMax Code、OpenClaw、Pi 和 Antigravity CLI 的外掛。CC Switch 呼叫各應用程式自帶的命令列，效果和在終端機執行它的外掛指令相同。Pi 的外掛就是 Pi 套件，目錄取自 npm。",
+    "help": "CC Switch 呼叫各應用程式自帶的命令列，效果和在終端機執行它的外掛指令相同。Pi 的外掛就是 Pi 套件，目錄取自 npm。",
     "appAria": "應用程式",
     "viewAria": "外掛檢視",
     "viewInstalled": "已安裝",
@@ -4981,6 +4981,8 @@
     "addMarketplaceBody": "GitHub 的 owner/repo、Git 網址，或本機資料夾（用正斜線，不含空格）。",
     "addMarketplaceWaiting": "正在下載市集倉庫，倉庫較大時可能要幾分鐘（最長 5 分鐘）。可以先關閉這個視窗，完成後會通知你。",
     "sourceLabel": "來源",
+    "sourcePlaceholder": "owner/repo、Git 網址或本機資料夾",
+    "sourceHelp": "本機資料夾的路徑用正斜線，不能有空格。",
     "removeMarketplace": "移除",
     "confirmUninstallTitle": "解除安裝 {{name}}？",
     "confirmUninstallBody": "從 {{app}} 移除這個外掛和它的快取檔案。之後可以在「探索」裡重新安裝。",

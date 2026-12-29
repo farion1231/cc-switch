@@ -4931,7 +4931,7 @@
   "pluginsPage": {
     "title": "プラグイン",
     "helpTitle": "プラグイン",
-    "help": "Claude Code、Codex、Grok Build、MiniMax Code、OpenClaw、Pi、Antigravity CLI のプラグインをインストール・有効化・削除します。CC Switch は各アプリ付属の CLI を実行するため、ターミナルでそのプラグインコマンドを使うのと同じ結果になります。Pi のプラグインは Pi パッケージで、カタログは npm から取得します。",
+    "help": "CC Switch は各アプリ付属の CLI を実行するため、ターミナルでそのプラグインコマンドを使うのと同じ結果になります。Pi のプラグインは Pi パッケージで、カタログは npm から取得します。",
     "appAria": "アプリ",
     "viewAria": "プラグインの表示",
     "viewInstalled": "インストール済み",
@@ -4981,6 +4981,8 @@
     "addMarketplaceBody": "GitHub の owner/repo、Git URL、またはローカルフォルダー（スラッシュ区切り、空白なし）。",
     "addMarketplaceWaiting": "マーケットプレイスのリポジトリをダウンロードしています。大きなリポジトリは数分かかることがあります（最長 5 分）。このウィンドウを閉じても構いません。完了したら通知します。",
     "sourceLabel": "ソース",
+    "sourcePlaceholder": "owner/repo、Git URL、またはローカルフォルダー",
+    "sourceHelp": "ローカルフォルダーのパスはスラッシュ区切りで、空白を含めないでください。",
     "removeMarketplace": "削除",
     "confirmUninstallTitle": "{{name}} をアンインストールしますか？",
     "confirmUninstallBody": "{{app}} からプラグインとキャッシュファイルを削除します。「見つける」から再インストールできます。",
