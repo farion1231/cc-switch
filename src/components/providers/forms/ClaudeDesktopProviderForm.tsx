@@ -454,18 +454,15 @@ export function ClaudeDesktopProviderForm({
     queryKey: ["claudeDesktopDefaultRoutes"],
     queryFn: () => providersApi.getClaudeDesktopDefaultRoutes(),
   });
-  const hasSavedProxyRoutes =
-    initialMode === "proxy" &&
-    initialData?.meta?.claudeDesktopModelRoutes !== undefined;
   const defaultProxyRouteRows = useMemo(
     () =>
       defaultRouteRows(
         defaultRoutes,
-        hasSavedProxyRoutes
+        initialMode === "proxy"
           ? ""
           : envString(initialData?.settingsConfig, "ANTHROPIC_MODEL"),
       ),
-    [defaultRoutes, hasSavedProxyRoutes, initialData?.settingsConfig],
+    [defaultRoutes, initialMode, initialData?.settingsConfig],
   );
 
   const defaultValues: ProviderFormData = useMemo(

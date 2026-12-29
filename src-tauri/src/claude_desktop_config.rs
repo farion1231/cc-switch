@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use crate::app_config::AppType;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use crate::config::get_home_dir;
-use crate::config::read_json_file;
 use crate::database::Database;
 use crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID;
 use crate::error::AppError;
@@ -197,6 +196,22 @@ pub fn apply_provider(db: &Database, provider: &Provider) -> Result<(), AppError
     )
 }
 
+/// 编辑当前直连卡后重应用：`prev` 是编辑前保存在库里的那一版，升级后还没有本地快照时
+/// 用来识别并清掉这次编辑删掉的模型。
+pub fn reapply_provider(
+    db: &Database,
+    prev: Option<&Provider>,
+    provider: &Provider,
+) -> Result<(), AppError> {
+    write_direct_with_prev(
+        db,
+        state::op::APPLY,
+        prev,
+        Some(provider),
+        PendingTarget::default(),
+    )
+}
+
 /// 写进 Desktop 配置的内容。
 pub enum DesktopTarget<'a> {
     /// 官方：两个配置文件改回 `1p`，摘掉 CC Switch 的 profile。
@@ -221,12 +236,26 @@ pub fn write_direct(
     provider: Option<&Provider>,
     target: PendingTarget,
 ) -> Result<(), AppError> {
+    write_direct_with_prev(db, op, None, provider, target)
+}
+
+fn write_direct_with_prev(
+    db: &Database,
+    op: &str,
+    prev: Option<&Provider>,
+    provider: Option<&Provider>,
+    target: PendingTarget,
+) -> Result<(), AppError> {
     let profile = direct_target(provider)?;
     let write = match &profile {
         Some(profile) => DesktopTarget::Profile(profile),
         None => DesktopTarget::Official,
     };
-    run(db, op, Some(write), target)
+    run_with_prev(db, op, write_ref(write), prev, target)
+}
+
+fn write_ref(write: DesktopTarget<'_>) -> Option<DesktopTarget<'_>> {
+    Some(write)
 }
 
 /// 写 Desktop 的配置文件，和 `target` 在同一个操作里提交。`write` 为 `None` 时只落定
@@ -235,6 +264,18 @@ pub fn run(
     db: &Database,
     op: &str,
     write: Option<DesktopTarget<'_>>,
+    target: PendingTarget,
+) -> Result<(), AppError> {
+    run_with_prev(db, op, write, None, target)
+}
+
+/// 与 [`run`] 相同，额外接收编辑前的供应商行 `prev`，供升级后还没有本地快照时识别
+/// 上一版写进 `inferenceModels` 的条目。
+pub fn run_with_prev(
+    db: &Database,
+    op: &str,
+    write: Option<DesktopTarget<'_>>,
+    prev: Option<&Provider>,
     target: PendingTarget,
 ) -> Result<(), AppError> {
     if write.is_none() {
@@ -247,7 +288,7 @@ pub fn run(
         );
     }
     let paths = current_platform_paths()?;
-    run_at_paths(db, &paths, op, write, target)
+    run_at_paths(db, &paths, op, write, prev, target)
 }
 
 fn run_at_paths(
@@ -255,13 +296,14 @@ fn run_at_paths(
     paths: &ClaudeDesktopPaths,
     op: &str,
     write: Option<DesktopTarget<'_>>,
+    prev: Option<&Provider>,
     target: PendingTarget,
 ) -> Result<(), AppError> {
     match write {
         None => write_desktop_files(db, paths, op, &[], target),
-        Some(DesktopTarget::Official) => restore_official_at_paths(db, paths, op, target),
+        Some(DesktopTarget::Official) => restore_official_at_paths(db, paths, op, prev, target),
         Some(DesktopTarget::Profile(profile)) => {
-            write_profile_at_paths(db, paths, op, profile.clone(), target)
+            write_profile_at_paths(db, paths, op, profile.clone(), prev, target)
         }
     }
 }
@@ -927,8 +969,32 @@ pub fn discovered_model_description(
         .collect()
 }
 
+fn default_pass_through_routes() -> Vec<ResolvedModelRoute> {
+    let mut routes: Vec<ResolvedModelRoute> = DEFAULT_PROXY_ROUTES
+        .iter()
+        .map(|route| ResolvedModelRoute {
+            route_id: route.route_id.to_string(),
+            upstream_model: route.route_id.to_string(),
+            label_override: None,
+            supports_1m: false,
+            max_effort: None,
+        })
+        .collect();
+    routes.sort_by(|a, b| {
+        claude_role_rank(&a.route_id)
+            .cmp(&claude_role_rank(&b.route_id))
+            .then_with(|| a.route_id.cmp(&b.route_id))
+    });
+    routes
+}
+
 pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
-    let routes = proxy_model_routes(provider)?;
+    let mut routes = proxy_model_routes(provider)?;
+    if routes.is_empty() {
+        // 空映射直通卡的 profile 不写 inferenceModels；Desktop 20.3155.2+ 没有内置兜底，
+        // 靠本地 /v1/models 拿默认四档，避免选择器为空。
+        routes = default_pass_through_routes();
+    }
     let data: Vec<Value> = routes
         .iter()
         .map(|route| {
@@ -1314,7 +1380,12 @@ pub fn route_profile(
         ));
     }
     validate_proxy_provider(route)?;
-    let mut model_specs = proxy_model_routes(route)?
+    let mut route_models = proxy_model_routes(route)?;
+    if route_models.is_empty() && !stack.is_empty() {
+        // 聚合模式下默认卡没有启用档时，先放默认四档再放成员模型，避免列表首项落到别的成员。
+        route_models = default_pass_through_routes();
+    }
+    let mut model_specs = route_models
         .into_iter()
         .map(|route| InferenceModelSpec {
             name: route.route_id,
@@ -1369,9 +1440,10 @@ fn write_profile_at_paths(
     paths: &ClaudeDesktopPaths,
     op: &str,
     profile: Value,
+    prev: Option<&Provider>,
     target: PendingTarget,
 ) -> Result<(), AppError> {
-    let decision = reconcile_inference_models(db, paths, profile.get("inferenceModels"));
+    let decision = reconcile_inference_models(db, paths, profile.get("inferenceModels"), prev)?;
     let profile = profile_with_inference_models(profile, &decision);
     let mut profile_patch = gateway_profile_patch(profile);
     if matches!(decision.write, InferenceModelsWrite::Remove) {
@@ -1419,6 +1491,7 @@ fn restore_official_at_paths(
     db: &Database,
     paths: &ClaudeDesktopPaths,
     op: &str,
+    prev: Option<&Provider>,
     target: PendingTarget,
 ) -> Result<(), AppError> {
     let normal = deployment_mode_patch("1p");
@@ -1428,7 +1501,7 @@ fn restore_official_at_paths(
         .map(|key| KeyPath::new(&["enterpriseConfig", key]))
         .collect();
     let threep = DropEmptyEnterpriseConfig(threep);
-    let decision = reconcile_inference_models(db, paths, None);
+    let decision = reconcile_inference_models(db, paths, None, prev)?;
     let mut profile = JsonPatch {
         clear: vec![ClearScope {
             parent: KeyPath::root(),
@@ -1499,12 +1572,13 @@ fn reconcile_inference_models(
     db: &Database,
     paths: &ClaudeDesktopPaths,
     incoming: Option<&Value>,
-) -> InferenceModelsDecision {
-    let disk_entries = read_disk_inference_models(&paths.profile_path);
+    prev: Option<&Provider>,
+) -> Result<InferenceModelsDecision, AppError> {
+    let disk_entries = read_disk_inference_models(&paths.profile_path)?;
     let incoming_entries = incoming.and_then(Value::as_array).cloned();
-    let record = load_inference_models_record(db, &paths.device);
-    let snapshot = record.owned;
-    let previous_stash = record.user;
+    let loaded = load_inference_models_record(db, &paths.device);
+    let snapshot = loaded.record.owned;
+    let previous_stash = loaded.record.user;
 
     let mut user_from_disk = Vec::new();
     let mut dropped_owned = false;
@@ -1523,7 +1597,7 @@ fn reconcile_inference_models(
         user_from_disk.push(entry.clone());
     }
 
-    if snapshot.is_none() && !disk_entries.is_empty() {
+    if loaded.allow_legacy_recompute && !disk_entries.is_empty() {
         let kept: Vec<Value> = disk_entries
             .iter()
             .filter(|entry| {
@@ -1532,7 +1606,7 @@ fn reconcile_inference_models(
             .cloned()
             .collect();
         if !kept.is_empty()
-            && recompute_previous_inference_models(db, paths)
+            && recompute_previous_inference_models(db, paths, prev)
                 .is_some_and(|candidates| candidates.contains(&kept))
         {
             user_from_disk.clear();
@@ -1552,11 +1626,11 @@ fn reconcile_inference_models(
     };
 
     if let Some(incoming_entries) = incoming_entries {
-        return InferenceModelsDecision {
+        return Ok(InferenceModelsDecision {
             write: InferenceModelsWrite::Set(incoming_entries.clone()),
             owned: Some(incoming_entries),
             stash,
-        };
+        });
     }
 
     let write = if stash.is_empty() && dropped_owned {
@@ -1568,11 +1642,11 @@ fn reconcile_inference_models(
     } else {
         InferenceModelsWrite::Leave
     };
-    InferenceModelsDecision {
+    Ok(InferenceModelsDecision {
         write,
         owned: None,
         stash,
-    }
+    })
 }
 
 fn inference_model_entry_name(entry: &Value) -> String {
@@ -1603,19 +1677,12 @@ fn merge_user_inference_models(existing: Vec<Value>, found: Vec<Value>) -> Vec<V
     merged
 }
 
-fn read_disk_inference_models(path: &Path) -> Vec<Value> {
-    if !path.exists() {
-        return Vec::new();
-    }
-    read_json_or_empty(path)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("inferenceModels")
-                .and_then(Value::as_array)
-                .cloned()
-        })
-        .unwrap_or_default()
+fn read_disk_inference_models(path: &Path) -> Result<Vec<Value>, AppError> {
+    Ok(read_json_or_empty(path)?
+        .get("inferenceModels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1628,19 +1695,34 @@ struct InferenceModelsRecord {
     user: Vec<Value>,
 }
 
-fn load_inference_models_record(db: &Database, device: &DeviceStore) -> InferenceModelsRecord {
+struct LoadedInferenceModelsRecord {
+    record: InferenceModelsRecord,
+    /// 仅当设备本地记录不存在、且设置表里也没有旧副本或读取错误时才允许按升级前状态重算。
+    allow_legacy_recompute: bool,
+}
+
+fn load_inference_models_record(
+    db: &Database,
+    device: &DeviceStore,
+) -> LoadedInferenceModelsRecord {
     let path = device.file(INFERENCE_MODELS_STATE_FILE);
     match std::fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice::<InferenceModelsRecord>(&bytes) {
             Ok(record) => {
                 clear_legacy_inference_model_settings(db);
-                record
+                LoadedInferenceModelsRecord {
+                    record,
+                    allow_legacy_recompute: false,
+                }
             }
             Err(error) => {
                 log::warn!(
                     "Claude Desktop 模型列表记录无法解析，本次不按我们写过的列表清理: {error}"
                 );
-                InferenceModelsRecord::default()
+                LoadedInferenceModelsRecord {
+                    record: InferenceModelsRecord::default(),
+                    allow_legacy_recompute: false,
+                }
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1648,7 +1730,10 @@ fn load_inference_models_record(db: &Database, device: &DeviceStore) -> Inferenc
         }
         Err(error) => {
             log::warn!("读取 Claude Desktop 模型列表记录失败，本次不按我们写过的列表清理: {error}");
-            InferenceModelsRecord::default()
+            LoadedInferenceModelsRecord {
+                record: InferenceModelsRecord::default(),
+                allow_legacy_recompute: false,
+            }
         }
     }
 }
@@ -1658,13 +1743,18 @@ fn load_inference_models_record(db: &Database, device: &DeviceStore) -> Inferenc
 fn migrate_legacy_inference_model_settings(
     db: &Database,
     device: &DeviceStore,
-) -> InferenceModelsRecord {
+) -> LoadedInferenceModelsRecord {
+    let (owned, owned_seen) = load_legacy_model_list(db, OWNED_INFERENCE_MODELS_KEY);
+    let (user, user_seen) = load_legacy_model_list(db, USER_INFERENCE_MODELS_KEY);
     let record = InferenceModelsRecord {
-        owned: load_legacy_model_list(db, OWNED_INFERENCE_MODELS_KEY),
-        user: load_legacy_model_list(db, USER_INFERENCE_MODELS_KEY).unwrap_or_default(),
+        owned,
+        user: user.unwrap_or_default(),
     };
     if record.owned.is_none() && record.user.is_empty() {
-        return record;
+        return LoadedInferenceModelsRecord {
+            record,
+            allow_legacy_recompute: !owned_seen && !user_seen,
+        };
     }
     match write_inference_models_record(device, &record) {
         Ok(()) => clear_legacy_inference_model_settings(db),
@@ -1672,18 +1762,22 @@ fn migrate_legacy_inference_model_settings(
             log::warn!("把 Claude Desktop 模型列表记录迁出设置表失败，下次切换再试: {error}");
         }
     }
-    record
+    LoadedInferenceModelsRecord {
+        record,
+        allow_legacy_recompute: false,
+    }
 }
 
-fn load_legacy_model_list(db: &Database, key: &str) -> Option<Vec<Value>> {
+/// 返回 `(解析出的列表, 设置表里是否存在该键或读取出错)`。
+fn load_legacy_model_list(db: &Database, key: &str) -> (Option<Vec<Value>>, bool) {
     match db.get_setting(key) {
-        Ok(Some(raw)) => serde_json::from_str(&raw).ok(),
-        Ok(None) => None,
+        Ok(Some(raw)) => (serde_json::from_str(&raw).ok(), true),
+        Ok(None) => (None, false),
         Err(error) => {
             log::warn!(
                 "读取 Claude Desktop 模型列表旧设置失败，本次不按我们写过的列表清理: {error}"
             );
-            None
+            (None, true)
         }
     }
 }
@@ -1735,14 +1829,9 @@ fn clear_legacy_inference_model_settings(db: &Database) {
 
 /// 升级前 `<= v4.0.65` 在路由模式下给空映射直连卡写的默认四档模型列表。
 fn legacy_default_proxy_inference_models() -> Vec<Value> {
-    let mut routes: Vec<&str> = DEFAULT_PROXY_ROUTES
-        .iter()
-        .map(|route| route.route_id)
-        .collect();
-    routes.sort_by_key(|route_id| (claude_role_rank(route_id), *route_id));
-    routes
+    default_pass_through_routes()
         .into_iter()
-        .map(|route_id| Value::String(route_id.to_string()))
+        .map(|route| Value::String(route.route_id))
         .collect()
 }
 
@@ -1751,18 +1840,21 @@ fn legacy_default_proxy_inference_models() -> Vec<Value> {
 fn recompute_previous_inference_models(
     db: &Database,
     paths: &ClaudeDesktopPaths,
+    prev: Option<&Provider>,
 ) -> Option<Vec<Vec<Value>>> {
     let mode =
         crate::mode::state::mode_state(&paths.device, AppType::ClaudeDesktop.as_str()).ok()?;
-    let provider = if mode.is_proxy() {
-        let id = mode.proxy_route.clone()?;
-        db.get_provider_by_id(&id, &AppType::ClaudeDesktop)
+    let provider = match prev {
+        Some(provider) => provider.clone(),
+        None if mode.is_proxy() => {
+            let id = mode.proxy_route.clone()?;
+            db.get_provider_by_id(&id, &AppType::ClaudeDesktop)
+                .ok()
+                .flatten()?
+        }
+        None => crate::mode::current::direct_provider(db, &AppType::ClaudeDesktop)
             .ok()
-            .flatten()?
-    } else {
-        crate::mode::current::direct_provider(db, &AppType::ClaudeDesktop)
-            .ok()
-            .flatten()?
+            .flatten()?,
     };
     if is_official_provider(&provider) {
         return Some(vec![Vec::new()]);
@@ -1959,17 +2051,13 @@ fn build_gateway_profile(
 }
 
 fn read_json_or_empty(path: &Path) -> Result<Value, AppError> {
-    let value = if path.exists() {
-        read_json_file(path)?
-    } else {
-        json!({})
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(error) => return Err(AppError::io(path, error)),
     };
-
-    if value.is_object() {
-        Ok(value)
-    } else {
-        Ok(json!({}))
-    }
+    let (value, _) = patch_json::parse(path, Some(&bytes))?;
+    Ok(value)
 }
 
 fn read_applied_id(path: &Path) -> Option<String> {
@@ -2326,7 +2414,7 @@ fn unsupported_platform_error() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::write_json_file;
+    use crate::config::{read_json_file, write_json_file};
     use crate::database::Database;
     use crate::provider::{ClaudeDesktopModelRoute, ProviderMeta};
     use serde_json::json;
@@ -2372,12 +2460,13 @@ mod tests {
             paths,
             state::op::APPLY,
             Some(write),
+            None,
             PendingTarget::default(),
         )
     }
 
     fn restore_official(db: &Database, paths: &ClaudeDesktopPaths) -> Result<(), AppError> {
-        restore_official_at_paths(db, paths, state::op::APPLY, PendingTarget::default())
+        restore_official_at_paths(db, paths, state::op::APPLY, None, PendingTarget::default())
     }
 
     #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -2829,7 +2918,28 @@ mod tests {
             let models = model_list_response(&provider).expect("local model discovery");
             configured_proxy_model_routes(&provider)
                 .expect_err("an empty catalog must not become a configured catalog");
-            assert!(models["data"].as_array().expect("models").is_empty());
+            let data = models["data"].as_array().expect("models");
+            let ids: Vec<&str> = data
+                .iter()
+                .map(|item| item["id"].as_str().expect("model id"))
+                .collect();
+            assert_eq!(
+                ids,
+                vec![
+                    "claude-sonnet-5",
+                    "claude-opus-5",
+                    "claude-fable-5",
+                    "claude-haiku-4-5"
+                ]
+            );
+            for item in data {
+                assert!(item.get("supports1m").is_none(), "{item}");
+                let id = item["id"].as_str().expect("model id");
+                assert_eq!(
+                    item["description"],
+                    json!(format!("{} · {id}", provider.name))
+                );
+            }
             assert_eq!(profile["modelDiscoveryEnabled"], json!(true));
             assert_eq!(serde_json::to_value(&provider).unwrap(), before);
             assert!(direct_profile(&provider)
@@ -4040,8 +4150,9 @@ mod tests {
         .unwrap();
 
         let loaded = load_inference_models_record(&db, &device);
-        assert_eq!(loaded.owned, owned.as_array().cloned());
-        assert_eq!(loaded.user, user.as_array().cloned().unwrap());
+        assert_eq!(loaded.record.owned, owned.as_array().cloned());
+        assert_eq!(loaded.record.user, user.as_array().cloned().unwrap());
+        assert!(!loaded.allow_legacy_recompute);
         assert!(db
             .get_setting(OWNED_INFERENCE_MODELS_KEY)
             .unwrap()
@@ -4052,7 +4163,8 @@ mod tests {
         // 云同步把旧键写回来时，本机文件优先，并把设置表里的键清掉。
         db.set_setting(OWNED_INFERENCE_MODELS_KEY, "[]").unwrap();
         let again = load_inference_models_record(&db, &device);
-        assert_eq!(again.owned, owned.as_array().cloned());
+        assert_eq!(again.record.owned, owned.as_array().cloned());
+        assert!(!again.allow_legacy_recompute);
         assert!(db
             .get_setting(OWNED_INFERENCE_MODELS_KEY)
             .unwrap()
@@ -4143,8 +4255,132 @@ mod tests {
         apply_provider_to_paths(&db, &native, &paths).expect("apply native");
         let profile: Value = read_json_file(&paths.profile_path).expect("read profile");
         assert!(profile.get("inferenceModels").is_none(), "{profile}");
-        let record = load_inference_models_record(&db, &paths.device);
-        assert!(record.user.is_empty(), "{record:?}");
+        let loaded = load_inference_models_record(&db, &paths.device);
+        assert!(loaded.record.user.is_empty(), "{:?}", loaded.record);
+        assert!(!loaded.allow_legacy_recompute);
+
+        // 记录文件已存在后，用户自己写进这四个默认档位名，连续重应用两次也不能被误清。
+        let four_tiers = json!([
+            "claude-sonnet-5",
+            "claude-opus-5",
+            "claude-fable-5",
+            "claude-haiku-4-5"
+        ]);
+        let mut profile = profile;
+        profile["inferenceModels"] = four_tiers.clone();
+        write_json_file(&paths.profile_path, &profile).expect("seed user four tiers");
+
+        for _ in 0..2 {
+            apply_provider_to_paths(&db, &native, &paths).expect("reapply native");
+            let on_disk: Value = read_json_file(&paths.profile_path).expect("read profile");
+            assert_eq!(on_disk["inferenceModels"], four_tiers);
+            let loaded = load_inference_models_record(&db, &paths.device);
+            assert_eq!(
+                loaded.record.user,
+                four_tiers.as_array().cloned().unwrap(),
+                "{:?}",
+                loaded.record
+            );
+        }
+    }
+
+    #[test]
+    fn claude_desktop_keeps_user_models_with_utf8_bom_and_aborts_on_malformed_profile() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let user_list = json!([
+            { "name": "claude-sonnet-4-6", "labelOverride": "Mine" },
+            "claude-opus-4-8"
+        ]);
+
+        apply_provider_to_paths(&db, &direct_provider("a"), &paths).expect("apply a");
+        let mut profile: Value = read_json_file(&paths.profile_path).expect("read profile");
+        profile["inferenceModels"] = user_list.clone();
+        let with_bom = format!(
+            "\u{feff}{}",
+            serde_json::to_string_pretty(&profile).unwrap()
+        );
+        fs::write(&paths.profile_path, with_bom.as_bytes()).expect("write bom profile");
+
+        apply_provider_to_paths(&db, &direct_provider_with_models("b"), &paths).expect("apply b");
+        let raw_b = fs::read(&paths.profile_path).expect("read bom bytes after b");
+        assert!(
+            raw_b.starts_with(b"\xef\xbb\xbf"),
+            "UTF-8 BOM should be preserved"
+        );
+        let parsed_b: Value = serde_json::from_slice(&raw_b[3..]).expect("parse b");
+        assert_eq!(
+            parsed_b["inferenceModels"],
+            json!([{ "name": "claude-sonnet-4-6", "supports1m": true, "prefer1m": true }])
+        );
+
+        apply_provider_to_paths(&db, &direct_provider("a"), &paths).expect("back to a");
+        let raw_a = fs::read(&paths.profile_path).expect("read bom bytes after a");
+        assert!(
+            raw_a.starts_with(b"\xef\xbb\xbf"),
+            "UTF-8 BOM should be preserved"
+        );
+        let parsed_a: Value = serde_json::from_slice(&raw_a[3..]).expect("parse a");
+        assert_eq!(parsed_a["inferenceModels"], user_list);
+
+        fs::write(&paths.profile_path, b"{broken").expect("write broken profile");
+        apply_provider_to_paths(&db, &direct_provider_with_models("b"), &paths)
+            .expect_err("malformed profile must abort overwrite");
+        assert_eq!(
+            fs::read(&paths.profile_path).expect("read broken profile"),
+            b"{broken"
+        );
+    }
+
+    #[test]
+    fn claude_desktop_upgrade_first_direct_edit_clears_deleted_models() {
+        let temp = TempDir::new().expect("tempdir");
+        let paths = test_paths(temp.path());
+        let db = test_db();
+        let prev_a = direct_provider_with_models("a");
+        let mut edited_a = prev_a.clone();
+        edited_a
+            .meta
+            .as_mut()
+            .expect("meta")
+            .claude_desktop_model_routes
+            .clear();
+        // 模拟 ProviderService::update：新行先落库，尚未写过设备本地模型快照。
+        db.save_provider(&AppType::ClaudeDesktop, &edited_a)
+            .expect("save edited a");
+        operation::commit_target(
+            &db,
+            &paths.device,
+            AppType::ClaudeDesktop.as_str(),
+            &PendingTarget::pointer(Some(edited_a.id.clone())),
+        )
+        .expect("seed direct mode");
+
+        fs::create_dir_all(&paths.config_library_path).expect("config library dir");
+        write_json_file(
+            &paths.profile_path,
+            &direct_profile(&prev_a).expect("prev profile"),
+        )
+        .expect("seed prev disk profile");
+
+        let new_profile = direct_profile(&edited_a).expect("edited profile");
+        run_at_paths(
+            &db,
+            &paths,
+            state::op::APPLY,
+            Some(DesktopTarget::Profile(&new_profile)),
+            Some(&prev_a),
+            PendingTarget::default(),
+        )
+        .expect("reapply edited a");
+
+        let on_disk: Value = read_json_file(&paths.profile_path).expect("read profile");
+        assert!(on_disk.get("inferenceModels").is_none(), "{on_disk}");
+
+        apply_provider_to_paths(&db, &direct_provider("c"), &paths).expect("switch to c");
+        let on_disk: Value = read_json_file(&paths.profile_path).expect("read profile after c");
+        assert!(on_disk.get("inferenceModels").is_none(), "{on_disk}");
     }
 
     #[test]
@@ -4208,12 +4444,13 @@ mod tests {
             &paths,
             state::op::APPLY,
             Some(DesktopTarget::Profile(&profile)),
+            None,
             PendingTarget::default(),
         )
         .expect("reapply stack profile");
 
-        let record = load_inference_models_record(&db, &paths.device);
-        assert!(record.user.is_empty(), "{record:?}");
+        let loaded = load_inference_models_record(&db, &paths.device);
+        assert!(loaded.record.user.is_empty(), "{:?}", loaded.record);
         let on_disk: Value = read_json_file(&paths.profile_path).expect("read profile");
         assert_eq!(on_disk["inferenceModels"][1]["maxEffort"], json!("high"));
     }

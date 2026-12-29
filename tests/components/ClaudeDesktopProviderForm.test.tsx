@@ -1051,7 +1051,57 @@ describe("ClaudeDesktopProviderForm", () => {
     );
   });
 
-  it("重新打开已保存的空映射直通卡时不回填 ANTHROPIC_MODEL", async () => {
+  it.each([
+    ["空对象 {}", {}],
+    ["序列化省略后为 undefined", undefined],
+  ])(
+    "重新打开已保存的空映射直通卡（%s）时不回填 ANTHROPIC_MODEL",
+    async (_label, claudeDesktopModelRoutes) => {
+      defaultRoutesMock.mockResolvedValue([
+        {
+          routeId: "claude-sonnet-5",
+          envKey: "ANTHROPIC_DEFAULT_SONNET_MODEL",
+          supports1m: true,
+        },
+      ]);
+      const onSubmit = vi.fn();
+      renderForm(
+        {
+          name: "Pass-Through Proxy",
+          settingsConfig: {
+            env: {
+              ANTHROPIC_BASE_URL: "https://api.example.com",
+              ANTHROPIC_AUTH_TOKEN: "sk-test",
+              ANTHROPIC_MODEL: "stale-model",
+            },
+          },
+          meta: {
+            claudeDesktopMode: "proxy",
+            ...(claudeDesktopModelRoutes !== undefined
+              ? { claudeDesktopModelRoutes }
+              : {}),
+          },
+        },
+        onSubmit,
+      );
+
+      await waitFor(() =>
+        expect(screen.getAllByPlaceholderText("deepseek-flash")).toHaveLength(
+          4,
+        ),
+      );
+      expect(screen.queryByDisplayValue("stale-model")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes).toEqual(
+        {},
+      );
+    },
+  );
+
+  it("直连卡切到模型映射时仍用 ANTHROPIC_MODEL 预填 Sonnet", async () => {
+    const user = userEvent.setup();
     defaultRoutesMock.mockResolvedValue([
       {
         routeId: "claude-sonnet-5",
@@ -1059,33 +1109,26 @@ describe("ClaudeDesktopProviderForm", () => {
         supports1m: true,
       },
     ]);
-    const onSubmit = vi.fn();
-    renderForm(
-      {
-        name: "Pass-Through Proxy",
-        settingsConfig: {
-          env: {
-            ANTHROPIC_BASE_URL: "https://api.example.com",
-            ANTHROPIC_AUTH_TOKEN: "sk-test",
-            ANTHROPIC_MODEL: "stale-model",
-          },
-        },
-        meta: {
-          claudeDesktopMode: "proxy",
-          claudeDesktopModelRoutes: {},
+    renderForm({
+      name: "Direct Card",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+          ANTHROPIC_MODEL: "claude-sonnet-4-6",
         },
       },
-      onSubmit,
-    );
+      meta: {
+        claudeDesktopMode: "direct",
+      },
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "接入方式" }));
+    await user.click(await screen.findByRole("option", { name: "模型映射" }));
 
     await waitFor(() =>
-      expect(screen.getAllByPlaceholderText("deepseek-flash")).toHaveLength(4),
+      expect(screen.getByDisplayValue("claude-sonnet-4-6")).toBeInTheDocument(),
     );
-    expect(screen.queryByDisplayValue("stale-model")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes).toEqual({});
   });
 
   it("a Copilot route can be set to the virtual model while other roles stay concrete, saving without strategy meta", async () => {

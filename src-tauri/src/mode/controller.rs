@@ -461,6 +461,7 @@ fn commit_state(state: &AppState, app: &AppType, target: &PendingTarget) -> Resu
 ///
 /// `next_stack` 是这次操作之后的 Stack 名单：参与契约计算，随同一个操作落定
 /// （`PendingTarget::stack`）；`None` 按已落定的名单算。
+#[allow(clippy::too_many_arguments)]
 async fn write_proxy(
     state: &AppState,
     app: &AppType,
@@ -469,6 +470,7 @@ async fn write_proxy(
     live_now: &LiveNow,
     mut target: ModeState,
     next_stack: Option<StackState>,
+    prev_route: Option<&Provider>,
 ) -> Result<bool, String> {
     let (proxy_url, codex_base_url) = state.proxy_service.build_proxy_urls().await?;
     // 改用 CC Switch 的目录时契约可能没变（指针只在 live 里），也要重写。
@@ -604,10 +606,11 @@ async fn write_proxy(
             let contract = contract::claude_desktop(&profile);
             let unchanged = !force && live_now.has_contract(&contract.key);
             target.contract = Some(contract);
-            claude_desktop_config::run(
+            claude_desktop_config::run_with_prev(
                 &state.db,
                 op_name,
                 (!unchanged).then_some(DesktopTarget::Profile(&profile)),
+                prev_route,
                 pending(target),
             )
             .map_err(err)?;
@@ -989,6 +992,7 @@ async fn enter_locked(
             contract: None,
         },
         next_stack,
+        None,
     )
     .await?;
     log::info!(
@@ -1279,6 +1283,15 @@ pub async fn switch_route_locked(
     app: &AppType,
     target: &Provider,
 ) -> Result<RouteSwitchResult, String> {
+    switch_route_locked_with_prev(state, app, target, None).await
+}
+
+async fn switch_route_locked_with_prev(
+    state: &AppState,
+    app: &AppType,
+    target: &Provider,
+    prev_route: Option<&Provider>,
+) -> Result<RouteSwitchResult, String> {
     let mode = current::mode_state(app);
     if !mode.is_proxy() {
         return Err(format!("{} 不在代理模式", app.as_str()));
@@ -1315,6 +1328,7 @@ pub async fn switch_route_locked(
             &live_now,
             new_state,
             next_stack,
+            prev_route,
         )
         .await?
     };
@@ -1612,9 +1626,18 @@ async fn publish_stack(state: &AppState, app: &AppType, next: StackState) -> Res
     match attached_route(state, app)? {
         Some((mode, route)) => {
             let live_now = LiveNow::of(state, app, &mode)?;
-            write_proxy(state, app, op::STACK, &route, &live_now, mode, Some(next))
-                .await
-                .map(|_| ())
+            write_proxy(
+                state,
+                app,
+                op::STACK,
+                &route,
+                &live_now,
+                mode,
+                Some(next),
+                None,
+            )
+            .await
+            .map(|_| ())
         }
         None => commit_state(
             state,
@@ -1679,9 +1702,18 @@ async fn set_stack_role_bindings_locked(
     if next.enabled {
         if let Some((mode, route)) = attached_route(state, app)? {
             let live_now = LiveNow::of(state, app, &mode)?;
-            return write_proxy(state, app, op::STACK, &route, &live_now, mode, Some(next))
-                .await
-                .map(|_| ());
+            return write_proxy(
+                state,
+                app,
+                op::STACK,
+                &route,
+                &live_now,
+                mode,
+                Some(next),
+                None,
+            )
+            .await
+            .map(|_| ());
         }
     }
     commit_state(
@@ -1872,7 +1904,17 @@ pub async fn adopt_codex_stack_catalog(state: &AppState) -> Result<Option<&'stat
         route.settings_config = settings;
     }
     let live_now = LiveNow::of(state, &app, &mode)?;
-    write_proxy(state, &app, op::CATALOG, &route, &live_now, mode, None).await?;
+    write_proxy(
+        state,
+        &app,
+        op::CATALOG,
+        &route,
+        &live_now,
+        mode,
+        None,
+        None,
+    )
+    .await?;
     Ok(settled_stack(&app)
         .ok()
         .and_then(|stack| codex_stack_notice(state, &stack)))
@@ -1891,7 +1933,7 @@ pub async fn resync_codex_stack_catalog(state: &AppState) -> Result<(), String> 
         return Ok(());
     };
     let live_now = LiveNow::of(state, &app, &mode)?;
-    write_proxy(state, &app, op::APPLY, &route, &live_now, mode, None)
+    write_proxy(state, &app, op::APPLY, &route, &live_now, mode, None, None)
         .await
         .map(|_| ())
 }
@@ -1905,7 +1947,7 @@ pub async fn resync_codex_proxy(state: &AppState) -> Result<(), String> {
         return Ok(());
     };
     let live_now = LiveNow::of(state, &app, &mode)?;
-    write_proxy(state, &app, op::APPLY, &route, &live_now, mode, None)
+    write_proxy(state, &app, op::APPLY, &route, &live_now, mode, None, None)
         .await
         .map(|_| ())
 }
@@ -1930,12 +1972,23 @@ pub async fn resync_saved_row_locked(
     app: &AppType,
     provider: &Provider,
 ) -> Result<bool, String> {
+    resync_saved_row_locked_with_prev(state, app, provider, None).await
+}
+
+/// 与 [`resync_saved_row_locked`] 相同，额外携带编辑前的供应商行 `prev`，供 Claude Desktop
+/// 升级后首次编辑路由卡时识别上一版写进 `inferenceModels` 的条目。
+pub async fn resync_saved_row_locked_with_prev(
+    state: &AppState,
+    app: &AppType,
+    provider: &Provider,
+    prev: Option<&Provider>,
+) -> Result<bool, String> {
     let mode = current::mode_state(app);
     if !mode.is_proxy() {
         return Ok(false);
     }
     if mode.routes_to(&provider.id) {
-        return switch_route_locked(state, app, provider)
+        return switch_route_locked_with_prev(state, app, provider, prev)
             .await
             .map(|result| {
                 result.client_config_changed
