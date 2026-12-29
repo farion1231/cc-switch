@@ -554,13 +554,13 @@
         "enabled": "Anfragekorrektur aktivieren",
         "requestGroup": "Anfragekorrektur",
         "thinkingSignature": "Korrektur der Thinking-Signatur",
-        "thinkingSignatureDescription": "Wenn ein Anbieter vom Typ Anthropic Fehler wegen inkompatibler Thinking-Signatur oder unzulässiger Anfrage zurückgibt, werden inkompatible Thinking-Blöcke automatisch entfernt und die Anfrage einmal beim selben Anbieter wiederholt",
+        "thinkingSignatureDescription": "Meldet ein Anbieter eine inkompatible Thinking-Signatur, werden die inkompatiblen Thinking-Blöcke entfernt und die Anfrage einmal beim selben Anbieter wiederholt.",
         "thinkingBudget": "Korrektur des Thinking-Budgets",
-        "thinkingBudgetDescription": "Wenn ein Anbieter vom Typ Anthropic Fehler zur Einschränkung von budget_tokens zurückgibt (etwa „mindestens 1024“), wird Thinking automatisch auf „enabled“ normalisiert, das Thinking-Budget auf 32000 gesetzt und max_tokens bei Bedarf auf 64000 erhöht; danach wird einmal wiederholt",
+        "thinkingBudgetDescription": "Meldet ein Anbieter einen budget_tokens-Fehler, wird das Thinking-Budget auf 32000 gesetzt, max_tokens bei Bedarf auf 64000 erhöht und die Anfrage einmal wiederholt.",
         "mediaFallback": "Fallback bei nicht unterstützten Bildern",
-        "mediaFallbackDescription": "Wenn ein Anbieter keine Bildeingabe unterstützt (er deklariert reine Textunterstützung oder der Upstream meldet einen Fehler wegen nicht unterstützter Bilder), werden Bildblöcke automatisch durch die Markierung [Unsupported Image] ersetzt, damit die Unterhaltung nicht unterbrochen wird",
+        "mediaFallbackDescription": "Unterstützt ein Anbieter keine Bilder, werden sie durch [Unsupported Image] ersetzt, damit die Unterhaltung weiterläuft.",
         "mediaHeuristic": "Preflight für reine Textmodelle",
-        "mediaHeuristicDescription": "Entfernt vor dem Senden Bilder für Modelle aus dem integrierten Register bestätigter reiner Textmodelle. Das Ausschalten deaktiviert nur den registerbasierten Preflight des Proxys; die Behandlung deklarierter reiner Textmodelle und der Fallback bei Upstream-Fehlern bleiben bestehen, und die Fähigkeitsangaben im Codex-Modellkatalog bleiben unverändert"
+        "mediaHeuristicDescription": "Entfernt vor dem Senden Bilder für Modelle auf der integrierten Liste reiner Textmodelle. Ist die Option aus, greifen die Behandlung deklarierter Textmodelle und der Fallback bei Upstream-Fehlern weiterhin."
       },
       "privacyFilter": {
         "title": "Datenschutzfilter",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock-Anfrageoptimierer",
-        "description": "Thinking- und Cache-Konfiguration vor dem Senden von Anfragen automatisch optimieren (gilt nur für Bedrock-Anbieter)",
         "enabled": "Optimierer aktivieren",
         "thinkingOptimizer": "Thinking-Optimierung",
-        "thinkingOptimizerDescription": "Aktiviert für Opus/Sonnet automatisch Adaptive Thinking und fügt für ältere Modelle Extended Thinking ein",
+        "thinkingOptimizerDescription": "Aktiviert Adaptive Thinking für Opus / Sonnet und fügt für ältere Modelle Extended Thinking hinzu.",
         "cacheInjection": "Cache-Injektion",
-        "cacheInjectionDescription": "Fügt an Schlüsselstellen automatisch standardmäßige 5-Minuten-Cache-Breakpoints ein, um doppelt abgerechnete Token zu reduzieren"
+        "cacheInjectionDescription": "Fügt Anfragen 5-Minuten-Cache-Breakpoints hinzu, um doppelt abgerechnete Token zu reduzieren."
       },
       "logConfig": {
         "title": "Diagnoseprotokolle der Anwendung",
@@ -3790,31 +3789,28 @@
       }
     },
     "autoFailover": {
-      "info": "Enthält die Failover-Warteschlange mehrere Anbieter, versucht das System sie bei fehlgeschlagenen Anfragen in Prioritätsreihenfolge. Erreicht ein Anbieter den Schwellenwert aufeinanderfolgender Fehler, öffnet sich der Circuit Breaker und überspringt ihn vorübergehend.",
       "configSaved": "Konfiguration des automatischen Failovers gespeichert",
       "configSaveFailed": "Speichern fehlgeschlagen",
       "validationFailed": "Die folgenden Felder liegen außerhalb des gültigen Bereichs: {{fields}}",
       "retrySettings": "Einstellungen für Wiederholung und Timeout",
       "failureThreshold": "Fehlerschwelle",
-      "failureThresholdHint": "Circuit Breaker nach so vielen aufeinanderfolgenden Fehlern öffnen (empfohlen: 3–10)",
+      "failureThresholdHint": "Empfohlen: 3–10",
       "timeout": "Wartezeit bis zur Erholung (Sekunden)",
-      "timeoutHint": "So lange warten, bevor nach dem Öffnen des Circuit Breakers eine Erholung versucht wird (empfohlen: 30–120)",
+      "timeoutHint": "Empfohlen: 30–120",
       "circuitBreakerSettings": "Circuit-Breaker-Einstellungen",
+      "circuitBreakerHelp": "Ein Anbieter wird übersprungen, sobald die aufeinanderfolgenden Fehler die Fehlerschwelle erreichen oder die Fehlerrate nach der Mindestanzahl an Anfragen ihre Schwelle übersteigt. Nach der Wartezeit erhält er Testanfragen und wird wieder genutzt, sobald die Erfolge die Erfolgsschwelle erreichen.",
       "successThreshold": "Erfolgsschwelle zur Erholung",
-      "successThresholdHint": "Circuit Breaker nach so vielen Erfolgen im halb offenen Zustand schließen",
       "errorRate": "Fehlerraten-Schwelle (%)",
-      "errorRateHint": "Circuit Breaker öffnen, wenn die Fehlerrate diesen Wert übersteigt",
       "minRequests": "Mindestanzahl an Anfragen",
-      "minRequestsHint": "Mindestanzahl an Anfragen, bevor die Fehlerrate berechnet wird",
       "maxRetries": "Max. Wiederholungen",
       "timeoutSettings": "Timeout-Einstellungen",
       "streamingFirstByte": "Streaming-Timeout für das erste Byte",
       "streamingIdle": "Streaming-Leerlauf-Timeout",
       "nonStreaming": "Nicht-Streaming-Timeout",
-      "maxRetriesHint": "Anzahl der Wiederholungen bei fehlgeschlagener Anfrage (0–10)",
-      "streamingFirstByteHint": "Maximale Wartezeit auf den ersten Datenblock, Bereich 1–120 s, Standard 60 s",
-      "streamingIdleHint": "Maximales Intervall zwischen Datenblöcken, Bereich 60–600 s, 0 zum Deaktivieren (verhindert Stillstand mitten im Stream)",
-      "nonStreamingHint": "Gesamt-Timeout für Nicht-Streaming-Anfragen, Bereich 60–1200 s, Standard 600 s (10 Min.)"
+      "maxRetriesHint": "0–10",
+      "streamingFirstByteHint": "1–120 s, Standard 60",
+      "streamingIdleHint": "60–600 s, 0 für kein Limit",
+      "nonStreamingHint": "60–1200 s, Standard 600"
     },
     "logging": {
       "failed": "Protokollierung konnte nicht umgeschaltet werden"

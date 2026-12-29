@@ -554,13 +554,13 @@
         "enabled": "Enable Rectifier",
         "requestGroup": "Request Rectification",
         "thinkingSignature": "Thinking Signature Rectification",
-        "thinkingSignatureDescription": "When an Anthropic-type provider returns thinking signature incompatibility or illegal request errors, automatically removes incompatible thinking-related blocks and retries once with the same provider",
+        "thinkingSignatureDescription": "When a provider reports an incompatible thinking signature, removes the incompatible thinking blocks and retries once with the same provider.",
         "thinkingBudget": "Thinking Budget Rectification",
-        "thinkingBudgetDescription": "When an Anthropic-type provider returns budget_tokens constraint errors (such as at least 1024), automatically normalizes thinking to enabled, sets thinking budget to 32000, and raises max_tokens to 64000 if needed, then retries once",
+        "thinkingBudgetDescription": "When a provider returns a budget_tokens error, sets the thinking budget to 32000, raises max_tokens to 64000 if needed, and retries once.",
         "mediaFallback": "Unsupported Image Fallback",
-        "mediaFallbackDescription": "When a provider does not support image input (it declares text-only capability, or the upstream returns an unsupported-image error), automatically replaces image blocks with an [Unsupported Image] marker so the conversation is not interrupted",
+        "mediaFallbackDescription": "When a provider can't take images, they are replaced with [Unsupported Image] so the conversation continues.",
         "mediaHeuristic": "Text-Only Model Preflight",
-        "mediaHeuristicDescription": "Before sending, strips images for models in the built-in confirmed text-only registry. Turning this off only disables the proxy's registry-based preflight; declared text-only handling and upstream-error fallback remain, and Codex model-catalog capability declarations are unchanged"
+        "mediaHeuristicDescription": "Strips images before sending for models on the built-in text-only list. When off, models declared text-only and upstream image errors are still handled."
       },
       "privacyFilter": {
         "title": "Privacy Filter",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock Request Optimizer",
-        "description": "Automatically optimize Thinking and Cache configuration before sending requests (only applies to Bedrock providers)",
         "enabled": "Enable Optimizer",
         "thinkingOptimizer": "Thinking Optimization",
-        "thinkingOptimizerDescription": "Automatically enable Adaptive Thinking for Opus/Sonnet, and inject Extended Thinking for legacy models",
+        "thinkingOptimizerDescription": "Enables Adaptive Thinking for Opus / Sonnet and adds Extended Thinking for older models.",
         "cacheInjection": "Cache Injection",
-        "cacheInjectionDescription": "Automatically inject standard 5-minute cache breakpoints at key positions to reduce duplicate token billing"
+        "cacheInjectionDescription": "Adds 5-minute cache breakpoints to requests to reduce repeated token billing."
       },
       "logConfig": {
         "title": "Application Diagnostic Logs",
@@ -3790,31 +3789,28 @@
       }
     },
     "autoFailover": {
-      "info": "When the failover queue has multiple providers, the system will try them in priority order when requests fail. When a provider reaches the consecutive failure threshold, the circuit breaker will open and skip it temporarily.",
       "configSaved": "Auto failover config saved",
       "configSaveFailed": "Failed to save",
       "validationFailed": "The following fields are out of valid range: {{fields}}",
       "retrySettings": "Retry & Timeout Settings",
       "failureThreshold": "Failure Threshold",
-      "failureThresholdHint": "Open circuit breaker after this many consecutive failures (recommended: 3-10)",
+      "failureThresholdHint": "Recommended: 3–10",
       "timeout": "Recovery Wait Time (seconds)",
-      "timeoutHint": "Wait this long before trying to recover after circuit opens (recommended: 30-120)",
+      "timeoutHint": "Recommended: 30–120",
       "circuitBreakerSettings": "Circuit Breaker Settings",
+      "circuitBreakerHelp": "A provider is skipped once consecutive failures reach the failure threshold, or the error rate exceeds its threshold after the minimum number of requests. After the recovery wait it gets trial requests, and resumes once successes reach the recovery threshold.",
       "successThreshold": "Recovery Success Threshold",
-      "successThresholdHint": "Close circuit breaker after this many successes in half-open state",
       "errorRate": "Error Rate Threshold (%)",
-      "errorRateHint": "Open circuit breaker when error rate exceeds this value",
       "minRequests": "Minimum Requests",
-      "minRequestsHint": "Minimum requests before calculating error rate",
       "maxRetries": "Max Retries",
       "timeoutSettings": "Timeout Settings",
       "streamingFirstByte": "Streaming First Byte Timeout",
       "streamingIdle": "Streaming Idle Timeout",
       "nonStreaming": "Non-Streaming Timeout",
-      "maxRetriesHint": "Number of retries on request failure (0-10)",
-      "streamingFirstByteHint": "Max time to wait for first data chunk, range 1-120s, default 60s",
-      "streamingIdleHint": "Max interval between data chunks, range 60-600s, 0 to disable (prevents mid-stream stalls)",
-      "nonStreamingHint": "Total timeout for non-streaming requests, range 60-1200s, default 600s (10 min)"
+      "maxRetriesHint": "0–10",
+      "streamingFirstByteHint": "1–120 s, default 60",
+      "streamingIdleHint": "60–600 s, 0 for no limit",
+      "nonStreamingHint": "60–1200 s, default 600"
     },
     "logging": {
       "failed": "Failed to toggle logging"

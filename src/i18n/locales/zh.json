@@ -554,13 +554,13 @@
         "enabled": "启用整流器",
         "requestGroup": "请求整流",
         "thinkingSignature": "Thinking 签名整流",
-        "thinkingSignatureDescription": "当 Anthropic 类型供应商返回 thinking 签名不兼容或非法请求等错误时，自动移除不兼容的 thinking 相关块并对同一供应商重试一次",
+        "thinkingSignatureDescription": "供应商报 thinking 签名不兼容时，去掉不兼容的 thinking 内容，再向同一供应商重试一次。",
         "thinkingBudget": "Thinking Budget 整流",
-        "thinkingBudgetDescription": "当 Anthropic 类型供应商返回 budget_tokens 约束错误（如至少 1024）时，自动将 thinking 规范为 enabled 并将 budget 设为 32000，同时在需要时将 max_tokens 设为 64000，然后重试一次",
+        "thinkingBudgetDescription": "供应商报 budget_tokens 错误时，把 budget 设为 32000、需要时 max_tokens 设为 64000，再重试一次。",
         "mediaFallback": "不支持图片降级",
-        "mediaFallbackDescription": "当供应商不支持图片输入时（已声明纯文本能力，或上游返回不支持图片的错误），自动将图片块替换为 [Unsupported Image] 标记，使对话不中断",
+        "mediaFallbackDescription": "供应商不支持图片时，图片换成 [Unsupported Image]，对话不中断。",
         "mediaHeuristic": "纯文本模型预判",
-        "mediaHeuristicDescription": "发送前根据内置的已确认纯文本模型注册表剥离图片。关闭仅停用代理的注册表预判；已声明纯文本模型的处理和上游报错兜底仍保留，且不会改变 Codex 模型目录的能力声明"
+        "mediaHeuristicDescription": "发送前按内置名单去掉纯文本模型的图片。关闭后，已声明纯文本的模型和上游报错时的处理仍有效。"
       },
       "privacyFilter": {
         "title": "隐私过滤器",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock 请求优化器",
-        "description": "在请求发送前自动优化 Thinking 和 Cache 配置（仅 Bedrock 供应商生效）",
         "enabled": "启用优化器",
         "thinkingOptimizer": "Thinking 优化",
-        "thinkingOptimizerDescription": "自动为 Opus/Sonnet 启用 Adaptive Thinking，为旧模型注入 Extended Thinking",
+        "thinkingOptimizerDescription": "为 Opus / Sonnet 启用 Adaptive Thinking，为旧模型加上 Extended Thinking。",
         "cacheInjection": "Cache 注入",
-        "cacheInjectionDescription": "自动在请求关键位置注入标准 5 分钟 Cache 断点，减少重复 token 计费"
+        "cacheInjectionDescription": "在请求里加入 5 分钟的缓存断点，减少重复 token 的计费。"
       },
       "logConfig": {
         "title": "应用诊断日志",
@@ -3790,31 +3789,28 @@
       }
     },
     "autoFailover": {
-      "info": "当故障转移队列中配置了多个供应商时，系统会在请求失败时按优先级顺序依次尝试。当某个供应商连续失败达到阈值时，熔断器会打开并在一段时间内跳过该供应商。",
       "configSaved": "自动故障转移配置已保存",
       "configSaveFailed": "保存失败",
       "validationFailed": "以下字段超出有效范围: {{fields}}",
       "retrySettings": "重试与超时设置",
       "failureThreshold": "失败阈值",
-      "failureThresholdHint": "连续失败多少次后打开熔断器（建议: 3-10）",
+      "failureThresholdHint": "建议 3–10",
       "timeout": "恢复等待时间（秒）",
-      "timeoutHint": "熔断器打开后，等待多久后尝试恢复（建议: 30-120）",
+      "timeoutHint": "建议 30–120",
       "circuitBreakerSettings": "熔断器设置",
+      "circuitBreakerHelp": "供应商连续失败达到失败阈值，或请求够最小请求数后错误率超过阈值，就暂时跳过它。等够恢复等待时间后放行试探请求，成功次数达到恢复成功阈值就恢复使用。",
       "successThreshold": "恢复成功阈值",
-      "successThresholdHint": "半开状态下成功多少次后关闭熔断器",
       "errorRate": "错误率阈值 (%)",
-      "errorRateHint": "错误率超过此值时打开熔断器",
       "minRequests": "最小请求数",
-      "minRequestsHint": "计算错误率前的最小请求数",
       "maxRetries": "最大重试次数",
       "timeoutSettings": "超时配置",
       "streamingFirstByte": "流式首字节超时",
       "streamingIdle": "流式静默超时",
       "nonStreaming": "非流式超时",
-      "maxRetriesHint": "请求失败时的重试次数（0-10）",
-      "streamingFirstByteHint": "等待首个数据块的最大时间，范围 1-120 秒，默认 60 秒",
-      "streamingIdleHint": "数据块之间的最大间隔，范围 60-600 秒，填 0 禁用（防止中途卡住）",
-      "nonStreamingHint": "非流式请求的总超时时间，范围 60-1200 秒，默认 600 秒（10 分钟）"
+      "maxRetriesHint": "0–10",
+      "streamingFirstByteHint": "1–120 秒，默认 60",
+      "streamingIdleHint": "60–600 秒，0 为不限",
+      "nonStreamingHint": "60–1200 秒，默认 600"
     },
     "logging": {
       "failed": "切换日志状态失败"

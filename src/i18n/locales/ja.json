@@ -554,13 +554,13 @@
         "enabled": "整流器を有効化",
         "requestGroup": "リクエスト整流",
         "thinkingSignature": "Thinking 署名整流",
-        "thinkingSignatureDescription": "Anthropic タイプのプロバイダーが thinking 署名の非互換性や不正なリクエストエラーを返した場合、互換性のない thinking 関連ブロックを自動削除し、同じプロバイダーで 1 回リトライします",
+        "thinkingSignatureDescription": "プロバイダーが thinking 署名の非互換エラーを返したとき、互換性のない thinking ブロックを取り除き、同じプロバイダーで 1 回リトライします。",
         "thinkingBudget": "Thinking Budget 整流",
-        "thinkingBudgetDescription": "Anthropic タイプのプロバイダーが budget_tokens 制約エラー（例: 1024 以上）を返した場合、thinking を enabled に正規化し、thinking 予算を 32000 に設定し、必要に応じて max_tokens を 64000 に引き上げて 1 回リトライします",
+        "thinkingBudgetDescription": "プロバイダーが budget_tokens エラーを返したとき、thinking 予算を 32000 に設定し、必要なら max_tokens を 64000 に引き上げて 1 回リトライします。",
         "mediaFallback": "非対応画像フォールバック",
-        "mediaFallbackDescription": "プロバイダーが画像入力に対応していない場合（テキストのみの能力が宣言されている、または上流が画像非対応エラーを返した場合）、画像ブロックを [Unsupported Image] マーカーに自動置換し、会話を中断させません",
+        "mediaFallbackDescription": "プロバイダーが画像に対応していないとき、画像を [Unsupported Image] に置き換えて会話を続けます。",
         "mediaHeuristic": "テキスト専用モデルの事前判定",
-        "mediaHeuristicDescription": "送信前に、内蔵の確認済みテキスト専用モデル登録に基づいて画像を除去します。オフにしても無効になるのはプロキシの登録ベース事前処理だけで、宣言済みテキスト専用モデルの処理と上流エラー時のフォールバックは残り、Codex モデルカタログの能力宣言は変わりません"
+        "mediaHeuristicDescription": "送信前に、内蔵リストにあるテキスト専用モデルの画像を取り除きます。オフにしても、テキスト専用と宣言したモデルの処理と上流エラー時の処理は有効です。"
       },
       "privacyFilter": {
         "title": "プライバシーフィルター",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock リクエストオプティマイザー",
-        "description": "リクエスト送信前に Thinking と Cache の設定を自動最適化（Bedrock プロバイダーのみ有効）",
         "enabled": "オプティマイザーを有効化",
         "thinkingOptimizer": "Thinking 最適化",
-        "thinkingOptimizerDescription": "Opus/Sonnet に Adaptive Thinking を自動的に有効化し、レガシーモデルに Extended Thinking を注入",
+        "thinkingOptimizerDescription": "Opus / Sonnet で Adaptive Thinking を有効にし、旧モデルには Extended Thinking を追加します。",
         "cacheInjection": "Cache 注入",
-        "cacheInjectionDescription": "リクエストの重要な位置に標準の 5 分間 Cache ブレークポイントを自動注入し、重複トークンの課金を削減"
+        "cacheInjectionDescription": "リクエストに 5 分間のキャッシュブレークポイントを追加し、重複トークンの課金を減らします。"
       },
       "logConfig": {
         "title": "アプリ診断ログ",
@@ -3790,31 +3789,28 @@
       }
     },
     "autoFailover": {
-      "info": "フェイルオーバーキューに複数のプロバイダーが設定されている場合、リクエストが失敗すると優先度順に試行します。プロバイダーが連続失敗のしきい値に達すると、サーキットブレーカーが開き、一時的にスキップされます。",
       "configSaved": "自動フェイルオーバー設定を保存しました",
       "configSaveFailed": "保存に失敗しました",
       "validationFailed": "以下のフィールドが有効範囲外です: {{fields}}",
       "retrySettings": "リトライとタイムアウト設定",
       "failureThreshold": "失敗しきい値",
-      "failureThresholdHint": "この回数連続で失敗するとサーキットブレーカーが開きます（推奨: 3-10）",
+      "failureThresholdHint": "推奨: 3–10",
       "timeout": "回復待ち時間（秒）",
-      "timeoutHint": "サーキットが開いた後、回復を試みるまでの待ち時間（推奨: 30-120）",
+      "timeoutHint": "推奨: 30–120",
       "circuitBreakerSettings": "サーキットブレーカー設定",
+      "circuitBreakerHelp": "連続失敗が失敗しきい値に達するか、最小リクエスト数に達した後でエラー率がしきい値を超えると、そのプロバイダーを一時的にスキップします。回復待ち時間の後に試行リクエストを通し、成功回数が回復成功しきい値に達すると復帰します。",
       "successThreshold": "回復成功しきい値",
-      "successThresholdHint": "半開状態でこの回数成功するとサーキットブレーカーが閉じます",
       "errorRate": "エラー率しきい値 (%)",
-      "errorRateHint": "この値を超えるとサーキットブレーカーが開きます",
       "minRequests": "最小リクエスト数",
-      "minRequestsHint": "エラー率を計算する前の最小リクエスト数",
       "maxRetries": "最大リトライ回数",
       "timeoutSettings": "タイムアウト設定",
       "streamingFirstByte": "ストリーミング最初のバイトタイムアウト",
       "streamingIdle": "ストリーミングアイドルタイムアウト",
       "nonStreaming": "非ストリーミングタイムアウト",
-      "maxRetriesHint": "リクエスト失敗時のリトライ回数（0-10）",
-      "streamingFirstByteHint": "最初のデータチャンクを待つ最大時間、範囲 1-120 秒、デフォルト 60 秒",
-      "streamingIdleHint": "データチャンク間の最大間隔、範囲 60-600 秒、0 で無効化（途中停止を防止）",
-      "nonStreamingHint": "非ストリーミングリクエストの合計タイムアウト、範囲 60-1200 秒、デフォルト 600 秒（10 分）"
+      "maxRetriesHint": "0–10",
+      "streamingFirstByteHint": "1–120 秒、デフォルト 60",
+      "streamingIdleHint": "60–600 秒、0 で無制限",
+      "nonStreamingHint": "60–1200 秒、デフォルト 600"
     },
     "logging": {
       "failed": "ログ状態の切り替えに失敗しました"

@@ -554,13 +554,13 @@
         "enabled": "호환성 보정 활성화",
         "requestGroup": "요청 보정",
         "thinkingSignature": "Thinking 서명 보정",
-        "thinkingSignatureDescription": "Anthropic 유형 공급자가 thinking 서명 비호환 또는 잘못된 요청 등의 오류를 반환하면 호환되지 않는 thinking 관련 블록을 자동으로 제거한 뒤 같은 공급자로 한 번 다시 시도합니다.",
+        "thinkingSignatureDescription": "공급자가 thinking 서명 비호환 오류를 반환하면 호환되지 않는 thinking 블록을 제거하고 같은 공급자로 한 번 다시 시도합니다.",
         "thinkingBudget": "Thinking Budget 보정",
-        "thinkingBudgetDescription": "Anthropic 유형 공급자가 budget_tokens 제약 오류(예: 최소 1024)를 반환하면 thinking을 enabled로, budget_tokens를 32000으로 설정합니다. 필요한 경우 max_tokens도 64000으로 설정한 뒤 한 번 다시 시도합니다.",
+        "thinkingBudgetDescription": "공급자가 budget_tokens 오류를 반환하면 budget_tokens를 32000으로 설정하고, 필요하면 max_tokens를 64000으로 올린 뒤 한 번 다시 시도합니다.",
         "mediaFallback": "지원되지 않는 이미지 대체",
-        "mediaFallbackDescription": "공급자가 텍스트 전용 기능을 선언하거나 업스트림이 이미지 미지원 오류를 반환하면 이미지 블록을 [Unsupported Image] 표시로 자동 교체하여 대화가 중단되지 않게 합니다.",
+        "mediaFallbackDescription": "공급자가 이미지를 지원하지 않으면 이미지를 [Unsupported Image]로 바꿔 대화가 끊기지 않게 합니다.",
         "mediaHeuristic": "텍스트 전용 모델 사전 검사",
-        "mediaHeuristicDescription": "전송 전에, 내장 목록에서 텍스트 전용으로 확인된 모델의 요청에서 이미지를 제거합니다. 이 옵션을 꺼도 프록시의 목록 기반 사전 검사만 중지됩니다. 선언된 텍스트 전용 모델 처리와 업스트림 오류 시 대체 처리는 유지되며 Codex 모델 카탈로그의 기능 선언은 바뀌지 않습니다."
+        "mediaHeuristicDescription": "전송 전에 내장 목록에 있는 텍스트 전용 모델의 이미지를 제거합니다. 꺼도 텍스트 전용으로 선언한 모델 처리와 업스트림 오류 시 처리는 그대로 적용됩니다."
       },
       "privacyFilter": {
         "title": "개인정보 필터",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock 요청 최적화",
-        "description": "요청을 보내기 전에 Thinking 및 Cache 설정을 자동으로 최적화합니다(Bedrock 공급자에만 적용).",
         "enabled": "최적화 도구 활성화",
         "thinkingOptimizer": "Thinking 최적화",
-        "thinkingOptimizerDescription": "Opus/Sonnet에는 Adaptive Thinking을 자동으로 활성화하고 이전 모델에는 Extended Thinking을 추가합니다.",
+        "thinkingOptimizerDescription": "Opus / Sonnet에는 Adaptive Thinking을 켜고 이전 모델에는 Extended Thinking을 추가합니다.",
         "cacheInjection": "캐시 주입",
-        "cacheInjectionDescription": "중복 토큰 청구를 줄이기 위해 주요 위치에 표준 5분 캐시 중단점을 자동으로 삽입합니다."
+        "cacheInjectionDescription": "요청에 5분 캐시 중단점을 추가해 중복 토큰 청구를 줄입니다."
       },
       "logConfig": {
         "title": "애플리케이션 진단 로그",
@@ -3790,31 +3789,28 @@
       }
     },
     "autoFailover": {
-      "info": "장애 조치 대기열에 공급자가 여러 개 있으면 요청 실패 시 우선순위에 따라 순서대로 시도합니다. 연속 실패 횟수가 임계값에 도달하면 서킷 브레이커가 열리고 해당 공급자를 일시적으로 건너뜁니다.",
       "configSaved": "자동 장애 조치 설정이 저장되었습니다.",
       "configSaveFailed": "저장하지 못했습니다.",
       "validationFailed": "다음 필드는 유효한 범위를 벗어났습니다: {{fields}}",
       "retrySettings": "재시도 및 제한 시간 설정",
       "failureThreshold": "실패 임계값",
-      "failureThresholdHint": "연속 실패 횟수가 이 값에 도달하면 서킷 브레이커를 엽니다(권장: 3~10).",
+      "failureThresholdHint": "권장: 3~10",
       "timeout": "복구 대기 시간(초)",
-      "timeoutHint": "서킷 브레이커가 열린 후 복구를 시도하기까지 기다릴 시간입니다(권장: 30~120초).",
+      "timeoutHint": "권장: 30~120",
       "circuitBreakerSettings": "서킷 브레이커 설정",
+      "circuitBreakerHelp": "연속 실패가 실패 임계값에 도달하거나, 최소 요청 수를 채운 뒤 오류율이 임계값을 넘으면 해당 공급자를 잠시 건너뜁니다. 복구 대기 시간이 지나면 시험 요청을 보내고, 성공 횟수가 복구 성공 임계값에 도달하면 다시 사용합니다.",
       "successThreshold": "복구 성공 임계값",
-      "successThresholdHint": "반열림 상태에서 성공 횟수가 이 값에 도달하면 서킷 브레이커를 닫습니다.",
       "errorRate": "오류율 임계값(%)",
-      "errorRateHint": "오류율이 이 값을 초과하면 서킷 브레이커를 엽니다.",
       "minRequests": "최소 요청 수",
-      "minRequestsHint": "오류율을 계산하는 데 필요한 최소 요청 수",
       "maxRetries": "최대 재시도 횟수",
       "timeoutSettings": "제한 시간 설정",
       "streamingFirstByte": "스트리밍 첫 바이트 대기 제한 시간",
       "streamingIdle": "스트리밍 유휴 제한 시간",
       "nonStreaming": "비스트리밍 제한 시간",
-      "maxRetriesHint": "요청 실패 시 재시도 횟수(0~10)",
-      "streamingFirstByteHint": "첫 번째 데이터 청크를 기다리는 최대 시간, 범위 1~120초, 기본값 60초",
-      "streamingIdleHint": "데이터 청크 사이의 최대 간격입니다. 범위는 60~600초이며 0이면 사용하지 않습니다(스트리밍 중 멈춤 방지).",
-      "nonStreamingHint": "비스트리밍 요청에 대한 총 제한 시간, 범위 60~1,200초, 기본값 600초(10분)"
+      "maxRetriesHint": "0~10",
+      "streamingFirstByteHint": "1~120초, 기본값 60",
+      "streamingIdleHint": "60~600초, 0은 제한 없음",
+      "nonStreamingHint": "60~1,200초, 기본값 600"
     },
     "logging": {
       "failed": "로깅을 전환하지 못했습니다."

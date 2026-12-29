@@ -554,13 +554,13 @@
         "enabled": "Uyumluluk düzelticiyi etkinleştir",
         "requestGroup": "İstek düzeltme",
         "thinkingSignature": "Düşünme imzası düzeltme",
-        "thinkingSignatureDescription": "Anthropic tipi bir sağlayıcı, düşünce imzası uyumsuzluğu veya yasa dışı istek hataları döndürdüğünde, düşünmeyle ilgili uyumsuz blokları otomatik olarak kaldırır ve aynı sağlayıcıyla bir kez daha dener",
+        "thinkingSignatureDescription": "Sağlayıcı uyumsuz thinking imzası hatası döndürdüğünde uyumsuz thinking bloklarını kaldırır ve aynı sağlayıcıyla bir kez yeniden dener.",
         "thinkingBudget": "Düşünme bütçesi düzeltme",
-        "thinkingBudgetDescription": "Anthropic tipi bir sağlayıcı budget_tokens kısıtlama hatalarını (örneğin en az 1024) döndürdüğünde, düşünmeyi otomatik olarak etkin olarak normalleştirir, düşünme bütçesini 32000'e ayarlar ve gerekirse max_tokens'ı 64000'e yükseltir ve ardından bir kez yeniden dener",
+        "thinkingBudgetDescription": "Sağlayıcı budget_tokens hatası döndürdüğünde thinking bütçesini 32000'e ayarlar, gerekirse max_tokens değerini 64000'e yükseltir ve bir kez yeniden dener.",
         "mediaFallback": "Desteklenmeyen Görüntü Geri Dönüşü",
-        "mediaFallbackDescription": "Bir sağlayıcı görüntü girişini desteklemediğinde (yalnızca metin özelliğini bildirdiğinde veya yukarı akış desteklenmeyen bir görüntü hatası döndürdüğünde), görüşmenin kesintiye uğramaması için görüntü bloklarını otomatik olarak bir [Desteklenmeyen Görüntü] işaretçisiyle değiştirir",
+        "mediaFallbackDescription": "Sağlayıcı görüntü desteklemiyorsa görüntüler [Unsupported Image] ile değiştirilir ve görüşme kesilmez.",
         "mediaHeuristic": "Salt Metin Model Ön Kontrolü",
-        "mediaHeuristicDescription": "Göndermeden önce, yerleşik onaylanmış salt metin kayıt defterindeki modellerin resimlerini çıkarır. Bunu kapatmak yalnızca proxy'nin kayıt defteri tabanlı ön kontrolünü devre dışı bırakır; beyan edilen salt metin işleme ve yukarı akış hatası geri dönüşü kalır ve Codex model kataloğu yetenek bildirimleri değişmez"
+        "mediaHeuristicDescription": "Göndermeden önce yerleşik salt metin listesindeki modellerin görüntülerini çıkarır. Kapalıyken de salt metin olarak bildirilen modeller ve yukarı akış hataları işlenmeye devam eder."
       },
       "privacyFilter": {
         "title": "Gizlilik Filtresi",
@@ -676,12 +676,11 @@
       },
       "optimizer": {
         "title": "Bedrock istek iyileştirici",
-        "description": "İstekleri göndermeden önce Thinking ve Cache yapılandırmasını otomatik olarak optimize edin (yalnızca Bedrock sağlayıcıları için geçerlidir)",
         "enabled": "Optimize Ediciyi Etkinleştir",
         "thinkingOptimizer": "Düşünme Optimizasyonu",
-        "thinkingOptimizerDescription": "Opus/Sonnet için Uyarlanabilir Düşünmeyi otomatik olarak etkinleştirin ve eski modeller için Genişletilmiş Düşünmeyi enjekte edin",
+        "thinkingOptimizerDescription": "Opus / Sonnet için Adaptive Thinking'i etkinleştirir, eski modellere Extended Thinking ekler.",
         "cacheInjection": "Önbellek Enjeksiyonu",
-        "cacheInjectionDescription": "Mükerrer token faturalandırmasını azaltmak için anahtar konumlara standart 5 dakikalık önbellek kesme noktalarını otomatik olarak enjekte edin"
+        "cacheInjectionDescription": "İsteklere 5 dakikalık önbellek kesme noktaları ekleyerek yinelenen token ücretini azaltır."
       },
       "logConfig": {
         "title": "Uygulama Tanılama Günlükleri",
@@ -3722,31 +3721,28 @@
       }
     },
     "autoFailover": {
-      "info": "Yedek sağlayıcıya geçiş kuyruğunda birden fazla sağlayıcı varsa, istekler başarısız olduğunda sistem bunları öncelik sırasına göre deneyecektir. Sağlayıcı ardışık arıza eşiğine ulaştığında devre kesici açılacak ve geçici olarak atlayacaktır.",
       "configSaved": "Otomatik yedek sağlayıcıya geçiş yapılandırması kaydedildi",
       "configSaveFailed": "Kaydedilemedi",
       "validationFailed": "Aşağıdaki alanlar geçerli aralığın dışında: {{fields}}",
       "retrySettings": "Yeniden Deneme ve Zaman Aşımı Ayarları",
       "failureThreshold": "Arıza Eşiği",
-      "failureThresholdHint": "Bu kadar çok ardışık arızadan sonra devre kesiciyi açın (önerilen: 3-10)",
+      "failureThresholdHint": "Önerilen: 3–10",
       "timeout": "Kurtarma Bekleme Süresi (saniye)",
-      "timeoutHint": "Devre açıldıktan sonra kurtarmayı denemeden önce bu kadar bekleyin (önerilen: 30-120)",
+      "timeoutHint": "Önerilen: 30–120",
       "circuitBreakerSettings": "Devre Kesici Ayarları",
+      "circuitBreakerHelp": "Ardışık hatalar arıza eşiğine ulaştığında veya minimum istek sayısından sonra hata oranı eşiği aştığında sağlayıcı geçici olarak atlanır. Kurtarma bekleme süresinden sonra deneme istekleri gönderilir; başarı sayısı kurtarma eşiğine ulaşınca yeniden kullanılır.",
       "successThreshold": "Kurtarma Başarı Eşiği",
-      "successThresholdHint": "Yarı açık durumdaki bunca başarının ardından devre kesiciyi kapatın",
       "errorRate": "Hata Oranı Eşiği (%)",
-      "errorRateHint": "Hata oranı bu değeri aştığında devre kesiciyi açın",
       "minRequests": "Minimum İstekler",
-      "minRequestsHint": "Hata oranını hesaplamadan önce minimum istekler",
       "maxRetries": "Maksimum Yeniden Deneme Sayısı",
       "timeoutSettings": "Zaman Aşımı Ayarları",
       "streamingFirstByte": "Akış İlk Bayt Zaman Aşımı",
       "streamingIdle": "Akış Boşta Kalma Zaman Aşımı",
       "nonStreaming": "Yayın Dışı Zaman Aşımı",
-      "maxRetriesHint": "İstek hatası durumunda yeniden deneme sayısı (0-10)",
-      "streamingFirstByteHint": "İlk veri öbeği için maksimum bekleme süresi, aralık 1-120 saniye, varsayılan 60 saniye",
-      "streamingIdleHint": "Veri parçaları arasındaki maksimum aralık, aralık 60-600 saniye, devre dışı bırakmak için 0 (akış ortasında durmaları önler)",
-      "nonStreamingHint": "Akış dışı istekler için toplam zaman aşımı, aralık 60-1200 saniye, varsayılan 600 saniye (10 dakika)"
+      "maxRetriesHint": "0–10",
+      "streamingFirstByteHint": "1–120 sn, varsayılan 60",
+      "streamingIdleHint": "60–600 sn, 0 sınırsız",
+      "nonStreamingHint": "60–1200 sn, varsayılan 600"
     },
     "logging": {
       "failed": "Günlük kaydı değiştirilemedi"
