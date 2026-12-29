@@ -312,14 +312,13 @@ export function BackupListSection({
             </Select>
           </div>
         </div>
-        {maxTotalValue !== "0" && (
-          <p className="text-xs text-fg-2">
-            {t("settings.backupManager.maxTotalHint", {
-              defaultValue:
-                "Past this size, the oldest backups are deleted first; the newest one is always kept. Applies at the next backup or the daily maintenance run.",
-            })}
-          </p>
-        )}
+        {/* 不限制时也写着：选上限之前就该知道超过会删备份 */}
+        <p className="text-xs text-fg-2">
+          {t("settings.backupManager.maxTotalHint", {
+            defaultValue:
+              "Past this size, the oldest backups are deleted first; the newest one is always kept. Applies at the next backup or the daily maintenance run.",
+          })}
+        </p>
       </div>
 
       {/* Backup list */}

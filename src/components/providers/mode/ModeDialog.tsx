@@ -215,6 +215,7 @@ function EnterBody({
               file: CLIENT_FILE[app] ?? "",
             }),
             t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
+            t("mode.dialog.agyRouteNoteSwitch"),
             t("mode.dialog.routeNoteKeepRunning"),
           ]
         : target === "route"
@@ -222,6 +223,7 @@ function EnterBody({
               t("mode.dialog.routeNoteFile", {
                 file: CLIENT_FILE[app] ?? "",
               }),
+              t("mode.dialog.routeNoteSwitch"),
               t("mode.dialog.routeNoteKeepRunning"),
             ]
           : app === "agy"

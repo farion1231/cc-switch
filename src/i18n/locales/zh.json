@@ -1062,11 +1062,12 @@
       "weekly": "周使用率（%）",
       "save": "保存阈值",
       "reset": "恢复默认值",
+      "hint": "任一达到即暂停。默认 95% / 98%，保存后立即对新请求生效。",
       "invalid": "请输入 1–99 的整数。"
     },
     "codexPauseOfficialLogin": {
       "title": "暂停使用官方登录",
-      "description": "打开期间官方模型不可用；打开和关闭后都要彻底退出并重新打开 Codex。",
+      "description": "官方额度用完、Codex 锁住发送键时打开，聚合和路由里的第三方模型可以继续用。打开和关闭后都要彻底退出并重新打开 Codex。",
       "help": "官方额度用完、Codex 锁住发送键（选第三方模型也发不出去）时打开。打开后 Codex 不再使用官方登录，也就不会再因为官方额度锁住发送键，聚合和路由里的第三方模型可以继续用。官方登录仍保存在本机，不会退出。只在路由或聚合模式下生效，直连不受影响。打开期间：官方模型发不出去，会提示改用第三方模型；Codex 里不显示账号和用量信息，第一次打开可能弹出新手问卷；侧栏「项目」里原来的会话暂时看不到（没有丢，关掉后回来）。官方额度恢复后关掉它。打开和关闭后都要彻底退出并重新打开 Codex。",
       "pausedToast": "已暂停使用官方登录，彻底退出并重新打开 Codex 后生效",
       "resumedToast": "已恢复使用官方登录，彻底退出并重新打开 Codex 后生效",
@@ -2857,7 +2858,8 @@
       "editLogging": "修改「记录请求用量」",
       "grokDesktopTitle": "Grok Build Desktop 用量",
       "grokDesktopHelpTitle": "怎么记录桌面版的用量",
-      "grokDesktopHelp": "开启后在 ~/.cursor/hooks.json 里加一条 hook，记下每轮的模型和 token 数，不记对话内容；你自己的 hook 不受影响，关闭即删。子代理的用量可能不全。",
+      "grokDesktopHelp": "开启后在 ~/.cursor/hooks.json 里加一条 hook，记下每轮的模型和 token 数，不记对话内容；你自己的 hook 不受影响，关闭即删。",
+      "grokDesktopNote": "从开启后开始统计。子代理的用量可能不全，用自带 Key 跑的子代理统计不到",
       "grokDesktopBlocked": "~/.cursor/hooks.json 的格式无法识别，没有改动它，桌面版的用量暂时记不到",
       "grokDesktopFailed": "没有改成功：{{error}}",
       "codexHelpTitle": "Codex 用量维护做什么",
@@ -4283,6 +4285,8 @@
       "officialOption": "{{name}}（官方）",
       "stackOfficialNote": "如果你在用官方订阅，请把官方账号设为默认供应商。",
       "routeNoteFile": "会改写 {{file}} 里的地址和密钥；真实密钥留在 CC Switch 里，其他设置不动。",
+      "routeNoteSwitch": "之后在「路由」页签里换供应商，不再改写配置文件。",
+      "agyRouteNoteSwitch": "之后换同协议的供应商不再改写配置文件，下一个请求就换家；Antigravity 桌面版要重启才能看到新的模型列表。",
       "routeNoteKeepRunning": "CC Switch 需要保持运行；退出时自动写回直连，下次启动再接上。",
       "desktopRouteNoteModels": "Claude Desktop 的模型列表换成路由那家的模型；之后换路由那家会改写配置文件。",
       "desktopRouteNoteRestart": "{{app}} 只在启动时读配置，确认后要重启 {{app}} 才生效。",
@@ -4517,7 +4521,7 @@
     },
     "ompDiscovery": {
       "title": "Oh My Pi 的实际加载范围",
-      "help": "Oh My Pi 还会读取其他 Agent 的目录（如 ~/.claude、~/.codex），所以这里没勾选的也可能生效。",
+      "help": "Oh My Pi 还会读取其他 Agent 的目录（如 ~/.claude、~/.codex），所以这里没勾选的也可能生效。要关掉某个来源，在 ~/.omp/agent/config.yml 的 disabledProviders 里写上它的 id（如 claude、codex、gemini）。",
       "docsLink": "怎样让 Oh My Pi 不读取其他 Agent 的配置"
     }
   },
@@ -5020,14 +5024,14 @@
       "chatgptHelp": "用于 Claude Code、Claude Desktop 的 ChatGPT 预设，以及 Codex 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "xaiHelp": "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设，以及 Grok Build CLI 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "agyHelp": "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
-      "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。账号只存在本机，不随云同步。",
+      "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
       "qoderHelp": "{{app}} 的官方登录，国内版和国际版各有一套账号。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的官方卡。「添加账号」在浏览器里完成登录，不影响 {{app}} 现在登着的号。删除账号只移除 CC Switch 保存的登录信息，不会让 {{app}} 退出登录。",
       "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
       "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
       "grokbuildDesktopHelp": "Grok Build Desktop 的官方登录，和 Grok Build CLI 的 xAI 账号各自独立。CC Switch 不能替它登录，只能收录它当前登着的账号。要切换账号，先关闭桌面端，再在账号的「…」里选「切换 Grok Build Desktop 到这个账号」，或在 Grok Build 官方卡上联动它。快照只在这台电脑上有效，不会随云同步。",
-      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。账号只存在本机，不随云同步。"
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -5122,6 +5126,7 @@
       "pendingNote": "已在终端打开 codebuddy，按提示登录（没有出现登录界面就输入 /login），完成后这里会自动收录。",
       "reopenTerminal": "重新打开终端",
       "removeNote": "只删除 CC Switch 里的副本，不会让 CodeBuddy 退出登录。",
+      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。",
       "quota": {
         "credits": "积分",
         "enterprise": "企业版",
@@ -5151,6 +5156,7 @@
       },
       "importNow": "收录",
       "removeNote": "只删除 CC Switch 里的快照，不会让 {{app}} 退出登录。",
+      "localOnly": "快照只在这台电脑上有效（登录凭据绑定本机），不会随云同步，换电脑后需要重新收录。",
       "runningEditionTitle": "{{app}} 正在运行",
       "runningEditionBody": "切换账号或登录另一个账号前，请先完全退出 {{app}}（含菜单栏/托盘），否则它会把当前登录写回去。",
       "notInstalledTitle": "未检测到 {{app}} 客户端",
@@ -5197,6 +5203,7 @@
       "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
       "empty": "还没有 Grok Build Desktop 账号。先在桌面端登录，再点「添加账号」收录当前登录。",
       "importNow": "收录",
+      "localOnly": "快照只在这台电脑上有效（令牌受本机系统密钥保护），不会随云同步。",
       "notImportedTitle": "桌面端当前登着 {{login}}，还没收录到这里。",
       "openApp": "打开 Grok Build Desktop",
       "prepareNewLogin": "登录另一个账号",
@@ -5235,7 +5242,8 @@
       "statusLoadFailed": "无法读取 Step Code 账号，请重试。",
       "empty": "还没有 Step Code 账号。点「添加账号」登录，或收录 Step Code 当前登录的号。",
       "current": "Step Code 在用",
-      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。"
+      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。",
+      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。"
     }
   },
   "kimi": {
@@ -5341,7 +5349,7 @@
     "apiKeyPlaceholder": "输入 API Key，或写成 ${MY_API_KEY} 引用环境变量",
     "maxInputTokens": "最大输入 Token",
     "maxOutputTokens": "最大输出 Token",
-    "jsonHint": "对应 models.json 里的一条模型配置，id 由上方的模型 ID 决定。",
+    "jsonHint": "对应 models.json 中的一条模型配置（id 由上方模型 ID 决定）。保存后 CodeBuddy 会自动重新加载。",
     "official": {
       "presetName": "CodeBuddy 官方登录",
       "accountDeletedChip": "账号已删除",

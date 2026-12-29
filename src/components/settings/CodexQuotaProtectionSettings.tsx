@@ -82,7 +82,7 @@ export function CodexQuotaProtectionSettings({
                 value={fiveHour}
                 disabled={saving}
                 aria-invalid={!valid(fiveHour)}
-                aria-describedby={invalid ? `${id}-hint` : undefined}
+                aria-describedby={`${id}-hint`}
                 onChange={(event) => setFiveHourDraft(event.target.value)}
                 className="w-24"
               />
@@ -101,7 +101,7 @@ export function CodexQuotaProtectionSettings({
                 value={weekly}
                 disabled={saving}
                 aria-invalid={!valid(weekly)}
-                aria-describedby={invalid ? `${id}-hint` : undefined}
+                aria-describedby={`${id}-hint`}
                 onChange={(event) => setWeeklyDraft(event.target.value)}
                 className="w-24"
               />
@@ -134,15 +134,17 @@ export function CodexQuotaProtectionSettings({
               {t("settings.codexQuotaProtection.reset")}
             </Button>
           </div>
-          {invalid && (
-            <p
-              id={`${id}-hint`}
-              className="mt-2 text-caption text-fg-2"
-              role="alert"
-            >
-              {t("settings.codexQuotaProtection.invalid")}
-            </p>
-          )}
+          <p
+            id={`${id}-hint`}
+            className="mt-2 text-caption text-fg-2"
+            role={invalid ? "alert" : undefined}
+          >
+            {t(
+              invalid
+                ? "settings.codexQuotaProtection.invalid"
+                : "settings.codexQuotaProtection.hint",
+            )}
+          </p>
         </SettingsRow>
       )}
     </>

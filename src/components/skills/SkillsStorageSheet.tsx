@@ -216,11 +216,7 @@ export function SkillsStorageSheet({
                     className={RADIO_CLASS}
                     checked={pendingLocation === "unified"}
                     disabled={isMigrating}
-                    aria-describedby={
-                      pendingLocation === "unified"
-                        ? "skills-storage-unified-warn"
-                        : undefined
-                    }
+                    aria-describedby="skills-storage-unified-warn"
                     onChange={() => setPendingLocation("unified")}
                   />
                   <span>
@@ -230,15 +226,12 @@ export function SkillsStorageSheet({
                     </code>
                   </span>
                 </label>
-                {/* 选中（或已经在用）这个位置时才提示；点「移动并切换」之前看得到 */}
-                {pendingLocation === "unified" && (
-                  <p
-                    id="skills-storage-unified-warn"
-                    className="m-0 pl-[26px] text-caption text-warning-text"
-                  >
-                    {t("skills.storageSheet.unifiedWarning")}
-                  </p>
-                )}
+                <p
+                  id="skills-storage-unified-warn"
+                  className="m-0 pl-[26px] text-caption text-warning-text"
+                >
+                  {t("skills.storageSheet.unifiedWarning")}
+                </p>
               </div>
               <div className="flex justify-end pt-0.5">
                 <Button

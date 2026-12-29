@@ -1062,11 +1062,12 @@
       "weekly": "Wochennutzung (%)",
       "save": "Schwellenwerte speichern",
       "reset": "Standardwerte wiederherstellen",
+      "hint": "Pausiert bei Erreichen einer der beiden Grenzen. Standardwerte: 95 % / 98 %. Gespeicherte Änderungen gelten sofort für neue Anfragen.",
       "invalid": "Geben Sie ganze Zahlen von 1 bis 99 ein."
     },
     "codexPauseOfficialLogin": {
       "title": "Offizielle Anmeldung pausieren",
-      "description": "Solange dies aktiv ist, sind die offiziellen Modelle nicht verfügbar. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
+      "description": "Aktivieren Sie dies, wenn das offizielle Kontingent aufgebraucht ist und Codex die Senden-Schaltfläche gesperrt hat; Modelle von Drittanbietern im Aggregations- und Routing-Modus funktionieren weiter. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
       "help": "Aktivieren Sie dies, wenn das offizielle Kontingent aufgebraucht ist und Codex die Senden-Schaltfläche gesperrt hat (selbst Modelle von Drittanbietern lassen sich nicht senden). Codex verwendet dann die offizielle Anmeldung nicht mehr, sperrt die Senden-Schaltfläche also nicht mehr wegen des offiziellen Kontingents, und Modelle von Drittanbietern im Aggregations- und Routing-Modus funktionieren weiter. Die Anmeldung bleibt auf diesem Computer gespeichert; Sie werden nicht abgemeldet. Gilt nur im Routing- oder Aggregationsmodus; Direkt ist nicht betroffen. Solange die Option aktiv ist: Offizielle Modelle sind nicht nutzbar und Sie werden aufgefordert, ein Drittanbieter-Modell zu wählen; Codex blendet Konto- und Nutzungsinformationen aus und zeigt beim ersten Start möglicherweise seine Einrichtungsfragen an; Ihre bestehenden Threads unter „Projects“ in der Seitenleiste sind vorerst ausgeblendet (nicht verloren; sie kommen zurück, wenn Sie die Option ausschalten). Schalten Sie die Option aus, sobald das offizielle Kontingent wieder verfügbar ist. Beenden Sie Codex nach dem Ein- oder Ausschalten vollständig und öffnen Sie es erneut.",
       "pausedToast": "Offizielle Anmeldung pausiert. Beenden Sie Codex vollständig und öffnen Sie es erneut, damit es wirksam wird",
       "resumedToast": "Offizielle Anmeldung wieder aktiv. Beenden Sie Codex vollständig und öffnen Sie es erneut, damit es wirksam wird",
@@ -2857,7 +2858,8 @@
       "editLogging": "„Anfragenutzung aufzeichnen“ ändern",
       "grokDesktopTitle": "Nutzung von Grok Build Desktop",
       "grokDesktopHelpTitle": "Wie wird die Desktop-Nutzung erfasst?",
-      "grokDesktopHelp": "Beim Einschalten trägt CC Switch in ~/.cursor/hooks.json einen Hook ein, der nach jeder Runde Modell und Token-Anzahl speichert, nie den Gesprächsinhalt. Ihre eigenen Hooks bleiben unberührt; beim Ausschalten wird der Hook entfernt. Die Nutzung von Subagenten kann unvollständig sein.",
+      "grokDesktopHelp": "Beim Einschalten trägt CC Switch in ~/.cursor/hooks.json einen Hook ein, der nach jeder Runde Modell und Token-Anzahl speichert, nie den Gesprächsinhalt. Ihre eigenen Hooks bleiben unberührt; beim Ausschalten wird der Hook entfernt.",
+      "grokDesktopNote": "Zählt ab dem Einschalten. Die Nutzung von Subagenten kann unvollständig sein; Subagenten mit eigenem API-Schlüssel werden nicht erfasst.",
       "grokDesktopBlocked": "Das Format von ~/.cursor/hooks.json wurde nicht erkannt. Die Datei blieb unverändert, die Desktop-Nutzung kann daher nicht erfasst werden.",
       "grokDesktopFailed": "Die Einstellung konnte nicht geändert werden: {{error}}",
       "codexHelpTitle": "Was bewirkt die Codex-Nutzungswartung?",
@@ -4283,6 +4285,8 @@
       "officialOption": "{{name}} (offiziell)",
       "stackOfficialNote": "Wenn Sie ein offizielles Abonnement nutzen, legen Sie das offizielle Konto als Standardanbieter fest.",
       "routeNoteFile": "Schreibt Adresse und Schlüssel in {{file}} um. Der echte Schlüssel bleibt in CC Switch; andere Einstellungen bleiben unberührt.",
+      "routeNoteSwitch": "Ein späterer Anbieterwechsel im Tab „Routing“ schreibt die Konfigurationsdatei nicht um.",
+      "agyRouteNoteSwitch": "Ein späterer Wechsel zu einem Anbieter mit demselben Protokoll schreibt die Konfigurationsdatei nicht um; die nächste Anfrage geht an den neuen Anbieter. Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "routeNoteKeepRunning": "Lassen Sie CC Switch laufen. Beim Beenden wird die direkte Konfiguration zurückgeschrieben; beim nächsten Start verbindet es sich wieder.",
       "desktopRouteNoteModels": "Die Modellliste von Claude Desktop wird zu den Modellen des gerouteten Anbieters; ein späterer Wechsel des gerouteten Anbieters schreibt die Konfigurationsdatei um.",
       "desktopRouteNoteRestart": "{{app}} liest seine Konfiguration nur beim Start: Starten Sie {{app}} nach der Bestätigung neu.",
@@ -4517,7 +4521,7 @@
     },
     "ompDiscovery": {
       "title": "Was Oh My Pi tatsächlich lädt",
-      "help": "Oh My Pi liest auch die Verzeichnisse anderer Agenten (z. B. ~/.claude, ~/.codex), daher können hier nicht angehakte Einträge trotzdem geladen werden.",
+      "help": "Oh My Pi liest auch die Verzeichnisse anderer Agenten (z. B. ~/.claude, ~/.codex), daher können hier nicht angehakte Einträge trotzdem geladen werden. Um eine Quelle abzuschalten, tragen Sie ihre ID (z. B. claude, codex, gemini) unter disabledProviders in ~/.omp/agent/config.yml ein.",
       "docsLink": "So verhindern Sie, dass Oh My Pi die Konfiguration anderer Agenten lädt"
     }
   },
@@ -5020,14 +5024,14 @@
       "chatgptHelp": "Wird von ChatGPT-Vorlagen in Claude Code und Claude Desktop sowie von der Bindung an die offizielle Codex-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "xaiHelp": "Wird von xAI-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Anmeldung der Grok Build CLI verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "agyHelp": "Die gemeinsame offizielle Anmeldung für Antigravity Desktop und CLI (agy). Es kann nur ein Konto gleichzeitig angemeldet sein. „Wechseln“ schreibt das ausgewählte Konto und räumt den Zustand der Desktop-App auf; nach dem erneuten Öffnen von Antigravity ist es aktiv. „Konto hinzufügen“ ruft über agy einen Anmeldelink zur Autorisierung im Browser ab (ältere agy-Versionen öffnen ein Terminal; ist agy nicht installiert, aber die Desktop-App vorhanden, öffnet sich die Desktop-App zur Anmeldung). Das Kontingent wird über agys eigenes /usage abgefragt, sodass nur das aktuell angemeldete Konto geprüft werden kann; andere Konten zeigen das zuletzt zwischengespeicherte Kontingent.",
-      "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst. Konten werden nur auf diesem Computer gespeichert und nicht synchronisiert.",
+      "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst.",
       "qoderHelp": "Die offizielle Anmeldung für {{app}}. Die China- und die internationale Edition haben jeweils eigene Konten. Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte offizielle Karte hinzu. „Konto hinzufügen“ meldet Sie über den Browser an und lässt das aktuelle Konto von {{app}} unverändert. Beim Löschen eines Kontos wird nur die in CC Switch gespeicherte Anmeldung entfernt; {{app}} bleibt angemeldet.",
       "workbuddyHelp": "Die offizielle Anmeldung der {{app}}-Desktop-App. CC Switch kann sich nicht für Sie bei {{app}} anmelden; es kann nur das Konto speichern, mit dem {{app}} angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
       "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf.",
       "grokbuildDesktopHelp": "Offizielle Anmeldungen für Grok Build Desktop, unabhängig von den xAI-Konten der Grok Build CLI. CC Switch kann sich nicht selbst dort anmelden, sondern nur das gerade angemeldete Konto speichern. Zum Wechseln schließen Sie die Desktop-App und wählen im Menü „…“ des Kontos „Grok Build Desktop auf dieses Konto umstellen“ oder verknüpfen es mit einer offiziellen Grok Build-Karte. Schnappschüsse gelten nur auf diesem Computer und werden nicht in die Cloud synchronisiert.",
-      "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu. Konten werden nur auf diesem Computer gespeichert und nicht synchronisiert."
+      "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu."
     },
     "addAccount": "Konto hinzufügen",
     "accountMenu": "Weitere Aktionen für {{login}}",
@@ -5122,6 +5126,7 @@
       "pendingNote": "codebuddy wurde in einem Terminal geöffnet. Folgen Sie den Anweisungen zur Anmeldung (geben Sie /login ein, falls kein Anmeldebildschirm erscheint); das Konto wird hier hinzugefügt, sobald Sie fertig sind.",
       "reopenTerminal": "Terminal erneut öffnen",
       "removeNote": "Entfernt nur die Kopie in CC Switch. CodeBuddy bleibt angemeldet.",
+      "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "quota": {
         "credits": "Credits",
         "enterprise": "Enterprise",
@@ -5148,6 +5153,7 @@
       },
       "importNow": "Hinzufügen",
       "removeNote": "Löscht nur den Snapshot in CC Switch; {{app}} bleibt angemeldet.",
+      "localOnly": "Snapshots funktionieren nur auf diesem Computer (die Anmeldung ist an dieses Gerät gebunden) und werden nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "unrecognizedTitle": "Das aktuelle Konto von {{app}} wird nicht erkannt",
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
       "notImportedTitle": "{{app}} ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
@@ -5197,6 +5203,7 @@
       "alreadyTitle": "Aktuell angemeldetes Konto ist bereits gespeichert (Schnappschuss aktualisiert)",
       "empty": "Noch keine Grok Build Desktop-Konten. Melden Sie sich zuerst in der Desktop-App an und klicken Sie dann auf „Konto hinzufügen“.",
       "importNow": "Importieren",
+      "localOnly": "Schnappschüsse funktionieren nur auf diesem Computer (Tokens durch OS-Schlüsselspeicher geschützt) und werden nicht per Cloud synchronisiert.",
       "notImportedTitle": "Die Desktop-App ist als {{login}} angemeldet, das Konto ist hier aber noch nicht gespeichert.",
       "openApp": "Grok Build Desktop öffnen",
       "prepareNewLogin": "Mit anderem Konto anmelden",
@@ -5235,7 +5242,8 @@
       "statusLoadFailed": "Step Code-Konten konnten nicht gelesen werden. Bitte erneut versuchen.",
       "empty": "Noch keine Step Code-Konten. Klicken Sie auf Konto hinzufügen oder übernehmen Sie das aktuell angemeldete Konto.",
       "current": "Von Step Code verwendet",
-      "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet."
+      "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet.",
+      "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie Konten auf einem anderen Computer erneut hinzu."
     }
   },
   "kimi": {
@@ -5341,7 +5349,7 @@
     "apiKeyPlaceholder": "API-Schlüssel eingeben oder eine Umgebungsvariable als ${MY_API_KEY} referenzieren",
     "maxInputTokens": "Max. Eingabe-Tokens",
     "maxOutputTokens": "Max. Ausgabe-Tokens",
-    "jsonHint": "Ein Modelleintrag in models.json. Seine id stammt aus der Modell-ID oben.",
+    "jsonHint": "Ein Modelleintrag in models.json (seine id stammt aus der Modell-ID oben). CodeBuddy lädt die Datei nach dem Speichern selbst neu.",
     "official": {
       "presetName": "CodeBuddy-Offizielle-Anmeldung",
       "accountDeletedChip": "Konto entfernt",

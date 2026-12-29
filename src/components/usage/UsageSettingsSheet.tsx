@@ -174,11 +174,11 @@ function GrokDesktopUsageRow({ open }: { open: boolean }) {
         />
       }
     >
-      {status.blocked && (
-        <p className="m-0 text-caption text-fg-2">
-          {t("usage.sources.grokDesktopBlocked")}
-        </p>
-      )}
+      <p className="m-0 text-caption text-fg-2">
+        {status.blocked
+          ? t("usage.sources.grokDesktopBlocked")
+          : t("usage.sources.grokDesktopNote")}
+      </p>
     </SettingsRow>
   );
 }

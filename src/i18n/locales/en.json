@@ -1062,11 +1062,12 @@
       "weekly": "Weekly usage (%)",
       "save": "Save thresholds",
       "reset": "Restore defaults",
+      "hint": "Pause at either cutoff. Defaults: 95% / 98%. Saved changes apply to new requests immediately.",
       "invalid": "Enter whole numbers from 1 to 99."
     },
     "codexPauseOfficialLogin": {
       "title": "Pause the official login",
-      "description": "Official models are unavailable while this is on. Fully quit and reopen Codex after turning it on or off.",
+      "description": "Turn this on when the official quota is used up and Codex has locked the send button; third-party models in Aggregation and Routing keep working. Fully quit and reopen Codex after turning it on or off.",
       "help": "Turn this on when the official quota is used up and Codex has locked the send button (even third-party models can't be sent). Codex then stops using the official login, so it no longer locks the send button over the official quota, and third-party models in Aggregation and Routing keep working. The login stays saved on this computer; you are not signed out. Applies only in Routing or Aggregation mode; Direct is unaffected. While it's on: official models can't be used and you'll be asked to pick a third-party model; Codex hides account and usage info and may show its onboarding questions on the first launch; your existing threads under Projects in the sidebar are hidden for now (not lost; they come back when you turn this off). Turn it off once the official quota is back. Fully quit and reopen Codex after turning it on or off.",
       "pausedToast": "Official login paused. Fully quit and reopen Codex for it to take effect",
       "resumedToast": "Official login resumed. Fully quit and reopen Codex for it to take effect",
@@ -2857,7 +2858,8 @@
       "editLogging": "Change “Record request usage”",
       "grokDesktopTitle": "Grok Build Desktop usage",
       "grokDesktopHelpTitle": "How is desktop usage recorded?",
-      "grokDesktopHelp": "Turning this on adds a hook to ~/.cursor/hooks.json that saves the model and token counts after each turn, never the conversation. Your own hooks aren't affected, and turning it off removes the hook. Subagent usage may be incomplete.",
+      "grokDesktopHelp": "Turning this on adds a hook to ~/.cursor/hooks.json that saves the model and token counts after each turn, never the conversation. Your own hooks aren't affected, and turning it off removes the hook.",
+      "grokDesktopNote": "Counts from when this is turned on. Subagent usage may be incomplete, and subagents running on your own API key aren't counted.",
       "grokDesktopBlocked": "The format of ~/.cursor/hooks.json isn't recognized, so it was left unchanged and desktop usage can't be recorded.",
       "grokDesktopFailed": "Couldn't change this setting: {{error}}",
       "codexHelpTitle": "What does Codex usage maintenance do?",
@@ -4283,6 +4285,8 @@
       "officialOption": "{{name}} (official)",
       "stackOfficialNote": "If you use an official subscription, set the official account as the default provider.",
       "routeNoteFile": "Rewrites the address and key in {{file}}. The real key stays in CC Switch; other settings are untouched.",
+      "routeNoteSwitch": "Changing providers later on the Routing tab won't rewrite the config file.",
+      "agyRouteNoteSwitch": "Switching later to a provider with the same protocol won't rewrite the config file; the next request goes to the new provider. The Antigravity desktop app needs a restart to show the new model list.",
       "routeNoteKeepRunning": "Keep CC Switch running. Quitting writes the direct config back; it reconnects on the next start.",
       "desktopRouteNoteModels": "Claude Desktop's model list becomes the routed provider's models; switching the routed provider later rewrites the config file.",
       "desktopRouteNoteRestart": "{{app}} only reads its config at launch: restart {{app}} after confirming.",
@@ -4517,7 +4521,7 @@
     },
     "ompDiscovery": {
       "title": "What Oh My Pi actually loads",
-      "help": "Oh My Pi also reads other agents' directories (e.g. ~/.claude, ~/.codex), so items you haven't ticked here may still load.",
+      "help": "Oh My Pi also reads other agents' directories (e.g. ~/.claude, ~/.codex), so items you haven't ticked here may still load. To turn a source off, list its id (e.g. claude, codex, gemini) under disabledProviders in ~/.omp/agent/config.yml.",
       "docsLink": "How to stop Oh My Pi from loading other agents' config"
     }
   },
@@ -5020,14 +5024,14 @@
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
       "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build CLI's official-login binding. Providers without a chosen account use the Default one.",
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
-      "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens. Accounts are kept only on this computer and are not synced.",
+      "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "qoderHelp": "The official sign-in for {{app}}. The China and international editions each have their own accounts. To switch accounts, choose \"Switch {{app}} to this account\" in the account's … menu, or add the official card linked to it in the provider list. \"Add account\" signs in through your browser and leaves {{app}}'s current account as it is. Deleting an account only removes the sign-in saved in CC Switch; {{app}} stays signed in.",
       "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
       "grokbuildDesktopHelp": "Official sign-ins for Grok Build Desktop, separate from Grok Build CLI's xAI accounts. CC Switch can't sign in for it; it can only save the account that is signed in now. To switch accounts, close the desktop app, then choose \"Switch Grok Build Desktop to this account\" from the account's \"…\" menu, or link the account to a Grok Build official card. Snapshots only work on this computer and aren't cloud synced.",
-      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish. Accounts are kept only on this computer and are not synced."
+      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish."
     },
     "addAccount": "Add account",
     "accountMenu": "More actions for {{login}}",
@@ -5122,6 +5126,7 @@
       "pendingNote": "Opened codebuddy in a terminal. Follow the prompts to sign in (type /login if no sign-in screen appears); the account is added here once you finish.",
       "reopenTerminal": "Reopen terminal",
       "removeNote": "Only removes CC Switch's copy. CodeBuddy stays signed in.",
+      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer.",
       "quota": {
         "credits": "Credits",
         "enterprise": "Enterprise",
@@ -5151,6 +5156,7 @@
       },
       "importNow": "Add",
       "removeNote": "Only deletes the snapshot in CC Switch; {{app}} stays signed in.",
+      "localOnly": "Snapshots only work on this computer (the sign-in is bound to this device) and are not synced. Add accounts again on another computer.",
       "runningEditionTitle": "{{app}} is running",
       "runningEditionBody": "Quit {{app}} completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
       "notInstalledTitle": "No {{app}} client detected",
@@ -5197,6 +5203,7 @@
       "alreadyTitle": "Current signed-in account is already saved (snapshot updated)",
       "empty": "No Grok Build Desktop accounts yet. Sign in inside the Desktop app first, then click \"Add account\" to save the current session.",
       "importNow": "Import",
+      "localOnly": "Snapshots only work on this computer (tokens are protected by OS key storage) and do not cloud sync.",
       "notImportedTitle": "The desktop app is signed in as {{login}}, which isn't saved here yet.",
       "openApp": "Open Grok Build Desktop",
       "prepareNewLogin": "Sign in with another account",
@@ -5235,7 +5242,8 @@
       "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
       "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
       "current": "In use by Step Code",
-      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in."
+      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
+      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer."
     }
   },
   "kimi": {
@@ -5341,7 +5349,7 @@
     "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
     "maxInputTokens": "Max input tokens",
     "maxOutputTokens": "Max output tokens",
-    "jsonHint": "One model entry in models.json. Its id comes from Model ID above.",
+    "jsonHint": "One model entry in models.json (its id comes from Model ID above). CodeBuddy reloads the file on its own after you save.",
     "official": {
       "presetName": "CodeBuddy Official Sign-in",
       "accountDeletedChip": "Account removed",
