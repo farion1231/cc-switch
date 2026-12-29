@@ -4124,7 +4124,7 @@
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "grokBuildDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here; the switch on the Grok Build row above shows or hides its sidebar entry. Switch its account in the Auth Center, or turn on syncing in a provider to write its URL and API key. \"Not detected\" doesn't affect configuration.",
-    "companionDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here. It shares its configuration and sidebar entry with the CLI above, and the switch on the CLI row shows or hides it. \"Not detected\" doesn't affect configuration.",
+    "companionDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here. It shares its configuration and sidebar entry with the CLI, and the switch on the row above shows or hides it. \"Not detected\" doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",

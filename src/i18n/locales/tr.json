@@ -4097,7 +4097,7 @@
     "wslFlag": "Bayrak",
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
     "grokBuildDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğu girişini yukarıdaki Grok Build satırındaki anahtar gösterir veya gizler. Hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını yazdırabilirsiniz. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
-    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini yukarıdaki CLI ile paylaşır; girişi CLI satırındaki anahtar gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
+    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini CLI ile paylaşır; girişi üstteki satırdaki anahtar gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",

@@ -4124,7 +4124,7 @@
     "desktopHelp": "點擊「安裝」查看 Claude Desktop 的可用安裝方式。CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "grokBuildDesktopHelp": "桌面應用程式會自行更新，無法在這裡安裝或解除安裝；側欄入口由上方 Grok Build 那一列控制。帳號在授權中心切換，位址和 API Key 在供應商裡開啟同步。顯示「未偵測到」不影響設定。",
-    "companionDesktopHelp": "桌面應用程式會自行更新，無法在這裡安裝或解除安裝。它和上方的 CLI 共用設定和側欄入口，是否顯示由 CLI 那一列的開關控制。顯示「未偵測到」不影響設定。",
+    "companionDesktopHelp": "桌面應用程式會自行更新，無法在這裡安裝或解除安裝。它和 CLI 共用設定和側欄入口，是否顯示由上方那一列的開關控制。顯示「未偵測到」不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",
