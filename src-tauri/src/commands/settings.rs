@@ -449,6 +449,9 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
+    // MCP 工具按需加载的全局默认策略只影响 Codex 生成的目录行：变了就按当前模式重写客户端
+    // （直连只换目录文件，代理按当前路由重算契约），和「保留官方登录」一样立即生效。
+    let tool_search_changed = merged.codex_tool_search != existing.codex_tool_search;
     let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
     let next_qoder_edition = crate::qoder_config::edition_for(&merged);
     let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
@@ -542,6 +545,22 @@ pub async fn save_settings(
             }
             return Err(format!(
                 "「暂停使用官方登录」未生效（Codex 配置重写失败） (\"Pause the official login\" did not take effect: rewriting the Codex config failed): {err}"
+            ));
+        }
+    }
+
+    // MCP 工具按需加载的全局默认策略变了：代理 / 聚合模式按当前路由重算契约，直连只换目录
+    // 文件（不碰 config.toml 里的当前模型和 auth.json）。失败回滚设置。
+    if tool_search_changed {
+        if let Err(err) = crate::mode::controller::resync_codex_catalog(state.inner()).await {
+            log::warn!("MCP 工具按需加载策略变更后重写 Codex 配置失败，回滚设置: {err}");
+            let mut rollback = crate::settings::get_settings();
+            rollback.codex_tool_search = existing.codex_tool_search;
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
+                log::error!("回滚 MCP 工具按需加载策略设置失败: {rollback_err}");
+            }
+            return Err(format!(
+                "MCP 工具按需加载策略未生效（Codex 配置重写失败） (The MCP tool search policy did not take effect: rewriting the Codex config failed): {err}"
             ));
         }
     }

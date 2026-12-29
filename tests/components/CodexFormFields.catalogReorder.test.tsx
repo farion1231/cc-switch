@@ -159,6 +159,56 @@ describe("per-model capabilities", () => {
     expect(screen.queryByRole("combobox", { name: "工具模式" })).toBeNull();
   });
 
+  // MCP 工具按需加载（`supports_search_tool`）：默认跟随全局策略，选了开启/关闭就覆盖。
+  it("sets and resets MCP tool search of a row", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "MCP 按需加载" });
+    expect(box).toHaveTextContent("默认");
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "开启" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", searchTool: true }),
+    ]);
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "关闭" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", searchTool: false }),
+    ]);
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "默认" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", searchTool: undefined }),
+    ]);
+  });
+
+  // 转换协议 / Copilot / xAI 登录时不显示（只对原生 Responses 有意义）。
+  it.each([
+    { apiFormat: "openai_chat" },
+    { apiFormat: "anthropic" },
+    { apiFormat: "gemini_native" },
+    { isCopilotPreset: true },
+    { isXaiOauthPreset: true },
+  ] as Partial<Props>[])("hides MCP tool search for %o", (overrides) => {
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1", searchTool: true }],
+          ...overrides,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "MCP 按需加载" })).toBeNull();
+  });
+
   it("says the default is off and resets overrides", async () => {
     const user = userEvent.setup();
     const onCatalogModelsChange = vi.fn();

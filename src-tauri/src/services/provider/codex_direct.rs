@@ -1531,7 +1531,17 @@ pub(crate) fn write_direct(
 /// 客户端没指向 CC Switch 的目录，或者还没读到过 Codex 的列表（照写会退回通用模板）时不动。
 /// 调用方持有切换锁。
 pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool, AppError> {
-    if !codex_bundled_models_loaded() || !live_catalog_is_ours(&read_config_text()) {
+    if !codex_bundled_models_loaded() {
+        return Ok(false);
+    }
+    refresh_catalog_now(db, provider)
+}
+
+/// 同 [`refresh_catalog`]，但不等后台官方列表探测完成：用户主动改了只影响目录的全局设置
+/// （例如 `codexToolSearch`）时，直连模式只换目录文件，不碰 `config.toml` 和 `auth.json`。
+/// 调用方持有切换锁。
+pub(crate) fn refresh_catalog_now(db: &Database, provider: &Provider) -> Result<bool, AppError> {
+    if !live_catalog_is_ours(&read_config_text()) {
         return Ok(false);
     }
     let projection = project(provider)?;

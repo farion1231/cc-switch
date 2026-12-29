@@ -44,6 +44,7 @@ export function normalizeSettings(
       data.preserveCodexOfficialAuthOnSwitch ?? false,
     unifyCodexSessionHistory: data.unifyCodexSessionHistory ?? false,
     codexStackClassicTools: data.codexStackClassicTools ?? true,
+    codexToolSearch: data.codexToolSearch ?? "auto",
     ...sanitizeDirectoryFields(data),
     language: normalizeLanguage(data.language ?? readPersistedLanguage()),
   };
@@ -122,6 +123,7 @@ export function useSettingsForm(): UseSettingsFormResult {
             preserveCodexOfficialAuthOnSwitch: false,
             unifyCodexSessionHistory: false,
             codexStackClassicTools: true,
+            codexToolSearch: "auto",
             language: readPersistedLanguage(),
           } as SettingsFormState);
 

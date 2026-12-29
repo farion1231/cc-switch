@@ -95,6 +95,9 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
     ...(toolMode === "direct" || toolMode === "code_mode_only"
       ? { toolMode }
       : {}),
+    ...(typeof item?.searchTool === "boolean"
+      ? { searchTool: item.searchTool }
+      : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),

@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import type { SettingsFormState } from "@/hooks/useSettings";
 
@@ -213,5 +214,39 @@ describe("CodexAuthSettings unified session history toggle", () => {
     expect(
       screen.queryByText("confirm.unifyCodexHistoryOff.restoreBackup"),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("CodexAuthSettings MCP tool search policy", () => {
+  const LABEL = "settings.codexToolSearch.title";
+
+  beforeEach(() => {
+    getCompressionMock.mockResolvedValue(false);
+    diskUsageMock.mockResolvedValue(0);
+  });
+
+  it("defaults to auto and saves the chosen policy", async () => {
+    const onChange = vi.fn().mockResolvedValue(true);
+    await act(async () => {
+      render(
+        <CodexAuthSettings
+          settings={{} as SettingsFormState}
+          onChange={onChange}
+        />,
+      );
+    });
+    const box = screen.getByRole("combobox", { name: LABEL });
+    expect(box).toHaveTextContent("settings.codexToolSearch.auto");
+
+    // Radix Select in jsdom needs scrollIntoView
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    await user.click(box);
+    await user.click(
+      await screen.findByRole("option", {
+        name: "settings.codexToolSearch.enabled",
+      }),
+    );
+    expect(onChange).toHaveBeenLastCalledWith({ codexToolSearch: "enabled" });
   });
 });

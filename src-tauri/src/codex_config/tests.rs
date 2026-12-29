@@ -814,6 +814,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         fast: None,
         lite: None,
         tool_mode: None,
+        search_tool: None,
     }];
     let catalog = codex_model_catalog_from_specs(
         &specs,
@@ -1425,6 +1426,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
         CodexCatalogModelSpec {
             model: "qwen/qwen3-coder-plus".to_string(),
@@ -1438,6 +1440,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek/deepseek-v4-flash-0731".to_string(),
@@ -1451,6 +1454,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
         CodexCatalogModelSpec {
             model: "glm-5.2v".to_string(),
@@ -1464,6 +1468,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek-v4-flash".to_string(),
@@ -1477,6 +1482,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
         CodexCatalogModelSpec {
             model: "custom-text-alias".to_string(),
@@ -1490,6 +1496,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            search_tool: None,
         },
     ];
 
@@ -1543,6 +1550,7 @@ fn catalog_keeps_declared_audio_input_but_never_infers_it() {
         fast: None,
         lite: None,
         tool_mode: None,
+        search_tool: None,
     };
     let specs = vec![
         spec("gpt-6.3-astra", Some(&["text", "image", "audio"])),
@@ -1899,6 +1907,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         fast: None,
         lite: None,
         tool_mode: None,
+        search_tool: None,
     }];
     let mut proxy_template = template.clone();
     proxy_template["apply_patch_tool_type"] = json!("freeform");
@@ -3088,6 +3097,225 @@ fn converted_profiles_keep_the_tool_mode_choice_without_applying_it() {
                 .unwrap();
         assert_eq!(restored["models"][0]["toolMode"], "code_mode_only");
     }
+}
+
+/// 逐模型的 MCP 工具按需加载（`supports_search_tool`，`modelCatalog.models[].searchTool`）：
+/// 不设时跟随模板 / 官方条目；设了就覆盖，写进 `cc_switch_search_tool` 标记，从 live 目录
+/// 读回来还是用户选的那个（#10608）。
+#[test]
+fn per_model_search_tool_overrides_native_rows_and_round_trips() {
+    with_official_models(official_gpt_rows(), || {
+        let settings = json!({ "modelCatalog": { "models": [
+            { "model": "deepseek-v4-flash", "searchTool": true },
+            { "model": "gpt-6-sol", "searchTool": false },
+            { "model": "plain-model" }
+        ] } });
+        let models = codex_model_catalog_from_settings_with_tool_search(
+            &settings,
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+            crate::settings::CodexToolSearch::Auto,
+        )
+        .unwrap()
+        .unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(models[0]["supports_search_tool"], true);
+        assert_eq!(models[0]["cc_switch_search_tool"], true);
+        assert_eq!(models[1]["supports_search_tool"], false);
+        assert_eq!(models[1]["cc_switch_search_tool"], false);
+        // 没设的行不改模板默认值，也不留标记。
+        assert_eq!(models[2]["supports_search_tool"], false);
+        assert!(models[2].get("cc_switch_search_tool").is_none());
+
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["searchTool"], true);
+        assert_eq!(restored["models"][1]["searchTool"], false);
+        assert!(restored["models"][2].get("searchTool").is_none());
+    });
+}
+
+/// 全局默认策略（`codexToolSearch`）：`enabled` / `disabled` 强推原生 Responses 的每一行，
+/// 逐模型覆盖优先；`auto` 不动；转换协议（Anthropic / ProxyChat / Copilot）不受影响。
+#[test]
+fn global_tool_search_policy_forces_native_rows_only() {
+    with_official_models(official_gpt_rows(), || {
+        let settings = json!({ "modelCatalog": { "models": [
+            { "model": "deepseek-v4-flash" },
+            { "model": "gpt-6-sol" }
+        ] } });
+        let native = |policy| {
+            codex_model_catalog_from_settings_with_tool_search(
+                &settings,
+                "",
+                CodexCatalogToolProfile::NativeResponses,
+                policy,
+            )
+            .unwrap()
+            .unwrap()["models"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+
+        let forced_on = native(crate::settings::CodexToolSearch::Enabled);
+        assert!(forced_on.iter().all(|m| m["supports_search_tool"] == true));
+        let forced_off = native(crate::settings::CodexToolSearch::Disabled);
+        assert!(forced_off
+            .iter()
+            .all(|m| m["supports_search_tool"] == false));
+        // 全局策略不是逐行选择，不写 cc_switch 标记。
+        assert!(forced_on
+            .iter()
+            .all(|m| m.get("cc_switch_search_tool").is_none()));
+
+        // 逐模型覆盖优先于全局策略。
+        let per_model = json!({ "modelCatalog": { "models": [
+            { "model": "deepseek-v4-flash", "searchTool": false },
+            { "model": "gpt-6-sol", "searchTool": true }
+        ] } });
+        let overridden = codex_model_catalog_from_settings_with_tool_search(
+            &per_model,
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+            crate::settings::CodexToolSearch::Enabled,
+        )
+        .unwrap()
+        .unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(overridden[0]["supports_search_tool"], false);
+        assert_eq!(overridden[1]["supports_search_tool"], true);
+
+        // 转换协议不写 supports_search_tool：全局开启/关闭都不改动它的默认值
+        // （Anthropic 保持 false，GeminiNative / ProxyChat / Copilot 各自保持原值）。
+        for profile in [
+            CodexCatalogToolProfile::Anthropic,
+            CodexCatalogToolProfile::GeminiNative,
+            CodexCatalogToolProfile::ProxyChat,
+            CodexCatalogToolProfile::Copilot,
+        ] {
+            let baseline = codex_model_catalog_from_settings_with_tool_search(
+                &settings,
+                "",
+                profile,
+                crate::settings::CodexToolSearch::Auto,
+            )
+            .unwrap()
+            .unwrap()["models"]
+                .as_array()
+                .unwrap()
+                .clone();
+            assert_eq!(
+                baseline[0]["supports_search_tool"],
+                profile != CodexCatalogToolProfile::Anthropic,
+                "{profile:?} baseline"
+            );
+            for policy in [
+                crate::settings::CodexToolSearch::Enabled,
+                crate::settings::CodexToolSearch::Disabled,
+            ] {
+                let models = codex_model_catalog_from_settings_with_tool_search(
+                    &settings, "", profile, policy,
+                )
+                .unwrap()
+                .unwrap()["models"]
+                    .as_array()
+                    .unwrap()
+                    .clone();
+                for (model, base) in models.iter().zip(&baseline) {
+                    assert_eq!(
+                        model.get("supports_search_tool"),
+                        base.get("supports_search_tool"),
+                        "{profile:?} {policy:?} {}",
+                        model["slug"]
+                    );
+                    assert!(
+                        model.get("cc_switch_search_tool").is_none(),
+                        "{profile:?} {}",
+                        model["slug"]
+                    );
+                }
+            }
+        }
+
+        // xAI 原生 Responses 清洗层会剥掉 tool_search：全局强制开启与逐模型覆盖都不改
+        // supports_search_tool，但逐模型选择仍留标记以便改 URL 后还原。
+        let xai_config =
+            "model_provider = \"xai\"\n[model_providers.xai]\nbase_url = \"https://api.x.ai/v1\"\n";
+        let xai_settings = json!({ "modelCatalog": { "models": [
+            { "model": "grok-4.7" },
+            { "model": "grok-4.5", "searchTool": true }
+        ] } });
+        let xai_models = codex_model_catalog_from_settings_with_tool_search(
+            &xai_settings,
+            xai_config,
+            CodexCatalogToolProfile::NativeResponses,
+            crate::settings::CodexToolSearch::Enabled,
+        )
+        .unwrap()
+        .unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(xai_models[0]["supports_search_tool"], false);
+        assert!(xai_models[0].get("cc_switch_search_tool").is_none());
+        assert_eq!(xai_models[1]["supports_search_tool"], false);
+        assert_eq!(xai_models[1]["cc_switch_search_tool"], true);
+    });
+}
+
+/// 转换协议不写 `supports_search_tool`（Anthropic 要留 false，ProxyChat / Copilot /
+/// GeminiNative 各自保持 true），但逐行选择照旧留标记，自定义供应商之后改回原生 Responses
+/// 时选择不丢。
+#[test]
+fn converted_profiles_keep_the_search_tool_choice_without_applying_it() {
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Anthropic,
+        CodexCatalogToolProfile::Copilot,
+        CodexCatalogToolProfile::GeminiNative,
+    ] {
+        let models = catalog_for(
+            json!([{ "model": "gemini-3-pro", "searchTool": false }]),
+            "",
+            profile,
+        );
+        assert_eq!(
+            models[0]["supports_search_tool"],
+            json!(matches!(
+                profile,
+                CodexCatalogToolProfile::ProxyChat
+                    | CodexCatalogToolProfile::Copilot
+                    | CodexCatalogToolProfile::GeminiNative
+            )),
+            "{profile:?}"
+        );
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["searchTool"], false, "{profile:?}");
+    }
+}
+
+/// 聚合的第三方行（`codex_stack_third_party_rows`）也跟全局默认策略走。
+#[test]
+fn stack_third_party_rows_follow_the_global_tool_search_policy() {
+    let settings = json!({ "modelCatalog": { "models": [{ "model": "deepseek-v4-flash" }] } });
+    let rows = codex_stack_third_party_rows_with_tool_search(
+        &CodexCatalogRow {
+            settings: &settings,
+            config_text: "",
+            profile: CodexCatalogToolProfile::NativeResponses,
+        },
+        crate::settings::CodexToolSearch::Enabled,
+    )
+    .unwrap();
+    assert_eq!(rows[0]["supports_search_tool"], true);
 }
 
 /// 聚合里按实际生效的工具模式分组（#8676）：选了直接调用的 GPT 行归 direct 组，选了

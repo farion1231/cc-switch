@@ -2,10 +2,21 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import type { SettingsFormState } from "@/hooks/useSettings";
-import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
+import {
+  SettingsRow,
+  SettingsSwitchRow,
+} from "@/components/settings/SettingsLayout";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { settingsApi } from "@/lib/api";
 import { formatBytes } from "@/components/settings/BackupStorageSection";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { CodexToolSearchPolicy } from "@/types";
 import { CodexQuotaProtectionSettings } from "./CodexQuotaProtectionSettings";
 
 interface CodexAuthSettingsProps {
@@ -137,6 +148,41 @@ export function CodexAuthSettings({
   return (
     <>
       <CodexQuotaProtectionSettings settings={settings} onChange={onChange} />
+      <SettingsRow
+        label={t("settings.codexToolSearch.title")}
+        help={{
+          title: t("settings.codexToolSearch.title"),
+          body: t("settings.codexToolSearch.help"),
+        }}
+        control={
+          <Select
+            value={settings.codexToolSearch ?? "auto"}
+            onValueChange={(value) =>
+              void onChange({
+                codexToolSearch: value as CodexToolSearchPolicy,
+              })
+            }
+          >
+            <SelectTrigger
+              aria-label={t("settings.codexToolSearch.title")}
+              className="w-[180px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">
+                {t("settings.codexToolSearch.auto")}
+              </SelectItem>
+              <SelectItem value="enabled">
+                {t("settings.codexToolSearch.enabled")}
+              </SelectItem>
+              <SelectItem value="disabled">
+                {t("settings.codexToolSearch.disabled")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        }
+      />
       <SettingsSwitchRow
         label={t("settings.preserveCodexOfficialAuthOnSwitch")}
         help={{

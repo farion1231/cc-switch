@@ -49,6 +49,20 @@ pub enum WorkBuddyEdition {
     Cn,
 }
 
+/// Codex 的 MCP 工具按需加载（Tool Search，目录行的 `supports_search_tool`）全局默认策略。
+///
+/// 只有原生 Responses 的目录行会写这个字段：官方模型默认带它，第三方/自定义模型默认落在
+/// 通用模板的 `false` 上，首轮请求就会把全部 MCP 工具定义一起发出去（#10608）。逐模型
+/// 覆盖（`modelCatalog.models[].searchTool`）优先于这个默认策略。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CodexToolSearch {
+    #[default]
+    Auto,
+    Enabled,
+    Disabled,
+}
+
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
 /// 否则应用页开关显示为开、托盘却不列这个应用
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -653,6 +667,11 @@ pub struct AppSettings {
     /// slug 还在合并目录里时写进目录行，规则同子 agent 模型。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_stack_auto_review_model: Option<String>,
+    /// Codex 原生 Responses 目录行的 MCP 工具按需加载（`supports_search_tool`）全局默认策略：
+    /// `auto`（默认，跟随内置规则）/ `enabled`（强制开启）/ `disabled`（强制关闭）。逐模型
+    /// 覆盖（`modelCatalog.models[].searchTool`）优先于它（#10608）。
+    #[serde(default)]
+    pub codex_tool_search: CodexToolSearch,
     /// User has confirmed the failover toggle first-run notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failover_confirmed: Option<bool>,
@@ -925,6 +944,7 @@ impl Default for AppSettings {
             codex_stack_subagent_model: None,
             codex_stack_subagent_reasoning_effort: None,
             codex_stack_auto_review_model: None,
+            codex_tool_search: CodexToolSearch::default(),
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             onboarding_tour_seen: None,
@@ -1885,6 +1905,11 @@ pub fn codex_stack_classic_tools() -> bool {
     read_settings().codex_stack_classic_tools
 }
 
+/// Codex 原生 Responses 目录行的 MCP 工具按需加载全局默认策略（#10608）。
+pub fn codex_tool_search() -> CodexToolSearch {
+    read_settings().codex_tool_search
+}
+
 /// Codex 聚合模式下的子 agent 设置：(模型 slug, 推理强度)，空串当作没设。
 pub fn codex_stack_subagent() -> (Option<String>, Option<String>) {
     let settings = read_settings();
@@ -2359,6 +2384,28 @@ mod tests {
         let saved = serde_json::to_value(&off).expect("serialize");
         assert_eq!(saved["codexStackClassicTools"], false);
         assert!(saved.get("codexStackClassicSubagents").is_none());
+    }
+
+    #[test]
+    fn codex_tool_search_policy_defaults_to_auto_and_round_trips() {
+        let old: AppSettings = serde_json::from_value(serde_json::json!({})).expect("old settings");
+        assert_eq!(old.codex_tool_search, CodexToolSearch::Auto);
+        assert_eq!(
+            AppSettings::default().codex_tool_search,
+            CodexToolSearch::Auto
+        );
+
+        for (value, expected) in [
+            ("enabled", CodexToolSearch::Enabled),
+            ("disabled", CodexToolSearch::Disabled),
+        ] {
+            let parsed: AppSettings =
+                serde_json::from_value(serde_json::json!({ "codexToolSearch": value }))
+                    .expect("policy");
+            assert_eq!(parsed.codex_tool_search, expected);
+            let saved = serde_json::to_value(&parsed).expect("serialize");
+            assert_eq!(saved["codexToolSearch"], value);
+        }
     }
 
     #[test]

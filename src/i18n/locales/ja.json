@@ -1370,6 +1370,13 @@
       "willLeaveRoute": "オフにすると、この機能を使用中のアプリは直接接続に戻ります。",
       "leftRoute": "{{apps}} を直接接続に戻しました。",
       "stackNeedsRouting": "先に「ルーティング」をオンにしてください。"
+    },
+    "codexToolSearch": {
+      "title": "MCP ツールのオンデマンド読み込み",
+      "help": "オンにすると、Codex は最初のターンでツール検索ツールだけを送り、使う MCP / プラグインツールの定義を必要に応じて取得します。MCP を多く入れてもコンテキストを圧迫しにくくなります。ネイティブ Responses のプロバイダーに適用され（公式モデルは既定で有効）、モデル一覧で個別に設定した行が優先されます。Tool Search に対応しないサードパーティのゲートウェイでは自動またはオフのままにしてください。変更後は Codex を再起動してください。",
+      "auto": "自動（推奨）",
+      "enabled": "強制オン",
+      "disabled": "強制オフ"
     }
   },
   "apps": {
@@ -2366,7 +2373,9 @@
     "inactiveFieldCopied": "コピーしました",
     "upstreamFormatCopilotRouteHint": "どのモードでもルーティングが必要で、ルーティングが Copilot アカウントの認証情報を注入します。手動指定したプロトコルにモデルが対応していないとエラーになります。",
     "maxOutputTokensWarning": "モデルやゲートウェイの実際の出力上限を超えないでください。超えると 400 が返ります。",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードと集約モードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードと集約モードでのみ有効です。",
+    "catalogSearchToolLabel": "MCP ツールのオンデマンド読み込み",
+    "catalogSearchToolHint": "オンにすると、Codex はツール検索ツールだけを送り、MCP ツールの定義を必要に応じて取得するため、初回のコンテキストが大幅に小さくなります。上流が Tool Search に対応しない場合（一部のサードパーティ Responses ゲートウェイなど）は既定またはオフのままにしてください。変更後は Codex を再起動してください。"
   },
   "geminiConfig": {
     "envFile": "環境変数 (.env)",

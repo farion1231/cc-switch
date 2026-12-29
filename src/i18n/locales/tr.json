@@ -1370,6 +1370,13 @@
       "willLeaveRoute": "Kapatırsanız bu özelliği kullanan uygulamalar doğrudan bağlantıya döner.",
       "leftRoute": "Doğrudan bağlantıya dönen uygulamalar: {{apps}}.",
       "stackNeedsRouting": "Önce Yönlendirme'yi açın."
+    },
+    "codexToolSearch": {
+      "title": "MCP araç araması",
+      "help": "Açıldığında Codex MCP ve eklenti araçlarını isteğe bağlı yükler: ilk turda yalnızca araç arama aracı gönderilir, diğerleri modele gerektiğinde getirilir; böylece çok sayıda MCP bağlamı doldurmaz. Yerel Responses sağlayıcıları için geçerlidir (resmi modellerde zaten açıktır); model listesindeki tek tek seçim önceliklidir. Bazı üçüncü taraf ağ geçitleri araç aramasını desteklemez, orada Otomatik veya Kapalı bırakın. Değişiklikten sonra Codex'i yeniden başlatın.",
+      "auto": "Otomatik (önerilen)",
+      "enabled": "Zorla açık",
+      "disabled": "Zorla kapalı"
     }
   },
   "apps": {
@@ -2298,7 +2305,9 @@
     "inactiveFieldCopied": "Kopyalandı",
     "upstreamFormatCopilotRouteHint": "Her mod, Copilot hesap kimlik bilgilerini içeren yönlendirmeyi gerektirir. Seçtiğiniz bir protokol, onu desteklemeyen modeller için açıkça başarısız olur.",
     "maxOutputTokensWarning": "Modelin veya ağ geçidinin gerçek çıkış sınırını aşmayın, aksi halde istekler 400 değerini döndürür.",
-    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme ve Birleştirme modlarında geçerlidir."
+    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme ve Birleştirme modlarında geçerlidir.",
+    "catalogSearchToolLabel": "MCP araç araması",
+    "catalogSearchToolHint": "Açıldığında Codex yalnızca araç arama aracını gönderir ve her MCP aracı tanımını gerektiğinde yükler; ilk tur bağlamı belirgin şekilde küçülür. Üst kaynak araç aramasını desteklemiyorsa (bazı üçüncü taraf Responses ağ geçitleri) Varsayılan veya Kapalı bırakın. Değişiklikten sonra Codex'i yeniden başlatın."
   },
   "geminiConfig": {
     "envFile": "Ortam Değişkenleri (.env)",

@@ -1739,6 +1739,10 @@ struct CodexCatalogModelSpec {
     /// Per-row override for `tool_mode`, one of [`CODEX_CATALOG_TOOL_MODES`].
     /// Only written for `NativeResponses`, see [`apply_codex_per_model_tiers`].
     tool_mode: Option<String>,
+    /// Per-row override for `supports_search_tool` (MCP tools loaded on demand,
+    /// #10608). Wins over the global `codex_tool_search` default policy; only
+    /// written for `NativeResponses`.
+    search_tool: Option<bool>,
 }
 
 /// 逐行能选的工具模式。Codex 还认 `code_mode`（直接调用和 Code Mode 都给），工具一个不少，
@@ -1848,6 +1852,10 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
                 .and_then(Value::as_str)
                 .filter(|mode| CODEX_CATALOG_TOOL_MODES.contains(mode))
                 .map(str::to_string),
+            search_tool: model_config
+                .get("searchTool")
+                .or_else(|| model_config.get("search_tool"))
+                .and_then(Value::as_bool),
         });
     }
 
@@ -3004,6 +3012,22 @@ fn codex_model_catalog_from_settings(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<Option<Value>, AppError> {
+    codex_model_catalog_from_settings_with_tool_search(
+        settings,
+        config_text,
+        profile,
+        crate::settings::codex_tool_search(),
+    )
+}
+
+/// [`codex_model_catalog_from_settings`] 的测试入口：全局 Tool Search 策略由调用方给，
+/// 不读进程级 settings（并行测试互不影响）。
+fn codex_model_catalog_from_settings_with_tool_search(
+    settings: &Value,
+    config_text: &str,
+    profile: CodexCatalogToolProfile,
+    tool_search: crate::settings::CodexToolSearch,
+) -> Result<Option<Value>, AppError> {
     let mut specs = codex_catalog_model_specs(settings);
     let top_model = codex_top_level_model(config_text);
     if let Some(ref model) = top_model {
@@ -3037,8 +3061,60 @@ fn codex_model_catalog_from_settings(
     }
     if let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) {
         apply_codex_per_model_tiers(entries, &specs, profile);
+        apply_codex_tool_search_policy(entries, &specs, config_text, profile, tool_search);
     }
     Ok(Some(catalog))
+}
+
+/// 这些原生 Responses 网关在代理侧会剥掉 Codex 的 `tool_search`（xAI 严格 schema 拒收它，
+/// 见 `transform_codex_responses_xai_sanitize`）；目录里写 `supports_search_tool: true` 会让
+/// Codex 把 MCP 工具延迟加载后又找不到搜索工具，所以全局强制开启时也要跳过。
+fn codex_gateway_drops_tool_search(config_text: &str) -> bool {
+    extract_codex_base_url(config_text)
+        .is_some_and(|base_url| codex_url_host_matches_any(&base_url, &["api.x.ai"]))
+}
+
+/// MCP 工具按需加载（`supports_search_tool`）的逐模型覆盖 + 全局默认策略（#10608）。
+///
+/// 只写进原生 Responses 且未被网关剥离 `tool_search` 的目录行：Chat 转换的经典模板本来就带
+/// true，Anthropic 要留 false（改顶层 tools 会破坏它的 preserved-thinking 前缀校验，#10951），
+/// Gemini Native 由 [`codex_catalog_model_entry`] 自己置 true，xAI（`api.x.ai`）的 Responses
+/// 清洗层会移除 `tool_search`。不论哪种格式都留 `cc_switch_search_tool` 标记（同
+/// [`apply_codex_per_model_tiers`]）：编辑当前卡时从 live 目录反向解析才还原得出用户的选择。
+///
+/// - 逐行设了 `searchTool`（`modelCatalog.models[].searchTool`）：写进目录并留 `cc_switch_search_tool`
+///   标记，编辑当前卡时从 live 目录反向解析还原用户的选择；
+/// - 没设：跟全局 `codexToolSearch` 策略走（`auto` 不改，保留模板 / 官方条目的默认值）。
+fn apply_codex_tool_search_policy(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    config_text: &str,
+    profile: CodexCatalogToolProfile,
+    global: crate::settings::CodexToolSearch,
+) {
+    use crate::settings::CodexToolSearch;
+    let forced = match global {
+        CodexToolSearch::Auto => None,
+        CodexToolSearch::Enabled => Some(true),
+        CodexToolSearch::Disabled => Some(false),
+    };
+    let applies = profile == CodexCatalogToolProfile::NativeResponses
+        && !codex_gateway_drops_tool_search(config_text);
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        let per_model = specs.get(index).and_then(|spec| spec.search_tool);
+        if let Some(search) = per_model {
+            obj.insert("cc_switch_search_tool".into(), json!(search));
+        }
+        if !applies {
+            continue;
+        }
+        if let Some(search) = per_model.or(forced) {
+            obj.insert("supports_search_tool".into(), json!(search));
+        }
+    }
 }
 
 /// 模型列表里逐行设的 Fast / Lite / 工具模式（`modelCatalog.models[].fast` / `.lite` /
@@ -3559,6 +3635,13 @@ pub(crate) fn codex_single_model_catalog(
     // 行里本来就没配目录：Lite 跟 Codex 自己的默认（同 `codex_stack_third_party_rows`）。
     if let Some(Value::Array(entries)) = catalog.get_mut("models") {
         apply_codex_responses_lite(entries, &specs, profile, true);
+        apply_codex_tool_search_policy(
+            entries,
+            &specs,
+            config_text,
+            profile,
+            crate::settings::codex_tool_search(),
+        );
     }
     Ok(catalog)
 }
@@ -3702,6 +3785,14 @@ pub(crate) fn plan_codex_stack_catalog(
             for entry in &mut native {
                 sink_row_windows(entry, &windows, false);
             }
+            // 官方原生行也跟全局 MCP 工具按需加载策略走（默认 auto 不动官方值）。
+            apply_codex_tool_search_policy(
+                &mut native,
+                &[],
+                config_text,
+                CodexCatalogToolProfile::NativeResponses,
+                crate::settings::codex_tool_search(),
+            );
             native
         }
     };
@@ -3777,6 +3868,14 @@ const CODEX_CLASSIC_SUBAGENTS: &str = "v1";
 pub(crate) fn codex_stack_third_party_rows(
     row: &CodexCatalogRow<'_>,
 ) -> Result<Vec<Value>, AppError> {
+    codex_stack_third_party_rows_with_tool_search(row, crate::settings::codex_tool_search())
+}
+
+/// [`codex_stack_third_party_rows`] 的测试入口：全局 Tool Search 策略由调用方给。
+fn codex_stack_third_party_rows_with_tool_search(
+    row: &CodexCatalogRow<'_>,
+    tool_search: crate::settings::CodexToolSearch,
+) -> Result<Vec<Value>, AppError> {
     let specs = codex_published_specs(row.settings, row.config_text);
     if specs.is_empty() {
         return Ok(Vec::new());
@@ -3796,6 +3895,13 @@ pub(crate) fn codex_stack_third_party_rows(
     }
     apply_codex_responses_lite(&mut entries, &specs, row.profile, follows_codex_default);
     apply_codex_per_model_tiers(&mut entries, &specs, row.profile);
+    apply_codex_tool_search_policy(
+        &mut entries,
+        &specs,
+        row.config_text,
+        row.profile,
+        tool_search,
+    );
     Ok(entries)
 }
 
@@ -4128,6 +4234,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
                     restored["toolMode"] = json!(mode);
                 }
+                if let Some(search) = entry.get("cc_switch_search_tool").and_then(Value::as_bool) {
+                    restored["searchTool"] = json!(search);
+                }
                 entries.push(restored);
                 continue;
             }
@@ -4143,6 +4252,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         }
         if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
             obj.insert("toolMode".into(), json!(mode));
+        }
+        if let Some(search) = entry.get("cc_switch_search_tool").and_then(Value::as_bool) {
+            obj.insert("searchTool".into(), json!(search));
         }
 
         if let Some(display_name) = entry
