@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "中継サービスの GPT のウィンドウは多くが 272K です。大きく設定すると圧縮が遅れ、上限を超えた時点でそのターンが失敗します。このプロバイダーが対応している場合のみ設定してください。",
     "modelMetadataSourcePreset": "プリセット",
     "modelMetadataSourceBoth": "プリセットと {{source}}",
+    "modelMetadataSourceGateway": "ゲートウェイ",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "モデルを選択",
       "lead": "チェックしたモデルはリストに追加され、チェックを外すとリストから削除されます。",

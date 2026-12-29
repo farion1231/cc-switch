@@ -2006,6 +2006,8 @@
     "gptContextWindowHint": "Aktarım hizmetlerindeki GPT'nin penceresi genellikle 272K'dır. Daha büyük bir değer sıkıştırmayı geciktirir ve gerçek sınır aşıldığında tur başarısız olur; yalnızca sağlayıcınız destekliyorsa kullanın.",
     "modelMetadataSourcePreset": "önceden ayarlanmış",
     "modelMetadataSourceBoth": "ön ayar ve {{source}}",
+    "modelMetadataSourceGateway": "ağ geçidi",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "Modelleri seçin",
       "lead": "İşaretli modeller listeye eklenir; bir modelin işaretini kaldırmak onu listeden kaldırır.",

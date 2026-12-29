@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "中轉站的 GPT 視窗多為 272K。填大了不會提前壓縮，超出時這一輪會失敗；確認這家支援再填。",
     "modelMetadataSourcePreset": "預設",
     "modelMetadataSourceBoth": "預設和 {{source}}",
+    "modelMetadataSourceGateway": "閘道",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "選擇模型",
       "lead": "勾選的模型會加入列表，取消勾選會從列表中移除。",

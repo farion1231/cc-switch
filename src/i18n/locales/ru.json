@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "У GPT на ретрансляторах окно обычно 272K. Большее значение откладывает сжатие, и при превышении реального лимита ход завершится ошибкой; используйте его, только если этот провайдер его поддерживает.",
     "modelMetadataSourcePreset": "пресет",
     "modelMetadataSourceBoth": "пресет и {{source}}",
+    "modelMetadataSourceGateway": "шлюз",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "Выбор моделей",
       "lead": "Отмеченные модели добавляются в список; снятие отметки удаляет модель из списка.",

@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "中转站的 GPT 窗口多为 272K。填大了不会提前压缩，超出时这一轮会失败；确认这家支持再填。",
     "modelMetadataSourcePreset": "预设",
     "modelMetadataSourceBoth": "预设和 {{source}}",
+    "modelMetadataSourceGateway": "网关",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "选择模型",
       "lead": "勾选的模型会加入列表，取消勾选会从列表中移除。",

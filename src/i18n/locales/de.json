@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "GPT bei Relays hat meist ein 272K-Fenster. Ein größerer Wert verzögert die Komprimierung, und der Durchgang schlägt fehl, sobald das tatsächliche Limit überschritten wird; nutzen Sie ihn nur, wenn dieser Anbieter ihn unterstützt.",
     "modelMetadataSourcePreset": "Preset",
     "modelMetadataSourceBoth": "Preset und {{source}}",
+    "modelMetadataSourceGateway": "Gateway",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "Modelle auswählen",
       "lead": "Markierte Modelle werden zur Liste hinzugefügt; wird die Markierung entfernt, verschwindet das Modell aus der Liste.",

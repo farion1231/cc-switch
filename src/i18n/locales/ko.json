@@ -2073,6 +2073,8 @@
     "gptContextWindowHint": "중계 서비스의 GPT는 대부분 컨텍스트 창이 272K입니다. 더 크게 입력하면 미리 압축되지 않아 한도를 넘을 때 해당 응답이 실패합니다. 이 공급자가 지원하는지 확인한 후 입력하세요.",
     "modelMetadataSourcePreset": "프리셋",
     "modelMetadataSourceBoth": "프리셋 및 {{source}}",
+    "modelMetadataSourceGateway": "게이트웨이",
+    "modelMetadataSourceModelsDev": "models.dev",
     "modelPicker": {
       "title": "모델 선택",
       "lead": "선택한 모델이 목록에 추가됩니다. 모델을 선택 취소하면 목록에서 해당 모델이 제거됩니다.",
