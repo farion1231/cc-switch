@@ -67,9 +67,7 @@ export function languageFromLocale(locale: string): Language {
   if (isTraditionalChineseTag(tag)) return "zh-TW";
   const primary = tag.split("-")[0];
   const match = LANGUAGES.find(
-    (language) =>
-      language.id === primary ||
-      language.id.toLowerCase().split("-")[0] === primary,
+    (language) => language.id.toLowerCase().split("-")[0] === primary,
   );
   return match ? match.id : "en";
 }

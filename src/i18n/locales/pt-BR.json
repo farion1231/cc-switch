@@ -151,7 +151,7 @@
     "disableAutoModeServer": "Desativar verificações do servidor no Modo Automático",
     "disableAutoModeServerHelp": "Os gateways não conseguem executar a verificação no lado do servidor, então o modo automático pausa uma vez por sessão com um aviso de \"não elegível\" e depois recorre à verificação local após você pressionar Enter. Marcada, usa a verificação local imediatamente sem aguardar Enter. A verificação local do Claude Code termina em 16 de fevereiro de 2027; depois disso, esta opção não tem efeito. Deixe desmarcada em endpoints oficiais.",
     "keyFieldsHint": "Endpoint, chave, modelos, janela de contexto e opções de compatibilidade seguem o provedor; todo o resto é configuração global do Claude Code e se aplica a todos os provedores após salvar.",
-    "inactiveFieldsHint": "Salvado neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para adicioná-lo acima; após salvar, aplica-se a todos os provedores.",
+    "inactiveFieldsHint": "Salvo neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para adicioná-lo acima; após salvar, aplica-se a todos os provedores.",
     "addToGlobalSettings": "Adicionar às configurações globais"
   },
   "header": {
@@ -878,7 +878,7 @@
         "jianguoyun": "Jianguoyun",
         "jianguoyunHint": "Gere uma \"Senha de Aplicativo\" nas configurações de segurança do Jianguoyun. Não use sua senha de login.",
         "nextcloud": "Nextcloud",
-        "nextcloudHint": "Substitua seu-servidor pelo seu domínio Nextcloud e USUÁRIO pelo seu nome de usuário.",
+        "nextcloudHint": "Substitua your-server pelo seu domínio Nextcloud e USERNAME pelo seu nome de usuário.",
         "synology": "Synology NAS",
         "synologyHint": "Instale e ative o pacote WebDAV Server no Synology Package Center primeiro.",
         "custom": "Personalizado"
@@ -1241,7 +1241,7 @@
     "toolNotRunnable": "Instalado mas não executável (nenhuma versão detectada)",
     "toolActionVersionUnchangedTitle": "A versão não mudou",
     "toolActionVersionUnchanged": "Ainda na versão {{version}} (mais recente: {{latest}}). O atualizador pode ter relatado sucesso sem aplicar a atualização.",
-    "toolActionInstalledNotRunnable": "Instalado, mas não pode ser executado no ambiente atual — por favor verifique",
+    "toolActionInstalledNotRunnable": "Instalado, mas não pode ser executado no ambiente atual — verifique",
     "toolDiagnose": "Diagnosticar instalações",
     "toolConflictNotRunnable": "não executável",
     "toolDiagnoseNoConflict": "Nenhuma instalação conflitante encontrada",
@@ -1605,7 +1605,7 @@
     "reasoningEffortHint": "Ative quando o upstream oferecer suporte a profundidade de raciocínio, como low/high/max. Também ativa o modo de raciocínio e mapeia o esforço de raciocínio da solicitação para o parâmetro Chat do upstream.",
     "maxOutputTokensHint": "O padrão é 32000, e o raciocínio conta para esse total. Se o limite de saída do gateway for menor, ele retorna 400; insira aqui um valor compatível. Esse valor é enviado como max_tokens da Anthropic.",
     "keyFieldsHint": "O modelo padrão (models.default) e a tabela de modelos à qual ele aponta seguem o provedor; todo o resto são configurações globais do Grok Build e se aplicam a todos os provedores após salvar.",
-    "inactiveFieldsHint": "Salvado neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para copiar seu TOML e colá-lo acima, se precisar.",
+    "inactiveFieldsHint": "Salvo neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para copiar seu TOML e colá-lo acima, se precisar.",
     "inactiveFieldCopied": "Copiado",
     "routeOnlySettingsHint": "As configurações abaixo só se aplicam no modo de roteamento.",
     "desktopSync": {
@@ -1960,8 +1960,8 @@
       "micu": "Micu é um parceiro oficial do CC Switch",
       "shengsuanyun": "Shengsuanyun oferece benefícios exclusivos para usuários do CC Switch. Novos usuários que se registram usando este link recebem créditos de teste de ¥10 e 10% de bônus na primeira recarga!",
       "doubaoseed": "DouBao oferece benefícios exclusivos para usuários do CC Switch: registre-se usando este link para receber 500K tokens de crédito de inferência gratuito para todos os modelos de texto DouBao e 5M tokens de crédito gratuito para Seedance 2.0.",
-      "volcengine_agentplan": "O Plano de Agente do Volcengine Ark oferece benefícios exclusivos para usuários do CC Switch: assine usando este link e novos clientes recebem 75% de desconto nos primeiros dois meses, mais 5% extras com o código de convite exclusivo 6J6FV5N2 — por apenas ¥9,4/mês!",
-      "volcengine_codingplan": "O Plano de Codificação do Volcengine Ark oferece benefícios exclusivos para usuários do CC Switch: assine usando este link e novos clientes recebem 75% de desconto nos primeiros dois meses, mais 5% extras com o código de convite exclusivo 6J6FV5N2 — por apenas ¥9,4/mês!",
+      "volcengine_agentplan": "O Agent Plan do Volcengine Ark oferece benefícios exclusivos para usuários do CC Switch: assine usando este link e novos clientes recebem 75% de desconto nos primeiros dois meses, mais 5% extras com o código de convite exclusivo 6J6FV5N2 — por apenas ¥9,4/mês!",
+      "volcengine_codingplan": "O Coding Plan do Volcengine Ark oferece benefícios exclusivos para usuários do CC Switch: assine usando este link e novos clientes recebem 75% de desconto nos primeiros dois meses, mais 5% extras com o código de convite exclusivo 6J6FV5N2 — por apenas ¥9,4/mês!",
       "byteplus": "Registre-se usando este link para receber 500.000 tokens de quota de inferência gratuita por modelo.",
       "subrouter": "SubRouter é um agregador de gateway de API de IA que permite que uma chave acesse múltiplos modelos e provedores.",
       "qiniu": "Qiniu Cloud é um relay multiprotocolo de IA: uma chave para modelos nativos Claude, GPT e Gemini, com APIs Anthropic, OpenAI e Gemini todos suportados.",
@@ -2017,7 +2017,7 @@
       "modelIdDuplicate": "ID de modelo duplicado: {{model}}",
       "contextWindowRequired": "Informe a janela de contexto"
     },
-    "configJsonError": "Erro no formato JSON da configuração, por favor verifique a sintaxe",
+    "configJsonError": "Erro no formato JSON da configuração; verifique a sintaxe",
     "configTomlError": "Erro de formato em config.toml, verifique a sintaxe",
     "apiFormat": "Formato Upstream",
     "customUserAgent": "User-Agent Personalizado",
@@ -2375,7 +2375,7 @@
     "configJson": "Arquivo de configurações (settings.json)",
     "configJsonHint": "settings.json do Gemini CLI (servidores MCP são gerenciados no painel MCP)",
     "keyFieldsHint": "O endpoint, a chave, o nome do modelo e o tipo de autenticação seguem o provedor; as outras variáveis de ambiente e o settings.json são configurações globais do Gemini CLI e se aplicam a todos os provedores após salvar.",
-    "inactiveFieldsHint": "Salvado neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para adicioná-lo acima; após salvar, aplica-se a todos os provedores.",
+    "inactiveFieldsHint": "Salvo neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para adicioná-lo acima; após salvar, aplica-se a todos os provedores.",
     "addToGlobalSettings": "Adicionar às configurações globais"
   },
   "opencode": {
@@ -2396,7 +2396,7 @@
     "modelsRequired": "Por favor, adicione pelo menos um modelo",
     "toggleModelDetails": "Alternar detalhes do modelo",
     "providerKey": "Chave do Provedor",
-    "providerKeyPlaceholder": "meu-provedor",
+    "providerKeyPlaceholder": "my-provider",
     "providerKeyHint": "Identificador exclusivo no arquivo de configuração. Use apenas letras minúsculas, números e hifens.",
     "providerKeyLockedHint": "Este provedor já foi adicionado à configuração do aplicativo, portanto sua chave não pode mais ser alterada.",
     "providerKeyRequired": "A chave do provedor é obrigatória",
@@ -2421,10 +2421,10 @@
     "noExtraOptions": "Nenhuma opção extra configurada",
     "noModelOptions": "Opções de modelo, clique em + para adicionar",
     "modelExtraFields": "Propriedades do Modelo",
-    "noModelExtraFields": "Propriedades do modelo (variantes, custo, etc.), clique em + para adicionar",
-    "modelExtraFieldKeyPlaceholder": "variantes",
+    "noModelExtraFields": "Propriedades do modelo (variants, cost, etc.), clique em + para adicionar",
+    "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "Opções de SDK",
-    "modelOptionKeyPlaceholder": "provedor",
+    "modelOptionKeyPlaceholder": "provider",
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
   },
   "providerPreset": {

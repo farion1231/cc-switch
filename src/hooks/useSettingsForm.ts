@@ -4,7 +4,6 @@ import { useSettingsQuery } from "@/lib/query";
 import {
   canonicalizeLanguage,
   DEFAULT_LANGUAGE,
-  isLanguage,
   isTraditionalChineseTag,
   normalizeLanguageTag,
   type Language,
@@ -27,9 +26,7 @@ const isSupportedLanguage = (lang?: string | null): boolean => {
   if (!lang) return false;
   const normalized = normalizeLanguageTag(lang);
   return (
-    isLanguage(lang) ||
-    canonicalizeLanguage(lang) !== undefined ||
-    normalized.startsWith("zh-")
+    canonicalizeLanguage(lang) !== undefined || normalized.startsWith("zh-")
   );
 };
 
