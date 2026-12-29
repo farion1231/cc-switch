@@ -6,12 +6,17 @@
 //! - 正文来自 `<会话目录>/session.sqlite`：`ItemTable` 的 `agentHost:sessionManifest`
 //!   给出根 blob hash 与 `manifestVersion`，消息 blob 位于 `cursorDiskKV` 的
 //!   `agentKv:blob:<sha256>`，内容为 JSON 消息记录。根 blob 有两种布局：
-//!   - v1（CLI）：protobuf，field 1 为有序消息 blob hash 列表
+//!   - v1（CLI）：protobuf，field 1 为有序消息 blob hash 列表；压缩前的历史在
+//!     `summary_archives`（tag 13）/旧版 `summary_archive`（tag 11）指向的归档 blob 中，
+//!     排在活跃窗口之前
 //!   - v2（桌面版，`manifestVersion: 2`）：4 字节小端 JSON 头长度 + JSON 头 + scalars，
 //!     头的 `promptPrefix`、`summarySlot` 与 `body: [start, end)` 区间按顺序给出消息
 //!     hash，区间内每一行是 `cursorDiskKV` 的 `agentHost:prompt:<12 位补零 seq>`，
-//!     值为 32 字节原始 hash
+//!     值为 32 字节原始 hash；`archives` 行指向的压缩历史同样排在活跃窗口之前
 //! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
+//! - 工具结果失败判定优先看消息级 `providerOptions.cursor.highLevelToolCallResult.isError`，
+//!   同时兼容 tool-result part 上的 `isError`；压缩摘要 carrier（`isSummary`）与
+//!   `<system_notification>` 等合成消息整条按注入内容保留，不从中提取 `<user_query>`
 //!
 //! 只读访问：WAL 数据库无 `-shm` 时只读打开会 `SQLITE_CANTOPEN` / `SQLITE_READONLY`，
 //! 此时按 agy 的方式回退 `immutable=1`；存在非空 `-wal` 时拒绝回退，避免读到未 checkpoint 的旧状态。
@@ -62,14 +67,23 @@ const MAX_LINEAR_LIST_ROWS: u32 = 1_000_000;
 
 const USER_QUERY_OPEN: &str = "<user_query>";
 const USER_QUERY_CLOSE: &str = "</user_query>";
+/// 整条都是压缩摘要或合成通知的用户消息前缀：即使正文里出现 `<user_query>` 也不提取。
+/// `providerOptions.cursor.isSummary` 为 true 的压缩摘要 carrier 同样整条注入。
+const SYNTHETIC_USER_PREFIXES: [&str; 3] = [
+    "[Previous conversation summary]",
+    "<system_notification>",
+    "<conversation_summary>",
+];
 /// 2.0 用户消息里的注入包装前缀：不含 `<user_query>` 时整条按注入内容保留、默认隐藏。
-const INJECTED_USER_PREFIXES: [&str; 6] = [
+const INJECTED_USER_PREFIXES: [&str; 8] = [
     "<user_info>",
     "<system_reminder>",
     "<system-reminder>",
     "<attached_files>",
     "<agent_skills>",
     "[Previous conversation summary]",
+    "<system_notification>",
+    "<conversation_summary>",
 ];
 
 /// 只解码需要的字段；其余字段按未知字段跳过，降低对 Grok 版本的耦合。
@@ -540,10 +554,11 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
                     }
                     Ok(())
                 };
-            push_prompt_hexes(&mut hexes, &header.prompt_prefix)?;
+            // 与上游 forEachHydratedMessage 一致：压缩归档消息在整个活跃窗口之前。
             for archive_id in linear_archive_ids(conn, header.archives)? {
                 push_summary_archive_hexes(conn, &archive_id, &mut hexes)?;
             }
+            push_prompt_hexes(&mut hexes, &header.prompt_prefix)?;
             push_prompt_hexes(&mut hexes, &header.summary_slot)?;
             hexes.extend(linear_body_hexes(conn, header.body)?);
             hexes
@@ -828,11 +843,40 @@ fn message_from_blob(value: &Value, blob_hex: &str) -> Option<SessionMessage> {
     let content = value.get("content");
     match role {
         "system" => system_message(content, id, blob_hex),
-        "user" => user_message(content, id, blob_hex),
+        "user" => {
+            let is_summary = cursor_provider_flag(value, "isSummary");
+            user_message(content, id, blob_hex, is_summary)
+        }
         "assistant" => assistant_message(content, id, blob_hex),
-        "tool" => tool_message(content, id, blob_hex),
+        "tool" => {
+            // 真实 Grok Build 2.0 把失败标记放在消息级 highLevelToolCallResult.isError；
+            // tool-result part 级 isError 作为兼容路径一并读取。
+            let message_error = tool_message_is_error(value);
+            tool_message(content, id, blob_hex, message_error)
+        }
         _ => None,
     }
+}
+
+/// 读取 `providerOptions.cursor.<key>` 布尔标记。
+fn cursor_provider_flag(value: &Value, key: &str) -> bool {
+    value
+        .get("providerOptions")
+        .and_then(|options| options.get("cursor"))
+        .and_then(|cursor| cursor.get(key))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// 消息级工具失败标记：`providerOptions.cursor.highLevelToolCallResult.isError`。
+fn tool_message_is_error(value: &Value) -> bool {
+    value
+        .get("providerOptions")
+        .and_then(|options| options.get("cursor"))
+        .and_then(|cursor| cursor.get("highLevelToolCallResult"))
+        .and_then(|result| result.get("isError"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn joined_text(content: Option<&Value>) -> String {
@@ -869,7 +913,8 @@ fn system_message(
 }
 
 /// 用户真正的输入：`<user_query>…</user_query>` 取最后一段（与 WorkBuddy 规则一致）；
-/// 没有 query 且整段是注入包装时整条标注入；其余按普通用户文本。
+/// 压缩摘要 carrier（`isSummary`）、`<system_notification>` 等合成消息整条标注入，
+/// 不提取其中的 `<user_query>`；没有 query 且整段是注入包装时整条标注入；其余按普通用户文本。
 fn extract_user_query(text: &str) -> Option<String> {
     let start = text.rfind(USER_QUERY_OPEN)?;
     let rest = &text[start + USER_QUERY_OPEN.len()..];
@@ -881,11 +926,20 @@ fn user_message(
     content: Option<&Value>,
     id: Option<String>,
     blob_hex: &str,
+    is_summary: bool,
 ) -> Option<SessionMessage> {
     let text = joined_text(content);
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    let is_synthetic = is_summary
+        || SYNTHETIC_USER_PREFIXES
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix));
+    if is_synthetic {
+        let block = large_text_block(trimmed.to_string(), || Some(blob_ref(blob_hex, "/content")));
+        return build_message("user", id, vec![block], true);
     }
     if let Some(query) = extract_user_query(trimmed) {
         if query.is_empty() {
@@ -964,6 +1018,7 @@ fn tool_message(
     content: Option<&Value>,
     id: Option<String>,
     blob_hex: &str,
+    message_error: bool,
 ) -> Option<SessionMessage> {
     let Some(Value::Array(parts)) = content else {
         return None;
@@ -982,7 +1037,8 @@ fn tool_message(
                 Some(Value::Null) | None => String::new(),
                 Some(other) => other.to_string(),
             };
-            let is_error = part.get("isError").and_then(Value::as_bool) == Some(true);
+            let part_error = part.get("isError").and_then(Value::as_bool) == Some(true);
+            let is_error = part_error || message_error;
             let (status, exit_code) = result_status(&text, is_error);
             let mut block = tool_result_block(call_id, status, &text, || {
                 Some(blob_ref(blob_hex, format!("/content/{index}/result")))
@@ -1779,6 +1835,22 @@ mod tests {
                         { "type": "text", "text": "<user_query>second</user_query>" }
                     ]
                 }),
+                // 压缩摘要 carrier：isSummary=true，正文里引用的 <user_query> 不应被提取
+                json!({
+                    "role": "user",
+                    "content": "[Previous conversation summary]: example <user_query>not a real question</user_query>",
+                    "providerOptions": { "cursor": { "isSummary": true } }
+                }),
+                // 子代理完成通知：合成用户消息，整条注入
+                user_text(
+                    "user",
+                    "<system_notification>\nThe following task has finished.\n</system_notification>\n<user_query>Perform follow-up</user_query>"
+                ),
+                // 桌面版真实输入：时间戳包装里带真实问题，仍按用户提问提取
+                user_text(
+                    "user",
+                    "<timestamp>now</timestamp>\n<user_query>\n你好\n</user_query>"
+                ),
             ],
         );
         let source = host_source(&db, "s-user");
@@ -1799,13 +1871,39 @@ mod tests {
                 ("user", "[Previous conversation summary]: earlier", true),
                 ("user", "plain greeting", false),
                 ("user", "second", false),
+                (
+                    "user",
+                    "[Previous conversation summary]: example <user_query>not a real question</user_query>",
+                    true
+                ),
+                (
+                    "user",
+                    "<system_notification>\nThe following task has finished.\n</system_notification>\n<user_query>Perform follow-up</user_query>",
+                    true
+                ),
+                ("user", "你好", false),
             ]
         );
         let turn_ids: Vec<_> = messages.iter().map(|m| m.turn_id.as_deref()).collect();
         assert_eq!(
             turn_ids,
-            [Some("t1"), Some("t1"), Some("t1"), Some("t2"), Some("t3")]
+            [
+                Some("t1"),
+                Some("t1"),
+                Some("t1"),
+                Some("t2"),
+                Some("t3"),
+                Some("t3"),
+                Some("t3"),
+                Some("t4")
+            ]
         );
+        assert!(!messages
+            .iter()
+            .any(|m| m.content.contains("not a real question") && !m.injected));
+        assert!(!messages
+            .iter()
+            .any(|m| m.content.contains("Perform follow-up") && !m.injected));
     }
 
     fn daemon_storage() -> Option<(crate::test_support::TestHome, PathBuf)> {
@@ -1994,7 +2092,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn loads_linear_v2_archives_between_prefix_and_body_and_skips_malformed_archive_rows() {
+    fn loads_linear_v2_archives_before_active_window_and_skips_malformed_archive_rows() {
         let Some((_home, storage)) = daemon_storage() else {
             return;
         };
@@ -2027,15 +2125,31 @@ mod tests {
                 )
             })
             .collect();
+        // 与上游 forEachHydratedMessage 一致：压缩归档消息在 promptPrefix / summarySlot / body 之前
         assert_eq!(
             summary,
             vec![
-                ("system", "You are Grok.", true),
-                ("user", "<user_info>env</user_info>", true),
                 ("user", "archived question", false),
                 ("assistant", "archived answer", false),
+                ("system", "You are Grok.", true),
+                ("user", "<user_info>env</user_info>", true),
                 ("user", "new question", false),
                 ("assistant", "new answer", false),
+            ]
+        );
+        let turn_ids: Vec<_> = messages
+            .iter()
+            .map(|message| message.turn_id.as_deref())
+            .collect();
+        assert_eq!(
+            turn_ids,
+            [
+                Some("t1"),
+                Some("t1"),
+                Some("t1"),
+                Some("t1"),
+                Some("t2"),
+                Some("t2")
             ]
         );
 
@@ -2101,7 +2215,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn tool_result_is_error_flag_drives_status() {
+    fn tool_result_part_and_message_error_flags_drive_status() {
         let Some((_home, storage)) = host_storage() else {
             return;
         };
@@ -2119,28 +2233,84 @@ mod tests {
                         { "type": "tool-result", "toolCallId": "c3", "toolName": "Read", "result": "ok", "isError": false }
                     ]
                 }),
+                // 真实 Grok Build 2.0 形状：失败标记在消息级 providerOptions，tool-result part 无 isError
+                json!({
+                    "role": "tool",
+                    "id": "msg-hl-error",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "c4", "toolName": "StrReplace", "result": "The string to replace was not found in the file." }
+                    ],
+                    "providerOptions": {
+                        "cursor": {
+                            "highLevelToolCallResult": { "isError": true, "rawErrorMessages": ["The string to replace was not found"] }
+                        }
+                    }
+                }),
+                json!({
+                    "role": "tool",
+                    "id": "msg-hl-shell-error",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "c5", "toolName": "Shell", "result": "Rejected: Denied by permission policy" }
+                    ],
+                    "providerOptions": {
+                        "cursor": { "highLevelToolCallResult": { "isError": true } }
+                    }
+                }),
+                json!({
+                    "role": "tool",
+                    "id": "msg-hl-ok",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "c6", "toolName": "Read", "result": "ok" }
+                    ],
+                    "providerOptions": {
+                        "cursor": { "highLevelToolCallResult": { "isError": false } }
+                    }
+                }),
             ],
         );
         let messages = load_messages(&host_source(&db, "s-tool-error")).unwrap();
-        let tool = messages
+        let blocks: Vec<&SessionBlock> = messages
             .iter()
-            .find(|message| message.role == "tool")
-            .unwrap();
+            .filter(|message| message.role == "tool")
+            .flat_map(|message| &message.blocks)
+            .collect();
+        assert_eq!(blocks.len(), 6);
         assert!(matches!(
-            &tool.blocks[0],
+            blocks[0],
             SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: None, .. }
                 if call_id == "c1"
         ));
         assert!(matches!(
-            &tool.blocks[1],
+            blocks[1],
             SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: Some(1), .. }
                 if call_id == "c2"
         ));
         assert!(matches!(
-            &tool.blocks[2],
+            blocks[2],
             SessionBlock::ToolResult { call_id, status: ToolStatus::Success, exit_code: None, .. }
                 if call_id == "c3"
         ));
+        assert!(matches!(
+            blocks[3],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: None, .. }
+                if call_id == "c4"
+        ));
+        assert!(matches!(
+            blocks[4],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: None, .. }
+                if call_id == "c5"
+        ));
+        assert!(matches!(
+            blocks[5],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Success, exit_code: None, .. }
+                if call_id == "c6"
+        ));
+
+        // 消息级 isError=true 时即使文本带 exit: 0 也按失败处理
+        assert_eq!(
+            result_status("exit: 0\nok", true),
+            (ToolStatus::Error, None)
+        );
     }
 
     #[test]
@@ -2279,12 +2449,32 @@ mod tests {
         let session_dir = db.parent().unwrap().to_path_buf();
 
         let error = crate::session_manager::delete_session("grokbuild", "s-del", &source)
-            .expect_err("Grok Build 2.0 session deletion must be refused");
+            .expect_err("Grok Build 2.0 CLI session deletion must be refused");
         assert!(
             error.contains("Delete this session in Grok Build"),
             "{error}"
         );
         assert!(session_dir.exists());
+
+        let daemon_storage = crate::grok_config::get_grok_config_dir().join("agent-host-daemon");
+        let daemon_db = test_support::write_linear_host_session(
+            &daemon_storage,
+            "s-daemon-del",
+            &test_support::simple_meta("s-daemon-del"),
+            &[],
+            &[],
+            &[user_text("user", "<user_query>daemon</user_query>")],
+        );
+        let daemon_source = host_source(&daemon_db, "s-daemon-del");
+        let daemon_dir = daemon_db.parent().unwrap().to_path_buf();
+        let error =
+            crate::session_manager::delete_session("grokbuild", "s-daemon-del", &daemon_source)
+                .expect_err("Grok Build 2.0 desktop session deletion must be refused");
+        assert!(
+            error.contains("Delete this session in Grok Build"),
+            "{error}"
+        );
+        assert!(daemon_dir.exists());
     }
 
     #[test]
