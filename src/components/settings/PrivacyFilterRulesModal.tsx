@@ -26,6 +26,7 @@ import {
   type PrivacyFilterConfig,
   type PrivacyFilterPreviewResult,
   type PrivacyRuleMatchType,
+  type PrivacyRuleValidationError,
 } from "@/lib/api/settings";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -86,20 +87,12 @@ function createCustomRuleId(): string {
 
 function normalizeDraftOverrides(
   overrides: Record<string, PrivacyBuiltinOverride>,
-  builtinMap: Map<string, PrivacyBuiltinRuleInfo>,
 ): Record<string, PrivacyBuiltinOverride> {
   const normalized: Record<string, PrivacyBuiltinOverride> = {};
   for (const [id, ov] of Object.entries(overrides)) {
-    const builtin = builtinMap.get(id);
     const next: PrivacyBuiltinOverride = {};
     if (ov.enabled === false) {
       next.enabled = false;
-    }
-    if (
-      ov.pattern !== undefined &&
-      (!builtin || ov.pattern !== builtin.defaultPattern)
-    ) {
-      next.pattern = ov.pattern;
     }
     if (ov.replacement !== undefined && ov.replacement.trim().length > 0) {
       next.replacement = ov.replacement;
@@ -137,6 +130,7 @@ export function PrivacyFilterRulesModal({
   onSaved,
 }: PrivacyFilterRulesModalProps) {
   const { t, i18n } = useTranslation();
+  const currentLanguage = i18n?.language;
   const baseId = useId();
 
   const [activeTab, setActiveTab] = useState<EditorTab>("custom");
@@ -174,17 +168,9 @@ export function PrivacyFilterRulesModal({
   const wasOpenRef = useRef(false);
   const previewSeqRef = useRef(0);
 
-  const builtinMap = useMemo(() => {
-    const map = new Map<string, PrivacyBuiltinRuleInfo>();
-    for (const rule of builtinRules) {
-      map.set(rule.id, rule);
-    }
-    return map;
-  }, [builtinRules]);
-
   const normalizedOverrides = useMemo(
-    () => normalizeDraftOverrides(draftOverrides, builtinMap),
-    [draftOverrides, builtinMap],
+    () => normalizeDraftOverrides(draftOverrides),
+    [draftOverrides],
   );
 
   useEffect(() => {
@@ -265,7 +251,7 @@ export function PrivacyFilterRulesModal({
       const seq = ++previewSeqRef.current;
       setPreviewBusy(true);
       settingsApi
-        .previewPrivacyFilter(draftConfig, sampleText, i18n.language)
+        .previewPrivacyFilter(draftConfig, sampleText, currentLanguage)
         .then((result) => {
           if (!cancelled && seq === previewSeqRef.current) {
             setPreviewResult(result);
@@ -287,18 +273,41 @@ export function PrivacyFilterRulesModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, draftConfig, sampleText, i18n.language]);
+  }, [isOpen, draftConfig, sampleText, currentLanguage]);
+
+  const formatValidationError = useCallback(
+    (err: PrivacyRuleValidationError): string => {
+      switch (err.code) {
+        case "emptyPattern":
+          return t("settings.advanced.privacyFilter.editor.patternEmpty");
+        case "regexMatchesEmpty":
+          return t(
+            "settings.advanced.privacyFilter.editor.errorRegexMatchesEmpty",
+          );
+        case "unknownBuiltinRule":
+          return t(
+            "settings.advanced.privacyFilter.editor.errorUnknownBuiltin",
+          );
+        case "invalidRegex":
+        default:
+          return t("settings.advanced.privacyFilter.editor.errorInvalidRegex", {
+            detail: err.message,
+          });
+      }
+    },
+    [t],
+  );
 
   const backendErrors = useMemo(() => {
     const map = new Map<string, string>();
     for (const err of previewResult.errors) {
       map.set(
         `${err.isBuiltin ? "builtin" : "custom"}:${err.ruleId}`,
-        err.message,
+        formatValidationError(err),
       );
     }
     return map;
-  }, [previewResult.errors]);
+  }, [previewResult.errors, formatValidationError]);
 
   const getCustomRuleError = (rule: PrivacyCustomRule): string | null => {
     if (rule.pattern.trim().length === 0) {
@@ -348,15 +357,13 @@ export function PrivacyFilterRulesModal({
       }
       if (!q) return true;
       const { name, description } = localizedBuiltinText(rule);
-      const effectivePattern =
-        normalizedOverrides[rule.id]?.pattern ?? rule.defaultPattern;
       return (
         rule.id.toLowerCase().includes(q) ||
         rule.name.toLowerCase().includes(q) ||
         rule.description.toLowerCase().includes(q) ||
         name.toLowerCase().includes(q) ||
         description.toLowerCase().includes(q) ||
-        effectivePattern.toLowerCase().includes(q) ||
+        rule.defaultPattern.toLowerCase().includes(q) ||
         rule.keywords.some((kw) => kw.toLowerCase().includes(q))
       );
     });
@@ -447,7 +454,7 @@ export function PrivacyFilterRulesModal({
       const check = await settingsApi.previewPrivacyFilter(
         draftConfig,
         sampleText,
-        i18n.language,
+        currentLanguage,
       );
       if (seq === previewSeqRef.current) {
         setPreviewResult(check);
@@ -543,7 +550,7 @@ export function PrivacyFilterRulesModal({
         isOpen={isOpen}
         title={t("settings.advanced.privacyFilter.editor.title")}
         onClose={handleRequestClose}
-        trackUnsavedChanges={isDirty}
+        trackUnsavedChanges
         contentClassName="mx-auto max-w-[920px] space-y-5"
         footer={
           <>
@@ -581,6 +588,7 @@ export function PrivacyFilterRulesModal({
                 type="button"
                 variant="neutral"
                 size="compact"
+                data-unsaved-edit
                 onClick={handleAddCustomRule}
               >
                 <Plus
@@ -595,6 +603,7 @@ export function PrivacyFilterRulesModal({
                 type="button"
                 variant="neutral"
                 size="compact"
+                data-unsaved-edit
                 disabled={modifiedBuiltinCount === 0}
                 onClick={handleResetAllBuiltins}
               >
@@ -627,6 +636,7 @@ export function PrivacyFilterRulesModal({
                   type="button"
                   variant="neutral"
                   size="compact"
+                  data-unsaved-edit
                   onClick={handleAddCustomRule}
                 >
                   <Plus
@@ -759,6 +769,7 @@ export function PrivacyFilterRulesModal({
                           <IconButton
                             variant="quiet"
                             size="icon-compact"
+                            data-unsaved-edit
                             label={t(
                               "settings.advanced.privacyFilter.editor.deleteRule",
                             )}
@@ -857,7 +868,10 @@ export function PrivacyFilterRulesModal({
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className="flex flex-wrap items-center gap-2.5"
+              data-unsaved-ignore
+            >
               <SearchField
                 value={searchQuery}
                 onValueChange={setSearchQuery}
@@ -908,15 +922,12 @@ export function PrivacyFilterRulesModal({
                   const isExpanded =
                     expandedRuleId === rule.id || Boolean(error);
                   const { name, description } = localizedBuiltinText(rule);
-                  const effectivePattern = ov?.pattern ?? rule.defaultPattern;
-                  const inputPattern = rawOv?.pattern ?? rule.defaultPattern;
                   const inputReplacement = rawOv?.replacement ?? "";
                   const defaultPlaceholder = defaultPlaceholderLabel(
                     rule.placeholderKind,
                   );
                   const effectivePlaceholder =
                     ov?.replacement ?? defaultPlaceholder;
-                  const patternId = `${baseId}-builtin-pattern-${rule.id}`;
                   const replacementId = `${baseId}-builtin-replacement-${rule.id}`;
                   const errorId = `${baseId}-builtin-error-${rule.id}`;
 
@@ -979,7 +990,7 @@ export function PrivacyFilterRulesModal({
 
                           {!isExpanded && (
                             <p className="truncate font-mono text-badge text-fg-3">
-                              {effectivePattern}
+                              {rule.defaultPattern}
                             </p>
                           )}
                         </div>
@@ -994,6 +1005,7 @@ export function PrivacyFilterRulesModal({
                               <IconButton
                                 variant="quiet"
                                 size="icon-compact"
+                                data-unsaved-edit
                                 label={t(
                                   "settings.advanced.privacyFilter.editor.resetRule",
                                 )}
@@ -1054,44 +1066,6 @@ export function PrivacyFilterRulesModal({
 
                       {isExpanded && (
                         <div className="mt-3 space-y-3 border-t border-border pt-3 ps-9">
-                          <div className="space-y-1">
-                            <label
-                              htmlFor={patternId}
-                              className="block text-caption font-medium text-fg-2"
-                            >
-                              {t(
-                                "settings.advanced.privacyFilter.editor.regexLabel",
-                              )}
-                            </label>
-                            <Textarea
-                              id={patternId}
-                              value={inputPattern}
-                              onChange={(event) =>
-                                handleUpdateBuiltinOverride(rule.id, {
-                                  pattern: event.target.value,
-                                })
-                              }
-                              rows={2}
-                              aria-invalid={Boolean(error)}
-                              aria-describedby={error ? errorId : undefined}
-                              className="min-h-[60px] font-mono text-caption"
-                            />
-                            {error && (
-                              <p
-                                id={errorId}
-                                role="alert"
-                                className="flex items-start gap-1 text-caption text-danger-text"
-                              >
-                                <CircleAlert
-                                  aria-hidden="true"
-                                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                                  strokeWidth={1.5}
-                                />
-                                <span className="break-all">{error}</span>
-                              </p>
-                            )}
-                          </div>
-
                           <div className="grid gap-3 md:grid-cols-[240px_minmax(0,1fr)] md:items-end">
                             <div className="space-y-1">
                               <label
@@ -1127,6 +1101,31 @@ export function PrivacyFilterRulesModal({
                               </p>
                             )}
                           </div>
+
+                          <div className="space-y-1">
+                            <span className="block text-caption font-medium text-fg-2">
+                              {t(
+                                "settings.advanced.privacyFilter.editor.regexLabel",
+                              )}
+                            </span>
+                            <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-control border border-border bg-subtle/40 px-2.5 py-2 font-mono text-caption text-fg-2">
+                              {rule.defaultPattern}
+                            </pre>
+                            {error && (
+                              <p
+                                id={errorId}
+                                role="alert"
+                                className="flex items-start gap-1 text-caption text-danger-text"
+                              >
+                                <CircleAlert
+                                  aria-hidden="true"
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                  strokeWidth={1.5}
+                                />
+                                <span className="break-all">{error}</span>
+                              </p>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1138,7 +1137,10 @@ export function PrivacyFilterRulesModal({
         )}
 
         {/* Test preview powered by the Rust privacy filter engine */}
-        <section className="space-y-3 rounded-panel border border-border bg-surface p-4">
+        <section
+          data-unsaved-ignore
+          className="space-y-3 rounded-panel border border-border bg-surface p-4"
+        >
           <div className="flex items-center gap-2">
             <h3 className="m-0 text-body font-semibold text-fg-1">
               {t("settings.advanced.privacyFilter.editor.previewTitle")}

@@ -54,13 +54,9 @@ pub(super) fn builtin_heuristic_catalog_entries() -> Vec<PrivacyBuiltinRuleInfo>
     ]
 }
 
-pub(super) fn default_heuristic_pattern_for(id: &str) -> Option<&'static str> {
-    match id {
-        ID_CONTEXT_SECRET => Some(PAT_CONTEXT_SECRET),
-        ID_HIGH_ENTROPY => Some(PAT_HIGH_ENTROPY),
-        _ => None,
-    }
-}
+/// 编译后超出 `regex` 默认 10 MB 上限而被跳过的上游 Gitleaks 规则 ID
+const UNCOMPILABLE_GITLEAKS_IDS: &[&str] =
+    &["generic-api-key", "pypi-upload-token", "vault-batch-token"];
 
 /// 密钥语义关键词。命中则保留 ENTROPY_MIN，否则收紧到 ENTROPY_MIN_STRICT。
 static RE_SECRET_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
@@ -221,10 +217,6 @@ struct SecretRule {
 #[derive(Clone)]
 pub(super) struct CompiledGitleaksRule {
     pub(super) id: String,
-    pub(super) name: String,
-    pub(super) description: String,
-    pub(super) default_pattern: String,
-    pub(super) display_keywords: Vec<String>,
     re: Regex,
     keywords: Vec<String>,
     entropy: f64,
@@ -232,20 +224,6 @@ pub(super) struct CompiledGitleaksRule {
     is_generic: bool,
     whole_secret: bool,
     allowlists: Vec<RuleAllowlist>,
-}
-
-impl CompiledGitleaksRule {
-    pub(super) fn to_info(&self) -> PrivacyBuiltinRuleInfo {
-        PrivacyBuiltinRuleInfo {
-            id: self.id.clone(),
-            category: PrivacyBuiltinCategory::Gitleaks,
-            name: self.name.clone(),
-            description: self.description.clone(),
-            default_pattern: self.default_pattern.clone(),
-            keywords: self.display_keywords.clone(),
-            placeholder_kind: "secret".to_string(),
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -319,51 +297,21 @@ impl RuleAllowlist {
 
 struct HeuristicRuleConfig {
     enabled: bool,
-    custom_regex: Option<Regex>,
     replacement: Option<String>,
 }
 
 impl HeuristicRuleConfig {
-    fn from_override(id: &str, default_pattern: &str, ov: Option<&PrivacyBuiltinOverride>) -> Self {
+    fn from_override(ov: Option<&PrivacyBuiltinOverride>) -> Self {
         let Some(ov) = ov else {
             return Self {
                 enabled: true,
-                custom_regex: None,
                 replacement: None,
             };
         };
-        let mut enabled = ov.enabled.unwrap_or(true);
+        let enabled = ov.enabled.unwrap_or(true);
         let replacement = ov.replacement.as_deref().and_then(non_empty_replacement);
-        let custom_regex = match ov.pattern.as_deref() {
-            Some(pat) if pat != default_pattern => {
-                if pat.trim().is_empty() {
-                    enabled = false;
-                    None
-                } else {
-                    match Regex::new(pat) {
-                        Ok(re) if !re.is_match("") => Some(re),
-                        Ok(_) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped overridden heuristic rule {id} matching empty text"
-                            );
-                            enabled = false;
-                            None
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped invalid overridden heuristic rule {id}: {e}"
-                            );
-                            enabled = false;
-                            None
-                        }
-                    }
-                }
-            }
-            _ => None,
-        };
         Self {
             enabled,
-            custom_regex,
             replacement,
         }
     }
@@ -528,6 +476,31 @@ struct TomlAllowlist {
     paths: Vec<String>,
 }
 
+/// 仅解析 TOML 提取内置规则元信息（不编译正则，避免打开规则列表时占用数百 MB 内存）
+pub(super) fn parse_gitleaks_infos(toml_text: &str) -> Vec<PrivacyBuiltinRuleInfo> {
+    let mut infos = Vec::new();
+    match toml::from_str::<TomlConfig>(toml_text) {
+        Ok(cfg) => {
+            for r in cfg.rules {
+                if r.regex.is_empty() || UNCOMPILABLE_GITLEAKS_IDS.contains(&r.id.as_str()) {
+                    continue;
+                }
+                infos.push(PrivacyBuiltinRuleInfo {
+                    id: format!("{GITLEAKS_PREFIX}{}", r.id),
+                    category: PrivacyBuiltinCategory::Gitleaks,
+                    name: r.id,
+                    description: r.description,
+                    default_pattern: r.regex,
+                    keywords: r.keywords,
+                    placeholder_kind: "secret".to_string(),
+                });
+            }
+        }
+        Err(e) => log::warn!("[PrivacyFilter] Failed to parse gitleaks metadata: {e}"),
+    }
+    infos
+}
+
 pub(super) fn compile_gitleaks_catalog(toml_text: &str) -> (Vec<CompiledGitleaksRule>, usize) {
     let mut rules = Vec::new();
     let mut skipped = 0;
@@ -544,10 +517,6 @@ pub(super) fn compile_gitleaks_catalog(toml_text: &str) -> (Vec<CompiledGitleaks
                 let keywords = r.keywords.iter().map(|k| k.to_lowercase()).collect();
                 rules.push(CompiledGitleaksRule {
                     id: format!("{GITLEAKS_PREFIX}{}", r.id),
-                    name: r.id.clone(),
-                    description: r.description,
-                    default_pattern: r.regex,
-                    display_keywords: r.keywords,
                     re,
                     keywords,
                     entropy: r.entropy,
@@ -581,16 +550,8 @@ impl SecretDetector {
         overrides: &BTreeMap<String, PrivacyBuiltinOverride>,
         extra_exempt_placeholders: &[String],
     ) -> Self {
-        let context_secret = HeuristicRuleConfig::from_override(
-            ID_CONTEXT_SECRET,
-            PAT_CONTEXT_SECRET,
-            overrides.get(ID_CONTEXT_SECRET),
-        );
-        let high_entropy = HeuristicRuleConfig::from_override(
-            ID_HIGH_ENTROPY,
-            PAT_HIGH_ENTROPY,
-            overrides.get(ID_HIGH_ENTROPY),
-        );
+        let context_secret = HeuristicRuleConfig::from_override(overrides.get(ID_CONTEXT_SECRET));
+        let high_entropy = HeuristicRuleConfig::from_override(overrides.get(ID_HIGH_ENTROPY));
 
         let mut sd = Self {
             rules: Vec::with_capacity(catalog.len()),
@@ -617,50 +578,16 @@ impl SecretDetector {
                     sd.push_custom_replacement(rep);
                 }
 
-                let overridden_pattern = ov
-                    .and_then(|o| o.pattern.as_deref())
-                    .filter(|pat| !pat.trim().is_empty() && *pat != entry.default_pattern);
-
-                if let Some(custom_pat) = overridden_pattern {
-                    match Regex::new(custom_pat) {
-                        Ok(re) if !re.is_match("") => {
-                            // 自定义正则后清空原关键词预筛（成为 always_active），防止旧关键词拦截新正则
-                            sd.rules.push(SecretRule {
-                                re,
-                                keywords: Vec::new(),
-                                entropy: 0.0,
-                                secret_group: 0,
-                                is_generic: false,
-                                whole_secret: false,
-                                allowlists: Vec::new(),
-                                replacement,
-                            });
-                        }
-                        Ok(_) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped overridden gitleaks rule {} matching empty text",
-                                entry.id
-                            );
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped invalid overridden gitleaks rule {}: {e}",
-                                entry.id
-                            );
-                        }
-                    }
-                } else {
-                    sd.rules.push(SecretRule {
-                        re: entry.re.clone(),
-                        keywords: entry.keywords.clone(),
-                        entropy: entry.entropy,
-                        secret_group: entry.secret_group,
-                        is_generic: entry.is_generic,
-                        whole_secret: entry.whole_secret,
-                        allowlists: entry.allowlists.clone(),
-                        replacement,
-                    });
-                }
+                sd.rules.push(SecretRule {
+                    re: entry.re.clone(),
+                    keywords: entry.keywords.clone(),
+                    entropy: entry.entropy,
+                    secret_group: entry.secret_group,
+                    is_generic: entry.is_generic,
+                    whole_secret: entry.whole_secret,
+                    allowlists: entry.allowlists.clone(),
+                    replacement,
+                });
             }
         }
 
@@ -848,93 +775,50 @@ impl SecretDetector {
         // Route 2: 上下文口令，只脱 value（默认第 2 个分组）
         if self.context_secret.enabled {
             let rep = self.context_secret.replacement.as_deref();
-            if let Some(re) = &self.context_secret.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let whole = caps.get(0).unwrap();
-                    let m = if caps.len() > 2 {
-                        caps.get(2)
-                            .filter(|m| !m.is_empty())
-                            .or_else(|| caps.iter().skip(1).flatten().find(|m| !m.is_empty()))
-                            .unwrap_or(whole)
-                    } else {
-                        caps.iter()
-                            .skip(1)
-                            .flatten()
-                            .find(|m| !m.is_empty())
-                            .unwrap_or(whole)
-                    };
-                    let value = m.as_str();
-                    if is_template_var(value)
-                        || is_context_placeholder(value)
-                        || self.is_exempt_custom_placeholder(value)
-                    {
-                        continue;
-                    }
-                    push(&mut spans, m.start(), m.end(), rep);
+            for caps in RE_CONTEXT_SECRET.captures_iter(text) {
+                let Some(m) = caps.get(2) else { continue };
+                let value = m.as_str();
+                if is_template_var(value)
+                    || is_context_placeholder(value)
+                    || self.is_exempt_custom_placeholder(value)
+                {
+                    continue;
                 }
-            } else {
-                for caps in RE_CONTEXT_SECRET.captures_iter(text) {
-                    let Some(m) = caps.get(2) else { continue };
-                    let value = m.as_str();
-                    if is_template_var(value)
-                        || is_context_placeholder(value)
-                        || self.is_exempt_custom_placeholder(value)
-                    {
-                        continue;
-                    }
-                    push(&mut spans, m.start(), m.end(), rep);
-                }
+                push(&mut spans, m.start(), m.end(), rep);
             }
         }
 
         // Route 3: 高熵兜底
         if self.high_entropy.enabled {
             let rep = self.high_entropy.replacement.as_deref();
-            if let Some(re) = &self.high_entropy.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let whole = caps.get(0).unwrap();
-                    let m = caps.get(1).filter(|m| !m.is_empty()).unwrap_or(whole);
-                    let cand = m.as_str();
-                    if is_template_var(cand)
-                        || is_hex_hash(cand)
-                        || is_uuid(cand)
-                        || is_business_id_assignment(whole.as_str())
-                        || self.is_exempt_custom_placeholder(cand)
-                    {
-                        continue;
-                    }
-                    push(&mut spans, m.start(), m.end(), rep);
+            for caps in RE_ENTROPY_TOKEN.captures_iter(text) {
+                let whole = caps.get(0).unwrap();
+                let m = caps.get(1).unwrap();
+                let (s, e) = (m.start(), m.end());
+                let cand = m.as_str();
+                let context = secret_context(text, s, e);
+                // 强上下文（Bearer / token= 等）凌驾于路径检查，避免 Bearer abc/xyz== 被误放
+                // 边界从 name= 之前检查，避免将赋值号当成路径；替换范围仍只包含 value。
+                if context != ContextStrength::Strong
+                    && is_on_path_or_url_boundary(text, whole.start(), e)
+                {
+                    continue;
                 }
-            } else {
-                for caps in RE_ENTROPY_TOKEN.captures_iter(text) {
-                    let whole = caps.get(0).unwrap();
-                    let m = caps.get(1).unwrap();
-                    let (s, e) = (m.start(), m.end());
-                    let cand = m.as_str();
-                    let context = secret_context(text, s, e);
-                    // 强上下文（Bearer / token= 等）凌驾于路径检查，避免 Bearer abc/xyz== 被误放
-                    // 边界从 name= 之前检查，避免将赋值号当成路径；替换范围仍只包含 value。
-                    if context != ContextStrength::Strong
-                        && is_on_path_or_url_boundary(text, whole.start(), e)
-                    {
-                        continue;
-                    }
-                    if is_template_var(cand)
-                        || is_hex_hash(cand)
-                        || is_uuid(cand)
-                        || is_business_id_assignment(whole.as_str())
-                        || self.is_exempt_custom_placeholder(cand)
-                    {
-                        continue;
-                    }
-                    let threshold = if context != ContextStrength::None {
-                        ENTROPY_MIN
-                    } else {
-                        ENTROPY_MIN_STRICT
-                    };
-                    if entropy_at_least(cand, threshold) {
-                        push(&mut spans, s, e, rep);
-                    }
+                if is_template_var(cand)
+                    || is_hex_hash(cand)
+                    || is_uuid(cand)
+                    || is_business_id_assignment(whole.as_str())
+                    || self.is_exempt_custom_placeholder(cand)
+                {
+                    continue;
+                }
+                let threshold = if context != ContextStrength::None {
+                    ENTROPY_MIN
+                } else {
+                    ENTROPY_MIN_STRICT
+                };
+                if entropy_at_least(cand, threshold) {
+                    push(&mut spans, s, e, rep);
                 }
             }
         }

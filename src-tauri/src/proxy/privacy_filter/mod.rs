@@ -30,7 +30,8 @@ mod secrets;
 
 use crate::proxy::types::{
     PrivacyBuiltinOverride, PrivacyBuiltinRuleInfo, PrivacyCustomRule, PrivacyFilterConfig,
-    PrivacyFilterPreviewResult, PrivacyRuleMatchType, PrivacyRuleValidationError,
+    PrivacyFilterPreviewResult, PrivacyRuleErrorCode, PrivacyRuleMatchType,
+    PrivacyRuleValidationError,
 };
 use custom::CustomDetector;
 use pii::PiiDetector;
@@ -38,7 +39,7 @@ use regex::{Regex, RegexBuilder};
 use secrets::{CompiledGitleaksRule, SecretDetector};
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock, RwLock};
 
 /// 内置 gitleaks 默认规则集（上游 gitleaks/gitleaks `config/gitleaks.toml`）
@@ -172,6 +173,17 @@ impl Placeholders {
         ALL_CUSTOM_DEFAULTS
     }
 
+    fn builtin_labels(&self) -> [&'static str; 6] {
+        [
+            self.email,
+            self.phone,
+            self.id_card,
+            self.bank_card,
+            self.ip,
+            self.secret,
+        ]
+    }
+
     fn label(&self, kind: Kind) -> &'static str {
         match kind {
             Kind::Email => self.email,
@@ -218,28 +230,31 @@ pub struct RedactResult {
     pub count: usize,
 }
 
-/// 内置规则目录（进程内只解析一次 gitleaks.toml 并编译默认正则）
+/// 轻量内置规则元信息（仅解析 TOML，不编译任何正则）
+struct BuiltinMetadata {
+    infos: Vec<PrivacyBuiltinRuleInfo>,
+    ids: BTreeSet<String>,
+}
+
+static BUILTIN_METADATA: LazyLock<BuiltinMetadata> = LazyLock::new(|| {
+    let mut infos = pii::builtin_catalog_entries();
+    infos.extend(secrets::builtin_heuristic_catalog_entries());
+    infos.extend(secrets::parse_gitleaks_infos(GITLEAKS_TOML));
+    let ids = infos.iter().map(|info| info.id.clone()).collect();
+    BuiltinMetadata { infos, ids }
+});
+
+/// 内置规则编译目录（进程内只解析一次 gitleaks.toml 并编译默认正则，仅在实际执行过滤时触发）
 struct BuiltinCatalog {
     gitleaks: Vec<CompiledGitleaksRule>,
     gitleaks_skipped: usize,
-    infos: Vec<PrivacyBuiltinRuleInfo>,
-    default_patterns: BTreeMap<String, String>,
 }
 
 static BUILTIN_CATALOG: LazyLock<BuiltinCatalog> = LazyLock::new(|| {
     let (gitleaks, gitleaks_skipped) = secrets::compile_gitleaks_catalog(GITLEAKS_TOML);
-    let mut infos = pii::builtin_catalog_entries();
-    infos.extend(secrets::builtin_heuristic_catalog_entries());
-    infos.extend(gitleaks.iter().map(CompiledGitleaksRule::to_info));
-    let default_patterns = infos
-        .iter()
-        .map(|info| (info.id.clone(), info.default_pattern.clone()))
-        .collect();
     BuiltinCatalog {
         gitleaks,
         gitleaks_skipped,
-        infos,
-        default_patterns,
     }
 });
 
@@ -248,6 +263,8 @@ pub struct Filter {
     custom: CustomDetector,
     pii: PiiDetector,
     secrets: SecretDetector,
+    /// 当前启用规则用到的自定义占位符，避免多遍过滤时被另一条规则再次命中内部文本
+    protected_custom_placeholders: Vec<String>,
 }
 
 impl Filter {
@@ -258,6 +275,7 @@ impl Filter {
             custom: CustomDetector::empty(),
             pii: PiiDetector::default(),
             secrets: SecretDetector::from_gitleaks_toml(toml_text),
+            protected_custom_placeholders: Vec::new(),
         }
     }
 
@@ -266,23 +284,66 @@ impl Filter {
         let catalog = &*BUILTIN_CATALOG;
         let custom = CustomDetector::from_rules(&config.custom_rules);
         let pii = PiiDetector::from_overrides(&config.builtin_overrides);
-        let mut extra_exempt = custom.custom_replacements().to_vec();
+        let mut protected_custom_placeholders = custom.custom_replacements().to_vec();
         for rep in pii.custom_replacements() {
-            if !extra_exempt.contains(rep) {
-                extra_exempt.push(rep.clone());
+            if !protected_custom_placeholders.contains(rep) {
+                protected_custom_placeholders.push(rep.clone());
+            }
+        }
+        for ov in config.builtin_overrides.values() {
+            if ov.enabled == Some(false) {
+                continue;
+            }
+            if let Some(rep) = ov
+                .replacement
+                .as_deref()
+                .and_then(custom::non_empty_replacement)
+            {
+                if !protected_custom_placeholders.contains(&rep) {
+                    protected_custom_placeholders.push(rep);
+                }
             }
         }
         let secrets = SecretDetector::from_catalog_and_overrides(
             &catalog.gitleaks,
             catalog.gitleaks_skipped,
             &config.builtin_overrides,
-            &extra_exempt,
+            &protected_custom_placeholders,
         );
         Self {
             custom,
             pii,
             secrets,
+            protected_custom_placeholders,
         }
+    }
+
+    fn is_cross_placeholder_span(
+        &self,
+        text: &str,
+        span: &Span<'_>,
+        placeholders: &Placeholders,
+    ) -> bool {
+        if Placeholders::all_custom_defaults()
+            .iter()
+            .any(|ph| is_already_replaced(text, span.start, span.end, ph))
+        {
+            return true;
+        }
+        if self
+            .protected_custom_placeholders
+            .iter()
+            .any(|ph| is_already_replaced(text, span.start, span.end, ph))
+        {
+            return true;
+        }
+        // 内置 PII 占位符只保护严格内部子串（防止 `EMAIL` 命中 `[EMAIL]` 内部），
+        // 不豁免整词，确保 `password = [EMAIL]` 仍会换成 `[SECRET]`。
+        let span_len = span.end.saturating_sub(span.start);
+        placeholders
+            .builtin_labels()
+            .iter()
+            .any(|ph| span_len < ph.len() && is_already_replaced(text, span.start, span.end, ph))
     }
 
     /// 合并后的命中区间（按起点升序、互不重叠）
@@ -290,6 +351,13 @@ impl Filter {
         let mut spans = self.custom.detect(text, placeholders);
         spans.extend(self.pii.detect(text, placeholders));
         spans.extend(self.secrets.detect(text));
+        if !self.protected_custom_placeholders.is_empty()
+            || spans
+                .iter()
+                .any(|s| matches!(s.origin, SpanOrigin::Custom(_)))
+        {
+            spans.retain(|s| !self.is_cross_placeholder_span(text, s, placeholders));
+        }
         merge_spans(spans)
     }
 
@@ -319,7 +387,9 @@ impl Filter {
         let mut count = 0;
         for s in &merged {
             let label = s.replacement.resolve(placeholders);
-            if is_already_replaced(text, s.start, s.end, label) {
+            if is_already_replaced(text, s.start, s.end, label)
+                || self.is_cross_placeholder_span(text, s, placeholders)
+            {
                 continue;
             }
             let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
@@ -339,8 +409,8 @@ impl Filter {
 }
 
 /// 丢弃无效区间并合并相交区间，确保每个命中的字节都被替换。
-/// 起点相同时自定义规则优先于内置规则；同为自定义规则时最长匹配优先、其次按规则顺序；
-/// 同为内置规则时保持与旧版完全一致的排序。
+/// 重叠时自定义规则优先于内置规则（即使自定义规则起点靠后）；同为自定义规则时最长匹配优先、
+/// 其次按规则顺序；同为内置规则时保持与旧版完全一致的排序。
 fn merge_spans(spans: Vec<Span<'_>>) -> Vec<Span<'_>> {
     let mut valid: Vec<Span<'_>> = spans.into_iter().filter(|s| s.start < s.end).collect();
     valid.sort_by(|a, b| {
@@ -360,6 +430,12 @@ fn merge_spans(spans: Vec<Span<'_>>) -> Vec<Span<'_>> {
         if let Some(last) = merged.last_mut() {
             if s.start < last.end {
                 last.end = last.end.max(s.end);
+                if matches!(last.origin, SpanOrigin::Builtin)
+                    && matches!(s.origin, SpanOrigin::Custom(_))
+                {
+                    last.replacement = s.replacement;
+                    last.origin = s.origin;
+                }
                 continue;
             }
         }
@@ -379,6 +455,7 @@ static FILTER: LazyLock<Filter> = LazyLock::new(|| {
             &BTreeMap::new(),
             &[],
         ),
+        protected_custom_placeholders: Vec::new(),
     };
     let (rules, skipped) = filter.secrets.stats();
     log::info!("[PrivacyFilter] Loaded {rules} gitleaks rules ({skipped} skipped)");
@@ -431,27 +508,19 @@ pub fn warm_up_with_config(config: PrivacyFilterConfig) {
     }
 }
 
-/// 返回全部内置规则的元信息（PII → 通用密钥启发式 → Gitleaks）
+/// 返回全部内置规则的元信息（PII → 通用密钥启发式 → Gitleaks；仅解析 TOML，不编译正则）
 pub fn builtin_rules() -> Vec<PrivacyBuiltinRuleInfo> {
-    BUILTIN_CATALOG.infos.clone()
+    BUILTIN_METADATA.infos.clone()
 }
 
-/// 归一化配置：剥离与默认值相同的内置规则覆盖项
+/// 归一化配置：剥离与默认值相同的内置规则覆盖项（不触碰规则目录）
 pub fn normalize_config(config: &mut PrivacyFilterConfig) {
-    let defaults = &BUILTIN_CATALOG.default_patterns;
-    for (id, ov) in config.builtin_overrides.iter_mut() {
+    if config.builtin_overrides.is_empty() {
+        return;
+    }
+    for ov in config.builtin_overrides.values_mut() {
         if ov.enabled == Some(true) {
             ov.enabled = None;
-        }
-        let default_pat = defaults
-            .get(id)
-            .map(String::as_str)
-            .or_else(|| pii::default_pattern_for(id))
-            .or_else(|| secrets::default_heuristic_pattern_for(id));
-        if let Some(default_pat) = default_pat {
-            if ov.pattern.as_deref() == Some(default_pat) {
-                ov.pattern = None;
-            }
         }
         if ov.replacement.as_ref().is_some_and(|r| r.trim().is_empty()) {
             ov.replacement = None;
@@ -460,66 +529,59 @@ pub fn normalize_config(config: &mut PrivacyFilterConfig) {
     config.builtin_overrides.retain(|_, ov| !ov.is_empty());
 }
 
-fn validate_regex(pattern: &str, case_insensitive: bool) -> Result<Regex, String> {
+fn validate_regex(
+    pattern: &str,
+    case_insensitive: bool,
+) -> Result<Regex, (PrivacyRuleErrorCode, String)> {
     let re = RegexBuilder::new(pattern)
         .case_insensitive(case_insensitive)
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (PrivacyRuleErrorCode::InvalidRegex, e.to_string()))?;
     if re.is_match("") {
-        return Err("Regex must not match empty text".to_string());
+        return Err((
+            PrivacyRuleErrorCode::RegexMatchesEmpty,
+            "Regex must not match empty text".to_string(),
+        ));
     }
     Ok(re)
 }
 
-/// 校验自定义规则与内置规则覆盖项，返回所有错误
+/// 校验自定义规则与内置规则覆盖项，返回所有错误（不编译内置规则正则）
 pub fn validate_config(config: &PrivacyFilterConfig) -> Vec<PrivacyRuleValidationError> {
     let mut errors = Vec::new();
-    let defaults = &BUILTIN_CATALOG.default_patterns;
 
     for rule in &config.custom_rules {
         if rule.pattern.trim().is_empty() {
             errors.push(PrivacyRuleValidationError {
                 rule_id: rule.id.clone(),
                 is_builtin: false,
+                code: PrivacyRuleErrorCode::EmptyPattern,
                 message: "Pattern cannot be empty".to_string(),
             });
             continue;
         }
         if rule.match_type == PrivacyRuleMatchType::Regex {
-            if let Err(message) = validate_regex(&rule.pattern, false) {
+            if let Err((code, message)) = validate_regex(&rule.pattern, false) {
                 errors.push(PrivacyRuleValidationError {
                     rule_id: rule.id.clone(),
                     is_builtin: false,
+                    code,
                     message,
                 });
             }
         }
     }
 
-    for (id, ov) in &config.builtin_overrides {
-        let Some(default_pat) = defaults.get(id) else {
-            errors.push(PrivacyRuleValidationError {
-                rule_id: id.clone(),
-                is_builtin: true,
-                message: "Unknown built-in rule ID".to_string(),
-            });
-            continue;
-        };
-        if let Some(pat) = &ov.pattern {
-            if pat.trim().is_empty() {
+    if !config.builtin_overrides.is_empty() {
+        let valid_ids = &BUILTIN_METADATA.ids;
+        for id in config.builtin_overrides.keys() {
+            if !valid_ids.contains(id) {
                 errors.push(PrivacyRuleValidationError {
                     rule_id: id.clone(),
                     is_builtin: true,
-                    message: "Pattern cannot be empty; disable the rule switch instead".to_string(),
+                    code: PrivacyRuleErrorCode::UnknownBuiltinRule,
+                    message: "Unknown built-in rule ID".to_string(),
                 });
-            } else if pat != default_pat {
-                if let Err(message) = validate_regex(pat, false) {
-                    errors.push(PrivacyRuleValidationError {
-                        rule_id: id.clone(),
-                        is_builtin: true,
-                        message,
-                    });
-                }
             }
         }
     }
@@ -545,12 +607,8 @@ pub fn preview(
         };
     }
 
-    let filter = if normalized.has_rule_customizations() {
-        Some(Filter::from_config(&normalized))
-    } else {
-        None
-    };
-    let active_filter = filter.as_ref().unwrap_or_else(|| global());
+    let filter = filter_for_config(&normalized);
+    let active_filter = filter.as_deref().unwrap_or_else(|| global());
     let (redacted, count) = active_filter.redact_cow(sample_text, placeholders);
     PrivacyFilterPreviewResult {
         redacted: redacted.into_owned(),

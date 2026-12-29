@@ -113,12 +113,14 @@ export function PrivacyFilterConfigPanel() {
         />
       </SettingsCard>
 
-      <PrivacyFilterRulesModal
-        isOpen={isEditorOpen}
-        config={config}
-        onClose={() => setIsEditorOpen(false)}
-        onSaved={setConfig}
-      />
+      {isEditorOpen && (
+        <PrivacyFilterRulesModal
+          isOpen={isEditorOpen}
+          config={config}
+          onClose={() => setIsEditorOpen(false)}
+          onSaved={setConfig}
+        />
+      )}
     </>
   );
 }

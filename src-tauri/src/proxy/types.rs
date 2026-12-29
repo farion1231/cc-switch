@@ -272,14 +272,12 @@ pub struct PrivacyBuiltinOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement: Option<String>,
 }
 
 impl PrivacyBuiltinOverride {
     pub fn is_empty(&self) -> bool {
-        self.enabled.is_none() && self.pattern.is_none() && self.replacement.is_none()
+        self.enabled.is_none() && self.replacement.is_none()
     }
 }
 
@@ -337,12 +335,23 @@ pub struct PrivacyBuiltinRuleInfo {
     pub placeholder_kind: String,
 }
 
+/// 规则校验错误码（前端按错误码本地化展示）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyRuleErrorCode {
+    EmptyPattern,
+    RegexMatchesEmpty,
+    InvalidRegex,
+    UnknownBuiltinRule,
+}
+
 /// 规则校验错误
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivacyRuleValidationError {
     pub rule_id: String,
     pub is_builtin: bool,
+    pub code: PrivacyRuleErrorCode,
     pub message: String,
 }
 

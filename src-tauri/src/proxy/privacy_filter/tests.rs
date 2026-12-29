@@ -1105,6 +1105,29 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
                 false,
                 "[内部邮箱]",
             ),
+            // 与内置邮箱规则重叠但起点靠后：也应由自定义规则胜出，不漏出前缀
+            custom_rule(
+                "acme-domain",
+                PrivacyRuleMatchType::Keyword,
+                "acme.com",
+                false,
+                "[CORP]",
+            ),
+            // 跨规则占位符：ACME -> [COMPANY]，COMPANY -> [ORG] 在多遍过滤下不能二次展开成 [[ORG]]
+            custom_rule(
+                "acme-name",
+                PrivacyRuleMatchType::Keyword,
+                "ACME",
+                false,
+                "[COMPANY]",
+            ),
+            custom_rule(
+                "company-word",
+                PrivacyRuleMatchType::Keyword,
+                "COMPANY",
+                false,
+                "[ORG]",
+            ),
             // 位于上下文口令位置：第二遍不能被 RE_CONTEXT_SECRET 覆写为 [密钥]
             custom_rule(
                 "proj-name",
@@ -1142,12 +1165,12 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
 
     let filter = Filter::from_config(&config);
     let first = filter.redact(
-        "联系 alice@mycorp.com，token = SecretProj，密码是 InternalCode，pass=foo",
+        "联系 alice@mycorp.com 与 bob@acme.com，欢迎来到 ACME，token = SecretProj，密码是 InternalCode，pass=foo",
         ZH,
     );
     assert_eq!(
         first.redacted,
-        "联系 [内部邮箱]，token = [项目名]，密码是 [已脱敏]，[PASS]=foobar"
+        "联系 [内部邮箱] 与 [CORP]，欢迎来到 [COMPANY]，token = [项目名]，密码是 [已脱敏]，[PASS]=foobar"
     );
 
     // 连续多遍过滤均应为 noop（模拟 forwarder 的 client → copilot → override → upstream）
@@ -1158,6 +1181,31 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
         assert_eq!(next.count, 0, "pass {pass} reported spurious hits");
         current = next.redacted;
     }
+
+    // 内置占位符内部子串同样不能在多遍过滤时被自定义规则二次替换
+    let en = Placeholders::for_language("en");
+    let builtin_ph_filter = Filter::from_config(&PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![custom_rule(
+            "email-word",
+            PrivacyRuleMatchType::Keyword,
+            "EMAIL",
+            false,
+            "[TAG]",
+        )],
+        builtin_overrides: BTreeMap::new(),
+    });
+    let pass1 = builtin_ph_filter.redact("mail alice@example.com", en);
+    assert_eq!(pass1.redacted, "mail [EMAIL]");
+    for pass in 2..=4 {
+        let next = builtin_ph_filter.redact(&pass1.redacted, en);
+        assert_eq!(next.redacted, "mail [EMAIL]", "pass {pass}");
+        assert_eq!(next.count, 0, "pass {pass} reported spurious hits");
+    }
+    // 整词字面量 [EMAIL] 在密码上下文中仍须被脱敏为 [SECRET]，不得被自定义子串规则劫持
+    let literal_pw = builtin_ph_filter.redact("password = [EMAIL]", en);
+    assert_eq!(literal_pw.redacted, "password = [SECRET]");
 }
 
 #[test]
@@ -1180,21 +1228,11 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
             ..Default::default()
         },
     );
-    // 自定义银行卡正则（支持带连字符格式，且不触发 Luhn / BIN panic）
-    overrides.insert(
-        "pii:bank_card".to_string(),
-        PrivacyBuiltinOverride {
-            pattern: Some(r"4[0-9]{3}-[0-9]{4}-[0-9]{4}-[0-9]{4}".to_string()),
-            replacement: Some("[VISA]".to_string()),
-            ..Default::default()
-        },
-    );
-    // 自定义 gitleaks 规则正则（原关键词为 a3-，新正则不含 a3-，也必须命中）
+    // 自定义 gitleaks 规则占位符（仍保留原规则的正则与预筛/熵/白名单/整段匹配逻辑）
     overrides.insert(
         "gitleaks:1password-secret-key".to_string(),
         PrivacyBuiltinOverride {
-            pattern: Some(r"MYVAULT-[0-9]{6}".to_string()),
-            replacement: Some("[VAULT]".to_string()),
+            replacement: Some("[1PW]".to_string()),
             ..Default::default()
         },
     );
@@ -1214,11 +1252,13 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
         builtin_overrides: overrides,
     };
     let filter = Filter::from_config(&config);
-    let text = "IP 192.168.1.10 邮箱 bob@example.com 卡号 4111-2222-3333-4444 凭证 MYVAULT-654321 熵串 aB3xK9pLmN2qR7sT5vW1zY";
-    let first = filter.redact(text, ZH);
+    let op_key = ["A3-9X4K2M-", "7Q1W8E-5R3T6-", "Y2U9I-", "0O4P7-", "A8S5D"].join("");
+    let text =
+        format!("IP 192.168.1.10 邮箱 bob@example.com 密钥 {op_key} 熵串 aB3xK9pLmN2qR7sT5vW1zY");
+    let first = filter.redact(&text, ZH);
     assert_eq!(
         first.redacted,
-        "IP 192.168.1.10 邮箱 [工作邮箱] 卡号 [VISA] 凭证 [VAULT] 熵串 aB3xK9pLmN2qR7sT5vW1zY"
+        "IP 192.168.1.10 邮箱 [工作邮箱] 密钥 [1PW] 熵串 aB3xK9pLmN2qR7sT5vW1zY"
     );
     let second = filter.redact(&first.redacted, ZH);
     assert_eq!(second.redacted, first.redacted);
@@ -1246,8 +1286,31 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
 }
 
 #[test]
+fn builtin_metadata_matches_compiled_catalog_exactly() {
+    use crate::proxy::types::PrivacyBuiltinCategory;
+    use std::collections::BTreeSet;
+
+    let meta_ids: BTreeSet<String> = builtin_rules()
+        .into_iter()
+        .filter(|r| r.category == PrivacyBuiltinCategory::Gitleaks)
+        .map(|r| r.id)
+        .collect();
+    let compiled_ids: BTreeSet<String> = BUILTIN_CATALOG
+        .gitleaks
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(
+        meta_ids, compiled_ids,
+        "UNCOMPILABLE_GITLEAKS_IDS is out of sync with compiled gitleaks catalog"
+    );
+}
+
+#[test]
 fn builtin_catalog_normalization_and_validation() {
-    use crate::proxy::types::{PrivacyBuiltinOverride, PrivacyFilterConfig, PrivacyRuleMatchType};
+    use crate::proxy::types::{
+        PrivacyBuiltinOverride, PrivacyFilterConfig, PrivacyRuleErrorCode, PrivacyRuleMatchType,
+    };
 
     let catalog = builtin_rules();
     assert!(catalog.len() > 100);
@@ -1258,18 +1321,11 @@ fn builtin_catalog_normalization_and_validation() {
         .any(|r| r.id == "gitleaks:1password-secret-key"));
 
     // 归一化移除与默认值相同的覆写
-    let email_default = catalog
-        .iter()
-        .find(|r| r.id == "pii:email")
-        .unwrap()
-        .default_pattern
-        .clone();
     let mut noop_overrides = BTreeMap::new();
     noop_overrides.insert(
         "pii:email".to_string(),
         PrivacyBuiltinOverride {
             enabled: Some(true),
-            pattern: Some(email_default),
             replacement: Some("   ".to_string()),
         },
     );
@@ -1283,19 +1339,12 @@ fn builtin_catalog_normalization_and_validation() {
     assert!(config.builtin_overrides.is_empty());
     assert!(!config.has_rule_customizations());
 
-    // 校验错误检测：空模式、非法正则、匹配空串的正则、未知内置 ID
+    // 校验错误检测：空模式、非法正则、匹配空串的正则、未知内置 ID，并断言错误码
     let mut bad_overrides = BTreeMap::new();
     bad_overrides.insert(
         "pii:nonexistent".to_string(),
         PrivacyBuiltinOverride {
             enabled: Some(false),
-            ..Default::default()
-        },
-    );
-    bad_overrides.insert(
-        "pii:phone".to_string(),
-        PrivacyBuiltinOverride {
-            pattern: Some("".to_string()),
             ..Default::default()
         },
     );
@@ -1322,29 +1371,14 @@ fn builtin_catalog_normalization_and_validation() {
         builtin_overrides: bad_overrides,
     };
     let errors = validate_config(&bad_config);
-    assert_eq!(errors.len(), 5, "{errors:?}");
-    let preview_res = preview(&bad_config, "hello", ZH);
-    assert_eq!(preview_res.errors.len(), 5);
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert_eq!(errors[0].code, PrivacyRuleErrorCode::EmptyPattern);
+    assert_eq!(errors[1].code, PrivacyRuleErrorCode::InvalidRegex);
+    assert_eq!(errors[2].code, PrivacyRuleErrorCode::RegexMatchesEmpty);
+    assert_eq!(errors[3].code, PrivacyRuleErrorCode::UnknownBuiltinRule);
 
-    // 无效的内置 PII 覆写正则不得静默回退到默认正则
-    let mut invalid_email_ov = BTreeMap::new();
-    invalid_email_ov.insert(
-        "pii:email".to_string(),
-        PrivacyBuiltinOverride {
-            pattern: Some("[unclosed".to_string()),
-            ..Default::default()
-        },
-    );
-    let invalid_email_cfg = PrivacyFilterConfig {
-        enabled: true,
-        filter_tool_results: false,
-        custom_rules: Vec::new(),
-        builtin_overrides: invalid_email_ov,
-    };
-    let invalid_email_preview = preview(&invalid_email_cfg, "alice@example.com", ZH);
-    assert_eq!(invalid_email_preview.errors.len(), 1);
-    assert_eq!(invalid_email_preview.redacted, "alice@example.com");
-    assert_eq!(invalid_email_preview.count, 0);
+    let preview_res = preview(&bad_config, "", ZH);
+    assert_eq!(preview_res.errors.len(), 4);
 
     // 正则模式忽略残留的 case_insensitive 标记（须通过内联 (?i) 声明）
     let regex_ci_cfg = PrivacyFilterConfig {

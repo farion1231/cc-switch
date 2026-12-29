@@ -115,64 +115,23 @@ pub(super) fn builtin_catalog_entries() -> Vec<PrivacyBuiltinRuleInfo> {
     ]
 }
 
-pub(super) fn default_pattern_for(id: &str) -> Option<&'static str> {
-    match id {
-        ID_EMAIL => Some(PAT_EMAIL),
-        ID_PHONE => Some(PAT_PHONE_CN),
-        ID_ID_CARD => Some(PAT_ID_CARD),
-        ID_BANK_CARD => Some(PAT_BANK_CARD),
-        ID_IP => Some(PAT_IPV4),
-        _ => None,
-    }
-}
-
 struct PiiRuleConfig {
     enabled: bool,
-    custom_regex: Option<Regex>,
     replacement: Option<String>,
 }
 
 impl PiiRuleConfig {
-    fn from_override(id: &str, default_pattern: &str, ov: Option<&PrivacyBuiltinOverride>) -> Self {
+    fn from_override(ov: Option<&PrivacyBuiltinOverride>) -> Self {
         let Some(ov) = ov else {
             return Self {
                 enabled: true,
-                custom_regex: None,
                 replacement: None,
             };
         };
-        let mut enabled = ov.enabled.unwrap_or(true);
+        let enabled = ov.enabled.unwrap_or(true);
         let replacement = ov.replacement.as_deref().and_then(non_empty_replacement);
-        let custom_regex = match ov.pattern.as_deref() {
-            Some(pat) if pat != default_pattern => {
-                if pat.trim().is_empty() {
-                    enabled = false;
-                    None
-                } else {
-                    match Regex::new(pat) {
-                        Ok(re) if !re.is_match("") => Some(re),
-                        Ok(_) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped overridden PII rule {id} matching empty text"
-                            );
-                            enabled = false;
-                            None
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[PrivacyFilter] Skipped invalid overridden PII rule {id}: {e}"
-                            );
-                            enabled = false;
-                            None
-                        }
-                    }
-                }
-            }
-            _ => None,
-        };
         Self {
             enabled,
-            custom_regex,
             replacement,
         }
     }
@@ -195,13 +154,11 @@ impl Default for PiiDetector {
 
 impl PiiDetector {
     pub(super) fn from_overrides(overrides: &BTreeMap<String, PrivacyBuiltinOverride>) -> Self {
-        let email = PiiRuleConfig::from_override(ID_EMAIL, PAT_EMAIL, overrides.get(ID_EMAIL));
-        let phone = PiiRuleConfig::from_override(ID_PHONE, PAT_PHONE_CN, overrides.get(ID_PHONE));
-        let id_card =
-            PiiRuleConfig::from_override(ID_ID_CARD, PAT_ID_CARD, overrides.get(ID_ID_CARD));
-        let bank_card =
-            PiiRuleConfig::from_override(ID_BANK_CARD, PAT_BANK_CARD, overrides.get(ID_BANK_CARD));
-        let ip = PiiRuleConfig::from_override(ID_IP, PAT_IPV4, overrides.get(ID_IP));
+        let email = PiiRuleConfig::from_override(overrides.get(ID_EMAIL));
+        let phone = PiiRuleConfig::from_override(overrides.get(ID_PHONE));
+        let id_card = PiiRuleConfig::from_override(overrides.get(ID_ID_CARD));
+        let bank_card = PiiRuleConfig::from_override(overrides.get(ID_BANK_CARD));
+        let ip = PiiRuleConfig::from_override(overrides.get(ID_IP));
 
         let mut custom_replacements = Vec::new();
         for rule in [&email, &phone, &id_card, &bank_card, &ip] {
@@ -263,107 +220,60 @@ impl PiiDetector {
         };
 
         // Email
-        if self.email.enabled {
+        if self.email.enabled && b.contains(&b'@') {
             let rep = self.email.replacement.as_deref();
-            if let Some(re) = &self.email.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let (s, e) = extract_custom_regex_match(&caps);
-                    push(&mut spans, s, e, Kind::Email, rep);
+            for m in RE_EMAIL.find_iter(text) {
+                let (s, e) = (m.start(), m.end());
+                // SSH 风格 URL：user@host:path —— 紧接 ":" + 非空白字符 → 视作 git@ URL
+                if e + 1 < b.len() && b[e] == b':' && b[e + 1] != b' ' && b[e + 1] != b'\t' {
+                    continue;
                 }
-            } else if b.contains(&b'@') {
-                for m in RE_EMAIL.find_iter(text) {
-                    let (s, e) = (m.start(), m.end());
-                    // SSH 风格 URL：user@host:path —— 紧接 ":" + 非空白字符 → 视作 git@ URL
-                    if e + 1 < b.len() && b[e] == b':' && b[e + 1] != b' ' && b[e + 1] != b'\t' {
-                        continue;
-                    }
-                    if is_in_ssh_command_context(text, s) {
-                        continue;
-                    }
-                    push(&mut spans, s, e, Kind::Email, rep);
+                if is_in_ssh_command_context(text, s) {
+                    continue;
                 }
+                push(&mut spans, s, e, Kind::Email, rep);
             }
         }
 
         let has_digit = b.iter().any(u8::is_ascii_digit);
 
         // Phone
-        if self.phone.enabled {
+        if self.phone.enabled && has_digit {
             let rep = self.phone.replacement.as_deref();
-            if let Some(re) = &self.phone.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let (s, e) = extract_custom_regex_match(&caps);
-                    if digit_bounded_if_digit(b, s, e) {
-                        push(&mut spans, s, e, Kind::Phone, rep);
-                    }
-                }
-            } else if has_digit {
-                for m in RE_PHONE_CN.find_iter(text) {
-                    if digit_bounded(b, m.start(), m.end()) {
-                        push(&mut spans, m.start(), m.end(), Kind::Phone, rep);
-                    }
+            for m in RE_PHONE_CN.find_iter(text) {
+                if digit_bounded(b, m.start(), m.end()) {
+                    push(&mut spans, m.start(), m.end(), Kind::Phone, rep);
                 }
             }
         }
 
         // ID Card
-        if self.id_card.enabled {
+        if self.id_card.enabled && has_digit {
             let rep = self.id_card.replacement.as_deref();
-            if let Some(re) = &self.id_card.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let (s, e) = extract_custom_regex_match(&caps);
-                    if digit_bounded_if_digit(b, s, e) {
-                        push(&mut spans, s, e, Kind::IdCard, rep);
-                    }
-                }
-            } else if has_digit {
-                for m in RE_ID_CARD.find_iter(text) {
-                    if digit_bounded(b, m.start(), m.end()) {
-                        push(&mut spans, m.start(), m.end(), Kind::IdCard, rep);
-                    }
+            for m in RE_ID_CARD.find_iter(text) {
+                if digit_bounded(b, m.start(), m.end()) {
+                    push(&mut spans, m.start(), m.end(), Kind::IdCard, rep);
                 }
             }
         }
 
         // IPv4
-        if self.ip.enabled {
+        if self.ip.enabled && has_digit && b.contains(&b'.') {
             let rep = self.ip.replacement.as_deref();
-            if let Some(re) = &self.ip.custom_regex {
-                for caps in re.captures_iter(text) {
-                    let (s, e) = extract_custom_regex_match(&caps);
-                    if ip_bounded_if_digit(b, s, e)
-                        && text
-                            .get(s..e)
-                            .is_some_and(|slice| !is_non_identifying_ip(slice))
-                    {
-                        push(&mut spans, s, e, Kind::Ip, rep);
-                    }
-                }
-            } else if has_digit && b.contains(&b'.') {
-                for m in RE_IPV4.find_iter(text) {
-                    if ip_bounded(b, m.start(), m.end()) && !is_non_identifying_ip(m.as_str()) {
-                        push(&mut spans, m.start(), m.end(), Kind::Ip, rep);
-                    }
+            for m in RE_IPV4.find_iter(text) {
+                if ip_bounded(b, m.start(), m.end()) && !is_non_identifying_ip(m.as_str()) {
+                    push(&mut spans, m.start(), m.end(), Kind::Ip, rep);
                 }
             }
         }
 
         // Bank Card
-        if self.bank_card.enabled {
+        if self.bank_card.enabled && has_digit {
             let rep = self.bank_card.replacement.as_deref();
-            if let Some(re) = &self.bank_card.custom_regex {
-                // 用户自定义了银行卡正则时，不再套用纯数字 Luhn / BIN 校验，以便匹配带连字符等格式
-                for caps in re.captures_iter(text) {
-                    let (s, e) = extract_custom_regex_match(&caps);
-                    push(&mut spans, s, e, Kind::BankCard, rep);
-                }
-            } else if has_digit {
-                for m in RE_BANK_CARD.find_iter(text) {
-                    if digit_bounded(b, m.start(), m.end())
-                        && is_bank_card(text, m.start(), m.as_str())
-                    {
-                        push(&mut spans, m.start(), m.end(), Kind::BankCard, rep);
-                    }
+            for m in RE_BANK_CARD.find_iter(text) {
+                if digit_bounded(b, m.start(), m.end()) && is_bank_card(text, m.start(), m.as_str())
+                {
+                    push(&mut spans, m.start(), m.end(), Kind::BankCard, rep);
                 }
             }
         }
@@ -379,18 +289,6 @@ pub(super) fn detect(text: &str) -> Vec<Span<'static>> {
     DEFAULT.detect(text, &super::PLACEHOLDERS_ZH)
 }
 
-/// 自定义正则匹配区间：有非空捕获组时取第一个非空捕获组，否则取整段匹配
-fn extract_custom_regex_match(caps: &regex::Captures<'_>) -> (usize, usize) {
-    let whole = caps.get(0).unwrap();
-    let m = caps
-        .iter()
-        .skip(1)
-        .flatten()
-        .find(|m| !m.is_empty())
-        .unwrap_or(whole);
-    (m.start(), m.end())
-}
-
 /// email 命中所在行（行首到命中起点）是否出现 ssh/scp/rsync 等命令前缀
 fn is_in_ssh_command_context(text: &str, email_start: usize) -> bool {
     let line_start = text[..email_start].rfind('\n').map_or(0, |i| i + 1);
@@ -403,29 +301,10 @@ fn digit_bounded(b: &[u8], start: usize, end: usize) -> bool {
     !(start > 0 && b[start - 1].is_ascii_digit() || end < b.len() && b[end].is_ascii_digit())
 }
 
-/// 自定义正则的数字边界：仅当命中边界字节本身是 ASCII 数字时才检查外侧相邻字节
-fn digit_bounded_if_digit(b: &[u8], start: usize, end: usize) -> bool {
-    if start >= end || end > b.len() {
-        return false;
-    }
-    !(start > 0 && b[start].is_ascii_digit() && b[start - 1].is_ascii_digit()
-        || end < b.len() && b[end - 1].is_ascii_digit() && b[end].is_ascii_digit())
-}
-
 /// 匹配两侧不是数字或点
 fn ip_bounded(b: &[u8], start: usize, end: usize) -> bool {
     let bad = |c: u8| c.is_ascii_digit() || c == b'.';
     !(start > 0 && bad(b[start - 1]) || end < b.len() && bad(b[end]))
-}
-
-/// 自定义 IP 正则边界：仅当命中边界字节本身是 ASCII 数字时才检查外侧相邻数字或点
-fn ip_bounded_if_digit(b: &[u8], start: usize, end: usize) -> bool {
-    if start >= end || end > b.len() {
-        return false;
-    }
-    let bad = |c: u8| c.is_ascii_digit() || c == b'.';
-    !(start > 0 && b[start].is_ascii_digit() && bad(b[start - 1])
-        || end < b.len() && b[end - 1].is_ascii_digit() && bad(b[end]))
 }
 
 /// 回环 / 未指定 / 广播地址不指向具体主机，本地开发时随处可见，不算个人信息

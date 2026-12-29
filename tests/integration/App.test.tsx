@@ -172,9 +172,21 @@ vi.mock("@/contexts/UpdateContext", () => ({
 }));
 
 // 设置页要 ThemeProvider，这里只看导航进去时发生了什么
-vi.mock("@/components/settings/SettingsPage", () => ({
-  SettingsPage: () => <div data-testid="settings-page" />,
-}));
+vi.mock("@/components/settings/SettingsPage", async () => {
+  const { useUnsavedChangesTracker } = await vi.importActual<
+    typeof import("@/lib/unsavedChanges")
+  >("@/lib/unsavedChanges");
+  const SettingsPage = ({ section }: { section: string }) => (
+    <div
+      data-testid="settings-page"
+      data-section={section}
+      {...useUnsavedChangesTracker()}
+    >
+      <input aria-label="settings-draft-field" />
+    </div>
+  );
+  return { SettingsPage };
+});
 
 vi.mock("@/components/skills/UnifiedSkillsPanel", () => ({
   // v7：Skills 的页头（添加 / 检查更新 / 存储与同步）在面板自己里面
@@ -670,6 +682,54 @@ describe("App integration with MSW", () => {
     );
     fireEvent.click(screen.getByText("cancel-delete"));
     expect(await screen.findByTestId("mcp-editor")).toBeInTheDocument();
+  }, 10_000);
+
+  it("prompts before switching settings sections or exiting settings with unsaved changes", async () => {
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    const settingsPage = await screen.findByTestId("settings-page");
+    expect(settingsPage).toHaveAttribute("data-section", "general");
+
+    fireEvent.input(screen.getByLabelText("settings-draft-field"), {
+      target: { value: "draft" },
+    });
+
+    // 切换设置分节：先确认，取消后留在原分节
+    fireEvent.click(sidebarApp("settings.sections.data"));
+    expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
+      "common.unsavedLeaveMessage",
+    );
+    fireEvent.click(screen.getByText("cancel-delete"));
+    expect(screen.getByTestId("settings-page")).toHaveAttribute(
+      "data-section",
+      "general",
+    );
+
+    // 确认放弃后才切到目标分节
+    fireEvent.click(sidebarApp("settings.sections.data"));
+    fireEvent.click(await screen.findByText("confirm-delete"));
+    expect(await screen.findByTestId("settings-page")).toHaveAttribute(
+      "data-section",
+      "data",
+    );
+
+    // 再次产生草稿后，退出设置（返回按钮）也要先确认
+    fireEvent.input(screen.getByLabelText("settings-draft-field"), {
+      target: { value: "draft-2" },
+    });
+    fireEvent.click(sidebarApp("nav.back"));
+    expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
+      "common.unsavedLeaveMessage",
+    );
+    fireEvent.click(screen.getByText("confirm-delete"));
+    expect(await screen.findByTestId("provider-list")).toBeInTheDocument();
   }, 10_000);
 
   it("shows toast when auto sync fails in background", async () => {

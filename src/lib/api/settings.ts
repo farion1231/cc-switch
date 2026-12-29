@@ -699,7 +699,6 @@ export interface PrivacyCustomRule {
 
 export interface PrivacyBuiltinOverride {
   enabled?: boolean;
-  pattern?: string;
   replacement?: string;
 }
 
@@ -715,9 +714,16 @@ export interface PrivacyBuiltinRuleInfo {
   placeholderKind: string;
 }
 
+export type PrivacyRuleErrorCode =
+  | "emptyPattern"
+  | "regexMatchesEmpty"
+  | "invalidRegex"
+  | "unknownBuiltinRule";
+
 export interface PrivacyRuleValidationError {
   ruleId: string;
   isBuiltin: boolean;
+  code: PrivacyRuleErrorCode;
   message: string;
 }
 

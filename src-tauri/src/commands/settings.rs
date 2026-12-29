@@ -1242,8 +1242,8 @@ pub async fn set_privacy_filter_config(
         return Err(format!("{}: {}", first.rule_id, first.message));
     }
     state.db.set_privacy_filter_config(&config)?;
-    if config.enabled || config.has_rule_customizations() {
-        // 规则编译有一次性耗时，开关打开或规则变更时在后台预热，不压到第一个请求上
+    if config.enabled {
+        // 规则编译有一次性耗时，仅在总开关开启时后台预热，不压到第一个请求上
         std::thread::spawn(move || {
             crate::proxy::privacy_filter::warm_up_with_config(config);
         });

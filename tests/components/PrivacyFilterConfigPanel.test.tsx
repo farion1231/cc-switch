@@ -14,6 +14,7 @@ import {
 import en from "@/i18n/locales/en.json";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
+import { discardUnsavedChanges, hasUnsavedChanges } from "@/lib/unsavedChanges";
 import type {
   PrivacyBuiltinRuleInfo,
   PrivacyFilterConfig,
@@ -77,6 +78,7 @@ describe("PrivacyFilterConfigPanel", () => {
   beforeEach(() => {
     savedConfig = null;
     setConfigSpy.mockReset();
+    discardUnsavedChanges();
 
     server.use(
       http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
@@ -114,7 +116,16 @@ describe("PrivacyFilterConfigPanel", () => {
               errors.push({
                 ruleId: rule.id,
                 isBuiltin: false,
+                code: "invalidRegex",
                 message: "unclosed character class",
+              });
+            }
+            if (rule.matchType === "regex" && rule.pattern === "a*") {
+              errors.push({
+                ruleId: rule.id,
+                isBuiltin: false,
+                code: "regexMatchesEmpty",
+                message: "Regex must not match empty text",
               });
             }
           }
@@ -206,11 +217,62 @@ describe("PrivacyFilterConfigPanel", () => {
     await user.type(regexInput, "[[bad");
 
     await waitFor(() => {
-      expect(screen.getByText(/unclosed character class/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /invalid regular expression: unclosed character class/i,
+        ),
+      ).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: /^save$/i }));
     expect(setConfigSpy).not.toHaveBeenCalled();
+
+    // Empty-matching regex renders localized error by code
+    await user.clear(regexInput);
+    await user.type(regexInput, "a*");
+    await waitFor(() => {
+      expect(
+        screen.getByText(/regular expression must not match empty text/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("does not mark unsaved changes for search/preview and marks on first edit", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(
+      await screen.findByRole("button", { name: /manage rules/i }),
+    ).toBeInTheDocument();
+    // Modal is not mounted while closed
+    expect(
+      screen.queryByRole("heading", { name: /privacy filter rules/i }),
+    ).not.toBeInTheDocument();
+    expect(hasUnsavedChanges()).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /manage rules/i }));
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // Typing in sample preview must not mark dirty
+    await user.type(screen.getByLabelText(/sample input/i), "hello world");
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // Switching tabs, searching, filtering, and expanding read-only regex must not mark dirty
+    await user.click(screen.getByRole("tab", { name: /built-in rules/i }));
+    expect(hasUnsavedChanges()).toBe(false);
+
+    const searchInput = screen.getByPlaceholderText(/search built-in rules/i);
+    await user.type(searchInput, "email");
+    await user.click(screen.getByRole("button", { name: /clear search/i }));
+    await user.click(screen.getByRole("button", { name: /^personal data$/i }));
+    const editButtons = screen.getAllByRole("button", { name: /edit rule/i });
+    await user.click(editButtons[0]);
+    expect(hasUnsavedChanges()).toBe(false);
+
+    // First actual edit (toggling a built-in rule) marks dirty immediately
+    const emailSwitch = screen.getByRole("switch", { name: "Email address" });
+    await user.click(emailSwitch);
+    expect(hasUnsavedChanges()).toBe(true);
   });
 
   it("browses, modifies, resets built-in rules, and confirms discard on dirty close", async () => {
