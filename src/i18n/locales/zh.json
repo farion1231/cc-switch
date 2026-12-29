@@ -3344,7 +3344,7 @@
       "baseUrlInvalid": "API 端点不是有效的 URL",
       "models": "模型列表",
       "addModel": "添加模型",
-      "noModels": "暂无模型配置。切换到此供应商时将不会更新默认模型。",
+      "noModels": "暂无模型配置。设为默认时不会更新默认模型。",
       "modelId": "模型 ID",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "显示名称",

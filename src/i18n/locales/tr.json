@@ -3277,7 +3277,7 @@
       "baseUrlInvalid": "API uç noktası geçerli bir URL değil",
       "models": "Modeller",
       "addModel": "Model ekle",
-      "noModels": "Yapılandırılmış model yok. Bu sağlayıcıya geçmek varsayılan modeli değiştirmez.",
+      "noModels": "Yapılandırılmış model yok. Varsayılan yapmak varsayılan modeli değiştirmez.",
       "modelId": "Model Kimliği",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Görünen ad",

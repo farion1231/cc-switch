@@ -3344,7 +3344,7 @@
       "baseUrlInvalid": "API 엔드포인트는 유효한 URL이 아닙니다.",
       "models": "모델 목록",
       "addModel": "모델 추가",
-      "noModels": "설정된 모델이 없습니다. 이 공급자로 전환해도 기본 모델은 변경되지 않습니다.",
+      "noModels": "설정된 모델이 없습니다. 기본값으로 설정해도 기본 모델은 변경되지 않습니다.",
       "modelId": "모델 ID",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "표시 이름",

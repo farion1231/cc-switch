@@ -3344,7 +3344,7 @@
       "baseUrlInvalid": "Der API-Endpunkt ist keine gültige URL",
       "models": "Modelle",
       "addModel": "Modell hinzufügen",
-      "noModels": "Keine Modelle konfiguriert. Der Wechsel zu diesem Anbieter ändert das Standardmodell nicht.",
+      "noModels": "Keine Modelle konfiguriert. „Als Standard festlegen“ ändert das Standardmodell dann nicht.",
       "modelId": "Modell-ID",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Anzeigename",

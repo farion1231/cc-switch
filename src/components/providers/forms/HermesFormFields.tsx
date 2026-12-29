@@ -322,7 +322,7 @@ export function HermesFormFields({
         {models.length === 0 ? (
           <p className="text-sm text-fg-2 py-2">
             {t("hermes.form.noModels", {
-              defaultValue: "暂无模型配置。切换到此供应商时将无默认模型。",
+              defaultValue: "暂无模型配置。设为默认时不会更新默认模型。",
             })}
           </p>
         ) : (

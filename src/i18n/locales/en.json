@@ -3344,7 +3344,7 @@
       "baseUrlInvalid": "API endpoint is not a valid URL",
       "models": "Models",
       "addModel": "Add model",
-      "noModels": "No models configured. Switching to this provider won't change the default model.",
+      "noModels": "No models configured. Setting this provider as default won't change the default model.",
       "modelId": "Model ID",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "Display name",

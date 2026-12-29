@@ -3344,7 +3344,7 @@
       "baseUrlInvalid": "API エンドポイントは有効な URL ではありません",
       "models": "モデル一覧",
       "addModel": "モデルを追加",
-      "noModels": "モデル未設定。このプロバイダーに切り替えてもデフォルトモデルは更新されません。",
+      "noModels": "モデル未設定。デフォルトに設定してもデフォルトモデルは更新されません。",
       "modelId": "モデル ID",
       "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "表示名",
