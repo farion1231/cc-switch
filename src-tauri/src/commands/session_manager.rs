@@ -29,7 +29,7 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
 pub async fn list_persisted_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         session_manager::meta::read_sessions(&session_manager::meta::MetaFilter::default())
-            .map(|list| session_manager::without_disabled(list.sessions))
+            .map(|list| list.sessions)
             .map_err(|e| e.to_string())
     })
     .await

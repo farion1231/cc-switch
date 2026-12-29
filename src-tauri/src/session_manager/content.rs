@@ -80,6 +80,9 @@ impl ValidatedSource {
 
 /// 校验 `sourcePath` 归属，见模块文档。
 pub fn validate_source(provider_id: &str, source_path: &str) -> Result<ValidatedSource, String> {
+    if !super::provider_enabled(provider_id) {
+        return Err(format!("Session provider {provider_id} is not enabled"));
+    }
     let location = match provider_id {
         "mcode" => {
             let id = source_path

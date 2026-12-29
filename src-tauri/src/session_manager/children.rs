@@ -52,6 +52,9 @@ pub(crate) fn transcript_path(
     parent_path: &str,
     agent: &str,
 ) -> Option<PathBuf> {
+    if !super::provider_enabled(provider_id) {
+        return None;
+    }
     match provider_id {
         "claude" => claude::subagent_transcript_path(Path::new(parent_path), agent),
         "codex" => codex::subagent_rollout_path(Path::new(parent_path), agent),

@@ -22,6 +22,7 @@ use super::{Env, IdGroupCounts};
 pub(crate) fn run(args: &ListArgs, env: &Env<'_>) -> Result<ListOut, CliError> {
     let filter = meta_filter(&args.filters, args.limit, args.offset);
     let listed = if args.refresh {
+        super::super::search::check_index_format()?;
         refresh(&filter, env)?
     } else {
         read_or_scan(&filter, env)?
@@ -207,15 +208,13 @@ fn list_out(Listed { list, groups }: Listed) -> ListOut {
 /// 按活跃时间降序（都没有的排最后），再按来源、会话 id、来源路径排，截断到 `limit`。
 pub(super) fn filter_scan(scan: SessionScan, filter: &MetaFilter, scanned_at: i64) -> MetaList {
     let base = filter.project_dir.as_deref().map(meta::project_dir_base);
+    let providers = super::super::visible_providers(filter.providers.as_deref());
     let mut sessions: Vec<SessionMeta> = scan
         .sessions
         .into_iter()
         .filter(|session| {
             let active = session.last_active_at.or(session.created_at);
-            filter
-                .providers
-                .as_ref()
-                .is_none_or(|providers| providers.contains(&session.provider_id))
+            providers.contains(&session.provider_id)
                 && filter
                     .session_id
                     .as_deref()

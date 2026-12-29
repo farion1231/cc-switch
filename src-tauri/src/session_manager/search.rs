@@ -3268,14 +3268,17 @@ fn release_idle_connection_in(
 /// 只读预检当前索引库的格式版本：库文件存在且版本高于本程序时返回 [`IndexError::Newer`]，
 /// 其余情况返回 `Ok(())`。供 `sync_session_index` 入口立即向前端汇报高版本库。
 pub fn check_index_format() -> Result<(), IndexError> {
-    let path = index_path();
+    check_index_format_at(&index_path())
+}
+
+fn check_index_format_at(path: &Path) -> Result<(), IndexError> {
     if !path.exists() {
         return Ok(());
     }
     let _lifetime = INDEX_LIFETIME
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let found = SessionIndex::open_reader(&path).and_then(|index| format_version(&index.conn));
+    let found = SessionIndex::open_reader(path).and_then(|index| format_version(&index.conn));
     if let Ok(found) = found {
         refuse_newer(found)?;
     }
@@ -3473,7 +3476,7 @@ pub fn try_search(
     request: SearchRequest,
 ) -> Result<ContentSearchResult, IndexError> {
     let filter = SearchFilter {
-        providers,
+        providers: Some(super::visible_providers(providers.as_deref())),
         ..SearchFilter::default()
     };
     app_search(
@@ -3499,17 +3502,18 @@ pub fn try_search(
 #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn search_filtered(
     query: &str,
-    filter: &SearchFilter,
+    mut filter: SearchFilter,
     limit: usize,
     access: Access,
 ) -> Result<FilteredSearchResult, IndexError> {
+    filter.providers = Some(super::visible_providers(filter.providers.as_deref()));
     search_filtered_in(
         &INDEX,
         &index_path(),
         enabled,
         access,
         query,
-        filter,
+        &filter,
         limit,
         &SearchTask::default(),
     )
@@ -3797,7 +3801,7 @@ fn run_sync(on_status: &dyn Fn(IndexStatus)) -> SyncOutcome {
     let interrupts = Interrupts::new(&path, !super::ownership::is_app(), None);
     run_leased(&index_lock::lock_path(&path), SYNC_LEASE_WAIT, || {
         // 格式版本更高时 sync_round 已记日志；GUI 这边没有别的可做
-        let _ = sync_round(on_status, &interrupts);
+        let _ = sync_round(on_status, &interrupts, super::scan_for_index);
     })
 }
 
@@ -3933,8 +3937,9 @@ impl Interrupts {
 /// [`IndexError::Disabled`]，格式版本更高时报 [`IndexError::Newer`]，本进程已有一轮同步在跑时报
 /// [`IndexError::Busy`]。
 #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub fn sync_blocking(
+pub(super) fn sync_blocking(
     _grant: &super::ownership::WriteGrant,
+    scan: super::SessionScan,
     deadline: Option<Instant>,
 ) -> Result<SyncReport, IndexError> {
     if !enabled() {
@@ -3948,7 +3953,7 @@ pub fn sync_blocking(
     let mut report = None;
     // 租约已由 grant 持有，这里只是共用，不等待
     let outcome = run_leased(&index_lock::lock_path(&path), Duration::ZERO, || {
-        report = Some(sync_round(&|_| {}, &interrupts));
+        report = Some(sync_round(&|_| {}, &interrupts, || scan));
     });
     RUNNING.store(false, Ordering::SeqCst);
     release_idle_connection();
@@ -3963,10 +3968,11 @@ pub fn sync_blocking(
 fn sync_round(
     on_status: &dyn Fn(IndexStatus),
     interrupts: &Interrupts,
+    scan: impl FnOnce() -> super::SessionScan,
 ) -> Result<SyncReport, IndexError> {
     let path = index_path();
     let (scan, children) = match scan_unless_newer(&path, || {
-        let scan = super::scan_for_index();
+        let scan = scan();
         // 子来源（子代理转录）由同步自己找，不进扫描结果（spec「设计 3」）
         let children = super::children::discover(&scan.sessions);
         (scan, children)
@@ -3978,11 +3984,12 @@ fn sync_round(
             return Err(error);
         }
     };
+    let revision = scan.revision;
     let mut revisions = super::search_revision::SqliteRevisions::default();
-    sync_round_in(
+    let report = sync_round_in(
         &INDEX,
         &path,
-        &enabled,
+        &|| revision.is_current() && enabled(),
         scan,
         children,
         ParseLimits::for_this_machine(),
@@ -3992,21 +3999,17 @@ fn sync_round(
         &mut write_source_rows,
         &mut || interrupts.check(),
         &|status| set_status(status, on_status),
-    )
+    );
+    if !revision.is_current() && enabled() {
+        RERUN.store(true, Ordering::SeqCst);
+    }
+    report
 }
 
 /// 库的格式版本更高时报 [`IndexError::Newer`]，不调用 `scan`：扫描要遍历全部来源的目录，而这一轮
 /// 注定写不进去。库不存在、读不出版本（如已损坏）时照常扫描，由同步本身处理。
 fn scan_unless_newer<T>(path: &Path, scan: impl FnOnce() -> T) -> Result<T, IndexError> {
-    if path.exists() {
-        let _lifetime = INDEX_LIFETIME
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let found = SessionIndex::open_reader(path).and_then(|index| format_version(&index.conn));
-        if let Ok(found) = found {
-            refuse_newer(found)?;
-        }
-    }
+    check_index_format_at(path)?;
     Ok(scan())
 }
 
@@ -8377,6 +8380,7 @@ mod tests {
                 })
                 .collect(),
             complete_providers: HashSet::new(),
+            ..Default::default()
         }
     }
 
@@ -10354,6 +10358,7 @@ mod tests {
                 })
                 .collect(),
             complete_providers: HashSet::from(["claude".to_string()]),
+            ..Default::default()
         }
     }
 

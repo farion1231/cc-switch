@@ -440,6 +440,7 @@ impl Fixture {
                 .filter(|provider| all_complete || *provider != INCOMPLETE)
                 .map(str::to_string)
                 .collect(),
+            ..SessionScan::default()
         }
     }
 
@@ -946,6 +947,57 @@ fn internal_errors_exit_1() {
 
 #[test]
 #[serial]
+fn stored_sessions_follow_app_and_feature_scope_without_losing_data() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    let source = fx.session_path("alpha");
+    let check_hidden = || {
+        for args in [
+            &["list"][..],
+            &["list", "--provider", "claude"],
+            &["list", "--refresh"],
+        ] {
+            assert_eq!(fx.run(args).json()["total"], 0, "{args:?}");
+        }
+        let found = fx.run(&["search", "rollout", "--no-sync"]).json();
+        assert_eq!(found["totalSessions"], 0);
+        assert_eq!(found["totalMatches"], 0);
+        fx.run(&["show", "--session", "alpha"])
+            .assert_error("not_found", 4);
+        fx.run(&[
+            "show",
+            "--provider",
+            "claude",
+            "--source",
+            source.to_str().unwrap(),
+        ])
+        .assert_error("not_found", 4);
+    };
+    {
+        let _apps = crate::scope::enable_only_for_test(&[crate::app_config::AppType::Codex]);
+        check_hidden();
+        fx.write_heartbeat();
+        assert_eq!(fx.run(&["list", "--refresh"]).json()["total"], 0);
+        fx.clear_heartbeat();
+    }
+    {
+        let _off = crate::scope::disable_features_for_test(&[crate::scope::Feature::Sessions]);
+        check_hidden();
+    }
+    assert_eq!(fx.run(&["list"]).json()["total"], 3);
+    assert_eq!(
+        fx.run(&["search", "rollout", "--no-sync"]).json()["totalSessions"],
+        3
+    );
+    fx.set_enabled(false);
+    assert_eq!(fx.run(&["show", "--session", "alpha"]).code, 0);
+}
+
+#[test]
+#[serial]
 fn search_with_the_switch_off_exits_3_without_syncing() {
     if skip() {
         return;
@@ -1025,6 +1077,7 @@ fn a_newer_index_format_exits_6_and_is_left_alone() {
     let before = std::fs::read(fx.index_path()).unwrap();
 
     // 刚同步过，但格式版本不同不算新鲜：照原流程报 index_newer
+    let scans = fx.scans.get();
     let run = fx.run(&["search", "rollout"]);
     run.assert_error("index_newer", 6);
     fx.assert_golden("error_index_newer.json", &run);
@@ -1037,6 +1090,7 @@ fn a_newer_index_format_exits_6_and_is_left_alone() {
     for args in cases {
         fx.run(args).assert_error("index_newer", 6);
     }
+    assert_eq!(fx.scans.get(), scans);
     assert_eq!(std::fs::read(fx.index_path()).unwrap(), before);
 }
 

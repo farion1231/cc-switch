@@ -7,7 +7,7 @@
 //!   `children::transcript_path` 得到这份子代理转录的路径（找不到报 `not_found`），读它而不是
 //!   父会话文件。`session` 仍是父会话，顶层回显 `agent`；子代理转录没有工具行。
 //! - 来源先经 `content::validate_source` 校验，不通过一律报 `not_found`，消息里不带校验细节；
-//!   通过后经 `load_transcript` 直接解析会话文件。不读正文索引、不写库、不看正文开关，
+//!   通过后经 `load_validated` 直接解析会话文件。不读正文索引、不写库、不看正文开关，
 //!   GUI 在运行时也照常工作。
 //! - 可见消息与正文索引的收录范围用的是同一个判断（`search::visible_message`）：用户与 Agent
 //!   的 Text 块，跳过注入内容。`--tools` 时只有工具行的消息也可见；工具行由正文索引同一个函数
@@ -33,7 +33,7 @@ use super::super::search::{
     first_match_char_offset, visible_message, IndexError, MessageRow, SearchScope,
 };
 use super::super::tool_rows::tool_rows_with_source;
-use super::super::{content, load_transcript, SessionMeta};
+use super::super::{content, load_validated, SessionMeta};
 use super::args::{ShowArgs, ShowSelect, ShowTarget};
 use super::list::{self, IdGroups};
 use super::output::{
@@ -62,9 +62,9 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
             "no readable session source for provider `{provider_id}` with the given source path"
         )));
     };
-    let loaded = load_transcript(&provider_id, &source_path)
+    let (transcript, _) = load_validated(&validated)
         .map_err(|error| CliError::internal(format!("failed to read the session: {error}")))?;
-    let messages = &loaded.transcript.messages;
+    let messages = &transcript.messages;
     // 子代理转录只有正文（spec「设计 1」）
     let main_source = args.agent.is_none();
     let mut units = units(

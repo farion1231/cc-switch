@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use super::super::meta;
 use super::super::ownership::{self, ReadOnlyReason, WriteDecision, WriteGrant};
-use super::super::search::{self, IndexError, SyncEnd, SyncReport};
+use super::super::search::{self, IndexError, SyncEnd};
 use super::super::SessionScan;
 use super::output::{CliError, ContentOut, SyncOut};
 use super::Env;
@@ -28,7 +28,7 @@ pub(crate) fn run(env: &Env<'_>) -> Result<SyncOut, CliError> {
     };
     let recorded = scan_and_record(env, &grant)?;
     let content = if search::enabled() {
-        let report = sync_content(&grant, recorded.scan, None)?;
+        let report = search::sync_blocking(&grant, recorded.scan, None)?;
         match report.end {
             SyncEnd::Completed => ContentOut {
                 status: "synced",
@@ -105,14 +105,4 @@ pub(super) fn incomplete_providers(complete: &HashSet<String>) -> Vec<String> {
         .filter(|provider| !complete.contains(*provider))
         .map(str::to_string)
         .collect()
-}
-
-/// 用这份扫描做一轮正文增量同步（共用 `grant` 的租约），到 `deadline` 时在来源之间停下。
-pub(super) fn sync_content(
-    grant: &WriteGrant,
-    scan: SessionScan,
-    deadline: Option<Instant>,
-) -> Result<SyncReport, IndexError> {
-    super::super::offer_scan_to_index(scan);
-    search::sync_blocking(grant, deadline)
 }

@@ -107,10 +107,14 @@ pub(super) fn meta_table() -> &'static KnownTable {
         .expect("session_meta is a known table")
 }
 
-/// 读持久化的会话列表（只读连接，不看开关，不创建库文件）。库文件不存在、或还没有
+/// 读启用来源的持久化会话列表（只读连接，不依赖正文搜索开关）。库文件不存在、或还没有
 /// `session_meta` 表时返回空列表；格式版本更高时返回 [`IndexError::Newer`]。
 pub fn read_sessions(filter: &MetaFilter) -> Result<MetaList, IndexError> {
-    read_sessions_at(&search::index_path(), filter)
+    let filter = MetaFilter {
+        providers: Some(super::visible_providers(filter.providers.as_deref())),
+        ..filter.clone()
+    };
+    read_sessions_at(&search::index_path(), &filter)
 }
 
 /// [`read_sessions`] 的实现，路径可替换。计数、列表与快照时间在同一个读事务里取。
@@ -476,7 +480,7 @@ pub(super) fn record_snapshot_in(
     access: Access,
     scanned_at: i64,
 ) -> Result<bool, IndexError> {
-    if access == Access::ReadOnly {
+    if access == Access::ReadOnly || !scan.revision.is_current() {
         return Ok(false);
     }
     // 列表指纹在事务外取：stat 不占写锁，重试时也不必重做
@@ -487,12 +491,15 @@ pub(super) fn record_snapshot_in(
         access,
         || Ok(()),
         |index| {
+            if !scan.revision.is_current() {
+                return Ok(false);
+            }
             index.idempotent_write(|conn| {
                 write_snapshot(conn, &rows, &scan.complete_providers, scanned_at)
-            })
+            })?;
+            Ok(true)
         },
-    )?;
-    Ok(true)
+    )
 }
 
 /// 快照里的一行：会话本身、存进主键的来源路径（`None` 存 `''`）、列表指纹
@@ -658,6 +665,7 @@ mod tests {
         SessionScan {
             sessions,
             complete_providers: complete.iter().map(|p| p.to_string()).collect(),
+            ..SessionScan::default()
         }
     }
 

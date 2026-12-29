@@ -47,7 +47,7 @@ use super::output::{
     CliError, HitOut, LevelsOut, SearchHead, SearchOut, SearchTail, SyncState,
     SHORT_ASCII_TOOL_MESSAGE,
 };
-use super::sync::{scan_and_record, sync_content};
+use super::sync::scan_and_record;
 use super::Env;
 
 /// 没有当场同步时，`syncedAt` 距今超过这么久就标 `stale`
@@ -88,7 +88,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
     } else {
         sync_before_search(args.sync_timeout, env)?
     };
-    let found = search::search_filtered(&args.query, &filter, args.limit, Access::ReadOnly)?;
+    let found = search::search_filtered(&args.query, filter, args.limit, Access::ReadOnly)?;
     let Some(synced_at) = found.synced_at else {
         return Err(CliError::not_built());
     };
@@ -181,7 +181,7 @@ fn sync_before_search(timeout: Duration, env: &Env<'_>) -> Result<SyncState, Cli
         return Ok(SyncState::TimedOut);
     }
     let recorded = scan_and_record(env, &grant)?;
-    let state = match sync_content(&grant, recorded.scan, deadline) {
+    let state = match search::sync_blocking(&grant, recorded.scan, deadline) {
         Ok(report) => match report.end {
             SyncEnd::Completed => SyncState::Completed,
             SyncEnd::TimedOut => SyncState::TimedOut,

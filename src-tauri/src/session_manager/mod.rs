@@ -20,6 +20,7 @@ use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -118,21 +119,37 @@ fn take_recent_scan(
 ) -> Option<SessionScan> {
     slot.lock_recover()
         .take()
-        .filter(|(created, _)| now.saturating_duration_since(*created) <= SCAN_REUSE_WINDOW)
+        .filter(|(created, scan)| {
+            scan.revision.is_current()
+                && now.saturating_duration_since(*created) <= SCAN_REUSE_WINDOW
+        })
         .map(|(_, scan)| scan)
 }
 
-#[derive(Clone)]
+// 删除会使之前开始的扫描过期，包括仍在排队的快照、可复用的列表和正在解析的正文。
+// 在写连接锁内复查，保证旧写入要么先于删除完成，要么不再落库。
+static DELETIONS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct ScanRevision(usize);
+
+impl Default for ScanRevision {
+    fn default() -> Self {
+        Self(DELETIONS.load(Ordering::Acquire))
+    }
+}
+
+impl ScanRevision {
+    fn is_current(self) -> bool {
+        self.0 == DELETIONS.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct SessionScan {
     pub sessions: Vec<SessionMeta>,
     pub complete_providers: HashSet<String>,
-}
-
-/// 交给下一次正文同步复用的扫描结果（见 [`scan_for_index`]）。CLI 自己扫描、写完元数据快照
-/// 之后调用，紧接着的同步就不再扫描一遍，也不会再以 GUI 的写入权写一次快照。
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-fn offer_scan_to_index(scan: SessionScan) {
-    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+    revision: ScanRevision,
 }
 
 type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
@@ -169,8 +186,7 @@ fn scanners() -> [(&'static str, Scanner); 19] {
 pub(crate) fn provider_enabled(provider: &str) -> bool {
     provider
         .parse::<crate::app_config::AppType>()
-        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
-        .unwrap_or(true)
+        .is_ok_and(|app| crate::scope::Feature::Sessions.enabled_for(&app))
 }
 
 /// 会参与完整扫描的来源 id（与 [`scan_sessions_with_status`] 同一张表、同样跳过停用的应用）。
@@ -182,18 +198,17 @@ pub(crate) fn scanned_providers() -> impl Iterator<Item = &'static str> {
         .filter(|provider| provider_enabled(provider))
 }
 
-/// 去掉停用应用的会话：持久化的列表里还留着它们，会话页冷启动占位时不显示。
-pub(crate) fn without_disabled(mut sessions: Vec<SessionMeta>) -> Vec<SessionMeta> {
-    sessions.retain(|session| provider_enabled(&session.provider_id));
-    sessions
+/// 停用的会话仍保存在库中。先取请求范围与启用来源的交集，再计数、排序和分页。
+fn visible_providers(requested: Option<&[String]>) -> Vec<String> {
+    scanned_providers()
+        .filter(|id| requested.is_none_or(|ids| ids.iter().any(|item| item == id)))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
-    let mut scan = SessionScan {
-        sessions: Vec::new(),
-        complete_providers: HashSet::new(),
-    };
+    let mut scan = SessionScan::default();
     std::thread::scope(|scope| {
         // 启用名单在当前线程上先筛好，再开扫描线程
         let handles: Vec<_> = scanners()
@@ -282,16 +297,22 @@ pub struct LoadedTranscript {
 pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTranscript, String> {
     let started = Instant::now();
     let source = content::validate_source(provider_id, source_path)?;
-    let fingerprint = cache::source_fingerprint(&source)
-        .map_err(|e| format!("Failed to read session source: {e}"))?;
-    let key = (source.provider_id.clone(), source.raw.clone());
-    let (transcript, cached) = cache::global().get_or_load(key, fingerprint, || {
-        load_messages(&source.provider_id, &source.load_path()).map(cache::Transcript::new)
-    })?;
+    let (transcript, cached) = load_validated(&source)?;
     Ok(LoadedTranscript {
         transcript,
         cached,
         parse_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+fn load_validated(
+    source: &content::ValidatedSource,
+) -> Result<(Arc<cache::Transcript>, bool), String> {
+    let fingerprint = cache::source_fingerprint(source)
+        .map_err(|e| format!("Failed to read session source: {e}"))?;
+    let key = (source.provider_id.clone(), source.raw.clone());
+    cache::global().get_or_load(key, fingerprint, || {
+        load_messages(&source.provider_id, &source.load_path()).map(cache::Transcript::new)
     })
 }
 
@@ -308,6 +329,7 @@ pub fn delete_session(
     }
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
+        DELETIONS.fetch_add(1, Ordering::Release);
         cache::global().remove(provider_id, source_path);
         search::forget_source(provider_id, source_path);
         meta::forget_session(provider_id, session_id, source_path);
@@ -489,20 +511,6 @@ mod tests {
     use crate::app_config::AppType;
     use tempfile::tempdir;
 
-    fn meta_of(provider: &str) -> SessionMeta {
-        SessionMeta {
-            provider_id: provider.into(),
-            session_id: "s1".into(),
-            title: None,
-            summary: None,
-            project_dir: None,
-            created_at: None,
-            last_active_at: None,
-            source_path: None,
-            resume_command: None,
-        }
-    }
-
     #[test]
     fn disabled_apps_are_not_scanned_and_their_sessions_cannot_be_deleted() {
         // 每个扫描器的来源 ID 都得是应用 ID，否则按启用过滤会悄悄放过它
@@ -513,10 +521,13 @@ mod tests {
 
         let _scope = crate::scope::enable_only_for_test(&[AppType::Codex]);
         assert_eq!(scanned_providers().collect::<Vec<_>>(), ["codex"]);
-        // 快照里停用应用的会话留着，但不拿来占位显示
-        let kept = without_disabled(vec![meta_of("claude"), meta_of("codex")]);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].provider_id, "codex");
+        assert_eq!(visible_providers(None), ["codex"]);
+        assert!(visible_providers(Some(&[])).is_empty());
+        assert!(visible_providers(Some(&["claude".into()])).is_empty());
+        assert_eq!(
+            visible_providers(Some(&["claude".into(), "codex".into()])),
+            ["codex"]
+        );
 
         // 停用的应用在动任何文件之前就拒绝：这个路径并不存在，放行的话报的是别的错
         let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
@@ -544,6 +555,7 @@ mod tests {
                 // Claude failed; Codex really has no sessions. These flags must
                 // survive reuse so only Codex's old index is eligible for pruning.
                 complete_providers: HashSet::from(["codex".into()]),
+                ..SessionScan::default()
             },
         )));
         let scan = take_recent_scan(&slot, now).unwrap();
@@ -556,6 +568,53 @@ mod tests {
             take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()
         );
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn late_scan_cannot_restore_a_deleted_session_or_overwrite_its_replacement() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = crate::test_support::TestHome::new();
+        let _apps = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        let dir = home.path().join(".claude/projects/delayed");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("delayed.jsonl");
+        let write = |text: &str| {
+            let record = serde_json::json!({"type":"user","uuid":"u1","sessionId":"delayed",
+                "timestamp":"2026-06-15T04:00:00Z","message":{"role":"user","content":text}});
+            std::fs::write(&file, format!("{record}\n")).unwrap();
+        };
+        let persisted = || {
+            meta::read_sessions(&meta::MetaFilter::default())
+                .unwrap()
+                .sessions
+        };
+
+        write("old session");
+        let old = scan_and_record();
+        let row = &old.sessions[0];
+        assert_eq!(persisted(), old.sessions);
+        assert!(delete_session(
+            "claude",
+            &row.session_id,
+            row.source_path.as_deref().unwrap()
+        )
+        .unwrap());
+
+        // 模拟扫描已返回、后台快照在删除之后才拿到写锁。正文同步也不能复用这份扫描。
+        meta::record_app_snapshot(&old);
+        assert!(persisted().is_empty());
+        let now = Instant::now();
+        assert!(take_recent_scan(&Mutex::new(Some((now, old.clone()))), now).is_none());
+
+        write("replacement with a different title");
+        let fresh = scan_and_record();
+        assert_eq!(fresh.sessions.len(), 1);
+        assert_ne!(old.sessions, fresh.sessions);
+        meta::record_app_snapshot(&old);
+        assert_eq!(persisted(), fresh.sessions);
     }
 
     #[test]
@@ -575,6 +634,7 @@ mod tests {
                 resume_command: None,
             }],
             complete_providers: HashSet::from(["codex".into()]),
+            ..SessionScan::default()
         };
         // 写入者开始写后卡住，直到测试放行
         let (started_tx, started_rx) = mpsc::channel();
