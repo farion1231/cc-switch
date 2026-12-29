@@ -1516,6 +1516,44 @@ describe("AppsPage visibility column", () => {
     );
   });
 
+  it("shows Grok Build under installed when only Grok Build Desktop is detected and refreshes status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("grok");
+    mocks.grokBuildDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "3.33.38",
+      installPath: "D:\\GrokBuild\\Cursor.exe",
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("grokbuild");
+    const subRow = document.querySelector(
+      '[data-tool-row="grokbuild"] [data-desktop-subrow="grokbuild"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(within(subRow).getByText("Grok Build Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("3.33.38")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("D:\\GrokBuild\\Cursor.exe"),
+    ).toBeInTheDocument();
+    expect(
+      within(subRow).getByRole("button", { name: "Grok Build Desktop" }),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getGrokBuildDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getGrokBuildDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
   it.each([false, true])(
     "shows Desktop under an installed DeepSeek Harness CLI only when Desktop is installed (%s)",
     async (desktopInstalled) => {

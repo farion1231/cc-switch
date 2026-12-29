@@ -13,6 +13,7 @@ mod copilot_commands;
 mod deeplink_import;
 mod dsh_commands;
 mod golden;
+mod grok_desktop_usage;
 mod hermes_roundtrip;
 mod import_export_sync;
 mod kimi_commands;

@@ -28,6 +28,9 @@ mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;
 mod grok_config;
+pub mod grok_desktop;
+pub mod grok_desktop_byok;
+mod grok_desktop_usage;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
@@ -1215,6 +1218,13 @@ pub fn run() {
                 let manager = WorkBuddyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::WorkBuddyAccountState(Arc::new(manager)));
             }
+            // Grok Build Desktop 官方账号（授权中心收录、切换 Desktop state.vscdb 登录快照）
+            {
+                use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccountManager;
+                let manager =
+                    GrokBuildDesktopAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::GrokBuildDesktopAccountState(Arc::new(manager)));
+            }
             // CodeBuddy 官方账号（授权中心收录、切 CodeBuddy 的全局登录）
             {
                 use crate::services::codebuddy_account::CodebuddyAccountManager;
@@ -1373,6 +1383,7 @@ pub fn run() {
                 // Session log usage sync: 启动时同步一次，之后每 10 分钟兜底一次（防 CLI 清理旧会话
                 // 文件前漏导入）；用量页打开时由前端按所选间隔加扫
                 let db_for_session_sync = state.db.clone();
+                tauri::async_runtime::spawn_blocking(grok_desktop_usage::reconcile_logged);
                 tauri::async_runtime::spawn(async move {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 10 * 60;
 
@@ -1500,12 +1511,14 @@ pub fn run() {
             commands::update_provider,
             commands::get_provider_editor_view,
             commands::delete_provider,
+            commands::retry_grok_desktop_sync,
             commands::add_provider_to_live_config,
             commands::remove_provider_from_live_config,
             commands::switch_provider,
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_grokbuild_desktop_status,
             commands::get_dsh_desktop_status,
             commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
@@ -1780,6 +1793,8 @@ pub fn run() {
             commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
+            commands::get_grok_desktop_usage_status,
+            commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
             commands::fetch_exchange_rates,
@@ -1885,6 +1900,10 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::grokbuild_desktop_account_live_state,
+            commands::grokbuild_desktop_account_import_current,
+            commands::grokbuild_desktop_account_prepare_new_login,
+            commands::grokbuild_desktop_account_open_app,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,

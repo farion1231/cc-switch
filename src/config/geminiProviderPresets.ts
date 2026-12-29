@@ -301,6 +301,28 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "modelgo",
   },
   {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：Gemini CLI 用根地址，/v1beta 用假 Key 探测为 401、编造路径 404。模型市场未登录时
+    // 能看到的 Gemini 4 只有 Argon（wahoai.com/market，2026-12-28），所以不写 agyModels，由 agy 向上游取；
+    // 未用真 Key 验证
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://www.wahoai.com",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-4-argon",
+      },
+    },
+    baseURL: "https://www.wahoai.com",
+    model: "gemini-4-argon",
+    description: "WahoAI",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",

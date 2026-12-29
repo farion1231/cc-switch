@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="WahoAI"><title>WahoAI</title>
+<defs>
+<linearGradient id="wah-body" x1="12" y1="25" x2="126" y2="111" gradientUnits="userSpaceOnUse"> <stop offset="0" stop-color="#49EFFF"/> <stop offset="0.5" stop-color="#1194FF"/> <stop offset="1" stop-color="#263CE6"/> </linearGradient>
+</defs>
+<g transform="translate(64 64) scale(0.984) translate(-66 -69)"><path d="M17.7 70.7C44.1 31.7 83.1 28.7 126.5 58.4C90.6 91.7 49.9 98.6 17.7 70.7Z" fill="url(#wah-body)"/>
+<path d="M18 70.7L5.6 52C4.3 50 6.4 47.5 8.6 48.4L35.8 59.1C30.1 62.5 24.2 66.4 18 70.7Z" fill="#61F4FF"/>
+<path d="M18 70.7L6.6 94.4C5.6 96.5 8.1 98.6 10.1 97.4L35.5 81.9C28.8 78.7 22.9 75 18 70.7Z" fill="#2850F2"/>
+<path d="M65 45.6C80.5 37.7 99 41.1 119.9 58.5C98.1 61.8 79.7 61.3 65 45.6Z" fill="#7BFAFF" fill-opacity="0.34"/>
+<path d="M42.6 72.3C63.6 57.2 88.3 54.5 119.2 59.2" stroke="white" stroke-opacity="0.72" stroke-width="6.7" stroke-linecap="round"/>
+<path d="M44.6 86.6C61.7 92.8 82.1 89.8 104.9 77" stroke="#91FAFF" stroke-width="5.4" stroke-linecap="round" opacity="0.84"/>
+<path d="M32.8 41.4C50.2 26 73.6 18.2 100.5 20.8" stroke="#739FCB" stroke-width="5.4" stroke-linecap="round"/>
+<path d="M16.8 108.6C41.8 122 80.7 121.9 119.4 102" stroke="#739FCB" stroke-width="5.4" stroke-linecap="round"/>
+<circle cx="108.2" cy="55.8" r="4.6" fill="#061A2B" fill-opacity="0.87"/></g>
+
+</svg>

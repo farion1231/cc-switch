@@ -100,6 +100,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
 </tr>

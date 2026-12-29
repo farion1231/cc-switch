@@ -270,7 +270,8 @@
         "displayName": "표시 이름",
         "limitsHelp": "agy는 Gemini, GPT, Claude 계열 모델의 컨텍스트 창 크기를 자동으로 인식합니다. 다른 모델(예: DeepSeek, Kimi, Qwen)은 이 값을 입력해야 대화할 수 있습니다. 컨텍스트 창 크기만 입력하면 출력 한도는 4096토큰입니다. 출력 한도를 입력할 때는 컨텍스트 창 크기도 지정해야 하며, 그 값은 출력 한도의 2배 이상이어야 합니다. 목록에서 모델을 선택하면 알려진 값이 자동으로 입력됩니다.",
         "effortVariants": "추론 수준",
-        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon)에만 적용되며, xhigh는 Gemini 네이티브 프로토콜의 Hydrogen과 Neon에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon), gemini-helium, gemini-3.8-flash에만 적용됩니다. xhigh는 Gemini 네이티브 프로토콜의 Hydrogen, Neon, Helium에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "effortHeliumIdHint": "직접 연결에서 추론 수준을 전환하려면 gemini-helium을 사용하세요.",
         "imageInput": "이미지 입력 지원",
         "imageInputHelp": "agy는 모델 ID에 gemini, claude, gpt가 들어간 모델만 이미지를 읽게 하고, 나머지 모델은 \"not supported by the current model\" 오류가 납니다. 업스트림 모델이 이미지를 볼 수 있으면 켜세요. 목록에서 이미지를 볼 수 있다고 알려진 모델을 고르면 자동으로 켜집니다.",
         "imageInputGenaiOnly": "OpenAI 호환 프로토콜에서는 agy가 이미지를 업스트림으로 보내지 않으므로, 이 스위치는 Gemini 네이티브 프로토콜에서만 적용됩니다.",
@@ -314,6 +315,14 @@
       },
       "grokAccount": {
         "xaiAccount": "xAI 계정"
+      },
+      "grokDesktopAccount": {
+        "default": "데스크톱 앱 연동 안 함",
+        "defaultDescription": "이 카드로 전환해도 데스크톱 앱의 로그인은 그대로 유지됩니다",
+        "help": "이 카드로 전환하면 Grok Build Desktop도 선택한 계정으로 전환됩니다. 전환하기 전에 데스크톱 앱을 종료하세요.",
+        "label": "연동할 Grok Build Desktop 계정",
+        "manage": "Grok Build Desktop 계정 관리",
+        "cardHint": "데스크톱: {{account}}"
       },
       "officialManaged": {
         "addDescription": "공식 계정은 인증 센터에서 통합 설정 및 관리됩니다. 계정을 추가하면 공급자 페이지에 개별 카드로 자동 표시되어 간편하게 전환할 수 있습니다.",
@@ -388,7 +397,7 @@
     "switchSuccess": "전환 성공!",
     "codexRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 클라이언트를 다시 시작하세요.",
     "geminiRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Gemini CLI를 다시 시작하세요.",
-    "grokBuildRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Grok Build를 다시 시작하세요.",
+    "grokBuildRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Grok Build CLI를 다시 시작하세요.",
     "claudeDesktopRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Claude Desktop을 다시 시작하세요.",
     "addToConfigSuccess": "설정에 추가됨",
     "removeFromConfigSuccess": "설정에서 제거됨",
@@ -436,7 +445,16 @@
       "migrationFinished": "이전 세션 {{count}}개를 옮겼습니다. Codex를 다시 시작하면 이어갈 수 있습니다.",
       "migrationFailed": "이전 세션을 옮기지 못했습니다: {{error}}. 다음에 CC Switch를 실행하면 자동으로 다시 시도합니다."
     },
-    "agyRestartRequired": "전환했습니다. 새로 실행하는 agy에는 바로 적용되며, Antigravity 데스크톱 앱은 다시 시작해야 적용됩니다"
+    "agyRestartRequired": "전환했습니다. 새로 실행하는 agy에는 바로 적용되며, Antigravity 데스크톱 앱은 다시 시작해야 적용됩니다",
+    "grokBuildDesktop": {
+      "restartRequired": "Grok Build Desktop 설정이 업데이트되었습니다. 데스크톱 앱을 다시 시작하면 적용됩니다.",
+      "running": "Grok Build Desktop이 실행 중이어서 로그인 계정이 전환되지 않았습니다. 데스크톱 앱을 종료한 뒤 '다시 시도'를 클릭하세요.",
+      "notInitialized": "Grok Build Desktop에 새 Agents Window 데이터가 아직 없어 동기화하지 않았습니다. 데스크톱 앱에서 Agents Window를 한 번 연 뒤 '다시 시도'를 클릭하세요. 그래도 계속 표시되면 사용 중인 계정에서는 아직 새 창을 사용할 수 없는 것입니다.",
+      "hasOwnKeys": "Grok Build Desktop에 직접 설정한 API 키가 있어 변경하지 않았습니다. 이 공급자를 사용하려면 먼저 데스크톱 앱에서 키를 지우세요.",
+      "unsupportedCard": "이 공급자는 Grok Build Desktop에 동기화할 수 없습니다. 외부에서 접근할 수 있는 OpenAI 형식 API와 API 키가 필요하고, 전체 요청 URL은 사용할 수 없으며, 모델 이름은 claude- 또는 gemini-로 시작할 수 없습니다.",
+      "synced": "Grok Build Desktop을 동기화했습니다.",
+      "failed": "Grok Build Desktop을 동기화하지 못했습니다: {{error}}"
+    }
   },
   "confirm": {
     "deleteProvider": "공급자 삭제",
@@ -507,7 +525,7 @@
       "confirmDesktopRestartHelp": "끄면 알림에서 '앱 다시 시작'을 클릭할 때 확인 대화상자를 건너뛰고 실행 중인 데스크톱 앱을 즉시 다시 시작합니다."
     },
     "authCenter": {
-      "description": "라우팅 서비스가 자격 증명을 주입하는 OAuth 구독(GitHub Copilot, ChatGPT, xAI — 라우팅 모드에서 공급자로 사용, Codex 공식 로그인 연결 제외), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy 및 Qoder(앱 페이지에서 선택한 에디션 대상)의 공식 멀티 계정 전환, 그리고 DeepSeek Harness 공식 로그인(단일 계정)을 관리합니다.",
+      "description": "라우팅 서비스가 자격 증명을 주입하는 OAuth 구독(GitHub Copilot, ChatGPT, xAI — 라우팅 모드에서 공급자로 사용, Codex 공식 로그인 연결 제외), Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy 및 Qoder(앱 페이지에서 선택한 에디션 대상)의 공식 멀티 계정 전환, 그리고 DeepSeek Harness 공식 로그인(단일 계정)을 관리합니다.",
       "beta": "베타"
     },
     "advanced": {
@@ -1149,7 +1167,7 @@
     "restartFailed": "애플리케이션을 다시 시작하지 못했습니다. 수동으로 닫았다가 다시 열어보세요.",
     "devModeRestartHint": "개발자 모드: 자동 다시 시작이 지원되지 않습니다. 애플리케이션을 수동으로 다시 시작하세요.",
     "globalProxy": {
-      "hint": "모든 요청(API, 스킬 다운로드 등)을 프록시합니다. 로컬 라우팅이 활성화되면 앱 트래픽도 이 프록시를 통해 라우팅됩니다. 직접 연결하려면 비워 두세요.",
+      "hint": "모든 요청(API, 스킬 다운로드 등)을 프록시합니다. 로컬 라우팅이 활성화되면 앱 트래픽도 이 프록시를 통해 라우팅됩니다. 비워 두면 시스템의 HTTP(S) 프록시를 따르고, 없으면 직접 연결합니다. 시스템에서 SOCKS 또는 자동 프록시(PAC)만 사용하는 경우 여기에 HTTP(S) 프록시 주소를 입력하세요.",
       "username": "사용자 이름(선택 사항)",
       "password": "비밀번호(선택 사항)",
       "test": "연결 테스트",
@@ -1483,7 +1501,13 @@
     "keyFieldsHint": "기본 모델(models.default)과 해당 모델 테이블은 공급자를 전환하면 함께 바뀝니다. 나머지는 Grok Build 전역 설정이며 저장하면 모든 공급자에 적용됩니다.",
     "inactiveFieldsHint": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하여 TOML을 복사한 뒤 필요한 경우 위에 붙여 넣으세요.",
     "inactiveFieldCopied": "복사됨",
-    "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다."
+    "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다.",
+    "desktopSync": {
+      "label": "Grok Build Desktop에 동기화",
+      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 데스크톱 앱의 요청은 키를 포함해 Grok Build 서버를 거치며, Plus 요금제에서는 사용할 수 없습니다. 나중에 데스크톱 앱에서 직접 추가한 키는 다음 전환 때 바뀔 수 있습니다. 끄면 Grok Build CLI만 전환됩니다.",
+      "chip": "데스크톱 동기화",
+      "chipTitle": "이 공급자로 전환하면 URL과 API 키를 Grok Build Desktop에도 기록합니다."
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "제목, 폴더, 첫 번째/마지막 메시지 또는 세션 ID 검색",
@@ -1848,6 +1872,7 @@
       "modelflare": "Modelflare는 안정적이고 저렴한 AI 모델 게이트웨이입니다. API 키 하나로 GPT, Claude, Gemini, Grok 등 주요 모델을 사용할 수 있습니다. CC Switch 사용자 전용: 첫 충전 시 \"CCSWITCH\" 코드를 사용하면 10% 할인을 받을 수 있습니다!",
       "layso": "LAYSO AI는 안정성과 가성비가 뛰어난 AI API 제공업체로 100개 이상의 주요 모델을 지원합니다. GPT는 최저 0.025배 배율, 중국 모델은 공식 가격의 25%부터이며, GPT 컨텍스트에 추가 2배 과금이 없습니다. CC Switch 사용자 전용 프로모션 코드 \"ccswitch\"로 신규 사용자는 첫 충전 시 10% 할인을 받을 수 있습니다!",
       "modelgo": "첫 충전 시 최대 $25 보너스, DeepSeek V4.1 Flash 1214 50% 할인",
+      "wahoai": "WahoAI는 Claude Code, Codex, Gemini CLI를 지원합니다. 같은 모델의 가격을 채널별로 비교해 선택할 수 있고, 채널을 바꿔도 API 키는 그대로 사용합니다. CC Switch 전용 링크로 가입하면 개인 계정 첫 충전 시 10% 할인을 받으며, 코드는 충전 페이지에 자동으로 입력됩니다. 2027년 1월 27일 17:29(UTC+8)까지.",
       "alltokens": "AllTokens는 모든 AI 호출을 안정적이고 진실되고 신뢰할 수 있게 만드는 것을 목표로 안정성과 정직성을 기반으로 구축되었습니다. 신뢰할 수 있는 서비스, 투명한 청구, GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi 및 기타 주요 모델을 위한 단일 플랫폼과 종량제 가격 책정 및 지출 한도가 적용됩니다. 가입 시 무료 평가판 크레딧 1달러를 받으세요!",
       "alltokens_si": "AllTokens SI는 안정성과 정직성을 바탕으로 구축되었으며 기업용 AI 토큰 릴레이 및 팀 협업 플랫폼입니다. 구성원, 키, 사용량 및 잔액은 모두 하나의 회사 콘솔에 있으며 명확한 권한과 지출 한도를 통해 팀 사용량을 추적하고 제어할 수 있습니다.",
       "openmodel": "OpenModel은 지원되는 모델 전반에 걸쳐 Codex의 경우 최대 90%, Claude Code의 경우 최대 60%의 클라이언트별 할인을 제공합니다. 이 링크를 통해 등록하고 프로모션 코드 \"cc-switch\"를 사용하는 CC Switch 사용자는 첫 충전 시 10% 할인을 받습니다!",
@@ -2744,6 +2769,12 @@
       "on": "켜짐",
       "off": "꺼짐",
       "editLogging": "‘요청 사용량 기록’ 변경",
+      "grokDesktopTitle": "Grok Build Desktop 사용량",
+      "grokDesktopHelpTitle": "데스크톱 앱 사용량은 어떻게 기록되나요?",
+      "grokDesktopHelp": "CC Switch가 ~/.cursor/hooks.json에 hook을 하나 추가해 매 턴이 끝날 때 모델과 토큰 수를 기록하고, 하위 에이전트 사용량은 데스크톱 앱의 로그에서 읽습니다. 대화 내용은 기록하지 않습니다. 직접 만든 hook에는 영향이 없으며, 끄면 이 hook은 삭제됩니다.",
+      "grokDesktopNote": "켠 시점부터 집계합니다. 하위 에이전트 사용량은 일부 빠질 수 있으며, 직접 등록한 API 키로 실행된 하위 에이전트는 집계되지 않습니다.",
+      "grokDesktopBlocked": "~/.cursor/hooks.json 형식을 인식할 수 없어 파일을 변경하지 않았습니다. 데스크톱 앱 사용량을 기록할 수 없습니다.",
+      "grokDesktopFailed": "설정을 변경하지 못했습니다: {{error}}",
       "codexHelpTitle": "Codex 사용량 유지관리란?",
       "lastSynced": "마지막 동기화: {{time}}"
     },
@@ -2932,6 +2963,7 @@
       "piSseUnsupported": "Pi는 SSE 방식의 MCP 서버를 지원하지 않습니다. 대신 HTTP(Streamable HTTP)를 사용하세요.",
       "piInvalidName": "Pi MCP 서버 이름에는 영문자, 숫자, _ 및 -만 사용할 수 있습니다: {{id}}",
       "piNameConflict": "Pi는 -와 _만 다른 서버 이름을 같은 이름으로 처리합니다. {{id}}이(가) 기존 {{other}}와(과) 충돌합니다.",
+      "agySseUnsupported": "Antigravity는 SSE 방식의 MCP 서버를 지원하지 않습니다. 대신 HTTP(Streamable HTTP)를 사용하세요.",
       "saveFailed": "저장 실패"
     },
     "presets": {
@@ -4036,6 +4068,7 @@
     "desktopHelp": "설치를 눌러 Claude Desktop에서 사용할 수 있는 설치 방법을 확인하세요. CC Switch는 설정 파일을 통해 연결합니다.",
     "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
+    "grokBuildDesktopHelp": "Grok Build Desktop은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. 사이드바에서는 Grok Build CLI와 같은 Grok Build 항목을 함께 사용하며, 표시 여부는 위의 Grok Build 행 스위치로 정합니다. 로그인 계정은 인증 센터에서 전환할 수 있고, 공급자에서 동기화를 켜면 URL과 API 키도 기록됩니다. MCP와 플러그인도 함께 동기화되며, 스킬은 CLI와 함께 사용합니다. 설치 프로그램으로 설치하지 않은 경우 '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
@@ -4344,6 +4377,7 @@
     "failoverHelp": "각 앱의 제한 시간, 재시도 및 서킷 브레이커를 설정합니다. 대기열은 각 앱의 라우팅 탭에서 관리합니다."
   },
   "quota": {
+    "percent": "{{value}}%",
     "tierShort": "{{label}} {{value}}%",
     "tierLeft": "{{label}} {{value}}% 남음",
     "tierUsedUp": "{{label}} 소진됨",
@@ -4502,6 +4536,7 @@
     "deleteBodyApps": "이렇게 하면 CC Switch 및 {{apps}}의 설정 파일에서 제거됩니다. 이 작업은 취소할 수 없습니다.",
     "deleteBody": "이렇게 하면 CC Switch에서 제거됩니다. 이 작업은 취소할 수 없습니다.",
     "toast": {
+      "authIgnored": "{{app}}에서는 일부 인증 필드를 무시합니다: {{ids}}",
       "written": "{{app}}에 저장했습니다",
       "rowAllOn": "모든 앱 {{count}}개에서 {{id}} 활성화를 완료했습니다.",
       "rowAllOff": "모든 앱에서 {{id}} 비활성화를 완료했습니다.",
@@ -4619,6 +4654,8 @@
       "sseAsHttpBody": "{{apps}}에서는 stdio와 HTTP(Streamable HTTP)만 지원하므로 이 주소에 HTTP 방식으로 연결합니다. 서버가 SSE만 지원하면 연결할 수 없습니다. 서버가 Streamable HTTP도 지원한다면 HTTP를 선택하는 것이 좋습니다.",
       "sseRejectedTitle": "{{apps}}에서 SSE를 지원하지 않습니다",
       "sseRejectedBody": "이 앱들은 stdio와 HTTP(Streamable HTTP)만 지원하므로 SSE 설정은 해당 앱에 저장할 수 없습니다. HTTP를 선택하거나 해당 앱의 선택을 해제하세요.",
+      "authIgnoredTitle": "{{apps}}에서는 일부 인증 필드를 무시합니다",
+      "authIgnoredBody": "{{fields}} 필드는 해당 앱에서 사용되지 않으며, 나머지 설정은 그대로 저장됩니다. 서버에 인증이 필요하면 앱에서 로그인하거나 정적 headers를 설정하세요.",
       "meta": "설명 및 링크",
       "metaHint": "표시 이름, 설명, 태그, 홈페이지, 문서",
       "displayName": "표시 이름",
@@ -4929,7 +4966,7 @@
       "helpTitle": "{{service}} 계정의 사용 방식",
       "copilotHelp": "Claude Code, Claude Desktop 및 Codex의 GitHub Copilot 프리셋과 Copilot CLI의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "chatgptHelp": "Claude Code와 Claude Desktop의 ChatGPT 프리셋 및 Codex의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
-      "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
+      "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build CLI의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "agyHelp": "Antigravity 데스크톱과 CLI(agy)가 공유하는 공식 로그인입니다. 한 번에 하나의 계정만 로그인할 수 있습니다. '전환'을 선택하면 선택한 계정이 기록되고 데스크톱 앱 상태가 정리되며, Antigravity를 다시 열면 적용됩니다. '계정 추가'는 agy로 로그인 링크를 받아 브라우저에서 인증을 완료합니다(구버전 agy는 터미널을 엽니다. agy가 설치되어 있지 않아도 데스크톱 앱이 설치되어 있다면 데스크톱 앱이 열리니 거기서 로그인하세요). 사용량은 agy 자체 /usage로 조회하므로 현재 로그인된 계정만 확인할 수 있고, 다른 계정은 캐시된 마지막 값을 표시합니다.",
       "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다.",
       "qoderHelp": "{{app}}의 공식 로그인입니다. 중국 에디션과 국제 에디션은 계정을 따로 관리합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 공식 카드의 추가를 클릭하세요. ‘계정 추가’는 브라우저에서 로그인하며 {{app}}의 현재 계정에는 영향을 주지 않습니다. 계정을 삭제해도 CC Switch에 저장된 로그인 정보만 제거되고 {{app}}은(는) 로그인된 상태로 유지됩니다.",
@@ -4937,6 +4974,7 @@
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
       "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다.",
+      "grokbuildDesktopHelp": "Grok Build Desktop의 공식 로그인이며, Grok Build CLI의 xAI 계정과는 별개입니다. CC Switch가 대신 로그인할 수는 없고, 현재 로그인된 계정만 저장할 수 있습니다. 계정을 전환하려면 데스크톱 앱을 종료한 뒤 계정의 '…' 메뉴에서 'Grok Build Desktop에서 이 계정 사용'을 선택하거나, Grok Build 공식 카드에 연동하세요. 스냅샷은 이 컴퓨터에서만 유효하며 클라우드에 동기화되지 않습니다.",
       "stepcodeHelp": "Step Code 공식 Step Plan 로그인(중국 및 글로벌 사이트). 계정을 전환하려면 계정의 … 메뉴에서 \"Step Code를 이 계정으로 전환\"을 선택하거나 공급자 목록에서 \"Step Plan (공식 계정)\" 카드를 활성화하세요. \"계정 추가\"를 누르면 브라우저에서 OAuth 로그인을 완료한 뒤 자동으로 추가됩니다."
     },
     "addAccount": "계정 추가",
@@ -5102,6 +5140,29 @@
     "autoQuota": {
       "title": "할당량 자동 조회",
       "description": "이 옵션을 끄면 새로고침을 클릭할 때만 공식 계정의 할당량을 조회합니다. 인증 센터를 열거나 카드가 정기적으로 새로고침되거나 트레이 아이콘에 마우스 포인터를 올려도 자동으로 조회하지 않습니다."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} 저장됨",
+      "alreadyBody": "다른 계정을 추가하려면 Grok Build Desktop을 종료한 뒤 '다른 계정으로 로그인'을 클릭하세요(이 컴퓨터의 로그인만 지우며 서버에서 로그아웃하지 않음). 다시 열린 데스크톱 앱에서 로그인한 후 여기로 돌아와 '계정 추가'를 클릭하세요.",
+      "alreadyTitle": "현재 로그인된 계정이 이미 저장되어 있습니다(스냅샷 업데이트됨)",
+      "empty": "Grok Build Desktop 계정이 아직 없습니다. 먼저 데스크톱 앱에서 로그인한 뒤 '계정 추가'를 눌러 현재 세션을 저장하세요.",
+      "importNow": "가져오기",
+      "localOnly": "스냅샷은 이 컴퓨터에서만 유효하며(OS 키 저장소로 보호됨) 클라우드 동기화되지 않습니다.",
+      "notImportedTitle": "데스크톱 앱에 현재 {{login}} 계정으로 로그인되어 있으며 아직 저장되지 않았습니다.",
+      "openApp": "Grok Build Desktop 열기",
+      "prepareNewLogin": "다른 계정으로 로그인",
+      "preparedNewLogin": "현재 계정을 저장하고 이 컴퓨터에 있는 데스크톱 앱의 로그인을 지웠습니다. Grok Build Desktop에서 다른 계정으로 로그인한 뒤 여기로 돌아와 '계정 추가'를 클릭하세요.",
+      "removeNote": "CC Switch에 저장된 스냅샷만 삭제되며 Grok Build Desktop 로그인은 유지됩니다.",
+      "runningBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 먼저 Grok Build Desktop을 수동으로 종료한 후 다시 시도하세요. 그렇지 않으면 종료 시 이전 세션으로 덮어씁니다.",
+      "runningTitle": "Grok Build Desktop이 실행 중입니다",
+      "signedOutBody": "Grok Build Desktop에서 로그인한 후 돌아와 '계정 추가'를 클릭해 저장하세요.",
+      "signedOutTitle": "Grok Build Desktop이 현재 로그아웃 상태입니다",
+      "statusLoadFailed": "Grok Build Desktop 계정을 읽을 수 없습니다. 다시 시도해 주세요.",
+      "unrecognizedBody": "현재 세션을 식별할 수 없어 계정 전환 전에 분실 방지를 위해 그대로 임시 보관됩니다.",
+      "unrecognizedTitle": "활성 Grok Build Desktop 세션을 인식할 수 없습니다",
+      "switched": "Grok Build Desktop 계정을 전환했습니다. 데스크톱 앱을 다시 열면 적용됩니다.",
+      "notInstalledTitle": "Grok Build Desktop이 감지되지 않았습니다",
+      "notInstalledBody": "이 컴퓨터에서 설치 또는 로그인 기록을 찾을 수 없습니다. 설치하고 로그인한 뒤 여기로 돌아와 '계정 추가'를 클릭하세요."
     },
     "sections": {
       "button": "사용자 지정",

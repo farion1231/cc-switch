@@ -3,6 +3,7 @@ import type {
   UsageSummary,
   UsageSummaryByApp,
   DailyStats,
+  GrokDesktopUsageStatus,
   ProviderStats,
   ModelStats,
   RequestLog,
@@ -237,6 +238,15 @@ export const usageApi = {
   /** 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）；本次启动后还没扫过时为 null */
   getSessionUsageLastSync: async (): Promise<number | null> => {
     return invoke("get_session_usage_last_sync");
+  },
+
+  getGrokDesktopUsageStatus: async (): Promise<GrokDesktopUsageStatus> => {
+    return invoke("get_grok_desktop_usage_status");
+  },
+
+  /** 往 ~/.cursor/hooks.json 加 / 去掉记录 token 的 hook，成功后才记下开关 */
+  setGrokDesktopUsageEnabled: async (enabled: boolean): Promise<void> => {
+    return invoke("set_grok_desktop_usage_enabled", { enabled });
   },
 
   rebuildCodexUsage: async (): Promise<SessionSyncResult> => {

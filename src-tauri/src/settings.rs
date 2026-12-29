@@ -581,6 +581,10 @@ pub struct AppSettings {
     /// 代理接管记账与启动费用回填（不读会话文件）不受此开关影响。
     #[serde(default = "default_session_auto_sync_enabled")]
     pub session_auto_sync_enabled: bool,
+    /// 记录 Grok Build Desktop 每轮的 token（默认开启）：往 `~/.cursor/hooks.json` 加一条
+    /// hook，见 [`crate::grok_desktop_usage`]。只经 [`set_grok_desktop_usage`] 写，前端全量保存不透传。
+    #[serde(default = "default_grok_desktop_usage")]
+    pub grok_desktop_usage: bool,
     /// 会话页搜索消息正文（默认关闭，开启后在本地建 `session-index.db` 索引）；关闭时删除索引
     #[serde(default = "default_session_content_search_enabled")]
     pub session_content_search_enabled: bool,
@@ -877,6 +881,10 @@ fn default_session_auto_sync_enabled() -> bool {
     true
 }
 
+fn default_grok_desktop_usage() -> bool {
+    true
+}
+
 fn default_session_content_search_enabled() -> bool {
     false
 }
@@ -900,6 +908,7 @@ impl Default for AppSettings {
             usage_dashboard_refresh_interval_ms: None,
             usage_display: None,
             session_auto_sync_enabled: true,
+            grok_desktop_usage: true,
             session_content_search_enabled: false,
             enable_failover_toggle: false,
             show_profile_switcher: false,
@@ -1763,6 +1772,15 @@ pub fn set_lightweight_mode(enabled: bool) -> Result<(), AppError> {
         return Ok(());
     }
     mutate_settings(|settings| settings.lightweight_mode = enabled)
+}
+
+/// 记下是否记录 Grok Build Desktop 的用量（见 [`AppSettings::grok_desktop_usage`]），值没变就不写盘。
+/// 只改设置；hook 由 [`crate::grok_desktop_usage::set_enabled`] 一起改。
+pub(crate) fn set_grok_desktop_usage(enabled: bool) -> Result<(), AppError> {
+    if get_settings().grok_desktop_usage == enabled {
+        return Ok(());
+    }
+    mutate_settings(|settings| settings.grok_desktop_usage = enabled)
 }
 
 /// 客户端地址（见 [`AppSettings::proxy_client_host`]），去掉首尾空白；没设或为空时是 `None`。

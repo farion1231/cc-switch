@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getConfigStatus: vi.fn(),
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getGrokBuildDesktopStatus: vi.fn(async () => ({ installed: false })),
   getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
   getOpencodeDesktopStatus: vi.fn(async () => ({ installed: false })),
 }));
@@ -74,6 +75,22 @@ describe("desktop application display order", () => {
       });
     },
   );
+
+  it("marks grokbuild as installed when only Grok Build Desktop is detected", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getGrokBuildDesktopStatus.mockResolvedValueOnce({ installed: true });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["grokbuild"]);
+    });
+  });
 
   it("groups DeepSeek Harness as installed when only Desktop is installed", async () => {
     api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });

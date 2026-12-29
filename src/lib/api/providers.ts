@@ -187,6 +187,11 @@ export const providersApi = {
     return await invoke("switch_provider", { id, app: appId });
   },
 
+  /** 把正在用的 Grok Build 卡再同步一次到桌面端，返回有没有同步上 */
+  async retryGrokDesktopSync(): Promise<boolean> {
+    return await invoke("retry_grok_desktop_sync");
+  },
+
   async importDefault(appId: AppId): Promise<boolean> {
     return await invoke("import_default_config", { app: appId });
   },

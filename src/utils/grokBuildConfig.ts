@@ -1,4 +1,5 @@
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import type { CodexApiFormat } from "@/types";
 
 export const GROK_BUILD_DEFAULT_MODEL = "grok-4.7";
 export const GROK_BUILD_DEFAULT_API_BACKEND = "responses";
@@ -159,4 +160,41 @@ export function validateGrokBuildConfigSyntax(
 
 export function extractGrokBuildBaseUrl(configToml: string): string {
   return parseGrokBuildConfig(configToml).baseUrl;
+}
+
+/**
+ * 这张卡能不能同步到 Grok Build Desktop，和后端 `grok_desktop_byok::from_provider` 同一套规则。
+ * 地址还没填时算可以，缺地址和 Key 由表单自己的必填检查管。
+ */
+export function supportsGrokDesktopSync({
+  baseUrl,
+  model,
+  apiFormat,
+  isFullUrl,
+}: {
+  baseUrl: string;
+  model: string;
+  apiFormat: CodexApiFormat;
+  isFullUrl: boolean;
+}): boolean {
+  return (
+    !isFullUrl &&
+    (apiFormat === "openai_responses" || apiFormat === "openai_chat") &&
+    !/^(claude|gemini)-/.test(model.trim()) &&
+    !isLoopbackUrl(baseUrl)
+  );
+}
+
+function isLoopbackUrl(value: string): boolean {
+  try {
+    const host = new URL(value.trim()).hostname.replace(/\.$/, "");
+    return (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "[::1]" ||
+      /^127\.\d+\.\d+\.\d+$/.test(host)
+    );
+  } catch {
+    return false;
+  }
 }

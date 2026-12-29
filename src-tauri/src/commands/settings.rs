@@ -64,6 +64,8 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 这个开关要同时改 ~/.cursor/hooks.json，只经 set_grok_desktop_usage_enabled 改。
+    incoming.grok_desktop_usage = existing.grok_desktop_usage;
     // 启用名单只经 set_app_managed 改（停用前要先退出路由）；全量保存带的是前端缓存里的旧值。
     incoming.managed_apps = existing.managed_apps.clone();
     // 功能开关同理，只经 set_feature_enabled 改（重新打开时要补一次同步）。
@@ -110,6 +112,7 @@ pub async fn set_app_managed(
                 .await
                 .map_err(AppError::Message)?;
             change.exited_route_mode = true;
+            crate::commands::sync_grok_desktop_after_mode_change(&handle, &app_type).await;
         }
         change.changed = crate::settings::set_app_managed(&app_type, false)?;
     } else {
@@ -152,6 +155,9 @@ pub async fn set_app_managed(
     }
 
     if change.changed {
+        if app_type == AppType::GrokBuild {
+            reconcile_grok_desktop_usage().await;
+        }
         crate::tray::refresh_tray_menu(&handle);
     }
     Ok(change)
@@ -184,6 +190,9 @@ pub async fn set_feature_enabled(
         return changed;
     }
     let changed = crate::settings::set_feature_enabled(feature, enabled)?;
+    if changed && feature == Feature::Usage {
+        reconcile_grok_desktop_usage().await;
+    }
     if !changed || !enabled {
         return Ok(changed);
     }
@@ -278,8 +287,31 @@ pub async fn complete_initial_setup(
     {
         log::warn!("初始设置：导入任务失败: {error}");
     }
+    reconcile_grok_desktop_usage().await;
     crate::tray::refresh_tray_menu(&handle);
     Ok(true)
+}
+
+/// 应用或功能的开关变了：Grok Build Desktop 的用量 hook 跟着装上或去掉（尽力而为）。
+async fn reconcile_grok_desktop_usage() {
+    let _ = tauri::async_runtime::spawn_blocking(crate::grok_desktop_usage::reconcile_logged).await;
+}
+
+/// 用量设置里「Grok Build Desktop 用量」一行的状态。
+#[tauri::command]
+pub async fn get_grok_desktop_usage_status(
+) -> Result<crate::grok_desktop_usage::GrokDesktopUsageStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(crate::grok_desktop_usage::status)
+        .await
+        .map_err(|e| AppError::Message(e.to_string()))
+}
+
+/// 打开或关掉 Grok Build Desktop 的用量记录（往 `~/.cursor/hooks.json` 加 / 去掉我们的 hook）。
+#[tauri::command]
+pub async fn set_grok_desktop_usage_enabled(enabled: bool) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || crate::grok_desktop_usage::set_enabled(enabled))
+        .await
+        .map_err(|e| AppError::Message(e.to_string()))?
 }
 
 /// 正在用 CC Switch 管着的应用：在路由模式、有当前供应商，或者（累加式）添加过供应商。
@@ -934,6 +966,7 @@ mod tests {
     fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {
         let existing = AppSettings {
             lightweight_mode: true,
+            grok_desktop_usage: false,
             proxy_client_host: Some("172.25.144.1".to_string()),
             webdav_sync: Some(WebDavSyncSettings {
                 base_url: "https://dav.example.com".to_string(),
@@ -952,6 +985,7 @@ mod tests {
 
         let merged = merge_settings_for_save(AppSettings::default(), &existing);
         assert!(merged.lightweight_mode);
+        assert!(!merged.grok_desktop_usage);
         assert_eq!(merged.proxy_client_host.as_deref(), Some("172.25.144.1"));
         assert_eq!(
             merged.webdav_sync.as_ref().map(|v| v.base_url.as_str()),

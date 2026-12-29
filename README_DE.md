@@ -100,6 +100,11 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
+<td>Danke an WahoAI für die Unterstützung dieses Projekts! Anbieter wechseln, API-Schlüssel behalten. Vergleichen Sie auf dem Modellmarktplatz von WahoAI Preise, Erfolgsquoten und die Zeit bis zum ersten Token verschiedener Anbieter für dasselbe Modell und importieren Sie Ihre Konfiguration für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Bei Registrierung über den <a href="https://www.wahoai.com/s/2/en">CC-Switch-Link</a> erhalten Sie 10 % Rabatt auf die erste Aufladung Ihres persönlichen Kontos. Der Code wird beim Aufladen automatisch eingetragen. Das Angebot endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Danke an OpenModel für die Unterstützung dieses Projekts! OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und bis zu 60 % für Claude Code auf unterstützte Modelle und hilft Entwicklern, ihre API-Kosten zu senken, ohne ihre Arbeitsweise zu ändern. Verbinden Sie einfach Ihren OpenModel-API-Schlüssel und nutzen Sie Codex oder Claude Code wie gewohnt weiter — unterstützte Clients werden automatisch erkannt und rabattierte Routen ohne zusätzliche Parameter oder manuelles Routing angewendet. Außerdem können Sie das Fallback-Verhalten pro API-Schlüssel festlegen und wählen, ob bei vorübergehend nicht verfügbarer Rabattroute zum Standardpreis weitergearbeitet oder die Anfrage gestoppt werden soll. CC-Switch-Nutzer können sich über <a href="https://www.openmodel.ai?ref=cc-switch">diesen Link</a> registrieren und mit dem Promo-Code <strong>"cc-switch"</strong> 10 % Rabatt auf ihre erste Aufladung erhalten!</td>
 </tr>

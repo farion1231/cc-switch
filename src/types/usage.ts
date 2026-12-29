@@ -44,6 +44,15 @@ export interface SessionSyncResult {
   errors: string[];
 }
 
+/** 用量设置里「Grok Build Desktop 用量」一行的状态 */
+export interface GrokDesktopUsageStatus {
+  /** 本机有桌面端，且 Grok Build 和用量统计都没有停用；为 false 时整行不显示 */
+  available: boolean;
+  enabled: boolean;
+  /** ~/.cursor/hooks.json 读不懂，装不上 */
+  blocked: boolean;
+}
+
 export interface PaginatedLogs {
   data: RequestLog[];
   total: number;
