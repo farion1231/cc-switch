@@ -55,13 +55,14 @@ export function resolveFeatureApp<T extends AppId>(
   settings: (AppScopeSettings & Pick<Settings, "appOrder">) | null | undefined,
   preferred: readonly AppId[],
   candidates: readonly T[],
+  effectiveVisibleApps?: VisibleApps,
 ): T | null {
   const isCandidate = (app: AppId): app is T =>
     (candidates as readonly AppId[]).includes(app);
   for (const app of preferred) {
     if (isCandidate(app) && isAppManaged(settings, app)) return app;
   }
-  const visible = resolveVisibleApps(settings);
+  const visible = effectiveVisibleApps ?? resolveVisibleApps(settings);
   for (const app of orderAppIds(settings?.appOrder)) {
     if (isCandidate(app) && visible[app]) return app;
   }

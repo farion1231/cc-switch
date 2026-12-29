@@ -34,6 +34,8 @@ export interface InitialSetupDraft {
   /** 应用页的默认顺序（检测到的排前面由界面自己处理） */
   allApps: AppId[];
   installed: Partial<Record<AppId, boolean>>;
+  /** 正在使用的应用（路由模式、有当前供应商或添加过供应商） */
+  appsInUse: readonly AppId[];
   /** 探测有结果了（或等够了）；之前没探到的应用还不知道装没装 */
   detectionDone: boolean;
   /** 有东西可以给侧栏预览了：探到了应用，或者用户已经动过勾选 */
@@ -105,6 +107,7 @@ export function useInitialSetupDraft(
     disabledFeatures,
     allApps,
     installed: installedStatus,
+    appsInUse: appsInUse ?? [],
     detectionDone,
     ready: picked !== null || defaultApps.length > 0,
     setAppChecked: (app, checked) =>

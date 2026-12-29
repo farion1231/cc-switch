@@ -9,6 +9,7 @@ import {
 import { Profiler } from "react";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { zcodeKeys } from "@/hooks/useZcode";
+import { CONFIGURED_APPS_QUERY_KEY } from "@/lib/query/queries";
 import { http, HttpResponse } from "msw";
 import i18n from "i18next";
 import { emitTauriEvent } from "../msw/tauriMocks";
@@ -1081,6 +1082,75 @@ describe("DeepLinkImportDialog", () => {
     } finally {
       failure.mockRestore();
       ackSpy.mockRestore();
+    }
+  });
+
+  it("refreshes configuredApps after importing a provider for an auto-hidden app", async () => {
+    const success = vi.spyOn(toast, "success");
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    let configuredApps = ["claude"];
+    const readConfiguredApps = vi.fn(async () => [...configuredApps]);
+    server.use(
+      http.post("http://tauri.local/import_from_deeplink_unified", async () => {
+        configuredApps = ["claude", "codex"];
+        return HttpResponse.json({ type: "provider", id: "imported-codex" });
+      }),
+    );
+
+    function ConfiguredAppsProbe() {
+      const query = useQuery({
+        queryKey: CONFIGURED_APPS_QUERY_KEY,
+        queryFn: readConfiguredApps,
+      });
+      return (
+        <output data-testid="configured-apps">
+          {JSON.stringify(query.data ?? [])}
+        </output>
+      );
+    }
+
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <ConfiguredAppsProbe />
+          <DeepLinkImportDialog />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("configured-apps")).toHaveTextContent(
+          '["claude"]',
+        ),
+      );
+
+      act(() =>
+        deliverDeepLink({
+          version: "v1",
+          resource: "provider",
+          app: "codex",
+          enabled: false,
+          name: "Imported Codex",
+          endpoint: "https://example.com/v1",
+          apiKey: "public-test-key",
+        }),
+      );
+
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "deeplink.import" }),
+      );
+
+      await waitFor(() => expect(success).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.getByTestId("configured-apps")).toHaveTextContent(
+          '["claude","codex"]',
+        ),
+      );
+      expect(readConfiguredApps).toHaveBeenCalledTimes(2);
+    } finally {
+      success.mockRestore();
     }
   });
 });

@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
-import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import type { GlobalPage, SettingsSection, View } from "@/lib/navigation";
 import { isAppPage } from "@/lib/navigation";
 import { SkillsIcon } from "@/components/BrandIcons";
@@ -238,9 +238,15 @@ function MainDirectory({
     todayHitRate,
     authNeedsAttention,
   } = useSidebarStatus({ usage: isFeatureEnabled(settings, "usage") });
-  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
-  // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
-  const apps = orderedApps.filter((app) => visibleApps[app]);
+  const { orderedApps, visibleOrderedApps } = useVisibleApps(
+    settings ? { ...settings, visibleApps } : { visibleApps },
+    i18n?.language,
+  );
+  // 教程预览勾选时按传入的 visibleApps 实时显示，否则使用统一的生效可见顺序
+  const apps =
+    previewDisabledFeatures !== undefined
+      ? orderedApps.filter((app) => visibleApps[app])
+      : visibleOrderedApps;
   const onAppPage = isAppPage(view);
 
   // 选了的项里是 0 的不写（没配定价时金额总是 0）；命中率在今天还没有请求时不写；

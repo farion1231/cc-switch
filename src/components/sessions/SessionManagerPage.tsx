@@ -35,7 +35,8 @@ import {
 } from "@/lib/query";
 import { piApi, sessionsApi, type AppId } from "@/lib/api";
 import type { SessionMeta } from "@/types";
-import { isAppManaged, resolveVisibleApps } from "@/config/appConfig";
+import { isAppManaged } from "@/config/appConfig";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
@@ -170,7 +171,7 @@ export function SessionManagerPage({
   fromApp,
   onOpenTerminalSettings,
 }: SessionManagerPageProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { data, dataUpdatedAt, isSuccess, isLoading, refetch } =
     useSessionsQuery();
@@ -253,17 +254,19 @@ export function SessionManagerPage({
   // 下拉里只列「应用」页设为显示的应用；Claude Code 的会话在 Claude Desktop 显示时也算
   // （Claude Code 只是从侧栏隐藏时；停用了就不借用），
   // DeepSeek Harness（Web 与 Desktop 共用会话目录，合并成一项）在 Desktop 显示时也算
-  const availableApps = useMemo(() => {
-    const visible = resolveVisibleApps(settings);
-    return SESSION_APP_IDS.filter(
-      (app) =>
-        visible[app] ||
-        (app === "claude" &&
-          visible["claude-desktop"] &&
-          isAppManaged(settings, "claude")) ||
-        app === appFilter,
-    );
-  }, [settings, appFilter]);
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
+  const availableApps = useMemo(
+    () =>
+      SESSION_APP_IDS.filter(
+        (app) =>
+          visibleApps[app] ||
+          (app === "claude" &&
+            visibleApps["claude-desktop"] &&
+            isAppManaged(settings, "claude")) ||
+          app === appFilter,
+      ),
+    [visibleApps, settings, appFilter],
+  );
 
   const scopedSessions = useMemo(
     () =>

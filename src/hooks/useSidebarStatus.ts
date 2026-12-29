@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useQueries } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api";
 import * as authApi from "@/lib/api/auth";
 import type { ManagedAuthProvider } from "@/lib/api/auth";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useAppModes, useProxyStatusQuery } from "@/lib/query/proxy";
 import { useSettingsQuery } from "@/lib/query";
 import { useUsageSummary } from "@/lib/query/usage";
@@ -33,11 +35,13 @@ export function useSidebarStatus({
   /** 用量统计功能开着才查今日用量；关着时各项都是 0 */
   usage?: boolean;
 } = {}) {
+  const { i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
   const { data: proxyStatus } = useProxyStatusQuery();
   const visibleAuthTargets = useMemo(() => {
     const { visibleSections } = resolveAuthSections({
-      visibleApps: settings?.visibleApps,
+      visibleApps,
       managedApps: settings?.managedApps,
       appOrder: settings?.appOrder,
       authSectionOrder: settings?.authSectionOrder,
@@ -45,7 +49,7 @@ export function useSidebarStatus({
     });
     return new Set<string>(visibleSections.map((section) => section.target));
   }, [
-    settings?.visibleApps,
+    visibleApps,
     settings?.managedApps,
     settings?.appOrder,
     settings?.authSectionOrder,

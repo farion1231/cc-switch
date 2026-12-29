@@ -544,8 +544,12 @@ export interface Settings {
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
-  // 主页面显示的应用（默认全部显示）
+  // 主页面显示的应用（仅保存用户的显式开关偏好；自动隐藏单独存放在 autoHiddenApps）
   visibleApps?: VisibleApps;
+  // 未安装状态下由用户手动开启显示的应用 ID；安装或已有配置后会由同步逻辑清理
+  manualVisibleApps?: string[];
+  // 因未检测到安装且无配置而自动隐藏的应用 ID（与 visibleApps 分离，避免漏检覆盖用户偏好）
+  autoHiddenApps?: string[];
   // CC Switch 管理哪些应用（应用 ID）。没有这个字段＝全部管理；不在名单里的应用界面不显示，
   // 后端也不读写它的客户端文件。只读：改它要调 settingsApi.setAppManaged，整份保存带回去的值会被后端忽略
   managedApps?: string[];

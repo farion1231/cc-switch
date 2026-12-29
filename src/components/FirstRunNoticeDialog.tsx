@@ -16,7 +16,7 @@ import {
 } from "@/components/InitialSetupChoices";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useSettingsQuery } from "@/lib/query";
-import { settingsApi } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   currentChoices,
@@ -115,12 +115,27 @@ export function FirstRunNoticeDialog({
     setReplaying(true);
   });
 
-  const acknowledgeFirstRun = async () => {
+  const acknowledgeFirstRun = async (pickedApps?: readonly AppId[]) => {
     // 刚保存过选择、导入过供应商：拿最新的设置来写，别用打开教程时的旧值盖回去
     const latest = queryClient.getQueryData<Settings>(["settings"]) ?? settings;
     if (!latest) return;
     try {
       const { webdavSync: _, ...rest } = latest;
+      // 若用户在教程中确认了应用列表且手动勾选了未安装、也不在用列表中的应用，
+      // 将其加入 manualVisibleApps，避免完成后又被自动隐藏。
+      const manuallyPicked =
+        pickedApps?.filter(
+          (app) =>
+            draft.installed[app] === false && !draft.appsInUse.includes(app),
+        ) ?? [];
+      const nextManualVisibleApps =
+        manuallyPicked.length > 0
+          ? APP_IDS.filter(
+              (app) =>
+                manuallyPicked.includes(app) ||
+                latest.manualVisibleApps?.includes(app),
+            )
+          : undefined;
       // 教程讲的就是当前界面，「界面改版了」弹窗一并记成已看过；更新摘要只替新装和
       // 3.x 升上来的用户记掉，4.x 老用户看完教程接着看摘要。
       // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框。
@@ -138,6 +153,9 @@ export function FirstRunNoticeDialog({
         setupTourSeen: true,
         firstRunNoticeConfirmed: true,
         newLayoutNoticeConfirmed: true,
+        ...(nextManualVisibleApps
+          ? { manualVisibleApps: nextManualVisibleApps }
+          : {}),
         ...whatsNew,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -154,7 +172,9 @@ export function FirstRunNoticeDialog({
       throw error;
     }
     setClosed(true);
-    await acknowledgeFirstRun();
+    await acknowledgeFirstRun(
+      confirmedSteps.includes("apps") ? draft.apps : undefined,
+    );
   };
 
   const skip = async () => {
@@ -172,7 +192,9 @@ export function FirstRunNoticeDialog({
     } finally {
       setSaving(null);
     }
-    await acknowledgeFirstRun();
+    await acknowledgeFirstRun(
+      confirmedSteps.includes("apps") ? choices.apps : undefined,
+    );
   };
 
   const handleClose = () => {

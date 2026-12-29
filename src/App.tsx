@@ -29,7 +29,11 @@ import {
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "@/lib/query/subscription";
-import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
+import {
+  CONFIGURED_APPS_QUERY_KEY,
+  providersQueryOptions,
+  useProvidersQuery,
+} from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
@@ -144,12 +148,20 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
+import { isTauriRuntime } from "@/hooks/useAppDisplayOrder";
 import {
-  DEFAULT_VISIBLE_APPS,
-  isAppManaged,
-  orderAppIds,
-  resolveFeatureApp,
+  areStringListsEqual,
+  buildVisibilitySettingsUpdate,
+  computeAutoHiddenApps,
+  needsAutoVisibilitySync,
+  normalizeManualVisibleApps,
   resolveVisibleApps,
+  useVisibleApps,
+} from "@/hooks/useVisibleApps";
+import {
+  isAppManaged,
+  resolveFeatureApp,
+  resolveVisibleApps as resolveManagedVisibleApps,
 } from "@/config/appConfig";
 import {
   isFeatureEnabled,
@@ -330,22 +342,26 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
-  // 启用着、也没从侧栏隐藏的应用；停用的应用界面上哪儿都不出现
-  const visibleApps = useMemo<VisibleApps>(
-    () =>
-      resolveVisibleApps({
-        visibleApps: settingsData?.visibleApps,
-        managedApps: settingsData?.managedApps,
-      }),
-    [settingsData?.visibleApps, settingsData?.managedApps],
-  );
+  const {
+    visibleApps,
+    visibleCount,
+    orderedApps,
+    installedApps,
+    configuredApps,
+    hasInstalledGrouping,
+    isLiveResolved,
+    isVisibilityReady,
+    visibleOrderedApps,
+    autoHiddenApps,
+    normalizedManualVisibleApps,
+  } = useVisibleApps(settingsData, i18n.language);
 
   // 在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
   const [setupPreview, setSetupPreview] = useState<SetupChoices | null>(null);
   const sidebarApps = useMemo<VisibleApps>(
     () =>
       setupPreview
-        ? resolveVisibleApps({
+        ? resolveManagedVisibleApps({
             visibleApps: settingsData?.visibleApps,
             managedApps: setupPreview.apps,
           })
@@ -353,24 +369,157 @@ function App() {
     [setupPreview, settingsData?.visibleApps, visibleApps],
   );
 
+  const inTauri = isTauriRuntime();
+  const visibleSyncKey = useMemo(
+    () =>
+      JSON.stringify([autoHiddenApps ?? [], normalizedManualVisibleApps ?? []]),
+    [autoHiddenApps, normalizedManualVisibleApps],
+  );
+  const syncVisibleSeqRef = useRef(0);
+  const syncingVisibleKeyRef = useRef<string | null>(null);
+  const failedVisibleKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !inTauri ||
+      !settingsData ||
+      !hasInstalledGrouping ||
+      !isLiveResolved ||
+      !isVisibilityReady
+    ) {
+      return;
+    }
+    if (
+      !needsAutoVisibilitySync(
+        settingsData,
+        autoHiddenApps,
+        normalizedManualVisibleApps,
+      )
+    ) {
+      failedVisibleKeyRef.current = null;
+      return;
+    }
+    if (
+      syncingVisibleKeyRef.current === visibleSyncKey ||
+      failedVisibleKeyRef.current === visibleSyncKey
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const seq = ++syncVisibleSeqRef.current;
+    syncingVisibleKeyRef.current = visibleSyncKey;
+    const expectedSavedAutoHidden = settingsData.autoHiddenApps;
+    const expectedSavedManual = settingsData.manualVisibleApps;
+
+    void (async () => {
+      try {
+        const current = await settingsApi.get();
+        if (cancelled) return;
+        if (
+          !areStringListsEqual(
+            expectedSavedAutoHidden,
+            current.autoHiddenApps,
+          ) ||
+          !areStringListsEqual(expectedSavedManual, current.manualVisibleApps)
+        ) {
+          return;
+        }
+        const latestVisible = resolveVisibleApps({
+          visibleApps: current.visibleApps,
+          managedApps: current.managedApps,
+          manualVisibleApps: current.manualVisibleApps,
+          orderedApps,
+          installedApps,
+          configuredApps,
+          hasInstalledGrouping,
+        });
+        const latestAutoHidden = computeAutoHiddenApps(
+          current.visibleApps,
+          latestVisible,
+          hasInstalledGrouping,
+          current.managedApps,
+        );
+        const latestManual = normalizeManualVisibleApps(
+          latestVisible,
+          installedApps,
+          configuredApps,
+          hasInstalledGrouping,
+          current.manualVisibleApps,
+        );
+        if (!needsAutoVisibilitySync(current, latestAutoHidden, latestManual)) {
+          return;
+        }
+        // 只写回自动隐藏名单与归一化后的手动开启名单，绝不覆盖用户自己的 visibleApps
+        await settingsApi.save({
+          ...current,
+          autoHiddenApps: latestAutoHidden,
+          manualVisibleApps: latestManual,
+        });
+        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      } catch (error) {
+        console.warn(
+          "[App] Failed to sync visible apps with install state",
+          error,
+        );
+        failedVisibleKeyRef.current = visibleSyncKey;
+      } finally {
+        if (syncVisibleSeqRef.current === seq) {
+          syncingVisibleKeyRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (syncVisibleSeqRef.current === seq) {
+        syncingVisibleKeyRef.current = null;
+      }
+    };
+  }, [
+    inTauri,
+    settingsData,
+    hasInstalledGrouping,
+    isLiveResolved,
+    isVisibilityReady,
+    autoHiddenApps,
+    normalizedManualVisibleApps,
+    visibleSyncKey,
+    orderedApps,
+    installedApps,
+    configuredApps,
+    queryClient,
+  ]);
+
   const getFirstVisibleApp = (): AppId => {
-    return (
-      orderAppIds(settingsData?.appOrder).find((app) => visibleApps[app]) ??
-      "claude"
-    );
+    return visibleOrderedApps[0] ?? "claude";
   };
 
   useEffect(() => {
+    // 必须等 settingsData 和 configuredApps 就绪后再决定是否回退当前应用，
+    // 避免冷启动同步读到安装缓存而 settings 尚未返回时把 manualVisibleApps / 已配置应用提前切走。
+    if (!settingsData || !isVisibilityReady) return;
     if (!visibleApps[activeApp]) {
       setActiveApp(getFirstVisibleApp());
     }
-  }, [visibleApps, activeApp]);
+  }, [
+    settingsData,
+    isVisibilityReady,
+    visibleApps,
+    visibleOrderedApps,
+    activeApp,
+  ]);
 
   // 提示词、会话、插件页打开时选哪个应用：侧栏选中的那个（Claude Desktop 用 Claude Code 的），
   // 它没有这项功能就用 Claude Code；这两个都不行（没有这项功能，或者被停用了）就取侧栏里
   // 第一个有这项功能的应用
   const featureAppFor = <T extends AppId>(candidates: readonly T[]): T | null =>
-    resolveFeatureApp(settingsData, [sharedFeatureApp, "claude"], candidates);
+    resolveFeatureApp(
+      settingsData,
+      [sharedFeatureApp, "claude"],
+      candidates,
+      visibleApps,
+    );
   const promptsHomeApp = featureAppFor(APP_IDS_WITH.prompts) ?? "claude";
   // 选中的应用被停用了（比如启动时停在提示词页、设置还没读到）就换一个
   useEffect(() => {
@@ -559,6 +708,9 @@ function App() {
       return;
     } finally {
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+      await queryClient.invalidateQueries({
+        queryKey: CONFIGURED_APPS_QUERY_KEY,
+      });
     }
     await providersApi.updateTrayMenu().catch((error) => {
       console.error(
@@ -678,6 +830,9 @@ function App() {
 
   useTauriEvent("universal-provider-synced", async () => {
     await queryClient.invalidateQueries({ queryKey: ["providers"] });
+    await queryClient.invalidateQueries({
+      queryKey: CONFIGURED_APPS_QUERY_KEY,
+    });
     try {
       await providersApi.updateTrayMenu();
     } catch (error) {
@@ -1528,6 +1683,9 @@ function App() {
         queryKey: ["providers"],
         type: "all",
       });
+      await queryClient.invalidateQueries({
+        queryKey: CONFIGURED_APPS_QUERY_KEY,
+      });
     } catch (error) {
       console.error("[App] Failed to refresh providers after import", error);
       await refetch();
@@ -1540,18 +1698,31 @@ function App() {
   };
 
   const handleHideActiveApp = async () => {
-    const visibleCount = Object.values(visibleApps).filter(Boolean).length;
     if (visibleCount <= 1) return;
     try {
       const current = await settingsApi.get();
-      // 以盘上的 visibleApps 为底：界面用的那份把停用的应用也算成 false，写回去就成了「隐藏」
+      const {
+        visibleApps: nextVisibleApps,
+        manualVisibleApps: nextManual,
+        autoHiddenApps: nextAutoHidden,
+      } = buildVisibilitySettingsUpdate({
+        app: activeApp,
+        visible: false,
+        savedVisibleApps: current.visibleApps,
+        effectiveVisibleApps: visibleApps,
+        managedApps: current.managedApps,
+        manualVisibleApps: current.manualVisibleApps,
+        orderedApps,
+        installedApps,
+        configuredApps,
+        hasInstalledGrouping,
+      });
+      // 以盘上的 visibleApps 为底：只写回用户隐藏的项，停用/自动隐藏不污染 visibleApps
       await settingsApi.save({
         ...current,
-        visibleApps: {
-          ...DEFAULT_VISIBLE_APPS,
-          ...current.visibleApps,
-          [activeApp]: false,
-        },
+        visibleApps: nextVisibleApps,
+        manualVisibleApps: nextManual,
+        ...(hasInstalledGrouping ? { autoHiddenApps: nextAutoHidden } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {
@@ -1618,7 +1789,7 @@ function App() {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          disabled={Object.values(visibleApps).filter(Boolean).length <= 1}
+          disabled={visibleCount <= 1}
           onSelect={() => void handleHideActiveApp()}
         >
           {t("appPage.hideFromSidebar")}

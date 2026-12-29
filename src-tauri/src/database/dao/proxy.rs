@@ -744,6 +744,25 @@ impl Database {
         .unwrap_or((false, false))
     }
 
+    /// 返回已启用本地路由（`enabled != 0`）的应用集合。
+    pub fn get_enabled_proxy_apps(&self) -> Result<std::collections::HashSet<AppType>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare("SELECT app_type FROM proxy_config WHERE enabled != 0")
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut apps = std::collections::HashSet::new();
+        for row in rows {
+            let app_str = row.map_err(|e| AppError::Database(e.to_string()))?;
+            if let Ok(app_type) = app_str.parse::<AppType>() {
+                apps.insert(app_type);
+            }
+        }
+        Ok(apps)
+    }
+
     /// 同步设置应用的 proxy 启用状态和自动故障转移状态
     ///
     /// 用于托盘菜单点击等同步场景

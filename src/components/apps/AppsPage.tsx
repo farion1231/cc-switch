@@ -40,34 +40,35 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
-  EyeOff,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { APP_IDS } from "@/config/appSpecs";
 import { providersApi } from "@/lib/api/providers";
-import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import {
+  CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+  CONFIGURED_APPS_QUERY_KEY,
+} from "@/lib/query/queries";
 import type {
   DesktopAppStatus,
   InstallMethod,
   ToolInstallation,
   ToolInstallationReport,
 } from "@/lib/api/settings";
-import type { VisibleApps } from "@/types";
-import {
-  DEFAULT_VISIBLE_APPS,
-  isAppManaged,
-  orderAppIds,
-  resolveVisibleApps,
-} from "@/config/appConfig";
+import type { Settings } from "@/types";
+import { isAppManaged, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
   resolveCliInstalledStatus,
-  useAppDisplayOrder,
   useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
+import {
+  areStringListsEqual,
+  buildVisibilitySettingsUpdate,
+  useVisibleApps,
+} from "@/hooks/useVisibleApps";
 import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -404,9 +405,16 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  // 与侧栏、应用配置共用探测结果、可见状态及冷启动缓存，避免查询尚未完成时顺序或开关状态不同。
+  const {
+    orderedApps,
+    installedApps,
+    notInstalledApps,
+    configuredApps,
+    hasInstalledGrouping,
+    visibleApps,
+    visibleCount,
+  } = useVisibleApps(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -488,99 +496,197 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  // 侧栏里实际显示的：启用着、也没隐藏的
-  const shownApps = resolveVisibleApps(settings);
-  const shownCount = Object.values(shownApps).filter(Boolean).length;
-  // 盘上的「在侧栏隐藏」，和启用无关
-  const sidebarVisible: VisibleApps = {
-    ...DEFAULT_VISIBLE_APPS,
-    ...settings?.visibleApps,
-  };
   const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
 
-  const setManaged = async (app: AppId, managed: boolean) => {
-    if (!settings || togglingApp) return;
-    // 至少留一个应用在侧栏
-    if (!managed && shownApps[app] && shownCount <= 1) return;
-    const name = APP_DISPLAY_NAME[app];
-    const previous = settings.managedApps;
-    const current = previous ?? [...APP_IDS];
-    // 先改界面，失败再改回去；名单以后端返回为准（刷新设置查询）
-    updateSettings({
-      managedApps: managed
-        ? [...current, app]
-        : current.filter((id) => id !== app),
+  const buildVisibilityPatch = (
+    app: AppId,
+    visible: boolean,
+    managedApps: Settings["managedApps"],
+  ) => {
+    if (!settings) return null;
+    const {
+      visibleApps: next,
+      manualVisibleApps: nextManual,
+      autoHiddenApps: nextAutoHidden,
+    } = buildVisibilitySettingsUpdate({
+      app,
+      visible,
+      savedVisibleApps: settings.visibleApps,
+      effectiveVisibleApps: visibleApps,
+      managedApps,
+      manualVisibleApps: settings.manualVisibleApps,
+      orderedApps,
+      installedApps,
+      configuredApps,
+      hasInstalledGrouping,
     });
-    setTogglingApp(app);
-    try {
-      const result = await settingsApi.setAppManaged(app, managed);
-      // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
-      // 会话列表只扫启用的应用，名单变了也要重扫
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["settings"] }),
-        queryClient.invalidateQueries({ queryKey: ["providers"] }),
-        queryClient.invalidateQueries({ queryKey: ["mcp"] }),
-        queryClient.invalidateQueries({ queryKey: ["sessions"] }),
-      ]);
-      if (!result.changed) return;
-      if (managed) {
-        toast.success(t("appsPage.appEnabled", { name }));
-      } else {
-        toast.success(t("appsPage.appDisabled", { name }), {
-          description: result.exitedRouteMode
-            ? t("appsPage.appDisabledRouteDesc")
-            : t("appsPage.appDisabledDesc"),
-        });
-      }
-    } catch (error) {
-      updateSettings({ managedApps: previous });
-      toast.error(t("settings.saveFailedGeneric"), {
-        description: extractErrorMessage(error) || undefined,
-      });
-    } finally {
-      setTogglingApp(null);
-    }
+    const includeManual =
+      nextManual !== undefined || settings.manualVisibleApps !== undefined;
+    const includeAutoHidden =
+      hasInstalledGrouping &&
+      !areStringListsEqual(settings.autoHiddenApps, nextAutoHidden);
+    return {
+      updates: {
+        visibleApps: next,
+        ...(includeManual ? { manualVisibleApps: nextManual } : {}),
+        ...(includeAutoHidden ? { autoHiddenApps: nextAutoHidden } : {}),
+      },
+      previous: {
+        visibleApps: settings.visibleApps,
+        ...(includeManual
+          ? { manualVisibleApps: settings.manualVisibleApps }
+          : {}),
+        ...(includeAutoHidden
+          ? { autoHiddenApps: settings.autoHiddenApps }
+          : {}),
+      },
+    };
   };
 
-  const showInSidebar = (app: AppId) => {
-    if (!settings) return;
-    const next = { ...sidebarVisible, [app]: true };
-    const previous = settings.visibleApps;
-    updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
+  const handleToggleApp = async (app: AppId, nextChecked: boolean) => {
+    if (!settings || togglingApp) return;
+    // 至少留一个应用在侧栏
+    if (!nextChecked && visibleApps[app] && visibleCount <= 1) return;
+    const name = APP_DISPLAY_NAME[app];
+    const wasManaged = isAppManaged(settings, app);
+    const protectedApp =
+      installedApps.includes(app) || configuredApps.includes(app);
+    const previousManaged = settings.managedApps;
+    const currentManaged = previousManaged ?? [...APP_IDS];
+
+    if (!nextChecked) {
+      if (wasManaged) {
+        const hasManualEntry = Boolean(
+          settings.manualVisibleApps?.includes(app),
+        );
+        const remainingManual = hasManualEntry
+          ? settings.manualVisibleApps?.filter((id) => id !== app)
+          : undefined;
+        const nextManual =
+          remainingManual && remainingManual.length > 0
+            ? remainingManual
+            : undefined;
+        const manualUpdate = hasManualEntry
+          ? { manualVisibleApps: nextManual }
+          : {};
+        const manualRollback = hasManualEntry
+          ? { manualVisibleApps: settings.manualVisibleApps }
+          : {};
+        updateSettings({
+          managedApps: currentManaged.filter((id) => id !== app),
+          ...manualUpdate,
+        });
+        setTogglingApp(app);
+        try {
+          const result = await settingsApi.setAppManaged(app, false);
+          if (hasManualEntry) {
+            await autoSaveSettings(manualUpdate);
+          }
+          // 设置里的名单变了；会话列表只扫启用的应用，名单变了也要重扫
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["settings"] }),
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+            queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+            queryClient.invalidateQueries({
+              queryKey: CONFIGURED_APPS_QUERY_KEY,
+            }),
+          ]);
+          if (!result.changed) return;
+          toast.success(t("appsPage.appDisabled", { name }), {
+            description: result.exitedRouteMode
+              ? t("appsPage.appDisabledRouteDesc")
+              : t("appsPage.appDisabledDesc"),
+          });
+        } catch (error) {
+          updateSettings({ managedApps: previousManaged, ...manualRollback });
+          toast.error(t("settings.saveFailedGeneric"), {
+            description: extractErrorMessage(error) || undefined,
+          });
+        } finally {
+          setTogglingApp(null);
+        }
+        return;
+      }
+
+      const patch = buildVisibilityPatch(app, false, settings.managedApps);
+      if (!patch) return;
+      updateSettings(patch.updates);
+      void autoSaveSettings(patch.updates).catch(() =>
+        updateSettings(patch.previous),
+      );
+      return;
+    }
+
+    const needsVisibilitySave =
+      settings.visibleApps?.[app] === false ||
+      (hasInstalledGrouping ? !protectedApp : false);
+
+    if (!wasManaged) {
+      const nextManaged = [...currentManaged, app];
+      const patch = needsVisibilitySave
+        ? buildVisibilityPatch(app, true, nextManaged)
+        : null;
+      updateSettings({
+        managedApps: nextManaged,
+        ...(patch?.updates ?? {}),
+      });
+      setTogglingApp(app);
+      try {
+        const result = await settingsApi.setAppManaged(app, true);
+        if (patch) {
+          await autoSaveSettings(patch.updates);
+        }
+        // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
+        // 会话列表只扫启用的应用，名单变了也要重扫
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["providers"] }),
+          queryClient.invalidateQueries({ queryKey: ["mcp"] }),
+          queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+          queryClient.invalidateQueries({
+            queryKey: CONFIGURED_APPS_QUERY_KEY,
+          }),
+        ]);
+        if (!result.changed) return;
+        toast.success(t("appsPage.appEnabled", { name }));
+      } catch (error) {
+        updateSettings({
+          managedApps: previousManaged,
+          ...(patch?.previous ?? {}),
+        });
+        toast.error(t("settings.saveFailedGeneric"), {
+          description: extractErrorMessage(error) || undefined,
+        });
+      } finally {
+        setTogglingApp(null);
+      }
+      return;
+    }
+
+    const patch = buildVisibilityPatch(app, true, settings.managedApps);
+    if (!patch) return;
+    updateSettings(patch.updates);
+    void autoSaveSettings(patch.updates).catch(() =>
+      updateSettings(patch.previous),
     );
   };
 
   const visibilitySwitch = (app: AppId) => {
-    const managed = isAppManaged(settings, app);
     const name = APP_DISPLAY_NAME[app];
+    const checked = visibleApps[app];
     return (
-      <span className="flex items-center gap-1">
-        {managed && !sidebarVisible[app] && (
-          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
-          <button
-            type="button"
-            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            title={t("appsPage.hiddenInSidebar")}
-            aria-label={t("appsPage.showInSidebar", { name })}
-            onClick={() => showInSidebar(app)}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-          </button>
-        )}
-        <Switch
-          size="sm"
-          checked={managed}
-          disabled={
-            !settings ||
-            togglingApp !== null ||
-            (managed && shownApps[app] && shownCount <= 1)
-          }
-          onCheckedChange={(checked) => void setManaged(app, checked)}
-          aria-label={t("appsPage.enableApp", { name })}
-        />
-      </span>
+      <Switch
+        size="sm"
+        checked={checked}
+        disabled={
+          !settings || togglingApp !== null || (checked && visibleCount <= 1)
+        }
+        onCheckedChange={(nextChecked) =>
+          void handleToggleApp(app, nextChecked)
+        }
+        aria-label={t("appsPage.enableApp", { name })}
+      />
     );
   };
 

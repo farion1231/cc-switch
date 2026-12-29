@@ -1,6 +1,7 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api/types";
-import { resolveVisibleApps } from "@/config/appConfig";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useSettingsQuery } from "@/lib/query";
 
 /**
@@ -8,11 +9,11 @@ import { useSettingsQuery } from "@/lib/query";
  * 已经写进去的配置照常保留、照常同步；停用的应用则连同步也停掉。
  */
 export function useVisibleAppIds<T extends AppId>(appIds: readonly T[]): T[] {
+  const { i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
-  const visibleApps = settings?.visibleApps;
-  const managedApps = settings?.managedApps;
-  return useMemo(() => {
-    const visible = resolveVisibleApps({ visibleApps, managedApps });
-    return appIds.filter((app) => visible[app]);
-  }, [appIds, visibleApps, managedApps]);
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
+  return useMemo(
+    () => appIds.filter((app) => visibleApps[app]),
+    [appIds, visibleApps],
+  );
 }
