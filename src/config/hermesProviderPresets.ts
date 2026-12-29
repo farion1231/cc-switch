@@ -327,7 +327,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     suggestedDefaults: {
       // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
       // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
@@ -352,7 +351,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     suggestedDefaults: {
       // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
       // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
@@ -375,7 +373,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     suggestedDefaults: {
       model: { default: "k3.2-flash", provider: "kimi_coding" },
     },
@@ -396,7 +393,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     suggestedDefaults: {
       model: { default: "k3.2-flash", provider: "kimi_coding" },
     },

@@ -69,7 +69,7 @@ exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
   ],
   "row": {
     "icon": "kimi",
-    "iconColor": "#6366F1",
+    "iconColor": "",
     "meta": {
       "apiFormat": "anthropic",
       "endpointAutoSelect": true,

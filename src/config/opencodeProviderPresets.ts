@@ -736,7 +736,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -773,7 +772,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -808,7 +806,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -843,7 +840,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",

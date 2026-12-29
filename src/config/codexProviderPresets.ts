@@ -393,7 +393,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点；
   // 接入形态与国内版一致（原生 Responses 直连），依据见上方国内版注释
@@ -446,7 +445,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -528,7 +526,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点；接入形态与国内版一致
   //（原生 Responses 直连，wire_api = "responses"），依据见上方国内版注释
@@ -593,7 +590,6 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     ]),
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",

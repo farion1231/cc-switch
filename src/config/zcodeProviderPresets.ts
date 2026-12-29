@@ -132,7 +132,6 @@ const handWrittenPresets: ZCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#1783FF",
     templateValues: {
       apiKey: {
         label: "API Key",

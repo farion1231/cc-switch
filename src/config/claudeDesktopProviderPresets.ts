@@ -231,7 +231,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
   {
@@ -256,7 +255,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -273,7 +271,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     // K2.8 Preview，可能报错。k3.2-flash 可用的会员档位都是 1M
     modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
   {
@@ -288,7 +285,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "anthropic",
     modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",

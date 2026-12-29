@@ -401,7 +401,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     primePartner: true,
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
   {
@@ -423,7 +422,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -443,7 +441,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "cn_official",
     primePartner: true,
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
   {
@@ -463,7 +460,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",

@@ -779,7 +779,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -816,7 +815,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -851,7 +849,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -886,7 +883,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
