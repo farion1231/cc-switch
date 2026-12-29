@@ -332,7 +332,7 @@
         "accountLabel": "官方帳號",
         "unboundAccount": "未綁定官方帳號",
         "openAuthCenter": "前往授權中心",
-        "editBoundHelp": "此卡片固定綁定該官方帳號，不支援在卡片內切換帳號。如需使用其他帳號，請直接切換對應帳號卡片或在授權中心管理。",
+        "editBoundHelp": "這張卡固定使用此帳號，換號請切換到對應帳號的卡片。",
         "editUnboundHelp": "每個官方帳號皆獨立顯示為一張卡片，不支援在卡片內切換帳號。請前往授權中心登入或管理官方帳號。",
         "bindOnce": "綁定到授權中心帳號",
         "bindOnceHelp": "這張卡來自升級前，尚未綁定帳號。可以綁定一次授權中心帳號，儲存後無法再更改。帳號的新增和刪除統一在授權中心處理。",
@@ -1916,7 +1916,7 @@
     "peakPricingHelp": "供應商的 DeepSeek 模型分尖峰、離峰兩檔價時開啟，尖峰時段的單價是離峰時段的 2 倍。官方的尖峰時段是北京時間週一至週五 9:00–12:00、14:00–18:00，中國法定節假日除外；時段不同的供應商，已知的按它自己的算。直連和路由都生效，只影響之後的請求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已確認分尖峰離峰的供應商預設開啟。",
     "nativeConfig": {
       "title": "設定檔 {{path}}（只顯示這一家）",
-      "hint": "按應用自己的格式顯示這一家在檔案裡的部分，儲存後寫進這個檔案；預設模型等全域設定不在這裡。在這裡寫的註解不會儲存。",
+      "hint": "在這裡寫的註解不會儲存。",
       "invalid": "{{format}} 格式錯誤：{{error}}",
       "scope": "這裡只能寫 {{section}} 這一個節點；供應商標識請在上方修改。",
       "schema": "有欄位的類型不對，請對照上方表單檢查。"
@@ -2156,7 +2156,6 @@
       "officialTitle": "使用 Copilot CLI 自己的 GitHub 登入",
       "officialHint": "「開啟終端機」以這張卡的模型啟動 copilot；綁定授權中心的帳號後改用該帳號啟動。",
       "byokTitle": "新增後寫入 Copilot 的 providers.json",
-      "byokHint": "「新增」會把這一家和它的模型寫入 Copilot 自己的 providers.json（僅本機目前使用者可讀），之後以任何方式啟動的 copilot 都能在 /model 裡選到「卡片識別碼/模型」；「移除」只刪除這一家的項目，檔案裡的其他內容原樣保留。",
       "apiFormat": "介面格式",
       "baseUrl": "API 位址",
       "baseUrlHint": "OpenAI 相容位址通常以 /v1 結尾（如 Ollama http://localhost:11434/v1）；Anthropic 只填主機（https://api.anthropic.com）。",
@@ -2396,8 +2395,8 @@
     "toggleModelDetails": "展開或收合模型詳細資料",
     "providerKey": "供應商標識",
     "providerKeyPlaceholder": "my-provider",
-    "providerKeyHint": "設定檔中的唯一識別碼，只能使用小寫字母、數字和連字號",
-    "providerKeyLockedHint": "該供應商已新增至應用程式設定中，供應商標識不可修改",
+    "providerKeyHint": "只能用小寫字母、數字和連字號，新增後不能改。",
+    "providerKeyLockedHint": "新增後不能改。",
     "providerKeyRequired": "請填寫供應商標識",
     "providerKeyDuplicate": "此標識已被使用，請更換",
     "providerKeyInvalid": "標識格式無效，只能使用小寫字母、數字和連字號",
@@ -5471,7 +5470,7 @@
     "providerNameHint": "在 ZCode 中顯示的名稱",
     "providerNamePlaceholder": "我的供應商",
     "toggleModelDetails": "切換模型詳情",
-    "activationHint": "ZCode 的供應商是疊加式的：儲存後寫入 ZCode 的供應商清單，但需要在 ZCode 應用的供應商選擇器中手動切換到該供應商才會實際生效。"
+    "activationHint": "儲存後還要在 ZCode 裡選中這家供應商才會生效。"
   },
   "agy": {
     "official": {

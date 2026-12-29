@@ -332,7 +332,7 @@
         "accountLabel": "Resmi hesap",
         "unboundAccount": "Bağlı resmi hesap yok",
         "openAuthCenter": "Auth Center'ı Aç",
-        "editBoundHelp": "Bu kart bu resmi hesaba sabitlenmiştir ve kart içinde hesap değişimini desteklemez. Başka bir hesap kullanmak için doğrudan onun kartına geçin veya Auth Center üzerinden yönetin.",
+        "editBoundHelp": "Bu kart bu hesaba sabitlenmiştir. Başka bir hesap kullanmak için o hesabın kartına geçin.",
         "editUnboundHelp": "Her resmi hesap ayrı bir kart olarak gösterilir ve kart içinde hesap değişimini desteklemez. Lütfen Auth Center üzerinden giriş yapın veya resmi hesapları yönetin.",
         "bindOnce": "Yetkilendirme Merkezi hesabına bağla",
         "bindOnceHelp": "Bu kart güncellemeden önce oluşturuldu ve bağlı bir hesabı yok. Bir kez bağlayabilirsiniz; kaydettikten sonra değiştirilemez. Hesapları Yetkilendirme Merkezi’nde ekleyin ve silin.",
@@ -1848,7 +1848,7 @@
     "peakPricingHelp": "Bu sağlayıcı DeepSeek modelleri için yoğun ve sakin saatlerde ayrı fiyat uyguluyorsa açın; yoğun saat fiyatı sakin saat fiyatının 2 katıdır. DeepSeek'in kendi yoğun saatleri Pekin saatiyle pazartesi–cuma 9:00–12:00 ve 14:00–18:00'dir, Çin resmî tatilleri hariçtir; farklı saatler kullandığı bilinen sağlayıcılar kendi saatlerine göre hesaplanır. Hem doğrudan hem yönlendirme modunda geçerlidir ve yalnızca sonraki istekleri etkiler. DeepSeek, OpenCode Go ve Ollama Cloud gibi bu şekilde ücretlendirdiği doğrulanan sağlayıcılarda varsayılan olarak açıktır.",
     "nativeConfig": {
       "title": "Yapılandırma dosyası {{path}} (yalnızca bu sağlayıcı)",
-      "hint": "Bu sağlayıcının dosyadaki bölümünü uygulamanın kendi biçiminde gösterir ve kaydettiğinizde oraya yazar. Varsayılan model gibi genel ayarlar burada yer almaz. Buraya yazılan yorumlar kaydedilmez.",
+      "hint": "Buraya yazılan yorumlar kaydedilmez.",
       "invalid": "Geçersiz {{format}}: {{error}}",
       "scope": "Buraya yalnızca {{section}} düğümü yazılabilir. Sağlayıcı Anahtarı'nı yukarıdaki alandan değiştirin.",
       "schema": "Bazı alanların türü yanlış. Yukarıdaki formla karşılaştırarak kontrol edin."
@@ -2088,7 +2088,6 @@
       "officialTitle": "Copilot CLI'nin GitHub oturumunu kullanır",
       "officialHint": "\"Terminal aç\", copilot'u bu kartın modeliyle başlatır; Yetki Merkezi'nden bir hesap bağlarsanız o hesapla başlatır.",
       "byokTitle": "Eklendiğinde Copilot'un providers.json dosyasına yazılır",
-      "byokHint": "Ekle, bu sağlayıcıyı ve modellerini Copilot'un kendi providers.json dosyasına yazar (yalnızca kullanıcı hesabınız okuyabilir). Ardından nasıl başlatılırsa başlatılsın copilot, /model içinde \"kart kimliği/model\" seçebilir. Kaldır yalnızca bu sağlayıcının girdilerini siler, dosyanın geri kalanına dokunmaz.",
       "apiFormat": "API biçimi",
       "baseUrl": "API uç noktası",
       "baseUrlHint": "OpenAI uyumlu uç noktalar genellikle /v1 ile biter (ör. Ollama http://localhost:11434/v1); Anthropic için yalnızca sunucu adresi (https://api.anthropic.com).",
@@ -2328,8 +2327,8 @@
     "toggleModelDetails": "Model ayrıntılarını değiştir",
     "providerKey": "Sağlayıcı Anahtarı",
     "providerKeyPlaceholder": "my-provider",
-    "providerKeyHint": "Yapılandırma dosyasındaki benzersiz tanımlayıcı. Yalnızca küçük harf, rakam ve kısa çizgi kullanın.",
-    "providerKeyLockedHint": "Bu sağlayıcı zaten uygulama yapılandırmasına eklendiğinden anahtarı artık değiştirilemez.",
+    "providerKeyHint": "Yalnızca küçük harf, rakam ve kısa çizgi. Eklendikten sonra değiştirilemez.",
+    "providerKeyLockedHint": "Eklendikten sonra değiştirilemez.",
     "providerKeyRequired": "Sağlayıcı anahtarı gerekli",
     "providerKeyDuplicate": "Bu anahtar zaten kullanılıyor",
     "providerKeyInvalid": "Geçersiz biçim. Yalnızca küçük harf, rakam ve kısa çizgi kullanın.",
@@ -5471,7 +5470,7 @@
     "providerNameHint": "ZCode'da gösterilen ad",
     "providerNamePlaceholder": "Sağlayıcım",
     "toggleModelDetails": "Model ayrıntılarını aç/kapat",
-    "activationHint": "ZCode tüm sağlayıcıları aynı anda kayıtlı tutar: kaydettiğinizde bu sağlayıcı ZCode'un listesine eklenir; etkili olması için ZCode'un sağlayıcı seçicisinden ona geçmeniz gerekir."
+    "activationHint": "Kaydettikten sonra etkili olması için ZCode'un sağlayıcı seçicisinden bu sağlayıcıyı seçin."
   },
   "agy": {
     "official": {

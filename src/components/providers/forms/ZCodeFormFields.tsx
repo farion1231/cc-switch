@@ -303,7 +303,7 @@ export function ZCodeFormFields({
       <div className="rounded-md border border-border-default bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
         {t("zcode.activationHint", {
           defaultValue:
-            "ZCode keeps all providers live at once. After saving, switch to this provider inside ZCode's provider picker to actually use it.",
+            "After saving, select this provider in ZCode's provider picker for it to take effect.",
         })}
       </div>
 

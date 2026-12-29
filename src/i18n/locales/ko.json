@@ -330,7 +330,7 @@
         "accountLabel": "공식 계정",
         "unboundAccount": "연결된 공식 계정 없음",
         "openAuthCenter": "인증 센터 열기",
-        "editBoundHelp": "이 카드는 해당 공식 계정에 고정되어 있어 카드 내에서 계정을 전환할 수 없습니다. 다른 계정을 사용하려면 해당 계정 카드로 직접 전환하거나 인증 센터에서 관리하세요.",
+        "editBoundHelp": "이 카드는 이 계정에 고정되어 있습니다. 다른 계정을 쓰려면 해당 계정의 카드로 전환하세요.",
         "editUnboundHelp": "각 공식 계정은 별도의 카드로 표시되며 카드 내 계정 전환을 지원하지 않습니다. 인증 센터에서 공식 계정에 로그인하거나 관리해 주세요.",
         "bindOnce": "인증 센터 계정에 연결",
         "bindOnceHelp": "이 카드는 업그레이드 이전에 만들어져 연결된 계정이 없습니다. 한 번 연결할 수 있으며 저장 후에는 변경할 수 없습니다. 계정 추가와 삭제는 인증 센터에서 처리하세요.",
@@ -1916,7 +1916,7 @@
     "peakPricingHelp": "이 공급자의 DeepSeek 모델에 피크와 비피크 두 가지 요금이 있으면 켜세요. 피크 시간의 단가는 비피크의 2배입니다. DeepSeek 공식 피크 시간은 베이징 시간 월~금 9:00–12:00, 14:00–18:00이며 중국 법정 공휴일은 제외됩니다. 시간대가 다른 것으로 알려진 공급자는 해당 공급자의 시간대로 계산합니다. 직접 연결과 라우팅 모두에 적용되며 이후 요청에만 영향을 줍니다. DeepSeek 공식, OpenCode Go, Ollama Cloud 등 피크 요금이 확인된 공급자에서는 기본으로 켜져 있습니다.",
     "nativeConfig": {
       "title": "설정 파일 {{path}} (이 공급자만 해당)",
-      "hint": "앱에서 사용하는 설정 형식으로 파일 내 이 공급자에 해당하는 부분을 표시하며, 저장 시 해당 파일에 반영합니다. 기본 모델 등의 전역 설정은 포함되지 않습니다. 여기에 입력한 주석은 저장되지 않습니다.",
+      "hint": "여기에 입력한 주석은 저장되지 않습니다.",
       "invalid": "잘못된 {{format}} 형식: {{error}}",
       "scope": "여기에는 {{section}} 노드만 포함할 수 있습니다. 공급자 키는 위의 입력란에서 변경하세요.",
       "schema": "일부 필드의 자료형이 올바르지 않습니다. 위의 입력 양식과 비교하여 확인하세요."
@@ -2156,7 +2156,6 @@
       "officialTitle": "Copilot CLI 자체의 GitHub 로그인 사용",
       "officialHint": "‘터미널 열기’는 이 카드의 모델로 copilot을 시작합니다. 인증 센터 계정을 연결하면 해당 계정으로 시작합니다.",
       "byokTitle": "추가하면 Copilot의 providers.json에 기록됩니다",
-      "byokHint": "「추가」는 이 공급자와 모델을 Copilot 자체 providers.json(이 컴퓨터의 현재 사용자만 읽을 수 있음)에 기록합니다. 이후 어떤 방식으로 실행한 copilot에서도 /model에서 「카드 ID/모델」을 선택할 수 있습니다. 「제거」는 이 공급자의 항목만 삭제하고 파일의 나머지 내용은 그대로 둡니다.",
       "apiFormat": "API 형식",
       "baseUrl": "API 엔드포인트",
       "baseUrlHint": "OpenAI 호환 엔드포인트는 보통 /v1로 끝납니다(예: Ollama http://localhost:11434/v1). Anthropic은 호스트만 입력합니다(https://api.anthropic.com).",
@@ -2396,8 +2395,8 @@
     "toggleModelDetails": "모델 세부 정보 펼치기/접기",
     "providerKey": "공급자 키",
     "providerKeyPlaceholder": "my-provider",
-    "providerKeyHint": "설정 파일의 고유 식별자입니다. 소문자, 숫자, 하이픈만 사용하세요.",
-    "providerKeyLockedHint": "이 공급자는 이미 앱 설정에 추가되었으므로 해당 키를 더 이상 변경할 수 없습니다.",
+    "providerKeyHint": "소문자, 숫자, 하이픈만 사용하세요. 추가한 뒤에는 바꿀 수 없습니다.",
+    "providerKeyLockedHint": "추가한 뒤에는 바꿀 수 없습니다.",
     "providerKeyRequired": "공급자 키가 필요합니다.",
     "providerKeyDuplicate": "이 키는 이미 사용 중입니다. 다른 키를 사용하세요.",
     "providerKeyInvalid": "형식이 잘못되었습니다. 소문자, 숫자, 하이픈만 사용하세요.",
@@ -5471,7 +5470,7 @@
     "providerNameHint": "ZCode에 표시되는 이름",
     "providerNamePlaceholder": "내 공급자",
     "toggleModelDetails": "모델 세부 정보 펼치기/접기",
-    "activationHint": "ZCode는 모든 공급자를 동시에 등록해 둡니다. 저장하면 이 공급자가 ZCode 목록에 추가되며, 실제로 쓰려면 ZCode의 공급자 선택에서 이 공급자로 전환해야 합니다."
+    "activationHint": "저장한 뒤 ZCode의 공급자 선택에서 이 공급자를 선택해야 적용됩니다."
   },
   "agy": {
     "official": {

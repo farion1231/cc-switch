@@ -959,9 +959,7 @@ export function CopilotProviderForm({
               : t("copilot.form.byokTitle")
           }
         >
-          {isOfficial
-            ? t("copilot.form.officialHint")
-            : t("copilot.form.byokHint")}
+          {isOfficial ? t("copilot.form.officialHint") : null}
         </Notice>
         <fieldset
           disabled={busy || (!isOfficial && Boolean(textError))}

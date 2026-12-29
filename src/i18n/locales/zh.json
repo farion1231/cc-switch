@@ -332,7 +332,7 @@
         "accountLabel": "官方账号",
         "unboundAccount": "未绑定官方账号",
         "openAuthCenter": "前往授权中心",
-        "editBoundHelp": "该卡片固定绑定此官方账号，不支持在卡片内切换账号。如需使用其他账号，请直接切换对应账号卡片或在授权中心管理。",
+        "editBoundHelp": "这张卡固定用此账号，换号请切换到对应账号的卡。",
         "editUnboundHelp": "每个官方账号均独立显示为一张卡片，不支持在卡片内切换账号。请前往授权中心登录或管理官方账号。",
         "bindOnce": "绑定到授权中心账号",
         "bindOnceHelp": "这张卡来自升级前，还没绑定账号。可以绑定一次授权中心账号，保存后不能再改。账号的添加和删除统一在授权中心处理。",
@@ -1916,7 +1916,7 @@
     "peakPricingHelp": "供应商的 DeepSeek 模型分高峰、空闲两档价时打开，高峰时段的单价是空闲时段的 2 倍。官方的高峰时段是北京时间周一至周五 9:00–12:00、14:00–18:00，法定节假日除外；时段不同的供应商，已知的按它自己的算。直连和路由都生效，只影响之后的请求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已确认分峰谷的供应商默认打开。",
     "nativeConfig": {
       "title": "配置文件 {{path}}（只显示这一家）",
-      "hint": "按应用自己的格式显示这一家在文件里的部分，保存后写进这个文件；默认模型等全局设置不在这里。在这里写的注释不会保存。",
+      "hint": "在这里写的注释不会保存。",
       "invalid": "{{format}} 格式错误：{{error}}",
       "scope": "这里只能写 {{section}} 这一个节点；供应商标识请在上方修改。",
       "schema": "有字段的类型不对，请对照上方表单检查。"
@@ -2156,7 +2156,6 @@
       "officialTitle": "使用 Copilot CLI 自己的 GitHub 登录",
       "officialHint": "「打开终端」以这张卡的模型启动 copilot；绑定授权中心的账号后改用该账号启动。",
       "byokTitle": "添加后写进 Copilot 的 providers.json",
-      "byokHint": "「添加」把这一家和它的模型写进 Copilot 自己的 providers.json（仅本机当前用户可读），之后任何方式启动的 copilot 都能在 /model 里选到「卡片标识/模型」；「移除」只删这一家的条目，文件里的其他内容原样保留。",
       "apiFormat": "接口格式",
       "baseUrl": "API 地址",
       "baseUrlHint": "OpenAI 兼容地址通常以 /v1 结尾（如 Ollama http://localhost:11434/v1）；Anthropic 只填主机（https://api.anthropic.com）。",
@@ -2396,8 +2395,8 @@
     "toggleModelDetails": "展开或收起模型详情",
     "providerKey": "供应商标识",
     "providerKeyPlaceholder": "my-provider",
-    "providerKeyHint": "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
-    "providerKeyLockedHint": "该供应商已添加到应用配置中，供应商标识不可修改",
+    "providerKeyHint": "只能用小写字母、数字和连字符，添加后不能改。",
+    "providerKeyLockedHint": "添加后不能改。",
     "providerKeyRequired": "请填写供应商标识",
     "providerKeyDuplicate": "此标识已被使用，请更换",
     "providerKeyInvalid": "标识格式无效，只能使用小写字母、数字和连字符",
@@ -5471,7 +5470,7 @@
     "providerNameHint": "在 ZCode 中显示的名称",
     "providerNamePlaceholder": "我的供应商",
     "toggleModelDetails": "切换模型详情",
-    "activationHint": "ZCode 的供应商是叠加式的：保存后写入 ZCode 的供应商列表，但需要在 ZCode 应用的供应商选择器中手动切换到该供应商才会实际生效。"
+    "activationHint": "保存后还要在 ZCode 里选中这家供应商才会生效。"
   },
   "agy": {
     "official": {

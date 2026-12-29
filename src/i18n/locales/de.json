@@ -332,7 +332,7 @@
         "accountLabel": "Offizielles Konto",
         "unboundAccount": "Kein offizielles Konto verknüpft",
         "openAuthCenter": "Auth-Center öffnen",
-        "editBoundHelp": "Diese Karte ist fest mit diesem offiziellen Konto verknüpft; ein Kontowechsel innerhalb der Karte wird nicht unterstützt. Wechsle direkt zur jeweiligen Kontokarte oder verwalte Konten im Auth-Center.",
+        "editBoundHelp": "Diese Karte ist fest mit diesem Konto verknüpft. Für ein anderes Konto wechsle zur Karte dieses Kontos.",
         "editUnboundHelp": "Jedes offizielle Konto wird als eigene Karte angezeigt; ein Kontowechsel innerhalb der Karte wird nicht unterstützt. Bitte melde dich im Auth-Center an oder verwalte dort deine Konten.",
         "bindOnce": "Mit einem Konto aus dem Auth Center verknüpfen",
         "bindOnceHelp": "Diese Karte stammt aus der Zeit vor dem Update und ist mit keinem Konto verknüpft. Sie können sie einmalig verknüpfen; nach dem Speichern ist dies nicht mehr änderbar. Konten werden im Auth Center hinzugefügt und gelöscht.",
@@ -1916,7 +1916,7 @@
     "peakPricingHelp": "Aktivieren, wenn dieser Anbieter für DeepSeek-Modelle getrennte Preise für Haupt- und Nebenzeit berechnet; in der Hauptzeit ist der Preis doppelt so hoch. Bei DeepSeek selbst gilt die Hauptzeit montags bis freitags von 9:00–12:00 und 14:00–18:00 Uhr Pekinger Zeit, außer an chinesischen Feiertagen; für Anbieter mit bekannten anderen Zeiten gelten deren eigene. Wirkt im Direkt- und im Routing-Modus und nur für künftige Anfragen. Standardmäßig aktiviert bei Anbietern, die nachweislich so abrechnen, etwa DeepSeek, OpenCode Go und Ollama Cloud.",
     "nativeConfig": {
       "title": "Konfigurationsdatei {{path}} (nur dieser Anbieter)",
-      "hint": "Zeigt den Teil der Datei, der zu diesem Anbieter gehört, im eigenen Format der App und schreibt ihn beim Speichern dorthin. Globale Einstellungen wie das Standardmodell sind hier nicht enthalten. Hier eingegebene Kommentare werden nicht gespeichert.",
+      "hint": "Hier eingegebene Kommentare werden nicht gespeichert.",
       "invalid": "Ungültiges {{format}}: {{error}}",
       "scope": "Hier gehört nur der Knoten {{section}} hin. Ändern Sie den Anbieter-Schlüssel im Feld oben.",
       "schema": "Bei einigen Feldern stimmt der Typ nicht. Vergleichen Sie sie mit dem Formular oben."
@@ -2156,7 +2156,6 @@
       "officialTitle": "Verwendet die GitHub-Anmeldung der Copilot CLI",
       "officialHint": "„Terminal öffnen“ startet copilot mit dem Modell dieser Karte. Verknüpfen Sie ein Konto aus der Kontoverwaltung, um es mit diesem Konto zu starten.",
       "byokTitle": "Zur providers.json von Copilot hinzugefügt",
-      "byokHint": "„Hinzufügen“ schreibt diesen Anbieter und seine Modelle in die eigene providers.json von Copilot (nur für Ihr Benutzerkonto lesbar). Jeder von Ihnen gestartete copilot kann dann in /model „Karten-ID/Modell“ auswählen. „Entfernen“ löscht nur die Einträge dieses Anbieters und lässt den Rest der Datei unverändert.",
       "apiFormat": "API-Format",
       "baseUrl": "API-Endpunkt",
       "baseUrlHint": "OpenAI-kompatible Endpunkte enden meist auf /v1 (z. B. Ollama http://localhost:11434/v1); Anthropic verwendet nur den Host (https://api.anthropic.com).",
@@ -2396,8 +2395,8 @@
     "toggleModelDetails": "Modelldetails ein-/ausblenden",
     "providerKey": "Anbieterschlüssel",
     "providerKeyPlaceholder": "my-provider",
-    "providerKeyHint": "Eindeutiger Bezeichner in der Konfigurationsdatei. Verwenden Sie nur Kleinbuchstaben, Ziffern und Bindestriche.",
-    "providerKeyLockedHint": "Dieser Anbieter wurde bereits zur App-Konfiguration hinzugefügt, daher kann sein Schlüssel nicht mehr geändert werden.",
+    "providerKeyHint": "Nur Kleinbuchstaben, Ziffern und Bindestriche. Nach dem Hinzufügen nicht mehr änderbar.",
+    "providerKeyLockedHint": "Nach dem Hinzufügen nicht mehr änderbar.",
     "providerKeyRequired": "Der Anbieterschlüssel ist erforderlich",
     "providerKeyDuplicate": "Dieser Schlüssel wird bereits verwendet",
     "providerKeyInvalid": "Ungültiges Format. Verwenden Sie nur Kleinbuchstaben, Ziffern und Bindestriche.",
@@ -5471,7 +5470,7 @@
     "providerNameHint": "Name, der in ZCode angezeigt wird",
     "providerNamePlaceholder": "Mein Anbieter",
     "toggleModelDetails": "Modelldetails ein-/ausblenden",
-    "activationHint": "In ZCode sind alle Anbieter gleichzeitig eingetragen: Beim Speichern wird dieser Anbieter in die Liste von ZCode aufgenommen. Damit er wirkt, wählen Sie ihn in ZCode in der Anbieterauswahl aus."
+    "activationHint": "Wählen Sie diesen Anbieter nach dem Speichern in der Anbieterauswahl von ZCode aus, damit er wirkt."
   },
   "agy": {
     "official": {

@@ -274,7 +274,7 @@ export function OfficialAccountManagedInfo({
             : normalizedId
               ? t("provider.form.officialManaged.editBoundHelp", {
                   defaultValue:
-                    "该卡片固定绑定此官方账号，不支持在卡片内切换账号。如需使用其他账号，请直接切换对应账号卡片或在授权中心管理。",
+                    "这张卡固定用此账号，换号请切换到对应账号的卡。",
                 })
               : t("provider.form.officialManaged.editUnboundHelp", {
                   defaultValue:
