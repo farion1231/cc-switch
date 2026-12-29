@@ -28,6 +28,8 @@ const usageApiMock = vi.hoisted(() => ({
   syncSessionUsage: vi.fn(),
   getSessionUsageLastSync: vi.fn(),
   rebuildCodexUsage: vi.fn(),
+  getCodexLongContextPricing: vi.fn(),
+  setCodexLongContextPricing: vi.fn(),
   getGrokDesktopUsageStatus: vi.fn(),
   setGrokDesktopUsageEnabled: vi.fn(),
 }));
@@ -218,6 +220,10 @@ describe("UsageDashboard", () => {
     useSummaryByAppMock.mockReturnValue({ data: [] });
     usageApiMock.getUsageSummary.mockResolvedValue({ totalRequests: 5 });
     usageApiMock.getSessionUsageLastSync.mockReset().mockResolvedValue(null);
+    usageApiMock.getCodexLongContextPricing.mockReset().mockResolvedValue(true);
+    usageApiMock.setCodexLongContextPricing
+      .mockReset()
+      .mockResolvedValue(undefined);
     usageApiMock.syncSessionUsage.mockResolvedValue({
       imported: 2,
       skipped: 0,
@@ -1042,6 +1048,33 @@ describe("UsageDashboard", () => {
     expect(columns).toContain("time");
     expect(columns).not.toContain("app");
     expect(columns).not.toContain("statusCode");
+  });
+
+  it("retries failed pricing reads and keeps the saved value after a failed write", async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderDashboard();
+    queryClient.setQueryData(["codex-long-context-pricing"], true);
+    usageApiMock.getCodexLongContextPricing
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValue(false);
+    usageApiMock.setCodexLongContextPricing.mockRejectedValueOnce(
+      new Error("write failed"),
+    );
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "common.retry" }),
+    );
+    const toggle = await screen.findByRole("switch", {
+      name: "usage.settings.codexLongContextTitle",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "usage.settings.codexLongContextSaveFailed",
+      ),
+    );
+    expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
   it("puts display settings above the pricing entry in the settings drawer", async () => {

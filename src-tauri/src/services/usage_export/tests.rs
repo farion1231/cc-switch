@@ -256,7 +256,7 @@ fn csv_export_has_bom_escapes_text_and_keeps_numeric_values() {
         ..LogFilters::default()
     };
     let mut bytes = Vec::new();
-    let count = write_csv(&mut bytes, &db, &filters).unwrap();
+    let count = write_csv(&mut bytes, &db, &export_meta(&db, &filters)).unwrap();
     assert_eq!(count, 2);
     assert_eq!(db.get_request_logs(&filters, 0, 100).unwrap().total, 2);
     assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
@@ -408,7 +408,7 @@ fn export_rows_match_paginated_request_log_filters_and_dedup() {
     for filters in cases {
         let expected = db.get_request_logs(&filters, 0, 100).unwrap();
         let mut bytes = Vec::new();
-        let count = write_csv(&mut bytes, &db, &filters).unwrap();
+        let count = write_csv(&mut bytes, &db, &export_meta(&db, &filters)).unwrap();
         assert_eq!(
             count, expected.total as u64,
             "export count must match list total for {filters:?}"
@@ -705,19 +705,97 @@ fn read_zip_entries(bytes: Vec<u8>) -> std::collections::HashMap<String, String>
     entries
 }
 
+fn export_meta<'a>(db: &Database, filters: &'a LogFilters) -> ExportMeta<'a> {
+    ExportMeta {
+        exported_at: Local::now(),
+        scope_all: false,
+        filters,
+        include_long_context: db.get_codex_long_context_pricing().unwrap(),
+    }
+}
+
 fn write_xlsx_bytes(
     db: &Database,
     filters: &LogFilters,
 ) -> (u64, std::collections::HashMap<String, String>) {
-    let meta = ExportMeta {
-        exported_at: Local::now(),
-        scope_all: false,
-        filters,
-    };
+    let meta = export_meta(db, filters);
     let mut cursor = Cursor::new(Vec::new());
     let log_count = db.count_request_logs_for_export(filters).unwrap();
-    let count = write_xlsx(&mut cursor, db, filters, &meta, log_count).unwrap();
+    let count = write_xlsx(&mut cursor, db, &meta, log_count).unwrap();
     (count, read_zip_entries(cursor.into_inner()))
+}
+
+#[test]
+fn codex_ultrafast_pricing_matches_dashboard_and_every_export_sheet() -> Result<(), AppError> {
+    let day = local_ts(2025, 2, 10, 0, 0, 0);
+    let filters = LogFilters {
+        start_date: Some(day),
+        end_date: Some(day + 86_399),
+        ..LogFilters::default()
+    };
+    for (speed, multiplier, full, standard) in [
+        ("ultrafast_x3", "3", "3.6", "1.8"),
+        ("ultrafast_x6", "6", "7.2", "3.6"),
+    ] {
+        let db = Database::memory()?;
+        let combined = format!("{speed},long_context");
+        insert_log(
+            &db,
+            &LogFixture {
+                app_type: "codex",
+                model: "gpt-6.2-sol",
+                pricing_tier: Some(&combined),
+                cost_multiplier: multiplier,
+                input_tokens: 300_000,
+                input_cost_usd: "1.2",
+                total_cost_usd: full,
+                created_at: day + 3600,
+                ..LogFixture::default()
+            },
+        );
+        for enabled in [false, true] {
+            db.set_codex_long_context_pricing(enabled)?;
+            let (tier, input, total) = if enabled {
+                (combined.as_str(), "1.2", full)
+            } else {
+                (speed, "0.6", standard)
+            };
+            let log = &db.get_request_logs(&filters, 0, 10)?.data[0];
+            assert_eq!(log.pricing_tier.as_deref(), Some(tier));
+            assert_eq!(
+                log.total_cost_usd.parse::<f64>().unwrap().to_string(),
+                total
+            );
+
+            // Changing the setting after export starts must not mix prices across sheets.
+            let meta = export_meta(&db, &filters);
+            db.set_codex_long_context_pricing(!enabled)?;
+            let mut csv = Vec::new();
+            write_csv(&mut csv, &db, &meta)?;
+            let (headers, rows) = csv_rows(&csv);
+            for (column, value) in [
+                ("Pricing Tier", tier),
+                ("Input Cost (USD)", input),
+                ("Total Cost (USD)", total),
+            ] {
+                assert_eq!(row_value(&headers, &rows[0], column), value);
+            }
+            let mut workbook = Cursor::new(Vec::new());
+            write_xlsx(&mut workbook, &db, &meta, 1)?;
+            let entries = read_zip_entries(workbook.into_inner());
+            let logs = &entries["xl/worksheets/sheet2.xml"];
+            assert!(logs.contains(&format!(">{tier}</t>")));
+            assert!(logs.contains(&format!(r#"<c r="V2" s="3"><v>{input}</v>"#)));
+            for (sheet, cell) in [(1, "B8"), (2, "Z2"), (3, "H2"), (4, "F2"), (5, "H2")] {
+                let xml = &entries[&format!("xl/worksheets/sheet{sheet}.xml")];
+                assert!(
+                    xml.contains(&format!(r#"<c r="{cell}" s="3"><v>{total}</v>"#)),
+                    "sheet {sheet}, {cell}"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -971,7 +1049,7 @@ fn export_visits_more_than_one_batch_in_stable_order() {
         );
     }
     let mut bytes = Vec::new();
-    let count = write_csv(&mut bytes, &db, &LogFilters::default()).unwrap();
+    let count = write_csv(&mut bytes, &db, &export_meta(&db, &LogFilters::default())).unwrap();
     assert_eq!(count, 1_250);
     let (headers, rows) = csv_rows(&bytes);
     assert_eq!(rows.len(), 1_250);
@@ -1000,7 +1078,7 @@ fn export_visitor_runs_without_holding_database_lock() {
     };
     let mut visited = 0u64;
     let count = db
-        .visit_request_logs_for_export(&filters, |_| {
+        .visit_request_logs_for_export(&filters, true, |_| {
             // Re-acquiring the global connection lock inside the visitor must
             // not deadlock.
             db.get_first_usage_date(None, None, None)?;
@@ -1051,7 +1129,12 @@ fn daily_statistics_cover_a_single_day_already_pruned_into_rollups() {
         end_date: Some(local_ts(2026, 9, 17, 23, 59, 59)),
         ..LogFilters::default()
     };
-    let stats = collect_daily_stats(&db, &filters, Local::now()).unwrap();
+    let stats = collect_daily_stats(
+        &db,
+        &export_meta(&db, &filters),
+        &UsageFilter::new(None, None, None),
+    )
+    .unwrap();
     assert_eq!(stats.len(), 1, "one calendar day, not hourly buckets");
     assert_eq!(stats[0].request_count, 595);
 }

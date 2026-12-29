@@ -22,7 +22,7 @@ use crate::services::sql_helpers::{
     is_cache_inclusive_app, INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL,
 };
 use crate::services::usage_stats::{
-    DailyStats, LogFilters, ModelStats, ProviderStats, RequestLogDetail, UsageSummary,
+    DailyStats, LogFilters, ModelStats, ProviderStats, RequestLogDetail, UsageFilter, UsageSummary,
     FIRST_TOKEN_DEDUCTIBLE_SOURCES, SPEED_ESTIMATE_MIN_DURATION_MS,
     SPEED_ESTIMATE_MIN_OUTPUT_TOKENS, SPEED_MAX_TPS, SPEED_MIN_GENERATION_MS,
     SPEED_MIN_OUTPUT_TOKENS,
@@ -158,6 +158,8 @@ pub fn export_usage_data(
     }
     let meta = ExportMeta {
         exported_at: now,
+        // 所有工作表和分批读取的日志都用导出开始时的定价设置。
+        include_long_context: db.get_codex_long_context_pricing()?,
         scope_all: spec.scope == UsageExportScope::All,
         filters: &filters,
     };
@@ -175,11 +177,11 @@ pub fn export_usage_data(
     let record_count = match spec.format {
         UsageExportFormat::Xlsx => {
             let writer = BufWriter::new(temp.as_file_mut());
-            write_xlsx(writer, db, &filters, &meta, log_count)?
+            write_xlsx(writer, db, &meta, log_count)?
         }
         UsageExportFormat::Csv => {
             let mut writer = BufWriter::new(temp.as_file_mut());
-            let count = write_csv(&mut writer, db, &filters)?;
+            let count = write_csv(&mut writer, db, &meta)?;
             writer.flush().map_err(write_failure)?;
             count
         }
@@ -206,6 +208,7 @@ fn ensure_xlsx_row_limit(log_count: u64) -> Result<(), AppError> {
 }
 
 pub(crate) struct ExportMeta<'a> {
+    include_long_context: bool,
     exported_at: DateTime<Local>,
     scope_all: bool,
     filters: &'a LogFilters,
@@ -281,7 +284,7 @@ const REQUEST_LOG_WIDTHS: &[f64] = &[
 pub(crate) fn write_csv<W: Write>(
     writer: &mut W,
     db: &Database,
-    filters: &LogFilters,
+    meta: &ExportMeta,
 ) -> Result<u64, AppError> {
     writer.write_all(b"\xEF\xBB\xBF").map_err(write_failure)?;
     let mut line = String::new();
@@ -293,7 +296,7 @@ pub(crate) fn write_csv<W: Write>(
     writer.write_all(line.as_bytes()).map_err(write_failure)?;
 
     let mut count = 0u64;
-    db.visit_request_logs_for_export(filters, |log| {
+    db.visit_request_logs_for_export(meta.filters, meta.include_long_context, |log| {
         line.clear();
         write_csv_row(&mut line, &request_log_cells(&log));
         writer.write_all(line.as_bytes()).map_err(write_failure)?;
@@ -667,34 +670,24 @@ const SHEET_NAMES: [&str; 6] = [
 pub(crate) fn write_xlsx<W: Write + Seek>(
     writer: W,
     db: &Database,
-    filters: &LogFilters,
     meta: &ExportMeta,
     log_count: u64,
 ) -> Result<u64, AppError> {
     ensure_xlsx_row_limit(log_count)?;
 
-    let summary = db.get_usage_summary(
-        filters.start_date,
-        filters.end_date,
+    let filters = meta.filters;
+    let filter = UsageFilter::new(
         filters.app_type.as_deref(),
         filters.provider_name.as_deref(),
         filters.model.as_deref(),
-    )?;
-    let providers = db.get_provider_stats(
-        filters.start_date,
-        filters.end_date,
-        filters.app_type.as_deref(),
-        filters.provider_name.as_deref(),
-        filters.model.as_deref(),
-    )?;
-    let models = db.get_model_stats(
-        filters.start_date,
-        filters.end_date,
-        filters.app_type.as_deref(),
-        filters.provider_name.as_deref(),
-        filters.model.as_deref(),
-    )?;
-    let daily = collect_daily_stats(db, filters, meta.exported_at)?;
+    );
+    let start = filters.start_date;
+    let end = filters.end_date;
+    let summary = db.usage_summary_with_pricing(start, end, &filter, meta.include_long_context)?;
+    let providers =
+        db.provider_stats_with_pricing(start, end, &filter, meta.include_long_context)?;
+    let models = db.model_stats_with_pricing(start, end, &filter, meta.include_long_context)?;
+    let daily = collect_daily_stats(db, meta, &filter)?;
 
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
@@ -722,7 +715,7 @@ pub(crate) fn write_xlsx<W: Write + Seek>(
     write_static_entry(&mut zip, "xl/styles.xml", STYLES_XML, options)?;
 
     write_table_sheet(&mut zip, 1, &overview_table(&summary), options)?;
-    let actual_log_count = write_request_logs_sheet(&mut zip, 2, db, filters, options)?;
+    let actual_log_count = write_request_logs_sheet(&mut zip, 2, db, meta, options)?;
     write_table_sheet(&mut zip, 3, &provider_table(&providers), options)?;
     write_table_sheet(&mut zip, 4, &model_table(&models), options)?;
     write_table_sheet(&mut zip, 5, &daily_table(&daily), options)?;
@@ -783,7 +776,7 @@ fn write_request_logs_sheet<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
     sheet_number: usize,
     db: &Database,
-    filters: &LogFilters,
+    meta: &ExportMeta,
     options: SimpleFileOptions,
 ) -> Result<u64, AppError> {
     let entry = format!("xl/worksheets/sheet{sheet_number}.xml");
@@ -800,7 +793,7 @@ fn write_request_logs_sheet<W: Write + Seek>(
     write_row_xml(zip, 1, &headers, true).map_err(write_failure)?;
 
     let mut actual = 0u64;
-    db.visit_request_logs_for_export(filters, |log| {
+    db.visit_request_logs_for_export(meta.filters, meta.include_long_context, |log| {
         let next = actual + 1;
         ensure_xlsx_row_limit(next)?;
         actual = next;
@@ -1355,10 +1348,13 @@ fn export_info_table(meta: &ExportMeta<'_>, log_count: u64) -> SheetTable {
 
 fn collect_daily_stats(
     db: &Database,
-    filters: &LogFilters,
-    exported_at: DateTime<Local>,
+    meta: &ExportMeta,
+    filter: &UsageFilter<'_>,
 ) -> Result<Vec<DailyStats>, AppError> {
-    let end_ts = filters.end_date.unwrap_or_else(|| exported_at.timestamp());
+    let filters = meta.filters;
+    let end_ts = filters
+        .end_date
+        .unwrap_or_else(|| meta.exported_at.timestamp());
     let start_ts = match filters.start_date {
         Some(start) => Some(start),
         None => earliest_data_day_start(db, filters)?,
@@ -1366,13 +1362,7 @@ fn collect_daily_stats(
     let Some(start_ts) = start_ts else {
         return Ok(Vec::new());
     };
-    db.get_calendar_day_stats(
-        start_ts,
-        end_ts,
-        filters.app_type.as_deref(),
-        filters.provider_name.as_deref(),
-        filters.model.as_deref(),
-    )
+    db.get_calendar_day_stats(start_ts, end_ts, filter, meta.include_long_context)
 }
 
 fn earliest_data_day_start(db: &Database, filters: &LogFilters) -> Result<Option<i64>, AppError> {

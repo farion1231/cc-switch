@@ -5677,6 +5677,148 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
 }
 
 #[test]
+fn codex_long_context_requires_a_recorded_surcharge_before_and_after_rollup() -> Result<(), AppError>
+{
+    let db = Database::memory()?;
+    let start = local_ts(2025, 2, 10, 0, 0, 0);
+    let end = local_ts(2025, 2, 11, 23, 59, 59);
+    // Identical requests on separate days. Only the second is missing its price
+    // and can be reliably repriced without the original session file.
+    lock_conn!(db.conn).execute_batch(
+        "INSERT OR REPLACE INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+         ) VALUES ('gpt-6.2-sol', 'GPT-6.2 Sol', '2', '0', '0', '0')",
+    )?;
+    lock_conn!(db.conn).execute(
+        "INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, data_source, input_tokens,
+            input_cost_usd, total_cost_usd, latency_ms, status_code, created_at
+         ) VALUES
+            ('legacy', '_codex_session', 'codex', 'gpt-6.2-sol', 'codex_session', 300000,
+             '0.600000', '0.600000', 100, 200, ?1),
+            ('repriced', '_codex_session', 'codex', 'gpt-6.2-sol', 'codex_session', 300000,
+             '0', '0', 100, 200, ?2)",
+        [start + 3600, end - 3600],
+    )?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+    for archived in [false, true] {
+        if archived {
+            assert_eq!(db.rollup_and_prune(30)?, 2);
+        }
+        for enabled in [true, false, true] {
+            db.set_codex_long_context_pricing(enabled)?;
+            let expected = if enabled { "1.200000" } else { "0.600000" };
+            let days = db.get_daily_trends(Some(start), Some(end), None, None, None)?;
+            assert_eq!(days[0].total_cost, "0.600000");
+            assert_eq!(days[1].total_cost, expected);
+            if !archived {
+                let legacy = db.get_request_detail("legacy")?.unwrap();
+                assert_eq!(legacy.pricing_tier, None);
+                assert_eq!(legacy.total_cost_usd, "0.600000");
+                let repriced = db.get_request_detail("repriced")?.unwrap();
+                assert_eq!(
+                    repriced.pricing_tier.as_deref(),
+                    enabled.then_some("long_context")
+                );
+                assert_eq!(repriced.total_cost_usd, expected);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn codex_long_context_toggle_matches_details_and_rollups() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let ts = local_ts(2025, 2, 10, 12, 0, 0);
+    // Fast ×2 and provider ×1.5 stay in the multiplier.
+    lock_conn!(db.conn).execute(
+        "INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, data_source, session_id, pricing_tier,
+            input_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
+            cache_creation_cost_usd, cost_multiplier, total_cost_usd, latency_ms, status_code, created_at
+         ) VALUES
+            ('fast', 'p', 'codex', 'gpt-6.3-astra', 'proxy', NULL, 'fast,long_context',
+             300000, 10, 15, 2, 2, 3, 87, 100, 200, ?1),
+            ('session', '_codex_session', 'codex', 'gpt-6.3-astra@high', 'codex_session', 's', 'long_context',
+             320000, 4, 3, 2, 0, 1, 9, 100, 200, ?1 - 600),
+            ('legacy', 'p', 'codex', 'gpt-6.3-astra', 'proxy', NULL, NULL,
+             300000, 4, 3, 0, 0, 1, 7, 100, 200, ?1 - 1),
+            ('total-only', 'p', 'codex', 'gpt-6.3-astra', 'proxy', NULL, 'long_context',
+             300000, 0, 0, 0, 0, 1, 12, 100, 200, ?1 - 2),
+            ('other', 'c', 'claude', 'claude-sonnet-4-5', 'proxy', NULL, NULL,
+             300000, 6, 4, 0, 0, 1, 10, 100, 200, ?1 - 3)",
+        [ts],
+    )?;
+
+    let total = || {
+        db.get_usage_summary(None, None, None, None, None)
+            .map(|s| s.total_cost)
+    };
+    let session = || {
+        db.get_session_usage_summary("codex", "s")
+            .map(|s| s.total_cost)
+    };
+    let check_stats = || -> Result<(), AppError> {
+        assert_eq!(total()?, "85.000000");
+        let apps = db.get_usage_summary_by_app(None, None, None, None)?;
+        for (app, expected) in [("codex", "75.000000"), ("claude", "10.000000")] {
+            let row = apps.iter().find(|a| a.app_type == app).unwrap();
+            assert_eq!(row.summary.total_cost, expected, "{app}");
+        }
+        let trends = db.get_daily_trends(Some(ts - 86400), Some(ts + 86400), None, None, None)?;
+        assert_eq!(trends[1].total_cost, "85.000000");
+        let providers = db.get_provider_stats(None, None, None, None, None)?;
+        let routed = providers.iter().find(|p| p.provider_id == "p").unwrap();
+        assert_eq!(routed.total_cost, "70.000000");
+        let models = db.get_model_stats(None, None, Some("codex"), None, None)?;
+        let cost: f64 = models
+            .iter()
+            .map(|m| m.total_cost.parse::<f64>().unwrap())
+            .sum();
+        assert_eq!(cost, 75.0);
+        Ok(())
+    };
+
+    assert_eq!(total()?, "125.000000");
+    assert_eq!(session()?, "9.000000");
+    db.set_codex_long_context_pricing(false)?;
+    assert_eq!(session()?, "5.000000");
+    check_stats()?;
+    let hourly = db.get_daily_trends(Some(ts - 900), Some(ts + 900), None, None, None)?;
+    assert_eq!(hourly[0].total_cost, "85.000000");
+    let page = db.get_request_logs(&LogFilters::default(), 0, 10)?;
+    let fast = &page.data[0];
+    assert_eq!(fast.pricing_tier.as_deref(), Some("fast"));
+    assert_eq!(fast.input_cost_usd, "5.000000");
+    assert_eq!(fast.output_cost_usd, "10.000000");
+    assert_eq!(fast.cache_read_cost_usd, "1.000000");
+    assert_eq!(fast.cache_creation_cost_usd, "1.000000");
+    assert_eq!(fast.total_cost_usd, "51.000000");
+    for (id, expected) in [
+        ("session", "5.000000"),
+        ("legacy", "7"),
+        ("total-only", "12"),
+    ] {
+        let detail = db.get_request_detail(id)?.unwrap();
+        assert_eq!(detail.pricing_tier, None);
+        assert_eq!(detail.total_cost_usd, expected, "{id}");
+    }
+
+    db.set_codex_long_context_pricing(true)?;
+    let fast = db.get_request_detail("fast")?.unwrap();
+    assert_eq!(fast.pricing_tier.as_deref(), Some("fast,long_context"));
+    assert_eq!(fast.total_cost_usd, "87");
+    db.set_codex_long_context_pricing(false)?;
+    assert_eq!(db.rollup_and_prune(30)?, 5);
+    check_stats()?;
+    db.set_codex_long_context_pricing(true)?;
+    assert_eq!(total()?, "125.000000");
+    Ok(())
+}
+
+#[test]
 fn dashed_version_ids_resolve_to_dotted_pricing() -> Result<(), AppError> {
     let db = Database::memory()?;
     {
@@ -5772,6 +5914,36 @@ fn dashed_version_ids_resolve_to_dotted_pricing() -> Result<(), AppError> {
         |row| row.get(0),
     )?;
     assert_eq!(repriced, 2);
+    Ok(())
+}
+
+#[test]
+fn codex_long_context_backfill_tags_newly_priced_proxy_rows() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    db.set_codex_long_context_pricing(false)?;
+    lock_conn!(db.conn).execute_batch(
+        "INSERT OR REPLACE INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+         ) VALUES ('gpt-6.3-astra', 'GPT-6.3 Astra', '10', '30', '1', '0');
+         INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, pricing_model, input_tokens, output_tokens,
+            cache_read_tokens, input_token_semantics, latency_ms, status_code, created_at
+         ) VALUES ('backfill', 'p', 'codex', 'alias', 'gpt-6.3-astra', 300000, 100000, 200000, 1, 100, 200, 1)",
+    )?;
+
+    let detail = db.get_request_detail("backfill")?.unwrap();
+    assert_eq!(detail.pricing_tier, None);
+    assert_eq!(detail.total_cost_usd, "4.200000");
+    assert_eq!(
+        db.get_usage_summary(None, None, None, None, None)?
+            .total_cost,
+        "4.200000"
+    );
+    db.set_codex_long_context_pricing(true)?;
+    let restored = db.get_request_detail("backfill")?.unwrap();
+    assert_eq!(restored.pricing_tier.as_deref(), Some("long_context"));
+    assert_eq!(restored.total_cost_usd, "6.900000");
     Ok(())
 }
 
