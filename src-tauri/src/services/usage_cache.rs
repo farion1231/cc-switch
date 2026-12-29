@@ -244,16 +244,29 @@ impl UsageCache {
     }
 
     pub fn invalidate_script(&self, app_type: &AppType, provider_id: &str) {
-        self.remove_script(app_type, provider_id, true);
+        self.remove_script(app_type, provider_id, |_| true);
+    }
+
+    // A browser login can be an unsaved preview over an active AccessKey plan.
+    // Only a committed provider change may discard that manual snapshot.
+    pub(crate) fn invalidate_qwen_browser(&self, app_type: &AppType, provider_id: &str) {
+        self.remove_script(app_type, provider_id, |snapshot| {
+            matches!(snapshot.binding, Some(Binding::Browser(_)))
+        });
     }
 
     // A disabled tray row can be stale or pending rollback. Only the
     // committed change under the card lock may evict an account-bound quota.
     pub(crate) fn invalidate_unbound_script(&self, app_type: &AppType, provider_id: &str) {
-        self.remove_script(app_type, provider_id, false);
+        self.remove_script(app_type, provider_id, |snapshot| snapshot.binding.is_none());
     }
 
-    fn remove_script(&self, app_type: &AppType, provider_id: &str, include_bound: bool) {
+    fn remove_script(
+        &self,
+        app_type: &AppType,
+        provider_id: &str,
+        should_remove: impl FnOnce(&ScriptSnapshot) -> bool,
+    ) {
         // 热路径会对每个禁用脚本的 provider 在托盘重建时调用一次：先走读锁
         // `contains_key` 快速放行"本来就不在缓存里"的常见情况，避免无谓的写锁升级。
         let key = (app_type.clone(), provider_id.to_string());
@@ -261,7 +274,7 @@ impl UsageCache {
             return;
         }
         if let Ok(mut w) = self.script.write() {
-            if include_bound || w.get(&key).is_some_and(|s| s.binding.is_none()) {
+            if w.get(&key).is_some_and(should_remove) {
                 w.remove(&key);
             }
         }

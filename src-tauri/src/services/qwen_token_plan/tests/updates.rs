@@ -41,6 +41,16 @@ fn codex(key: &str) -> Provider {
 
 fn seed(state: &AppState, app: AppType, p: &Provider) -> Uuid {
     state.db.save_provider(&app, p).unwrap();
+    let flow = seed_login(state, app.clone(), p);
+    state.usage_cache.put_script(
+        app,
+        p.id.clone(),
+        plan_usage(&json!({"per1MonthPercentage":0.74})).unwrap(),
+    );
+    flow
+}
+
+fn seed_login(state: &AppState, app: AppType, p: &Provider) -> Uuid {
     let flow = Uuid::new_v4();
     let expires = Utc::now() + chrono::Duration::hours(1);
     let auth = Credentials {
@@ -62,11 +72,6 @@ fn seed(state: &AppState, app: AppType, p: &Provider) -> Uuid {
         .lock()
         .unwrap()
         .insert((app.clone(), p.id.clone()), session);
-    state.usage_cache.put_script(
-        app,
-        p.id.clone(),
-        plan_usage(&json!({"per1MonthPercentage":0.74})).unwrap(),
-    );
     flow
 }
 
@@ -110,6 +115,40 @@ fn manual_setup(current: bool) -> (TempUserHome, AppState) {
     state.db.save_provider(&APP, &p).unwrap();
     cache_plan(&state, APP, &p);
     (home, state)
+}
+
+#[test]
+#[serial]
+fn browser_draft_keeps_the_manual_tray_snapshot_until_commit() {
+    let (_home, state) = manual_setup(false);
+    let cache = &state.usage_cache;
+    let card = (APP, ID.to_owned());
+    let p = saved(&state);
+    let snapshot = || cache.with_provider_script(&APP, ID, &p, |_, at| at);
+    let before = snapshot().unwrap();
+    // Login and closing without Save both affect only browser-bound usage.
+    cache.invalidate_qwen_browser(&APP, ID);
+    let draft = seed_login(&state, APP, &p);
+    assert!(cache.qwen.matches_snapshot(&APP, &p));
+    assert_eq!(snapshot(), Some(before));
+    assert!(cache
+        .with_provider_script(&APP, ID, &manual("mock-a", "rotated"), |_, _| ())
+        .is_none());
+    assert!(cache.qwen.remove(&card, Some(draft)));
+    cache.invalidate_qwen_browser(&APP, ID);
+    assert_eq!(snapshot(), Some(before));
+
+    let flow = seed_login(&state, APP, &p);
+    let mut rejected = codex("original");
+    rejected.settings_config["auth"] = Value::Null;
+    assert!(ProviderService::update(&state, APP, None, rejected).is_err());
+    assert_eq!(snapshot(), Some(before));
+    ProviderService::update(&state, APP, None, codex("original")).unwrap();
+    assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
+    assert!(cache.qwen.connected_flow(&card, &saved(&state), flow));
+    cache_plan(&state, APP, &saved(&state));
+    cache.invalidate_qwen_browser(&APP, ID);
+    assert!(cache.with_script(&APP, ID, |_, _| ()).is_none());
 }
 
 #[tokio::test]

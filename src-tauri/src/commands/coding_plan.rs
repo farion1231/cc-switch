@@ -41,7 +41,7 @@ pub async fn qwen_plan_login(
     let card = (AppType::from_str(&app)?, provider_id);
     let sessions = &state.usage_cache.qwen;
     let (provider, guard) = sessions.saved_provider(&state.db, &card).await?;
-    state.usage_cache.invalidate_script(&card.0, &card.1);
+    state.usage_cache.invalidate_qwen_browser(&card.0, &card.1);
     sessions
         .login(&card, &provider, flow_id, guard, |url| {
             crate::host_open::open_url(&app_handle, url).is_ok()
@@ -70,7 +70,7 @@ pub async fn qwen_plan_disconnect(
     let guard = state.usage_cache.qwen.revision(&card).lock_owned().await;
     if state.usage_cache.qwen.remove(&card, flow_id) {
         guard.advance();
-        state.usage_cache.invalidate_script(&card.0, &card.1);
+        state.usage_cache.invalidate_qwen_browser(&card.0, &card.1);
         crate::tray::schedule_tray_refresh(&app_handle);
     }
     Ok(())

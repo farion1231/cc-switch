@@ -702,7 +702,12 @@ impl Sessions {
     // display a different identity's result nor evict the committed one.
     pub(crate) fn matches_snapshot(&self, app: &AppType, provider: &Provider) -> bool {
         self.session_fingerprint(&(app.clone(), provider.id.clone()))
-            .is_none_or(|fp| binding(app, provider) == Some(Binding::Browser(fp)))
+            .is_none_or(|fp| {
+                // A draft login can coexist with a saved manual plan. The tray
+                // still checks the full AccessKey binding in with_provider_script.
+                matches!(binding(app, provider),
+                    Some(Binding::Browser(owner) | Binding::Manual(owner, _)) if owner == fp)
+            })
     }
 
     fn generation(&self) -> RwLockReadGuard<'_, ScriptGeneration> {
