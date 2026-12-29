@@ -314,7 +314,10 @@ fn delete_session_source(
         );
     }
     if provider_id == "grokbuild" && grokbuild_host::is_host_source(source_path) {
-        return grokbuild_host::delete_session(session_id, source_path);
+        return Err(
+            "Delete this session in Grok Build so its database and subagent records stay consistent"
+                .into(),
+        );
     }
     // SQLite sessions bypass the file-based deletion path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {

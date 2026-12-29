@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "Manage this session in WorkBuddy Code: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
     "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
+    "grokBuildHostDeleteHint": "Delete this session in Grok Build so its database and subagent records stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",
     "bucketToday": "Today",
     "bucketYesterday": "Yesterday",

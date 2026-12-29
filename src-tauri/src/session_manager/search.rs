@@ -1297,23 +1297,30 @@ mod tests {
         }
         let _home = crate::test_support::TestHome::new();
         let storage = crate::grok_config::get_grok_config_dir().join("agent-host");
-        let db = super::super::providers::grokbuild_host::test_support::write_host_session(
-            &storage,
-            "s-index",
-            &super::super::providers::grokbuild_host::test_support::meta(
+        let active = [
+            serde_json::json!({ "role": "user", "content": "<user_query>findable needle text</user_query>" }),
+            serde_json::json!({ "role": "system", "content": "injected system prompt" }),
+            serde_json::json!({ "role": "assistant", "content": [{ "type": "reasoning", "text": "injected thought" }, { "type": "text", "text": "assistant needle reply" }] }),
+        ];
+        let archived = [
+            serde_json::json!({ "role": "user", "content": "<user_query>archived needle question</user_query>" }),
+            serde_json::json!({ "role": "assistant", "content": "archived needle answer" }),
+        ];
+        let db =
+            super::super::providers::grokbuild_host::test_support::write_host_session_with_archives(
+                &storage,
                 "s-index",
-                Some("Index me"),
-                "/work",
-                1,
-                None,
-                false,
-            ),
-            &[
-                serde_json::json!({ "role": "user", "content": "<user_query>findable needle text</user_query>" }),
-                serde_json::json!({ "role": "system", "content": "injected system prompt" }),
-                serde_json::json!({ "role": "assistant", "content": [{ "type": "reasoning", "text": "injected thought" }, { "type": "text", "text": "assistant needle reply" }] }),
-            ],
-        );
+                &super::super::providers::grokbuild_host::test_support::meta(
+                    "s-index",
+                    Some("Index me"),
+                    "/work",
+                    1,
+                    None,
+                    false,
+                ),
+                &active,
+                &[archived.as_slice()],
+            );
         let source_path = super::super::providers::grokbuild_host::host_source(&db, "s-index");
         let source = content::validate_source("grokbuild", &source_path).unwrap();
         let fingerprint = cache::source_fingerprint(&source)
@@ -1329,6 +1336,12 @@ mod tests {
         assert!(texts
             .iter()
             .any(|text| text.contains("assistant needle reply")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle question")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle answer")));
         assert!(!texts.iter().any(|text| text.contains("injected")));
 
         let mut index = SessionIndex::open_in_memory().unwrap();
@@ -1339,6 +1352,17 @@ mod tests {
             index
                 .search(
                     "findable needle",
+                    Some(&HashSet::from(["grokbuild".to_string()])),
+                    10
+                )
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            index
+                .search(
+                    "archived needle",
                     Some(&HashSet::from(["grokbuild".to_string()])),
                     10
                 )

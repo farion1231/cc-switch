@@ -107,6 +107,12 @@ export const nativeDeleteHintKey = (
       ? "sessionManager.openclawDeleteHint"
       : undefined;
   }
+  // Grok Build 2.0 的 SQLite 会话由 Grok Build 维护数据库和子代理记录，只能在原软件里删
+  if (session.providerId === "grokbuild") {
+    return session.sourcePath?.startsWith("grokbuild-sqlite:")
+      ? "sessionManager.grokBuildHostDeleteHint"
+      : undefined;
+  }
   return NATIVE_DELETE_HINT_KEYS[session.providerId];
 };
 

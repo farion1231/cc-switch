@@ -40,11 +40,13 @@ use super::utils::{
 
 const HOST_SOURCE_PREFIX: &str = "grokbuild-sqlite:";
 /// 2.0 存储根目录名：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
-const HOST_STORAGE_ROOTS: [&str; 2] = ["agent-host", "agent-host-daemon"];
+/// 第二项表示该根下的会话是否可以由 `grok --resume <id>` 恢复。
+const HOST_STORAGE_ROOTS: [(&str, bool); 2] = [("agent-host", true), ("agent-host-daemon", false)];
 /// 空 blob 的 SHA-256：空会话的 `latestRootBlobIdHex`，Grok 自己的列表同样不显示。
 const EMPTY_BLOB_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const MANIFEST_KEY: &str = "agentHost:sessionManifest";
 const BLOB_KEY_PREFIX: &str = "agentKv:blob:";
+const BLOB_ID_BYTES: usize = 32;
 const SUBAGENT_CHILD_PREFIX: &str = "agentHostDaemon:subagentChild:";
 /// 线性布局（桌面版）的 manifest 版本号。
 const LINEAR_MANIFEST_VERSION: u64 = 2;
@@ -52,8 +54,11 @@ const LINEAR_MANIFEST_VERSION: u64 = 2;
 const ROOT_HEADER_LENGTH_BYTES: usize = 4;
 const LINEAR_ROOT_VERSION: u32 = 1;
 const PROMPT_ROW_PREFIX: &str = "agentHost:prompt:";
-/// 线性布局 body 区间上限：防御损坏根头给出超大范围时逐行查询。
-const MAX_LINEAR_BODY_ROWS: u32 = 1_000_000;
+const ARCHIVES_ROW_PREFIX: &str = "agentHost:archives:";
+/// 归档列表行固定部分：32 字节 archiveId + u16 LE slotCount + 4+4 字节 replaced 区间。
+const ARCHIVE_ROW_FIXED_BYTES: usize = BLOB_ID_BYTES + 2 + 4 + 4;
+/// 线性布局列表区间上限：防御损坏根头给出超大范围时逐行查询。
+const MAX_LINEAR_LIST_ROWS: u32 = 1_000_000;
 
 const USER_QUERY_OPEN: &str = "<user_query>";
 const USER_QUERY_CLOSE: &str = "</user_query>";
@@ -67,15 +72,27 @@ const INJECTED_USER_PREFIXES: [&str; 6] = [
     "[Previous conversation summary]",
 ];
 
-/// 只解码需要的 field 1；其余字段按未知字段跳过，降低对 Grok 版本的耦合。
+/// 只解码需要的字段；其余字段按未知字段跳过，降低对 Grok 版本的耦合。
 #[derive(Clone, PartialEq, prost::Message)]
 struct ConversationRoot {
     #[prost(bytes = "vec", repeated, tag = "1")]
     message_blobs: Vec<Vec<u8>>,
+    /// 旧版单归档字段，仅在 `summary_archives` 为空时兼容使用。
+    #[prost(bytes = "vec", optional, tag = "11")]
+    summary_archive: Option<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "13")]
+    summary_archives: Vec<Vec<u8>>,
+}
+
+/// 上下文压缩归档：`summarized_messages` 是压缩前消息 blob hash 的有序列表。
+#[derive(Clone, PartialEq, prost::Message)]
+struct ConversationSummaryArchive {
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    summarized_messages: Vec<Vec<u8>>,
 }
 
 /// 线性布局（`manifestVersion: 2`）的根 blob JSON 头；只取消息顺序相关的字段，
-/// `turns`/`lastTurn`/`archives` 是轮次与归档状态，与消息展示无关。
+/// `turns`/`lastTurn` 是轮次状态，与消息展示无关。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LinearRootHeader {
@@ -84,6 +101,8 @@ struct LinearRootHeader {
     prompt_prefix: Vec<String>,
     #[serde(default)]
     summary_slot: Vec<String>,
+    #[serde(default)]
+    archives: [u32; 2],
     body: [u32; 2],
 }
 
@@ -114,7 +133,15 @@ fn host_session_roots() -> Vec<PathBuf> {
     let config_dir = crate::grok_config::get_grok_config_dir();
     HOST_STORAGE_ROOTS
         .iter()
-        .map(|name| config_dir.join(name).join("sessions"))
+        .map(|(name, _)| config_dir.join(name).join("sessions"))
+        .collect()
+}
+
+fn host_scan_roots() -> Vec<(PathBuf, bool)> {
+    let config_dir = crate::grok_config::get_grok_config_dir();
+    HOST_STORAGE_ROOTS
+        .iter()
+        .map(|(name, resumable)| (config_dir.join(name).join("sessions"), *resumable))
         .collect()
 }
 
@@ -244,9 +271,9 @@ pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let mut sessions = Vec::new();
-    for root in host_session_roots() {
+    for (root, resumable) in host_scan_roots() {
         let hidden = hidden_subagent_ids(&root);
-        scan_root(&root, &hidden, &mut sessions, status);
+        scan_root(&root, &hidden, resumable, &mut sessions, status);
     }
     sessions
 }
@@ -254,6 +281,7 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
 fn scan_root(
     root: &Path,
     hidden: &HashSet<String>,
+    resumable: bool,
     sessions: &mut Vec<SessionMeta>,
     status: &mut ScanStatus,
 ) {
@@ -267,14 +295,19 @@ fn scan_root(
             continue;
         };
         if !hidden.contains(dir_name) {
-            if let Some(meta) = parse_session_dir(&path, dir_name, status) {
+            if let Some(meta) = parse_session_dir(&path, dir_name, resumable, status) {
                 sessions.push(meta);
             }
         }
     }
 }
 
-fn parse_session_dir(dir: &Path, dir_name: &str, status: &mut ScanStatus) -> Option<SessionMeta> {
+fn parse_session_dir(
+    dir: &Path,
+    dir_name: &str,
+    resumable: bool,
+    status: &mut ScanStatus,
+) -> Option<SessionMeta> {
     let meta_path = dir.join("meta.json");
     status.metadata(&meta_path)?;
     let text = status.record(fs::read_to_string(&meta_path))?;
@@ -361,7 +394,7 @@ fn parse_session_dir(dir: &Path, dir_name: &str, status: &mut ScanStatus) -> Opt
         created_at,
         last_active_at,
         source_path: Some(host_source(&db_path, session_id)),
-        resume_command: Some(format!("grok --resume {session_id}")),
+        resume_command: resumable.then(|| format!("grok --resume {session_id}")),
     })
 }
 
@@ -469,28 +502,49 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
             let root = ConversationRoot::decode(root_bytes.as_slice()).map_err(|error| {
                 format!("Failed to parse Grok Build 2.0 session root blob: {error}")
             })?;
-            root.message_blobs
-                .into_iter()
-                .filter(|hash| hash.len() == 32)
-                .map(|hash| hex_encode(&hash))
-                .collect()
+            let ConversationRoot {
+                message_blobs,
+                summary_archive,
+                summary_archives,
+            } = root;
+            let mut hexes = Vec::new();
+            let archive_refs = if summary_archives.is_empty() {
+                summary_archive.into_iter().collect::<Vec<_>>()
+            } else {
+                summary_archives
+            };
+            for archive_ref in archive_refs {
+                push_summary_archive_hexes(conn, &archive_ref, &mut hexes)?;
+            }
+            hexes.extend(
+                message_blobs
+                    .into_iter()
+                    .filter(|hash| hash.len() == BLOB_ID_BYTES)
+                    .map(|hash| hex_encode(&hash)),
+            );
+            hexes
         }
         LINEAR_MANIFEST_VERSION => {
             let header = parse_linear_root(&root_bytes)?;
             let mut hexes = Vec::new();
-            for hex in header
-                .prompt_prefix
-                .iter()
-                .chain(header.summary_slot.iter())
-            {
-                let hex = hex.trim().to_ascii_lowercase();
-                if !is_valid_blob_hex(&hex) {
-                    return Err(format!(
-                        "Invalid Grok Build 2.0 linear root prompt blob id: {hex}"
-                    ));
-                }
-                hexes.push(hex);
+            let push_prompt_hexes =
+                |hexes: &mut Vec<String>, list: &[String]| -> Result<(), String> {
+                    for hex in list {
+                        let hex = hex.trim().to_ascii_lowercase();
+                        if !is_valid_blob_hex(&hex) {
+                            return Err(format!(
+                                "Invalid Grok Build 2.0 linear root prompt blob id: {hex}"
+                            ));
+                        }
+                        hexes.push(hex);
+                    }
+                    Ok(())
+                };
+            push_prompt_hexes(&mut hexes, &header.prompt_prefix)?;
+            for archive_id in linear_archive_ids(conn, header.archives)? {
+                push_summary_archive_hexes(conn, &archive_id, &mut hexes)?;
             }
+            push_prompt_hexes(&mut hexes, &header.summary_slot)?;
             hexes.extend(linear_body_hexes(conn, header.body)?);
             hexes
         }
@@ -542,18 +596,29 @@ fn parse_linear_root(bytes: &[u8]) -> Result<LinearRootHeader, String> {
             header.body[0], header.body[1]
         ));
     }
+    if header.archives[0] > header.archives[1] {
+        return Err(format!(
+            "Invalid Grok Build 2.0 session root archives range: [{}, {})",
+            header.archives[0], header.archives[1]
+        ));
+    }
     Ok(header)
+}
+
+fn linear_range_within_limit(range: [u32; 2], label: &str) -> Result<(), String> {
+    if range[1].saturating_sub(range[0]) > MAX_LINEAR_LIST_ROWS {
+        return Err(format!(
+            "Invalid Grok Build 2.0 session root {label} range: [{}, {})",
+            range[0], range[1]
+        ));
+    }
+    Ok(())
 }
 
 /// 线性布局 body 区间 `[start, end)`：每行 `agentHost:prompt:<12 位补零 seq>` 指向一个
 /// 消息 blob hash。区间外的 prompt 行（旧分支残留）不读取。
 fn linear_body_hexes(conn: &Connection, body: [u32; 2]) -> Result<Vec<String>, String> {
-    if body[1].saturating_sub(body[0]) > MAX_LINEAR_BODY_ROWS {
-        return Err(format!(
-            "Invalid Grok Build 2.0 session root body range: [{}, {})",
-            body[0], body[1]
-        ));
-    }
+    linear_range_within_limit(body, "body")?;
     let mut hexes = Vec::with_capacity((body[1] - body[0]) as usize);
     for seq in body[0]..body[1] {
         let key = format!("{PROMPT_ROW_PREFIX}{seq:012}");
@@ -567,6 +632,87 @@ fn linear_body_hexes(conn: &Connection, body: [u32; 2]) -> Result<Vec<String>, S
         }
     }
     Ok(hexes)
+}
+
+/// 线性布局 archives 区间 `[start, end)`：每行 `agentHost:archives:<12 位补零 seq>`
+/// 是固定最小 42 字节的归档列表行，前 32 字节为 `ConversationSummaryArchive` 的 blob id。
+fn linear_archive_ids(conn: &Connection, archives: [u32; 2]) -> Result<Vec<Vec<u8>>, String> {
+    linear_range_within_limit(archives, "archives")?;
+    let mut ids = Vec::with_capacity((archives[1] - archives[0]) as usize);
+    for seq in archives[0]..archives[1] {
+        let key = format!("{ARCHIVES_ROW_PREFIX}{seq:012}");
+        let Some(value) = query_cell(conn, "cursorDiskKV", &key)? else {
+            log::debug!("Grok Build 2.0 线性会话缺少归档行: {key}");
+            continue;
+        };
+        match archive_id_from_row(value) {
+            Some(id) => ids.push(id),
+            None => log::debug!("Grok Build 2.0 线性会话归档行格式无效: {key}"),
+        }
+    }
+    Ok(ids)
+}
+
+fn archive_id_from_row(value: SqlValue) -> Option<Vec<u8>> {
+    let bytes = match value {
+        SqlValue::Blob(bytes) => bytes,
+        SqlValue::Text(text) => text.into_bytes(),
+        _ => return None,
+    };
+    if bytes.len() < ARCHIVE_ROW_FIXED_BYTES {
+        return None;
+    }
+    let slot_count = u16::from_le_bytes([bytes[BLOB_ID_BYTES], bytes[BLOB_ID_BYTES + 1]]) as usize;
+    let expected = ARCHIVE_ROW_FIXED_BYTES + slot_count * BLOB_ID_BYTES;
+    if bytes.len() != expected {
+        return None;
+    }
+    let replaced_offset = BLOB_ID_BYTES + 2 + slot_count * BLOB_ID_BYTES;
+    let replaced_start = u32::from_le_bytes(
+        bytes[replaced_offset..replaced_offset + 4]
+            .try_into()
+            .ok()?,
+    );
+    let replaced_end = u32::from_le_bytes(
+        bytes[replaced_offset + 4..replaced_offset + 8]
+            .try_into()
+            .ok()?,
+    );
+    if replaced_end < replaced_start {
+        return None;
+    }
+    Some(bytes[..BLOB_ID_BYTES].to_vec())
+}
+
+fn push_summary_archive_hexes(
+    conn: &Connection,
+    archive_ref: &[u8],
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    if archive_ref.len() != BLOB_ID_BYTES {
+        log::debug!(
+            "Grok Build 2.0 会话归档引用不是 32 字节 blob id: {} bytes",
+            archive_ref.len()
+        );
+        return Ok(());
+    }
+    let archive_hex = hex_encode(archive_ref);
+    let Some(bytes) = read_blob(conn, &archive_hex)? else {
+        log::debug!("Grok Build 2.0 会话缺少归档 blob: {archive_hex}");
+        return Ok(());
+    };
+    let Ok(archive) = ConversationSummaryArchive::decode(bytes.as_slice()) else {
+        log::debug!("Grok Build 2.0 会话归档 blob 解码失败: {archive_hex}");
+        return Ok(());
+    };
+    out.extend(
+        archive
+            .summarized_messages
+            .into_iter()
+            .filter(|hash| hash.len() == BLOB_ID_BYTES)
+            .map(|hash| hex_encode(&hash)),
+    );
+    Ok(())
 }
 
 fn blob_id_hex(value: SqlValue) -> Option<String> {
@@ -836,7 +982,8 @@ fn tool_message(
                 Some(Value::Null) | None => String::new(),
                 Some(other) => other.to_string(),
             };
-            let (status, exit_code) = result_status(&text);
+            let is_error = part.get("isError").and_then(Value::as_bool) == Some(true);
+            let (status, exit_code) = result_status(&text, is_error);
             let mut block = tool_result_block(call_id, status, &text, || {
                 Some(blob_ref(blob_hex, format!("/content/{index}/result")))
             });
@@ -871,82 +1018,19 @@ fn parse_exit_code(text: &str) -> Option<i32> {
     rest[..end].parse::<i32>().ok()
 }
 
-/// 退出码 0 → 成功、非 0 → 失败；没有 exit 前缀时：有内容按成功、空输出按未知。
-fn result_status(text: &str) -> (ToolStatus, Option<i32>) {
-    match parse_exit_code(text) {
+/// `isError` 标记失败时按失败处理；否则退出码 0 → 成功、非 0 → 失败；
+/// 没有 exit 前缀时：有内容按成功、空输出按未知。
+fn result_status(text: &str, is_error: bool) -> (ToolStatus, Option<i32>) {
+    let exit_code = parse_exit_code(text);
+    if is_error {
+        return (ToolStatus::Error, exit_code.filter(|&code| code != 0));
+    }
+    match exit_code {
         Some(0) => (ToolStatus::Success, Some(0)),
         Some(code) => (ToolStatus::Error, Some(code)),
         None if text.trim().is_empty() => (ToolStatus::Unknown, None),
         None => (ToolStatus::Success, None),
     }
-}
-
-// ─── 删除 ─────────────────────────────────────────────────────────────────
-
-pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, String> {
-    let (db, ref_session_id) = validate_host_source(source)?;
-    if ref_session_id != session_id {
-        return Err(format!(
-            "Grok Build 2.0 session ID mismatch: expected {session_id}, found {ref_session_id}"
-        ));
-    }
-    let session_dir = db
-        .parent()
-        .ok_or_else(|| format!("Invalid Grok Build 2.0 session database: {}", db.display()))?;
-    let meta_path = session_dir.join("meta.json");
-    if meta_path.is_file() {
-        let raw = fs::read_to_string(&meta_path)
-            .map_err(|error| format!("Failed to read Grok Build 2.0 session metadata: {error}"))?;
-        let meta: HostMeta = serde_json::from_str(&raw)
-            .map_err(|error| format!("Failed to parse Grok Build 2.0 session metadata: {error}"))?;
-        if let Some(recorded) = meta.session_id.as_deref().filter(|id| !id.is_empty()) {
-            if recorded != session_id {
-                return Err(format!(
-                    "Grok Build 2.0 session ID mismatch: expected {session_id}, found {recorded}"
-                ));
-            }
-        }
-    }
-    if active_sessions_contains(session_dir, session_id) {
-        return Err("该会话正在 Grok Build 中运行，请先在 Grok Build 中关闭后再删除".to_string());
-    }
-    fs::remove_dir_all(session_dir).map_err(|error| {
-        format!(
-            "Failed to delete Grok Build 2.0 session directory {}: {error}",
-            session_dir.display()
-        )
-    })?;
-    Ok(true)
-}
-
-fn active_sessions_contains(session_dir: &Path, session_id: &str) -> bool {
-    let config_path = crate::grok_config::get_grok_config_dir().join("active_sessions.json");
-    let storage_path = session_dir
-        .parent()
-        .and_then(Path::parent)
-        .map(|storage| storage.join("active_sessions.json"));
-    storage_path
-        .into_iter()
-        .chain(std::iter::once(config_path))
-        .any(|path| path.is_file() && active_sessions_file_contains(&path, session_id))
-}
-
-fn active_sessions_file_contains(path: &Path, session_id: &str) -> bool {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
-        return false;
-    };
-    entries.iter().any(|entry| match entry {
-        Value::String(id) => id == session_id,
-        Value::Object(map) => map
-            .get("session_id")
-            .or_else(|| map.get("sessionId"))
-            .and_then(Value::as_str)
-            .is_some_and(|id| id == session_id),
-        _ => false,
-    })
 }
 
 #[cfg(test)]
@@ -962,6 +1046,53 @@ pub(crate) mod test_support {
         meta: &Value,
         message_blobs: &[Value],
     ) -> PathBuf {
+        write_host_session_inner(storage, session_id, meta, message_blobs, &[], false)
+    }
+
+    /// 写入带多个上下文压缩归档（`summary_archives`）的 v1 会话。
+    pub(crate) fn write_host_session_with_archives(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        message_blobs: &[Value],
+        archive_sets: &[&[Value]],
+    ) -> PathBuf {
+        write_host_session_inner(
+            storage,
+            session_id,
+            meta,
+            message_blobs,
+            archive_sets,
+            false,
+        )
+    }
+
+    /// 写入只带旧版单归档字段（`summary_archive`，tag 11）的 v1 会话。
+    pub(crate) fn write_host_session_with_single_archive(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        message_blobs: &[Value],
+        archived_blobs: &[Value],
+    ) -> PathBuf {
+        write_host_session_inner(
+            storage,
+            session_id,
+            meta,
+            message_blobs,
+            &[archived_blobs],
+            true,
+        )
+    }
+
+    fn write_host_session_inner(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        message_blobs: &[Value],
+        archive_sets: &[&[Value]],
+        single_archive: bool,
+    ) -> PathBuf {
         let dir = storage.join("sessions").join(session_id);
         fs::create_dir_all(&dir).expect("create host session dir");
         fs::write(
@@ -976,8 +1107,7 @@ pub(crate) mod test_support {
              CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
         )
         .expect("create tables");
-        let mut digests = Vec::new();
-        for blob in message_blobs {
+        let insert_blob = |blob: &Value| -> Vec<u8> {
             let bytes = serde_json::to_vec(blob).expect("serialize blob");
             let digest = Sha256::digest(&bytes).to_vec();
             let key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&digest));
@@ -986,10 +1116,40 @@ pub(crate) mod test_support {
                 rusqlite::params![key, bytes],
             )
             .expect("insert message blob");
-            digests.push(digest);
-        }
+            digest
+        };
+        let digests: Vec<Vec<u8>> = message_blobs.iter().map(&insert_blob).collect();
+        let archive_digests: Vec<Vec<u8>> = archive_sets
+            .iter()
+            .map(|archived_blobs| {
+                let summarized_messages: Vec<Vec<u8>> =
+                    archived_blobs.iter().map(&insert_blob).collect();
+                let archive = ConversationSummaryArchive {
+                    summarized_messages,
+                }
+                .encode_to_vec();
+                let digest = Sha256::digest(&archive).to_vec();
+                let key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&digest));
+                conn.execute(
+                    "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                    rusqlite::params![key, archive],
+                )
+                .expect("insert summary archive blob");
+                digest
+            })
+            .collect();
         let root = ConversationRoot {
             message_blobs: digests,
+            summary_archive: if single_archive {
+                archive_digests.first().cloned()
+            } else {
+                None
+            },
+            summary_archives: if single_archive {
+                Vec::new()
+            } else {
+                archive_digests
+            },
         }
         .encode_to_vec();
         let root_key = format!("{BLOB_KEY_PREFIX}{}", hex_encode(&Sha256::digest(&root)));
@@ -1056,6 +1216,27 @@ pub(crate) mod test_support {
         stale_blobs: &[Value],
         body_blobs: &[Value],
     ) -> PathBuf {
+        write_linear_host_session_with_archives(
+            storage,
+            session_id,
+            meta,
+            prompt_prefix,
+            stale_blobs,
+            body_blobs,
+            &[],
+        )
+    }
+
+    /// 写入带上下文压缩归档（`agentHost:archives:*` 行）的线性布局会话。
+    pub(crate) fn write_linear_host_session_with_archives(
+        storage: &Path,
+        session_id: &str,
+        meta: &Value,
+        prompt_prefix: &[Value],
+        stale_blobs: &[Value],
+        body_blobs: &[Value],
+        archive_sets: &[&[Value]],
+    ) -> PathBuf {
         let dir = storage.join("sessions").join(session_id);
         fs::create_dir_all(&dir).expect("create linear host session dir");
         fs::write(
@@ -1084,28 +1265,55 @@ pub(crate) mod test_support {
         let prefix_digests: Vec<Vec<u8>> = prompt_prefix.iter().map(&insert_blob).collect();
         let stale_digests: Vec<Vec<u8>> = stale_blobs.iter().map(&insert_blob).collect();
         let body_digests: Vec<Vec<u8>> = body_blobs.iter().map(&insert_blob).collect();
-        let insert_row = |seq: usize, digest: &[u8]| {
+        let insert_kv = |key: String, value: Vec<u8>| {
             conn.execute(
                 "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
-                rusqlite::params![format!("{PROMPT_ROW_PREFIX}{seq:012}"), digest],
+                rusqlite::params![key, value],
             )
-            .expect("insert prompt row");
+            .expect("insert linear list row");
         };
         for (seq, digest) in stale_digests.iter().enumerate() {
-            insert_row(seq, digest);
+            insert_kv(format!("{PROMPT_ROW_PREFIX}{seq:012}"), digest.clone());
         }
         let body_start = stale_digests.len();
         for (offset, digest) in body_digests.iter().enumerate() {
-            insert_row(body_start + offset, digest);
+            insert_kv(
+                format!("{PROMPT_ROW_PREFIX}{:012}", body_start + offset),
+                digest.clone(),
+            );
         }
         let body_end = body_start + body_digests.len();
+        let mut archive_rows = Vec::new();
+        for archived_blobs in archive_sets {
+            let summarized_messages: Vec<Vec<u8>> =
+                archived_blobs.iter().map(&insert_blob).collect();
+            let archive = ConversationSummaryArchive {
+                summarized_messages,
+            }
+            .encode_to_vec();
+            let archive_id = Sha256::digest(&archive).to_vec();
+            insert_kv(
+                format!("{BLOB_KEY_PREFIX}{}", hex_encode(&archive_id)),
+                archive,
+            );
+            let mut row = Vec::with_capacity(ARCHIVE_ROW_FIXED_BYTES);
+            row.extend_from_slice(&archive_id);
+            row.extend_from_slice(&0u16.to_le_bytes());
+            row.extend_from_slice(&0u32.to_le_bytes());
+            row.extend_from_slice(&0u32.to_le_bytes());
+            archive_rows.push(row);
+        }
+        for (seq, row) in archive_rows.iter().enumerate() {
+            insert_kv(format!("{ARCHIVES_ROW_PREFIX}{seq:012}"), row.clone());
+        }
+        let archives_end = archive_rows.len();
         let header = serde_json::json!({
             "version": LINEAR_ROOT_VERSION,
             "promptPrefix": prefix_digests.iter().map(|d| hex_encode(d)).collect::<Vec<_>>(),
             "summarySlot": [],
             "body": [body_start, body_end],
             "turns": [0, 0],
-            "archives": [0, 0],
+            "archives": [0, archives_end],
             "structureId": "0".repeat(64),
         });
         let header_bytes = serde_json::to_vec(&header).expect("serialize root header");
@@ -1128,7 +1336,7 @@ pub(crate) mod test_support {
             "listHeads": {
                 "turns": 0,
                 "prompt": body_end,
-                "archives": 0,
+                "archives": archives_end,
             },
             "latestStructureIdHex": "0".repeat(64),
         });
@@ -1195,13 +1403,32 @@ mod tests {
         assert_eq!(parse_exit_code("exit:abc"), None);
         assert_eq!(parse_exit_code("exit:0x"), None);
         assert_eq!(parse_exit_code("workspace result"), None);
-        assert_eq!(result_status("exit: 0\nok"), (ToolStatus::Success, Some(0)));
-        assert_eq!(result_status("exit: 2\nerr"), (ToolStatus::Error, Some(2)));
         assert_eq!(
-            result_status("workspace result"),
+            result_status("exit: 0\nok", false),
+            (ToolStatus::Success, Some(0))
+        );
+        assert_eq!(
+            result_status("exit: 2\nerr", false),
+            (ToolStatus::Error, Some(2))
+        );
+        assert_eq!(
+            result_status("workspace result", false),
             (ToolStatus::Success, None)
         );
-        assert_eq!(result_status("  "), (ToolStatus::Unknown, None));
+        assert_eq!(result_status("  ", false), (ToolStatus::Unknown, None));
+        assert_eq!(
+            result_status("Error: Read failed", true),
+            (ToolStatus::Error, None)
+        );
+        assert_eq!(
+            result_status("exit: 2\nerr", true),
+            (ToolStatus::Error, Some(2))
+        );
+        assert_eq!(
+            result_status("exit: 0\nok", true),
+            (ToolStatus::Error, None)
+        );
+        assert_eq!(result_status("  ", true), (ToolStatus::Error, None));
     }
 
     #[test]
@@ -1350,13 +1577,25 @@ mod tests {
         );
 
         let mut status = ScanStatus::default();
-        let mut ids: Vec<_> = scan_sessions_with_status(&mut status)
-            .into_iter()
-            .map(|session| session.session_id)
+        let sessions = scan_sessions_with_status(&mut status);
+        let mut ids: Vec<_> = sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
             .collect();
         ids.sort();
         assert!(!status.incomplete);
         assert_eq!(ids, ["daemon-session", "main-session"]);
+        let by_id = |id: &str| {
+            sessions
+                .iter()
+                .find(|session| session.session_id == id)
+                .unwrap()
+        };
+        assert_eq!(
+            by_id("main-session").resume_command.as_deref(),
+            Some("grok --resume main-session")
+        );
+        assert_eq!(by_id("daemon-session").resume_command, None);
     }
 
     #[test]
@@ -1691,6 +1930,221 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn loads_v1_summary_archives_before_active_window_and_supports_legacy_single() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let old_user_1 = user_text("user", "<user_query>old question 1</user_query>");
+        let old_reply_1 = user_text("assistant", "old answer 1");
+        let old_user_2 = user_text("user", "<user_query>old question 2</user_query>");
+        let old_reply_2 = user_text("assistant", "old answer 2");
+        let active_user = user_text("user", "<user_query>new question</user_query>");
+        let active_reply = user_text("assistant", "new answer");
+        let db = test_support::write_host_session_with_archives(
+            &storage,
+            "s-archive-v1",
+            &test_support::simple_meta("s-archive-v1"),
+            &[active_user, active_reply],
+            &[&[old_user_1, old_reply_1], &[old_user_2, old_reply_2]],
+        );
+        let messages = load_messages(&host_source(&db, "s-archive-v1")).unwrap();
+        let summary: Vec<(&str, &str)> = messages
+            .iter()
+            .map(|message| (message.role.as_str(), message.content.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("user", "old question 1"),
+                ("assistant", "old answer 1"),
+                ("user", "old question 2"),
+                ("assistant", "old answer 2"),
+                ("user", "new question"),
+                ("assistant", "new answer"),
+            ]
+        );
+        assert!(messages.iter().all(|message| !message.injected));
+        let turn_ids: Vec<_> = messages
+            .iter()
+            .map(|message| message.turn_id.as_deref())
+            .collect();
+        assert_eq!(
+            turn_ids,
+            [
+                Some("t1"),
+                Some("t1"),
+                Some("t2"),
+                Some("t2"),
+                Some("t3"),
+                Some("t3")
+            ]
+        );
+
+        let legacy_db = test_support::write_host_session_with_single_archive(
+            &storage,
+            "s-archive-legacy",
+            &test_support::simple_meta("s-archive-legacy"),
+            &[user_text("user", "<user_query>tail</user_query>")],
+            &[user_text("user", "<user_query>legacy</user_query>")],
+        );
+        let legacy = load_messages(&host_source(&legacy_db, "s-archive-legacy")).unwrap();
+        let legacy_content: Vec<_> = legacy.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(legacy_content, ["legacy", "tail"]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn loads_linear_v2_archives_between_prefix_and_body_and_skips_malformed_archive_rows() {
+        let Some((_home, storage)) = daemon_storage() else {
+            return;
+        };
+        let db = test_support::write_linear_host_session_with_archives(
+            &storage,
+            "s-linear-archive",
+            &test_support::simple_meta("s-linear-archive"),
+            &[
+                user_text("system", "You are Grok."),
+                user_text("user", "<user_info>env</user_info>"),
+            ],
+            &[user_text("user", "<user_query>stale prompt</user_query>")],
+            &[
+                user_text("user", "<user_query>new question</user_query>"),
+                user_text("assistant", "new answer"),
+            ],
+            &[&[
+                user_text("user", "<user_query>archived question</user_query>"),
+                user_text("assistant", "archived answer"),
+            ]],
+        );
+        let messages = load_messages(&host_source(&db, "s-linear-archive")).unwrap();
+        let summary: Vec<(&str, &str, bool)> = messages
+            .iter()
+            .map(|message| {
+                (
+                    message.role.as_str(),
+                    message.content.as_str(),
+                    message.injected,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("system", "You are Grok.", true),
+                ("user", "<user_info>env</user_info>", true),
+                ("user", "archived question", false),
+                ("assistant", "archived answer", false),
+                ("user", "new question", false),
+                ("assistant", "new answer", false),
+            ]
+        );
+
+        let bad_db = test_support::write_linear_host_session_with_archives(
+            &storage,
+            "s-linear-archive-bad",
+            &test_support::simple_meta("s-linear-archive-bad"),
+            &[],
+            &[],
+            &[user_text(
+                "user",
+                "<user_query>tail still works</user_query>",
+            )],
+            &[&[user_text("assistant", "lost archive")]],
+        );
+        {
+            let conn = Connection::open(&bad_db).unwrap();
+            conn.execute(
+                "UPDATE cursorDiskKV SET value = ?1 WHERE key = ?2",
+                rusqlite::params![vec![0u8; 10], format!("{ARCHIVES_ROW_PREFIX}{:012}", 0)],
+            )
+            .unwrap();
+        }
+        let bad = load_messages(&host_source(&bad_db, "s-linear-archive-bad")).unwrap();
+        assert_eq!(bad.len(), 1);
+        assert_eq!(bad[0].content, "tail still works");
+    }
+
+    #[test]
+    fn archive_row_decoder_checks_fixed_layout() {
+        let archive_id: Vec<u8> = (0..32).collect();
+        let mut row = archive_id.clone();
+        row.extend_from_slice(&0u16.to_le_bytes());
+        row.extend_from_slice(&1u32.to_le_bytes());
+        row.extend_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            archive_id_from_row(SqlValue::Blob(row.clone())),
+            Some(archive_id.clone())
+        );
+
+        let mut with_slot = archive_id.clone();
+        with_slot.extend_from_slice(&1u16.to_le_bytes());
+        with_slot.extend_from_slice(&[7u8; 32]);
+        with_slot.extend_from_slice(&1u32.to_le_bytes());
+        with_slot.extend_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            archive_id_from_row(SqlValue::Blob(with_slot.clone())),
+            Some(archive_id.clone())
+        );
+
+        let mut short = row.clone();
+        short.truncate(41);
+        assert_eq!(archive_id_from_row(SqlValue::Blob(short)), None);
+        let mut extra = row.clone();
+        extra.push(0);
+        assert_eq!(archive_id_from_row(SqlValue::Blob(extra)), None);
+        let mut reversed = row;
+        reversed.truncate(ARCHIVE_ROW_FIXED_BYTES - 8);
+        reversed.extend_from_slice(&2u32.to_le_bytes());
+        reversed.extend_from_slice(&1u32.to_le_bytes());
+        assert_eq!(archive_id_from_row(SqlValue::Blob(reversed)), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn tool_result_is_error_flag_drives_status() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = test_support::write_host_session(
+            &storage,
+            "s-tool-error",
+            &test_support::simple_meta("s-tool-error"),
+            &[
+                user_text("user", "<user_query>read</user_query>"),
+                json!({
+                    "role": "tool",
+                    "content": [
+                        { "type": "tool-result", "toolCallId": "c1", "toolName": "Read", "result": "Error: file not found", "isError": true },
+                        { "type": "tool-result", "toolCallId": "c2", "toolName": "Shell", "result": "exit: 1\nfailed", "isError": true },
+                        { "type": "tool-result", "toolCallId": "c3", "toolName": "Read", "result": "ok", "isError": false }
+                    ]
+                }),
+            ],
+        );
+        let messages = load_messages(&host_source(&db, "s-tool-error")).unwrap();
+        let tool = messages
+            .iter()
+            .find(|message| message.role == "tool")
+            .unwrap();
+        assert!(matches!(
+            &tool.blocks[0],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: None, .. }
+                if call_id == "c1"
+        ));
+        assert!(matches!(
+            &tool.blocks[1],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Error, exit_code: Some(1), .. }
+                if call_id == "c2"
+        ));
+        assert!(matches!(
+            &tool.blocks[2],
+            SessionBlock::ToolResult { call_id, status: ToolStatus::Success, exit_code: None, .. }
+                if call_id == "c3"
+        ));
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn rejects_malformed_linear_root_and_unknown_manifest_version() {
         let Some((_home, storage)) = daemon_storage() else {
             return;
@@ -1816,30 +2270,21 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn delete_removes_session_directory_and_refuses_active_or_mismatched() {
+    fn delete_is_refused_for_host_sessions_so_grok_keeps_its_state_consistent() {
         let Some((_home, storage)) = host_storage() else {
             return;
         };
         let db = default_session(&storage, "s-del");
-        let sibling = default_session(&storage, "s-keep");
         let source = host_source(&db, "s-del");
         let session_dir = db.parent().unwrap().to_path_buf();
 
-        assert!(delete_session("wrong-id", &source).is_err());
+        let error = crate::session_manager::delete_session("grokbuild", "s-del", &source)
+            .expect_err("Grok Build 2.0 session deletion must be refused");
+        assert!(
+            error.contains("Delete this session in Grok Build"),
+            "{error}"
+        );
         assert!(session_dir.exists());
-
-        fs::write(
-            storage.join("active_sessions.json"),
-            json!([{ "session_id": "s-del", "pid": 1 }]).to_string(),
-        )
-        .unwrap();
-        assert!(delete_session("s-del", &source).is_err());
-        assert!(session_dir.exists());
-
-        fs::write(storage.join("active_sessions.json"), "[]").unwrap();
-        assert!(delete_session("s-del", &source).unwrap());
-        assert!(!session_dir.exists());
-        assert!(sibling.parent().unwrap().exists());
     }
 
     #[test]

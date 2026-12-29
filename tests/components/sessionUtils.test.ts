@@ -92,6 +92,24 @@ describe("session utils", () => {
         openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
       ),
     ).toBe(true);
+    // Grok Build 2.0 的 SQLite 会话只能在 Grok Build 删；1.x 的 summary.json 会话仍可删
+    const grokbuild = (sourcePath: string) => ({
+      providerId: "grokbuild",
+      sessionId: "s",
+      sourcePath,
+    });
+    const grokHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host-daemon/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokHost)).toBe(false);
+    expect(nativeDeleteHintKey(grokHost)).toBe(
+      "sessionManager.grokBuildHostDeleteHint",
+    );
+    expect(
+      canDeleteSession(
+        grokbuild("/home/u/.grok/sessions/encoded/s/summary.json"),
+      ),
+    ).toBe(true);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

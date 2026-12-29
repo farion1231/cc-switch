@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "このセッションは WorkBuddy Code で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
     "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください",
+    "grokBuildHostDeleteHint": "データベースとサブエージェントの記録の整合性を保つため、このセッションは Grok Build で削除してください",
     "groupMeta": "{{count}} 件 · {{time}}",
     "bucketToday": "今日",
     "bucketYesterday": "昨日",
