@@ -101,7 +101,7 @@ pub fn run(
     }
     failpoint::hit("staged")?;
 
-    // 3. 写下意图。从这里起，失败都留着 pending 等前滚。
+    // 3. 写下意图。发布前正常报错就撤销，发布过才留着 pending 等前滚。
     let mut pending = Pending {
         op: op.to_string(),
         files: plans
@@ -125,9 +125,18 @@ pub fn run(
         let mut replans = 0;
         loop {
             failpoint::before_publish(index, &current_planned.file.path);
-            let current = read_current(&current_planned.file.path)?;
+            // 首次发布前的 I/O 错误也要撤销意图，否则保存方会误以为需要前滚而保留新行。
+            let abort_unpublished = |_: &AppError| {
+                if !published_any {
+                    drop_unpublished(store, guard, &pending);
+                }
+            };
+            let current = read_current(&current_planned.file.path)
+                .map_err(AppError::from)
+                .inspect_err(abort_unpublished)?;
             if digest(current.as_deref()) == current_planned.pre {
-                ensure_first_write_backup(store, &current_planned.file.path, current.as_deref())?;
+                ensure_first_write_backup(store, &current_planned.file.path, current.as_deref())
+                    .inspect_err(abort_unpublished)?;
                 // 换进第一个文件之前先记下「已开始发布」，记不下来就不发布：换进去之后才记的
                 // 话，中间崩溃、这个文件又被客户端改掉（Codex 刷新登录），恢复时就分不出发布
                 // 开始过没有，还没发布的登录暂存会被当成没用的丢掉。
@@ -184,7 +193,9 @@ pub fn run(
                 break;
             }
             let old = pending.files[index].clone();
-            let new_staged = stage(&replanned)?.map(|write| write.tmp_path().to_path_buf());
+            let new_staged = stage(&replanned)
+                .inspect_err(abort_unpublished)?
+                .map(|write| write.tmp_path().to_path_buf());
             pending.files[index] = pending_file(&replanned, new_staged);
             state::set_pending(store, guard.app(), Some(pending.clone()))?;
             discard_staged(&old);
@@ -1138,6 +1149,44 @@ mod tests {
         assert_eq!(*pointer.borrow(), None);
         assert_eq!(state::pending(&fx.store, &fx.app).unwrap(), None);
         assert!(fx.temp_files().is_empty());
+    }
+
+    #[test]
+    fn backup_failure_discards_only_a_wholly_unpublished_operation() {
+        for index in [0, 1] {
+            let fx = Fixture::new();
+            let pointer = RefCell::new(None);
+            let dir = fx.store.first_write_backup_dir();
+            let blocked = dir.clone();
+            failpoint::on_before_publish(Some(Box::new(move |i, _| {
+                if i == index {
+                    fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+                    if blocked.is_dir() {
+                        fs::rename(&blocked, blocked.with_extension("saved")).unwrap();
+                    }
+                    fs::write(&blocked, "blocked").unwrap();
+                }
+            })));
+            let result = switch(&fx, &pointer);
+            failpoint::on_before_publish(None);
+            result.expect_err("backup directory is a file");
+            assert_eq!(*pointer.borrow(), None);
+            fs::remove_file(&dir).unwrap();
+            if index == 0 {
+                assert_old(&fx);
+                assert!(fx.temp_files().is_empty());
+                assert_eq!(recover_now(&fx, &pointer), None);
+            } else {
+                fs::rename(dir.with_extension("saved"), &dir).unwrap();
+                assert_eq!(fx.temp_files().len(), 1);
+                assert_eq!(
+                    recover_now(&fx, &pointer),
+                    Some(RecoveryOutcome::RolledForward)
+                );
+                assert_new(&fx);
+                assert_eq!(*pointer.borrow(), Some("B".into()));
+            }
+        }
     }
 
     #[test]

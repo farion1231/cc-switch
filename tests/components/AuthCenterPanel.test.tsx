@@ -36,6 +36,11 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
     <div data-testid="xai" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/GrokBuildDesktopAccountSection", () => ({
+  GrokBuildDesktopAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="grokbuild-desktop" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
   AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="agy" data-help-side={helpSide} />
@@ -65,7 +70,14 @@ vi.mock("@/components/providers/DshAccount", () => ({
   ),
 }));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
-  QoderAuthSection: () => <div data-testid="qoder" />,
+  QoderAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="qoder" data-help-side={helpSide} />
+  ),
+}));
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="stepcode" data-help-side={helpSide} />
+  ),
 }));
 
 let resizeCallbacks: Array<() => void> = [];
@@ -181,7 +193,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|grokbuild-desktop|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -212,12 +224,14 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "agy",
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
     ]);
   });
 
@@ -240,10 +254,12 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "codebuddy",
       "qoder",
+      "stepcode",
       "claude",
     ]);
   });
@@ -268,10 +284,11 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
     ]);
   });
 
-  it("keeps the xAI card visible when Grok Build is shown", () => {
+  it("keeps the xAI and Grok Build Desktop cards visible when Grok Build is shown", () => {
     mocks.settings = {
       visibleApps: {
         claude: false,
@@ -282,6 +299,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     const { rerender } = render(<AuthCenterPanel />);
     expect(cardOrder()).toEqual([
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "agy",
@@ -289,14 +307,18 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "stepcode",
     ]);
 
-    // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
+    // 只保留 Grok Build 一个应用时，xAI 与 Grok Build Desktop 卡都可见
     mocks.settings = {
       visibleApps: onlyVisibleApps("grokbuild"),
     };
     rerender(<AuthCenterPanel />);
-    expect(cardHelpSides()).toEqual([["xai", "bottom"]]);
+    expect(cardHelpSides()).toEqual([
+      ["xai", "bottom"],
+      ["grokbuild-desktop", "top"],
+    ]);
   });
 
   it("moves the xAI card to the top when Grok Build is dragged first", () => {
@@ -314,13 +336,14 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["copilot", "bottom"],
       ["codex", "bottom"],
       ["xai", "bottom"],
+      ["grokbuild-desktop", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      // Qoder 的账号区没有帮助气泡，不接 helpSide
-      ["qoder", undefined],
+      ["qoder", "bottom"],
+      ["stepcode", "top"],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹
@@ -362,6 +385,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     expect(cardHelpSides()).toEqual([
       ["copilot", "bottom"],
       ["xai", "bottom"],
+      ["grokbuild-desktop", "bottom"],
       ["codex", "top"],
     ]);
 

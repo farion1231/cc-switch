@@ -14,7 +14,7 @@ import { isValidUserAgentHeader } from "@/lib/userAgent";
 import { USER_AGENT_PRESETS } from "@/config/userAgentPresets";
 
 interface CustomUserAgentFieldProps {
-  /** 输入框的 id（用于 label htmlFor）；两个表单需传入各自唯一值。 */
+  /** 输入框的 id（用于 label htmlFor）；Claude / Codex / Claude Desktop 三个表单需传入各自唯一值。 */
   id: string;
   value: string;
   onChange: (value: string) => void;
@@ -23,7 +23,7 @@ interface CustomUserAgentFieldProps {
 }
 
 /**
- * 供应商级自定义 User-Agent 字段（Claude / Codex 表单共用）。
+ * 供应商级自定义 User-Agent 字段（Claude / Codex / Claude Desktop 表单共用）。
  *
  * 含标签 + 输入框 + 右侧预设下拉菜单 + 实时合法性提示。校验口径与后端
  * `parse_custom_user_agent` 一致（见 `@/lib/userAgent`），非法时给非阻断红字提示

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   settings: undefined as
     | {
         onboardingTourSeen?: boolean;
+        setupTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
       }
@@ -77,6 +78,7 @@ describe("WhatsNewNotice", () => {
     mocks.version = "4.0.4";
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.1",
     };
@@ -113,6 +115,7 @@ describe("WhatsNewNotice", () => {
   it("shows only the current version when nothing was recorded before", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderNotice();
@@ -166,6 +169,7 @@ describe("WhatsNewNotice", () => {
     // 教程确认了，但当时没读到版本，whatsNewSeenVersion 还是空的
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     view.rerender(
@@ -182,7 +186,9 @@ describe("WhatsNewNotice", () => {
   });
 
   it("shows after the tour for users already on 4.x", async () => {
+    // 看过旧教程的老用户：新教程没看完之前，摘要等着
     mocks.settings = {
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.1",
     };
@@ -190,8 +196,12 @@ describe("WhatsNewNotice", () => {
     await settle();
     expect(title()).not.toBeInTheDocument();
 
-    // 教程结束：只写了 onboardingTourSeen，更新摘要的版本留着
-    mocks.settings = { ...mocks.settings, onboardingTourSeen: true };
+    // 教程结束：只写了教程的标记，更新摘要的版本留着
+    mocks.settings = {
+      ...mocks.settings,
+      onboardingTourSeen: true,
+      setupTourSeen: true,
+    };
     view.rerender(
       <QueryClientProvider client={createTestQueryClient()}>
         <WhatsNewNotice />
@@ -204,6 +214,7 @@ describe("WhatsNewNotice", () => {
   it("waits while the new layout dialog is showing", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     renderNotice();
@@ -216,6 +227,7 @@ describe("WhatsNewNotice", () => {
   it("shows when the new layout dialog does not apply", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     mocks.getAll.mockResolvedValue({});

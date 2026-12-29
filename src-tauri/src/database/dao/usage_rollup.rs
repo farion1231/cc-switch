@@ -5,7 +5,7 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::services::sql_helpers::{fresh_input_sql, INPUT_TOKEN_SEMANTICS_FRESH};
-use crate::services::usage_stats::{effective_usage_log_filter, long_context_surcharge_sql};
+use crate::services::usage_stats::{effective_usage_log_filter, LONG_CONTEXT_SURCHARGE_SQL};
 use chrono::{Duration, Local, TimeZone};
 
 /// Compute the rollup/prune cutoff aligned to a local-day boundary.
@@ -118,7 +118,6 @@ impl Database {
         let effective_filter = effective_usage_log_filter("l");
         let fresh_detail_input = fresh_input_sql("l");
         let fresh_old_input = fresh_input_sql("old");
-        let long_context_surcharge = long_context_surcharge_sql();
         // request_model 维度保留路由接管的「客户端别名 → 真实模型」映射，
         // pricing_model 维度保留写入时的计价基准（request 计价模式下与 model 分叉）；
         // 明细行的这两列可能为 NULL（历史/手工数据），归一为 ''。
@@ -158,7 +157,7 @@ impl Database {
                     COALESCE(SUM(l.cache_read_tokens), 0) as new_cr,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as new_cc,
                     COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as new_cost,
-                    COALESCE(SUM({long_context_surcharge}), 0) as new_lc_surcharge,
+                    COALESCE(SUM({LONG_CONTEXT_SURCHARGE_SQL}), 0) as new_lc_surcharge,
                     COALESCE(AVG(l.latency_ms), 0) as new_lat
                 FROM proxy_request_logs l
                 WHERE l.created_at < ?1 AND {effective_filter}
@@ -175,11 +174,13 @@ impl Database {
 
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.
+        // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
+        // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
         conn.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
-             SELECT 'gemini_session', request_id, request_id, 1
+             SELECT data_source, request_id, request_id, 1
              FROM proxy_request_logs
-             WHERE created_at < ?1 AND data_source = 'gemini_session'",
+             WHERE created_at < ?1 AND data_source IN ('gemini_session', 'grok_session')",
             [cutoff],
         )
         .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
@@ -527,6 +528,59 @@ mod tests {
             (total_cost - 5.0).abs() < 1e-6,
             "expected backfilled cost 5.0, got {total_cost}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_rollup_records_grok_session_dedup_tombstones() -> Result<(), AppError> {
+        // 合并后的 tombstone SQL 必须同时覆盖旧来源 gemini_session 与新来源 grok_session，
+        // 只给被剪掉的旧行补收据，近 30 天的行不补。
+        let db = Database::memory()?;
+        let old_ts = chrono::Utc::now().timestamp() - 40 * 86400;
+        let recent_ts = chrono::Utc::now().timestamp() - 86400;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            for (id, source, app, ts) in [
+                (
+                    "grok_session:sess:turn:grok-4.5-build",
+                    "grok_session",
+                    "grokbuild",
+                    old_ts,
+                ),
+                ("grok-recent", "grok_session", "grokbuild", recent_ts),
+                (
+                    "gemini_session:sess:msg-old",
+                    "gemini_session",
+                    "gemini",
+                    old_ts,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        total_cost_usd, latency_ms, status_code, created_at, data_source
+                    ) VALUES (?1, '_s', ?2, 'm', 'm', 100, 20, 0, 0, '0.01', 0, 200, ?3, ?4)",
+                    rusqlite::params![id, app, ts, source],
+                )?;
+            }
+        }
+        assert_eq!(db.rollup_and_prune(30)?, 2);
+        let conn = crate::database::lock_conn!(db.conn);
+        let (grok_old, grok_recent, gemini_old): (i64, i64, i64) = conn.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok_session:sess:turn:grok-4.5-build'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok-recent'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'gemini_session' AND request_id = 'gemini_session:sess:msg-old')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(grok_old, 1);
+        assert_eq!(grok_recent, 0);
+        assert_eq!(gemini_old, 1);
         Ok(())
     }
 

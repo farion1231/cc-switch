@@ -49,7 +49,8 @@ pub(super) fn repair(
         .chain(&parsed.usage_record_events)
         .filter(|event| {
             event.line_offset <= offset
-                && (event.fast || event.delta.input > codex_pricing::LONG_CONTEXT_THRESHOLD)
+                && (event.speed != SpeedTier::Standard
+                    || event.delta.input > codex_pricing::LONG_CONTEXT_THRESHOLD)
                 && codex_pricing::supports_tiers(&event.model)
         })
         .collect::<Vec<_>>();
@@ -76,7 +77,7 @@ pub(super) fn repair(
             let price = cache
                 .entry(model.clone())
                 .or_insert_with(|| find_codex_pricing(&tx, model));
-            let multiplier = codex_pricing::multiplier(model, event.fast);
+            let multiplier = codex_pricing::multiplier(model, event.speed, timestamp.timestamp());
             let costs = codex_costs(&usage, model, price, multiplier);
             let legacy = cost_columns("codex", &usage, price.as_ref(), Decimal::ONE);
             let standard = codex_costs(&usage, model, price, Decimal::ONE);
@@ -111,7 +112,13 @@ pub(super) fn repair(
                 INPUT_TOKEN_SEMANTICS_TOTAL,
                 legacy[4],
                 standard[4],
-                codex_pricing::pricing_tier("codex", model, event.fast, usage.input_tokens)
+                codex_pricing::pricing_tier(
+                    "codex",
+                    model,
+                    event.speed,
+                    timestamp.timestamp(),
+                    usage.input_tokens
+                )
             ])?;
         }
         tx.commit()?;

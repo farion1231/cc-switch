@@ -107,22 +107,31 @@ pub(crate) fn adaptive_thinking_is_default(model: &str) -> bool {
 }
 
 /// Models that reject `thinking: {"type":"disabled"}` at every effort level
-/// (Fable / Mythos 5.x, Opus 5.5 and Sonnet 5.5).
+/// (Fable / Mythos 5.x, Opus 5.5 / 5.6 and Sonnet 5.5 / 5.6).
 pub(crate) fn thinking_cannot_be_disabled(model: &str) -> bool {
     let normalized = normalize_model_name(model);
-    ["fable-5", "mythos-5", "opus-5-5", "sonnet-5-5"]
-        .iter()
-        .any(|needle| normalized.contains(needle))
+    [
+        "fable-5",
+        "mythos-5",
+        "opus-5-5",
+        "opus-5-6",
+        "sonnet-5-5",
+        "sonnet-5-6",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle))
 }
 
 /// Adaptive-only models that accept a replayed tool turn without a thinking
 /// block (adaptive thinking may skip thinking before a tool call), so unsigned
 /// tool history keeps adaptive thinking instead of having to disable it.
+/// Opus / Sonnet 5.6 follow the official docs: either thinking block of a tool
+/// turn can be missing, and the prefix check allows leaving all of them out.
 /// Fable 5.2 verified against a real Messages upstream (#10070); earlier
 /// Fable / Mythos generations stay on the local rejection until verified.
 pub(crate) fn accepts_unsigned_tool_history(model: &str) -> bool {
     let normalized = normalize_model_name(model);
-    ["opus-5-5", "sonnet-5-5"]
+    ["opus-5-5", "opus-5-6", "sonnet-5-5", "sonnet-5-6"]
         .iter()
         .any(|needle| normalized.contains(needle))
         // `fable-5-2` is also a prefix of dated Fable 5 snapshots such as
@@ -201,6 +210,10 @@ mod tests {
             "claude-opus-5-5[1m]",
             "claude-opus-5-5@20261101",
             "claude-sonnet-5-5",
+            "claude-opus-5-6",
+            "anthropic/claude-opus-5.6",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5.6[1m]",
             "claude-fable-5-2",
             "claude-fable-5.2",
             "anthropic/claude-fable-5-2-20261101",

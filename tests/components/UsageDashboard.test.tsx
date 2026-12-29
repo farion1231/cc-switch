@@ -1,9 +1,9 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   UsageDashboard,
@@ -30,6 +30,8 @@ const usageApiMock = vi.hoisted(() => ({
   rebuildCodexUsage: vi.fn(),
   getCodexLongContextPricing: vi.fn(),
   setCodexLongContextPricing: vi.fn(),
+  getGrokDesktopUsageStatus: vi.fn(),
+  setGrokDesktopUsageEnabled: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -409,6 +411,7 @@ describe("UsageDashboard", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        stepcode: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });
@@ -1108,6 +1111,30 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("opens the export dialog from the settings drawer and closes the drawer", async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // 页头不再放导出按钮，入口只在用量设置里
+    expect(
+      screen.queryByRole("button", { name: "usage.export.button" }),
+    ).not.toBeInTheDocument();
+
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "usage.export.button" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "usage.export.title" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "usage.settings.title" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("wires the tabs to the tabpanel and supports arrow / Home / End keys", async () => {
     const user = userEvent.setup();
     renderDashboard();
@@ -1162,6 +1189,66 @@ describe("UsageDashboard", () => {
       screen.getByRole("button", { name: /usage.sources.editLogging/ }),
     );
     expect(onOpenRoutingSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Grok Build Desktop recording only where the desktop app exists", async () => {
+    const user = userEvent.setup();
+    const name = "usage.sources.grokDesktopTitle";
+    usageApiMock.getGrokDesktopUsageStatus.mockResolvedValue({
+      available: false,
+      enabled: true,
+      blocked: false,
+    });
+    const first = renderDashboard();
+    await openSettings(user);
+    await screen.findByRole("switch", { name: "usage.sources.scanTitle" });
+    expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+    first.unmount();
+
+    let enabled = true;
+    usageApiMock.getGrokDesktopUsageStatus.mockImplementation(async () => ({
+      available: true,
+      enabled,
+      blocked: false,
+    }));
+    usageApiMock.setGrokDesktopUsageEnabled.mockImplementation(
+      async (next: boolean) => {
+        enabled = next;
+      },
+    );
+    renderDashboard();
+    await openSettings(user);
+    const toggle = await screen.findByRole("switch", { name });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+
+    // 后端没写成：开关回到原位，并说明原因
+    usageApiMock.setGrokDesktopUsageEnabled.mockRejectedValue("disk full");
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "usage.sources.grokDesktopFailed:disk full",
+      ),
+    );
+    expect(toggle).not.toBeChecked();
+  });
+
+  it("explains when hooks.json can't be used for Grok Build Desktop", async () => {
+    const user = userEvent.setup();
+    usageApiMock.getGrokDesktopUsageStatus.mockResolvedValue({
+      available: true,
+      enabled: false,
+      blocked: true,
+    });
+    renderDashboard();
+    await openSettings(user);
+    expect(
+      await screen.findByText("usage.sources.grokDesktopBlocked"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "usage.sources.grokDesktopTitle" }),
+    ).toBeDisabled();
   });
 
   it("shows the empty state when there is no usage at all", async () => {

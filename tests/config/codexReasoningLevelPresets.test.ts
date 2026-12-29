@@ -174,6 +174,9 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // glm-5-turbo 官方档位为空、默认 max——cc-switch 表达不了空档位（会回落
     // 到模板 none/high，而 none 在原生直连下没有转换层兜底、会原样发给严格
     // 网关），按官方默认收成单档 max
+    // glm-5.4：两站官方 models.json（2026-12-18）
+    ["Zhipu GLM", "glm-5.4", ["low", "high", "max"], "max"],
+    ["Zhipu GLM en", "glm-5.4", ["low", "high", "max"], "max"],
     ["Zhipu GLM", "glm-5.3", ["low", "high", "max"], "max"],
     ["Zhipu GLM", "glm-5-turbo", ["max"]],
     ["Zhipu GLM en", "glm-5.3", ["low", "high", "max"], "max"],
@@ -218,6 +221,21 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // StepFun 官方两站模型页+reasoning 指南：3.7-flash 三档（默认 medium）、
     // 2603 两档；全系无关思考形态故无 none。effort 下发走后端 per-model
     // 推断（2603=low_high、3.7=passthrough）
+    // step-5：官方五档，日常推荐 high（2026-12-18）
+    [
+      "StepFun API",
+      "step-5",
+      ["low", "medium", "high", "xhigh", "max"],
+      "high",
+    ],
+    [
+      "StepFun API en",
+      "step-5",
+      ["low", "medium", "high", "xhigh", "max"],
+      "high",
+    ],
+    ["StepFun", "step-5", ["low", "medium", "high", "xhigh", "max"], "high"],
+    ["StepFun en", "step-5", ["low", "medium", "high", "xhigh", "max"], "high"],
     ["StepFun", "step-3.7-flash", ["low", "medium", "high"]],
     ["StepFun", "step-3.5-flash-2603", ["low", "high"]],
     ["StepFun en", "step-3.7-flash", ["low", "medium", "high"]],
@@ -250,6 +268,9 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // 核对）：qwen3.8-max 档位 low/medium/xhigh、默认 xhigh（≠ 模板回落的
     // none/high，故显式声明）；按量付费与 Token Plan 同源同一份
     ["千问AI平台", "qwen3.8-max", ["low", "medium", "xhigh"], "xhigh"],
+    // qwen4-max：官方 Token Plan 目录 low/high/xhigh，默认 high（2026-12-18）
+    ["千问AI平台 Token Plan", "qwen4-max", ["low", "high", "xhigh"], "high"],
+    ["QwenCloud Token Plan", "qwen4-max", ["low", "high", "xhigh"], "high"],
     ["千问AI平台", "qwen3.8-2.4t-a95b", ["low", "medium", "xhigh"], "xhigh"],
     ["千问AI平台", "qwen3.8-27b", ["low", "medium", "xhigh"], "xhigh"],
     ["QwenCloud", "qwen3.8-2.4t-a95b", ["low", "medium", "xhigh"], "xhigh"],
@@ -339,6 +360,23 @@ describe("Codex preset pre-filled reasoning levels", () => {
     [
       "Vercel AI Gateway",
       "anthropic/claude-opus-5.5",
+      ["low", "medium", "high", "xhigh"],
+    ],
+    // Vercel Token Pass：同一接口（2026-12-19）
+    ["Vercel Token Pass", "zai/glm-5.3", ["low", "medium", "high", "xhigh"]],
+    [
+      "Vercel Token Pass",
+      "zai/glm-5.3-flash",
+      ["low", "medium", "high", "xhigh"],
+    ],
+    [
+      "Vercel Token Pass",
+      "moonshotai/kimi-k3.1-pro",
+      ["low", "medium", "high", "xhigh"],
+    ],
+    [
+      "Vercel Token Pass",
+      "deepseek/deepseek-v4.1-flash",
       ["low", "medium", "high", "xhigh"],
     ],
     // Nebius Token Factory（原生 Responses 直连）：平台不按模型声明档位，

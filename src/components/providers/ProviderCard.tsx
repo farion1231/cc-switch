@@ -19,7 +19,10 @@ import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import XaiOauthQuotaFooter from "@/components/XaiOauthQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
-import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
+import {
+  GrokBoundAccountLine,
+  GrokDesktopBoundAccountLine,
+} from "@/components/providers/forms/GrokOfficialAccount";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
@@ -62,6 +65,8 @@ import {
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
   CopilotCliOfficialSubtitle,
+  StepcodeOfficialAccountLine,
+  StepcodeOfficialQuota,
   XaiAccountSubtitle,
 } from "./ProviderCardAccountLines";
 import { ProviderCardActions } from "./ProviderCardActions";
@@ -151,6 +156,12 @@ function HealthChip({
 /** 判断是否为官方供应商（无自定义 base URL / API key，直连官方 API） */
 function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   if (appId === "kimi") return isOfficialAccount(appId, provider);
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  ) {
+    return true;
+  }
   if (provider.category === "official") {
     return true;
   }
@@ -245,6 +256,14 @@ export function ProviderCard({
   const codebuddyAccountId = isCodebuddyOfficial
     ? resolveManagedAccountId(provider.meta, "codebuddy_oauth")?.trim() || null
     : null;
+  // Step Code 官方 Step Plan 卡：第二行写绑定的账号，右侧写这个号的 Step Plan 额度
+  const isStepcodeOfficial =
+    appId === "stepcode" &&
+    (provider.category === "official" ||
+      provider.meta?.authBinding?.authProvider === "stepcode_oauth");
+  const stepcodeAccountId = isStepcodeOfficial
+    ? resolveManagedAccountId(provider.meta, "stepcode_oauth")?.trim() || null
+    : null;
   const manualNote = provider.notes?.trim() || undefined;
 
   const { data: health } = useProviderHealth(
@@ -290,6 +309,10 @@ export function ProviderCard({
           provider.meta,
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
+      : null;
+  const grokDesktopAccountId =
+    appId === "grokbuild" && isOfficial
+      ? provider.meta?.grokDesktopAccountId?.trim() || null
       : null;
   // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
@@ -400,11 +423,13 @@ export function ProviderCard({
             : null
           : appId === "kimi" && isOfficial
             ? ["kimi_oauth", "quota", provider.id]
-            : isOfficial && officialSubscriptionEnabled && appId !== "claude"
-              ? agyBoundAccountId
-                ? ["agy_oauth", "quota", agyBoundAccountId]
-                : subscriptionKeys.quota(appId)
-              : null;
+            : isStepcodeOfficial && stepcodeAccountId
+              ? ["stepcodeAccountQuota", stepcodeAccountId]
+              : isOfficial && officialSubscriptionEnabled && appId !== "claude"
+                ? agyBoundAccountId
+                  ? ["agy_oauth", "quota", agyBoundAccountId]
+                  : subscriptionKeys.quota(appId)
+                : null;
   const quotaPlan = useQuotaPlan(
     quotaPlanKey,
     isCopilot || Boolean(copilotCliBoundAccountId) ? copilotPlan : undefined,
@@ -567,6 +592,23 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
+            {appId === "grokbuild" &&
+              !isOfficial &&
+              provider.meta?.grokDesktopSync && (
+                <CardChipBadge
+                  chip={{
+                    key: "desktopSync",
+                    label: t("grokBuild.desktopSync.chip", {
+                      defaultValue: "同步桌面端",
+                    }),
+                    tone: "outline",
+                    title: t("grokBuild.desktopSync.chipTitle", {
+                      defaultValue:
+                        "切换到这张卡时，地址和 API Key 也会写进 Grok Build Desktop。",
+                    }),
+                  }}
+                />
+              )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}
@@ -579,6 +621,12 @@ export function ProviderCard({
             <CodebuddyOfficialAccountLine
               accountId={codebuddyAccountId}
               manualNote={manualNote}
+            />
+          ) : isStepcodeOfficial ? (
+            <StepcodeOfficialAccountLine
+              accountId={stepcodeAccountId}
+              manualNote={manualNote}
+              planSuffix={planSuffix()}
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} />
@@ -597,6 +645,12 @@ export function ProviderCard({
               providerName={provider.name}
               note={manualNote}
               plan={subtitlePlan}
+              desktopAccountId={grokDesktopAccountId}
+            />
+          ) : grokDesktopAccountId ? (
+            <GrokDesktopBoundAccountLine
+              accountId={grokDesktopAccountId}
+              note={manualNote}
             />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine
@@ -678,6 +732,11 @@ export function ProviderCard({
                 <WorkBuddyQuotaFooter provider={provider} />
               ) : isCodebuddyOfficial ? (
                 <CodebuddyOfficialQuota accountId={codebuddyAccountId} />
+              ) : isStepcodeOfficial ? (
+                <StepcodeOfficialQuota
+                  accountId={stepcodeAccountId}
+                  isCurrent={isCurrent}
+                />
               ) : appId === "kimi" && isOfficial ? (
                 // 每张 Kimi 官方卡就是授权中心里的一个账号，额度按卡上那个号查
                 <KimiAccountQuotaFooter
@@ -767,6 +826,7 @@ export function ProviderCard({
               onDuplicate &&
               !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
+              !isStepcodeOfficial &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined

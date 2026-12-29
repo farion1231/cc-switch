@@ -3,6 +3,7 @@ import type {
   UsageSummary,
   UsageSummaryByApp,
   DailyStats,
+  GrokDesktopUsageStatus,
   ProviderStats,
   ModelStats,
   RequestLog,
@@ -13,6 +14,9 @@ import type {
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  UsageExportFormat,
+  UsageExportResult,
+  UsageExportScope,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
@@ -163,6 +167,18 @@ export const usageApi = {
     return invoke("get_request_detail", { requestId });
   },
 
+  /**
+   * 弹出原生保存对话框并导出用量数据；用户取消保存时返回 null。
+   * `filters` 仅在 `scope === "filtered"` 时传入，后端按当前筛选条件导出全部匹配记录。
+   */
+  exportUsageData: async (
+    format: UsageExportFormat,
+    scope: UsageExportScope,
+    filters?: LogFilters,
+  ): Promise<UsageExportResult | null> => {
+    return invoke("export_usage_data", { format, scope, filters });
+  },
+
   getModelPricing: async (): Promise<ModelPricing[]> => {
     return invoke("get_model_pricing");
   },
@@ -222,6 +238,15 @@ export const usageApi = {
   /** 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）；本次启动后还没扫过时为 null */
   getSessionUsageLastSync: async (): Promise<number | null> => {
     return invoke("get_session_usage_last_sync");
+  },
+
+  getGrokDesktopUsageStatus: async (): Promise<GrokDesktopUsageStatus> => {
+    return invoke("get_grok_desktop_usage_status");
+  },
+
+  /** 往 ~/.cursor/hooks.json 加 / 去掉记录 token 的 hook，成功后才记下开关 */
+  setGrokDesktopUsageEnabled: async (enabled: boolean): Promise<void> => {
+    return invoke("set_grok_desktop_usage_enabled", { enabled });
   },
 
   rebuildCodexUsage: async (): Promise<SessionSyncResult> => {

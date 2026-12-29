@@ -7,6 +7,22 @@ use std::{fs, path::Path, sync::Mutex};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 6] = ["command", "args", "env", "url", "headers", "type"];
+/// Antigravity 不认的鉴权字段（多为 Codex 的写法），写出时去掉。
+/// 不因此拒绝写入：它会忽略这些字段，靠 OAuth 或静态 `headers` 的服务器照样能连。
+/// 界面上的提示按同一份名单判断（`mcpDraft.ts` 的 `IGNORED_AUTH_FIELDS`）。
+const IGNORED_AUTH_FIELDS: [&str; 6] = [
+    "http_headers_helper",
+    "headersHelper",
+    "headers_helper",
+    "bearer_token_env_var",
+    "env_http_headers",
+    "auth_provider_type",
+];
+/// Codex 的工具名单 → Antigravity 的同义字段；照抄原名的话限制会静默失效
+const TOOL_FILTER_FIELDS: [(&str, &str); 2] = [
+    ("enabled_tools", "enabledTools"),
+    ("disabled_tools", "disabledTools"),
+];
 
 fn read(path: &Path) -> Result<Value, AppError> {
     let text = match fs::read_to_string(path) {
@@ -66,8 +82,9 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
     }
     let servers = document["mcpServers"].as_object_mut().unwrap();
     if let AgyChange::Upsert(spec) = change {
-        super::validation::validate_server_spec(&unified_spec(spec))?;
-        if spec["type"] == "sse" {
+        let mut normalized = unified_spec(spec);
+        super::validation::validate_server_spec(&normalized)?;
+        if normalized["type"] == "sse" {
             return Err(AppError::Config(
                 "Antigravity supports stdio and streamable HTTP, not SSE".into(),
             ));
@@ -79,7 +96,20 @@ fn sync_file(path: &Path, id: &str, change: AgyChange<'_>) -> Result<(), AppErro
         for field in TRANSPORT_FIELDS {
             object.remove(field);
         }
-        object.extend(unified_spec(spec).as_object().unwrap().clone());
+        let fields = normalized.as_object_mut().unwrap();
+        for (codex, native) in TOOL_FILTER_FIELDS {
+            // 旧版照抄进来的原名字段一并清掉
+            object.remove(codex);
+            if let Some(tools) = fields.remove(codex) {
+                fields.entry(native).or_insert(tools);
+            }
+        }
+        object.extend(std::mem::take(fields));
+        object.retain(|key, _| {
+            !IGNORED_AUTH_FIELDS
+                .iter()
+                .any(|ignored| key.eq_ignore_ascii_case(ignored))
+        });
         object.remove("enabled");
         object.remove("disabled");
         object.remove("serverUrl");
@@ -283,5 +313,115 @@ mod tests {
         assert_eq!(normalized["url"], "https://example.test/mcp");
         assert_eq!(normalized["type"], "http");
         assert!(normalized.get("serverUrl").is_none());
+    }
+    #[test]
+    fn agy_writes_servers_without_the_auth_fields_it_ignores() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        // 旧版照抄进来的字段也要清掉，用户自己的字段保留
+        fs::write(
+            &path,
+            r#"{"mcpServers":{"m":{"url":"https://example.test/mcp","http_headers_helper":"/old/helper.py","timeout":3000,"disabled":true}}}"#,
+        )
+        .unwrap();
+        sync_file(
+            &path,
+            "m",
+            AgyChange::Upsert(&json!({
+                "type": "http",
+                "url": "https://example.test/mcp",
+                "headers": { "X-Tenant": "one" },
+                "http_headers_helper": "/path/to/helper.py",
+                "headersHelper": "/path/to/helper",
+                "bearer_token_env_var": "API_TOKEN",
+                "env_http_headers": { "Authorization": "API_TOKEN" },
+                "auth_provider_type": "google_credentials"
+            })),
+        )
+        .unwrap();
+        assert_eq!(
+            read(&path).unwrap()["mcpServers"]["m"],
+            json!({
+                "url": "https://example.test/mcp",
+                "headers": { "X-Tenant": "one" },
+                "timeout": 3000,
+                "disabled": false
+            })
+        );
+    }
+    #[test]
+    fn agy_translates_codex_tool_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        fs::write(
+            &path,
+            r#"{"mcpServers":{"stale":{"command":"node","enabled_tools":["old"],"enabledTools":["mine"]}}}"#,
+        )
+        .unwrap();
+        sync_file(
+            &path,
+            "m",
+            AgyChange::Upsert(&json!({
+                "command": "node",
+                "enabled_tools": ["read"],
+                "disabled_tools": ["delete"]
+            })),
+        )
+        .unwrap();
+        // 规范里两种写法都有时，以 Antigravity 自己的写法为准
+        sync_file(
+            &path,
+            "both",
+            AgyChange::Upsert(&json!({
+                "command": "node",
+                "enabled_tools": ["codex"],
+                "enabledTools": ["native"]
+            })),
+        )
+        .unwrap();
+        // 规范里没有工具名单时，只清旧版照抄的原名字段
+        sync_file(
+            &path,
+            "stale",
+            AgyChange::Upsert(&json!({ "command": "node" })),
+        )
+        .unwrap();
+        let servers = &read(&path).unwrap()["mcpServers"];
+        assert_eq!(
+            servers["m"],
+            json!({
+                "command": "node",
+                "enabledTools": ["read"],
+                "disabledTools": ["delete"],
+                "disabled": false
+            })
+        );
+        assert_eq!(servers["both"]["enabledTools"], json!(["native"]));
+        assert!(servers["both"].get("enabled_tools").is_none());
+        assert_eq!(servers["stale"]["enabledTools"], json!(["mine"]));
+        assert!(servers["stale"].get("enabled_tools").is_none());
+    }
+    #[test]
+    fn agy_accepts_and_preserves_google_auth_provider_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp_config.json");
+        sync_file(
+            &path,
+            "google-developer-knowledge",
+            AgyChange::Upsert(&json!({
+                "serverUrl": "https://developerknowledge.googleapis.com/mcp",
+                "authProviderType": "google_credentials",
+                "headers": { "X-goog-user-project": "PROJECT_ID" }
+            })),
+        )
+        .unwrap();
+        let server = &read(&path).unwrap()["mcpServers"]["google-developer-knowledge"];
+        assert_eq!(
+            server["url"],
+            "https://developerknowledge.googleapis.com/mcp"
+        );
+        assert_eq!(server["authProviderType"], "google_credentials");
+        assert_eq!(server["headers"]["X-goog-user-project"], "PROJECT_ID");
+        assert_eq!(server["disabled"], false);
     }
 }

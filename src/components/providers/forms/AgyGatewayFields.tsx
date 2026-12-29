@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type Ref,
 } from "react";
@@ -26,6 +27,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  isProtectedLocalProxyHeaderName,
+  isValidHttpHeaderName,
+  isValidHttpHeaderValue,
+} from "@/lib/requestOverrides";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
@@ -41,9 +47,19 @@ import {
 } from "./FetchedModelPicker";
 import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
-import { ModelDropdown, TokenLimitInput } from "./shared";
+import {
+  FieldError,
+  fieldErrorProps,
+  ModelDropdown,
+  TokenLimitInput,
+} from "./shared";
 import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
@@ -302,15 +318,41 @@ export function agyGatewayToSettings(
   return Object.keys(gateway).length > 0 ? gateway : undefined;
 }
 
+// 取模型列表和路由请求（apply_agy_row_headers）用同一套鉴权规则，保留直连配置。
+function agyModelFetchHeaders(headers: AgyGatewayDraft["headers"]) {
+  const result: Record<string, string> = {};
+  for (const [name, raw] of Object.entries(normalizeRequestHeaders(headers))) {
+    const key = name.toLowerCase();
+    const value = raw.trim();
+    if (
+      !value ||
+      !isValidHttpHeaderName(name) ||
+      !isValidHttpHeaderValue(value) ||
+      key === "copilot-session-token" ||
+      (key !== "x-goog-api-key" && isProtectedLocalProxyHeaderName(key))
+    ) {
+      continue;
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
 interface AgyGatewayFieldsProps {
   value: AgyGatewayDraft;
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
   baseUrl: string;
+  upstreamStreamMode: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange: (value: UpstreamStreamModeChoice) => void;
   /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   actionsRef?: Ref<AgyGatewayFieldsActions>;
+  errorFor?: (field: string) => string | undefined;
 }
 
 /**
@@ -322,19 +364,26 @@ export function AgyGatewayFields({
   onChange,
   apiKey,
   baseUrl,
+  upstreamStreamMode,
+  onUpstreamStreamModeChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   actionsRef,
+  errorFor,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // 倍率、请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  // 填过高级选项时直接展开，不自动收起
   const hasAdvancedValue =
     Object.keys(value.headers).length > 0 ||
     value.caCertPath.trim() !== "" ||
-    billingMultiplier.trim() !== "";
+    upstreamStreamMode !== "auto" ||
+    billingMultiplier.trim() !== "" ||
+    peakPricing !== undefined;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
@@ -349,25 +398,39 @@ export function AgyGatewayFields({
   );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
-  const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
+  // 只有 genai 可以省略地址，OpenAI 兼容网关不能回退到 Google。
+  const modelBaseUrl =
+    baseUrl.trim() ||
+    (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
+
+  // 切换网关、账号、协议或请求头时只清候选列表，保留已配置的行。旧请求即使晚到也不能
+  // 打开选择框、弹错或结束新请求的加载状态（同 ZCodeFormFields）。
+  const modelFetchGeneration = useRef(0);
+  useEffect(() => {
+    setFetchedModels((prev) => (prev.length ? [] : prev));
+    setIsFetching(false);
+    return () => {
+      modelFetchGeneration.current += 1;
+    };
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers]);
 
   const handleFetch = useCallback(() => {
-    if (!apiKey.trim()) {
-      showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
+    if (!apiKey.trim() || !modelBaseUrl) {
+      showFetchModelsError(null, t, {
+        hasApiKey: !!apiKey.trim(),
+        hasBaseUrl: !!modelBaseUrl,
+      });
       return;
     }
+    const generation = ++modelFetchGeneration.current;
     setIsFetching(true);
-    fetchModelsForConfig(
-      metadataBaseUrl,
-      apiKey,
-      false,
-      undefined,
-      undefined,
-      value.wireProtocol === "genai"
-        ? { apiFormat: "google-generative-ai" }
-        : undefined,
-    )
+    fetchModelsForConfig(modelBaseUrl, apiKey, false, undefined, undefined, {
+      apiFormat:
+        value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
+      requestHeaders: agyModelFetchHeaders(value.headers),
+    })
       .then((models) => {
+        if (generation !== modelFetchGeneration.current) return;
         setFetchedModels(models);
         // 拉到了就在选择弹窗里列出来，和其他用弹窗的表单一样不再弹成功提示
         if (models.length === 0) {
@@ -375,14 +438,16 @@ export function AgyGatewayFields({
         }
       })
       .catch((err) => {
-        console.warn("[ModelFetch] Failed:", err);
+        if (generation !== modelFetchGeneration.current) return;
         showFetchModelsError(err, t);
       })
-      .finally(() => setIsFetching(false));
-  }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
+      .finally(() => {
+        if (generation === modelFetchGeneration.current) setIsFetching(false);
+      });
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, t]);
 
   const fillModelMetadata = useModelMetadataFill({
-    baseUrl: metadataBaseUrl,
+    baseUrl: modelBaseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
   });
@@ -442,6 +507,9 @@ export function AgyGatewayFields({
       return next;
     });
 
+  // 和 agyModelIds 保存时一致，跳过空行后第一项才是默认模型。
+  const defaultRow = value.models.find((row) => row.id.trim());
+
   // 弹窗里勾选的增删：新勾的追加到末尾，取消勾选的移除
   const applyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
     const kept = value.models.filter((row) => !remove.includes(row.id.trim()));
@@ -488,21 +556,21 @@ export function AgyGatewayFields({
       </div>
 
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-0.5">
             <FormLabel>{t("provider.form.agy.models")}</FormLabel>
             <HelpTip title={t("provider.form.agy.models")}>
               {t("provider.form.agy.modelsHelp")}
             </HelpTip>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <FetchedModelPicker
               models={fetchedModels}
               configuredModelIds={agyModelIds(value)}
               onApply={applyFetchedModels}
               onFetch={handleFetch}
               isFetching={isFetching}
-              metadataSource={{ baseUrl: metadataBaseUrl }}
+              metadataSource={{ baseUrl: modelBaseUrl }}
             />
             <Button
               type="button"
@@ -523,7 +591,10 @@ export function AgyGatewayFields({
           </p>
         ) : (
           <div className="space-y-2">
-            {value.models.map((row, index) => {
+            {value.models.map((row) => {
+              const isDefault = row === defaultRow;
+              const showHeliumHint = row.id.trim() === "gemini-4-helium";
+              const idError = errorFor?.(row.rowId);
               const isExpanded = expanded.has(row.rowId);
               const issue = agyModelRowIssue(row);
               return (
@@ -548,6 +619,16 @@ export function AgyGatewayFields({
                       </Button>
                     </HoverTip>
                     <Input
+                      id={row.rowId}
+                      aria-describedby={
+                        [
+                          isDefault && `${row.rowId}-default`,
+                          showHeliumHint && `${row.rowId}-helium`,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
+                      {...fieldErrorProps(row.rowId, idError)}
                       value={row.id}
                       onChange={(event) =>
                         updateRow(row.rowId, { id: event.target.value })
@@ -559,7 +640,7 @@ export function AgyGatewayFields({
                       placeholder="gemini-3.8-flash"
                       aria-label={t("provider.form.agy.models")}
                       autoComplete="off"
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     {fetchedModels.length > 0 && (
                       <ModelDropdown
@@ -570,33 +651,37 @@ export function AgyGatewayFields({
                         }}
                       />
                     )}
-                    {index === 0 ? (
-                      <span className="w-16 shrink-0 text-center text-xs font-medium text-fg-2">
-                        {t("provider.form.agy.defaultModel")}
-                      </span>
-                    ) : (
-                      <HoverTip
-                        content={t("provider.form.agy.setDefaultModel")}
-                      >
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="w-16 shrink-0"
-                          aria-label={t("provider.form.agy.setDefaultModel")}
-                          onClick={() =>
-                            setRows([
-                              row,
-                              ...value.models.filter(
-                                (other) => other.rowId !== row.rowId,
-                              ),
-                            ])
-                          }
+                    <div className="flex w-20 shrink-0 justify-center">
+                      {isDefault ? (
+                        <span
+                          id={`${row.rowId}-default`}
+                          className="rounded-control bg-action-soft px-1.5 py-0.5 text-center text-caption font-medium leading-[14px] text-action-text"
                         >
-                          <ArrowUp className="h-4 w-4" />
-                        </Button>
-                      </HoverTip>
-                    )}
+                          {t("provider.form.agy.defaultModel")}
+                        </span>
+                      ) : row.id.trim() ? (
+                        <HoverTip
+                          content={t("provider.form.agy.setDefaultModel")}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t("provider.form.agy.setDefaultModel")}
+                            onClick={() =>
+                              setRows([
+                                row,
+                                ...value.models.filter(
+                                  (other) => other.rowId !== row.rowId,
+                                ),
+                              ])
+                            }
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                        </HoverTip>
+                      ) : null}
+                    </div>
                     <HoverTip content={t("common.delete")}>
                       <Button
                         type="button"
@@ -616,6 +701,19 @@ export function AgyGatewayFields({
                     </HoverTip>
                   </div>
 
+                  <FieldError
+                    field={row.rowId}
+                    message={idError}
+                    className="ml-9 [overflow-wrap:anywhere]"
+                  />
+                  {showHeliumHint && (
+                    <p
+                      id={`${row.rowId}-helium`}
+                      className="ml-10 text-caption text-fg-2"
+                    >
+                      {t("provider.form.agy.effortHeliumIdHint")}
+                    </p>
+                  )}
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
@@ -674,9 +772,9 @@ export function AgyGatewayFields({
                           options={effortLevels}
                           levels={row.effortVariants}
                           defaultLevel={row.defaultEffort}
-                          // 默认档位只对默认模型（第一行）有用
+                          // 默认档位只对默认模型有用
                           onDefaultLevelChange={
-                            index === 0
+                            isDefault
                               ? (level) =>
                                   updateRow(row.rowId, {
                                     defaultEffort: isEffortLevel(level)
@@ -758,6 +856,14 @@ export function AgyGatewayFields({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
+          {onPeakPricingChange && (
+            <PeakPricingField
+              id="agy-peak-pricing"
+              value={peakPricing}
+              baseUrl={baseUrl}
+              onChange={onPeakPricingChange}
+            />
+          )}
           {onBillingMultiplierChange && (
             <BillingMultiplierField
               id="agy-billing-multiplier"
@@ -791,6 +897,16 @@ export function AgyGatewayFields({
             <p className="text-caption text-fg-2">
               {t("provider.form.agy.caCertDirectOnly")}
             </p>
+          </div>
+          <div className="space-y-3 border-t border-border pt-3">
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.routeOnlySettingsHint")}
+            </p>
+            <UpstreamStreamModeField
+              id="agy-upstream-stream-mode"
+              value={upstreamStreamMode}
+              onChange={onUpstreamStreamModeChange}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>

@@ -39,6 +39,8 @@ struct OpenCodeMessageData {
     cache_write_tokens: u32,
     cost: f64,
     model_id: String,
+    /// opencode.json 里的供应商 key，和卡片 id 相同
+    provider_id: Option<String>,
     reasoning_effort: Option<String>,
     timestamp_ms: i64,
     /// 耗时终点优先取 time.streamed（流式结束，不含工具执行），缺失或异常时
@@ -175,8 +177,9 @@ fn sync_opencode_usage_from_path_with_cursors(
         backfill_opencode_reasoning_effort(db, &opencode_conn, schema, &db_path_str)?;
     }
 
-    // 文件未变化则跳过
-    if file_modified <= last_modified {
+    // 文件未变化则跳过。只比较是否相同，不比较先后：系统时间曾被调快时，
+    // 游标会晚于之后的所有 mtime，按先后比较会一直漏导（#10889）。
+    if file_modified == last_modified {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -571,6 +574,11 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         cache_write_tokens,
         cost,
         model_id,
+        provider_id: value
+            .get("providerID")
+            .or_else(|| value.pointer("/model/providerID"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
         reasoning_effort: opencode_reasoning_effort(value),
         timestamp_ms,
         latency_ms,
@@ -693,6 +701,15 @@ fn insert_opencode_message(
         ],
     )
     .map_err(|e| AppError::Database(format!("插入 OpenCode 会话日志失败: {e}")))?;
+    if inserted_rows > 0 && msg.cost <= 0.0 {
+        Database::apply_session_peak_pricing(
+            &conn,
+            request_id,
+            &msg.model_id,
+            msg.provider_id.as_deref(),
+            Some(created_at),
+        )?;
+    }
 
     Ok(inserted_rows > 0)
 }
@@ -1063,6 +1080,75 @@ mod tests {
             vec!["opencode_session:v2:between"]
         );
         assert_eq!(mixed_cutoff(&db, &path), Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn test_sync_recovers_after_clock_was_set_ahead() {
+        // #10889: the clock ran ahead while OpenCode wrote, then was corrected.
+        // The file cursor is then later than every new mtime.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let source = rusqlite::Connection::open(&path).unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);
+                 CREATE TABLE session_message (
+                     id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+                     time_created INTEGER, time_updated INTEGER, data TEXT
+                 );",
+            )
+            .unwrap();
+        let add_session = |session_id: &str, updated: i64| {
+            source
+                .execute(
+                    "INSERT INTO session_v2 VALUES (?1, ?2)",
+                    rusqlite::params![session_id, updated],
+                )
+                .unwrap();
+            source
+                .execute(
+                    "INSERT INTO session_message VALUES ('m-' || ?1, ?1, 'assistant', 100, ?2, ?3)",
+                    rusqlite::params![session_id, updated, usage_message(20, true)],
+                )
+                .unwrap();
+        };
+        let set_mtime = |time: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        let now = SystemTime::now();
+        let db = Database::memory().unwrap();
+
+        add_session("before", 1000);
+        set_mtime(now + std::time::Duration::from_secs(12 * 24 * 3600));
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            1
+        );
+        // Its detail row is rolled up and pruned: a rescan must rely on the
+        // session cursor, not on request_id dedup.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM proxy_request_logs", [])
+            .unwrap();
+
+        add_session("after", 2000);
+        set_mtime(now);
+        let result = sync_opencode_usage_from_path(&db, &path).unwrap();
+        assert!(result.errors.is_empty());
+        assert_eq!(
+            imported_request_ids(&db),
+            vec!["opencode_session:after:m-after"]
+        );
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            0
+        );
     }
 
     #[test]

@@ -11,7 +11,8 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::CostCalculator;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    estimated_latency_ms, metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult,
+    estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
+    update_sync_state_on_conn, SessionSyncResult,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::find_model_pricing;
@@ -98,6 +99,9 @@ pub(crate) struct Flavor {
     /// carry child usage in `details.results`. That extension runs children
     /// with `--no-session`, so the parent's tool result is their only record.
     pub(crate) subagent_tool_results: bool,
+    /// Whether Step Code's `custom` entries with `customType == "step-auto-clm-usage"`
+    /// carry auto-compaction usage that belongs to the current session.
+    pub(crate) step_auto_clm_usage: bool,
     pub(crate) session_files: fn() -> Result<Vec<PathBuf>, String>,
 }
 
@@ -112,6 +116,7 @@ pub(crate) const PI: Flavor = Flavor {
     model_usage_carrier: false,
     title_slot: false,
     subagent_tool_results: true,
+    step_auto_clm_usage: false,
     session_files: crate::session_manager::providers::pi::session_files,
 };
 
@@ -157,6 +162,7 @@ struct PiUsageRecord {
     cache_write_tokens: u32,
     costs: PiCosts,
     latency_ms: i64,
+    first_token_ms: Option<i64>,
     status_code: i64,
     error_message: Option<String>,
     created_at: i64,
@@ -1116,9 +1122,31 @@ fn parse_usage_record(
         "model_usage" if flavor.model_usage_carrier => {
             ("model_usage", entry.get("usage")?, Some(entry))
         }
+        // Step Code persists auto-compaction LLM requests as `custom` entries
+        // with `customType == "step-auto-clm-usage"`. Enforce upstream's origin
+        // check (`data.sessionId === header.id`) so forked sessions never
+        // double-count parent compaction usage.
+        "custom"
+            if flavor.step_auto_clm_usage
+                && entry.get("customType").and_then(Value::as_str)
+                    == Some("step-auto-clm-usage") =>
+        {
+            let data = entry.get("data").filter(|value| value.is_object())?;
+            if data.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                return None;
+            }
+            let usage = match data.get("usage") {
+                Some(value) if value.is_object() => value,
+                // Failed auto-compaction rows may omit `usage` (`missingUsage: true`);
+                // non-error rows without usage are skipped by the zero-usage check below.
+                None | Some(Value::Null) => &Value::Null,
+                Some(_) => return None,
+            };
+            ("step_auto_clm_usage", usage, Some(data))
+        }
         _ => return None,
     };
-    let attributed = matches!(kind, "assistant" | "model_usage");
+    let attributed = matches!(kind, "assistant" | "model_usage" | "step_auto_clm_usage");
 
     let event_timestamp_millis = entry
         .get("timestamp")
@@ -1136,7 +1164,10 @@ fn parse_usage_record(
     let stop_reason = attributed
         .then(|| carrier.and_then(|value| nonempty_string(value.get("stopReason"))))
         .flatten();
-    let failed = matches!(stop_reason, Some("error" | "aborted"));
+    let auto_clm_error = (kind == "step_auto_clm_usage")
+        .then(|| carrier.and_then(|value| nonempty_string(value.get("error"))))
+        .flatten();
+    let failed = matches!(stop_reason, Some("error" | "aborted")) || auto_clm_error.is_some();
     if input_tokens == 0
         && output_tokens == 0
         && cache_read_tokens == 0
@@ -1171,29 +1202,37 @@ fn parse_usage_record(
         .clamp(MIN_SQLITE_UNIX_MILLIS / 1000, MAX_SQLITE_UNIX_MILLIS / 1000);
 
     let (status_code, error_message) = if attributed {
-        match stop_reason {
-            Some("error") | Some("aborted") => {
-                let fallback = if stop_reason == Some("aborted") {
-                    format!("{} request aborted", flavor.label)
+        if stop_reason == Some("aborted")
+            || stop_reason == Some("error")
+            || auto_clm_error.is_some()
+        {
+            let fallback = if stop_reason == Some("aborted") {
+                format!("{} request aborted", flavor.label)
+            } else {
+                format!("{} request failed", flavor.label)
+            };
+            let error: String = carrier
+                .and_then(|value| {
+                    nonempty_string(value.get("errorMessage")).or_else(|| {
+                        (kind == "step_auto_clm_usage")
+                            .then_some(())
+                            .and_then(|()| nonempty_string(value.get("error")))
+                    })
+                })
+                .unwrap_or(&fallback)
+                .chars()
+                .take(4096)
+                .collect();
+            (
+                if stop_reason == Some("aborted") {
+                    499
                 } else {
-                    format!("{} request failed", flavor.label)
-                };
-                let error: String = carrier
-                    .and_then(|value| nonempty_string(value.get("errorMessage")))
-                    .unwrap_or(&fallback)
-                    .chars()
-                    .take(4096)
-                    .collect();
-                (
-                    if stop_reason == Some("aborted") {
-                        499
-                    } else {
-                        500
-                    },
-                    Some(error),
-                )
-            }
-            _ => (200, None),
+                    500
+                },
+                Some(error),
+            )
+        } else {
+            (200, None)
         }
     } else {
         (200, None)
@@ -1220,6 +1259,12 @@ fn parse_usage_record(
         0
     };
 
+    // Oh My Pi reports `ttft` as fractional milliseconds from request start.
+    let first_token_ms = carrier
+        .and_then(|value| value.get("ttft"))
+        .and_then(Value::as_f64)
+        .and_then(|ms| estimated_first_token_ms(0, ms.round() as i64, latency_ms));
+
     Some(PiUsageRecord {
         request_id: identity.request_id,
         semantic_id: identity.semantic_id,
@@ -1237,6 +1282,7 @@ fn parse_usage_record(
         cache_write_tokens,
         costs,
         latency_ms,
+        first_token_ms,
         status_code,
         error_message,
         created_at,
@@ -1377,6 +1423,14 @@ fn pi_request_identity(
                 hash_json(&mut hasher, value);
             }
         }
+        if kind == "step_auto_clm_usage" {
+            for key in ["error", "attemptId", "request", "sessionId", "sourceLeafId"] {
+                if let Some(value) = message.get(key) {
+                    hash_field(&mut hasher, key.as_bytes());
+                    hash_json(&mut hasher, value);
+                }
+            }
+        }
         if let Some(content) = message.get("content") {
             hash_field(&mut hasher, b"content");
             hash_json(&mut hasher, content);
@@ -1389,23 +1443,58 @@ fn pi_request_identity(
     hash_json(&mut hasher, usage);
     let semantic_id = format!("{}_semantic:{:x}", flavor.id_prefix, hasher.finalize());
     let entry_id = nonempty_string(entry.get("id"));
-    let request_id = if let Some(entry_id) = entry_id {
+    let auto_clm_attempt_id = (kind == "step_auto_clm_usage")
+        .then(|| message.and_then(|data| nonempty_string(data.get("attemptId"))))
+        .flatten();
+    let auto_clm_request = (kind == "step_auto_clm_usage")
+        .then(|| message.and_then(|data| data.get("request")))
+        .flatten();
+    let (request_id, has_entry_id) = if let Some(entry_id) = entry_id {
         let request_tag = format!("{}-request-v3", flavor.hash_tag);
         let mut request_hasher = Sha256::new();
         hash_field(&mut request_hasher, request_tag.as_bytes());
         hash_field(&mut request_hasher, kind.as_bytes());
         hash_field(&mut request_hasher, entry_id.as_bytes());
+        if let Some(attempt_id) = auto_clm_attempt_id {
+            hash_field(&mut request_hasher, b"attemptId");
+            hash_field(&mut request_hasher, attempt_id.as_bytes());
+        }
+        if let Some(request) = auto_clm_request {
+            hash_field(&mut request_hasher, b"request");
+            hash_json(&mut request_hasher, request);
+        }
         if let Some(timestamp) = entry.get("timestamp") {
             hash_json(&mut request_hasher, timestamp);
         }
-        format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize())
+        (
+            format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize()),
+            true,
+        )
+    } else if let Some(attempt_id) = auto_clm_attempt_id {
+        let request_tag = format!("{}-request-v3", flavor.hash_tag);
+        let mut request_hasher = Sha256::new();
+        hash_field(&mut request_hasher, request_tag.as_bytes());
+        hash_field(&mut request_hasher, kind.as_bytes());
+        hash_field(&mut request_hasher, b"attemptId");
+        hash_field(&mut request_hasher, attempt_id.as_bytes());
+        if let Some(request) = auto_clm_request {
+            hash_field(&mut request_hasher, b"request");
+            hash_json(&mut request_hasher, request);
+        }
+        if let Some(timestamp) = entry.get("timestamp") {
+            hash_json(&mut request_hasher, timestamp);
+        }
+        (
+            format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize()),
+            true,
+        )
     } else {
-        semantic_id.clone()
+        (semantic_id.clone(), false)
     };
     PiRequestIdentity {
         request_id,
         semantic_id,
-        has_entry_id: entry_id.is_some(),
+        has_entry_id,
     }
 }
 
@@ -1573,7 +1662,9 @@ fn insert_pi_record(
         model: Some(record.model.clone()),
         message_id: None,
     };
-    let costs = record.costs.reported().or_else(|| {
+    let reported = record.costs.reported();
+    let self_priced = reported.is_none();
+    let costs = reported.or_else(|| {
         find_model_pricing(conn, &record.model).map(|pricing| {
             let calculated =
                 CostCalculator::calculate_for_app(flavor.app_type, &usage, &pricing, Decimal::ONE);
@@ -1595,8 +1686,9 @@ fn insert_pi_record(
             Decimal::ZERO,
         ));
 
-    conn.execute(
-        "INSERT OR IGNORE INTO proxy_request_logs (
+    let changed = conn
+        .execute(
+            "INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, pricing_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_token_semantics,
@@ -1608,44 +1700,46 @@ fn insert_pi_record(
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
             ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27
         )",
-        rusqlite::params![
-            record.request_id,
-            record.provider_id,
-            flavor.app_type,
-            record.model,
-            record.request_model,
-            record.model,
-            record.input_tokens,
-            record.output_tokens,
-            record.cache_read_tokens,
-            record.cache_write_tokens,
-            INPUT_TOKEN_SEMANTICS_FRESH,
-            input_cost.to_string(),
-            output_cost.to_string(),
-            cache_read_cost.to_string(),
-            cache_write_cost.to_string(),
-            total_cost.to_string(),
-            record.latency_ms,
-            Option::<i64>::None,
-            record.status_code,
-            record.error_message,
-            record.session_id,
-            Some(flavor.data_source),
-            1i64,
-            "1.0",
-            record.created_at,
-            flavor.data_source,
-            record.reasoning_effort,
-        ],
-    )
-    .map(|changed| {
-        if changed > 0 {
-            PiRecordOutcome::Inserted
-        } else {
-            PiRecordOutcome::Skipped
-        }
-    })
-    .map_err(|error| AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label)))
+            rusqlite::params![
+                record.request_id,
+                record.provider_id,
+                flavor.app_type,
+                record.model,
+                record.request_model,
+                record.model,
+                record.input_tokens,
+                record.output_tokens,
+                record.cache_read_tokens,
+                record.cache_write_tokens,
+                INPUT_TOKEN_SEMANTICS_FRESH,
+                input_cost.to_string(),
+                output_cost.to_string(),
+                cache_read_cost.to_string(),
+                cache_write_cost.to_string(),
+                total_cost.to_string(),
+                record.latency_ms,
+                record.first_token_ms,
+                record.status_code,
+                record.error_message,
+                record.session_id,
+                Some(flavor.data_source),
+                1i64,
+                "1.0",
+                record.created_at,
+                flavor.data_source,
+                record.reasoning_effort,
+            ],
+        )
+        .map_err(|error| {
+            AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label))
+        })?;
+    if changed == 0 {
+        return Ok(PiRecordOutcome::Skipped);
+    }
+    if self_priced {
+        Database::apply_session_peak_pricing(conn, &record.request_id, &record.model, None, None)?;
+    }
+    Ok(PiRecordOutcome::Inserted)
 }
 
 #[cfg(test)]

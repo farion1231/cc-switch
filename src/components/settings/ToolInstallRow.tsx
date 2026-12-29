@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ToolInstallation } from "@/lib/api/settings";
+import { cn } from "@/lib/utils";
 
 const INSTALL_SOURCE_LABELS: Record<string, string> = {
   official: "Official",
@@ -40,16 +41,24 @@ export function ToolInstallRow({
   packageVersion,
   updateTarget,
   hidePath,
+  badgeClassName,
 }: {
   inst: ToolInstallation;
   packageVersion?: string | null;
   updateTarget?: boolean;
   hidePath?: boolean;
+  /** 来源徽章的底色默认是 surface；放在同色底上时用它换一个，否则徽章看不出来 */
+  badgeClassName?: string;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-badge">
-      <span className="shrink-0 rounded bg-surface px-1 py-0.5 font-mono text-fg-2">
+      <span
+        className={cn(
+          "shrink-0 rounded bg-surface px-1 py-0.5 font-mono text-fg-2",
+          badgeClassName,
+        )}
+      >
         {inst.source === "desktop"
           ? t("appsPage.desktopInstallation")
           : (getToolInstallSourceLabel(inst.source) ??
@@ -82,7 +91,7 @@ export function ToolInstallRow({
         )}
       </span>
       {updateTarget && (
-        <span className="shrink-0 rounded bg-surface px-1 py-0.5 text-warning-text">
+        <span className="shrink-0 rounded bg-subtle px-1 py-0.5 text-fg-2">
           {t("appsPage.updateTarget")}
         </span>
       )}
