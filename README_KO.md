@@ -33,9 +33,9 @@
 <details open>
 <summary>클릭하여 접기</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro는 Moonshot AI가 지금까지 선보인 가장 강력한 3T급 오픈 웨이트 모델로, 100만 토큰 컨텍스트 윈도우를 지원합니다. Kimi K3를 기반으로 훨씬 큰 규모의 후속 학습 연산을 투입해 코딩, 에이전트 워크플로, 3D 제작, 추론 전반에서 꾸준한 성능 향상을 이뤘습니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi K3.1 Pro를 손쉽게 설정하고 전환할 수 있습니다.
+Kimi K3.2 Flash는 빠른 응답과 비용 효율에 중점을 두고 일상적인 고빈도 작업을 위해 만들어진 모델로, 100만 토큰 컨텍스트 윈도우와 이미지·동영상 입력을 기본 지원합니다. 코딩, 추론, 에이전트 작업에서 뛰어난 성능을 보이며, 대량 처리와 고빈도 워크플로는 물론 하위 작업의 병렬 실행에도 적합합니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi를 손쉽게 설정하고 전환할 수 있습니다.
 
 **Kimi Code 요금제**([중문 사이트](https://www.kimi.com/code?aff=cc-switch) | [글로벌](https://www.kimi.ai/code?aff=cc-switch))를 체험해 보시거나, Kimi 오픈 플랫폼([중문 사이트](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [글로벌](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch))을 통해 **API**를 사용해 보세요.
 

@@ -33,9 +33,9 @@
 <details open>
 <summary>Нажмите, чтобы свернуть</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro — самая мощная на сегодня открытая модель класса 3T от Moonshot AI с контекстным окном в 1 миллион токенов. Построенная на Kimi K3 с существенно большими вычислительными ресурсами на посттренинг, она стабильно улучшает результаты в программировании, агентных сценариях, 3D-создании и рассуждениях. CC Switch позволяет легко настроить Kimi K3.1 Pro и переключаться на неё в агентных инструментах.
+Kimi K3.2 Flash создана для быстрой и экономичной повседневной работы: контекстное окно в 1 миллион токенов и встроенная поддержка изображений и видео на входе. Модель показывает высокие результаты в программировании, рассуждениях и агентных задачах и хорошо подходит для сценариев с большим объёмом запросов и параллельного запуска агентов. CC Switch позволяет легко настроить Kimi и переключаться на неё в агентных инструментах.
 
 Попробуйте **тариф Kimi Code** ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) или используйте **API** через Kimi Open Platform ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 

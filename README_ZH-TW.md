@@ -33,9 +33,9 @@
 <details open>
 <summary>點擊收合</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro 是 Moonshot AI 迄今最強的 3T 級開放權重模型，支援 100 萬 Token 的上下文視窗。它以 Kimi K3 為基礎，投入大幅增加的後訓練算力，在程式開發、Agent 工作流程、3D 創作與推理等方面都有持續進步。透過 CC Switch，你可以輕鬆在各種 Agentic 工具中設定並切換到 Kimi K3.1 Pro。
+Kimi K3.2 Flash 專為日常高頻任務打造，主打快速回應與成本效益，支援 100 萬 Token 的上下文視窗，並原生支援圖片與影片輸入。它在程式開發、推理與 Agent 任務中表現出色，適合批次處理與高頻工作流程，也適合平行執行子任務。透過 CC Switch，你可以輕鬆設定並切換 Kimi。
 
 試試 **Kimi Code 方案**（[中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)），或透過 Kimi 開放平台使用 **API**（[中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)）。
 
