@@ -1397,11 +1397,6 @@ export function ClaudeDesktopProviderForm({
                           </SelectItem>
                         </SelectContent>
                       </Select>
-                      {usesAutomaticCopilotFormat && (
-                        <p className="text-xs leading-relaxed text-fg-2">
-                          {t("copilot.automaticFormatHint")}
-                        </p>
-                      )}
                     </div>
                   )}
 

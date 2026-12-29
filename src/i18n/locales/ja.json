@@ -290,7 +290,7 @@
         "model": "モデル",
         "oauthTitle": "OAuth 認証モード",
         "oauthHint": "Google 公式は OAuth 個人認証を使用するため API Key は不要です。初回利用時にブラウザが開きます。",
-        "oauthHintGeminiCli": "2026 年 6 月 18 日から、Google は個人アカウント（無料、Google AI Pro、Google AI Ultra）向けの Gemini CLI の提供を終了しました。このカードは Gemini Code Assist Standard / Enterprise の OAuth ログインでのみ使えます。個人アカウントでは Antigravity を使うか、別のプリセットを選んで API キーを入力してください。"
+        "oauthHintGeminiCli": "個人アカウント（無料、Pro、Ultra）では Gemini CLI を使えなくなりました。Antigravity か、API キーを入力するプリセットを使ってください。このカードは Gemini Code Assist Standard / Enterprise のログイン専用です。"
       },
       "managedAccount": {
         "label": "ログイン方法",
@@ -334,9 +334,9 @@
         "unboundAccount": "公式アカウントが連携されていません",
         "openAuthCenter": "認証センターを開く",
         "editBoundHelp": "このカードはこのアカウントに固定されています。別のアカウントを使うには、そのアカウントのカードに切り替えてください。",
-        "editUnboundHelp": "各公式アカウントは個別のカードとして表示され、カード内でのアカウント切り替えには対応していません。認証センターで公式アカウントにサインインまたは管理してください。",
+        "editUnboundHelp": "公式アカウントごとに 1 枚のカードがあり、カード内ではアカウントを切り替えられません。",
         "bindOnce": "認証センターのアカウントに紐付け",
-        "bindOnceHelp": "このカードはアップグレード前からあり、アカウントが紐付いていません。一度だけ紐付けでき、保存後は変更できません。アカウントの追加と削除は認証センターで行ってください。",
+        "bindOnceHelp": "このカードはアップグレード前からあり、アカウントが紐付いていません。一度だけ紐付けでき、保存後は変更できません。",
         "deleteHint": "公式アカウントの追加と削除は認証センターで行ってください"
       }
     },
@@ -1610,7 +1610,7 @@
     "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
     "desktopSync": {
       "label": "Grok Build Desktop に同期",
-      "description": "このプロバイダーに切り替えると、URL と API キーをデスクトップ版にも書き込みます。デスクトップ版の再起動後に反映されます。デスクトップ版のリクエストはキーも含めて Grok Build のサーバーを経由し、Plus プランでは使えません。後からデスクトップ版で追加したキーは、次の切り替え時に置き換えられることがあります。オフの場合は Grok Build CLI だけが切り替わります。",
+      "description": "このプロバイダーに切り替えると、URL と API キーをデスクトップ版にも書き込みます。デスクトップ版の再起動後に反映されます。リクエストはキーも含めて Grok Build のサーバーを経由し、デスクトップ版で追加したキーは置き換えられることがあります。Plus プランでは使えません。",
       "chip": "デスクトップ版に同期",
       "chipTitle": "このプロバイダーに切り替えると、URL と API キーを Grok Build Desktop にも書き込みます。"
     }
@@ -2080,7 +2080,7 @@
     "fetchModelsSuccess": "{{count}}件のモデルを取得",
     "modelMetadataFilled": "{{model}} のコンテキスト長などのパラメータを補完しました（出典：{{source}}）。内容をご確認ください",
     "modelMetadataFilledMany": "{{count}} 件のモデルのコンテキスト長などのパラメータを補完しました（出典：{{source}}）。内容をご確認ください",
-    "gptContextWindowHint": "中継サービスの GPT は多くが ChatGPT サブスクリプション由来で、ウィンドウは 272K しかありません。大きく設定すると圧縮が遅れ、上流に拒否された時点でそのターンが失敗します。このプロバイダーが対応している場合のみ設定してください。",
+    "gptContextWindowHint": "中継サービスの GPT のウィンドウは多くが 272K です。大きく設定すると圧縮が遅れ、上限を超えた時点でそのターンが失敗します。このプロバイダーが対応している場合のみ設定してください。",
     "modelMetadataSourcePreset": "プリセット",
     "modelMetadataSourceBoth": "プリセットと {{source}}",
     "modelPicker": {
@@ -2131,7 +2131,6 @@
   },
   "copilot": {
     "automaticFormat": "モデルに応じてルーティングが自動選択",
-    "automaticFormatHint": "Copilot の上流形式はモデルに応じてルーティングが自動選択し、手動設定は適用されません。",
     "loginWithGitHub": "GitHub でログイン",
     "githubAccount": "GitHub アカウント",
     "manageAccounts": "アカウント管理",
@@ -2195,7 +2194,7 @@
     "duplicateAccount": "この ChatGPT アカウントは追加済みです。既存のアカウントを使用してください。",
     "retry": "再試行",
     "fastMode": "FAST モード",
-    "fastModeDescription": "低遅延のため service_tier=\"priority\" を送信します。既定ではオフ——オンにすると ChatGPT のクォータがより速く消費されます。",
+    "fastModeDescription": "遅延は小さくなりますが、ChatGPT のクォータがより速く消費されます。",
     "loginMethod": "ログイン方法",
     "browserLogin": "ブラウザでログイン",
     "deviceCodeLogin": "デバイスコードでログイン",
@@ -2316,7 +2315,7 @@
     "autoReviewModelHint": "Codex の自動承認（Approve for me）が有効なとき、操作を許可するかどうかの判断に使うモデルです。承認リクエストは会話と同じプロバイダーに送られるため、このカードのモデル一覧から選びます。集約モードでは無効で、集約タブの「集約設定」の自動承認モデルが使われます。変更後は Codex を再起動してください。",
     "autoReviewModelCodexDefault": "Codex の既定（codex-auto-review）",
     "autoReviewModelMainDefault": "メインモデル自身が承認（既定）",
-    "autoReviewModelNoList": "このカードにはモデル一覧がありません。Codex は公式の codex-auto-review で承認しますが、これを受け付けるのは ChatGPT アカウントへ転送する一部の中継だけで、それ以外では 404 になります。上のモデル一覧にモデルを追加すると選べます。",
+    "autoReviewModelNoList": "モデル一覧がない場合、Codex は公式の codex-auto-review で承認し、対応していない中継では 404 になります。上でモデルを追加すると選べます。",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "オンにすると、Codex でこのモデルに Fast 速度ティアを選べるようになり、リクエストに service_tier=priority が付きます。公式 GPT モデルは公式のティアをそのまま使います。受け付けるのは公式 ChatGPT アカウントへ転送する中継（CPA など）だけで、利用枠の消費も速くなります。それ以外の上流ではエラーになったり、より高い料金で課金されたりすることがあります。Codex デスクトップ版は ChatGPT にサインインしているときだけ Fast を表示します。デスクトップ版でサインインし、設定の「直接切替時に公式ログインを保持」をオンにすれば（またはルーティングモードを使えば）使え、リクエストは引き続きこのカードに送られます。サインインしていない場合は CLI 版（/fast）でのみ使えます。公式カードで選んだ Fast はこのプロバイダーですぐに有効になります。集約モードでも有効です。変更後は Codex を再起動してください。",

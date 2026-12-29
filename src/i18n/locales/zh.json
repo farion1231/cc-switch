@@ -290,7 +290,7 @@
         "model": "模型",
         "oauthTitle": "OAuth 认证模式",
         "oauthHint": "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-        "oauthHintGeminiCli": "Google 已于 2026 年 6 月 18 日停止为个人账号（免费、Google AI Pro、Google AI Ultra）提供 Gemini CLI 服务，这张卡只适用于 Gemini Code Assist 企业版（Standard / Enterprise）的 OAuth 登录。个人账号请改用 Antigravity，或选择其他预设填写 API Key。"
+        "oauthHintGeminiCli": "个人账号（免费、Pro、Ultra）已不能用 Gemini CLI，请改用 Antigravity 或填 API Key 的预设。这张卡只适用于 Gemini Code Assist 企业版登录。"
       },
       "managedAccount": {
         "label": "登录方式",
@@ -334,9 +334,9 @@
         "unboundAccount": "未绑定官方账号",
         "openAuthCenter": "前往授权中心",
         "editBoundHelp": "这张卡固定用此账号，换号请切换到对应账号的卡。",
-        "editUnboundHelp": "每个官方账号均独立显示为一张卡片，不支持在卡片内切换账号。请前往授权中心登录或管理官方账号。",
+        "editUnboundHelp": "每个官方账号各有一张卡，不能在卡里换号。",
         "bindOnce": "绑定到授权中心账号",
-        "bindOnceHelp": "这张卡来自升级前，还没绑定账号。可以绑定一次授权中心账号，保存后不能再改。账号的添加和删除统一在授权中心处理。",
+        "bindOnceHelp": "这张卡来自升级前，还没绑定账号。只能绑定一次，保存后不能再改。",
         "deleteHint": "官方账号卡请在授权中心添加和删除"
       }
     },
@@ -1610,7 +1610,7 @@
     "routeOnlySettingsHint": "以下设置只在路由模式下生效。",
     "desktopSync": {
       "label": "同步到 Grok Build Desktop",
-      "description": "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。不打开时，只切换 Grok Build CLI。",
+      "description": "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。请求连同 Key 会经过 Grok Build 的服务器；你在桌面端里自己加的 Key 可能被替换。Plus 套餐不能用。",
       "chip": "同步桌面端",
       "chipTitle": "切换到这张卡时，地址和 API Key 也会写进 Grok Build Desktop。"
     }
@@ -2080,7 +2080,7 @@
     "fetchModelsSuccess": "获取到 {{count}} 个模型",
     "modelMetadataFilled": "已补全 {{model}} 的上下文等参数（来源：{{source}}），请核对",
     "modelMetadataFilledMany": "已补全 {{count}} 个模型的上下文等参数（来源：{{source}}），请核对",
-    "gptContextWindowHint": "中转站的 GPT 多来自 ChatGPT 订阅，窗口只有 272K。窗口写大了不会提前压缩，等上游拒收时这一轮会失败；确认这家支持更大窗口再这样填。",
+    "gptContextWindowHint": "中转站的 GPT 窗口多为 272K。填大了不会提前压缩，超出时这一轮会失败；确认这家支持再填。",
     "modelMetadataSourcePreset": "预设",
     "modelMetadataSourceBoth": "预设和 {{source}}",
     "modelPicker": {
@@ -2131,7 +2131,6 @@
   },
   "copilot": {
     "automaticFormat": "由路由按模型自动选择",
-    "automaticFormatHint": "Copilot 的上游格式由路由按模型自动选择，手选格式不生效。",
     "loginWithGitHub": "使用 GitHub 登录",
     "githubAccount": "GitHub 账号",
     "manageAccounts": "管理账号",
@@ -2195,7 +2194,7 @@
     "duplicateAccount": "该 ChatGPT 账号已添加，请直接使用现有账号。",
     "retry": "重试",
     "fastMode": "FAST 模式",
-    "fastModeDescription": "发送 service_tier=\"priority\" 换取更低延迟。默认关闭——开启后会按更高速率消耗 ChatGPT 配额。",
+    "fastModeDescription": "延迟更低，但会更快消耗 ChatGPT 配额。",
     "loginMethod": "登录方式",
     "browserLogin": "浏览器登录",
     "deviceCodeLogin": "设备代码登录",
@@ -2316,7 +2315,7 @@
     "autoReviewModelHint": "Codex 开了自动审批（Approve for me）时，判断操作能不能放行用的模型。审批请求和主对话发给同一家，所以只能选这张卡模型列表里的。聚合模式下不生效，改用聚合页签「聚合设置」里的自动审批模型。改完需要重启 Codex。",
     "autoReviewModelCodexDefault": "Codex 默认（codex-auto-review）",
     "autoReviewModelMainDefault": "主模型自己审批（默认）",
-    "autoReviewModelNoList": "这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批，只有部分转发 ChatGPT 账号的中转认它，不认就会报 404。在上面的模型列表里加上模型后就能选。",
+    "autoReviewModelNoList": "没有模型列表时用官方的 codex-auto-review 审批，中转不支持就会报 404。先在上面添加模型才能选。",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下也生效。改完需要重启 Codex。",

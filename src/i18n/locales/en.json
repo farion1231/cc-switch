@@ -290,7 +290,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Authentication Mode",
         "oauthHint": "Google official uses OAuth personal authentication, no need to fill in API Key. The browser will automatically open for login on first use.",
-        "oauthHintGeminiCli": "Since June 18, 2026, Google no longer serves Gemini CLI to personal accounts (free, Google AI Pro, Google AI Ultra). This card only works with OAuth sign-in for Gemini Code Assist Standard or Enterprise. With a personal account, use Antigravity, or pick another preset and enter an API key."
+        "oauthHintGeminiCli": "Personal accounts (free, Pro, Ultra) can no longer use Gemini CLI; use Antigravity or a preset with an API key instead. This card only works with Gemini Code Assist Standard or Enterprise sign-in."
       },
       "managedAccount": {
         "label": "Sign-in method",
@@ -334,9 +334,9 @@
         "unboundAccount": "No official account linked",
         "openAuthCenter": "Open Auth Center",
         "editBoundHelp": "This card is pinned to this account. To use another account, switch to that account's card.",
-        "editUnboundHelp": "Each official account appears as its own individual card and cannot switch accounts inside the card. Please sign in or manage official accounts in the Auth Center.",
+        "editUnboundHelp": "Each official account has its own card; you can't switch accounts inside a card.",
         "bindOnce": "Bind to an Auth Center account",
-        "bindOnceHelp": "This card predates the upgrade and has no bound account. You can bind it once; after saving, the binding cannot be changed. Add and delete accounts in the Auth Center.",
+        "bindOnceHelp": "This card predates the upgrade and has no bound account. You can bind it once; after saving, the binding cannot be changed.",
         "deleteHint": "Add and delete official accounts in the Auth Center"
       }
     },
@@ -1610,7 +1610,7 @@
     "routeOnlySettingsHint": "The settings below only apply in routing mode.",
     "desktopSync": {
       "label": "Sync to Grok Build Desktop",
-      "description": "When you switch to this provider, its URL and API key are also written to the desktop app and apply after you restart it. Desktop requests, including the key, go through Grok Build's servers, and the Plus plan can't use this. Keys you add in the desktop app later may be replaced the next time you switch. When this is off, only Grok Build CLI is switched.",
+      "description": "Switching to this provider also writes its URL and API key to the desktop app; restart it to apply. Requests, including the key, go through Grok Build's servers, and keys you add in the desktop app may be replaced. The Plus plan can't use this.",
       "chip": "Syncs desktop",
       "chipTitle": "Switching to this provider also writes its URL and API key to Grok Build Desktop."
     }
@@ -2080,7 +2080,7 @@
     "fetchModelsSuccess": "Found {{count}} models",
     "modelMetadataFilled": "Filled in context window and other parameters for {{model}} (source: {{source}}). Please double-check.",
     "modelMetadataFilledMany": "Filled in context window and other parameters for {{count}} models (source: {{source}}). Please double-check.",
-    "gptContextWindowHint": "GPT on relays usually comes from ChatGPT subscriptions, whose window is only 272K. A larger window delays compaction until the upstream rejects the request and the turn fails; only use it if this provider supports it.",
+    "gptContextWindowHint": "GPT on relays usually has a 272K window. A larger value delays compaction, and the turn fails once the real limit is exceeded; only use it if this provider supports it.",
     "modelMetadataSourcePreset": "preset",
     "modelMetadataSourceBoth": "preset and {{source}}",
     "modelPicker": {
@@ -2131,7 +2131,6 @@
   },
   "copilot": {
     "automaticFormat": "Selected automatically by routing",
-    "automaticFormatHint": "Routing selects the Copilot upstream format per model; manual format settings are ignored.",
     "loginWithGitHub": "Login with GitHub",
     "githubAccount": "GitHub account",
     "manageAccounts": "Manage accounts",
@@ -2195,7 +2194,7 @@
     "duplicateAccount": "This ChatGPT account has already been added. Use the existing account.",
     "retry": "Retry",
     "fastMode": "FAST mode",
-    "fastModeDescription": "Send service_tier=\"priority\" for lower latency. Off by default — enabling it consumes your ChatGPT quota at a higher rate.",
+    "fastModeDescription": "Lower latency, but it uses up your ChatGPT quota faster.",
     "loginMethod": "Login method",
     "browserLogin": "Browser login",
     "deviceCodeLogin": "Device-code login",
@@ -2316,7 +2315,7 @@
     "autoReviewModelHint": "The model Codex uses to decide whether an action may go ahead when automatic approval (Approve for me) is on. Approval requests go to the same provider as the conversation, so only models in this card's model list can be picked. Ignored in Aggregation mode, where the Auto Review model in the Aggregation tab's settings applies instead. Restart Codex after changes.",
     "autoReviewModelCodexDefault": "Codex default (codex-auto-review)",
     "autoReviewModelMainDefault": "Main model reviews itself (default)",
-    "autoReviewModelNoList": "This card has no model list: Codex reviews approvals with the official codex-auto-review, which only some relays that forward to ChatGPT accounts accept; the rest return 404. Add models to the list above to pick one.",
+    "autoReviewModelNoList": "Without a model list, Codex reviews approvals with the official codex-auto-review, and relays that don't support it return 404. Add models above to pick one.",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "When on, Codex lets you pick the Fast speed tier for this model and requests carry service_tier=priority; official GPT models keep the official tiers. Only relays that forward to official ChatGPT accounts (such as CPA) accept it, and it uses quota faster; other upstreams may reject it or bill it at a higher price. The Codex desktop app shows Fast only while it is signed in with ChatGPT: sign in there and turn on \"Keep official login for direct switches\" in Settings (or use routing mode), and requests still go to this card. Without a sign-in only the Codex CLI can use it (/fast). A Fast choice you made under the official card takes effect on this provider right away. Also applies in aggregation mode. Restart Codex after changing it.",

@@ -290,7 +290,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Kimlik Doğrulama Modu",
         "oauthHint": "Google’ın resmî hizmeti kişisel OAuth kimlik doğrulaması kullanır; API anahtarı girmeniz gerekmez. İlk kullanımda oturum açmanız için tarayıcı otomatik açılır.",
-        "oauthHintGeminiCli": "18 Haziran 2026 itibarıyla Google, kişisel hesaplara (ücretsiz, Google AI Pro, Google AI Ultra) Gemini CLI hizmeti vermiyor. Bu kart yalnızca Gemini Code Assist Standard veya Enterprise için OAuth girişiyle çalışır. Kişisel hesapla Antigravity kullanın ya da başka bir ön ayar seçip API anahtarı girin."
+        "oauthHintGeminiCli": "Kişisel hesaplar (ücretsiz, Pro, Ultra) artık Gemini CLI kullanamaz; bunun yerine Antigravity'yi veya API anahtarı girilen bir ön ayarı kullanın. Bu kart yalnızca Gemini Code Assist Standard veya Enterprise girişiyle çalışır."
       },
       "managedAccount": {
         "label": "Oturum açma yöntemi",
@@ -334,9 +334,9 @@
         "unboundAccount": "Bağlı resmi hesap yok",
         "openAuthCenter": "Auth Center'ı Aç",
         "editBoundHelp": "Bu kart bu hesaba sabitlenmiştir. Başka bir hesap kullanmak için o hesabın kartına geçin.",
-        "editUnboundHelp": "Her resmi hesap ayrı bir kart olarak gösterilir ve kart içinde hesap değişimini desteklemez. Lütfen Auth Center üzerinden giriş yapın veya resmi hesapları yönetin.",
+        "editUnboundHelp": "Her resmî hesabın kendi kartı vardır; kart içinde hesap değiştirilemez.",
         "bindOnce": "Yetkilendirme Merkezi hesabına bağla",
-        "bindOnceHelp": "Bu kart güncellemeden önce oluşturuldu ve bağlı bir hesabı yok. Bir kez bağlayabilirsiniz; kaydettikten sonra değiştirilemez. Hesapları Yetkilendirme Merkezi’nde ekleyin ve silin.",
+        "bindOnceHelp": "Bu kart güncellemeden önce oluşturuldu ve bağlı bir hesabı yok. Bir kez bağlayabilirsiniz; kaydettikten sonra değiştirilemez.",
         "deleteHint": "Resmî hesapları Yetkilendirme Merkezi’nde ekleyin ve silin"
       }
     },
@@ -1542,7 +1542,7 @@
     "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
     "desktopSync": {
       "label": "Grok Build Desktop ile eşitle",
-      "description": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı masaüstü uygulamasına da yazılır ve uygulama yeniden başlatılınca geçerli olur. Masaüstü istekleri, anahtar dahil, Grok Build sunucularından geçer; Plus planında kullanılamaz. Sonradan masaüstü uygulamasında eklediğiniz anahtarlar bir sonraki geçişte değiştirilebilir. Kapalıyken yalnızca Grok Build CLI değiştirilir.",
+      "description": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı masaüstü uygulamasına da yazılır; uygulama yeniden başlatılınca geçerli olur. İstekler, anahtar dahil, Grok Build sunucularından geçer ve masaüstü uygulamasında eklediğiniz anahtarlar değiştirilebilir. Plus planında kullanılamaz.",
       "chip": "Masaüstüyle eşitlenir",
       "chipTitle": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı Grok Build Desktop'a da yazılır."
     }
@@ -2012,7 +2012,7 @@
     "fetchModelsSuccess": "Bulunan {{count}} modelleri",
     "modelMetadataFilled": "{{model}} için bağlam penceresi ve diğer parametrelerle doldurulmuştur (kaynak: {{source}}). Lütfen tekrar kontrol edin.",
     "modelMetadataFilledMany": "{{count}} modelleri için bağlam penceresi ve diğer parametrelerle doldurulmuştur (kaynak: {{source}}). Lütfen tekrar kontrol edin.",
-    "gptContextWindowHint": "Aktarım hizmetlerindeki GPT genellikle bağlam penceresi yalnızca 272K olan ChatGPT aboneliklerini kullanır. Daha büyük bir pencere, üst hizmet isteği reddedip tur başarısız olana kadar sıkıştırmayı geciktirir; bunu yalnızca sağlayıcınız destekliyorsa kullanın.",
+    "gptContextWindowHint": "Aktarım hizmetlerindeki GPT'nin penceresi genellikle 272K'dır. Daha büyük bir değer sıkıştırmayı geciktirir ve gerçek sınır aşıldığında tur başarısız olur; yalnızca sağlayıcınız destekliyorsa kullanın.",
     "modelMetadataSourcePreset": "önceden ayarlanmış",
     "modelMetadataSourceBoth": "ön ayar ve {{source}}",
     "modelPicker": {
@@ -2064,7 +2064,6 @@
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
     "automaticFormat": "Yönlendirme tarafından otomatik seçilir",
-    "automaticFormatHint": "Yönlendirme, her model için Copilot üst akış biçimini seçer; elle belirlenen biçim ayarları yok sayılır.",
     "loginWithGitHub": "GitHub ile giriş yapın",
     "githubAccount": "GitHub hesabı",
     "manageAccounts": "Hesapları yönet",
@@ -2127,7 +2126,7 @@
     "duplicateAccount": "Bu ChatGPT hesabı zaten eklenmiş. Mevcut hesabı kullanın.",
     "retry": "Yeniden dene",
     "fastMode": "FAST modu",
-    "fastModeDescription": "Daha düşük gecikme süresi için service_tier=\"priority\" gönderin. Varsayılan olarak kapalı — etkinleştirilmesi ChatGPT kotanızı daha yüksek oranda tüketir.",
+    "fastModeDescription": "Gecikme azalır, ancak ChatGPT kotanız daha hızlı tükenir.",
     "loginMethod": "Oturum açma yöntemi",
     "browserLogin": "Tarayıcıyla oturum aç",
     "deviceCodeLogin": "Cihaz koduyla oturum aç",
@@ -2248,7 +2247,7 @@
     "autoReviewModelHint": "Otomatik onay (Benim yerime onayla) açıkken bir işlemin devam edip edemeyeceğine karar veren Codex modeli. Onay istekleri konuşmayla aynı sağlayıcıya gönderilir; bu nedenle yalnızca bu kartın model listesindeki modeller seçilebilir. Birleştirme modunda bu ayar yok sayılır ve Birleştirme sekmesindeki Otomatik inceleme modeli kullanılır. Değişikliklerden sonra Codex'i yeniden başlatın.",
     "autoReviewModelCodexDefault": "Codex varsayılanı (codex-auto-review)",
     "autoReviewModelMainDefault": "Ana model kendini inceler (varsayılan)",
-    "autoReviewModelNoList": "Bu kartta model listesi yok: Codex onayları yalnızca ChatGPT hesaplarına yönlendirme yapan bazı aktarım hizmetlerinin kabul ettiği resmî codex-auto-review modeliyle inceler; diğerleri 404 döndürür. Bir model seçmek için yukarıdaki listeye model ekleyin.",
+    "autoReviewModelNoList": "Model listesi yoksa Codex onayları resmî codex-auto-review ile inceler; bunu desteklemeyen aktarım hizmetleri 404 döndürür. Bir model seçmek için yukarıya model ekleyin.",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "Açıldığında Codex'te bu model için Fast hız katmanı seçilebilir ve istekler service_tier=priority gönderir; resmî GPT modelleri resmî katmanları kullanır. Bunu yalnızca resmî ChatGPT hesaplarına yönlendiren aktarım hizmetleri (CPA gibi) kabul eder ve kota daha hızlı tükenir; diğer yukarı akışlar reddedebilir veya daha yüksek fiyattan faturalandırabilir. Codex masaüstü uygulaması Fast'i yalnızca ChatGPT ile oturum açıkken gösterir: uygulamada oturum açıp Ayarlar'daki \"Doğrudan geçişler için resmi giriş bilgilerini koruyun\" seçeneğini açın (veya yönlendirme modunu kullanın); istekler yine bu karta gider. Oturum açılmadan Fast'i yalnızca Codex CLI kullanabilir (/fast). Resmî kart altında yaptığınız Fast seçimi bu sağlayıcıda hemen geçerli olur. Birleştirme modunda da geçerlidir. Değiştirdikten sonra Codex'i yeniden başlatın.",

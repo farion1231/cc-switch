@@ -288,7 +288,7 @@
         "model": "모델",
         "oauthTitle": "OAuth 인증 모드",
         "oauthHint": "Google 공식은 OAuth 개인 인증을 사용하므로 API 키를 입력할 필요가 없습니다. 처음 사용할 때 로그인을 위해 브라우저가 자동으로 열립니다.",
-        "oauthHintGeminiCli": "2026년 6월 18일부터 Google은 개인 계정(무료, Google AI Pro, Google AI Ultra)에 Gemini CLI를 제공하지 않습니다. 이 카드는 Gemini Code Assist Standard 또는 Enterprise의 OAuth 로그인에서만 작동합니다. 개인 계정이라면 Antigravity를 사용하거나 다른 프리셋을 골라 API 키를 입력하세요."
+        "oauthHintGeminiCli": "개인 계정(무료, Pro, Ultra)은 더 이상 Gemini CLI를 사용할 수 없습니다. Antigravity나 API 키를 입력하는 프리셋을 사용하세요. 이 카드는 Gemini Code Assist Standard 또는 Enterprise 로그인에서만 작동합니다."
       },
       "managedAccount": {
         "label": "로그인 방식",
@@ -332,9 +332,9 @@
         "unboundAccount": "연결된 공식 계정 없음",
         "openAuthCenter": "인증 센터 열기",
         "editBoundHelp": "이 카드는 이 계정에 고정되어 있습니다. 다른 계정을 쓰려면 해당 계정의 카드로 전환하세요.",
-        "editUnboundHelp": "각 공식 계정은 별도의 카드로 표시되며 카드 내 계정 전환을 지원하지 않습니다. 인증 센터에서 공식 계정에 로그인하거나 관리해 주세요.",
+        "editUnboundHelp": "공식 계정마다 카드가 하나씩 있으며, 카드 안에서는 계정을 전환할 수 없습니다.",
         "bindOnce": "인증 센터 계정에 연결",
-        "bindOnceHelp": "이 카드는 업그레이드 이전에 만들어져 연결된 계정이 없습니다. 한 번 연결할 수 있으며 저장 후에는 변경할 수 없습니다. 계정 추가와 삭제는 인증 센터에서 처리하세요.",
+        "bindOnceHelp": "이 카드는 업그레이드 이전에 만들어져 연결된 계정이 없습니다. 한 번만 연결할 수 있으며 저장 후에는 변경할 수 없습니다.",
         "deleteHint": "공식 계정은 인증 센터에서 추가하고 삭제하세요"
       }
     },
@@ -1610,7 +1610,7 @@
     "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다.",
     "desktopSync": {
       "label": "Grok Build Desktop에 동기화",
-      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 데스크톱 앱의 요청은 키를 포함해 Grok Build 서버를 거치며, Plus 요금제에서는 사용할 수 없습니다. 나중에 데스크톱 앱에서 직접 추가한 키는 다음 전환 때 바뀔 수 있습니다. 끄면 Grok Build CLI만 전환됩니다.",
+      "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 요청은 키를 포함해 Grok Build 서버를 거치며, 데스크톱 앱에서 직접 추가한 키는 바뀔 수 있습니다. Plus 요금제에서는 사용할 수 없습니다.",
       "chip": "데스크톱 동기화",
       "chipTitle": "이 공급자로 전환하면 URL과 API 키를 Grok Build Desktop에도 기록합니다."
     }
@@ -2080,7 +2080,7 @@
     "fetchModelsSuccess": "모델 {{count}}개를 찾았습니다.",
     "modelMetadataFilled": "{{model}}에 대한 컨텍스트 창 및 기타 매개변수가 채워졌습니다(출처: {{source}}). 다시 한번 확인해 주세요.",
     "modelMetadataFilledMany": "모델 {{count}}개의 컨텍스트 창 및 기타 매개변수를 채웠습니다(출처: {{source}}). 확인해 주세요.",
-    "gptContextWindowHint": "중계 서비스의 GPT는 대부분 ChatGPT 구독을 통해 제공되어 컨텍스트 창이 272K에 불과합니다. 창 크기를 실제보다 크게 입력하면 미리 압축되지 않아 업스트림이 요청을 거부할 때 해당 응답이 실패합니다. 이 공급자가 더 큰 컨텍스트 창을 지원하는지 확인한 후 입력하세요.",
+    "gptContextWindowHint": "중계 서비스의 GPT는 대부분 컨텍스트 창이 272K입니다. 더 크게 입력하면 미리 압축되지 않아 한도를 넘을 때 해당 응답이 실패합니다. 이 공급자가 지원하는지 확인한 후 입력하세요.",
     "modelMetadataSourcePreset": "프리셋",
     "modelMetadataSourceBoth": "프리셋 및 {{source}}",
     "modelPicker": {
@@ -2132,7 +2132,6 @@
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
     "automaticFormat": "모델에 따라 자동 선택",
-    "automaticFormatHint": "Copilot의 업스트림 형식은 라우팅에서 모델에 따라 자동으로 선택합니다. 수동으로 지정한 형식은 적용되지 않습니다.",
     "loginWithGitHub": "GitHub로 로그인",
     "githubAccount": "GitHub 계정",
     "manageAccounts": "계정 관리",
@@ -2195,7 +2194,7 @@
     "duplicateAccount": "이 ChatGPT 계정은 이미 추가되었습니다. 기존 계정을 사용하세요.",
     "retry": "다시 시도",
     "fastMode": "FAST 모드",
-    "fastModeDescription": "service_tier=\"priority\"를 전송하여 응답 지연을 줄입니다. 기본값은 꺼짐이며, 켜면 ChatGPT 할당량이 더 빠르게 소모됩니다.",
+    "fastModeDescription": "응답 지연이 줄지만 ChatGPT 할당량이 더 빠르게 소모됩니다.",
     "loginMethod": "로그인 방법",
     "browserLogin": "브라우저 로그인",
     "deviceCodeLogin": "디바이스 코드 로그인",
@@ -2316,7 +2315,7 @@
     "autoReviewModelHint": "자동 승인(Approve for me)이 켜져 있을 때 작업 허용 여부를 판단하는 모델입니다. 승인 요청도 주 대화와 같은 공급자로 보내므로 이 카드의 모델 목록에서만 선택할 수 있습니다. 통합 모드에서는 적용되지 않고 통합 탭 설정의 자동 승인 모델을 사용합니다. 변경 후 Codex를 다시 시작하세요.",
     "autoReviewModelCodexDefault": "Codex 기본값(codex-auto-review)",
     "autoReviewModelMainDefault": "주 모델이 직접 승인 (기본값)",
-    "autoReviewModelNoList": "이 카드에는 모델 목록이 없습니다. Codex는 공식 codex-auto-review로 승인 여부를 판단하며, ChatGPT 계정으로 전달하는 일부 중계 서비스만 이 모델을 지원합니다. 지원하지 않으면 404 오류가 발생합니다. 위 모델 목록에 모델을 추가하면 선택할 수 있습니다.",
+    "autoReviewModelNoList": "모델 목록이 없으면 Codex는 공식 codex-auto-review로 승인 여부를 판단하며, 이를 지원하지 않는 중계 서비스에서는 404 오류가 발생합니다. 위에서 모델을 추가하면 선택할 수 있습니다.",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "켜면 Codex에서 이 모델에 Fast 속도 단계를 선택할 수 있고 요청에 service_tier=priority가 포함됩니다. 공식 GPT 모델은 공식 속도 단계를 그대로 사용합니다. 공식 ChatGPT 계정으로 요청을 전달하는 중계 서비스(예: CPA)만 이를 지원하며, 할당량이 더 빠르게 소모됩니다. 다른 업스트림에서는 오류가 발생하거나 더 높은 요금이 청구될 수 있습니다. Codex 데스크톱 앱은 ChatGPT에 로그인한 경우에만 Fast를 표시합니다. 데스크톱 앱에서 로그인한 뒤 설정의 '직접 연결 전환 시 공식 로그인 유지'를 켜면(또는 라우팅 모드를 사용하면) 사용할 수 있으며, 요청은 계속 이 카드로 전송됩니다. 로그인하지 않으면 Codex CLI(/fast)에서만 사용할 수 있습니다. 이전에 공식 공급자 카드에서 선택한 Fast가 이 공급자에도 즉시 적용됩니다. 통합 모드에서도 적용됩니다. 변경 후 Codex를 다시 시작하세요.",

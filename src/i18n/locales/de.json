@@ -290,7 +290,7 @@
         "model": "Modell",
         "oauthTitle": "OAuth-Authentifizierungsmodus",
         "oauthHint": "Google Official verwendet die persönliche OAuth-Authentifizierung; ein API-Schlüssel ist nicht nötig. Beim ersten Gebrauch öffnet sich automatisch der Browser zur Anmeldung.",
-        "oauthHintGeminiCli": "Seit dem 18. Juni 2026 bietet Google Gemini CLI für private Konten (kostenlos, Google AI Pro, Google AI Ultra) nicht mehr an. Diese Karte funktioniert nur mit der OAuth-Anmeldung für Gemini Code Assist Standard oder Enterprise. Mit einem privaten Konto nutze Antigravity oder wähle eine andere Vorlage und gib einen API-Schlüssel ein."
+        "oauthHintGeminiCli": "Private Konten (kostenlos, Pro, Ultra) können Gemini CLI nicht mehr nutzen; verwenden Sie stattdessen Antigravity oder eine Vorlage mit API-Schlüssel. Diese Karte funktioniert nur mit der Anmeldung für Gemini Code Assist Standard oder Enterprise."
       },
       "managedAccount": {
         "label": "Anmeldemethode",
@@ -334,9 +334,9 @@
         "unboundAccount": "Kein offizielles Konto verknüpft",
         "openAuthCenter": "Auth-Center öffnen",
         "editBoundHelp": "Diese Karte ist fest mit diesem Konto verknüpft. Für ein anderes Konto wechsle zur Karte dieses Kontos.",
-        "editUnboundHelp": "Jedes offizielle Konto wird als eigene Karte angezeigt; ein Kontowechsel innerhalb der Karte wird nicht unterstützt. Bitte melde dich im Auth-Center an oder verwalte dort deine Konten.",
+        "editUnboundHelp": "Jedes offizielle Konto hat eine eigene Karte; ein Kontowechsel innerhalb der Karte ist nicht möglich.",
         "bindOnce": "Mit einem Konto aus dem Auth Center verknüpfen",
-        "bindOnceHelp": "Diese Karte stammt aus der Zeit vor dem Update und ist mit keinem Konto verknüpft. Sie können sie einmalig verknüpfen; nach dem Speichern ist dies nicht mehr änderbar. Konten werden im Auth Center hinzugefügt und gelöscht.",
+        "bindOnceHelp": "Diese Karte stammt aus der Zeit vor dem Update und ist mit keinem Konto verknüpft. Sie können sie einmalig verknüpfen; nach dem Speichern ist dies nicht mehr änderbar.",
         "deleteHint": "Offizielle Konten im Auth Center hinzufügen und löschen"
       }
     },
@@ -1610,7 +1610,7 @@
     "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus.",
     "desktopSync": {
       "label": "Mit Grok Build Desktop synchronisieren",
-      "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben und gelten nach deren Neustart. Anfragen der Desktop-App laufen samt Schlüssel über die Server von Grok Build; mit dem Plus-Tarif funktioniert das nicht. Schlüssel, die Sie später in der Desktop-App hinzufügen, können beim nächsten Wechsel ersetzt werden. Ist die Option aus, wird nur die Grok Build CLI umgestellt.",
+      "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben; sie gelten nach deren Neustart. Anfragen laufen samt Schlüssel über die Server von Grok Build, und Schlüssel, die Sie in der Desktop-App hinzufügen, können ersetzt werden. Mit dem Plus-Tarif funktioniert das nicht.",
       "chip": "Desktop-Sync",
       "chipTitle": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in Grok Build Desktop geschrieben."
     }
@@ -2080,7 +2080,7 @@
     "fetchModelsSuccess": "{{count}} Modelle gefunden",
     "modelMetadataFilled": "Kontextfenster und weitere Parameter für {{model}} wurden ergänzt (Quelle: {{source}}). Bitte prüfen Sie sie noch einmal.",
     "modelMetadataFilledMany": "Kontextfenster und weitere Parameter für {{count}} Modelle wurden ergänzt (Quelle: {{source}}). Bitte prüfen Sie sie noch einmal.",
-    "gptContextWindowHint": "GPT bei Relays stammt meist aus ChatGPT-Abonnements, deren Fenster nur 272K beträgt. Ein größeres Fenster verzögert die Komprimierung, bis der Upstream die Anfrage ablehnt und der Durchgang fehlschlägt; nutzen Sie es nur, wenn dieser Anbieter es unterstützt.",
+    "gptContextWindowHint": "GPT bei Relays hat meist ein 272K-Fenster. Ein größerer Wert verzögert die Komprimierung, und der Durchgang schlägt fehl, sobald das tatsächliche Limit überschritten wird; nutzen Sie ihn nur, wenn dieser Anbieter ihn unterstützt.",
     "modelMetadataSourcePreset": "Preset",
     "modelMetadataSourceBoth": "Preset und {{source}}",
     "modelPicker": {
@@ -2131,7 +2131,6 @@
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
-    "automaticFormatHint": "Das Routing wählt das Upstream-Format von Copilot pro Modell; manuelle Formateinstellungen werden ignoriert.",
     "loginWithGitHub": "Mit GitHub anmelden",
     "githubAccount": "GitHub-Konto",
     "manageAccounts": "Konten verwalten",
@@ -2195,7 +2194,7 @@
     "duplicateAccount": "Dieses ChatGPT-Konto wurde bereits hinzugefügt. Verwenden Sie das vorhandene Konto.",
     "retry": "Erneut versuchen",
     "fastMode": "FAST-Modus",
-    "fastModeDescription": "Sendet service_tier=„priority“ für geringere Latenz. Standardmäßig aus – die Aktivierung verbraucht Ihr ChatGPT-Kontingent schneller.",
+    "fastModeDescription": "Geringere Latenz, verbraucht Ihr ChatGPT-Kontingent aber schneller.",
     "loginMethod": "Anmeldemethode",
     "browserLogin": "Browser-Anmeldung",
     "deviceCodeLogin": "Anmeldung per Gerätecode",
@@ -2316,7 +2315,7 @@
     "autoReviewModelHint": "Das Modell, mit dem Codex entscheidet, ob eine Aktion fortfahren darf, wenn die automatische Genehmigung (Approve for me) aktiv ist. Genehmigungsanfragen gehen an denselben Anbieter wie die Unterhaltung, daher lassen sich nur Modelle aus der Modellliste dieser Karte wählen. Wird im Aggregationsmodus ignoriert; dort gilt stattdessen das Auto-Review-Modell aus den Einstellungen des Tabs „Aggregation“. Starten Sie Codex nach Änderungen neu.",
     "autoReviewModelCodexDefault": "Codex-Standard (codex-auto-review)",
     "autoReviewModelMainDefault": "Hauptmodell prüft selbst (Standard)",
-    "autoReviewModelNoList": "Diese Karte hat keine Modellliste: Codex prüft Genehmigungen mit dem offiziellen codex-auto-review, das nur manche Relays akzeptieren, die an ChatGPT-Konten weiterleiten; die übrigen geben 404 zurück. Fügen Sie oben Modelle zur Liste hinzu, um eines auszuwählen.",
+    "autoReviewModelNoList": "Ohne Modellliste prüft Codex Genehmigungen mit dem offiziellen codex-auto-review; Relays, die es nicht unterstützen, geben 404 zurück. Fügen Sie oben Modelle hinzu, um eines auszuwählen.",
     "catalogFastLabel": "Fast",
     "catalogLiteLabel": "Lite",
     "catalogFastHint": "Wenn aktiviert, lässt sich für dieses Modell in Codex die Fast-Geschwindigkeitsstufe wählen, und Anfragen senden service_tier=priority; offizielle GPT-Modelle behalten die offiziellen Stufen. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten (z. B. CPA), akzeptieren das, und es verbraucht das Kontingent schneller; andere Upstreams lehnen es eventuell ab oder berechnen einen höheren Preis. Die Codex-Desktop-App zeigt Fast nur an, solange sie mit ChatGPT angemeldet ist: Melden Sie sich dort an und aktivieren Sie in den Einstellungen „Offizielle Anmeldung bei direkten Wechseln beibehalten“ (oder nutzen Sie den Routing-Modus); Anfragen gehen weiterhin an diese Karte. Ohne Anmeldung kann nur die Codex-CLI Fast verwenden (/fast). Eine unter der offiziellen Karte getroffene Fast-Wahl gilt sofort für diesen Anbieter. Gilt auch im Aggregationsmodus. Starten Sie Codex nach der Änderung neu.",
