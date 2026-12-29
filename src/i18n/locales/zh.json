@@ -351,9 +351,9 @@
     "backToList": "返回供应商列表",
     "editProviderNamed": "编辑 {{name}}",
     "formSubtitleStack": "{{app}}（聚合模式）",
-    "editCurrentNoticeFile": "这是正在使用的供应商。保存后会立即写进",
+    "editCurrentNoticeFile": "正在使用中，保存后写进",
     "editCurrentNoticeFileEnd": "，下一次请求生效。",
-    "editCurrentNotice": "这是正在使用的供应商。保存后立即生效，下一次请求就用新的设置。"
+    "editCurrentNotice": "正在使用中，保存后下一次请求生效。"
   },
   "codex": {
     "openAiAccount": "OpenAI 账号",
@@ -3765,9 +3765,9 @@
         "authTitle": "Codex 可能仍缓存着切换前的账号；重启后台服务才能载入新登录",
         "title": "Codex 还在用旧的模型列表，切换后的模型不会出现",
         "unverifiedTitle": "切换前就开着的 Codex 可能还在用之前的账号或模型列表",
-        "unverifiedHint": "CC Switch 看不到桌面版和编辑器插件是否在运行；没开着的话直接关掉这条提示即可。",
+        "unverifiedHint": "桌面版和编辑器插件都没开着的话，关掉这条提示即可。",
         "daemon": "命令行：重开 codex 不够，要重启后台的守护进程。",
-        "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。",
+        "others": "桌面版：彻底退出再打开（macOS 按 ⌘Q）；编辑器插件：重开窗口。",
         "restart": "重启 Codex 守护进程",
         "restartDesktop": "重启 Codex 桌面版",
         "confirmTitle": "重启 Codex 守护进程？",
@@ -4233,9 +4233,9 @@
       "effortModelDefault": "模型默认",
       "effortModelDefaultNamed": "模型默认（{{effort}}）",
       "unavailableOption": "{{model}}（已不在聚合里）",
-      "unavailable": "所选模型已不在聚合名单里（成员被移除或模型不再发布），子代理暂时跟随主模型；加回来后自动恢复。",
+      "unavailable": "所选模型已不在聚合里，子代理暂时跟随主模型；加回来后自动恢复。",
       "noModels": "聚合名单里还没有发布的模型，先把供应商加入聚合。",
-      "classicOff": "当子代理和主代理不在同一家时，Codex 新版的子 agent 工具会把任务加密，只有主代理那家解得开，子代理会收不到任务。必须打开下面的「聚合模式下子 agent 用经典工具」。",
+      "classicOff": "子代理和主代理不在同一家时会收不到任务，请打开下面的经典工具开关。",
       "autoReviewModel": "自动审批模型",
       "autoReviewDescription": "Codex 开了自动审批（Approve for me）时，用这个模型判断操作能不能放行，可以选聚合里别家的模型。",
       "autoReviewRestartNote": "改完需要重启 Codex。",
@@ -4261,7 +4261,7 @@
       "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 个模型"
     },
     "activate": {
-      "viewing": "你在查看「{{view}}」，{{app}} 目前是{{active}}。",
+      "viewing": "{{app}} 目前是{{active}}。",
       "route": "开始路由",
       "stack": "切换到聚合模式",
       "direct": "回到直连"
@@ -4271,7 +4271,7 @@
       "startService": "启动服务",
       "backToDirect": "回到直连",
       "officialLoginPaused": "Codex 已暂停使用官方登录",
-      "officialLoginPausedBody": "官方模型发不出去，Codex 侧栏「项目」里原来的会话暂时看不到。官方额度恢复后点「恢复官方登录」，再彻底退出并重新打开 Codex。",
+      "officialLoginPausedBody": "官方模型不可用，Codex 里原来的会话暂时看不到。额度恢复后记得恢复官方登录。",
       "resumeOfficialLogin": "恢复官方登录",
       "attachFailed": "上次的{{mode}}模式没能接上，{{app}} 已回到直连。",
       "agyAdminGateway": "系统里另有一份 Antigravity 配置，会覆盖 CC Switch 的设置。",
@@ -4330,7 +4330,6 @@
       "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 个模型，会以 ccs- 前缀出现在 Antigravity 的模型选择器里。",
       "agyStackNoteOtherProtocol": "{{names}} 和默认的那家协议不同，模型暂不发布，留在名单里。",
       "agyLeaveStackNote": "ccs- 开头的聚合模型会从 Antigravity 的模型选择器里消失，正在用的要换回普通模型；聚合名单保留。",
-      "needsRouteFeatureOff": "「路由」功能现在关着，继续会先打开它。",
       "turnOnRouteAndUse": "打开路由并使用"
     },
     "help": {
@@ -5399,7 +5398,6 @@
       "description": "配置请求地址、API Key 和模型。已有的自定义供应商会自动显示在这里。"
     },
     "sharedProviders": "已添加的供应商会一起写进 DeepSeek Harness 的 Web 和 Desktop 配置（以及已初始化的 headless、acp），在 DeepSeek Harness 里选模型即可。",
-    "sharedProvidersNote": "Web 和 Desktop 共用这份列表",
     "account": {
       "help": "DeepSeek 账号用浏览器登录（OAuth），可以在这里登录，也可以在 DeepSeek Harness 里登录。登录信息保存在 $DSH_HOME/.credentials.yaml（默认 ~/.dsh/.credentials.yaml），DeepSeek Harness 的 Web 和 Desktop 共用：任一处登录或退出，两端同时生效，运行中的 DeepSeek Harness 会自动重新读取。账号路由的模型用量在用量页单独显示为「DeepSeek 账号（OAuth）」。",
       "statusFailed": "无法读取 DeepSeek 账号的登录状态",

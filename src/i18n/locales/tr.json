@@ -351,9 +351,9 @@
     "backToList": "Sağlayıcılara geri dön",
     "editProviderNamed": "{{name}}'yi düzenleyin",
     "formSubtitleStack": "{{app}} (Birleştirme modu)",
-    "editCurrentNoticeFile": "Bu, kullanımda olan sağlayıcıdır. Kaydetme şunu yazar:",
-    "editCurrentNoticeFileEnd": "hemen; sonraki istek bunu kullanır.",
-    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır."
+    "editCurrentNoticeFile": "Kullanımda. Kaydetme şuraya yazar:",
+    "editCurrentNoticeFileEnd": "; sonraki istek bunu kullanır.",
+    "editCurrentNotice": "Kullanımda. Kaydetme sonraki istekten itibaren geçerli olur."
   },
   "codex": {
     "openAiAccount": "OpenAI hesabı",
@@ -3697,9 +3697,9 @@
         "authTitle": "Codex önceki hesabı hâlâ önbelleğe alabilir; yeni oturum açma bilgilerini yüklemek için arka plan sunucusunu yeniden başlatın",
         "title": "Codex hala eski bir model listesi kullanıyor, dolayısıyla mevcut modeller gösterilmiyor",
         "unverifiedTitle": "Geçişten önce açık olan Codex uygulamaları önceki hesabı veya model listesini kullanmaya devam edebilir",
-        "unverifiedHint": "CC Switch, masaüstü uygulamasının veya düzenleyici uzantılarının çalışıp çalışmadığını anlayamıyor. Açık değillerse bu bildirimi kapatın.",
+        "unverifiedHint": "Masaüstü uygulaması da editör uzantısı da açık değilse bu bildirimi kapatın.",
         "daemon": "CLI: kodeksi yeniden açmak yeterli değil; arka plan arka plan programının yeniden başlatılması gerekiyor.",
-        "others": "Masaüstü uygulaması: tamamen çıkın ve yeniden açın (macOS'de ⌘Q; pencereyi kapatmak yeterli değildir). Editör uzantıları: editör penceresini yeniden açın.",
+        "others": "Masaüstü uygulaması: tamamen çıkıp yeniden açın (macOS'te ⌘Q). Editör uzantıları: pencereyi yeniden açın.",
         "restart": "Codex arka plan programını yeniden başlatın",
         "restartDesktop": "Codex masaüstünü yeniden başlat",
         "confirmTitle": "Codex arka plan programı yeniden başlatılsın mı?",
@@ -4173,9 +4173,9 @@
       "effortModelDefault": "Model varsayılanı",
       "effortModelDefaultNamed": "Model varsayılanı ({{effort}})",
       "unavailableOption": "{{model}} (artık birleştirmede değil)",
-      "unavailable": "Seçilen model artık birleştirmede bulunmuyor (sağlayıcı kaldırıldı veya modeli yayımlamayı durdurdu); bu nedenle alt aracılar şimdilik ana modeli izliyor. Modeli yeniden eklediğinizde tekrar kullanılabilir.",
+      "unavailable": "Seçilen model artık birleştirmede bulunmuyor; alt ajanlar şimdilik ana modeli izliyor. Modeli yeniden eklediğinizde tekrar kullanılır.",
       "noModels": "Henüz birleştirilmiş model yayımlanmamış. Önce birleştirmeye sağlayıcı ekleyin.",
-      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıda çalışırsa Codex'in yeni alt ajan araçları görevi, yalnızca ana ajanın sağlayıcısının okuyabileceği şekilde şifreler; alt ajan görevin içeriğini alamaz. Bu araçları kullanmak için aşağıdaki \"Birleştirme modunda klasik alt ajan araçları\" seçeneğini açın.",
+      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıdaysa görevi alamaz. Aşağıdaki klasik araçlar anahtarını açın.",
       "autoReviewModel": "Otomatik inceleme modeli",
       "autoReviewDescription": "Otomatik onay (Benim yerime onayla) açıkken bir işlemin devam edip edemeyeceğine karar veren Codex modeli. Başka bir sağlayıcının birleştirilmiş modeli olabilir.",
       "autoReviewRestartNote": "Değişikliklerden sonra Codex'i yeniden başlatın.",
@@ -4193,7 +4193,7 @@
       "stackValue": "{{name}} · {{count}} sağlayıcı daha, {{models}} model"
     },
     "activate": {
-      "viewing": "“{{view}}”yi görüntülüyorsunuz. {{app}} şu anda {{active}}'de.",
+      "viewing": "{{app}} şu anda {{active}}'de.",
       "route": "Yönlendirmeyi başlat",
       "stack": "Birleştirme moduna geç",
       "direct": "Doğrudan bağlantıya dön"
@@ -4203,7 +4203,7 @@
       "startService": "Hizmeti başlat",
       "backToDirect": "Doğrudan bağlantıya dön",
       "officialLoginPaused": "Codex resmî girişi duraklatıldı",
-      "officialLoginPausedBody": "Resmî modeller kullanılamaz ve Codex kenar çubuğundaki Projeler altında bulunan mevcut oturumlarınız şimdilik gizlenir. Resmî kota geri geldiğinde “Resmî girişi sürdür” düğmesine tıklayın, ardından Codex'ten tamamen çıkıp yeniden açın.",
+      "officialLoginPausedBody": "Resmî modeller kullanılamaz ve mevcut Codex oturumlarınız şimdilik gizlenir. Kota geri geldiğinde resmî girişi sürdürün.",
       "resumeOfficialLogin": "Resmî girişi sürdür",
       "attachFailed": "{{mode}} önceki başlangıçta yeniden bağlanamadığı için {{app}} doğrudan bağlantıya döndü.",
       "agyAdminGateway": "Sistem genelindeki bir Antigravity yapılandırması, CC Switch ayarlarını geçersiz kılıyor.",
@@ -4262,7 +4262,6 @@
       "agyStackNoteMembers": "{{names}} toplam {{count}} model ekler; bunlar Antigravity model seçicisinde ccs- ön ekiyle görünür.",
       "agyStackNoteOtherProtocol": "{{names}} varsayılandan farklı bir protokol kullandığı için modelleri yayımlanmaz; listede kalırlar.",
       "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur; birini kullanıyorsanız normal bir model seçin. Toplama listesi korunur.",
-      "needsRouteFeatureOff": "Yönlendirme şu anda kapalı. Devam ederseniz önce açılır.",
       "turnOnRouteAndUse": "Yönlendirmeyi açın ve kullanın"
     },
     "help": {
@@ -5331,7 +5330,6 @@
       "description": "Bir uç nokta, API anahtarı ve modeller yapılandırın. Mevcut özel sağlayıcılar burada otomatik olarak görünür."
     },
     "sharedProviders": "Eklenen sağlayıcılar DeepSeek Harness'ın hem Web hem Desktop yapılandırmasına (ve başlatılmış headless, acp profillerine) yazılır; modeli DeepSeek Harness içinde seçin.",
-    "sharedProvidersNote": "Web ve Desktop ortak kullanır",
     "account": {
       "help": "DeepSeek hesabı tarayıcı üzerinden oturum açar (OAuth); burada veya DeepSeek Harness'ta oturum açabilirsiniz. Oturum $DSH_HOME/.credentials.yaml (varsayılan ~/.dsh/.credentials.yaml) içinde saklanır ve DeepSeek Harness Web ile Desktop tarafından paylaşılır: herhangi bir yerde oturum açmak veya kapatmak ikisine de uygulanır, çalışan DeepSeek Harness dosyayı otomatik olarak yeniden okur. Hesabın modellerinin kullanımı, Kullanım sayfasında ayrıca \"DeepSeek hesabı (OAuth)\" olarak görünür.",
       "statusFailed": "DeepSeek hesabı oturumu okunamadı",

@@ -351,9 +351,9 @@
     "backToList": "Zurück zu den Anbietern",
     "editProviderNamed": "{{name}} bearbeiten",
     "formSubtitleStack": "{{app}} (Aggregationsmodus)",
-    "editCurrentNoticeFile": "Dies ist der verwendete Anbieter. Beim Speichern wird er sofort geschrieben nach",
+    "editCurrentNoticeFile": "In Verwendung. Speichern schreibt nach",
     "editCurrentNoticeFileEnd": "; die nächste Anfrage verwendet ihn.",
-    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen."
+    "editCurrentNotice": "In Verwendung. Das Speichern wirkt ab der nächsten Anfrage."
   },
   "codex": {
     "openAiAccount": "OpenAI-Konto",
@@ -3765,9 +3765,9 @@
         "authTitle": "Codex hat möglicherweise noch das vorherige Konto im Cache; starten Sie dessen Hintergrundserver neu, um die neue Anmeldung zu laden",
         "title": "Codex verwendet noch eine alte Modellliste, daher werden die aktuellen Modelle nicht angezeigt",
         "unverifiedTitle": "Codex-Apps, die vor dem Wechsel geöffnet waren, verwenden möglicherweise noch das vorherige Konto oder die vorherige Modellliste",
-        "unverifiedHint": "CC Switch kann nicht feststellen, ob die Desktop-App oder Editor-Erweiterungen laufen. Wenn sie nicht geöffnet sind, schließen Sie diesen Hinweis einfach.",
+        "unverifiedHint": "Wenn weder die Desktop-App noch eine Editor-Erweiterung geöffnet ist, schließen Sie diesen Hinweis einfach.",
         "daemon": "CLI: Codex erneut zu öffnen genügt nicht; der Hintergrund-Daemon muss neu gestartet werden.",
-        "others": "Desktop-App: Beenden Sie sie vollständig und öffnen Sie sie erneut (⌘Q unter macOS; das Fenster zu schließen genügt nicht). Editor-Erweiterungen: Öffnen Sie das Editor-Fenster erneut.",
+        "others": "Desktop-App: vollständig beenden und erneut öffnen (⌘Q unter macOS). Editor-Erweiterungen: Fenster erneut öffnen.",
         "restart": "Codex-Daemon neu starten",
         "restartDesktop": "Codex-Desktop neu starten",
         "confirmTitle": "Codex-Daemon neu starten?",
@@ -4233,9 +4233,9 @@
       "effortModelDefault": "Modellstandard",
       "effortModelDefaultNamed": "Modellstandard ({{effort}})",
       "unavailableOption": "{{model}} (nicht mehr aggregiert)",
-      "unavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher folgen Sub-Agenten vorerst dem Hauptmodell. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
+      "unavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation, daher folgen Sub-Agenten vorerst dem Hauptmodell. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "noModels": "Es sind noch keine aggregierten Modelle veröffentlicht. Fügen Sie zuerst Anbieter zur Aggregation hinzu.",
-      "classicOff": "Wenn der Sub-Agent auf einem anderen Anbieter als der Hauptagent läuft, verschlüsseln die neuen Sub-Agent-Tools von Codex seine Aufgabe so, dass nur der Anbieter des Hauptagenten sie lesen kann, und der Sub-Agent erhält nichts. Sie müssen unten „Klassische Sub-Agent-Tools in der Aggregation“ aktivieren.",
+      "classicOff": "Ein Sub-Agent bei einem anderen Anbieter als der Hauptagent erhält keine Aufgabe. Aktivieren Sie unten den Schalter für klassische Tools.",
       "autoReviewModel": "Auto-Review-Modell",
       "autoReviewDescription": "Das Modell, mit dem Codex entscheidet, ob eine Aktion fortgesetzt werden darf, wenn die automatische Genehmigung (Approve for me) aktiv ist. Es kann ein aggregiertes Modell eines anderen Anbieters sein.",
       "autoReviewRestartNote": "Nach Änderungen Codex neu starten.",
@@ -4261,7 +4261,7 @@
       "stackValue": "{{name}} · {{count}} weitere mit {{models}} Modellen"
     },
     "activate": {
-      "viewing": "Sie sehen „{{view}}“. {{app}} ist derzeit auf {{active}}.",
+      "viewing": "{{app}} ist derzeit auf {{active}}.",
       "route": "Routing starten",
       "stack": "Zu Aggregation wechseln",
       "direct": "Zurück zu Direkt"
@@ -4271,7 +4271,7 @@
       "startService": "Dienst starten",
       "backToDirect": "Zurück zu Direkt",
       "officialLoginPaused": "Offizielle Codex-Anmeldung pausiert",
-      "officialLoginPausedBody": "Offizielle Modelle können nicht verwendet werden, und Ihre vorhandenen Threads unter „Projekte“ in der Codex-Seitenleiste sind vorerst ausgeblendet. Sobald das offizielle Kontingent wieder verfügbar ist, klicken Sie auf „Offizielle Anmeldung fortsetzen“ und beenden Sie Codex vollständig und öffnen es neu.",
+      "officialLoginPausedBody": "Offizielle Modelle sind nicht nutzbar, und Ihre bisherigen Codex-Threads sind vorerst ausgeblendet. Setzen Sie die offizielle Anmeldung fort, sobald das Kontingent wieder da ist.",
       "resumeOfficialLogin": "Offizielle Anmeldung fortsetzen",
       "attachFailed": "{{mode}} konnte sich beim letzten Mal nicht wieder verbinden, daher ist {{app}} auf Direkt zurückgegangen.",
       "agyAdminGateway": "Eine systemweite Antigravity-Konfiguration überschreibt die Einstellungen von CC Switch.",
@@ -4330,7 +4330,6 @@
       "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
       "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
       "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity; nutzt du gerade eines davon, wähle ein normales Modell. Die Aggregationsliste bleibt erhalten.",
-      "needsRouteFeatureOff": "Routing ist ausgeschaltet. Wenn Sie fortfahren, wird es zuerst eingeschaltet.",
       "turnOnRouteAndUse": "Routing einschalten und verwenden"
     },
     "help": {
@@ -5399,7 +5398,6 @@
       "description": "Konfigurieren Sie einen Endpunkt, einen API-Schlüssel und Modelle. Vorhandene benutzerdefinierte Anbieter erscheinen hier automatisch."
     },
     "sharedProviders": "Hinzugefügte Anbieter werden sowohl in die Web- als auch in die Desktop-Konfiguration von DeepSeek Harness geschrieben (sowie in jedes initialisierte Headless- oder ACP-Profil); das Modell wählen Sie in DeepSeek Harness.",
-    "sharedProvidersNote": "Von Web und Desktop gemeinsam genutzt",
     "account": {
       "help": "Das DeepSeek-Konto meldet sich über den Browser an (OAuth), hier oder in DeepSeek Harness. Die Anmeldung wird in $DSH_HOME/.credentials.yaml gespeichert (Standard ~/.dsh/.credentials.yaml) und von DeepSeek Harness Web und Desktop gemeinsam genutzt: Wer sich irgendwo an- oder abmeldet, wirkt auf beide, und ein laufendes DeepSeek Harness lädt sie automatisch neu. Die Nutzung der Modelle des Kontos erscheint separat auf der Nutzungsseite als „DeepSeek account (OAuth)“.",
       "statusFailed": "Die Anmeldung des DeepSeek-Kontos konnte nicht gelesen werden",

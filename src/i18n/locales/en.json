@@ -351,9 +351,9 @@
     "backToList": "Back to providers",
     "editProviderNamed": "Edit {{name}}",
     "formSubtitleStack": "{{app}} (Aggregation mode)",
-    "editCurrentNoticeFile": "This is the provider in use. Saving writes it to",
-    "editCurrentNoticeFileEnd": " right away; the next request uses it.",
-    "editCurrentNotice": "This is the provider in use. Saving takes effect right away; the next request uses the new settings."
+    "editCurrentNoticeFile": "In use. Saving writes it to",
+    "editCurrentNoticeFileEnd": "; the next request uses it.",
+    "editCurrentNotice": "In use. Saving takes effect on the next request."
   },
   "codex": {
     "openAiAccount": "OpenAI account",
@@ -3765,9 +3765,9 @@
         "authTitle": "Codex may still cache the previous account; restart its background server to load the new login",
         "title": "Codex is still using an old model list, so the current models won't show",
         "unverifiedTitle": "Codex apps that were open before the switch may still use the previous account or model list",
-        "unverifiedHint": "CC Switch can't tell whether the desktop app or editor extensions are running. If they aren't open, just close this notice.",
+        "unverifiedHint": "If neither the desktop app nor an editor extension is open, just close this notice.",
         "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
-        "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
+        "others": "Desktop app: quit completely and reopen (⌘Q on macOS). Editor extensions: reopen the window.",
         "restart": "Restart Codex daemon",
         "restartDesktop": "Restart Codex desktop",
         "confirmTitle": "Restart the Codex daemon?",
@@ -4233,9 +4233,9 @@
       "effortModelDefault": "Model default",
       "effortModelDefaultNamed": "Model default ({{effort}})",
       "unavailableOption": "{{model}} (no longer aggregated)",
-      "unavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so sub-agents follow the main model for now. It comes back once you add it again.",
+      "unavailable": "The selected model is no longer in the aggregation, so sub-agents follow the main model for now. It comes back once you add it again.",
       "noModels": "No aggregated models are published yet. Add providers to the aggregation first.",
-      "classicOff": "If the sub-agent runs on a different provider from the main agent, Codex's new sub-agent tools encrypt its task where only the main agent's provider can read it, and the sub-agent receives nothing. You must turn on \"Classic sub-agent tools in aggregation\" below.",
+      "classicOff": "A sub-agent on a different provider from the main agent receives no task. Turn on the classic tools switch below.",
       "autoReviewModel": "Auto Review model",
       "autoReviewDescription": "The model Codex uses to decide whether an action may go ahead when automatic approval (Approve for me) is on. It can be another provider's aggregated model.",
       "autoReviewRestartNote": "Restart Codex after changes.",
@@ -4261,7 +4261,7 @@
       "stackValue": "{{name}} · {{count}} more with {{models}} models"
     },
     "activate": {
-      "viewing": "You're viewing “{{view}}”. {{app}} is currently on {{active}}.",
+      "viewing": "{{app}} is currently on {{active}}.",
       "route": "Start routing",
       "stack": "Switch to Aggregation",
       "direct": "Back to direct"
@@ -4271,7 +4271,7 @@
       "startService": "Start service",
       "backToDirect": "Back to direct",
       "officialLoginPaused": "Codex official login is paused",
-      "officialLoginPausedBody": "Official models can't be used, and your existing threads under Projects in the Codex sidebar are hidden for now. Once the official quota is back, click “Resume official login”, then fully quit and reopen Codex.",
+      "officialLoginPausedBody": "Official models can't be used, and your existing Codex threads are hidden for now. Resume official login once the quota is back.",
       "resumeOfficialLogin": "Resume official login",
       "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct.",
       "agyAdminGateway": "A system-wide Antigravity config overrides CC Switch's settings.",
@@ -4330,7 +4330,6 @@
       "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
       "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
       "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker; if you're using one, pick a regular model. The aggregation list is kept.",
-      "needsRouteFeatureOff": "Routing is turned off. Continuing turns it on first.",
       "turnOnRouteAndUse": "Turn on routing and use it"
     },
     "help": {
@@ -5399,7 +5398,6 @@
       "description": "Configure an endpoint, API key and models. Existing custom providers appear here automatically."
     },
     "sharedProviders": "Added providers are written into both the Web and Desktop configs of DeepSeek Harness (plus any initialized headless or acp profile); pick the model inside DeepSeek Harness.",
-    "sharedProvidersNote": "Shared by Web and Desktop",
     "account": {
       "help": "The DeepSeek account signs in through the browser (OAuth), here or in DeepSeek Harness. The sign-in is stored in $DSH_HOME/.credentials.yaml (default ~/.dsh/.credentials.yaml) and shared by DeepSeek Harness Web and Desktop: signing in or out anywhere applies to both, and a running DeepSeek Harness reloads it automatically. Usage of the account's models appears separately on the Usage page as \"DeepSeek account (OAuth)\".",
       "statusFailed": "Couldn't read the DeepSeek account sign-in",

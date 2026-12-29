@@ -242,8 +242,12 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     expect(
-      await screen.findByText("mode.roleBindingsTitle"),
+      await screen.findByRole("heading", { name: "mode.roleBindingsTitle" }),
     ).toBeInTheDocument();
+    // 档位规则收在标题旁的「?」里
+    expect(
+      screen.getByRole("button", { name: "mode.roleBindingsTitle" }),
+    ).toHaveAccessibleDescription("mode.roleBindingsLead");
     expect(screen.getAllByRole("combobox")).toHaveLength(4);
     for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
       expect(screen.getByText(role)).toBeVisible();
@@ -1639,9 +1643,10 @@ describe("SwitchModePanel — routing and aggregation turned off", () => {
     });
     await waitFor(() => expect(tabs()).not.toBeInTheDocument());
     await user.click(await screen.findByTestId("switch-copilot"));
-    await screen.findByText("mode.dialog.needsRouteFeatureOff");
     await user.click(
-      screen.getByRole("button", { name: "mode.dialog.turnOnRouteAndUse" }),
+      await screen.findByRole("button", {
+        name: "mode.dialog.turnOnRouteAndUse",
+      }),
     );
 
     await waitFor(() => expect(calls).toEqual(["routing:true", "enter"]));

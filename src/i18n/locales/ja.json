@@ -351,9 +351,9 @@
     "backToList": "プロバイダー一覧に戻る",
     "editProviderNamed": "{{name}} を編集",
     "formSubtitleStack": "{{app}}（集約モード）",
-    "editCurrentNoticeFile": "使用中のプロバイダーです。保存するとすぐに",
+    "editCurrentNoticeFile": "使用中です。保存すると",
     "editCurrentNoticeFileEnd": " に書き込まれ、次のリクエストから反映されます。",
-    "editCurrentNotice": "使用中のプロバイダーです。保存するとすぐに反映され、次のリクエストから新しい設定が使われます。"
+    "editCurrentNotice": "使用中です。保存すると次のリクエストから反映されます。"
   },
   "codex": {
     "openAiAccount": "OpenAI アカウント",
@@ -3765,9 +3765,9 @@
         "authTitle": "Codex が以前のアカウントをキャッシュしている可能性があります。新しいログインを読み込むにはバックグラウンドサーバーを再起動してください",
         "title": "Codex が古いモデル一覧を使っているため、切り替え後のモデルが表示されません",
         "unverifiedTitle": "切り替え前から開いている Codex は、以前のアカウントやモデル一覧を使い続けている可能性があります",
-        "unverifiedHint": "CC Switch からはデスクトップ版やエディター拡張が起動中かどうか確認できません。開いていなければ、この通知を閉じてください。",
+        "unverifiedHint": "デスクトップ版もエディター拡張も開いていなければ、この通知を閉じてください。",
         "daemon": "CLI：codex を開き直すだけでは反映されません。バックグラウンドのデーモンを再起動する必要があります。",
-        "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。",
+        "others": "デスクトップ版：完全に終了してから開き直します（macOS では ⌘Q）。エディター拡張：ウィンドウを開き直します。",
         "restart": "Codex デーモンを再起動",
         "restartDesktop": "Codex デスクトップを再起動",
         "confirmTitle": "Codex デーモンを再起動しますか？",
@@ -4233,9 +4233,9 @@
       "effortModelDefault": "モデルの既定",
       "effortModelDefaultNamed": "モデルの既定（{{effort}}）",
       "unavailableOption": "{{model}}（集約から外れています）",
-      "unavailable": "選択したモデルは集約に含まれなくなったため（プロバイダーの削除またはモデルの公開停止）、サブエージェントは一時的にメインモデルに従います。再び追加すると自動で戻ります。",
+      "unavailable": "選択したモデルは集約に含まれなくなったため、サブエージェントは一時的にメインモデルに従います。再び追加すると自動で戻ります。",
       "noModels": "集約で公開されているモデルがまだありません。先にプロバイダーを集約に追加してください。",
-      "classicOff": "サブエージェントがメインと別のプロバイダーで動く場合、Codex の新しいサブエージェントツールはタスクを暗号化し、メイン側のプロバイダーしか読めず、サブエージェントにタスクが届きません。下の「集約モードでサブエージェントにクラシックツールを使う」を必ずオンにしてください。",
+      "classicOff": "サブエージェントがメインと別のプロバイダーだとタスクが届きません。下のクラシックツールのスイッチをオンにしてください。",
       "autoReviewModel": "自動承認モデル",
       "autoReviewDescription": "Codex の自動承認（Approve for me）が有効なとき、操作を許可するかどうかの判断に使うモデルです。集約内の他のプロバイダーのモデルも選べます。",
       "autoReviewRestartNote": "変更後は Codex を再起動してください。",
@@ -4261,7 +4261,7 @@
       "stackValue": "{{name}} · ほか {{count}} 社、{{models}} モデル"
     },
     "activate": {
-      "viewing": "「{{view}}」を表示中です。{{app}} は現在{{active}}です。",
+      "viewing": "{{app}} は現在{{active}}です。",
       "route": "ルーティングを開始",
       "stack": "集約に切り替え",
       "direct": "直接接続に戻す"
@@ -4271,7 +4271,7 @@
       "startService": "サービスを起動",
       "backToDirect": "直接接続に戻す",
       "officialLoginPaused": "Codex の公式ログインを一時停止中です",
-      "officialLoginPausedBody": "公式モデルは使えず、Codex のサイドバー「プロジェクト」にある既存のセッションは一時的に表示されません。公式クォータが回復したら「公式ログインを再開」をクリックし、Codex を完全に終了して開き直してください。",
+      "officialLoginPausedBody": "公式モデルは使えず、Codex の既存のセッションは一時的に表示されません。クォータが回復したら公式ログインを再開してください。",
       "resumeOfficialLogin": "公式ログインを再開",
       "attachFailed": "前回の{{mode}}モードに再接続できなかったため、{{app}} は直接接続に戻りました。",
       "agyAdminGateway": "システム全体の Antigravity 設定が、CC Switch の設定を上書きします。",
@@ -4330,7 +4330,6 @@
       "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
       "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
       "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。使用中なら通常のモデルに切り替えてください。集約リストは残ります。",
-      "needsRouteFeatureOff": "「ルーティング」は現在オフです。続けると先にオンにします。",
       "turnOnRouteAndUse": "ルーティングをオンにして使う"
     },
     "help": {
@@ -5399,7 +5398,6 @@
       "description": "接続先 URL、API キー、モデルを設定します。既存のカスタムプロバイダーは自動的にここに表示されます。"
     },
     "sharedProviders": "追加したプロバイダーは DeepSeek Harness の Web と Desktop の設定（初期化済みの headless、acp も含む）にまとめて書き込まれます。モデルは DeepSeek Harness の中で選びます。",
-    "sharedProvidersNote": "Web と Desktop で共有",
     "account": {
       "help": "DeepSeek アカウントはブラウザでログインします（OAuth）。ここでも DeepSeek Harness でもログインできます。ログイン情報は $DSH_HOME/.credentials.yaml（既定は ~/.dsh/.credentials.yaml） に保存され、DeepSeek Harness の Web と Desktop で共有されます。どこでログイン・ログアウトしても両方に反映され、実行中の DeepSeek Harness は自動で読み直します。アカウント経由のモデルの使用量は、使用量ページで「DeepSeek アカウント（OAuth）」として別に表示されます。",
       "statusFailed": "DeepSeek アカウントのログイン状態を読み取れません",

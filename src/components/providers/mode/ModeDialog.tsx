@@ -576,11 +576,6 @@ function NeedsRouteBody({
             reason: state.reason,
             app: APP_DISPLAY_NAME[app],
           })}
-          {!routingOn && (
-            <span className="mt-1 block">
-              {t("mode.dialog.needsRouteFeatureOff")}
-            </span>
-          )}
         </DialogDescription>
       </div>
       {error && (
