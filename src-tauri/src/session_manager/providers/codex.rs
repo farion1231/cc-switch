@@ -2403,7 +2403,7 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
 // ─── 子代理 rollout（子来源，spec「设计 3」，D80）──────────────────────────────
 //
 // 子代理是普通的 rollout 文件，列表扫描不收它（`is_subagent_source`）。正文同步与
-// `show --agent` 把它当作最上层父线程那个会话的子来源：父子关系只在第一条 `session_meta`
+// 回读时把它当作最上层父线程那个会话的子来源：父子关系只在第一条 `session_meta`
 // 的 `source.subagent.thread_spawn.parent_thread_id` 里，可以多层。
 
 /// 一条子代理 rollout：`(父会话的 source_path, rollout 路径, agent)`
@@ -2688,13 +2688,18 @@ fn subagent_rollouts_in(
 /// 父会话 `parent_path` 下 `agent`（[`subagent_rollouts`] 给出的标识）对应的 rollout 路径：
 /// 文件名去掉扩展名等于 `agent`、是子代理、沿父链的最上层线程就是这个会话的线程 id。
 /// 父会话本身是子代理、读不了，或找不到这样的 rollout 时为 `None`。读取前仍要经来源校验。
-pub(crate) fn subagent_rollout_path(parent_path: &Path, agent: &str) -> Option<PathBuf> {
-    subagent_rollout_path_in(&session_roots(), parent_path, agent)
+pub(crate) fn subagent_rollout_path(
+    parent_path: &Path,
+    agent: &str,
+    files: &std::cell::OnceCell<Vec<PathBuf>>,
+) -> Option<PathBuf> {
+    // 同一段检索脚本只枚举一次目录。每次回读仍核对文件头和父子关系。
+    let files = files.get_or_init(|| rollout_files(&session_roots(), &mut ScanStatus::default()));
+    subagent_rollout_path_in(files, parent_path, agent)
 }
 
-/// [`subagent_rollout_path`] 的实现，根目录可替换（测试用）。中间一层的子代理按文件名里的
-/// 线程 id 找文件，再用它的 `session_meta` 核对。
-fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) -> Option<PathBuf> {
+/// 中间一层的子代理按文件名里的线程 id 找文件，再用它的 `session_meta` 核对。
+fn subagent_rollout_path_in(files: &[PathBuf], parent_path: &Path, agent: &str) -> Option<PathBuf> {
     let parent_head = read_thread_head_cached(parent_path).ok()?;
     if parent_head
         .as_ref()
@@ -2704,7 +2709,6 @@ fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) 
     }
     let parent_thread = thread_id(parent_head.as_ref(), parent_path)?;
 
-    let files = rollout_files(roots, &mut ScanStatus::default());
     // 中间一层子代理的父线程：按文件名里的线程 id 找，`session_meta` 核对过的才算
     let spawn_parent_by_filename = |thread: &str| -> Option<String> {
         files
@@ -3423,8 +3427,8 @@ mod tests {
     fn codex_subagent_rollout_path_checks_the_root_thread() {
         let temp = tempdir().expect("tempdir");
         let tree = subagent_tree(temp.path());
-        let resolve =
-            |parent: &Path, agent: &str| subagent_rollout_path_in(&tree.roots, parent, agent);
+        let files = rollout_files(&tree.roots, &mut ScanStatus::default());
+        let resolve = |parent: &Path, agent: &str| subagent_rollout_path_in(&files, parent, agent);
 
         // agent 原样传回得到同一个文件；按线程 id 核对，两条分段都算这个会话
         for parent in [&tree.newer_segment, &tree.older_segment] {

@@ -186,12 +186,12 @@ pub async fn execute_usage_script(
 
 // 用量脚本允许的最长执行时间（秒）。脚本来自不可信来源（deeplink、同步导入），
 // 必须限制其 CPU / 内存 / 栈占用，防止一个恶意/ buggy 脚本挂死整个后端。
-const USAGE_SCRIPT_TIMEOUT_SECS: u64 = 5;
+pub(crate) const SCRIPT_TIMEOUT_SECS: u64 = 5;
 // 16 MiB 对仅构造 request 配置 / extractor 的脚本已经足够。
-const USAGE_SCRIPT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+const SCRIPT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 
 /// 创建一个受控的 QuickJS Runtime：限制内存与栈，并安装执行时间中断器。
-fn create_script_runtime() -> Result<Runtime, AppError> {
+pub(crate) fn create_script_runtime() -> Result<Runtime, AppError> {
     let runtime = Runtime::new().map_err(|e| {
         AppError::localized(
             "usage_script.runtime_create_failed",
@@ -201,7 +201,7 @@ fn create_script_runtime() -> Result<Runtime, AppError> {
     })?;
 
     // 内存和栈限制必须在 eval 前设置。
-    runtime.set_memory_limit(USAGE_SCRIPT_MEMORY_LIMIT_BYTES);
+    runtime.set_memory_limit(SCRIPT_MEMORY_LIMIT_BYTES);
     // set_max_stack_size 默认 256 KiB 够用，这里显式重申请求它保持一致。
     runtime.set_max_stack_size(256 * 1024);
 
@@ -213,7 +213,7 @@ fn create_script_runtime() -> Result<Runtime, AppError> {
 fn reset_script_deadline(runtime: &Runtime) -> Result<(), AppError> {
     // 时间片中断器：每轮解释器循环检查是否超时，超时则抛出不可捕获的异常。
     let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(USAGE_SCRIPT_TIMEOUT_SECS))
+        .checked_add(std::time::Duration::from_secs(SCRIPT_TIMEOUT_SECS))
         .ok_or_else(|| {
             AppError::localized(
                 "usage_script.invalid_timeout",

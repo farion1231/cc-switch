@@ -137,7 +137,7 @@ pub(super) static SCHEMA: &[KnownTable] = &[
             column("source_path", "TEXT NOT NULL", "NULL"),
             column("modified_ns", "INTEGER", "NULL"),
             column("len", "INTEGER NOT NULL", "NULL"),
-            // 子来源（子代理转录）才有值：父会话的 source_path 与 `show --agent` 用的标识
+            // 子来源（子代理转录）才有值：父会话的 source_path 与 回读子转录用的标识
             column("parent_path", "TEXT", "NULL"),
             column("agent", "TEXT", "NULL"),
         ],

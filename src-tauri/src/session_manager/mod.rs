@@ -1,3 +1,4 @@
+pub(crate) mod background;
 pub mod cache;
 mod children;
 #[cfg(any(test, feature = "sessions-cli"))]
@@ -8,7 +9,6 @@ pub(crate) mod hermes_wsl;
 pub(crate) mod index_lock;
 pub mod meta;
 pub mod model;
-pub mod ownership;
 pub mod providers;
 mod schema;
 pub mod search;

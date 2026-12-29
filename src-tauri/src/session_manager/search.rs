@@ -20,6 +20,7 @@
 //! 在各自的表里 id 相同。更新时按组保留未变的前缀，删除时按来源 id 区间清除九张表。
 
 use crate::sync_utils::MutexExt;
+#[cfg(test)]
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -46,11 +47,11 @@ const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
 /// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
 /// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
-pub(super) const INDEX_VERSION: i64 = 7;
+pub(crate) const INDEX_VERSION: i64 = 8;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
 pub(super) const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
-/// 单条消息收录的最大字符数
+/// 仅限制工具摘要。正文和子代理文字不按这个长度截断。
 pub(super) const MAX_ROW_CHARS: usize = 20_000;
 /// 一次查询最多返回的会话数
 pub const DEFAULT_LIMIT: usize = 200;
@@ -123,7 +124,7 @@ pub struct ContentSnippet {
     /// 摘录所在的范围。不序列化给 GUI（D85）
     #[serde(skip)]
     pub scope: SearchScope,
-    /// 范围为 [`SearchScope::Agent`] 时是所在子来源的 `agent`（原样传给 `show --agent`），
+    /// 范围为 [`SearchScope::Agent`] 时是所在子来源的 `agent`（回读时原样传回），
     /// `message_index` 是那份转录里的序号；其余范围为 `None`。不序列化给 GUI（D85）
     #[serde(skip)]
     pub agent: Option<String>,
@@ -181,10 +182,15 @@ pub struct ContentHit {
     /// 供带完整条件的搜索入口（[`search_filtered`]）的调用方填会话字段；GUI 的结果不序列化它。
     #[serde(skip)]
     pub session: Option<SessionMeta>,
+    /// 本页中同一来源、同一 ID 对应多个记录时，CLI 据此保留可区分它们的路径。
+    #[cfg(any(test, feature = "sessions-cli"))]
+    #[serde(skip)]
+    pub session_records: Option<usize>,
 }
 
 /// 正文索引的范围（spec「设计 0」「设计 4」），每个范围一组三张表
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(any(test, feature = "sessions-cli"), derive(serde::Deserialize))]
 #[serde(rename_all = "lowercase")]
 pub enum SearchScope {
     /// 主会话里用户与 Agent 的文字（`message_*`）
@@ -216,6 +222,7 @@ impl SearchScope {
 
 /// 一个会话在各范围里的命中消息数
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "sessions-cli"), derive(Serialize))]
 pub struct ScopeMatches {
     pub text: usize,
     pub tool: usize,
@@ -253,6 +260,7 @@ pub enum MatchLevel {
 
 /// 各级别的会话数（按 `limit` 截断前），合计等于会话总数
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "sessions-cli"), derive(Serialize))]
 pub struct LevelCounts {
     pub phrase: usize,
     pub message: usize,
@@ -276,6 +284,7 @@ impl LevelCounts {
 
 /// 会话的排序方式（spec「设计 2」的排序表）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "sessions-cli"), derive(serde::Deserialize))]
 #[serde(rename_all = "lowercase")]
 pub enum SearchRank {
     /// 分两档：[`SearchScope::Text`] 有命中的会话在前，只在其他范围命中的在后（D110）；只搜
@@ -293,6 +302,8 @@ pub enum SearchRank {
 /// 每个会话 3 条摘录，命中前后 30 / 90 字符）。过滤在按会话聚合时生效，先于按 `limit` 截断。
 #[derive(Debug, Clone)]
 pub struct SearchFilter {
+    /// 跳过排好序的前几个会话。统计仍覆盖全部命中。
+    pub offset: usize,
     /// 只要这些应用的会话；`None` 为不过滤，空列表匹配不到任何会话
     pub providers: Option<Vec<String>>,
     /// `project_dir` 等于该目录或在其下；规则与会话列表的读取相同（[`meta::project_dir_matches`]）
@@ -310,6 +321,8 @@ pub struct SearchFilter {
     pub rank: SearchRank,
     /// 每个会话最多给几条摘录，默认 3；超过 20 按 20。为 0 时不取摘录，`match_count` 照常
     pub snippets_per_session: usize,
+    /// 每个会话内按范围和排序跳过的命中数，默认从首条开始。
+    pub snippet_offset: usize,
     /// 每条摘录在命中词之外带多少字符的上下文，默认 120，范围 40–2000，超出按边界值；
     /// 命中前取 `n/4`，命中后取其余
     pub snippet_chars: usize,
@@ -324,6 +337,7 @@ pub struct SearchFilter {
 impl Default for SearchFilter {
     fn default() -> Self {
         Self {
+            offset: 0,
             providers: None,
             project_dir: None,
             since: None,
@@ -332,6 +346,7 @@ impl Default for SearchFilter {
             sessions: Vec::new(),
             rank: SearchRank::default(),
             snippets_per_session: MAX_SNIPPETS_PER_SESSION,
+            snippet_offset: 0,
             snippet_chars: DEFAULT_SNIPPET_CHARS,
             scopes: vec![SearchScope::Text],
             match_words: false,
@@ -468,7 +483,7 @@ pub struct MessageRow {
     pub index: usize,
     /// 正文行：`user` 或 `assistant`；工具行：`assistant` 或 `tool`
     pub role: &'static str,
-    /// 截断到 `MAX_ROW_CHARS` 的原文（工具行是遮盖后的）
+    /// 完整可见正文或经过遮盖的工具摘要
     pub text: String,
 }
 
@@ -481,7 +496,7 @@ pub enum SourceRows {
         tool: Vec<MessageRow>,
     },
     /// 子来源（子代理转录）：只有正文行，进 `agent_*`；`indexed_sources` 里记上父会话的
-    /// `source_path` 与给 `show --agent` 用的标识
+    /// `source_path` 与回读子转录用的标识
     Child {
         parent_path: String,
         agent: String,
@@ -608,7 +623,7 @@ const AGENT_TABLES: TableGroup = TableGroup {
 const TABLE_GROUPS: [TableGroup; 3] = [TEXT_TABLES, TOOL_TABLES, AGENT_TABLES];
 
 /// 一条消息的可见文本（不截断）：用户与 Agent 的 Text 块，跳过注入内容。
-/// 不可见（注入、其他角色、没有文本）返回 `None`。索引（`message_rows`）与 CLI 的 `show` 共用。
+/// 不可见（注入、其他角色、没有文本）返回 `None`。索引（`message_rows`）与 CLI 回读共用。
 pub fn visible_message(message: &SessionMessage) -> Option<(&'static str, String)> {
     if message.injected {
         return None;
@@ -631,14 +646,10 @@ pub fn visible_message(message: &SessionMessage) -> Option<(&'static str, String
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    Some((role, text.to_string()))
+    (!text.trim().is_empty()).then_some((role, text))
 }
 
-/// 一条消息的收录文本：[`visible_message`] 截断到 `MAX_ROW_CHARS`
+/// 只裁剪显示用的摘录，FTS 和位置校验使用同一份完整的可见正文。
 pub fn message_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
     messages
         .iter()
@@ -646,11 +657,7 @@ pub fn message_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
         .take(MAX_MESSAGES_PER_SOURCE)
         .filter_map(|(index, message)| {
             let (role, text) = visible_message(message)?;
-            Some(MessageRow {
-                index,
-                role,
-                text: truncate_chars(&text, MAX_ROW_CHARS),
-            })
+            Some(MessageRow { index, role, text })
         })
         .collect()
 }
@@ -1241,7 +1248,7 @@ impl std::error::Error for IndexError {
 }
 
 /// 调用方对索引的写入权（spec「设计 4」）。GUI 进程一律是 [`Access::Writer`]；
-/// 其他进程按心跳的写入判定决定传哪个。
+/// CLI 只允许 [`Access::ReadOnly`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// 不打开写连接；遇到需要建表、迁移、重建、清空、修复的情况只报错
@@ -1925,7 +1932,7 @@ impl SessionIndex {
                 counts.add(level);
                 total_matches += matches.total();
                 text_sessions += usize::from(matches.text > 0);
-                if order.len() < limit {
+                if counts.total() > filter.offset && order.len() < limit {
                     let provider_id: String = row.get(1)?;
                     let source_path: String = row.get(2)?;
                     let session = match row.get::<_, Option<String>>(6)? {
@@ -1942,7 +1949,15 @@ impl SessionIndex {
                         }),
                         None => None,
                     };
+                    #[cfg(any(test, feature = "sessions-cli"))]
+                    let session_records = session
+                        .as_ref()
+                        .map(|s| meta::session_record_count(&snapshot, &provider_id, &s.session_id))
+                        .transpose()?
+                        .filter(|&count| count > 1);
                     order.push(FoundSession {
+                        #[cfg(any(test, feature = "sessions-cli"))]
+                        session_records,
                         main_id: row.get(0)?,
                         provider_id,
                         source_path,
@@ -1958,7 +1973,7 @@ impl SessionIndex {
             total_sessions,
             total_matches,
             text_sessions,
-            truncated: total_sessions > limit,
+            truncated: total_sessions > filter.offset.saturating_add(limit),
             levels: counts,
             ..empty
         };
@@ -1975,6 +1990,7 @@ impl SessionIndex {
             return Ok(SearchHits { hits, ..found });
         }
         let context = filter.snippet_context();
+        let window = filter.snippet_offset..filter.snippet_offset.saturating_add(per_session);
 
         // 3. 只为留下的会话取摘录，按级别各取各的
         let mut snippets: Vec<Vec<ContentSnippet>> = vec![Vec::new(); order.len()];
@@ -1993,7 +2009,7 @@ impl SessionIndex {
                         &scopes,
                         queries[0],
                         rank,
-                        per_session,
+                        window.clone(),
                         &order,
                         sessions,
                     )?;
@@ -2011,7 +2027,7 @@ impl SessionIndex {
                     task,
                     &scopes,
                     &words,
-                    per_session,
+                    window.end.min(words.len()),
                     context,
                     &order,
                     sessions,
@@ -2022,7 +2038,13 @@ impl SessionIndex {
         let hits = order
             .into_iter()
             .zip(snippets)
-            .map(|(session, snippets)| session.into_hit(snippets))
+            .map(|(session, mut snippets)| {
+                // 会话级按词补证据，最多 16 条。整串和消息级的分页已下推给 FTS。
+                if session.level == MatchLevel::Session {
+                    snippets.drain(..window.start.min(snippets.len()));
+                }
+                session.into_hit(snippets)
+            })
             .collect();
         Ok(SearchHits { hits, ..found })
     }
@@ -2030,6 +2052,8 @@ impl SessionIndex {
 
 /// 聚合（[`SessionIndex::search_cancellable`] 的第 1 步）留下的一个会话
 struct FoundSession {
+    #[cfg(any(test, feature = "sessions-cli"))]
+    session_records: Option<usize>,
     /// 主来源在 `indexed_sources` 里的 id；只有子来源命中时为 `None`
     main_id: Option<i64>,
     provider_id: String,
@@ -2043,6 +2067,8 @@ struct FoundSession {
 impl FoundSession {
     fn into_hit(self, snippets: Vec<ContentSnippet>) -> ContentHit {
         ContentHit {
+            #[cfg(any(test, feature = "sessions-cli"))]
+            session_records: self.session_records,
             provider_id: self.provider_id,
             source_path: self.source_path,
             snippets,
@@ -2066,30 +2092,29 @@ fn pick_rows(
     scopes: &[SearchScope],
     query: RowQuery<'_>,
     rank: SearchRank,
-    per_session: usize,
+    window: std::ops::Range<usize>,
     order: &[FoundSession],
     sessions: Vec<usize>,
 ) -> rusqlite::Result<Vec<PickedRow>> {
-    let mut remaining: HashMap<usize, usize> = sessions.iter().map(|&i| (i, per_session)).collect();
     let mut picked = Vec::new();
-    for &scope in scopes {
-        let wanted: Vec<usize> = sessions
-            .iter()
-            .copied()
-            .filter(|i| remaining[i] > 0 && order[*i].matches.get(scope) > 0)
-            .collect();
-        if wanted.is_empty() {
-            continue;
+    for (pos, &scope) in scopes.iter().enumerate() {
+        // 从聚合计数直接算出每个范围内的页，不读取、更不渲染前面跳过的消息。
+        let mut pages: HashMap<std::ops::Range<usize>, Vec<usize>> = HashMap::new();
+        for &i in &sessions {
+            let matches = order[i].matches;
+            let prior: usize = scopes[..pos].iter().map(|&s| matches.get(s)).sum();
+            let page = window.start.saturating_sub(prior)..window.end.saturating_sub(prior);
+            if !page.is_empty() && page.start < matches.get(scope) {
+                pages.entry(page).or_default().push(i);
+            }
         }
-        let mut top =
-            top_snippet_rows(conn, task, scope, query, rank, per_session, order, &wanted)?;
-        for i in wanted {
-            // 同一快照里聚合到的命中必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
-            let rowids = top.remove(&i).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            let left = remaining.entry(i).or_default();
-            let take = rowids.len().min(*left);
-            *left -= take;
-            picked.extend(rowids.into_iter().take(take).map(|rowid| (i, scope, rowid)));
+        for (page, wanted) in pages {
+            let mut top = top_snippet_rows(conn, task, scope, query, rank, page, order, &wanted)?;
+            for i in wanted {
+                // 同一快照中有命中却取不到行，不能当作一页空结果。
+                let rows = top.remove(&i).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                picked.extend(rows.into_iter().map(|rowid| (i, scope, rowid)));
+            }
         }
     }
     Ok(picked)
@@ -2138,7 +2163,7 @@ fn word_by_word_snippets(
                 scope,
                 query,
                 SearchRank::Recent,
-                1,
+                0..1,
                 order,
                 &here,
             )?;
@@ -2203,7 +2228,7 @@ fn read_snippets(
                 let Some(row) = rows.next()? else { break };
                 let rowid: i64 = row.get(0)?;
                 // Build the small snippet before advancing the batch cursor;
-                // do not retain up to 600 complete 20,000-character messages.
+                // do not retain complete messages for the entire page.
                 let raw: String = row.get(1)?;
                 task.check()?;
                 let (text, highlights) = render(owners[&rowid], &raw);
@@ -2237,8 +2262,8 @@ fn read_snippets(
     Ok(())
 }
 
-/// 摘录第 3 步里一个范围的摘录行：`wanted` 里的每个会话（`order` 的下标）按会话内的顺序取前
-/// `per_session` 行，返回会话下标到 rowid 的列表（已按先后排好）。`text`、`tool` 一个会话只有
+/// 摘录第 3 步里一个范围的摘录行：`wanted` 里的每个会话（`order` 的下标）按会话内的顺序取
+/// `page` 内的行，返回会话下标到 rowid 的列表（已按先后排好）。`text`、`tool` 一个会话只有
 /// 主来源一个来源，按主来源分组；`agent` 一个会话可以有多个子来源，按会话的键分组，最近活跃
 /// 排序时先按子来源的文件修改时间从新到旧，再按消息序号倒序。没有 bm25 分数可用时（`query` 只能查
 /// 短词表）一律按最近活跃的顺序。
@@ -2249,10 +2274,11 @@ fn top_snippet_rows(
     scope: SearchScope,
     query: RowQuery<'_>,
     rank: SearchRank,
-    per_session: usize,
+    page: std::ops::Range<usize>,
     order: &[FoundSession],
     wanted: &[usize],
 ) -> rusqlite::Result<HashMap<usize, Vec<i64>>> {
+    let (start, end, len) = (page.start, page.end, page.len());
     let mut bound = Vec::new();
     let Some(RowMatch {
         table,
@@ -2282,7 +2308,7 @@ fn top_snippet_rows(
                     let sql = format!(
                         "SELECT m.rowid FROM {table} m
                          WHERE {condition} AND m.rowid >= ?{lo_idx} AND m.rowid < ?{hi_idx}
-                         ORDER BY {row_order} LIMIT {per_session}"
+                         ORDER BY {row_order} LIMIT {len} OFFSET {start}"
                     );
                     let mut stmt = conn.prepare(&sql)?;
                     let mut args = bound.clone();
@@ -2316,7 +2342,7 @@ fn top_snippet_rows(
                              PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
                          FROM {table} m
                          WHERE {condition} AND (m.rowid >> {ROW_SHIFT}) IN ({marks}))
-                     WHERE n <= {per_session} ORDER BY n"
+                     WHERE n > {start} AND n <= {end} ORDER BY n"
                 );
                 let mut by_source = HashMap::with_capacity(chunk.len());
                 for &i in chunk {
@@ -2353,7 +2379,7 @@ fn top_snippet_rows(
                          FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
                          WHERE {condition}
                            AND COALESCE(s.parent_path, s.source_path) IN ({marks}))
-                     WHERE n <= {per_session} ORDER BY n"
+                     WHERE n > {start} AND n <= {end} ORDER BY n"
                 );
                 let mut by_key: HashMap<(&str, &str), usize> = HashMap::with_capacity(chunk.len());
                 for &i in chunk {
@@ -3320,14 +3346,6 @@ pub fn release_idle_connection() {
     release_idle_connection_in(&INDEX_LIFETIME, &INDEX, &RUNNING);
 }
 
-/// 以 GUI 的写入权打开一次索引（必要时持租约建库、迁移、修复），再关掉空闲的常驻连接。
-/// 库文件或 `index_state` 还不存在、GUI 的心跳没处可写时调用。
-pub(super) fn prepare_index() -> Result<(), IndexError> {
-    with_open_index(&INDEX, &index_path(), APP_ACCESS, || Ok(()), |_| Ok(()))?;
-    release_idle_connection();
-    Ok(())
-}
-
 fn release_idle_connection_in(
     lifetime: &RwLock<()>,
     slot: &Mutex<Option<SessionIndex>>,
@@ -3368,12 +3386,16 @@ fn check_index_format_at(path: &Path) -> Result<(), IndexError> {
 }
 
 /// 通知后台正文同步在退出前尽快让出写锁，并清除待重跑标记。
-pub(super) fn request_shutdown() {
+pub(crate) fn request_shutdown() {
     SHUTDOWN.store(true, Ordering::SeqCst);
     RERUN.store(false, Ordering::SeqCst);
 }
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn shutdown_requested() -> bool {
+    SHUTDOWN.load(Ordering::SeqCst)
+}
 
 /// 库内清空正文（关闭「搜索消息正文」时调用），见 [`clear_in`]
 pub fn clear() -> Result<(), IndexError> {
@@ -3394,7 +3416,7 @@ pub fn clear() -> Result<(), IndexError> {
 /// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`
 /// 与三组九张正文表（`message_*`、`tool_*`、`agent_*`）并删掉描述正文同步的 key
 /// （见 [`delete_content_sync_state`]）；
-/// `session_meta`、心跳和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
+/// `session_meta` 和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
 /// 失败只记日志。库文件不存在时什么也不做；格式版本更高时报 [`IndexError::Newer`]，不改动。
 /// 常驻写连接一并关掉（功能关闭后不再需要），同步进度复位。
 pub(super) fn clear_in(
@@ -3577,7 +3599,7 @@ pub fn try_search(
 /// 排序（1–2 字查询请求 bm25 时按最近活跃，实际排序见结果的 `rank`），命中带上元数据，
 /// 结果带出 `content_synced_at` 与 `content_skipped_sources`。`limit` 最大 [`DEFAULT_LIMIT`]。
 ///
-/// `access` 为调用方的写入权（见 `ownership::decide_write`）：有写入权时同 [`try_search`]，
+/// `access` 为调用方的写入权：有写入权时同 [`try_search`]，
 /// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
 /// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
 /// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
@@ -3786,7 +3808,7 @@ pub fn start_sync<F>(on_status: F) -> IndexStatus
 where
     F: Fn(IndexStatus) + Send + 'static,
 {
-    if !enabled() || SHUTDOWN.load(Ordering::SeqCst) {
+    if !enabled() || shutdown_requested() {
         return status();
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -3815,7 +3837,7 @@ fn background_sync_in(
     due: bool,
     spawn: impl FnOnce(),
 ) -> bool {
-    if SHUTDOWN.load(Ordering::SeqCst) || !(due || rerun.load(Ordering::SeqCst)) || !is_enabled() {
+    if shutdown_requested() || !(due || rerun.load(Ordering::SeqCst)) || !is_enabled() {
         return false;
     }
     if running
@@ -3879,11 +3901,9 @@ fn set_status(status: IndexStatus, on_status: &dyn Fn(IndexStatus)) {
 
 fn run_sync(on_status: &dyn Fn(IndexStatus)) -> SyncOutcome {
     let path = index_path();
-    // GUI 独占写入，不让出；非 GUI 进程在来源之间看到新鲜的心跳就让出
-    let interrupts = Interrupts::new(&path, !super::ownership::is_app(), None);
     run_leased(&index_lock::lock_path(&path), SYNC_LEASE_WAIT, || {
         // 格式版本更高时 sync_round 已记日志；GUI 这边没有别的可做
-        let _ = sync_round(on_status, &interrupts, super::scan_for_index);
+        let _ = sync_round(on_status, super::scan_for_index);
     })
 }
 
@@ -3913,15 +3933,13 @@ pub enum SyncEnd {
     /// 所有来源都处理过了（单个来源失败只跳过），并记下了 `content_synced_at` 与
     /// `content_skipped_sources`
     Completed,
-    /// 非 GUI 进程在来源之间看到了 GUI 的新鲜心跳，停下把写入交还 GUI
-    Yielded,
-    /// 到了调用方给的截止时间，在来源之间停下
-    TimedOut,
+    /// 应用正在退出，保留已完成的来源
+    Stopped,
     /// 「搜索消息正文」开关在同步途中被关掉了
     Disabled,
 }
 
-/// 一轮同步的结果。中途停下（让出、超时、开关关闭）时已写入的来源保留，
+/// 一轮同步的结果。中途停下时已写入的来源保留，
 /// `content_synced_at` 与 `content_skipped_sources` 不更新，下一轮按指纹接着做
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncReport {
@@ -3947,108 +3965,20 @@ enum SourceSync {
     Skipped,
 }
 
-/// 来源之间的停止原因
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Interrupt {
-    Yield,
-    Deadline,
-}
-
-/// 同步途中读 GUI 心跳的最短间隔（性能 spec「设计 4」，D105）
-const HEARTBEAT_READ_INTERVAL: Duration = Duration::from_millis(500);
-
-/// 一轮同步在来源之间做的检查：先看要不要把写入让给 GUI，再看截止时间。
-/// 正在处理的那个来源不会被打断。
-struct Interrupts {
-    path: PathBuf,
-    /// 本进程不是 GUI：GUI 的心跳新鲜时让出
-    yield_to_app: bool,
-    deadline: Option<Instant>,
-    /// 上次读心跳的时间
-    last_read: Cell<Option<Instant>>,
-    /// 时钟与读心跳，测试里替换
-    clock: Box<dyn Fn() -> Instant>,
-    heartbeat_is_fresh: Box<dyn Fn(&Path) -> bool>,
-}
-
-impl Interrupts {
-    fn new(path: &Path, yield_to_app: bool, deadline: Option<Instant>) -> Self {
-        Self {
-            path: path.to_path_buf(),
-            yield_to_app,
-            deadline,
-            last_read: Cell::new(None),
-            clock: Box::new(Instant::now),
-            heartbeat_is_fresh: Box::new(super::ownership::app_heartbeat_is_fresh),
-        }
-    }
-
-    /// 心跳最多每 [`HEARTBEAT_READ_INTERVAL`] 读一次，没到间隔时当作没有新鲜的心跳；
-    /// 截止时间每次都查。
-    fn check(&self) -> Option<Interrupt> {
-        if SHUTDOWN.load(Ordering::SeqCst) {
-            return Some(Interrupt::Deadline);
-        }
-        let now = (self.clock)();
-        if self.yield_to_app
-            && self
-                .last_read
-                .get()
-                .is_none_or(|at| now.duration_since(at) >= HEARTBEAT_READ_INTERVAL)
-        {
-            self.last_read.set(Some(now));
-            if (self.heartbeat_is_fresh)(&self.path) {
-                return Some(Interrupt::Yield);
-            }
-        }
-        if self.deadline.is_some_and(|deadline| now >= deadline) {
-            return Some(Interrupt::Deadline);
-        }
-        None
-    }
-}
-
-/// CLI 的正文同步入口。直接使用调用方写元数据快照时的扫描结果，不读取 GUI 的扫描缓存。调用方先经
-/// [`decide_write`](super::ownership::decide_write) 取得写入权，并在调用期间一直持有 `grant`，
-/// 这一轮直接共用它的租约。
-///
-/// 派发每个来源之前、每次写库之前检查一次：GUI 的心跳新鲜就让出（[`SyncEnd::Yielded`]），
-/// 过了 `deadline` 就停下（[`SyncEnd::TimedOut`]）；正在解析或写入的来源不会被打断。中途停下时
-/// 已写入的来源保留，已解析未写入的丢弃，`content_synced_at` 不更新。开关关闭时报
-/// [`IndexError::Disabled`]，格式版本更高时报 [`IndexError::Newer`]，本进程已有一轮同步在跑时报
-/// [`IndexError::Busy`]。
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub(super) fn sync_blocking(
-    _grant: &super::ownership::WriteGrant,
-    scan: super::SessionScan,
-    deadline: Option<Instant>,
-) -> Result<SyncReport, IndexError> {
-    if !enabled() {
-        return Err(IndexError::Disabled);
-    }
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err(IndexError::Busy);
-    }
-    let path = index_path();
-    let interrupts = Interrupts::new(&path, !super::ownership::is_app(), deadline);
-    let mut report = None;
-    // 租约已由 grant 持有，这里只是共用，不等待
-    let outcome = run_leased(&index_lock::lock_path(&path), Duration::ZERO, || {
-        report = Some(sync_round(&|_| {}, &interrupts, || scan));
-    });
-    RUNNING.store(false, Ordering::SeqCst);
+/// 测试用真实的应用索引器准备可读数据，CLI 本身没有写入入口。
+#[cfg(test)]
+pub(super) fn sync_fixture(scan: super::SessionScan) -> SyncReport {
+    let _lease = lease_for(&index_path(), APP_ACCESS).unwrap();
+    assert!(meta::record_snapshot(&scan).unwrap());
+    let report = sync_round(&|_| {}, || scan).unwrap();
     release_idle_connection();
-    match (outcome, report) {
-        (SyncOutcome::Completed, Some(report)) => report,
-        _ => Err(IndexError::Busy),
-    }
+    report
 }
 
 /// 一轮完整的正文同步；调用方必须持有写入租约。格式版本更高时什么也不做，报
 /// [`IndexError::Newer`]。
 fn sync_round(
     on_status: &dyn Fn(IndexStatus),
-    interrupts: &Interrupts,
     scan: impl FnOnce() -> super::SessionScan,
 ) -> Result<SyncReport, IndexError> {
     let path = index_path();
@@ -4078,7 +4008,7 @@ fn sync_round(
             check_source(provider_id, source_path, parent, stored, &mut revisions)
         },
         &mut write_source_rows,
-        &mut || interrupts.check(),
+        &mut shutdown_requested,
         &|status| set_status(status, on_status),
     );
     if !revision.is_current() && enabled() {
@@ -4234,7 +4164,7 @@ fn sync_round_in<'p>(
     limits: ParseLimits,
     check: &mut CheckOne<'_, 'p>,
     write: &mut WriteOne<'_>,
-    interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    interrupt: &mut dyn FnMut() -> bool,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
     // 扫描不完整的来源：全部来源减去本轮完整的；`scan` 下面会被部分消耗，先算好
@@ -4330,7 +4260,7 @@ fn sync_round_in<'p>(
 
     // 中途停下时尽快结束并释放租约：不整理，也不记同步完成时间与跳过数
     if end == SyncEnd::Completed {
-        let synced_at = super::ownership::now_ms();
+        let synced_at = meta::now_ms();
         let skipped_sources = i64::try_from(skipped).unwrap_or(i64::MAX);
         if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
             index.idempotent_write(|conn| {
@@ -4777,7 +4707,7 @@ fn sync_sources<'a, 'p>(
     is_enabled: &dyn Fn() -> bool,
     check: &mut CheckOne<'_, 'p>,
     writer: &mut SourceWriter<'a, '_>,
-    interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    interrupt: &mut dyn FnMut() -> bool,
     on_processed: &mut dyn FnMut(usize),
 ) -> (SyncEnd, Tally) {
     let workers = limits.workers.max(1);
@@ -4787,13 +4717,7 @@ fn sync_sources<'a, 'p>(
         if !is_enabled() {
             return Some(SyncEnd::Disabled);
         }
-        match interrupt()? {
-            Interrupt::Yield => {
-                log::info!("CC Switch 正在运行，会话正文同步让出写入");
-                Some(SyncEnd::Yielded)
-            }
-            Interrupt::Deadline => Some(SyncEnd::TimedOut),
-        }
+        interrupt().then_some(SyncEnd::Stopped)
     };
     let stopped = AtomicBool::new(false);
     let end = std::thread::scope(|scope| {
@@ -5446,15 +5370,12 @@ mod tests {
             ]
         );
         let long = "字".repeat(MAX_ROW_CHARS + 10);
-        let truncated = vec![SessionMessage::from_blocks(
+        let messages = vec![SessionMessage::from_blocks(
             "user",
             None,
-            vec![SessionBlock::text(long)],
+            vec![SessionBlock::text(long.clone())],
         )];
-        assert_eq!(
-            message_rows(&truncated)[0].text.chars().count(),
-            MAX_ROW_CHARS
-        );
+        assert_eq!(message_rows(&messages)[0].text, long);
     }
 
     #[test]
@@ -7167,7 +7088,7 @@ mod tests {
         )
     }
 
-    /// 写一份带正文、元数据、心跳与 content_synced_at 的索引，然后关闭
+    /// 写一份带正文、元数据、旧版心跳与 content_synced_at 的索引，然后关闭
     fn populated_index(path: &Path) {
         let mut index = SessionIndex::open(path).unwrap();
         index
@@ -8578,7 +8499,7 @@ mod tests {
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
         ids: &[&str],
-        interrupts: &Interrupts,
+        stop: &mut dyn FnMut() -> bool,
         mut after: impl FnMut(usize, &Connection),
     ) -> (SyncReport, Vec<String>) {
         let mut indexed = Vec::new();
@@ -8607,7 +8528,7 @@ mod tests {
                 after(count, conn);
                 Ok(())
             },
-            &mut || interrupts.check(),
+            stop,
         );
         (report, indexed)
     }
@@ -8621,7 +8542,7 @@ mod tests {
         ids: &[&str],
         check: &mut dyn FnMut(&str, &str) -> Checked<'p>,
         write: &mut WriteOne<'_>,
-        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+        interrupt: &mut dyn FnMut() -> bool,
     ) -> SyncReport {
         leased_round_scan(
             slot,
@@ -8641,7 +8562,7 @@ mod tests {
         scan: crate::session_manager::SessionScan,
         check: &mut dyn FnMut(&str, &str) -> Checked<'p>,
         write: &mut WriteOne<'_>,
-        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+        interrupt: &mut dyn FnMut() -> bool,
     ) -> SyncReport {
         leased_round_children(
             slot,
@@ -8666,7 +8587,7 @@ mod tests {
         children: crate::session_manager::children::ChildDiscovery,
         check: &mut CheckOne<'_, 'p>,
         write: &mut WriteOne<'_>,
-        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+        interrupt: &mut dyn FnMut() -> bool,
     ) -> SyncReport {
         leased_round_limited(
             slot,
@@ -8692,7 +8613,7 @@ mod tests {
         limits: ParseLimits,
         check: &mut CheckOne<'_, 'p>,
         write: &mut WriteOne<'_>,
-        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+        interrupt: &mut dyn FnMut() -> bool,
     ) -> SyncReport {
         let mut report = None;
         let lock = index_lock::lock_path(path);
@@ -8738,113 +8659,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_yields_between_sources_when_a_heartbeat_appears() {
-        if crate::config::sqlite_unsupported_in_temp_dir() {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(INDEX_FILE);
-        let slot = Mutex::new(None);
-        let ids = ["s1", "s2", "s3", "s4"];
-        let heartbeat = || super::super::ownership::now_ms();
-
-        // 非 GUI 的同步：处理第 2 个来源时 GUI 启动并写了心跳，处理完它就停下。
-        // 时钟每次检查前进一个读取间隔，使每次检查都读心跳
-        let mut interrupts = Interrupts::new(&path, true, None);
-        let now = Cell::new(Instant::now());
-        interrupts.clock = Box::new(move || {
-            now.set(now.get() + HEARTBEAT_READ_INTERVAL);
-            now.get()
-        });
-        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |n, conn| {
-            if n == 2 {
-                set_state(conn, "app_heartbeat_at", heartbeat());
-            }
-        });
-        assert_eq!(report.end, SyncEnd::Yielded);
-        assert_eq!((report.processed, report.changed, report.total), (2, 2, 4));
-        assert_eq!(indexed, ["/s1.jsonl", "/s2.jsonl"]);
-        // 已写入的来源保留，同步完成时间不更新
-        assert_eq!(indexed_sources_of(&path), ["/s1.jsonl", "/s2.jsonl"]);
-        assert_eq!(synced_at(&path), None);
-
-        // 心跳一直新鲜：非 GUI 的同步一个来源也不处理
-        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |_, _| {});
-        assert_eq!(report.end, SyncEnd::Yielded);
-        assert_eq!(report.processed, 0);
-        assert!(indexed.is_empty());
-
-        // GUI 自己的同步不看心跳：接着把剩下的做完，并记下完成时间
-        let before = heartbeat();
-        let gui = Interrupts::new(&path, false, None);
-        let (report, indexed) = leased_round(&slot, &path, &ids, &gui, |_, _| {});
-        assert_eq!(report.end, SyncEnd::Completed);
-        assert_eq!((report.processed, report.changed), (4, 2));
-        assert_eq!(indexed, ["/s3.jsonl", "/s4.jsonl"]);
-        assert!(synced_at(&path).is_some_and(|at| at >= before));
-    }
-
-    #[test]
-    fn heartbeat_reads_are_rate_limited() {
-        let start = Instant::now();
-        let now = std::rc::Rc::new(Cell::new(start));
-        let reads = std::rc::Rc::new(Cell::new(0));
-        let fresh = std::rc::Rc::new(Cell::new(false));
-        let interrupts = |yield_to_app, deadline| {
-            let mut interrupts = Interrupts::new(Path::new("unused"), yield_to_app, deadline);
-            let (now, reads, fresh) = (now.clone(), reads.clone(), fresh.clone());
-            interrupts.clock = Box::new(move || now.get());
-            interrupts.heartbeat_is_fresh = Box::new(move |_| {
-                reads.set(reads.get() + 1);
-                fresh.get()
-            });
-            interrupts
-        };
-        let at = |millis| now.set(start + Duration::from_millis(millis));
-
-        // 第一次检查一定读；500 ms 内不再读，其间出现的心跳也看不到
-        let cli = interrupts(true, None);
-        assert_eq!(cli.check(), None);
-        assert_eq!(reads.get(), 1);
-        fresh.set(true);
-        for millis in [0, 1, 250, 499] {
-            at(millis);
-            assert_eq!(cli.check(), None);
-        }
-        assert_eq!(reads.get(), 1);
-        // 满 500 ms 再读一次，间隔从这次读取起重新计
-        at(500);
-        assert_eq!(cli.check(), Some(Interrupt::Yield));
-        assert_eq!(reads.get(), 2);
-        at(999);
-        assert_eq!(cli.check(), None);
-        assert_eq!(reads.get(), 2);
-        at(1000);
-        assert_eq!(cli.check(), Some(Interrupt::Yield));
-        assert_eq!(reads.get(), 3);
-
-        // 截止时间每次检查都生效，不受读心跳的间隔限制
-        fresh.set(false);
-        at(0);
-        let timed = interrupts(true, Some(start + Duration::from_millis(100)));
-        assert_eq!(timed.check(), None);
-        at(100);
-        assert_eq!(timed.check(), Some(Interrupt::Deadline));
-        assert_eq!(timed.check(), Some(Interrupt::Deadline));
-        assert_eq!(reads.get(), 4);
-
-        // 本进程是 GUI：从不读心跳
-        fresh.set(true);
-        let gui = interrupts(false, None);
-        for millis in [0, 500, 5000] {
-            at(millis);
-            assert_eq!(gui.check(), None);
-        }
-        assert_eq!(reads.get(), 4);
-    }
-
-    #[test]
-    fn sync_with_deadline_stops_between_sources_and_keeps_progress() {
+    fn shutdown_between_sources_keeps_progress() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
@@ -8853,16 +8668,11 @@ mod tests {
         let slot = Mutex::new(None);
         let ids = ["s1", "s2", "s3", "s4"];
 
-        // 第一个来源处理得比截止时间还久：它本身不被打断，处理完就停下
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let interrupts = Interrupts::new(&path, true, Some(deadline));
-        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |n, _| {
-            if n == 1 {
-                std::thread::sleep(Duration::from_millis(700));
-            }
+        let stop = Cell::new(false);
+        let (report, indexed) = leased_round(&slot, &path, &ids, &mut || stop.get(), |_, _| {
+            stop.set(true)
         });
-        assert!(Instant::now() >= deadline);
-        assert_eq!(report.end, SyncEnd::TimedOut);
+        assert_eq!(report.end, SyncEnd::Stopped);
         assert_eq!((report.processed, report.changed, report.total), (1, 1, 4));
         assert_eq!(indexed, ["/s1.jsonl"]);
         assert_eq!(indexed_sources_of(&path), ["/s1.jsonl"]);
@@ -8873,12 +8683,11 @@ mod tests {
                 .hits
                 .len(),
             1,
-            "what was written before the deadline is searchable"
+            "what was written before shutdown is searchable"
         );
 
         // 下一轮接着做：已收录的来源按指纹跳过，只收录剩下的，完成后记下完成时间
-        let interrupts = Interrupts::new(&path, true, None);
-        let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |_, _| {});
+        let (report, indexed) = leased_round(&slot, &path, &ids, &mut || false, |_, _| {});
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!((report.processed, report.changed), (4, 3));
         assert_eq!(indexed, ["/s2.jsonl", "/s3.jsonl", "/s4.jsonl"]);
@@ -8931,7 +8740,7 @@ mod tests {
         // 第一轮：/outside.jsonl 不在 Codex 的会话目录下，来源校验不通过；
         // /unreadable.jsonl 读取失败。两者都跳过，其余照常收录，这一轮仍算完整结束
         let mut revisions = super::super::search_revision::SqliteRevisions::default();
-        let before = super::super::ownership::now_ms();
+        let before = super::meta::now_ms();
         let report = leased_round_with(
             &slot,
             &path,
@@ -8947,7 +8756,7 @@ mod tests {
                 _ => check_loaded(&slot, &path, provider_id, source_path, body_of),
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!(
@@ -8995,7 +8804,7 @@ mod tests {
                 check_loaded(&slot, &path, provider_id, source_path, body_of)
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!(
@@ -9100,7 +8909,7 @@ mod tests {
             scan_incomplete(&ids, &["pi", "claude"]),
             unchanged,
             write,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!(
@@ -9114,8 +8923,8 @@ mod tests {
             assert_eq!(search(access).incomplete_providers, ["claude", "pi"]);
         }
 
-        // 让出、超时、开关被关：不改这组 key
-        for stop in [Interrupt::Yield, Interrupt::Deadline] {
+        // 退出或关闭开关时不改这组 key。
+        {
             let mut checks = 0;
             leased_round_scan(
                 &slot,
@@ -9126,10 +8935,10 @@ mod tests {
                 write,
                 &mut || {
                     checks += 1;
-                    (checks > 1).then_some(stop)
+                    checks > 1
                 },
             );
-            assert_eq!(incomplete_keys_of(&path).len(), 2, "{stop:?}");
+            assert_eq!(incomplete_keys_of(&path).len(), 2);
         }
         let report = leased_round_scan(
             &slot,
@@ -9138,7 +8947,7 @@ mod tests {
             scan_incomplete(&ids, &[]),
             unchanged,
             write,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Disabled);
         assert_eq!(incomplete_keys_of(&path).len(), 2);
@@ -9151,7 +8960,7 @@ mod tests {
             scan_incomplete(&ids, &["pi"]),
             unchanged,
             write,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(
             incomplete_keys_of(&path),
@@ -9166,7 +8975,7 @@ mod tests {
             scan_incomplete(&ids, &[]),
             unchanged,
             write,
-            &mut || None,
+            &mut || false,
         );
         assert!(incomplete_keys_of(&path).is_empty());
         assert!(search(APP_ACCESS).incomplete_providers.is_empty());
@@ -9193,17 +9002,15 @@ mod tests {
                 check_loaded(&slot, &path, provider_id, source_path, body_of)
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!((report.end, report.skipped), (SyncEnd::Completed, 0));
         let synced = synced_at(&path).unwrap();
         assert_eq!(skipped_sources_of(&path), Some(0));
 
-        // 每个来源都被跳过、处理完 2 个后停下：让出与超时都不写跳过数和完成时间
-        for (stop, end) in [
-            (Interrupt::Yield, SyncEnd::Yielded),
-            (Interrupt::Deadline, SyncEnd::TimedOut),
-        ] {
+        // 每个来源都被跳过、处理完 2 个后停下：退出时不写跳过数和完成时间
+        {
+            let end = SyncEnd::Stopped;
             let mut checks = 0;
             let report = leased_round_with(
                 &slot,
@@ -9214,7 +9021,7 @@ mod tests {
                 &mut write_source_rows,
                 &mut || {
                     checks += 1;
-                    (checks > 2).then_some(stop)
+                    checks > 2
                 },
             );
             assert_eq!(report.end, end);
@@ -9235,7 +9042,7 @@ mod tests {
                 Checked::Skipped
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Disabled);
         assert_eq!((report.processed, report.skipped), (1, 1));
@@ -9397,7 +9204,7 @@ mod tests {
                         })
                     },
                     &mut write_source_rows,
-                    &mut || None,
+                    &mut || false,
                 );
                 reports.push(report);
             }
@@ -9499,7 +9306,7 @@ mod tests {
                 })
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
 
         assert_eq!(report.end, SyncEnd::Completed);
@@ -9531,10 +9338,8 @@ mod tests {
         }
         let ids = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
         let path_of = |id: &str| format!("/{id}.jsonl");
-        for (stop, end) in [
-            (Interrupt::Yield, SyncEnd::Yielded),
-            (Interrupt::Deadline, SyncEnd::TimedOut),
-        ] {
+        {
+            let end = SyncEnd::Stopped;
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(INDEX_FILE);
             let slot = Mutex::new(None);
@@ -9586,13 +9391,13 @@ mod tests {
                 },
                 &mut || {
                     if !stopping.load(Ordering::SeqCst) {
-                        return None;
+                        return false;
                     }
                     started_at_stop
                         .lock()
                         .unwrap()
                         .get_or_insert_with(|| started.lock().unwrap().len());
-                    Some(stop)
+                    true
                 },
             );
 
@@ -9631,8 +9436,7 @@ mod tests {
             assert_eq!(synced_at(&path), None, "{end:?}");
 
             // 下一轮按指纹接着做：s1 不动，其余都收录，记下完成时间
-            let gui = Interrupts::new(&path, false, None);
-            let (report, indexed) = leased_round(&slot, &path, &ids, &gui, |_, _| {});
+            let (report, indexed) = leased_round(&slot, &path, &ids, &mut || false, |_, _| {});
             assert_eq!(report.end, SyncEnd::Completed);
             assert_eq!((report.processed, report.changed), (8, 7));
             assert_eq!(indexed.len(), 7);
@@ -9655,7 +9459,7 @@ mod tests {
         limits: ParseLimits,
         ids: &[&str],
         write: &mut WriteOne<'_>,
-        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+        interrupt: &mut dyn FnMut() -> bool,
     ) -> SyncReport {
         leased_round_limited(
             slot,
@@ -9761,7 +9565,7 @@ mod tests {
                 }
                 Ok(())
             },
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 6, 6, 0));
         // 完整结束：标记删掉，参数改回，整理过（每张表一个段，没有空闲页）
@@ -9782,7 +9586,7 @@ mod tests {
                 assert_eq!(reader_view(), (None, NORMAL_MERGE_EVERYWHERE.to_vec()));
                 write_source_rows(conn, provider_id, source_path, fingerprint, rows)
             },
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 3, 2, 0));
         assert_eq!(reader_view(), (None, NORMAL_MERGE_EVERYWHERE.to_vec()));
@@ -9863,7 +9667,7 @@ mod tests {
                     seen.push(commits.load(Ordering::SeqCst));
                     write_source_rows(conn, provider_id, source_path, fingerprint, rows)
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_no_open_transaction(&slot);
             let first = seen[0];
@@ -9920,7 +9724,7 @@ mod tests {
                 })
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 2, 2, 0));
     }
@@ -9931,7 +9735,7 @@ mod tests {
             return;
         }
         let ids = ["s1", "s2", "s3", "s4", "s5", "s6"];
-        for end in [SyncEnd::Yielded, SyncEnd::TimedOut, SyncEnd::Disabled] {
+        for end in [SyncEnd::Stopped, SyncEnd::Disabled] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(INDEX_FILE);
             let slot = Mutex::new(None);
@@ -9953,11 +9757,7 @@ mod tests {
                     written.set(written.get() + 1);
                     write_source_rows(conn, provider_id, source_path, fingerprint, rows)
                 },
-                &mut || match end {
-                    SyncEnd::Yielded if written.get() == 3 => Some(Interrupt::Yield),
-                    SyncEnd::TimedOut if written.get() == 3 => Some(Interrupt::Deadline),
-                    _ => None,
-                },
+                &mut || end == SyncEnd::Stopped && written.get() == 3,
             );
             assert_eq!(counts_of(report), (end, 3, 3, 0));
             assert_no_open_transaction(&slot);
@@ -9992,7 +9792,7 @@ mod tests {
                     assert_eq!(indexed_sources_of(&path).len(), 3);
                     write_source_rows(conn, provider_id, source_path, fingerprint, rows)
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_eq!(writes, 3);
             assert_eq!(counts_of(report), (SyncEnd::Completed, 6, 3, 0));
@@ -10029,7 +9829,7 @@ mod tests {
                 }
                 Ok(())
             },
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 4, 3, 1));
         let writes: Vec<_> = writes.iter().map(|(s, n)| (s.as_str(), *n)).collect();
@@ -10066,7 +9866,7 @@ mod tests {
             ONE_BATCH,
             &ids,
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 4, 1, 0));
     }
@@ -10098,7 +9898,7 @@ mod tests {
                     }
                     Ok(())
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_no_open_transaction(&slot);
             let (counts, kept): (_, &[&str]) = if switched_off {
@@ -10147,7 +9947,7 @@ mod tests {
                     seen.push(indexed_sources_of(&path).len());
                     write_source_rows(conn, provider_id, source_path, fingerprint, rows)
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_eq!(seen, committed, "batch_bytes={batch_bytes}");
             assert_eq!(counts_of(report), (SyncEnd::Completed, 5, 5, 0));
@@ -10200,7 +10000,7 @@ mod tests {
                     }
                     Ok(())
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_no_open_transaction(&slot);
             assert_eq!(
@@ -10231,7 +10031,7 @@ mod tests {
                 ONE_BATCH,
                 &ids,
                 &mut write_source_rows,
-                &mut || None,
+                &mut || false,
             );
             assert_eq!(
                 counts_of(report),
@@ -10267,7 +10067,7 @@ mod tests {
                 assert_eq!(merge_settings(conn), NORMAL_MERGE_EVERYWHERE);
                 write_source_rows(conn, provider_id, source_path, fingerprint, rows)
             },
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 2, 1, 0));
         let conn = SessionIndex::open_reader(&path).unwrap().conn;
@@ -10355,7 +10155,7 @@ mod tests {
                     }
                     Ok(())
                 },
-                &mut || None,
+                &mut || false,
             );
             assert_eq!(counts_of(report), (SyncEnd::Completed, 3, 3, 0));
             // 它们执行完时，这一批已经整个提交了
@@ -10410,7 +10210,7 @@ mod tests {
                 _ => check_loaded(&slot, &path, provider_id, source_path, body_of),
             },
             &mut write_source_rows,
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!(
@@ -10593,7 +10393,7 @@ mod tests {
             &mut |conn, _, source_path, fingerprint, rows| {
                 write_recorded(conn, &mut writes, source_path, fingerprint, rows)
             },
-            &mut || None,
+            &mut || false,
         );
         (report, writes)
     }
@@ -10804,7 +10604,7 @@ mod tests {
             &mut |conn, _, source_path, fingerprint, rows| {
                 write_recorded(conn, &mut writes, source_path, fingerprint, rows)
             },
-            &mut || None,
+            &mut || false,
         );
         assert_eq!(report.end, SyncEnd::Completed);
         assert_eq!(
@@ -10869,7 +10669,7 @@ mod tests {
         assert!(!rerun.load(Ordering::SeqCst));
         assert_eq!(started, 1);
 
-        // 上一轮因取不到租约被推迟（留下了标记）：没到 10 分钟也在下一次心跳时重试
+        // 上一轮因取不到租约被推迟（留下了标记）：没到 10 分钟也在下一次检查时重试
         running.store(false, Ordering::SeqCst);
         rerun.store(true, Ordering::SeqCst);
         let mut started = 0;

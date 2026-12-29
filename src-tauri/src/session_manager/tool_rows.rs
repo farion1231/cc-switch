@@ -1,6 +1,6 @@
 //! 工具行：主会话里工具痕迹的收录与凭据遮盖（spec「设计 1」「设计 2」，D75、D76、D84）。
 //!
-//! 一条消息最多产出一条工具行，序号就是消息在转录里的下标（与正文行、`show` 的
+//! 一条消息最多产出一条工具行，序号就是消息在转录里的下标（与正文行、回读的
 //! `messageIndex` 一致）。工具行由消息里的这几种块各写一段，按出现顺序用换行连接：
 //!
 //! - `ToolCall`：`[<raw_name>] <title>`，有 `detail` 时后接 ` (<detail>)`；被截断的多行/长参数
@@ -357,7 +357,7 @@ static PASSWORD_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// 遮盖一段文字里的凭据（spec「设计 2」的表，加性能 spec「设计 5」的四类）：命中的值换成
-/// `[REDACTED]`，其余原样。没有命中或全部被放过时不分配。工具行入库前与 `show --tools` 都用它。
+/// `[REDACTED]`，其余原样。没有命中或全部被放过时不分配。工具行入库前与回读时都用它。
 pub fn redact(text: &str) -> Cow<'_, str> {
     if text.is_empty() {
         return Cow::Borrowed(text);

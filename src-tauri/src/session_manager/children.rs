@@ -2,7 +2,7 @@
 //!
 //! 子来源是父会话的一部分：它在正文索引里有自己的一行（`indexed_sources` 带
 //! `parent_path` 与 `agent`），但不进会话列表、不进 `session_meta`。发现只在正文同步
-//! （[`discover`]）与 `show --agent`（[`transcript_path`]）时做，列表扫描不变。
+//! （[`discover`]）与回读命中（[`TranscriptPaths::resolve`]）时做，列表扫描不变。
 //!
 //! 两个入口都按来源分发：[`discover`] 一次拿到一轮扫描的全部会话，因为有的来源（Codex）
 //! 要遍历一次会话目录才能得出全部父子关系，不能逐个父会话去问。
@@ -21,7 +21,7 @@ pub(crate) struct ChildSource {
     pub source_path: String,
     /// 父会话的 `source_path`
     pub parent_path: String,
-    /// 给 `show --agent` 用的不透明标识，调用方原样传回 [`transcript_path`]
+    /// 回读子转录的不透明标识，调用方原样传回 [`TranscriptPaths::resolve`]
     pub agent: String,
 }
 
@@ -43,22 +43,31 @@ pub(crate) fn discover(sessions: &[SessionMeta]) -> ChildDiscovery {
     found
 }
 
-/// `(provider_id, 父会话的 source_path, agent)` 对应的转录路径；找不到（含 `agent` 不合法、
-/// 来源不支持子来源）时为 `None`。返回的路径与 [`discover`] 给出的 `source_path` 同形，
-/// 读取前仍要经来源校验。
+/// 一次查询内复用目录枚举结果，不缓存文件归属或校验结果。
+#[derive(Default)]
 #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub(crate) fn transcript_path(
-    provider_id: &str,
-    parent_path: &str,
-    agent: &str,
-) -> Option<PathBuf> {
-    // Codex 要打开父文件读线程关系。先校验父来源，并沿用压缩、解压后的同名文件回退。
-    let parent = super::content::validate_source(provider_id, parent_path).ok()?;
-    match provider_id {
-        // 保留目录链接下的原始路径，子文件还要独立校验归属。
-        "claude" => claude::subagent_transcript_path(Path::new(parent_path), agent),
-        "codex" => codex::subagent_rollout_path(Path::new(&parent.load_path()), agent),
-        _ => None,
+pub(crate) struct TranscriptPaths {
+    codex_files: std::cell::OnceCell<Vec<PathBuf>>,
+}
+
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
+impl TranscriptPaths {
+    /// `(provider_id, 父会话的 source_path, agent)` 对应的转录路径；找不到（含 `agent` 不合法、
+    /// 来源不支持子来源）时为 `None`。返回的路径与 [`discover`] 给出的 `source_path` 同形，
+    /// 读取前仍要经来源校验。
+    pub fn resolve(&self, provider_id: &str, parent_path: &str, agent: &str) -> Option<PathBuf> {
+        // Codex 要打开父文件读线程关系。先校验父来源，并沿用压缩、解压后的同名文件回退。
+        let parent = super::content::validate_source(provider_id, parent_path).ok()?;
+        match provider_id {
+            // 保留目录链接下的原始路径，子文件还要独立校验归属。
+            "claude" => claude::subagent_transcript_path(Path::new(parent_path), agent),
+            "codex" => codex::subagent_rollout_path(
+                Path::new(&parent.load_path()),
+                agent,
+                &self.codex_files,
+            ),
+            _ => None,
+        }
     }
 }
 

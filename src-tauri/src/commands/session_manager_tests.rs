@@ -156,19 +156,20 @@ fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
     assert_eq!(by_key(&persisted), by_key(&scanned));
 
     // 格式版本更高的库：报错（前端不显示占位），且读取不改动库文件
+    let newer = session_manager::search::INDEX_VERSION + 1;
     rusqlite::Connection::open(&index)
         .unwrap()
-        .pragma_update(None, "user_version", 8)
+        .pragma_update(None, "user_version", newer)
         .unwrap();
     let before = std::fs::read(&index).unwrap();
     let error = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap_err();
-    assert!(error.contains('8'), "{error}");
+    assert!(error.contains(&newer.to_string()), "{error}");
     assert_eq!(std::fs::read(&index).unwrap(), before);
 
     // 高版本库上调用 check_index_format 返回 Newer，clear_session_index 友好返回 Ok(false) 不报错
     assert!(matches!(
         session_manager::search::check_index_format(),
-        Err(session_manager::search::IndexError::Newer { found: 8, .. })
+        Err(session_manager::search::IndexError::Newer { found, .. }) if found == newer
     ));
     let cleared = tauri::async_runtime::block_on(clear_session_index()).unwrap();
     assert!(!cleared);

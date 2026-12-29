@@ -377,7 +377,7 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
 //
 // 子代理转录放在会话文件旁的 `<会话id>/subagents/` 下（工作流里的在
 // `subagents/workflows/<wf>/`），文件名 `agent-*.jsonl`。它们不进会话列表（见
-// `is_agent_session`），只在正文同步与 `show --agent` 时作为父会话的「子来源」被找出来。
+// `is_agent_session`），只在正文同步与回读命中时作为父会话的「子来源」被找出来。
 
 /// 会话文件旁的子代理目录：`<会话文件去扩展名>/subagents`
 fn subagents_dir(session_path: &Path) -> PathBuf {
@@ -2819,7 +2819,8 @@ mod tests {
         assert!(subagent_transcripts(&root.join("proj").join("x.jsonl"), &mut plain).is_empty());
         assert!(!plain.incomplete);
 
-        // show --agent 用的入口：agent 原样传回得到同一个路径；不在 subagents/ 之下的拒绝
+        // 子转录回读入口：agent 原样传回得到同一个路径；不在 subagents/ 之下的拒绝
+        let transcripts = children::TranscriptPaths::default();
         for (agent, expected) in [
             ("agent-a", Some(agent_a.clone())),
             ("workflows/wf/agent-b", Some(agent_b.clone())),
@@ -2837,17 +2838,17 @@ mod tests {
             ("../../../../etc/agent-a", None),
         ] {
             assert_eq!(
-                children::transcript_path("claude", &parent, agent),
+                transcripts.resolve("claude", &parent, agent),
                 expected,
                 "agent {agent:?}"
             );
         }
         assert_eq!(
-            children::transcript_path("claude", orphan.to_str().unwrap(), "agent-c"),
+            transcripts.resolve("claude", orphan.to_str().unwrap(), "agent-c"),
             None,
             "the parent session file must exist"
         );
-        assert_eq!(children::transcript_path("pi", &parent, "agent-a"), None);
+        assert_eq!(transcripts.resolve("pi", &parent, "agent-a"), None);
     }
 
     #[test]

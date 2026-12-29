@@ -1,7 +1,7 @@
 //! 会话列表元数据的持久化（spec「设计 3」，决策 D7–D9）。
 //!
 //! 每次完整扫描结束后，把扫描到的 [`SessionMeta`] 写进索引库的 `session_meta` 表（快照），
-//! 供 GUI 冷启动先显示上次的列表、CLI 直接读取。这张表只是缓存，不是真源：
+//! 供 GUI 冷启动显示上次的列表和 CLI 读取命中元数据。这张表只是缓存，不是真源：
 //!
 //! - 不受「搜索消息正文」开关约束：开关关闭时照常建库、写入、读取；清空正文不动它
 //! - 写快照是一个幂等的整事务，BUSY 时整体重试；GUI 写快照不取写入租约
@@ -11,7 +11,7 @@
 //! - 更新已有行时只更新本程序认识的列（冲突时更新），不认识的列保持原值
 //! - 格式版本更高的库不读不写，返回 [`IndexError::Newer`]，由调用方回退到真实扫描
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
@@ -58,7 +58,7 @@ pub struct MetaFilter {
 
 /// 读到的持久化列表
 #[derive(Debug, Clone, Default)]
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct MetaList {
     /// 按活跃时间降序（`last_active_at`，取不到用 `created_at`，都没有的排最后），截断到 `limit`
     pub sessions: Vec<SessionMeta>,
@@ -70,7 +70,7 @@ pub struct MetaList {
     pub scanned_at: Option<i64>,
 }
 
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
+#[cfg(test)]
 impl MetaList {
     /// 这一页之后还有记录
     pub fn truncated(&self) -> bool {
@@ -193,41 +193,17 @@ pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaL
     })
 }
 
-/// `session_meta` 里记录数大于 1 的 `(provider_id, session_id)` 及其记录数（整张表计，
-/// 不接受过滤条件）。只读连接，规则同 [`read_sessions`]：库或表不存在返回空，
-/// 格式版本更高返回 [`IndexError::Newer`]。
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub fn read_session_id_groups() -> Result<HashMap<(String, String), usize>, IndexError> {
-    read_session_id_groups_at(&search::index_path())
-}
-
-/// [`read_session_id_groups`] 的实现，路径可替换
-pub(super) fn read_session_id_groups_at(
-    path: &Path,
-) -> Result<HashMap<(String, String), usize>, IndexError> {
-    let _lifetime = INDEX_LIFETIME
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let conn = SessionIndex::open_reader(path)?.conn;
-    search::refuse_newer(search::format_version(&conn)?)?;
-    if !schema::table_exists(&conn, "session_meta")? {
-        return Ok(HashMap::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT provider_id, session_id, COUNT(*) FROM session_meta
-         GROUP BY provider_id, session_id HAVING COUNT(*) > 1",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        let count: i64 = row.get(2)?;
-        Ok((
-            (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
-            usize::try_from(count).unwrap_or(0),
-        ))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+/// 只点查本页命中的同 id 组。复用检索的读快照与复合主键，不另开连接扫描全表。
+#[cfg(any(test, feature = "sessions-cli"))]
+pub(super) fn session_record_count(
+    conn: &Connection,
+    provider: &str,
+    session: &str,
+) -> rusqlite::Result<usize> {
+    conn.prepare_cached(
+        "SELECT COUNT(*) FROM session_meta WHERE provider_id = ?1 AND session_id = ?2",
+    )?
+    .query_row(params![provider, session], |row| row.get(0))
 }
 
 /// 把过滤条件拼成 WHERE 子句与按序号绑定的参数（`?1`、`?2`…）
@@ -321,7 +297,7 @@ fn forget_session_in(
 /// 失败只记日志，不影响扫描结果的返回。正文同步自己触发的扫描走这里（它本来就在后台线程里）；
 /// GUI 的列表读取走 [`APP_SNAPSHOTS`]，不等快照。
 pub(super) fn record_app_snapshot(scan: &SessionScan) {
-    if let Err(error) = record_snapshot(scan, APP_ACCESS) {
+    if let Err(error) = record_snapshot(scan) {
         log::warn!("写入会话列表元数据快照失败: {error}");
     }
 }
@@ -331,7 +307,7 @@ pub(super) fn record_app_snapshot(scan: &SessionScan) {
 /// 有同步在跑或有读者时跳过，不等待）。
 pub(super) static APP_SNAPSHOTS: LazyLock<Arc<SnapshotWriter>> = LazyLock::new(|| {
     Arc::new(SnapshotWriter::new(
-        |scan| record_snapshot(scan, APP_ACCESS).map(|_| ()),
+        |scan| record_snapshot(scan).map(|_| ()),
         search::enabled,
         search::release_idle_connection,
     ))
@@ -467,13 +443,12 @@ impl Drop for PanicExit<'_> {
 /// 把一次扫描的结果写成元数据快照，不依赖正文搜索开关。
 /// 没有写入权、扫描已过期或来源已停用时返回 `Ok(false)`。
 /// 写入成功返回 `Ok(true)`。失败时由调用方决定怎么报，扫描结果照常可用。
-// GUI 走 record_app_snapshot；CLI 按写入判定传入自己的写入权
-pub(crate) fn record_snapshot(scan: &SessionScan, access: Access) -> Result<bool, IndexError> {
+pub(super) fn record_snapshot(scan: &SessionScan) -> Result<bool, IndexError> {
     // 后台快照还会逐个读取文件指纹，不能沿用扫描开始时的应用开关。
     if !scan.providers_still_enabled() {
         return Ok(false);
     }
-    record_snapshot_in(&INDEX, &search::index_path(), scan, access, now_ms())
+    record_snapshot_in(&INDEX, &search::index_path(), scan, APP_ACCESS, now_ms())
 }
 
 /// [`record_snapshot`] 的实现，索引槽、路径、写入时间可替换（测试用）。
@@ -630,7 +605,7 @@ fn write_snapshot(
     Ok(())
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -1063,8 +1038,6 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
-        // 库不存在
-        assert!(read_session_id_groups_at(&path).unwrap().is_empty());
         let slot = Mutex::new(None);
         snapshot(
             &slot,
@@ -1081,14 +1054,11 @@ mod tests {
             &[],
             1,
         );
-        let groups = read_session_id_groups_at(&path).unwrap();
-        assert_eq!(groups.get(&pair("codex", "dup")), Some(&3));
-        assert_eq!(groups.get(&pair("claude", "dup")), Some(&2));
-        assert_eq!(groups.len(), 2);
-
-        // 表不存在
-        raw(&path).execute_batch("DROP TABLE session_meta").unwrap();
-        assert!(read_session_id_groups_at(&path).unwrap().is_empty());
+        let conn = raw(&path);
+        assert_eq!(session_record_count(&conn, "codex", "dup").unwrap(), 3);
+        assert_eq!(session_record_count(&conn, "claude", "dup").unwrap(), 2);
+        assert_eq!(session_record_count(&conn, "codex", "solo1").unwrap(), 1);
+        assert_eq!(session_record_count(&conn, "codex", "absent").unwrap(), 0);
     }
 
     #[test]
