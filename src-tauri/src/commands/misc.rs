@@ -1314,7 +1314,11 @@ static MANAGER_BIN_REFRESH_LOCK: LazyLock<std::sync::Mutex<()>> =
 
 pub(super) fn invalidate_manager_bin_cache() {
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
-        cache.clear();
+        // 只标过期、保留旧路径：批量更新排队中的下一个工具会在回填前再次枚举安装，
+        // 兜底扫描也直接读这份缓存，清空会让自定义 prefix 安装短暂失联。
+        for entry in cache.values_mut() {
+            entry.ttl = std::time::Duration::ZERO;
+        }
     }
 }
 
@@ -1399,7 +1403,7 @@ fn refresh_manager_bins_locked(method: Option<InstallMethod>) {
     let checked = std::time::Instant::now();
     let discovery = discover_manager_bins(&queries);
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
-        // 在写锁内复核代数，防止失效前的在途查询在 cache.clear() 后回填旧目录。
+        // 在写锁内复核代数，防止失效前的在途查询在缓存失效后回填旧目录。
         if host_env_generation() != discovery.observed_gen {
             return;
         }
@@ -3145,8 +3149,8 @@ async fn tool_installation_reports(
     let mut reports: Vec<ToolInstallationReport> = {
         let _permit = local_probe_semaphore().acquire().await.ok();
         tokio::task::spawn_blocking(move || {
-            // 诊断与更新复查也可能在清空 MANAGER_BIN_CACHE 后运行；缓存未过期时
-            // refresh_manager_bins(None) 会直接返回，清空/过期后则重新填充自定义全局目录。
+            // 诊断与更新复查也可能在 MANAGER_BIN_CACHE 标记过期后运行；缓存未过期时
+            // refresh_manager_bins(None) 会直接返回，过期或缺失后则重新填充自定义全局目录。
             refresh_manager_bins(
                 if matches!(
                     install_method,
@@ -5576,6 +5580,44 @@ mod tests {
                 .unwrap();
             assert!(output.status.success(), "mode={mode} failed: {output:?}");
             assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn invalidate_manager_bin_cache_marks_entries_stale_without_dropping_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom_bin = dir.path().join("bin");
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        let previous = MANAGER_BIN_CACHE.lock().unwrap().insert(
+            "npm-prefix",
+            ManagerBinEntry {
+                started: std::time::Instant::now(),
+                published: std::time::Instant::now(),
+                ttl: MANAGER_BIN_CACHE_TTL,
+                path: Some(custom_bin.clone()),
+            },
+        );
+
+        invalidate_manager_bin_cache();
+
+        assert!(manager_bin_paths().contains(&custom_bin));
+        let ttl = MANAGER_BIN_CACHE
+            .lock()
+            .unwrap()
+            .get("npm-prefix")
+            .unwrap()
+            .ttl;
+        assert_eq!(ttl, std::time::Duration::ZERO);
+
+        let mut cache = MANAGER_BIN_CACHE.lock().unwrap();
+        match previous {
+            Some(entry) => {
+                cache.insert("npm-prefix", entry);
+            }
+            None => {
+                cache.remove("npm-prefix");
+            }
         }
     }
 
