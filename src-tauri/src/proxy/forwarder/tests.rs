@@ -6959,6 +6959,7 @@ mod request_compression {
                 compress,
                 &upstream.url,
                 "upstream",
+                None,
                 &http::Method::POST,
                 headers,
                 &Extensions::new(),
