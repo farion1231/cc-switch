@@ -700,6 +700,52 @@ fn quota_package_details_follow_summary_plans() {
 }
 
 #[test]
+fn quota_expiries_only_count_packages_in_summary() {
+    use crate::services::workbuddy_account::quota::{parse_package_expiries, WorkBuddyCreditExpiry};
+    // 2026-12-29 00:00:00 +08:00
+    let now = 1_798_473_600_000;
+    let expires_at = 1_798_732_799_000; // 2026-12-31 23:59:59 +08:00
+    let summary = br#"{"code":0,"data":{"Packages":[
+        {"PackageCode":"TCACA_code_007_nzdH5h4Nl0","CycleRemainCapacity":"100"},
+        {"PackageCode":"TCACA_code_028_NtpWi0jzXs","CycleRemainCapacity":"127.57"},
+        {"PackageCode":"TCACA_code_030_BjSt89qTvr","CycleRemainCapacity":"88"}
+    ]}}"#;
+    // 明细接口多带回一个升级前体验版的残留包（500 积分，12-31 到期），汇总里没有它
+    let detail = json!({
+        "code": 0,
+        "data": {
+            "Accounts": [
+                {
+                    "ResourceId": "r-current",
+                    "PackageCode": "TCACA_code_007_nzdH5h4Nl0",
+                    "CapacityType": 1,
+                    "CycleCapacityRemainPrecise": "100",
+                    "DeductionEndTime": expires_at,
+                    "CycleEndTime": "2026-12-31 23:59:59",
+                },
+                {
+                    "ResourceId": "r-old-trial",
+                    "PackageCode": "TCACA_code_008_cfWoLwvjU4",
+                    "CapacityType": 4,
+                    "CycleCapacityRemainPrecise": "500",
+                    "DeductionEndTime": 2_054_864_603_000_i64,
+                    "CycleEndTime": "2026-12-31 23:59:59",
+                },
+            ],
+        },
+    });
+    let bodies = [serde_json::to_vec(&detail).unwrap()];
+    let expiries = parse_package_expiries(&bodies, summary, now).expect("parses");
+    assert_eq!(
+        expiries,
+        vec![WorkBuddyCreditExpiry {
+            credits: 100.0,
+            expires_at: Some(expires_at),
+        }]
+    );
+}
+
+#[test]
 fn quota_credentials_and_expiry() {
     let raw = r#"{"auth":{"accessToken":"t","domain":"www.codebuddy.cn","expiresAt":2000,"refreshExpiresAt":5000},
         "account":{"uid":"u1","enterpriseId":" "}}"#;

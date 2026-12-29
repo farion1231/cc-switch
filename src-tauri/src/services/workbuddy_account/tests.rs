@@ -1094,6 +1094,7 @@ fn parses_package_expiries_like_workbuddy_does() {
                 {
                     // 一次性积分包：剩余看总容量那组字段；只有 ExpiredTime，且远在十年后 → 不会过期
                     "ResourceId": "r-pack",
+                    "PackageCode": "TCACA_code_009_0XmEQc2xOf",
                     "CapacitySizePrecise": "300",
                     "CapacityRemainPrecise": "120.5",
                     "CycleCapacityRemainPrecise": "999",
@@ -1108,7 +1109,16 @@ fn parses_package_expiries_like_workbuddy_does() {
         serde_json::to_vec(&free).unwrap(),
         serde_json::to_vec(&paid).unwrap(),
     ];
-    let expiries = quota::parse_packages(&bodies, now).expect("parses");
+    let summary = serde_json::to_vec(&json!({
+        "code": 0,
+        "data": {"Packages": [
+            {"PackageCode": "TCACA_code_030_BjSt89qTvr"},
+            {"PackageCode": "TCACA_code_008_cfWoLwvjU4"},
+            {"PackageCode": "TCACA_code_009_0XmEQc2xOf"},
+        ]}
+    }))
+    .unwrap();
+    let expiries = quota::parse_package_expiries(&bodies, &summary, now).expect("parses");
     let expiry = |credits, expires_at| quota::WorkBuddyCreditExpiry {
         credits,
         expires_at,
@@ -1124,7 +1134,12 @@ fn parses_package_expiries_like_workbuddy_does() {
     );
 
     let refused = json!({"code": 11001, "data": null});
-    assert!(quota::parse_packages(&[serde_json::to_vec(&refused).unwrap()], now).is_err());
+    assert!(quota::parse_package_expiries(
+        &[serde_json::to_vec(&refused).unwrap()],
+        &summary,
+        now
+    )
+    .is_err());
 }
 
 /// 已知答案：和 WorkBuddy 自带的 `workbuddy_ipc` 客户端算法逐字节一致（同一算法对真实 WorkBuddy 握手通过）。
@@ -1310,12 +1325,23 @@ mod wbipc {
     fn free_packages() -> Value {
         json!({
             "code": 0,
-            "data": {"Accounts": [{
-                "ResourceId": "r-1",
-                "CycleEndTime": "2026-11-30 23:59:59",
-                "DeductionEndTime": 2_054_864_603_000_i64,
-                "CycleCapacityRemainPrecise": "40",
-            }]}
+            "data": {"Accounts": [
+                {
+                    "ResourceId": "r-1",
+                    "PackageCode": "TCACA_code_008_cfWoLwvjU4",
+                    "CycleEndTime": "2026-11-30 23:59:59",
+                    "DeductionEndTime": 2_054_864_603_000_i64,
+                    "CycleCapacityRemainPrecise": "40",
+                },
+                {
+                    // 汇总里没有的旧套餐残留，不该出现在到期列表
+                    "ResourceId": "r-old",
+                    "PackageCode": "TCACA_code_030_BjSt89qTvr",
+                    "CycleEndTime": "2026-12-31 23:59:59",
+                    "DeductionEndTime": 2_054_864_603_000_i64,
+                    "CycleCapacityRemainPrecise": "500",
+                },
+            ]}
         })
     }
 

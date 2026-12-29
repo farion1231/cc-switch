@@ -411,7 +411,7 @@ async fn fetch_expiries(
             }
         }
     }
-    parse_package_expiries(&bodies, chrono::Utc::now().timestamp_millis())
+    parse_package_expiries(&bodies, summary, chrono::Utc::now().timestamp_millis())
         .map_err(|error| log::warn!("[CodebuddyAccount] 积分到期时间认不出: {error}"))
         .ok()
 }
