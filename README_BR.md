@@ -91,7 +91,7 @@ A plataforma também oferece simultaneidade de nível empresarial, console admin
 
 <tr>
 <td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
-<td>Agradecemos à LAYSO AI por patrocinar este projeto! A LAYSO AI é um provedor de API de IA altamente estável e econômico que suporta mais de 100 modelos de IA populares, incluindo Claude Code, Codex, Gemini, DeepSeek, Kimi e GLM. O GPT começa com multiplicador de 0,025x, os modelos chineses começam em 25% do preço oficial e o contexto do GPT não tem cobrança extra de 2x. Linhas dedicadas empresariais, roteamento inteligente e faturamento também estão disponíveis. A LAYSO AI oferece um benefício exclusivo para usuários do CC Switch: cadastre-se por <a href="https://www.layso.ai/?aff=ccswitch">este link</a> e insira o código promocional <strong>"ccswitch"</strong> ao pagar sua primeira recarga para ganhar 10% de desconto!</td>
+<td>Agradecemos à LAYSO AI por patrocinar este projeto! A LAYSO AI é um provedor de API de IA altamente estável e econômico que suporta mais de 100 modelos de IA populares, incluindo Claude Code, Codex, Gemini, DeepSeek, Kimi e GLM. O GPT começa com multiplicador de 0,025x, os modelos chineses começam em 25% do preço oficial e o contexto do GPT não tem cobrança extra de 2x. Linhas dedicadas empresariais, roteamento inteligente e faturamento também estão disponíveis. A LAYSO AI oferece um benefício exclusivo para usuários do CC Switch: cadastre-se por <a href="https://www.layso.ai/?aff=ccswitch">este link</a> e insira o código promocional <strong>"ccswitch"</strong> ao pagar sua primeira recarga: novos usuários ganham 10% de desconto!</td>
 </tr>
 
 <tr>
