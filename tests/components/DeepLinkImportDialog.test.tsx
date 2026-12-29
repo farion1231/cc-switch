@@ -1120,3 +1120,85 @@ it("previews agy model and masks its key before confirmation", async () => {
   expect(screen.queryByText("secret-agy-key")).not.toBeInTheDocument();
   expect(screen.getAllByText("secr************").length).toBeGreaterThan(0);
 });
+
+it("lists every model an agy link imports with its thinking levels", async () => {
+  server.use(
+    http.post(
+      "http://tauri.local/merge_deeplink_config",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          request: Record<string, unknown>;
+        };
+        return HttpResponse.json({ ...body.request, model: "gemini-4-neon" });
+      },
+    ),
+  );
+  render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+  act(() => {
+    deliverDeepLink({
+      version: "v1",
+      resource: "provider",
+      app: "agy",
+      name: "Agy fixture",
+      endpoint: "https://relay.example",
+      apiKey: "secret-agy-key",
+      config: btoa(
+        JSON.stringify({
+          gateway: {
+            models: ["gemini-4-neon", "deepseek-v4"],
+            modelOptions: { "deepseek-v4": { effortVariants: ["high"] } },
+          },
+        }),
+      ),
+    });
+  });
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "gemini-4-neonprovider.form.agy.effortVariants: low / medium / high / xhigh",
+    "deepseek-v4provider.form.agy.effortVariants: high",
+  ]);
+});
+
+it("lists every model a codex link imports via modelCatalog", async () => {
+  server.use(
+    http.post(
+      "http://tauri.local/merge_deeplink_config",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          request: Record<string, unknown>;
+        };
+        return HttpResponse.json({ ...body.request, model: "glm-5.3" });
+      },
+    ),
+  );
+  render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+  act(() => {
+    deliverDeepLink({
+      version: "v1",
+      resource: "provider",
+      app: "codex",
+      name: "Codex fixture",
+      endpoint: "https://relay.example/v1",
+      apiKey: "secret-codex-key",
+      config: btoa(
+        JSON.stringify({
+          modelCatalog: {
+            models: [
+              {
+                model: "glm-5.3",
+                displayName: "GLM-5.3",
+                reasoningLevels: ["low", "high"],
+              },
+              { model: "deepseek-v4-pro" },
+            ],
+          },
+        }),
+      ),
+    });
+  });
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "glm-5.3GLM-5.3codexConfig.catalogColumnReasoning: low / high",
+    "deepseek-v4-pro",
+  ]);
+});

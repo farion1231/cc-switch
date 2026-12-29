@@ -57,6 +57,28 @@ const PRICE_FIELDS = [
 ] as const;
 
 describe("PricingEditModal", () => {
+  it("keeps manual editing available and waits for a catalog before showing import", () => {
+    const { rerender } = render(
+      <PricingEditModal open model={model} onClose={() => {}} isNew />,
+    );
+    expect(screen.getByLabelText("模型 ID")).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /导入/ }),
+    ).not.toBeInTheDocument();
+    rerender(
+      <PricingEditModal
+        open
+        model={model}
+        onClose={() => {}}
+        isNew
+        source="modelinfo.dev"
+      />,
+    );
+    expect(
+      screen.getByText("从 modelinfo.dev 导入", { selector: "button" }),
+    ).toBeEnabled();
+  });
+
   it("all price inputs have step=0.0001", () => {
     render(<PricingEditModal open model={model} onClose={() => {}} />);
 
@@ -90,5 +112,24 @@ describe("PricingEditModal", () => {
 
     fireEvent.change(cacheReadInput, { target: { value: "0.0015" } });
     expect(cacheReadInput.value).toBe("0.0015");
+  });
+
+  it("focuses displayName when modelId is pre-filled in add mode and modelId when empty", () => {
+    const { unmount } = render(
+      <PricingEditModal open model={model} onClose={() => {}} isNew />,
+    );
+    expect(screen.getByLabelText("模型 ID")).toHaveValue("deepseek-v4");
+    expect(screen.getByLabelText("显示名称")).toHaveFocus();
+    unmount();
+
+    render(
+      <PricingEditModal
+        open
+        model={{ ...model, modelId: "", displayName: "" }}
+        onClose={() => {}}
+        isNew
+      />,
+    );
+    expect(screen.getByLabelText("模型 ID")).toHaveFocus();
   });
 });

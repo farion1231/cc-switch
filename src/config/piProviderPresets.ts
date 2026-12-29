@@ -120,21 +120,15 @@ const kimiModels = (): PiPresetModel[] => [
     }),
     compat: { ...KIMI_K3_COMPAT },
   },
-  piModel("moonshotai/kimi-k2.7-code", {
-    id: "kimi-k2.7-code",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.7-code-highspeed", {
-    id: "kimi-k2.7-code-highspeed",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.6", { id: "kimi-k2.6" }),
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；思考档位的传法官方
+    // 没写 Anthropic 接口，其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
@@ -150,8 +144,8 @@ const packyCodeModels = (): PiPresetModel[] => [
 ];
 
 const apiNebulaModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
   }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
 ];
@@ -166,17 +160,17 @@ const aiCodeMirrorModels = (): PiPresetModel[] => [
 ];
 
 const stringAiModels = (): PiPresetModel[] => [
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
+  }),
   piModel("openai/gpt-6-astra", {
     id: "gpt-6-astra",
-  }),
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
   }),
 ];
 
 const fennoAiModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", {
-    id: "gpt-6.1-sol",
+  piModel("openai/gpt-6.2-sol", {
+    id: "gpt-6.2-sol",
   }),
 ];
 
@@ -231,18 +225,33 @@ const volcengineAgentPlanModels = (): PiPresetModel[] => [
   }),
 ];
 
+const laysoModels = (): PiPresetModel[] => [
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+  piModel("openai/gpt-6.3-astra", { id: "gpt-6.3-astra" }),
+  piModel("deepseek/deepseek-flash", {
+    id: "deepseek-v4.1-flash",
+    thinkingProfile: "deepseekV4",
+  }),
+];
+
 const modelflareModels = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
   piModel("openai/gpt-6-luna", { id: "gpt-6-luna" }),
 ];
 
 const zhipuGlmModels = (): PiPresetModel[] => [
+  piModel("zai/glm-5.4", { id: "glm-5.4" }),
   piModel("zai/glm-5.3", {
     id: "glm-5.3",
   }),
   piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
 ];
+
+const qwen4MaxModel = (): PiPresetModel => ({
+  ...piModel("qwen/qwen4-max", { id: "qwen4-max" }),
+  compat: { ...QWEN_THINKING_COMPAT },
+});
 
 const qwenCloudModels = (): PiPresetModel[] => [
   {
@@ -260,6 +269,7 @@ const qwenCloudModels = (): PiPresetModel[] => [
 ];
 
 const stepFunModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.5-flash", {
     id: "step-3.5-flash-2603",
     name: "Step 3.5 Flash 2603",
@@ -268,7 +278,6 @@ const stepFunModels = (): PiPresetModel[] => [
     id: "step-3.5-flash",
   }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-  piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
 ];
 
 const streamLakeModels = (): PiPresetModel[] => [
@@ -277,7 +286,7 @@ const streamLakeModels = (): PiPresetModel[] => [
   }),
 ];
 
-const miniMaxModels = (): PiPresetModel[] => [
+const miniMaxPaygModels = (): PiPresetModel[] => [
   piModel("minimax/minimax-m4", {
     id: "MiniMax-M4",
     thinkingProfile: "minimaxM31",
@@ -286,6 +295,14 @@ const miniMaxModels = (): PiPresetModel[] => [
     id: "MiniMax-M3.1-Flash",
     maxTokens: 131072,
     thinkingProfile: "minimaxM31",
+  }),
+];
+
+const miniMaxPlanModels = (): PiPresetModel[] => [
+  ...miniMaxPaygModels(),
+  piModel("minimax/deepseek-flash", {
+    id: "DeepSeek-Flash",
+    maxTokens: 393216,
   }),
 ];
 
@@ -299,7 +316,7 @@ const claude55Models = (): PiPresetModel[] => [
 ];
 
 const gpt6Models = (): PiPresetModel[] => [
-  piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+  piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
   piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
   piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
 ];
@@ -433,11 +450,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "PackyCode",
     providerKey: "cc-switch-packy-code",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       name: "PackyCode",
-      baseUrl: "https://www.packyapi.ai",
+      baseUrl: "https://www.packyapi.net",
       api: "anthropic-messages",
       apiKey: "",
       models: packyCodeModels(),
@@ -450,11 +467,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "APINebula",
     providerKey: "cc-switch-apinebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       name: "APINebula",
-      baseUrl: "https://apinebula.ai/v1",
+      baseUrl: "https://apinebula.cc/v1",
       api: "openai-completions",
       apiKey: "",
       models: apiNebulaModels(),
@@ -467,11 +484,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "AICodeMirror",
     providerKey: "cc-switch-aicode-mirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       name: "AICodeMirror",
-      baseUrl: "https://api.aicodemirror.ai/api/claudecode",
+      baseUrl: "https://api.aicodemirror.net",
       api: "anthropic-messages",
       apiKey: "",
       models: aiCodeMirrorModels(),
@@ -544,11 +561,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "RunAPI",
     providerKey: "cc-switch-run-api",
-    websiteUrl: "https://runapi.co",
-    apiKeyUrl: "https://runapi.co/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       name: "RunAPI",
-      baseUrl: "https://runapi.co",
+      baseUrl: "https://runapi.site",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -557,6 +574,72 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
+  },
+  {
+    name: "LAYSO AI",
+    providerKey: "cc-switch-layso-ai",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "LAYSO AI",
+      baseUrl: "https://api.layso.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
+    name: "ModelGo",
+    providerKey: "cc-switch-modelgo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "ModelGo",
+      baseUrl: "https://api.modelgo.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
+        piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek-flash",
+          thinkingProfile: "deepseekV4",
+        }),
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    providerKey: "cc-switch-wahoai",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/2",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "WahoAI",
+      baseUrl: "https://www.wahoai.com/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -588,8 +671,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: grooRouteProModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -695,16 +776,15 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     family: "sudocode",
     providerKey: "cc-switch-sudo-code-chat",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       name: "SudoCode.chat",
       baseUrl: "https://api.sudocode.chat/v1",
       api: "openai-responses",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", {
-          id: "gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
@@ -728,8 +808,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-responses",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", {
-          id: "gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-sol", { id: "gpt-6-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
@@ -769,7 +849,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("moonshotai/kimi-k3", {
           id: "moonshotai/kimi-k3",
         }),
@@ -818,23 +898,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "subrouter",
   },
   {
-    name: "OspreyAI",
-    providerKey: "cc-switch-ospreyai",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      name: "OspreyAI",
-      baseUrl: "https://open.ospreyai.cn",
-      api: "anthropic-messages",
-      apiKey: "",
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     providerKey: "cc-switch-shengsuanyun",
@@ -855,11 +918,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "88API",
     providerKey: "cc-switch-88api",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       name: "88API",
-      baseUrl: "https://api.88api.ai",
+      baseUrl: "https://api.88api.net",
       api: "anthropic-messages",
       apiKey: "",
       models: openModelModels(),
@@ -876,7 +939,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "APIKEY.FUN",
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -889,11 +952,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "9527CODE",
     providerKey: "cc-switch-9527-code",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       name: "9527CODE",
-      baseUrl: "https://9527.codes",
+      baseUrl: "https://9527code.fun",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -930,7 +993,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
         piModel("openai/gpt-5.6-sol", {
           id: "gpt-5.6-sol",
@@ -1127,7 +1190,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", {
           id: "gpt-6-astra",
         }),
@@ -1135,7 +1198,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1214,8 +1276,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: fennoAiModels(),
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -1268,8 +1328,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
   },
   {
@@ -1325,7 +1383,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
+        piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" }),
         piModel("openai/gpt-6-astra", { id: "gpt-6-astra" }),
       ],
     },
@@ -1354,18 +1412,35 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    providerKey: "cc-switch-deeprouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "DeepRouter",
+      baseUrl: "https://deeprouter.top",
+      api: "anthropic-messages",
+      apiKey: "",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     providerKey: "cc-switch-fastaitoken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-    // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
     settingsConfig: {
       name: "FastAIToken",
       baseUrl: "https://www.fastaitoken.com/v1",
       api: "openai-responses",
       apiKey: "",
-      models: [piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" })],
+      models: [piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" })],
     },
     category: "aggregator",
     isPartner: true,
@@ -1526,6 +1601,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        qwen4MaxModel(),
         {
           ...piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
           compat: { ...QWEN_THINKING_COMPAT },
@@ -1599,7 +1675,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
       api: "openai-completions",
       apiKey: "",
-      models: qwenCloudModels(),
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -1621,7 +1697,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1639,7 +1714,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun Step Plan",
@@ -1652,16 +1726,15 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        piModel("stepfun/step-5", { id: "step-5" }),
         piModel("stepfun/step-3.5-flash", {
           id: "step-3.5-flash",
         }),
         piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-        piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
       ],
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
   },
   {
     name: "ModelScope",
@@ -1729,9 +1802,20 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("longcat/longcat-2.0", {
-          id: "LongCat-2.0",
-        }),
+        {
+          ...piModel("longcat/longcat-2.5", {
+            id: "LongCat-2.5",
+            thinkingProfile: "offHighOnly",
+          }),
+          // LongCat supports a thinking.type toggle, not reasoning_effort.
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            thinkingFormat: "deepseek",
+            supportsReasoningEffort: false,
+            supportsStrictMode: false,
+            supportsLongCacheRetention: false,
+          },
+        },
       ],
     },
     category: "cn_official",
@@ -1761,6 +1845,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     providerKey: "cc-switch-mini-max",
     websiteUrl: "https://platform.minimax.cn",
@@ -1770,7 +1855,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.minimax.cn/v1",
       api: "openai-completions",
       apiKey: "",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -1783,6 +1868,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     providerKey: "cc-switch-mini-max-en",
     websiteUrl: "https://platform.minimax.io",
@@ -1792,7 +1878,55 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.minimax.io/v1",
       api: "openai-completions",
       apiKey: "",
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    providerKey: "cc-switch-mini-max-payg",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go",
+      baseUrl: "https://api.minimax.cn/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    providerKey: "cc-switch-mini-max-en-payg",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      name: "MiniMax Pay-as-you-go en",
+      baseUrl: "https://api.minimax.io/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: miniMaxPaygModels(),
     },
     category: "cn_official",
     theme: {
@@ -1888,7 +2022,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://opencode.ai/go",
     settingsConfig: {
       name: "OpenCode Go",
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       api: "openai-completions",
       apiKey: "",
       models: [
@@ -2047,8 +2181,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
         piModel("anthropic/claude-fable-5.1", {
           id: "anthropic/claude-fable-5-1",
         }),
-        piModel("openai/gpt-6.1-sol", {
-          id: "openai/gpt-6.1-sol",
+        piModel("openai/gpt-6.2-sol", {
+          id: "openai/gpt-6.2-sol",
         }),
         piModel("openai/gpt-6-astra", {
           id: "openai/gpt-6-astra",
@@ -2341,6 +2475,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     // vercel-ai-gateway 是 Pi 内置供应商 ID，同名节点会遮蔽内置定义，故加前缀
     providerKey: "cc-switch-vercel-ai-gateway",
     websiteUrl: "https://vercel.com/ai-gateway",
@@ -2351,7 +2487,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       // 走 /coding-agent/v1 Chat（vercel.com/docs/ai-gateway/coding-agents/pi 与
       // vercel.com/docs/cli/ai-gateway，2026-10-14 核对）。Gemini 3.8 Flash 按
       // GET https://ai-gateway.vercel.sh/v1/models 同日元数据覆盖窗口与最大输出；
-      // GPT 按 API 计费、窗口 1.05M，不用 catalog 的订阅窗口；Haiku 5.5、GPT-6.1 Sol 目录里还没有条目，暂不收
+      // GPT 按 API 计费、窗口 1.05M，不用 catalog 的订阅窗口；Haiku 5.5 暂不收
       baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2365,6 +2501,10 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
         piModel("anthropic/claude-fable-5.1", {
           id: "anthropic/claude-fable-5.1",
         }),
+        piModel("openai/gpt-6.2-sol", {
+          id: "openai/gpt-6.2-sol",
+          contextWindow: 1_050_000,
+        }),
         piModel("openai/gpt-6-astra", {
           id: "openai/gpt-6-astra",
           contextWindow: 1_050_000,
@@ -2377,6 +2517,51 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
           id: "google/gemini-3.8-flash",
           contextWindow: 1_000_000,
           maxTokens: 65_535,
+        }),
+      ],
+    },
+    category: "aggregator",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    providerKey: "cc-switch-vercel-token-pass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    settingsConfig: {
+      name: "Vercel Token Pass",
+      // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额。
+      // 窗口和档位取 GET https://ai-gateway.vercel.sh/v1/models：GLM、Kimi 只收
+      // low / high / max；reasoning_effort 见 openai-chat-completions/reasoning。
+      // 未经 Key 实测（2026-12-19）
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("zai/glm-5.3", {
+          id: "zai/glm-5.3",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "zai/glm-5.3-flash",
+          contextWindow: 1_000_000,
+          maxTokens: 131_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("moonshotai/kimi-k3.1-pro", {
+          id: "moonshotai/kimi-k3.1-pro",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek/deepseek-v4.1-flash",
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          thinkingProfile: "deepseekV4",
         }),
       ],
     },
@@ -3308,6 +3493,90 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "aggregator",
     icon: "aicoming",
   },
+  {
+    name: "OpenKodo",
+    providerKey: "cc-switch-openkodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 文档 openkodo.ai/docs/api：Chat Completions 走 /v1。只列 Lite 起每档套餐都含的
+    // 型号，窗口与最大输出取 api.openkodo.ai/api/public/models（2026-12-16），Lite 真 Key 实测通过（2026-12-16）
+    // 档位同该接口的 reasoning_efforts；thinking 字段按文档会原样转给上游
+    settingsConfig: {
+      name: "OpenKodo",
+      baseUrl: "https://api.openkodo.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash-1214",
+            maxTokens: 65_536,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: { ...DEEPSEEK_THINKING_COMPAT },
+        },
+        piModel("zai/glm-5.3", {
+          id: "glm-5.3",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+      ],
+    },
+    category: "third_party",
+    icon: "openkodo",
+  },
+  {
+    name: "OpenDesign",
+    providerKey: "cc-switch-opendesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    // 思考只写明支持 reasoning_effort，故不发 DeepSeek 的 thinking 字段；M4 没写明档位，不发强度
+    settingsConfig: {
+      name: "OpenDesign",
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            maxTokens: 393_216,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+        {
+          ...piModel("minimax/minimax-m4", {
+            id: "minimax-m4",
+            input: ["text"],
+            maxTokens: 32_000,
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            supportsReasoningEffort: false,
+          },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+  },
 ];
 
 function materializeVerifiedThinkingProfiles(
@@ -3346,3 +3615,12 @@ function materializeVerifiedThinkingProfiles(
 export const piProviderPresets = piProviderPresetDefinitions.map(
   materializeVerifiedThinkingProfiles,
 );
+
+/**
+ * Pi 预设键带 `cc-switch-`，是为了不遮蔽 pi-ai 的内置供应商（`groq`、`mistral`…）。
+ * 自定义供应商和内置供应商不共用命名空间的客户端（MiniMax Code、Kimi Code、Qoder、
+ * Copilot）用这个去掉前缀，选择器里显示得短一些；Oh My Pi、DSH 底层也是 pi-ai，保留前缀。
+ */
+export function withoutPiKeyPrefix(providerKey: string): string {
+  return providerKey.replace(/^cc-switch-/, "");
+}

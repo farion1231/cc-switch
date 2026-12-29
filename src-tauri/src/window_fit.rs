@@ -222,7 +222,7 @@ mod tests {
 
     // 1920×1080 显示器，底部 48px 任务栏
     const WORK: Rect = rect(0, 0, 1920, 1032);
-    const MINIMUM: PhysicalSize<u32> = PhysicalSize::new(1000, 640);
+    const MINIMUM: PhysicalSize<u32> = PhysicalSize::new(1000, 560);
     const DEFAULT: PhysicalSize<u32> = PhysicalSize::new(1100, 650);
 
     fn windows_size_bounds(
@@ -244,7 +244,7 @@ mod tests {
             let frame = PhysicalSize::new(frame_width, frame_height);
             let (minimum, default) = windows_size_bounds(scale, frame);
             // Windows 的无边框最小整窗不包含 WM_NCCALCSIZE 扣掉的阴影 inset。
-            let system_minimum = LogicalSize::new(1000.0, 640.0).to_physical::<u32>(scale);
+            let system_minimum = LogicalSize::new(1000.0, 560.0).to_physical::<u32>(scale);
             for size in [
                 system_minimum,
                 PhysicalSize::new(system_minimum.width, default.height),
@@ -265,6 +265,19 @@ mod tests {
         }
     }
 
+    /// #10369：最小尺寸超过工作区时，一拖边框窗口就被系统撑出屏幕，再也缩不回来。
+    #[test]
+    fn windows_minimum_fits_small_scaled_screens() {
+        // 去掉 48 逻辑像素任务栏后的工作区：1080p 的 175%、768p 笔记本的 125%
+        for (scale, width, height) in [(1.75, 1920, 996), (1.25, 1366, 708)] {
+            let (minimum, _) = windows_size_bounds(scale, PhysicalSize::new(0, 0));
+            assert!(
+                minimum.width <= width && minimum.height <= height,
+                "minimum {minimum:?} exceeds {width}x{height} at scale {scale}",
+            );
+        }
+    }
+
     #[test]
     fn undersized_dimensions_with_shadow_insets_still_recover() {
         let (minimum, default) = windows_size_bounds(1.25, PhysicalSize::new(20, 11));
@@ -273,7 +286,7 @@ mod tests {
             (180, 30, 1395, 824),
             (0, 0, 1395, 824),
             (1249, 900, 1395, 900),
-            (1500, 799, 1500, 824),
+            (1500, 699, 1500, 824),
         ] {
             for position in [Some(PhysicalPosition::new(100, 100)), None] {
                 assert_eq!(
@@ -443,7 +456,7 @@ mod tests {
     fn logical_bounds_account_for_dpi_and_window_frame() {
         let frame = PhysicalSize::new(16, 39);
         let (minimum, default) = windows_size_bounds(1.5, frame);
-        assert_eq!(minimum, PhysicalSize::new(1500, 960));
+        assert_eq!(minimum, PhysicalSize::new(1500, 840));
         assert_eq!(default, PhysicalSize::new(1666, 1014));
         assert_eq!(
             fit_into(geometry(100, 100, 180, 30), WORK, minimum, default),

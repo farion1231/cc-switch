@@ -128,7 +128,10 @@ describe("AgyOAuthSection", () => {
     ];
     auth.defaultAccountId = "a";
     mocks.useManagedAuth.mockReturnValue(auth);
-    renderSection();
+    const client = createTestQueryClient();
+    const providersKey = ["providers", "agy"];
+    client.setQueryData(providersKey, { currentProviderId: "provider-a" });
+    renderSection(client);
 
     expect(mocks.useManagedAuth).toHaveBeenCalledWith("agy_oauth");
     const current = screen.getByText("a@example.com").parentElement!;
@@ -148,6 +151,7 @@ describe("AgyOAuthSection", () => {
         "agy_oauth",
         "b",
       );
+      expect(client.getQueryState(providersKey)?.isInvalidated).toBe(true);
     });
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
   });

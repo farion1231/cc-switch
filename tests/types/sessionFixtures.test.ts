@@ -164,6 +164,7 @@ const EVENT_KINDS = allOf<EventKind>()([
   "error",
   "sub_agent",
   "goal",
+  "cold_storage",
   "other",
 ] as const);
 const BLOCK_TYPES = allOf<SessionBlock["type"]>()([

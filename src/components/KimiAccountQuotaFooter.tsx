@@ -1,11 +1,10 @@
 import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useKimiAccountQuota } from "@/lib/query/subscription";
-import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
-import { KIMI_OAUTH_STATUS_KEY } from "@/components/providers/forms/hooks/useKimiOAuth";
+import { useKimiOAuthStatus } from "@/components/providers/forms/hooks/useKimiOAuth";
 
 interface KimiAccountQuotaFooterProps {
   /** Kimi 官方账号的供应商 ID（授权中心里的账号 ID 与它相同） */
@@ -41,11 +40,8 @@ const KimiAccountQuotaFooter: React.FC<KimiAccountQuotaFooterProps> = ({
 
   // 卡片名里的昵称来自账号身份缓存，而缓存要查过账号状态才有。没进过授权中心时
   // 这里顺带查一次，查到昵称后重新拉供应商列表，卡片就能显示是哪个号。
-  const { data: status } = useQuery({
-    queryKey: KIMI_OAUTH_STATUS_KEY,
-    queryFn: kimiOAuthApi.status,
-    staleTime: 5 * 60_000,
-  });
+  // 只手动查询时不联网查昵称。
+  const { data: status } = useKimiOAuthStatus({ staleTime: 5 * 60_000 });
   const nickname = status?.accounts.find(
     (account) => account.id === accountId,
   )?.nickname;

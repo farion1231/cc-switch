@@ -16,6 +16,11 @@ vi.mock("@/components/settings/TerminalSettings", () => ({
   TerminalSelect: () => null,
 }));
 
+// 功能开关自己读设置查询，有单独的测试
+vi.mock("@/components/settings/FeatureToggles", () => ({
+  FeatureToggles: () => null,
+}));
+
 const platform = vi.hoisted(() => ({ linux: false }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/platform")>()),

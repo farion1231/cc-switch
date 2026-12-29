@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ProviderMeta, UsageScript } from "@/types";
 import type { QoderEdition } from "@/config/qoder";
 
 export interface QoderModel {
@@ -30,12 +29,6 @@ export interface QoderProvider {
   models?: QoderModel[];
   [key: string]: unknown;
 }
-export interface QoderModels {
-  providers: Record<string, QoderProvider>;
-  currentModel: string;
-  metadata?: Record<string, ProviderMeta>;
-}
-
 export interface QoderAuthStatus {
   installed: boolean;
   loggedIn: boolean;
@@ -68,7 +61,6 @@ export interface QoderLoginProgress {
  */
 export const qoderKeys = {
   all: ["qoder"] as const,
-  models: (edition: QoderEdition) => ["qoder", "models", edition] as const,
   auth: (edition: QoderEdition) => ["qoder", "auth", edition] as const,
   login: (edition: QoderEdition, flowId: string | null) =>
     ["qoder", "login", edition, flowId] as const,
@@ -89,23 +81,10 @@ export const qoderApi = {
   /** 只从 CC Switch 的账号列表里删掉，不会在 Qoder 里登出 */
   deleteAccount: (accountId: string) =>
     invoke<QoderAuthStatus>("delete_qoder_account", { accountId }),
-  saveUsageScript: (id: string, script: UsageScript) =>
-    invoke<QoderModels>("save_qoder_usage_script", { id, script }),
-  getModels: () => invoke<QoderModels>("get_qoder_models"),
-  saveProvider: (
-    id: string,
-    provider: QoderProvider,
-    expected: QoderProvider | null,
-    makeDefault: boolean,
-  ) =>
-    invoke<QoderModels>("save_qoder_provider", {
-      id,
-      provider,
-      expected,
-      makeDefault,
+  /** 设为默认：自定义卡把 `model.name` 指到它的模型（不传 model 用它自己的默认模型），官方卡改成 auto */
+  setDefaultModel: (providerId: string, model?: string) =>
+    invoke<void>("set_qoder_default_model", {
+      providerId,
+      model: model ?? null,
     }),
-  deleteProvider: (id: string, expected: QoderProvider) =>
-    invoke<QoderModels>("delete_qoder_provider", { id, expected }),
-  setModel: (model: string) =>
-    invoke<QoderModels>("set_qoder_model", { model }),
 };

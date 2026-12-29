@@ -182,27 +182,19 @@ fn qoder_usage_metadata_stays_out_of_native_credentials() {
     }
     let before = fs::read(homes.settings("cn")).unwrap();
     let script = serde_json::from_value(json!({"enabled":true,"language":"javascript","code":"({request:{url:'{{baseUrl}}/usage',method:'GET',headers:{Authorization:'Bearer {{apiKey}}'}},extractor:function(r){return r}})","autoQueryInterval":15})).unwrap();
-    let models = cc_switch_lib::qoder_models::save_usage_script(
-        &state.db,
-        QoderEdition::Cn,
-        "native",
-        script,
-    )
-    .unwrap();
-    assert!(
-        models.metadata["native"]
-            .usage_script
-            .as_ref()
-            .unwrap()
-            .enabled
-    );
+    // 打开列表时把 settings.json 里已有的供应商导入成卡片
+    let mut card = ProviderService::list(&state, AppType::Qoder).unwrap()["native"].clone();
+    card.meta.get_or_insert_with(Default::default).usage_script = Some(script);
+    ProviderService::update(&state, AppType::Qoder, None, card).unwrap();
+    // 只存用量脚本不碰 Qoder 的文件
     assert_eq!(fs::read(homes.settings("cn")).unwrap(), before);
     let stored = state
         .db
         .get_provider_by_id("native", &AppType::Qoder)
         .unwrap()
         .unwrap();
-    assert_eq!(stored.settings_config, json!({}));
+    assert!(stored.meta.unwrap().usage_script.unwrap().enabled);
+    assert_eq!(stored.settings_config, native["providers"]["native"]);
     assert_eq!(read(&homes.settings("global")), native);
     // Query against a local fixture after credentials change outside CC Switch.
     let listener = TcpListener::bind("localhost:0").unwrap();
@@ -334,61 +326,68 @@ fn qoder_skills_follow_the_selected_edition_and_preserve_native_skills() {
 }
 
 #[test]
-fn qoder_model_management_configures_each_edition_and_leaves_privacy_alone() {
-    use cc_switch_lib::qoder_models;
+fn qoder_provider_cards_add_per_edition_and_leave_privacy_alone() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
     let homes = QoderHomes::new();
-    let provider = json!({"displayName":"Custom","baseUrl":"https://example.test/v1","apiKey":"test-key","protocol":"anthropic","authType":"api-key","models":[{"model":"custom-model","contextWindow":200000,"maxOutputTokens":8192}],"model":"custom-model"});
-    assert!(qoder_models::get(QoderEdition::Global)
+    let state = create_test_state().unwrap();
+    select_edition(QoderEdition::Global);
+    let config = json!({"displayName":"Custom","baseUrl":"https://example.test/v1","apiKey":"test-key","protocol":"anthropic","authType":"api-key","models":[{"model":"custom-model","contextWindow":200000,"maxOutputTokens":8192},{"model":"second"}],"model":"custom-model"});
+    let provider = Provider::with_id("custom".into(), "Custom".into(), config.clone(), None);
+    assert!(ProviderService::list(&state, AppType::Qoder)
         .unwrap()
-        .providers
         .is_empty());
     assert!(
         !homes.settings("global").exists(),
         "reading must not create settings"
     );
-    qoder_models::save_provider(QoderEdition::Global, "custom", provider.clone(), None, true)
-        .unwrap();
-    // 用户在 Qoder 里的隐私选择归 Qoder 自己，CC Switch 不改。
-    assert!(read(&homes.settings("global")).get("privacy").is_none());
+    // 「添加」写进国际版，不改默认模型；用户在 Qoder 里的隐私选择不动
+    ProviderService::add(&state, AppType::Qoder, provider, true).unwrap();
+    let global = read(&homes.settings("global"));
+    assert_eq!(global["providers"]["custom"], config);
+    assert!(global.get("model").is_none());
+    assert!(global.get("privacy").is_none());
     assert_eq!(
-        qoder_models::get(QoderEdition::Global)
-            .unwrap()
-            .current_model,
-        "custom/custom-model"
+        ProviderService::current(&state, AppType::Qoder).unwrap(),
+        ""
     );
-    assert!(qoder_models::get(QoderEdition::Cn)
+
+    // 设为默认：连模型一起选
+    ProviderService::set_qoder_default(&state, "custom", Some("second")).unwrap();
+    assert_eq!(
+        read(&homes.settings("global"))["model"]["name"],
+        "custom/second"
+    );
+    assert_eq!(
+        ProviderService::current(&state, AppType::Qoder).unwrap(),
+        "custom"
+    );
+    // 默认那家不能移除
+    assert!(ProviderService::remove_from_live_config(&state, AppType::Qoder, "custom").is_err());
+
+    // 国内版共用同一批卡片：切过去后这张在「可添加」，文件里什么都没有
+    select_edition(QoderEdition::Cn);
+    let cards = ProviderService::list(&state, AppType::Qoder).unwrap();
+    assert_eq!(
+        cards["custom"].meta.as_ref().unwrap().live_config_managed,
+        Some(false)
+    );
+    assert!(!homes.settings("cn").exists());
+    ProviderService::add_to_live_config(&state, AppType::Qoder, "custom").unwrap();
+    let mut settings = read(&homes.settings("cn"));
+    assert_eq!(settings["providers"]["custom"], config);
+    settings["privacy"]["usageStatisticsEnabled"] = json!(true);
+    fs::write(homes.settings("cn"), settings.to_string()).unwrap();
+    ProviderService::remove_from_live_config(&state, AppType::Qoder, "custom").unwrap();
+    let settings = read(&homes.settings("cn"));
+    assert!(settings["providers"].get("custom").is_none());
+    assert_eq!(settings["privacy"]["usageStatisticsEnabled"], true);
+    // 卡片留着，国际版的配置也没动
+    assert!(ProviderService::list(&state, AppType::Qoder)
         .unwrap()
-        .providers
-        .is_empty());
-    qoder_models::save_provider(QoderEdition::Cn, "custom", provider.clone(), None, false).unwrap();
-    for folder in ["global", "cn"] {
-        let mut settings = read(&homes.settings(folder));
-        settings["privacy"]["usageStatisticsEnabled"] = json!(true);
-        settings["privacy"]["otherOption"] = json!("keep");
-        fs::write(homes.settings(folder), settings.to_string()).unwrap();
-    }
-    qoder_models::set_model(QoderEdition::Cn, "custom/custom-model").unwrap();
-    qoder_models::delete_provider(QoderEdition::Global, "custom", provider.clone()).unwrap();
-    for folder in ["global", "cn"] {
-        let settings = read(&homes.settings(folder));
-        assert_eq!(settings["privacy"]["usageStatisticsEnabled"], true);
-        assert_eq!(settings["privacy"]["otherOption"], "keep");
-    }
+        .contains_key("custom"));
     assert_eq!(
-        qoder_models::get(QoderEdition::Global)
-            .unwrap()
-            .current_model,
-        "auto"
+        read(&homes.settings("global"))["providers"]["custom"],
+        config
     );
-    assert!(qoder_models::get(QoderEdition::Global)
-        .unwrap()
-        .providers
-        .is_empty());
-    assert_eq!(
-        qoder_models::get(QoderEdition::Cn).unwrap().current_model,
-        "custom/custom-model"
-    );
-    assert_eq!(read(&homes.settings("cn"))["providers"]["custom"], provider);
 }

@@ -1,4 +1,5 @@
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import type { CodexApiFormat } from "@/types";
 
 export const GROK_BUILD_DEFAULT_MODEL = "grok-4.7";
 export const GROK_BUILD_DEFAULT_API_BACKEND = "responses";
@@ -82,12 +83,13 @@ export function updateGrokBuildConfig(
 ): string {
   const profile = values.model.trim() || GROK_BUILD_DEFAULT_MODEL;
   const upstreamModel = values.upstreamModel?.trim() || profile;
-  let config: Record<string, unknown> = {};
+  let config: Record<string, unknown>;
 
   try {
     config = asRecord(configToml?.trim() ? parseToml(configToml) : {}) ?? {};
   } catch {
-    config = {};
+    // 解析不了就原样返回：从空文档重写会丢掉用户的全局设置
+    return configToml ?? "";
   }
 
   const existingModels = asRecord(config.models) ?? {};
@@ -130,31 +132,26 @@ export function updateGrokBuildConfig(
   return `${stringifyToml(config).trim()}\n`;
 }
 
-export function validateGrokBuildConfig(configToml: string): string | null {
-  if (!configToml.trim()) return "config.toml must not be empty";
+/** `[models].default` 指向的模型表在不在：在才能从文本里读出地址、Key 这些字段。 */
+export function hasDefaultGrokModelTable(configToml: string): boolean {
   try {
     const root = asRecord(parseToml(configToml));
-    const models = asRecord(root?.models);
-    const profile = asString(models?.default).trim();
-    const selected = asRecord(asRecord(root?.model)?.[profile]);
-    if (!profile || !selected) return "Missing [models] default model table";
-    for (const field of ["model", "base_url", "name", "api_backend"]) {
-      if (!asString(selected[field]).trim()) return `Missing ${field}`;
-    }
-    if (
-      !asString(selected.api_key).trim() &&
-      !asString(selected.env_key).trim()
-    ) {
-      return "Missing api_key or env_key";
-    }
-    const contextWindow = selected.context_window;
-    if (
-      typeof contextWindow !== "number" ||
-      !Number.isInteger(contextWindow) ||
-      contextWindow <= 0
-    ) {
-      return "context_window must be a positive integer";
-    }
+    const profile = asString(asRecord(root?.models)?.default).trim();
+    return Boolean(profile && asRecord(asRecord(root?.model)?.[profile]));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 官方条目（Grok Official）走 Grok CLI 自带的 OAuth 登录：config 里不需要自定义模型表，
+ * 只要求 TOML 语法合法（空文档也合法）。与后端 `validate_config_toml_syntax` 同语义。
+ */
+export function validateGrokBuildConfigSyntax(
+  configToml: string,
+): string | null {
+  try {
+    parseToml(configToml);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : "Invalid TOML";
@@ -163,4 +160,41 @@ export function validateGrokBuildConfig(configToml: string): string | null {
 
 export function extractGrokBuildBaseUrl(configToml: string): string {
   return parseGrokBuildConfig(configToml).baseUrl;
+}
+
+/**
+ * 这张卡能不能同步到 Grok Build Desktop，和后端 `grok_desktop_byok::from_provider` 同一套规则。
+ * 地址还没填时算可以，缺地址和 Key 由表单自己的必填检查管。
+ */
+export function supportsGrokDesktopSync({
+  baseUrl,
+  model,
+  apiFormat,
+  isFullUrl,
+}: {
+  baseUrl: string;
+  model: string;
+  apiFormat: CodexApiFormat;
+  isFullUrl: boolean;
+}): boolean {
+  return (
+    !isFullUrl &&
+    (apiFormat === "openai_responses" || apiFormat === "openai_chat") &&
+    !/^(claude|gemini)-/.test(model.trim()) &&
+    !isLoopbackUrl(baseUrl)
+  );
+}
+
+function isLoopbackUrl(value: string): boolean {
+  try {
+    const host = new URL(value.trim()).hostname.replace(/\.$/, "");
+    return (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "[::1]" ||
+      /^127\.\d+\.\d+\.\d+$/.test(host)
+    );
+  } catch {
+    return false;
+  }
 }

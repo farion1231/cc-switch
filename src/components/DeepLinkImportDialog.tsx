@@ -6,7 +6,11 @@ import {
   deeplinkApi,
 } from "@/lib/api/deeplink";
 import { providersApi } from "@/lib/api";
-import { parseDeepLinkConfigPreview } from "@/utils/deepLinkConfigPreview";
+import {
+  agyLinkModels,
+  codexLinkModels,
+  parseDeepLinkConfigPreview,
+} from "@/utils/deepLinkConfigPreview";
 import {
   Dialog,
   DialogContent,
@@ -378,6 +382,16 @@ export function DeepLinkImportDialog() {
     [request],
   );
 
+  const agyModels = useMemo(
+    () => (request?.app === "agy" ? agyLinkModels(request) : []),
+    [request],
+  );
+
+  const codexModels = useMemo(
+    () => (request?.app === "codex" ? codexLinkModels(request) : []),
+    [request],
+  );
+
   /**
    * env 行：值经 `maskValue` 脱敏，键命中加载器控制变量时标记。
    *
@@ -555,7 +569,7 @@ export function DeepLinkImportDialog() {
                   {request.app === "claude" ||
                   request.app === "claude-desktop" ? (
                     <>
-                      {/* Claude 四种模型字段 */}
+                      {/* Claude 五种模型字段 */}
                       {request.haikuModel && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -586,6 +600,16 @@ export function DeepLinkImportDialog() {
                           </div>
                         </div>
                       )}
+                      {request.fableModel && (
+                        <div className="grid grid-cols-3 items-center gap-4">
+                          <div className="font-medium text-sm text-fg-2">
+                            {t("deeplink.fableModel")}
+                          </div>
+                          <div className="col-span-2 text-sm font-mono">
+                            {request.fableModel}
+                          </div>
+                        </div>
+                      )}
                       {request.model && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -597,6 +621,60 @@ export function DeepLinkImportDialog() {
                         </div>
                       )}
                     </>
+                  ) : agyModels.length > 0 ? (
+                    // Antigravity 的链接可以带多个模型，第一个是默认模型
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="col-span-2 space-y-2 text-sm">
+                        {agyModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-fg-2 break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-fg-2">
+                                {t("provider.form.agy.effortVariants")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : codexModels.length > 0 ? (
+                    // Codex 的链接可以通过 config.modelCatalog 带模型列表，第一个是默认模型
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="col-span-2 space-y-2 text-sm">
+                        {codexModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-fg-2 break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-fg-2">
+                                {t("codexConfig.catalogColumnReasoning")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : (
                     <>
                       {/* Codex 和 Gemini 使用通用 model 字段 */}

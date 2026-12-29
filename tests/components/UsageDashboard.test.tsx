@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
@@ -9,6 +10,7 @@ import {
   resetUsageSyncClockForTests,
 } from "@/components/usage/UsageDashboard";
 import { APP_IDS } from "@/config/appSpecs";
+import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
 import type { AppId } from "@/lib/api/types";
 import type { VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type UsageRangeSelection } from "@/types/usage";
@@ -26,6 +28,8 @@ const usageApiMock = vi.hoisted(() => ({
   syncSessionUsage: vi.fn(),
   getSessionUsageLastSync: vi.fn(),
   rebuildCodexUsage: vi.fn(),
+  getGrokDesktopUsageStatus: vi.fn(),
+  setGrokDesktopUsageEnabled: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -401,6 +405,7 @@ describe("UsageDashboard", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        stepcode: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });
@@ -465,7 +470,7 @@ describe("UsageDashboard", () => {
         "Antigravity",
         "Oh My Pi",
         "WorkBuddy",
-        "CodeBuddy",
+        "CodeBuddy CLI",
       ]),
     );
   });
@@ -499,7 +504,7 @@ describe("UsageDashboard", () => {
       expect(appFilterNames()).toEqual([
         "Antigravity",
         "WorkBuddy",
-        "CodeBuddy",
+        "CodeBuddy CLI",
         "Codex",
         "Grok Build",
         "OpenCode",
@@ -635,6 +640,183 @@ describe("UsageDashboard", () => {
     } finally {
       offsetLeftSpy.mockRestore();
     }
+  });
+
+  const installedAppsMap = (...installed: AppId[]): Record<AppId, boolean> =>
+    Object.fromEntries(
+      APP_IDS.map((id) => [id, installed.includes(id)]),
+    ) as Record<AppId, boolean>;
+
+  it("orders installed visible apps before uninstalled ones, preserving appOrder within each group", async () => {
+    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "codex", "agy", "pi"),
+      appOrder: [
+        "agy",
+        "pi",
+        "claude",
+        "codex",
+        ...APP_IDS.filter(
+          (app) => !["agy", "pi", "claude", "codex"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual([
+        "Pi",
+        "Codex",
+        "Antigravity",
+        "Claude Code",
+      ]),
+    );
+  });
+
+  it("places the folded Claude chip in the installed group when only Claude Desktop is visible and installed", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude-desktop", "codex", "agy"),
+      appOrder: [
+        "codex",
+        "agy",
+        "claude-desktop",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "agy", "claude-desktop", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    // Claude Code 本身未安装且隐藏，但 Claude Desktop 已安装且显示：
+    // 折叠后的 Claude 芯片应跟侧栏一致排到已安装组（在未安装的 Codex / Antigravity 前面）
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Antigravity"]),
+    );
+  });
+
+  it("places the folded Claude chip at the installed entry when both Claude apps are visible", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "claude-desktop", "codex", "agy"),
+      appOrder: [
+        "agy",
+        "claude",
+        "codex",
+        "claude-desktop",
+        ...APP_IDS.filter(
+          (app) => !["agy", "claude", "codex", "claude-desktop"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    // 已安装组内 Codex 在 Claude Desktop 前面；未安装的 Claude Code 和 Antigravity 排在后面
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Codex", "Claude Code", "Antigravity"]),
+    );
+  });
+
+  it("places a hidden folded Claude selection in the installed group when Claude Desktop is installed", async () => {
+    writeInstalledAppsCache(installedAppsMap("claude-desktop"));
+    setSettings({
+      visibleApps: onlyVisibleApps("codex", "agy"),
+      appOrder: [
+        "codex",
+        "agy",
+        "claude-desktop",
+        "claude",
+        ...APP_IDS.filter(
+          (app) => !["codex", "agy", "claude-desktop", "claude"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard({ initialAppType: "claude" });
+
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Antigravity"]),
+    );
+    expect(
+      screen.getByRole("button", { name: "Claude Code", pressed: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("reactively reorders chips and re-measures the sliding indicator when installed apps cache updates", async () => {
+    const offsetLeftSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetLeft", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.tagName !== "BUTTON" || !this.parentElement) return 0;
+        const buttons = Array.from(
+          this.parentElement.querySelectorAll("button"),
+        );
+        const index = buttons.indexOf(this as HTMLButtonElement);
+        return index >= 0 ? index * 32 : 0;
+      });
+    try {
+      setSettings({
+        visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+        appOrder: [
+          "claude",
+          "codex",
+          "pi",
+          ...APP_IDS.filter((app) => !["claude", "codex", "pi"].includes(app)),
+        ],
+      });
+      renderDashboard({ initialAppType: "pi" });
+
+      const group = screen.getByRole("group", {
+        name: "usage.appFilter.label",
+      });
+      const thumb = () => group.querySelector("span[aria-hidden='true']");
+      await waitFor(() => {
+        expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Pi"]);
+        expect(thumb()).toHaveStyle({ left: "96px" });
+      });
+
+      act(() => {
+        writeInstalledAppsCache(installedAppsMap("pi"));
+      });
+
+      await waitFor(() => {
+        expect(appFilterNames()).toEqual(["Pi", "Claude Code", "Codex"]);
+        expect(thumb()).toHaveStyle({ left: "32px" });
+      });
+    } finally {
+      offsetLeftSpy.mockRestore();
+    }
+  });
+
+  it("applies the cached installed-first order before settings finish loading, then refines with appOrder", async () => {
+    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+      appOrder: [
+        "pi",
+        "codex",
+        "claude",
+        ...APP_IDS.filter((app) => !["pi", "codex", "claude"].includes(app)),
+      ],
+    });
+    renderDashboard();
+
+    // settings 还没回来时，已先按缓存把已安装应用（Codex、Pi）排在默认顺序最前面
+    const expectedCachedBeforeSettings = [
+      "Codex",
+      "Pi",
+      ...APP_IDS.filter(
+        (id) =>
+          (KNOWN_APP_TYPES as readonly string[]).includes(id) &&
+          id !== "codex" &&
+          id !== "pi",
+      ).map((id) => APP_DISPLAY_NAME[id]),
+    ];
+    expect(appFilterNames()).toEqual(expectedCachedBeforeSettings);
+
+    // settings 回来后，在已安装组内切到自定义 appOrder（Pi 在 Codex 前）并过滤隐藏项
+    await waitFor(() =>
+      expect(appFilterNames()).toEqual(["Pi", "Codex", "Claude Code"]),
+    );
   });
 
   const scopeTrigger = () =>
@@ -896,6 +1078,30 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("opens the export dialog from the settings drawer and closes the drawer", async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // 页头不再放导出按钮，入口只在用量设置里
+    expect(
+      screen.queryByRole("button", { name: "usage.export.button" }),
+    ).not.toBeInTheDocument();
+
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "usage.export.button" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "usage.export.title" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "usage.settings.title" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("wires the tabs to the tabpanel and supports arrow / Home / End keys", async () => {
     const user = userEvent.setup();
     renderDashboard();
@@ -950,6 +1156,66 @@ describe("UsageDashboard", () => {
       screen.getByRole("button", { name: /usage.sources.editLogging/ }),
     );
     expect(onOpenRoutingSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Grok Build Desktop recording only where the desktop app exists", async () => {
+    const user = userEvent.setup();
+    const name = "usage.sources.grokDesktopTitle";
+    usageApiMock.getGrokDesktopUsageStatus.mockResolvedValue({
+      available: false,
+      enabled: true,
+      blocked: false,
+    });
+    const first = renderDashboard();
+    await openSettings(user);
+    await screen.findByRole("switch", { name: "usage.sources.scanTitle" });
+    expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+    first.unmount();
+
+    let enabled = true;
+    usageApiMock.getGrokDesktopUsageStatus.mockImplementation(async () => ({
+      available: true,
+      enabled,
+      blocked: false,
+    }));
+    usageApiMock.setGrokDesktopUsageEnabled.mockImplementation(
+      async (next: boolean) => {
+        enabled = next;
+      },
+    );
+    renderDashboard();
+    await openSettings(user);
+    const toggle = await screen.findByRole("switch", { name });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+
+    // 后端没写成：开关回到原位，并说明原因
+    usageApiMock.setGrokDesktopUsageEnabled.mockRejectedValue("disk full");
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "usage.sources.grokDesktopFailed:disk full",
+      ),
+    );
+    expect(toggle).not.toBeChecked();
+  });
+
+  it("explains when hooks.json can't be used for Grok Build Desktop", async () => {
+    const user = userEvent.setup();
+    usageApiMock.getGrokDesktopUsageStatus.mockResolvedValue({
+      available: true,
+      enabled: false,
+      blocked: true,
+    });
+    renderDashboard();
+    await openSettings(user);
+    expect(
+      await screen.findByText("usage.sources.grokDesktopBlocked"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "usage.sources.grokDesktopTitle" }),
+    ).toBeDisabled();
   });
 
   it("shows the empty state when there is no usage at all", async () => {

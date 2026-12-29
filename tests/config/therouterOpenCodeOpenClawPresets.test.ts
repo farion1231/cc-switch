@@ -21,7 +21,7 @@ describe("TheRouter OpenCode and OpenClaw presets", () => {
       "https://api.therouter.ai/v1",
     );
     expect(preset?.settingsConfig.options?.setCacheKey).toBe(true);
-    expect(models).toHaveProperty("openai/gpt-6.1-sol");
+    expect(models).toHaveProperty("openai/gpt-6.2-sol");
     expect(models).toHaveProperty("anthropic/claude-sonnet-5-5");
     expect(models).toHaveProperty("google/gemini-3.8-flash");
     expect(models["google/gemini-3.8-flash"]?.name).toBe("Gemini 3.8 Flash");
@@ -43,7 +43,7 @@ describe("TheRouter OpenCode and OpenClaw presets", () => {
     expect(modelIds).toEqual(
       expect.arrayContaining([
         "anthropic/claude-sonnet-5-5",
-        "openai/gpt-6.1-sol",
+        "openai/gpt-6.2-sol",
         "openai/gpt-6-astra",
         "google/gemini-3.8-flash",
       ]),
@@ -57,7 +57,7 @@ describe("TheRouter OpenCode and OpenClaw presets", () => {
     expect(preset?.suggestedDefaults?.model).toEqual({
       primary: "therouter/anthropic/claude-sonnet-5-5",
       fallbacks: [
-        "therouter/openai/gpt-6-astra",
+        "therouter/openai/gpt-6.2-sol",
         "therouter/google/gemini-3.8-flash",
       ],
     });

@@ -32,8 +32,9 @@ pub const GOOGLE_GEMINI_API_URL: &str = "https://generativelanguage.googleapis.c
 pub const WIRE_GENAI: &str = "genai";
 pub const WIRE_OPENAI: &str = "openai";
 
-/// agy 在网关模式下一律发 `Authorization: Bearer`；只认 `x-goog-api-key` 的 Gemini 中转
-/// （包括 Google 自己的 API）靠这个头兜底。实测 agy 原样转发，不当作保留头丢掉。
+/// agy 在网关模式下把 `apiKey` 发成 `Authorization: Bearer`；只认 `x-goog-api-key` 的 Gemini
+/// 中转靠这个头兜底。实测 agy 原样转发，不当作保留头丢掉。Google 自己的 API 只能发这个头，见
+/// [`key_only_in_goog_header`]。
 pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 
 /// 本地路由上 agy 的入口前缀：网关地址写成 `<代理地址>/agy`，agy 在后面拼 `/v1beta/...` 或
@@ -42,13 +43,54 @@ pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 pub const PROXY_PREFIX: &str = "/agy";
 
 /// 推理强度变体能用的档位，按强弱排。openai 协议原样写进 `reasoning_effort`（DeepSeek 实测
-/// 都认）；genai 只有前三档（`thinkingLevel` 没有更高的）。agy 自己的 `--effort` 只到 high。
+/// 都认）；genai 的 `thinkingLevel` 最高到 `XHIGH`，没有 `max`。
+/// agy 自己的 `--effort` 只到 high。
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const GENAI_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+const GENAI_EFFORT_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
-/// 变体模型 ID 里档位前的分隔符：`<模型>@<档位>`。`@` 段是 CC Switch 保留的，不会和中转
-/// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。
-pub const EFFORT_MARKER: char = '@';
+/// 变体模型 ID 里档位前的标记：`<模型>@effort-<档位>`。`@` 段是 CC Switch 保留的，不会和中转
+/// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。结尾必须是
+/// `-<档位>`：agy CLI 的 `/effort` 只把这样的 ID 归成一组（实测 1.5.25，不看显示名）。
+const EFFORT_MARKER: &str = "@effort-";
+
+/// 预设和深链接自动补全的 Gemini 4 型号。手动配置的直连档位另见 `direct_effort_levels`。
+const GEMINI_4_PRESET_MODELS: [&str; 4] = [
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+];
+
+/// 直连只发布 agy 会去掉后缀并发送对应强度的档位，不能按前缀推断。
+/// Gemini 4 在 CLI 1.5.25 和桌面版 2.36.0 验证，Helium 和 3.8 Flash 在 CLI 1.6.4
+/// 用本地网关逐档验证。OpenAI 协议下 `-xhigh` 不带强度或原样发出。
+fn direct_effort_levels(id: &str, openai: bool) -> &'static [&'static str] {
+    if !GEMINI_4_PRESET_MODELS.contains(&id) && !matches!(id, "gemini-helium" | "gemini-3.8-flash")
+    {
+        &[]
+    } else if !openai && matches!(id, "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-helium") {
+        &GENAI_EFFORT_LEVELS
+    } else {
+        &["low", "medium", "high"]
+    }
+}
+
+/// [`GEMINI_4_PRESET_MODELS`] 的模型选项，深链接导入时自动补上；其他模型返回 `None`。和前端选预设
+/// 时用的 `src/config/agyPresetModels.ts` 是同一份数据（`tests/config/agyGemini4Models.json`
+/// 比对）。
+pub fn gemini_4_model_options(id: &str) -> Option<Value> {
+    let max_output = match id {
+        "gemini-4-hydrogen" | "gemini-4-neon" => 65536,
+        _ if GEMINI_4_PRESET_MODELS.contains(&id) => 32768,
+        _ => return None,
+    };
+    Some(json!({
+        "maxTokens": 1048576,
+        "maxOutputTokens": max_output,
+        "effortVariants": direct_effort_levels(id, false),
+        "supportsImages": true,
+    }))
+}
 
 /// 一个供应商在 `config.json` 里拥有的键。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,8 +99,9 @@ pub struct AgyProjection {
     pub top: Map<String, Value>,
     /// 顶层独有字段（`caCertPath`）。
     pub exclusive: Map<String, Value>,
-    /// 当路由时发布的模型表：`models` 再加上推理强度变体。直连不写它（agy 不解析 ID 后缀，
-    /// 上游也不认带 `@` 的名字）；只有经过代理，变体才能去掉标记、覆盖强度。
+    /// 当路由时发布的模型表：选了档位的模型换成 `<模型>@effort-<档位>` 变体，由代理去掉标记、覆盖
+    /// 强度。直连不写它（上游不认带 `@` 的名字），只有 `direct_effort_levels` 支持的模型换成 agy 自己
+    /// 认的 `<模型>-<档位>`，其他模型照写原模型。
     pub route_models: Option<Value>,
 }
 
@@ -81,7 +124,12 @@ impl AgyProjection {
         let mut gateway = Map::new();
         gateway.insert("enabled".into(), json!(true));
         gateway.insert("url".into(), json!(url));
-        gateway.insert("apiKey".into(), json!(key));
+        let api_key = if key_only_in_goog_header(protocol, &url) {
+            ""
+        } else {
+            key.as_str()
+        };
+        gateway.insert("apiKey".into(), json!(api_key));
         gateway.insert("wireProtocol".into(), json!(protocol));
         let headers = custom_headers(options, protocol, &key);
         if !headers.is_empty() {
@@ -146,8 +194,8 @@ impl AgyProjection {
         }
     }
 
-    /// 聚合模式：其余成员发布的模型条目接在契约模型表的后面（只有 openai 契约有模型表；genai
-    /// 的由代理现场返回，见 [`genai_model_list`]）。
+    /// 只有 openai 默认供应商已列模型时，才把成员接在契约模型表后面。否则必须留空，让 agy
+    /// 向代理发现默认供应商和成员的模型。只写成员会让默认供应商的上游模型消失。
     pub fn append_stack_models(&mut self, entries: &[Value]) {
         if entries.is_empty() || self.wire_protocol() != Some(WIRE_OPENAI) {
             return;
@@ -225,6 +273,15 @@ pub fn gateway_url(raw: &str) -> String {
     url
 }
 
+/// Google 自己的 Gemini API 走 genai 时，Key 只能放在 `x-goog-api-key` 里，`apiKey` 写空串：它把
+/// `Authorization: Bearer` 当 OAuth 令牌校验，同时带着正确的 `x-goog-api-key` 也照样 401
+/// （#10365）。`apiKey` 为空时 agy 不发 `Authorization`，网关照常启用。第三方中转两个头都发，不变。
+pub fn key_only_in_goog_header(protocol: &str, url: &str) -> bool {
+    protocol == WIRE_GENAI
+        && url::Url::parse(url)
+            .is_ok_and(|url| url.host_str() == Some("generativelanguage.googleapis.com"))
+}
+
 fn custom_headers(
     options: Option<&Map<String, Value>>,
     protocol: &str,
@@ -243,16 +300,20 @@ fn custom_headers(
     headers
 }
 
-/// `variants` 为真时，每个模型后面紧跟它选的推理强度变体（只给路由用，见
-/// [`AgyProjection::route_models`]）。
-fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<Value> {
-    let mut ids: Vec<String> = Vec::new();
-    for id in options?
-        .get("models")?
-        .as_array()?
-        .iter()
+fn configured_model_ids(options: Option<&Map<String, Value>>) -> impl Iterator<Item = String> + '_ {
+    options
+        .and_then(|options| options.get("models"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter_map(trimmed)
-    {
+}
+
+/// 选了推理强度档位的模型换成它的变体。`route` 决定发布哪些档位、ID 怎么写（见
+/// [`AgyProjection::route_models`]）。
+fn models_block(options: Option<&Map<String, Value>>, route: bool) -> Option<Value> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in configured_model_ids(options) {
         if !ids.contains(&id) {
             ids.push(id);
         }
@@ -263,41 +324,44 @@ fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<
         .unwrap_or(first);
     let per_model = options.and_then(|options| options.get("modelOptions"));
     let openai = wire_protocol(options) == WIRE_OPENAI;
-    let levels: &[&str] = if openai {
-        &EFFORT_LEVELS
-    } else {
-        &GENAI_EFFORT_LEVELS
-    };
     let mut list: Vec<Value> = Vec::new();
     let mut default_id = default.clone();
     for id in &ids {
         let own = per_model.and_then(|all| all.get(id));
         let entry = model_entry(id, own, !openai);
-        let chosen: Vec<&str> = if variants {
-            let picked = own
-                .and_then(|own| own.get("effortVariants"))
-                .and_then(Value::as_array);
-            levels
-                .iter()
-                .copied()
-                .filter(|level| {
-                    picked.is_some_and(|picked| picked.iter().any(|v| v.as_str() == Some(level)))
-                })
-                .collect()
-        } else {
-            Vec::new()
+        let levels: &[&str] = match (route, openai) {
+            (false, _) => direct_effort_levels(id, openai),
+            (true, true) => &EFFORT_LEVELS,
+            (true, false) => &GENAI_EFFORT_LEVELS,
         };
+        let picked = own
+            .and_then(|own| own.get("effortVariants"))
+            .and_then(Value::as_array);
+        let chosen: Vec<&str> = levels
+            .iter()
+            .copied()
+            .filter(|level| {
+                picked.is_some_and(|picked| picked.iter().any(|v| v.as_str() == Some(level)))
+            })
+            .collect();
         if chosen.is_empty() {
             list.push(entry);
             continue;
         }
         // 有变体就不发原模型：桌面版只把 `<主干> (<档位>)` 收进一行，原模型名不带档位，
         // 会单独多出一行。默认模型改指它的默认档位。
+        let marker = if route { EFFORT_MARKER } else { "-" };
         if *id == default {
             let level = default_effort(own, &chosen);
-            default_id = format!("{id}{EFFORT_MARKER}{level}");
+            default_id = format!("{id}{marker}{level}");
         }
-        list.extend(chosen.iter().map(|level| variant_entry(&entry, id, level)));
+        list.extend(
+            chosen
+                .iter()
+                // 直连的变体 ID 可能和用户自己列的同名（`gemini-4-argon-high`），以用户列的为准。
+                .filter(|level| !ids.contains(&format!("{id}{marker}{level}")))
+                .map(|level| variant_entry(&entry, id, marker, level)),
+        );
     }
     Some(json!({ "defaultModelId": default_id, "list": list }))
 }
@@ -315,27 +379,27 @@ fn default_effort<'a>(own: Option<&Value>, chosen: &[&'a str]) -> &'a str {
         .unwrap_or(chosen[0])
 }
 
-/// 推理强度变体的条目：沿用原模型的选项，ID 加 `@<档位>`，显示名是 `<主干> (<档位>)`。
+/// 推理强度变体的条目：沿用原模型的选项，ID 加 `<marker><档位>`，显示名是 `<主干> (<档位>)`。
+/// 直连的变体没填显示名就不写，agy 用内置目录里的名字（`Gemini 4 Argon (High)`）。
 ///
 /// 桌面版（实测 2.36）把显示名同为 `<主干> (<档位>)`、档位是它认得的词（Low / Medium /
 /// High / XHigh / Max）的模型收成一行，档位放进「Thinking effort」子菜单，同一主干至少两个
 /// 才收。所以主干去掉原名末尾的档位（原名写成 `Gemini 4 Argon (Medium)` 也能收进去）；
 /// 原模型不和变体一起发布（见 [`models_block`]）。
-fn variant_entry(base: &Value, id: &str, level: &str) -> Value {
+fn variant_entry(base: &Value, id: &str, marker: &str, level: &str) -> Value {
     let mut entry = base.as_object().cloned().unwrap_or_default();
     let name = entry
         .get("displayName")
         .and_then(Value::as_str)
-        .unwrap_or(id);
-    let stem = split_effort_label(name).0.to_string();
-    entry.insert(
-        "modelId".into(),
-        json!(format!("{id}{EFFORT_MARKER}{level}")),
-    );
-    entry.insert(
-        "displayName".into(),
-        json!(format!("{stem} ({})", effort_label(level))),
-    );
+        .or((marker == EFFORT_MARKER).then_some(id))
+        .map(|name| {
+            let stem = split_effort_label(name).0;
+            format!("{stem} ({})", effort_label(level))
+        });
+    entry.insert("modelId".into(), json!(format!("{id}{marker}{level}")));
+    if let Some(name) = name {
+        entry.insert("displayName".into(), json!(name));
+    }
     Value::Object(entry)
 }
 
@@ -368,10 +432,13 @@ pub fn split_effort_label(name: &str) -> (&str, &str) {
     }
 }
 
-/// 拆开变体模型 ID：`deepseek-v4@high` → (`deepseek-v4`, `high`)。不是 CC Switch 档位的
-/// `@` 段原样保留，比如 Vertex 的 `claude-sonnet-4@20250514`。
+/// 拆开变体模型 ID：`deepseek-v4@effort-high` → (`deepseek-v4`, `high`)。v4.0.46～v4.0.49 发布的
+/// 是 `deepseek-v4@high`，没重启的桌面版和旧会话日志里还有，照样认。不是 CC Switch 档位的 `@` 段
+/// 原样保留，比如 Vertex 的 `claude-sonnet-4@20250514`。
 pub fn split_effort_marker(model: &str) -> Option<(&str, &'static str)> {
-    let (base, level) = model.rsplit_once(EFFORT_MARKER)?;
+    let (base, level) = model
+        .rsplit_once(EFFORT_MARKER)
+        .or_else(|| model.rsplit_once('@'))?;
     let level = EFFORT_LEVELS.into_iter().find(|known| *known == level)?;
     (!base.is_empty()).then_some((base, level))
 }
@@ -379,6 +446,12 @@ pub fn split_effort_marker(model: &str) -> Option<(&str, &'static str)> {
 /// 行里配的网关协议（没配是 genai）。
 pub fn row_wire_protocol(settings: &Value) -> &'static str {
     wire_protocol(settings.get("gateway").and_then(Value::as_object))
+}
+
+/// openai 契约没有模型表时，agy 才会请求 `GET /v1/models`。空列表和全空白的 ID 也算没填。
+pub(crate) fn openai_uses_discovery(settings: &Value) -> bool {
+    let options = settings.get("gateway").and_then(Value::as_object);
+    wire_protocol(options) == WIRE_OPENAI && configured_model_ids(options).next().is_none()
 }
 
 /// 行里用户配的请求头（去掉空名、空值）。路由模式下由代理加到上游请求上；不含直连时自动补的
@@ -624,6 +697,53 @@ mod tests {
         let gateway = &AgyProjection::of(&settings, false).top["gateway"];
         assert_eq!(gateway["url"], GOOGLE_GEMINI_API_URL);
         assert_eq!(gateway["customHeaders"], json!({"X-Goog-Api-Key": "other"}));
+        assert_eq!(gateway["apiKey"], "");
+    }
+
+    /// #10365：Google 的 Gemini API 收到 `Authorization: Bearer <Key>` 一律 401。
+    #[test]
+    fn google_genai_sends_the_key_only_as_the_goog_header() {
+        let gateway = |url: &str, protocol: &str| {
+            AgyProjection::of(
+                &json!({
+                    "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": url},
+                    "gateway": {"wireProtocol": protocol},
+                }),
+                false,
+            )
+            .top["gateway"]
+                .clone()
+        };
+        for url in [
+            "",
+            GOOGLE_GEMINI_API_URL,
+            "https://GenerativeLanguage.googleapis.com/v1beta/",
+        ] {
+            let gateway = gateway(url, "genai");
+            assert_eq!(gateway["apiKey"], "", "{url}");
+            assert_eq!(
+                gateway["customHeaders"],
+                json!({"x-goog-api-key": "fixture"}),
+                "{url}"
+            );
+        }
+        // 中转（包括路径里带着 Google 域名的）和 openai 协议照旧发 Bearer。
+        for (url, protocol) in [
+            (
+                "https://relay.test/generativelanguage.googleapis.com",
+                "genai",
+            ),
+            (
+                "https://generativelanguage.googleapis.com.relay.test",
+                "genai",
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "openai",
+            ),
+        ] {
+            assert_eq!(gateway(url, protocol)["apiKey"], "fixture", "{url}");
+        }
     }
 
     #[test]
@@ -718,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn effort_variants_are_published_only_for_routing() {
+    fn effort_variants_of_other_models_are_published_only_for_routing() {
         let row = |protocol: &str| {
             relay(json!({
                 "wireProtocol": protocol,
@@ -727,23 +847,29 @@ mod tests {
                     "effortVariants": ["max", "low", "xhigh"]}},
             }))
         };
-        // 直连不写变体：agy 不认后缀，上游也不认带 @ 的名字。
+        // 直连照写原模型：agy 不认它们的后缀，上游也不认带 @ 的名字。
         let direct = AgyProjection::of(&row(WIRE_OPENAI), false);
-        assert_eq!(direct.top["models"]["list"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            direct.top["models"],
+            json!({"defaultModelId": "a", "list": [
+                {"modelId": "a", "displayName": "A", "maxTokens": 128000},
+                {"modelId": "b"},
+            ]})
+        );
         // openai：契约只带变体、不带原模型，按档位强弱排；默认模型指向它的默认档位（没选
         // medium、high 时取第一个）。
         let contract = AgyProjection::proxy_contract(&direct, "http://127.0.0.1:1", "T");
-        assert_eq!(contract.top["models"]["defaultModelId"], "a@low");
+        assert_eq!(contract.top["models"]["defaultModelId"], "a@effort-low");
         assert_eq!(
             contract.top["models"]["list"],
             json!([
-                {"modelId": "a@low", "displayName": "A (Low)", "maxTokens": 128000},
-                {"modelId": "a@xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
-                {"modelId": "a@max", "displayName": "A (Max)", "maxTokens": 128000},
+                {"modelId": "a@effort-low", "displayName": "A (Low)", "maxTokens": 128000},
+                {"modelId": "a@effort-xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
+                {"modelId": "a@effort-max", "displayName": "A (Max)", "maxTokens": 128000},
                 {"modelId": "b"},
             ])
         );
-        // genai：thinkingLevel 只有三档，xhigh / max 不发布；默认模型和它的变体排最前。
+        // genai：thinkingLevel 支持到 xhigh，max 不发布；默认模型和它的变体排最前。
         let mut genai = row(WIRE_GENAI);
         genai["gateway"]["defaultModel"] = json!("a");
         genai["gateway"]["models"] = json!(["b", "a"]);
@@ -753,7 +879,142 @@ mod tests {
             .iter()
             .map(|model| model["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["models/a@low", "models/b"]);
+        assert_eq!(
+            names,
+            ["models/a@effort-low", "models/a@effort-xhigh", "models/b"]
+        );
+    }
+
+    #[test]
+    fn direct_helium_and_flash_publish_only_levels_recognized_by_agy() {
+        let levels = json!(["low", "medium", "high", "xhigh", "max"]);
+        let mut row = relay(json!({
+            "models": ["gemini-helium", "gemini-3.8-flash", "gemini-4-helium"],
+            "modelOptions": {
+                "gemini-helium": {"effortVariants": levels, "defaultEffort": "xhigh"},
+                "gemini-3.8-flash": {"effortVariants": levels},
+                "gemini-4-helium": {"effortVariants": levels},
+            },
+        }));
+        let direct = AgyProjection::of(&row, false);
+        assert_eq!(
+            direct.top["models"]["defaultModelId"],
+            "gemini-helium-xhigh"
+        );
+        assert_eq!(
+            direct.top["models"]["list"],
+            json!([
+                {"modelId": "gemini-helium-low"},
+                {"modelId": "gemini-helium-medium"},
+                {"modelId": "gemini-helium-high"},
+                {"modelId": "gemini-helium-xhigh"},
+                {"modelId": "gemini-3.8-flash-low"},
+                {"modelId": "gemini-3.8-flash-medium"},
+                {"modelId": "gemini-3.8-flash-high"},
+                {"modelId": "gemini-4-helium"},
+            ])
+        );
+        row["gateway"]["wireProtocol"] = json!(WIRE_OPENAI);
+        let openai = AgyProjection::of(&row, false);
+        assert_eq!(
+            openai.top["models"]["defaultModelId"],
+            "gemini-helium-medium"
+        );
+        let mut expected = direct.top["models"]["list"].clone();
+        expected
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry["modelId"] != "gemini-helium-xhigh");
+        assert_eq!(openai.top["models"]["list"], expected);
+    }
+
+    #[test]
+    fn gemini_4_publishes_suffixed_levels_when_direct() {
+        let direct = |protocol: &str, gateway: Value| {
+            let mut row = relay(gateway);
+            row["gateway"]["wireProtocol"] = json!(protocol);
+            AgyProjection::of(&row, false).top["models"].clone()
+        };
+        let all = json!(["low", "medium", "high", "xhigh", "max"]);
+        // 换成 `-<档位>` 的条目，选项照带；没填显示名就不写，填了的去掉原档位再加新的。
+        assert_eq!(
+            direct(
+                WIRE_OPENAI,
+                json!({
+                    "models": ["gemini-4-argon", "gemini-4-neon"],
+                    "modelOptions": {
+                        "gemini-4-argon": {"maxTokens": 1048576,
+                            "effortVariants": ["high", "low"], "defaultEffort": "low"},
+                        "gemini-4-neon": {"displayName": "Neon (Medium)",
+                            "effortVariants": ["high"]},
+                    },
+                })
+            ),
+            json!({"defaultModelId": "gemini-4-argon-low", "list": [
+                {"modelId": "gemini-4-argon-low", "maxTokens": 1048576},
+                {"modelId": "gemini-4-argon-high", "maxTokens": 1048576},
+                {"modelId": "gemini-4-neon-high", "displayName": "Neon (High)"},
+            ]})
+        );
+        // Gemini 4 中只有 Hydrogen / Neon 在 genai 下发布 xhigh，max 都不发布。
+        let last = |protocol: &str, id: &str| {
+            let models = direct(
+                protocol,
+                json!({"models": [id], "modelOptions": {id: {"effortVariants": all}}}),
+            );
+            let list = models["list"].as_array().unwrap().clone();
+            list.last().unwrap()["modelId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            last(WIRE_GENAI, "gemini-4-hydrogen"),
+            "gemini-4-hydrogen-xhigh"
+        );
+        assert_eq!(last(WIRE_GENAI, "gemini-4-neon"), "gemini-4-neon-xhigh");
+        assert_eq!(last(WIRE_OPENAI, "gemini-4-neon"), "gemini-4-neon-high");
+        assert_eq!(last(WIRE_GENAI, "gemini-4-argon"), "gemini-4-argon-high");
+        assert_eq!(last(WIRE_GENAI, "gemini-4-carbon"), "gemini-4-carbon-high");
+        // 选的档位直连都用不了：照写原模型。
+        assert_eq!(
+            direct(
+                WIRE_OPENAI,
+                json!({"models": ["gemini-4-argon"],
+                    "modelOptions": {"gemini-4-argon": {"effortVariants": ["max"]}}})
+            ),
+            json!({"defaultModelId": "gemini-4-argon", "list": [{"modelId": "gemini-4-argon"}]})
+        );
+        // 用户自己也列了同名的档位模型：不重复。
+        let models = direct(
+            WIRE_GENAI,
+            json!({"models": ["gemini-4-argon", "gemini-4-argon-high"],
+                "modelOptions": {"gemini-4-argon": {"effortVariants": ["low", "high"]}}}),
+        );
+        assert_eq!(
+            models["list"],
+            json!([{"modelId": "gemini-4-argon-low"}, {"modelId": "gemini-4-argon-high"}])
+        );
+        assert_eq!(models["defaultModelId"], "gemini-4-argon-high");
+    }
+
+    /// 前端预设（`agyPresetModels.ts`）和这份选项必须一致，由 `agyPresetModels.test.ts` 比对同一个
+    /// 文件。改数据时用 `CC_SWITCH_UPDATE_GOLDEN=1 cargo test gemini_4_options_match_shared_fixture`
+    /// 重新生成。
+    #[test]
+    fn gemini_4_options_match_shared_fixture() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/agyGemini4Models.json");
+        let all: Map<String, Value> = GEMINI_4_PRESET_MODELS
+            .iter()
+            .map(|id| (id.to_string(), gemini_4_model_options(id).unwrap()))
+            .collect();
+        let expected = serde_json::to_string_pretty(&all).unwrap() + "\n";
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert!(gemini_4_model_options("gemini-4-neon-high").is_none());
     }
 
     #[test]
@@ -778,16 +1039,16 @@ mod tests {
             default_of(
                 json!({"effortVariants": ["low", "medium", "high"], "defaultEffort": "high"})
             ),
-            "a@high"
+            "a@effort-high"
         );
         // 没选、或选的不在发布的档位里：medium，其次 high
         assert_eq!(
             default_of(json!({"effortVariants": ["low", "medium", "high"]})),
-            "a@medium"
+            "a@effort-medium"
         );
         assert_eq!(
             default_of(json!({"effortVariants": ["low", "high", "max"], "defaultEffort": "xhigh"})),
-            "a@high"
+            "a@effort-high"
         );
         // 没变体的照旧指原模型
         assert_eq!(default_of(json!({})), "a");
@@ -831,10 +1092,13 @@ mod tests {
 
     #[test]
     fn effort_markers_only_match_known_levels() {
-        assert_eq!(
-            split_effort_marker("deepseek-v4@high"),
-            Some(("deepseek-v4", "high"))
-        );
+        // 后一个是旧版发布的写法
+        for id in ["deepseek-v4@effort-high", "deepseek-v4@high"] {
+            assert_eq!(split_effort_marker(id), Some(("deepseek-v4", "high")));
+        }
+        assert_eq!(split_effort_marker("deepseek-v4@effort-none"), None);
+        assert_eq!(split_effort_marker("deepseek-v4-high"), None);
+        assert_eq!(split_effort_marker("@effort-high"), None);
         assert_eq!(split_effort_marker("claude-sonnet-4@20250514"), None);
         assert_eq!(split_effort_marker("@high"), None);
         assert_eq!(split_effort_marker("plain"), None);

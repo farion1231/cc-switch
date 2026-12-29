@@ -37,20 +37,24 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import {
   KNOWN_APP_TYPES,
+  normalizeModelCatalogSource,
   type AppTypeFilter,
   type UsageRangePreset,
   type UsageRangeSelection,
 } from "@/types/usage";
 import {
   usageKeys,
+  useModelPricing,
   useModelStats,
+  usePricingSyncConfig,
   useProviderStats,
   useRequestLogs,
   useSessionUsageLastSync,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { resolveVisibleApps } from "@/config/appConfig";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
@@ -62,6 +66,7 @@ import { RequestLogTable } from "./RequestLogTable";
 import { ProviderStatsTable } from "./ProviderStatsTable";
 import { ModelStatsTable } from "./ModelStatsTable";
 import { PricingConfigPanel } from "./PricingConfigPanel";
+import { PricingEditModal } from "./PricingEditModal";
 import { RequestDetailPanel } from "./RequestDetailPanel";
 import { UsageSettingsSheet } from "./UsageSettingsSheet";
 import { RequestLogColumnsMenu } from "./RequestLogColumnsMenu";
@@ -69,6 +74,7 @@ import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
+import { UsageExportDialog } from "./UsageExportDialog";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -248,6 +254,52 @@ interface UsageDashboardProps {
   ) => Promise<boolean> | boolean | void;
 }
 
+function QuickAddPricingModal({
+  modelId,
+  onClose,
+}: {
+  modelId: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { data: pricing, isFetchedAfterMount, error } = useModelPricing();
+  const { data: syncState } = usePricingSyncConfig();
+  // 表单只在挂载时初始化，等本次读取完成，避免用旧缓存或全零覆盖已有单价。
+  if (!isFetchedAfterMount || !pricing || error) {
+    return (
+      <FullScreenPanel isOpen title={t("usage.addPricing")} onClose={onClose}>
+        {error ? (
+          t("usage.loadPricingError")
+        ) : (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        )}
+      </FullScreenPanel>
+    );
+  }
+  const existing = pricing.find(
+    (row) => row.modelId.toLowerCase() === modelId.toLowerCase(),
+  );
+  return (
+    <PricingEditModal
+      open
+      isNew={!existing}
+      model={
+        existing ?? {
+          modelId,
+          displayName: "",
+          inputCostPerMillion: "0",
+          outputCostPerMillion: "0",
+          cacheReadCostPerMillion: "0",
+          cacheCreationCostPerMillion: "0",
+        }
+      }
+      source={syncState && normalizeModelCatalogSource(syncState.config.source)}
+      importModelId={modelId}
+      onClose={onClose}
+    />
+  );
+}
+
 /**
  * 用量统计全局页：页头 → 范围栏 → 概览面板（指标条 + 趋势图 / 热力图）→ 明细面板（请求日志 / 供应商 / 模型）。
  */
@@ -311,7 +363,11 @@ export function UsageDashboard({
     normalizeRefreshInterval(savedRefreshIntervalMs),
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
+  const [quickAddPricingModelId, setQuickAddPricingModelId] = useState<
+    string | null
+  >(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
   const [rebuildingCodex, setRebuildingCodex] = useState(false);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -499,6 +555,22 @@ export function UsageDashboard({
       ? usageProviderTitle(getUsageProviderLabel(providerName, t))
       : t("usage.providerFilter.all")
   } / ${model ?? t("usage.allModels")}`;
+  const exportFilterSummary = useMemo(() => {
+    const appLabel =
+      appType === "all"
+        ? t("usage.appFilter.all")
+        : (APP_DISPLAY_NAME[appType] ?? appType);
+    const providerLabel = providerName
+      ? getUsageProviderLabel(providerName, t).label
+      : t("usage.providerFilter.all");
+    return [
+      rangeLabel,
+      `${t("usage.appFilter.label")}: ${appLabel}`,
+      `${t("usage.providerFilter.label")}: ${providerLabel}`,
+      `${t("usage.modelFilter.label")}: ${model ?? t("usage.allModels")}`,
+      `${t("usage.statusCode")}: ${statusCode ?? t("usage.statusFilter.all")}`,
+    ].join(" · ");
+  }, [appType, model, providerName, rangeLabel, statusCode, t]);
 
   // ── 页头 ─────────────────────────────────────────────────────────────
   // 同步按钮只说一件事：最近一次同步是什么时候；自动扫描关着时悬停提示里说明
@@ -563,16 +635,15 @@ export function UsageDashboard({
 
   // ── 筛选行 ───────────────────────────────────────────────────────────
   // 选中块是单独的滑块（SegmentThumb），切换应用时滑过去
-  // 跟侧栏走：按「应用」页拖出来的顺序排，只列设为显示的应用；
+  // 跟侧栏 / 应用页走：已安装优先、再按「应用」页拖出来的顺序排，只列设为显示的应用；
   // Claude Code 的用量在 Claude Desktop 显示时也算（排在两者在侧栏中更靠前的位置），
   // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
   // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
   const { data: settings } = useSettingsQuery();
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const filterApps = useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
-    const rank = new Map(
-      orderAppIds(settings?.appOrder).map((app, index) => [app, index]),
-    );
+    const visible = resolveVisibleApps(settings);
+    const rank = new Map(orderedApps.map((app, index) => [app, index]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
     return KNOWN_APP_TYPES.flatMap((app) => {
@@ -589,7 +660,7 @@ export function UsageDashboard({
     })
       .sort((a, b) => a.position - b.position)
       .map(({ app }) => app);
-  }, [settings?.visibleApps, settings?.appOrder, appType]);
+  }, [settings, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     `${appType}:${filterApps.join(",")}`,
@@ -1000,8 +1071,17 @@ export function UsageDashboard({
 
       <RequestDetailPanel
         requestId={detailRequestId}
+        suspended={quickAddPricingModelId != null || pricingOpen}
         onClose={() => setDetailRequestId(null)}
+        onAddPricing={setQuickAddPricingModelId}
       />
+      {quickAddPricingModelId != null && (
+        <QuickAddPricingModal
+          key={quickAddPricingModelId}
+          modelId={quickAddPricingModelId}
+          onClose={() => setQuickAddPricingModelId(null)}
+        />
+      )}
       <UsageSettingsSheet
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -1020,6 +1100,7 @@ export function UsageDashboard({
         onRefreshIntervalChange={(next) => void changeRefreshInterval(next)}
         usageDisplay={usageDisplay}
         onUsageDisplayChange={onUsageDisplayChange}
+        onOpenExport={() => setExportOpen(true)}
         onOpenPricing={() => setPricingOpen(true)}
       />
       {/* 定价是二级页不是模态框：新增 / 编辑定价的编辑页也是 FullScreenPanel，
@@ -1041,6 +1122,16 @@ export function UsageDashboard({
         zIndex="top"
         onConfirm={() => void rebuildCodexUsage()}
         onCancel={() => setShowRebuildConfirm(false)}
+      />
+      <UsageExportDialog
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        appType={scopedAppType}
+        providerName={providerName}
+        model={model}
+        statusCode={statusCode}
+        range={range}
+        filterSummary={exportFilterSummary}
       />
     </div>
   );

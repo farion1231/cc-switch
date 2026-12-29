@@ -7,6 +7,8 @@ import type {
 } from "@/types";
 import type { AppId } from "./types";
 import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
+import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -32,7 +34,27 @@ export interface WebDavSyncResult {
   status: string;
 }
 
-export interface AgyDesktopStatus {
+export type InstallMethod =
+  | "curl"
+  | "homebrew"
+  | "powershell"
+  | "cmd"
+  | "npm"
+  | "npm-legacy"
+  | "npm-modern"
+  | "pnpm"
+  | "pnpm-build"
+  | "yarn"
+  | "bun";
+
+export interface DesktopAppStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+}
+
+export interface GrokBuildDesktopStatus {
   supported: boolean;
   installed: boolean;
   version: string | null;
@@ -47,6 +69,41 @@ export const settingsApi = {
 
   async save(settings: Settings): Promise<boolean> {
     return await invoke("save_settings", { settings });
+  },
+
+  /**
+   * 启用或停用一个应用（应用页的开关）。停用后它从界面和托盘消失，CC Switch 不再读写它的
+   * 客户端文件；在路由模式的会先切回直连（`exitedRouteMode`）。名单没变时 `changed` 为 false。
+   */
+  async setAppManaged(
+    app: string,
+    managed: boolean,
+  ): Promise<{ changed: boolean; exitedRouteMode: boolean }> {
+    return await invoke("set_app_managed", { app, managed });
+  },
+
+  /**
+   * 打开或关掉一项功能（设置 → 通用的功能开关）。关掉后入口从界面消失，CC Switch 不再为它
+   * 读写各应用的文件；重新打开时后端补上关着那段时间错过的同步。返回名单有没有变。
+   */
+  async setFeatureEnabled(feature: string, enabled: boolean): Promise<boolean> {
+    return await invoke("set_feature_enabled", { feature, enabled });
+  },
+
+  /**
+   * 首启的初始设置：写下要管的应用（null＝全部）和关掉的功能，再按这个范围导入。
+   * 不是全新安装时什么都不做，返回 false；教程里保存统一走 `saveSetupChoices`。
+   */
+  async completeInitialSetup(
+    apps: string[] | null,
+    disabledFeatures: string[],
+  ): Promise<boolean> {
+    return await invoke("complete_initial_setup", { apps, disabledFeatures });
+  },
+
+  /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */
+  async getAppsInUse(): Promise<AppId[]> {
+    return await invoke("get_apps_in_use");
   },
 
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
@@ -108,22 +165,55 @@ export const settingsApi = {
     return await invoke("is_portable_mode");
   },
 
-  async getConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_config_dir", { app: appId });
+  async getConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+    workbuddyEdition?: WorkBuddyEdition,
+  ): Promise<string> {
+    return await invoke("get_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+      ...(workbuddyEdition === undefined ? {} : { workbuddyEdition }),
+    });
   },
 
   async getConfigStatus(
     appId: AppId,
+    workbuddyEdition?: WorkBuddyEdition,
   ): Promise<{ exists: boolean; path: string }> {
-    return await invoke("get_config_status", { app: appId });
+    return await invoke("get_config_status", { app: appId, workbuddyEdition });
   },
 
-  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+  /** 只查应用本体在不在，不看配置文件。 */
+  async isDesktopAppInstalled(
+    appId: "workbuddy" | "zcode",
+    workbuddyEdition?: WorkBuddyEdition,
+  ): Promise<boolean> {
+    return await invoke("is_desktop_app_installed", {
+      app: appId,
+      workbuddyEdition,
+    });
+  },
+
+  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
   },
 
-  async openConfigFolder(appId: AppId): Promise<void> {
-    await invoke("open_config_folder", { app: appId });
+  async getGrokBuildDesktopStatus(): Promise<GrokBuildDesktopStatus> {
+    return await invoke("get_grokbuild_desktop_status");
+  },
+
+  async getDshDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_dsh_desktop_status");
+  },
+
+  async getOpencodeDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_opencode_desktop_status");
+  },
+
+  /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */
+  async getAgyAdminGatewayPath(): Promise<string | null> {
+    return await invoke("get_agy_admin_gateway_path");
   },
 
   async pickDirectory(defaultPath?: string): Promise<string | null> {
@@ -290,6 +380,19 @@ export const settingsApi = {
     return await invoke("set_auto_launch", { enabled });
   },
 
+  async getOfficialClaudeDesktopInstallation() {
+    return invoke<{ path: string; version: string | null } | null>(
+      "get_official_claude_desktop_installation",
+    );
+  },
+
+  async getOfficialWorkbuddyInstallation(edition: WorkBuddyEdition) {
+    return invoke<{ path: string; version: string | null } | null>(
+      "get_official_workbuddy_installation",
+      { edition },
+    );
+  },
+
   async getToolVersions(
     tools?: string[],
     wslShellByTool?: Record<
@@ -303,14 +406,22 @@ export const settingsApi = {
       latest_version: string | null;
       error: string | null;
       installed_but_broken: boolean;
+      desktop_installation?: DesktopToolInstallation;
+      desktop_managed?: boolean;
       env_type: "windows" | "wsl" | "macos" | "linux" | "unknown";
       wsl_distro: string | null;
       update_blocked_by_node: NodeRequirementGap | null;
+      manual_update_only?: boolean;
     }>
   > {
     return await invoke("get_tool_versions", { tools, wslShellByTool });
   },
 
+  async getInstallManagerAvailability(
+    methods: InstallMethod[],
+  ): Promise<Record<string, boolean>> {
+    return invoke("get_install_manager_availability", { methods });
+  },
   async runToolLifecycleAction(
     tools: string[],
     action: "install" | "update" | "uninstall",
@@ -319,12 +430,18 @@ export const settingsApi = {
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
     uninstallPlan?: ToolUninstallPlan,
+    confirmedUpdate?: string,
+    installMethod?: InstallMethod,
+    updatePlan?: ToolUpdatePlan,
   ): Promise<void> {
     await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
       uninstallPlan,
+      confirmedUpdate,
+      ...(installMethod && { installMethod }),
+      ...(updatePlan && { updatePlan }),
     });
   },
 
@@ -343,16 +460,56 @@ export const settingsApi = {
    *  诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段。 */
   async probeToolInstallations(
     tools: string[],
+    nativeOnly?: boolean,
+    installMethod?: InstallMethod,
+    includeLatest?: boolean,
   ): Promise<ToolInstallationReport[]> {
-    return await invoke("probe_tool_installations", { tools });
+    return await invoke("probe_tool_installations", {
+      tools,
+      ...(nativeOnly && { nativeOnly }),
+      ...(installMethod && { installMethod }),
+      ...(includeLatest && { includeLatest }),
+    });
   },
 
+  /** 「应用」页展示路径、来源和多处安装（和升级前的预检分开调用）。 */
+  async getToolInstallationUpdates(
+    tool: string,
+    path?: string,
+    includeLatest?: boolean,
+  ): Promise<ToolInstallationUpdate[]> {
+    return invoke("get_tool_installation_updates", {
+      tool,
+      path,
+      includeLatest,
+    });
+  },
+
+  async getToolInstallationReports(
+    tools: string[],
+  ): Promise<ToolInstallationReport[]> {
+    return invoke("get_tool_installation_reports", { tools });
+  },
   /** 「应用」页展示路径、来源和多处安装的本地概览：不执行命令、不做诊断，
    *  不联网（详细的执行 / 冲突判定走 probeToolInstallations）。 */
   async listToolInstallations(
     tools: string[],
   ): Promise<ToolInstallationOverview[]> {
     return await invoke("list_tool_installations", { tools });
+  },
+
+  async getPreferredToolInstallation(
+    tool: string,
+  ): Promise<CliInstallationPolicy> {
+    return invoke("get_preferred_tool_installation", { tool });
+  },
+
+  async setPreferredToolInstallation(
+    tool: string,
+    path: string | null,
+    enabled?: boolean,
+  ): Promise<CliInstallationPolicy> {
+    return invoke("set_preferred_tool_installation", { tool, path, enabled });
   },
 
   async getRectifierConfig(): Promise<RectifierConfig> {
@@ -379,6 +536,22 @@ export const settingsApi = {
     return await invoke("set_privacy_filter_config", { config });
   },
 
+  async getPrivacyFilterBuiltinRules(): Promise<PrivacyBuiltinRuleInfo[]> {
+    return await invoke("get_privacy_filter_builtin_rules");
+  },
+
+  async previewPrivacyFilter(
+    config: PrivacyFilterConfig,
+    sampleText: string,
+    language?: string,
+  ): Promise<PrivacyFilterPreviewResult> {
+    return await invoke("preview_privacy_filter", {
+      config,
+      sampleText,
+      language,
+    });
+  },
+
   async getLogConfig(): Promise<LogConfig> {
     return await invoke("get_log_config");
   },
@@ -387,6 +560,43 @@ export const settingsApi = {
     return await invoke("set_log_config", { config });
   },
 };
+
+export interface ToolUpdatePlan {
+  target_version?: string | null;
+  tool: string;
+  path: string;
+  real_path: string;
+  version: string | null;
+  source: string;
+  command: string;
+}
+
+export interface CliInstallationPolicy {
+  supported: boolean;
+  bundled_available: boolean;
+  path: string | null;
+  disabled_paths: string[];
+  disabled_real_paths: string[];
+  selected_path: string | null;
+  selected_real_path: string | null;
+  selection:
+    | "automatic"
+    | "explicit"
+    | "bundled"
+    | "unavailable"
+    | "disabled"
+    | "ambiguous"
+    | "unknown";
+}
+
+export interface ToolInstallationUpdate {
+  installation: ToolInstallation;
+  real_path?: string;
+  package_version: string | null;
+  latest_version: string | null;
+  update_blocked_by_node?: NodeRequirementGap | null;
+  plan: ToolUpdatePlan | null;
+}
 
 export interface ToolUninstallPlan {
   tool: string;
@@ -397,9 +607,16 @@ export interface ToolUninstallPlan {
   wsl_distro: string | null;
 }
 
+export interface DesktopToolInstallation {
+  path: string;
+  version: string | null;
+  bundled_cli_version: string | null;
+}
+
 /** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
 export interface ToolInstallation {
   path: string;
+  real_path?: string;
   version: string | null;
   runnable: boolean;
   error: string | null;
@@ -420,6 +637,9 @@ export interface ToolInstallationOverview {
   tool: string;
   installs: ToolInstallationPath[];
   is_wsl?: boolean;
+  desktop_installed?: boolean;
+  /** Incomplete scan: an empty list does not establish that the tool is absent. */
+  error?: string | null;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */
@@ -442,10 +662,13 @@ export interface ToolInstallationReport {
   installs: ToolInstallation[];
   is_conflict: boolean;
   needs_confirmation: boolean;
+  confirmation_token?: string | null;
   command: string;
   anchored: boolean;
   /** 默认那处是认不出安装渠道的原生可执行文件：不执行升级，command 为空。 */
   unmanaged: boolean;
+  package_version?: string;
+  update_plan?: ToolUpdatePlan;
 }
 
 export interface RectifierConfig {
@@ -462,9 +685,59 @@ export interface OptimizerConfig {
   cacheInjection: boolean;
 }
 
+export type PrivacyRuleMatchType = "keyword" | "regex";
+
+export interface PrivacyCustomRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  matchType: PrivacyRuleMatchType;
+  pattern: string;
+  caseInsensitive: boolean;
+  replacement: string;
+}
+
+export interface PrivacyBuiltinOverride {
+  enabled?: boolean;
+  replacement?: string;
+}
+
+export type PrivacyBuiltinCategory = "pii" | "secret" | "gitleaks";
+
+export interface PrivacyBuiltinRuleInfo {
+  id: string;
+  category: PrivacyBuiltinCategory;
+  name: string;
+  description: string;
+  defaultPattern: string;
+  keywords: string[];
+  placeholderKind: string;
+}
+
+export type PrivacyRuleErrorCode =
+  | "emptyPattern"
+  | "regexMatchesEmpty"
+  | "invalidRegex"
+  | "unknownBuiltinRule";
+
+export interface PrivacyRuleValidationError {
+  ruleId: string;
+  isBuiltin: boolean;
+  code: PrivacyRuleErrorCode;
+  message: string;
+}
+
+export interface PrivacyFilterPreviewResult {
+  redacted: string;
+  count: number;
+  errors: PrivacyRuleValidationError[];
+}
+
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+  customRules?: PrivacyCustomRule[];
+  builtinOverrides?: Record<string, PrivacyBuiltinOverride>;
 }
 
 export interface LogConfig {
@@ -496,7 +769,9 @@ export const backupsApi = {
     return await invoke("list_db_backups");
   },
 
-  async restoreDbBackup(filename: string): Promise<string> {
+  async restoreDbBackup(
+    filename: string,
+  ): Promise<{ backupId: string; warning: string | null }> {
     return await invoke("restore_db_backup", { filename });
   },
 

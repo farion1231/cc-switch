@@ -1377,6 +1377,37 @@ describe("PluginsPage", () => {
     );
   });
 
+  it("explains that GitHub-installed Antigravity plugins must be updated from their source", async () => {
+    m.listInstalled.mockResolvedValue([
+      plugin({
+        id: "ponytail",
+        name: "ponytail",
+        displayName: "Ponytail",
+        marketplace: "",
+        scope: null,
+      }),
+    ]);
+    m.update.mockRejectedValue("PLUGIN_UPDATE_UNSUPPORTED_SOURCE");
+    renderPage({ apps: ["agy"] });
+
+    await screen.findByText("Ponytail");
+    await userEvent.click(
+      screen.getByRole("button", { name: "pluginsPage.moreActions" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "pluginsPage.update" }),
+    );
+    await waitFor(() =>
+      expect(m.toastError).toHaveBeenCalledWith(
+        "pluginsPage.toast.updateFailed",
+        expect.objectContaining({
+          description: "pluginsPage.toast.updateUnsupportedSource",
+        }),
+      ),
+    );
+    expect(m.toastSuccess).not.toHaveBeenCalled();
+  });
+
   it("keeps newly installed Antigravity plugins disabled and prompts /plugin when MCP configuration is required", async () => {
     m.listInstalled.mockResolvedValue([]);
     m.listCatalog.mockResolvedValue([
@@ -1785,5 +1816,49 @@ describe("PluginsPage", () => {
     ).toBeDisabled();
 
     await act(async () => installPending.resolve({ changed: true }));
+  });
+
+  it("allows uninstalling non-toggleable Grok Build Desktop local plugins without showing Update", async () => {
+    const desktopLocal = plugin({
+      id: "desktop-local:my-local",
+      name: "my-local",
+      marketplace: "desktop-local",
+      scope: null,
+      manageable: false,
+      removable: true,
+      installable: false,
+    });
+    m.listInstalled.mockResolvedValue([desktopLocal]);
+    m.listCatalog.mockResolvedValue([]);
+    m.uninstall.mockResolvedValue({ changed: true });
+
+    renderPage({ initialApp: "grokbuild" });
+
+    const list = await screen.findByTestId("plugins-installed");
+    expect(await enableSwitch()).toBeDisabled();
+
+    const moreBtn = within(list).getByRole("button", {
+      name: "pluginsPage.moreActions",
+    });
+    expect(moreBtn).toBeEnabled();
+
+    await userEvent.click(moreBtn);
+    expect(
+      screen.queryByRole("menuitem", { name: "pluginsPage.update" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "pluginsPage.uninstall" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "pluginsPage.uninstall" }),
+    );
+
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith(
+        "grokbuild",
+        "desktop-local:my-local",
+      ),
+    );
   });
 });

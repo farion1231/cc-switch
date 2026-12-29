@@ -5,6 +5,7 @@ import {
   type PiApiFormat,
   type PiPresetModel,
   type PiProviderPreset,
+  withoutPiKeyPrefix,
 } from "./piProviderPresets";
 
 export interface QoderProviderPreset
@@ -85,6 +86,8 @@ export const qoderProviderPresets: QoderProviderPreset[] =
     return [
       {
         ...identity,
+        // Qoder 只保留 `qoder`，没有内置供应商目录；`-m` 键随之变成 `deep-seek/<模型>`。
+        providerKey: withoutPiKeyPrefix(identity.providerKey),
         settingsConfig: {
           displayName: identity.name,
           type: "openai-compatible",

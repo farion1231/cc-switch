@@ -21,6 +21,8 @@ pub fn launch_terminal(
         "kitty" => launch_kitty(command, cwd),
         #[cfg(target_os = "macos")]
         "otty" => launch_otty(command, cwd),
+        #[cfg(target_os = "macos")]
+        "oxideterm" => launch_oxideterm(command, cwd),
         "wezterm" => launch_wezterm(command, cwd),
         "kaku" => launch_kaku(command, cwd),
         "alacritty" => launch_alacritty(command, cwd),
@@ -153,6 +155,86 @@ fn is_executable_file(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "macos")]
+fn launch_oxideterm(command: &str, cwd: Option<&str>) -> Result<(), String> {
+    let shell = crate::commands::get_user_shell();
+    let flag = crate::commands::provider_command_flag_for_shell(&shell);
+    open_oxideterm_tab(&[&shell, flag, command], cwd)
+}
+
+/// 在 OxideTerm 里新建标签执行 `argv`（程序和参数原样传递，不经 shell）。
+///
+/// 用它自带的命令行工具：`oxideterm terminal --cwd <目录> -- <程序> [参数…]`，2.3.2 起才有
+/// `terminal` 子命令，更早的版本会以非零状态退出。应用没在运行时由它启动。
+#[cfg(target_os = "macos")]
+pub(crate) fn open_oxideterm_tab(argv: &[&str], cwd: Option<&str>) -> Result<(), String> {
+    let home = crate::config::get_home_dir();
+    let cli = oxideterm_cli_candidates(&home)
+        .into_iter()
+        .find(|path| path.is_file() && is_executable_file(path))
+        .ok_or_else(|| {
+            "OxideTerm CLI not found. Install OxideTerm 2.3.2 or later to /Applications or ~/Applications.".to_string()
+        })?;
+    run_oxideterm_cli(&cli, &build_oxideterm_args(argv, cwd, &home))
+}
+
+#[cfg(target_os = "macos")]
+fn build_oxideterm_args(argv: &[&str], cwd: Option<&str>, home: &std::path::Path) -> Vec<String> {
+    // 不给目录时它用调用方的当前目录，从访达启动的 CC Switch 是 `/`，所以改用主目录。
+    let cwd = cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| home.to_string_lossy().into_owned());
+    ["terminal", "--cwd", &cwd, "--"]
+        .into_iter()
+        .chain(argv.iter().copied())
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn run_oxideterm_cli(cli: &std::path::Path, args: &[String]) -> Result<(), String> {
+    use std::process::Stdio;
+
+    // 应用没在运行时，CLI 直接拉起 GUI 进程，GUI 会继承它的输出管道：用 `output()` 会一直
+    // 等到用户退出 OxideTerm，所以输出必须丢弃，只看退出码。
+    let status = Command::new(cli)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Failed to launch OxideTerm CLI: {e}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Failed to launch OxideTerm (exit code: {:?}). OxideTerm 2.3.2 or later is required.",
+            status.code()
+        ))
+    }
+}
+
+/// CLI 随应用分发在 `Contents/Resources/cli-bin/<架构>/` 下，不要求用户先在设置里安装；
+/// 装在别处的应用，靠用户安装的 `~/.local/bin/oxideterm` 链接找到。
+#[cfg(target_os = "macos")]
+fn oxideterm_cli_candidates(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    for applications in [
+        std::path::PathBuf::from("/Applications"),
+        home.join("Applications"),
+    ] {
+        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            candidates.push(applications.join(format!(
+                "OxideTerm.app/Contents/Resources/cli-bin/{target}/oxideterm"
+            )));
+        }
+    }
+    candidates.push(home.join(".local/bin/oxideterm"));
+    candidates
+}
+
 fn launch_iterm(command: &str, cwd: Option<&str>) -> Result<(), String> {
     let full_command = build_shell_command(command, cwd);
     let escaped = escape_osascript(&full_command);
@@ -181,7 +263,33 @@ end tell"#
 }
 
 fn launch_ghostty(command: &str, cwd: Option<&str>) -> Result<(), String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let args = build_ghostty_args(command, cwd);
+
+    let status = Command::new("open")
+        .args(args.iter().map(String::as_str))
+        .status()
+        .map_err(|e| format!("Failed to launch Ghostty: {e}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Failed to launch Ghostty. Make sure it is installed.".to_string())
+    }
+}
+
+/// Build the `open -na Ghostty --args ...` argument list for a session resume.
+///
+/// Ghostty always wraps its spawned shell through `/usr/bin/login` on macOS
+/// (see Ghostty's `execCommand`), which passes multi-word `-e <shell> -l -c
+/// <command>` argv arrays straight to `login` via `execvp`. `login` does not
+/// re-run shell word-splitting, so the resume command's arguments end up
+/// mis-split across argv boundaries and Ghostty fails to launch it (#5557).
+///
+/// `--input=raw:<text>` instead feeds the resume command to the new surface
+/// as literal startup keystrokes, sidestepping the `-e`/login argv path
+/// entirely. This mirrors the fix from #1506.
+fn build_ghostty_args(command: &str, cwd: Option<&str>) -> Vec<String> {
+    let input = ghostty_raw_input(command);
 
     let mut args = vec![
         "-na".to_string(),
@@ -196,22 +304,25 @@ fn launch_ghostty(command: &str, cwd: Option<&str>) -> Result<(), String> {
         }
     }
 
-    args.push("-e".to_string());
-    args.push(shell);
-    args.push("-l".to_string());
-    args.push("-c".to_string());
-    args.push(command.to_string());
+    args.push(format!("--input={input}"));
+    args
+}
 
-    let status = Command::new("open")
-        .args(&args)
-        .status()
-        .map_err(|e| format!("Failed to launch Ghostty: {e}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Failed to launch Ghostty. Make sure it is installed.".to_string())
+/// Encode `command` as a Ghostty `raw:` input value, escaping backslashes
+/// and newlines per Ghostty's Zig-string-literal input syntax, then append
+/// a trailing `\n` so the command runs as soon as the shell is ready.
+fn ghostty_raw_input(command: &str) -> String {
+    let mut escaped = String::from("raw:");
+    for ch in command.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            _ => escaped.push(ch),
+        }
     }
+    escaped.push_str("\\n");
+    escaped
 }
 
 fn launch_kitty(command: &str, cwd: Option<&str>) -> Result<(), String> {
@@ -496,6 +607,100 @@ mod tests {
         )));
         assert!(candidates.contains(&std::path::PathBuf::from("/usr/local/bin/otty")));
         assert!(candidates.contains(&std::path::PathBuf::from("/opt/homebrew/bin/otty")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn oxideterm_passes_cwd_and_command_as_separate_arguments() {
+        let home = std::path::Path::new("/Users/me");
+        let argv = ["/bin/zsh", "-lic", "claude --resume abc-123"];
+        assert_eq!(
+            build_oxideterm_args(&argv, Some("/tmp/project $(id -un)"), home),
+            vec![
+                "terminal",
+                "--cwd",
+                "/tmp/project $(id -un)",
+                "--",
+                "/bin/zsh",
+                "-lic",
+                "claude --resume abc-123",
+            ]
+        );
+        // 没有目录时落到主目录，不用 CC Switch 自己的当前目录。
+        assert_eq!(build_oxideterm_args(&argv, None, home)[2], "/Users/me");
+        assert_eq!(build_oxideterm_args(&argv, Some(" "), home)[2], "/Users/me");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn oxideterm_cli_is_found_in_the_app_bundle_and_install_location() {
+        let candidates = oxideterm_cli_candidates(std::path::Path::new("/Users/me"));
+        for expected in [
+            "/Applications/OxideTerm.app/Contents/Resources/cli-bin/aarch64-apple-darwin/oxideterm",
+            "/Users/me/Applications/OxideTerm.app/Contents/Resources/cli-bin/x86_64-apple-darwin/oxideterm",
+            "/Users/me/.local/bin/oxideterm",
+        ] {
+            assert!(candidates.contains(&std::path::PathBuf::from(expected)));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn oxideterm_cli_run_does_not_wait_for_the_app_it_starts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("oxideterm");
+        // 假 CLI：后台进程继承输出并继续运行，就像冷启动时被拉起的 GUI。
+        std::fs::write(&cli, "#!/bin/sh\nsleep 20 &\nexit \"$1\"\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(run_oxideterm_cli(&cli, &["0".to_string()]).is_ok());
+        // 旧版没有 `terminal` 子命令，以非零状态退出，要报错让调用方回退。
+        assert!(run_oxideterm_cli(&cli, &["2".to_string()]).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    }
+
+    #[test]
+    fn ghostty_uses_raw_input_for_resume_commands() {
+        let args = build_ghostty_args("claude --resume abc-123", Some("/tmp/project dir"));
+
+        assert_eq!(
+            args,
+            vec![
+                "-na",
+                "Ghostty",
+                "--args",
+                "--quit-after-last-window-closed=true",
+                "--working-directory=/tmp/project dir",
+                "--input=raw:claude --resume abc-123\\n",
+            ]
+        );
+    }
+
+    #[test]
+    fn ghostty_keeps_command_without_cwd_prefix_when_not_provided() {
+        let args = build_ghostty_args("claude --resume abc-123", None);
+
+        assert_eq!(
+            args,
+            vec![
+                "-na",
+                "Ghostty",
+                "--args",
+                "--quit-after-last-window-closed=true",
+                "--input=raw:claude --resume abc-123\\n",
+            ]
+        );
+    }
+
+    #[test]
+    fn ghostty_escapes_newlines_and_backslashes_in_input() {
+        assert_eq!(
+            ghostty_raw_input("echo foo\\bar\npwd"),
+            "raw:echo foo\\\\bar\\npwd\\n"
+        );
     }
 
     #[test]

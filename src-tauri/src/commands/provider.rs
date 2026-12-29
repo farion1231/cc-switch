@@ -1,14 +1,18 @@
+use crate::commands::{
+    agy_account::AgyAccountState, copilot::CopilotAuthState, xai_oauth::XaiOAuthState,
+};
 use indexmap::IndexMap;
 use tauri::{Emitter, Manager, State};
 
 use super::run_db_task;
 use crate::app_config::AppType;
-use crate::commands::agy_account::AgyAccountState;
-use crate::commands::copilot::CopilotAuthState;
-use crate::commands::xai_oauth::XaiOAuthState;
+use crate::commands::grokbuild_desktop_account::GrokBuildDesktopAccountState;
 use crate::error::AppError;
 use crate::provider::{ClaudeDesktopMode, Provider, ProviderMeta};
 use crate::provider_kind::ProviderKind;
+use crate::services::grokbuild_desktop_account::{
+    self, DesktopSyncNotice, GrokBuildDesktopAccountManager,
+};
 use crate::services::provider::{agy_direct, EditorSave, EditorView};
 use crate::services::{
     EndpointLatency, ProviderService, ProviderSortUpdate, SpeedtestService, SwitchResult,
@@ -24,18 +28,109 @@ const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 #[tauri::command]
-pub async fn get_providers(
+pub async fn get_providers<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     state: State<'_, AppState>,
     app: String,
 ) -> Result<IndexMap<String, Provider>, String> {
     let app_type = AppType::from_str(&app)?;
     // 启动会话同步也使用同一个数据库连接，等待它的锁不能占住 UI 线程。
-    let state = state.inner().clone();
-    Ok(
-        tauri::async_runtime::spawn_blocking(move || ProviderService::list(&state, app_type))
-            .await
-            .map_err(|e| format!("读取供应商列表任务失败: {e}"))??,
+    let (accounts, _) = super::official_cards_sync::sync_saved_accounts(
+        &app_handle,
+        &state,
+        &app_type,
+        None,
+        false,
     )
+    .await?;
+    run_db_task(&state, move |state| {
+        use crate::services::provider::official_account_cards;
+        let mut providers = ProviderService::list(state, app_type.clone())?;
+        let local: std::collections::HashSet<_> = accounts.iter().map(|a| a.id.trim()).collect();
+        official_account_cards::retain_local_accounts(&mut providers, &app_type, |id| {
+            local.contains(id)
+        });
+        Ok::<_, AppError>(providers)
+    })
+    .await
+}
+
+/// Grok Build 切换 / 保存之后同步桌面端。CLI 已经生效，没同步上（或要重启桌面端）只发事件，
+/// 由主界面统一弹提示；返回同一份提示给托盘用。
+pub(crate) fn sync_grok_desktop<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sync: impl FnOnce(&GrokBuildDesktopAccountManager) -> Option<DesktopSyncNotice>,
+) -> Option<DesktopSyncNotice> {
+    let accounts = app.state::<GrokBuildDesktopAccountState>();
+    let notice = sync(&accounts.0)?;
+    if let Err(e) = app.emit("grokbuild-desktop-sync", &notice) {
+        log::error!("发射 grokbuild-desktop-sync 事件失败: {e}");
+    }
+    Some(notice)
+}
+
+/// Grok Build 的一张卡；读不出来时当没有，不能因为桌面端拦住保存、删除和模式切换。
+fn grok_card(state: &AppState, id: &str) -> Option<Provider> {
+    state
+        .db
+        .get_provider_by_id(id, &AppType::GrokBuild)
+        .unwrap_or_else(|e| {
+            log::warn!("读取 Grok Build 供应商 {id} 失败，跳过桌面端: {e}");
+            None
+        })
+}
+
+/// Grok Build 正在用的卡。路由模式下的官方卡不算：它不能走路由，桌面端也不跟着动。
+fn grok_card_in_use(state: &AppState) -> Option<Provider> {
+    let app = AppType::GrokBuild;
+    let id =
+        crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::InUse)
+            .unwrap_or_else(|e| {
+            log::warn!("读取 Grok Build 当前供应商失败，跳过桌面端: {e}");
+            None
+        })?;
+    let routed = crate::mode::current::is_proxy(&app);
+    grok_card(state, &id).filter(|card| !(routed && card.has_official_category()))
+}
+
+/// Grok Build 进出路由、换路由目标之后，桌面端的 Key 跟着正在用的卡走。
+pub(crate) async fn sync_grok_desktop_after_mode_change<R: tauri::Runtime>(
+    app_handle: &tauri::AppHandle<R>,
+    app: &AppType,
+) {
+    if *app != AppType::GrokBuild {
+        return;
+    }
+    let handle = app_handle.clone();
+    let synced = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(card) = grok_card_in_use(handle.state::<AppState>().inner()) {
+            sync_grok_desktop(&handle, |accounts| {
+                grokbuild_desktop_account::sync_after_mode_change(&card, accounts)
+            });
+        }
+    })
+    .await;
+    if let Err(e) = synced {
+        log::warn!("模式切换后同步 Grok Build Desktop 的任务失败: {e}");
+    }
+}
+
+/// 提示里的「重试」：把正在用的卡再同步一次到桌面端。返回有没有同步上；没同步上时照旧发事件。
+#[tauri::command]
+pub async fn retry_grok_desktop_sync(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let card = grok_card_in_use(app_handle.state::<AppState>().inner())
+            .filter(grokbuild_desktop_account::follows_card);
+        let Some(card) = card else {
+            return false;
+        };
+        let notice = sync_grok_desktop(&app_handle, |accounts| {
+            grokbuild_desktop_account::sync_after_switch(&card, accounts)
+        });
+        notice.is_none()
+    })
+    .await
+    .map_err(|e| format!("同步 Grok Build Desktop 的任务失败: {e}"))
 }
 
 /// 库里读不出来的供应商（只给界面展示、删除）。
@@ -74,7 +169,7 @@ pub async fn add_provider(
     provider: Provider,
     #[allow(non_snake_case)] addToLive: Option<bool>,
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
-) -> Result<bool, String> {
+) -> Result<crate::services::provider::ProviderMutationResult, String> {
     let app_type = AppType::from_str(&app)?;
     let add_to_live = addToLive.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
@@ -82,7 +177,7 @@ pub async fn add_provider(
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && add_to_live {
-            return agy_direct::save_from_editor(
+            return agy_direct::save_from_editor_with_outcome(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
@@ -90,28 +185,55 @@ pub async fn add_provider(
             )
             .map_err(|e| e.to_string());
         }
-        ProviderService::add_from_editor(state.inner(), app_type, provider, add_to_live, editorSave)
-            .map_err(|e| e.to_string())
+        let desktop_target = if app_type == AppType::GrokBuild && add_to_live {
+            let will_become_current = crate::mode::current::provider_for(
+                &state.db,
+                &AppType::GrokBuild,
+                crate::mode::current::Purpose::Direct,
+            )
+            .map_err(|e| e.to_string())?
+            .is_none();
+            (will_become_current
+                && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
+                    && provider.has_official_category()))
+            .then(|| provider.clone())
+        } else {
+            None
+        };
+        let added = ProviderService::add_from_editor_with_outcome(
+            state.inner(),
+            app_type,
+            provider,
+            add_to_live,
+            editorSave,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(target) = desktop_target.as_ref() {
+            sync_grok_desktop(&app_handle, |accounts| {
+                grokbuild_desktop_account::sync_after_switch(target, accounts)
+            });
+        }
+        Ok(added)
     })
     .await
     .map_err(|e| format!("供应商添加任务执行失败: {e}"))?
 }
 
 #[tauri::command]
-pub async fn update_provider(
-    app_handle: tauri::AppHandle,
+pub async fn update_provider<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     app: String,
     provider: Provider,
     #[allow(non_snake_case)] originalId: Option<String>,
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
-) -> Result<bool, String> {
+) -> Result<crate::services::provider::ProviderMutationResult, String> {
     let app_type = AppType::from_str(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
-            return agy_direct::save_from_editor(
+            return agy_direct::save_from_editor_with_outcome(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
@@ -119,14 +241,36 @@ pub async fn update_provider(
             )
             .map_err(|e| e.to_string());
         }
-        ProviderService::update_from_editor(
+        let desktop_change = if app_type == AppType::GrokBuild {
+            let effective_id = originalId.as_deref().unwrap_or(provider.id.as_str());
+            let current = grok_card_in_use(state.inner());
+            grok_card(state.inner(), effective_id)
+                .map(|previous| (previous, provider.clone(), current))
+        } else {
+            None
+        };
+        let updated = ProviderService::update_from_editor_with_outcome(
             state.inner(),
             app_type,
             originalId.as_deref(),
             provider,
             editorSave,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        if let Some((previous, next, current)) = desktop_change.as_ref() {
+            sync_grok_desktop(&app_handle, |accounts| match current {
+                Some(current) if current.id == previous.id => {
+                    grokbuild_desktop_account::sync_after_save(previous, next, accounts)
+                }
+                current => grokbuild_desktop_account::sync_after_idle_card_change(
+                    previous,
+                    Some(next),
+                    current.as_ref(),
+                    accounts,
+                ),
+            });
+        }
+        Ok(updated)
     })
     .await
     .map_err(|e| format!("供应商更新任务执行失败: {e}"))?
@@ -170,18 +314,32 @@ pub async fn get_provider_editor_view(
 }
 
 #[tauri::command]
-pub async fn delete_provider(
+pub async fn delete_provider<R: tauri::Runtime>(
+    app_handle: tauri::AppHandle<R>,
     state: State<'_, AppState>,
     app: String,
     id: String,
-) -> Result<bool, String> {
+) -> Result<crate::services::provider::ProviderMutationResult, String> {
     let app_type = AppType::from_str(&app)?;
-    let state = state.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::delete(&state, app_type, &id).map(|_| true)
+    run_db_task(&state, move |state| {
+        let removed = (app_type == AppType::GrokBuild)
+            .then(|| grok_card(state, &id))
+            .flatten();
+        let outcome = ProviderService::delete_with_outcome(state, app_type, &id)?;
+        if let Some(removed) = removed {
+            let current = grok_card_in_use(state);
+            sync_grok_desktop(&app_handle, |accounts| {
+                grokbuild_desktop_account::sync_after_idle_card_change(
+                    &removed,
+                    None,
+                    current.as_ref(),
+                    accounts,
+                )
+            });
+        }
+        Ok::<_, AppError>(outcome)
     })
     .await
-    .map_err(|e| format!("供应商删除任务失败: {e}"))??)
 }
 
 #[tauri::command]
@@ -219,7 +377,7 @@ fn switch_provider_internal(
     app_type: AppType,
     id: &str,
 ) -> Result<SwitchResult, AppError> {
-    // Codex：切换前后各看一次新会话落在哪组，跨组时提示（新版 Codex 会锁住另一组）。
+    // Codex：切换前后各看一次新会话落在哪组，跨组时提示（另一组的旧会话不会跟着切换）。
     let codex_bucket_before = matches!(app_type, AppType::Codex)
         .then(crate::codex_history_migration::codex_live_history_bucket)
         .flatten();
@@ -232,7 +390,7 @@ fn switch_provider_internal(
     Ok(result)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn switch_provider_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -261,7 +419,26 @@ pub async fn switch_provider(
             )
             .map_err(|e| e.to_string());
         }
-        switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
+        let desktop_target = if app_type == AppType::GrokBuild {
+            state
+                .db
+                .get_provider_by_id(&id, &app_type)
+                .map_err(|e| e.to_string())?
+                .filter(|target| {
+                    !(crate::mode::current::is_proxy(&AppType::GrokBuild)
+                        && target.has_official_category())
+                })
+        } else {
+            None
+        };
+        let result =
+            switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())?;
+        if let Some(target) = desktop_target.as_ref() {
+            sync_grok_desktop(&handle, |accounts| {
+                grokbuild_desktop_account::sync_after_switch(target, accounts)
+            });
+        }
+        Ok(result)
     })
     .await
     .map_err(|e| format!("供应商切换任务执行失败: {e}"))??;
@@ -329,7 +506,7 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
     Ok(imported)
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub fn import_default_config_test_hook(
     state: &AppState,
     app_type: AppType,
@@ -714,8 +891,10 @@ async fn query_provider_usage_inner(
         return Ok(crate::provider::UsageResult {
             success: true,
             data: Some(vec![crate::provider::UsageData {
+                pace_window: Default::default(),
                 plan_name: Some(usage.copilot_plan),
                 remaining: Some(premium.remaining as f64),
+                remaining_kind: None,
                 total: Some(premium.entitlement as f64),
                 used: Some(used as f64),
                 unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
@@ -815,8 +994,10 @@ async fn query_provider_usage_inner(
                     tier.resets_at.clone()
                 };
                 crate::provider::UsageData {
+                    pace_window: tier.pace_window,
                     plan_name: Some(tier.name.clone()),
                     remaining: Some(remaining),
+                    remaining_kind: None,
                     total: Some(total),
                     used: Some(used),
                     unit: Some("%".to_string()),
@@ -897,8 +1078,10 @@ async fn query_provider_usage_inner(
             .tiers
             .iter()
             .map(|tier| crate::provider::UsageData {
+                pace_window: tier.pace_window,
                 plan_name: Some(tier.name.clone()),
                 remaining: Some(100.0 - tier.utilization),
+                remaining_kind: None,
                 total: Some(100.0),
                 used: Some(tier.utilization),
                 unit: Some("%".to_string()),
@@ -1365,5 +1548,215 @@ mod native_query_credentials_tests {
                 "sk-provider".to_string()
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod delete_official_account_tests {
+    use super::*;
+    use crate::commands::official_cards_sync::sync_official_cards_and_emit;
+    use crate::database::Database;
+    use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+    use crate::services::provider::official_account_cards::{
+        official_account_card_id, sync_app_cards, OfficialAccountEntry,
+    };
+    use crate::test_support::{EnvVars, TempUserHome};
+    use serial_test::serial;
+    use std::sync::Arc;
+
+    #[test]
+    #[serial]
+    fn delete_provider_rejects_auto_and_user_created_bound_account_cards() {
+        let home = TempUserHome::new();
+        let _env = EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let db = Arc::new(Database::memory().unwrap());
+        let app_state = AppState::new(db.clone());
+
+        let accounts = vec![
+            OfficialAccountEntry {
+                id: "acc-1".into(),
+                login: "alice@example.com".into(),
+            },
+            OfficialAccountEntry {
+                id: "acc-2".into(),
+                login: "bob@example.com".into(),
+            },
+        ];
+        sync_app_cards(&db, &AppType::Claude, &accounts).unwrap();
+
+        let card_1 = official_account_card_id(&AppType::Claude, "acc-1");
+        let card_2 = official_account_card_id(&AppType::Claude, "acc-2");
+
+        let mut shared_card = Provider::with_id(
+            "custom-shared-acc2".into(),
+            "Shared Bob".into(),
+            serde_json::json!({ "env": {} }),
+            None,
+        );
+        shared_card.category = Some("official".into());
+        shared_card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("claude_official".into()),
+                account_id: Some("acc-2".into()),
+            }),
+            ..Default::default()
+        });
+        db.save_provider(&AppType::Claude, &shared_card).unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        for id in [&card_1, &card_2, &shared_card.id] {
+            let error = tauri::async_runtime::block_on(super::delete_provider(
+                app.handle().clone(),
+                app.state(),
+                "claude".into(),
+                id.clone(),
+            ))
+            .unwrap_err();
+            assert!(error.contains("授权中心"));
+            assert!(db
+                .get_provider_by_id(id, &AppType::Claude)
+                .unwrap()
+                .is_some());
+        }
+        let state_ref = app.state::<AppState>();
+        tauri::async_runtime::block_on(sync_official_cards_and_emit(
+            app.handle(),
+            state_ref.inner(),
+            &AppType::Claude,
+            None,
+            false,
+        ));
+        assert_eq!(db.get_all_providers(&AppType::Claude).unwrap().len(), 3);
+    }
+
+    #[test]
+    #[serial]
+    fn get_providers_hides_unavailable_accounts_and_service_rejects_rebinding() {
+        let home = TempUserHome::new();
+        let _env = EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let db = Arc::new(Database::memory().unwrap());
+        let app_state = AppState::new(db.clone());
+
+        let mut unbound_official = Provider::with_id(
+            "claude-official".into(),
+            "Claude Official".into(),
+            serde_json::json!({ "env": {} }),
+            None,
+        );
+        unbound_official.category = Some("official".into());
+        db.save_provider(&AppType::Claude, &unbound_official)
+            .unwrap();
+
+        let accounts = vec![OfficialAccountEntry {
+            id: "acc-1".into(),
+            login: "alice@example.com".into(),
+        }];
+        sync_app_cards(&db, &AppType::Claude, &accounts).unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        // No local account manager: hide bound cards, retain native-login cards and stored rows.
+        let listed = tauri::async_runtime::block_on(super::get_providers(
+            app.handle().clone(),
+            app.state(),
+            "claude".into(),
+        ))
+        .unwrap();
+        let card_1_id = official_account_card_id(&AppType::Claude, "acc-1");
+        assert!(!listed.contains_key(&card_1_id));
+        assert!(listed.contains_key(&unbound_official.id));
+        let mut card_1 = db
+            .get_provider_by_id(&card_1_id, &AppType::Claude)
+            .unwrap()
+            .unwrap();
+
+        // Editing name/notes with the same account binding succeeds.
+        card_1.name = "Work Claude".into();
+        tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            card_1.clone(),
+            None,
+            None,
+        ))
+        .unwrap();
+
+        let switched_meta = |account: &str| {
+            Some(ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("claude_official".into()),
+                    account_id: Some(account.into()),
+                }),
+                ..Default::default()
+            })
+        };
+
+        // Switching the card's bound account is rejected by ProviderService::update directly too.
+        let mut switched = card_1.clone();
+        switched.meta = switched_meta("acc-2");
+        let err = ProviderService::update(
+            app.state::<AppState>().inner(),
+            AppType::Claude,
+            None,
+            switched.clone(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("不支持切换账号"));
+
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            switched,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
+
+        // An unbound official card left from before the upgrade may be bound once...
+        let mut bind_unbound = unbound_official.clone();
+        bind_unbound.meta = switched_meta("acc-1");
+        tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            bind_unbound.clone(),
+            None,
+            None,
+        ))
+        .unwrap();
+
+        // ...after which it can neither be moved to another account nor unbound.
+        let mut rebind = bind_unbound.clone();
+        rebind.meta = switched_meta("acc-2");
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            rebind,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
+        let mut unbind = bind_unbound;
+        unbind.meta = None;
+        let err = tauri::async_runtime::block_on(super::update_provider(
+            app.handle().clone(),
+            "claude".into(),
+            unbind,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("不支持切换账号"));
     }
 }

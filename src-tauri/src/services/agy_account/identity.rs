@@ -10,7 +10,6 @@ pub struct IdentityClaims {
     pub sub: Option<String>,
     pub email: Option<String>,
     pub name: Option<String>,
-    pub picture: Option<String>,
 }
 
 pub fn identity(id_token: &str) -> Option<IdentityClaims> {
@@ -41,7 +40,11 @@ mod tests {
 
     #[test]
     fn identity_requires_a_subject() {
-        let token = fake_id_token(json!({"sub": "123", "email": "a@example.com"}));
+        let token = fake_id_token(json!({
+            "sub": "123",
+            "email": "a@example.com",
+            "picture": "https://lh3.googleusercontent.com/a/example",
+        }));
         let claims = identity(&token).unwrap();
         assert_eq!(claims.sub.as_deref(), Some("123"));
         assert_eq!(claims.email.as_deref(), Some("a@example.com"));

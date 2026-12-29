@@ -1,6 +1,6 @@
 //! 格式转换模块
 //!
-//! 实现 Anthropic ↔ OpenAI 格式转换，用于 OpenRouter 支持
+//! 实现通用的 Anthropic ↔ OpenAI Chat Completions 格式转换，供 `openai_chat` 供应商使用
 //! 参考: anthropic-proxy-rs
 
 use super::codex_chat_common::chat_thinking_part_text;
@@ -54,6 +54,36 @@ pub(crate) fn strip_leading_anthropic_billing_header(text: &str) -> &str {
     } else {
         rest
     }
+}
+
+/// Render an Anthropic plain-text `document` block (`source.type = "text"`)
+/// as prompt text for upstreams that have no text-document part.
+///
+/// Claude Code sends attached text files (`.log`, `.txt`, ...) this way, with
+/// the full body in `source.data` (#10327). The title (file name) is kept so
+/// the model can still tell which file it is reading. Other document sources
+/// (base64 PDF, URL) return `None` and keep their protocol-specific handling.
+pub(crate) fn anthropic_text_document_as_text(block: &Value) -> Option<String> {
+    let source = block.get("source")?;
+    if source.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let data = source.get("data").and_then(Value::as_str)?;
+    let title = block
+        .get("title")
+        .or_else(|| block.get("filename"))
+        .and_then(Value::as_str)
+        .filter(|title| !title.is_empty());
+    let open = match title {
+        Some(title) => format!("<document title=\"{title}\">\n"),
+        None => "<document>\n".to_string(),
+    };
+    let separator = if data.ends_with('\n') || data.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    Some(format!("{open}{data}{separator}</document>"))
 }
 
 /// Detect OpenAI o-series reasoning models (o1, o3, o4-mini, etc.)
@@ -513,6 +543,11 @@ fn convert_message_to_openai(
                         content_parts.push(image);
                     }
                 }
+                "document" => {
+                    if let Some(text) = anthropic_text_document_as_text(block) {
+                        content_parts.push(json!({"type": "text", "text": text}));
+                    }
+                }
                 "tool_use" => {
                     let id = block.get("id").and_then(|i| i.as_str()).unwrap_or("");
                     let name = block.get("name").and_then(|n| n.as_str()).unwrap_or("");
@@ -718,11 +753,14 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let mut content = Vec::new();
     let mut has_tool_use = false;
 
-    // DeepSeek provider 会把思考内容放在 message.reasoning_content。
-    if let Some(reasoning_content) = message.get("reasoning_content").and_then(|r| r.as_str()) {
-        if !reasoning_content.is_empty() {
-            content.push(json!({"type": "thinking", "thinking": reasoning_content}));
-        }
+    // DeepSeek provider 会把思考内容放在 message.reasoning_content，GitHub Copilot 放在
+    // message.reasoning_text（#11071）。
+    if let Some(reasoning) = ["reasoning_content", "reasoning_text"]
+        .into_iter()
+        .filter_map(|key| message.get(key)?.as_str())
+        .find(|text| !text.is_empty())
+    {
+        content.push(json!({"type": "thinking", "thinking": reasoning}));
     }
 
     // 文本/拒绝内容。正文开头内联的 <think>/<thinking> 块（DeepSeek 系、MiniMax M3 等
@@ -1597,6 +1635,31 @@ mod tests {
     }
 
     #[test]
+    fn test_anthropic_to_openai_keeps_text_document_body() {
+        // Claude Code sends attached text files as text documents (#10327).
+        let input = json!({
+            "model": "claude-3-opus",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "document", "title": "app.log", "source": {
+                        "type": "text", "media_type": "text/plain", "data": "boot ok"
+                    }},
+                    {"type": "text", "text": "Read the log."}
+                ]
+            }]
+        });
+
+        let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
+        let content = result["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(
+            content[0],
+            json!({"type": "text", "text": "<document title=\"app.log\">\nboot ok\n</document>"})
+        );
+        assert_eq!(content[1]["text"], "Read the log.");
+    }
+
+    #[test]
     fn test_anthropic_to_openai_maps_remote_image_source() {
         let input = json!({
             "model": "claude-3-opus",
@@ -1847,6 +1910,49 @@ mod tests {
             result["usage"],
             json!({"input_tokens": 6, "output_tokens": 5, "cache_read_input_tokens": 4})
         );
+    }
+
+    #[test]
+    fn test_copilot_reasoning_text_becomes_thinking_and_is_not_replayed() {
+        // #11071：Copilot 的思考在 message.reasoning_text；下一轮带回来时不能多发字段。
+        let response = openai_to_anthropic(json!({
+            "id": "chatcmpl_copilot",
+            "model": "gemini-4-neon",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning_text": "Check the config first.",
+                    "reasoning_opaque": "opaque-signature",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"}
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            response["content"][0],
+            json!({"type": "thinking", "thinking": "Check the config first."})
+        );
+        assert_eq!(response["content"][1]["type"], "tool_use");
+
+        let replayed = anthropic_to_openai_with_reasoning_content(
+            json!({
+                "model": "gemini-4-neon",
+                "max_tokens": 1024,
+                "messages": [{"role": "assistant", "content": response["content"]}]
+            }),
+            false,
+        )
+        .unwrap();
+        let message = replayed["messages"][0].as_object().unwrap();
+        assert!(message.contains_key("tool_calls"));
+        assert!(message.keys().all(|key| !key.starts_with("reasoning")));
+        assert!(!replayed.to_string().contains("Check the config first."));
     }
 
     #[test]
@@ -2309,6 +2415,8 @@ mod tests {
             // #9122: GPT-6.1 Sol / Terra accept max (OpenAI model pages, Codex catalog).
             "gpt-6.1-sol",
             "GPT-6.1-Terra",
+            // 2026-12-11：gpt-6.3-astra 的 effort 含 max。
+            "gpt-6.3-astra",
         ] {
             let body = json!({
                 "model": model,

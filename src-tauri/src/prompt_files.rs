@@ -26,6 +26,9 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
             "This app does not support Prompts",
         ));
     }
+    if matches!(app, AppType::StepCode) {
+        return crate::stepcode_config::get_stepcode_prompts_file();
+    }
 
     let base_dir: PathBuf = match app {
         AppType::Claude => get_base_dir_with_fallback(get_claude_settings_path(), ".claude"),
@@ -55,7 +58,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     let filename = match app {
@@ -74,10 +77,46 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::ZCode | AppType::Qoder => "AGENTS.md",
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
+}
+
+/// 返回指定应用提示词文件所在的目录。
+pub fn prompt_dir(app: &AppType) -> Result<PathBuf, AppError> {
+    prompt_dir_from_path(&prompt_file_path(app)?)
+}
+
+fn prompt_dir_from_path(path: &Path) -> Result<PathBuf, AppError> {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::Message(format!("无法解析提示词目录: {}", path.display())))
+}
+
+/// Step Code prioritizes a sibling `AGENTS.override.md` over `AGENTS.md` in `<agentDir>`.
+/// Log a warning when writing `AGENTS.md` if `AGENTS.override.md` is present.
+pub(crate) fn warn_if_prompt_shadowed(app: &AppType, target_path: &Path) {
+    if *app != AppType::StepCode {
+        return;
+    }
+    if let Some(override_path) = stepcode_override_prompt_path(target_path) {
+        if override_path.exists() {
+            log::warn!(
+                "Step Code prioritizes {} over {}; changes written to {} may be shadowed",
+                override_path.display(),
+                target_path.display(),
+                target_path.display()
+            );
+        }
+    }
+}
+
+fn stepcode_override_prompt_path(target_path: &Path) -> Option<PathBuf> {
+    target_path
+        .parent()
+        .map(|parent| parent.join("AGENTS.override.md"))
 }
 
 /// 把用户主目录前缀换成 `~`，给界面显示用（复制路径仍用完整路径）。
@@ -153,6 +192,30 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn stepcode_prompt_file_uses_stepcode_prompts_file() {
+        let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+        let path = prompt_file_path(&AppType::StepCode).expect("Step Code prompt path");
+
+        assert_eq!(
+            path,
+            crate::stepcode_config::get_stepcode_prompts_file().unwrap()
+        );
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("AGENTS.md")
+        );
+        assert_eq!(
+            stepcode_override_prompt_path(&path),
+            Some(
+                crate::stepcode_config::get_stepcode_agent_dir()
+                    .unwrap()
+                    .join("AGENTS.override.md")
+            )
+        );
+    }
+
+    #[test]
     fn get_base_dir_with_fallback_uses_parent_or_home_fallback() {
         let primary = Path::new("custom").join("settings.json");
         assert_eq!(
@@ -162,6 +225,51 @@ mod tests {
         assert_eq!(
             get_base_dir_with_fallback(PathBuf::new(), ".claude"),
             crate::config::get_home_dir().join(".claude")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn prompt_dir_matches_prompt_file_parent_for_all_apps() {
+        let _home = crate::test_support::TestHome::new();
+        let _env = crate::test_support::EnvVars::new()
+            .remove("PI_CODING_AGENT_DIR")
+            .remove("PI_CONFIG_DIR")
+            .remove("PI_PROFILE")
+            .remove("OMP_PROFILE")
+            .remove("HERMES_HOME")
+            .remove("MINIMAX_DATA_DIR")
+            .remove("MAVIS_DATA_DIR")
+            .remove("DSH_HOME")
+            .remove("KIMI_CODE_HOME")
+            .remove("CODEBUDDY_CONFIG_DIR")
+            .remove("COPILOT_HOME")
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("QODER_CONFIG_DIR")
+            .remove("QODERCN_CONFIG_DIR");
+        for app in AppType::all() {
+            if matches!(app, AppType::ClaudeDesktop) {
+                assert!(prompt_dir(&app).is_err());
+                continue;
+            }
+            let file_path = prompt_file_path(&app).expect("prompt file path");
+            let dir = prompt_dir(&app).expect("prompt dir");
+            assert_eq!(dir, file_path.parent().expect("prompt file parent"));
+        }
+    }
+
+    #[test]
+    fn prompt_dir_from_path_rejects_paths_without_parent_dir() {
+        assert!(prompt_dir_from_path(Path::new("")).is_err());
+        assert!(prompt_dir_from_path(Path::new("AGENTS.md")).is_err());
+        assert_eq!(
+            prompt_dir_from_path(Path::new("/AGENTS.md")).expect("root parent"),
+            PathBuf::from("/")
+        );
+        assert_eq!(
+            prompt_dir_from_path(Path::new("/Users/me/.gemini/config/AGENTS.md"))
+                .expect("nested parent"),
+            PathBuf::from("/Users/me/.gemini/config")
         );
     }
 }

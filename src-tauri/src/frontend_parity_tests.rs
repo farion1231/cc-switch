@@ -7,6 +7,31 @@
 use crate::app_config::AppType;
 use serde_json::{json, Map, Value};
 
+/// Base URLs whose default for the DeepSeek peak-pricing switch both sides must agree on.
+const PEAK_PRICING_URLS: &[&str] = &[
+    "https://api.deepseek.com/anthropic",
+    "HTTPS://API.DEEPSEEK.COM",
+    "https://dashscope.aliyuncs.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "https://api.minimax.cn/v1",
+    "https://api.minimaxi.com/anthropic",
+    "https://api.minimax.io/anthropic",
+    "https://api.cline.bot/api/v1",
+    "https://ollama.com",
+    "https://api.commandcode.ai/provider/v1",
+    "https://opencode.ai/zen/go",
+    "https://opencode.ai/inference/go/anthropic",
+    // Zen shares the host with Go but charges flat prices.
+    "https://opencode.ai/zen/v1",
+    "https://opencode.ai/inference/v1",
+    "https://aihubmix.com/v1",
+    "https://ark.cn-beijing.volces.com/api/v3",
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic",
+    "http://localhost:11434",
+    "https://ollama.com.example.com/v1",
+    "https://relay.example.com/api.deepseek.com",
+];
+
 /// Base URLs whose coding-plan detection both sides must agree on.
 const CODING_PLAN_URLS: &[&str] = &[
     "https://api.kimi.com/coding/",
@@ -29,6 +54,7 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://ark.cn-beijing.volces.com/api/v3",
     "https://opencode.ai/zen/go/v1",
     "https://opencode.ai/inference/go/anthropic",
+    "https://opencode.ai/inference/go/openai/v1",
     "https://opencode.ai/zen/v1",
     "https://api.commandcode.ai/provider",
     "https://api.commandcode.ai/provider/v1",
@@ -46,6 +72,21 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://token-plan-cn.xiaomimimo.com/v1",
     // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
     "https://api.xiaomimimo.com/anthropic",
+    "https://api.openkodo.ai",
+    "https://api.openkodo.ai/v1",
+    // The pre-rename host still serves the same accounts.
+    "https://api.openkodo.dev/v1",
+    "https://openkodo.ai",
+    "https://relay.example.com/api.openkodo.ai/v1",
+    // StepFun Step Plan (CN & Oversea); pay-as-you-go /v1 stays on balance detection.
+    "https://api.stepfun.com/step_plan",
+    "https://api.stepfun.com/step_plan/v1",
+    "https://api.stepfun.ai/step_plan",
+    "https://api.stepfun.ai/step_plan/v1",
+    "HTTPS://API.STEPFUN.AI/STEP_PLAN/v1",
+    "https://api.stepfun.com/v1",
+    "https://api.stepfun.ai/v1",
+    "https://api.stepfun.com.evil.example/step_plan/v1",
     "https://api.openai.com/v1",
     // Hosts are matched on label boundaries (port and trailing dot allowed);
     // a plan host inside a relay's path or query, or a look-alike suffix, is not.
@@ -74,6 +115,16 @@ const BALANCE_URLS: &[&str] = &[
     "https://api.novita.ai/openai",
     "https://api.xiaomimimo.com/anthropic",
     "https://api.xiaomimimo.com/v1",
+    // 88API answers on 88api.ai and on its mainland China domain 88api.net,
+    // over HTTPS only.
+    "https://api.88api.ai",
+    "https://api.88api.net/v1",
+    "https://88api.net./v1",
+    "HTTPS://API.88API.NET:443/v1",
+    "http://api.88api.net/v1",
+    "https://88api.net.example.com/v1",
+    "https://example.com/88api.net/v1",
+    "api.88api.net/v1",
     // The MiMo Token Plan host takes a tp- key that cannot read the account balance.
     "https://token-plan-cn.xiaomimimo.com/v1",
     "HTTPS://API.DEEPSEEK.COM:443/v1",
@@ -181,6 +232,13 @@ fn backend_constants_match_shared_fixture() {
             (url.to_string(), json!(id))
         })
         .collect();
+    let peak_pricing: Map<String, Value> = PEAK_PRICING_URLS
+        .iter()
+        .map(|url| {
+            let on = crate::proxy::usage::peak_pricing::on_by_default(url);
+            (url.to_string(), json!(on))
+        })
+        .collect();
     let profile_scope: Map<String, Value> = AppType::all()
         .map(|app| {
             let scope = crate::services::profile::ProfileScope::for_app(&app);
@@ -233,6 +291,7 @@ fn backend_constants_match_shared_fixture() {
         },
         "codingPlanProviderByUrl": coding_plan,
         "balanceProviderByUrl": balance,
+        "peakPricingByUrl": peak_pricing,
         "kimiMonthlyTiers": [
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
@@ -248,6 +307,7 @@ fn backend_constants_match_shared_fixture() {
         "userAgentValid": user_agent,
         "providerNeedsRouting": routing,
         "appOrder": app_order,
+        "features": crate::scope::Feature::ALL.map(crate::scope::Feature::as_str),
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {

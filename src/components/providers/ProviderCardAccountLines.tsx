@@ -8,7 +8,9 @@ import {
   xaiAuthStatusQuery,
 } from "@/lib/query/managedAuth";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
+import StepcodeAccountQuotaFooter from "@/components/StepcodeAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
+import { useStepcodeRegionLabel } from "@/lib/query/stepcode";
 
 function useResolvedAgyAccount(boundAccountId: string | null) {
   const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
@@ -19,13 +21,15 @@ function useResolvedAgyAccount(boundAccountId: string | null) {
   return { account };
 }
 
-/** Antigravity 官方卡副标题（账号邮箱 + 套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
+/** Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
 export function AgyOfficialSubtitle({
   boundAccountId,
+  manualNote,
   planSuffix,
   fallback,
 }: {
   boundAccountId: string | null;
+  manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
@@ -35,27 +39,25 @@ export function AgyOfficialSubtitle({
     return fallback;
   }
 
+  const label = manualNote ?? account.login;
+
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-      <span className="min-w-0 truncate" title={account.login}>
-        {account.login}
+      <span className="min-w-0 truncate" title={label}>
+        {label}
       </span>
       {planSuffix}
     </div>
   );
 }
 
-/** CodeBuddy 官方登录卡副标题：绑定账号 + 国内/国际版站点；缺失或报错时提供重新选择入口。 */
+/** CodeBuddy 官方登录卡副标题：绑定账号 + 国内/国际版站点；缺失或未绑定时提示在授权中心管理，不在卡内切号。 */
 export function CodebuddyOfficialAccountLine({
-  provider,
   accountId,
   manualNote,
-  onEdit,
 }: {
-  provider: Provider;
   accountId: string | null;
   manualNote?: string;
-  onEdit: (provider: Provider) => void;
 }) {
   const { t } = useTranslation();
   const { data, isSuccess, isError } = useQuery(
@@ -103,29 +105,18 @@ export function CodebuddyOfficialAccountLine({
           </span>
         </span>
       ) : isSuccess || !accountId ? (
-        <>
-          <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              {accountId
-                ? t("codebuddy.official.accountDeleted", {
-                    defaultValue: "账号已删除，请重新选择",
-                  })
-                : t("codebuddy.official.unbound", {
-                    defaultValue: "还没有选择账号，请编辑卡片选择一个",
-                  })}
-            </span>
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {accountId
+              ? t("codebuddy.official.accountRemoved", {
+                  defaultValue: "该账号已从授权中心移除",
+                })
+              : t("codebuddy.official.unboundManaged", {
+                  defaultValue: "未绑定官方账号，请前往授权中心管理",
+                })}
           </span>
-          <button
-            type="button"
-            className="shrink-0 text-body font-medium text-action-text hover:underline"
-            onClick={() => onEdit(provider)}
-          >
-            {t("codex.chooseAccount", {
-              defaultValue: "选择账号",
-            })}
-          </button>
-        </>
+        </span>
       ) : (
         <span className="min-w-0 truncate">
           {t("codebuddy.official.statusLoading", {
@@ -155,6 +146,95 @@ export function CodebuddyOfficialQuota({
   return <CodebuddyAccountQuotaFooter accountId={account.id} />;
 }
 
+/** Step Code 官方 Step Plan 卡副标题：绑定账号 + 国内/海外站；缺失或报错时提供重新选择入口。 */
+export function StepcodeOfficialAccountLine({
+  accountId,
+  manualNote,
+  planSuffix,
+}: {
+  accountId: string | null;
+  manualNote?: string;
+  planSuffix: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const regionLabel = useStepcodeRegionLabel();
+  const { data, isSuccess, isError } = useQuery(
+    managedAuthStatusQuery("stepcode_oauth"),
+  );
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+  const region = regionLabel(account?.github_domain || account?.account_kind);
+
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
+      {account ? (
+        <>
+          <span
+            className="min-w-0 truncate"
+            title={manualNote ?? account.login}
+          >
+            {manualNote ?? [account.login, region].filter(Boolean).join(" · ")}
+          </span>
+          {planSuffix}
+          {account.requires_reauth && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-warning-text">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {t("authCenter.needsReauth")}
+            </span>
+          )}
+        </>
+      ) : isError ? (
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {t("authCenter.stepcode.statusLoadFailed")}
+          </span>
+        </span>
+      ) : isSuccess || !accountId ? (
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {accountId
+              ? t("stepcode.official.accountDeleted")
+              : t("stepcode.official.unbound")}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 truncate">
+          {t("stepcode.official.statusLoading")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Step Code 官方 Step Plan 卡右侧额度列，与副标题及授权中心共用 React Query 缓存。 */
+export function StepcodeOfficialQuota({
+  accountId,
+  isCurrent = false,
+}: {
+  accountId: string | null;
+  isCurrent?: boolean;
+}) {
+  const { data } = useQuery(managedAuthStatusQuery("stepcode_oauth"));
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+
+  if (!account || account.requires_reauth) {
+    return null;
+  }
+
+  return (
+    <StepcodeAccountQuotaFooter
+      accountId={account.id}
+      inline={true}
+      isCurrent={isCurrent}
+    />
+  );
+}
+
 /** 绑定托管 Codex OAuth 账号的卡片副标题。 */
 export function CodexOauthAccountLine({
   provider,
@@ -162,12 +242,14 @@ export function CodexOauthAccountLine({
   manualNote,
   planSuffix,
   onEdit,
+  allowChooseAccount = true,
 }: {
   provider: Provider;
   accountId?: string;
   manualNote?: string;
   planSuffix: ReactNode;
   onEdit: (provider: Provider) => void;
+  allowChooseAccount?: boolean;
 }) {
   const { t } = useTranslation();
   const { data, isSuccess, isError } = useQuery(
@@ -224,15 +306,17 @@ export function CodexOauthAccountLine({
               })}
             </span>
           </span>
-          <button
-            type="button"
-            className="shrink-0 text-body font-medium text-action-text hover:underline"
-            onClick={() => onEdit(provider)}
-          >
-            {t("codex.chooseAccount", {
-              defaultValue: "选择账号",
-            })}
-          </button>
+          {allowChooseAccount && (
+            <button
+              type="button"
+              className="shrink-0 text-body font-medium text-action-text hover:underline"
+              onClick={() => onEdit(provider)}
+            >
+              {t("codex.chooseAccount", {
+                defaultValue: "选择账号",
+              })}
+            </button>
+          )}
         </>
       ) : (
         <span className="min-w-0 truncate">
@@ -355,4 +439,74 @@ export function XaiAccountSubtitle({
   }
 
   return fallback;
+}
+
+/** Copilot CLI 官方卡（绑定托管 GitHub 账号时）的副标题：账号 + 可选模型 + 套餐。 */
+export function CopilotCliOfficialSubtitle({
+  providerName,
+  accountId,
+  manualNote,
+  model,
+  planSuffix,
+}: {
+  providerName: string;
+  accountId: string;
+  manualNote?: string;
+  model: string | null;
+  planSuffix: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { data, isSuccess } = useQuery(
+    managedAuthStatusQuery("github_copilot"),
+  );
+  const account = data?.accounts.find((item) => item.id === accountId);
+
+  if (!account && isSuccess) {
+    return (
+      <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 truncate">
+          {t("provider.form.managedAccount.missing", {
+            defaultValue: "不在这台电脑上的账号",
+          })}
+        </span>
+      </div>
+    );
+  }
+
+  const providerNameIncludesLogin = Boolean(
+    account?.login && providerName.includes(account.login),
+  );
+  const accountLabel = account
+    ? (manualNote ??
+      (providerNameIncludesLogin
+        ? t("copilot.githubAccount", { defaultValue: "GitHub 账号" })
+        : account.login))
+    : (manualNote ?? model);
+
+  if (!accountLabel && !model) {
+    return null;
+  }
+
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+      {accountLabel && (
+        <span
+          className="min-w-0 truncate"
+          title={account?.login ?? accountLabel}
+        >
+          {accountLabel}
+        </span>
+      )}
+      {account && model && !manualNote && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 truncate" title={model}>
+            {model}
+          </span>
+        </>
+      )}
+      {planSuffix}
+    </div>
+  );
 }

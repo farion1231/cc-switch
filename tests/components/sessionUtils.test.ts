@@ -39,12 +39,23 @@ describe("session utils", () => {
     const t3AcpWin = agy(
       `C:\\Users\\u\\.t3\\userdata\\providers\\antigravity\\abc123\\antigravity-acp\\brain\\aaa-1\\${log}`,
     );
+    const orcaWin = agy(
+      `C:\\Users\\u\\AppData\\Roaming\\orca\\agy-sessions\\0123456789abcdef0123456789abcdef\\brain\\aaa-1\\${log}`,
+    );
     const indexOnly = agy();
 
     expect(canDeleteSession(cli)).toBe(true);
     expect(canDeleteSession(keyCard)).toBe(true);
     expect(nativeDeleteHintKey(cli)).toBeUndefined();
-    for (const session of [desktop, ide, acp, t3Acp, t3AcpWin, indexOnly]) {
+    for (const session of [
+      desktop,
+      ide,
+      acp,
+      t3Acp,
+      t3AcpWin,
+      orcaWin,
+      indexOnly,
+    ]) {
       expect(canDeleteSession(session)).toBe(false);
       expect(nativeDeleteHintKey(session)).toBe("sessionManager.agyDeleteHint");
     }
@@ -63,6 +74,24 @@ describe("session utils", () => {
     };
     expect(canDeleteSession(zcode)).toBe(false);
     expect(nativeDeleteHintKey(zcode)).toBe("sessionManager.zcodeDeleteHint");
+    // OpenClaw：数据库里的会话只能在 OpenClaw 删，旧版 JSONL 会话仍可在这里删
+    const openclaw = (sourcePath: string) => ({
+      providerId: "openclaw",
+      sessionId: "s",
+      sourcePath,
+    });
+    const stored = openclaw(
+      "openclaw-sqlite:/home/u/.openclaw/agents/main/agent/openclaw-agent.sqlite:s",
+    );
+    expect(canDeleteSession(stored)).toBe(false);
+    expect(nativeDeleteHintKey(stored)).toBe(
+      "sessionManager.openclawDeleteHint",
+    );
+    expect(
+      canDeleteSession(
+        openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
+      ),
+    ).toBe(true);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

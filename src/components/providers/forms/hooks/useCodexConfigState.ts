@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   extractCodexAgentsMaxThreads,
   extractCodexAgentsString,
@@ -72,6 +73,7 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
       : typeof item?.default_reasoning_level === "string"
         ? item.default_reasoning_level
         : undefined;
+  const toolMode = item?.toolMode ?? item?.tool_mode;
   return {
     model: typeof item?.model === "string" ? item.model : "",
     displayName:
@@ -90,6 +92,9 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
           : "",
     ...(typeof item?.fast === "boolean" ? { fast: item.fast } : {}),
     ...(typeof item?.lite === "boolean" ? { lite: item.lite } : {}),
+    ...(toolMode === "direct" || toolMode === "code_mode_only"
+      ? { toolMode }
+      : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),
@@ -157,6 +162,7 @@ function readCodexInitialState(
  * Codex 配置包含两部分：auth.json (JSON) 和 config.toml (TOML 字符串)
  */
 export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
+  const { t } = useTranslation();
   // 初始值直接按 initialData 算好，不在挂载后的 effect 里再设一遍：那样每次打开编辑页
   // 整张表单都要多渲染几轮。
   const [initial] = useState(() => readCodexInitialState(initialData));
@@ -237,18 +243,21 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   }, [codexAuth, codexConfig]);
 
   // 验证 Codex Auth JSON
-  const validateCodexAuth = useCallback((value: string): string => {
-    if (!value.trim()) return "";
-    try {
-      const parsed = JSON.parse(value);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return "Auth JSON must be an object";
+  const validateCodexAuth = useCallback(
+    (value: string): string => {
+      if (!value.trim()) return "";
+      try {
+        const parsed = JSON.parse(value);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return t("jsonEditor.mustBeObject");
+        }
+        return "";
+      } catch {
+        return t("jsonEditor.invalidJson");
       }
-      return "";
-    } catch {
-      return "Invalid JSON format";
-    }
-  }, []);
+    },
+    [t],
+  );
 
   // 设置 auth 并验证
   const setCodexAuth = useCallback(

@@ -19,7 +19,10 @@ import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import XaiOauthQuotaFooter from "@/components/XaiOauthQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
-import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
+import {
+  GrokBoundAccountLine,
+  GrokDesktopBoundAccountLine,
+} from "@/components/providers/forms/GrokOfficialAccount";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
@@ -45,6 +48,7 @@ import {
 } from "@/lib/authBinding";
 import {
   isOfficialAccount,
+  isManagedOfficialAccountCard,
   resolveCodexOfficialIdentity,
   supportsConnectivityCheck,
 } from "@/utils/providerCapabilities";
@@ -60,6 +64,9 @@ import {
   CodebuddyOfficialQuota,
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
+  CopilotCliOfficialSubtitle,
+  StepcodeOfficialAccountLine,
+  StepcodeOfficialQuota,
   XaiAccountSubtitle,
 } from "./ProviderCardAccountLines";
 import { ProviderCardActions } from "./ProviderCardActions";
@@ -149,6 +156,12 @@ function HealthChip({
 /** 判断是否为官方供应商（无自定义 base URL / API key，直连官方 API） */
 function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   if (appId === "kimi") return isOfficialAccount(appId, provider);
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  ) {
+    return true;
+  }
   if (provider.category === "official") {
     return true;
   }
@@ -243,6 +256,14 @@ export function ProviderCard({
   const codebuddyAccountId = isCodebuddyOfficial
     ? resolveManagedAccountId(provider.meta, "codebuddy_oauth")?.trim() || null
     : null;
+  // Step Code 官方 Step Plan 卡：第二行写绑定的账号，右侧写这个号的 Step Plan 额度
+  const isStepcodeOfficial =
+    appId === "stepcode" &&
+    (provider.category === "official" ||
+      provider.meta?.authBinding?.authProvider === "stepcode_oauth");
+  const stepcodeAccountId = isStepcodeOfficial
+    ? resolveManagedAccountId(provider.meta, "stepcode_oauth")?.trim() || null
+    : null;
   const manualNote = provider.notes?.trim() || undefined;
 
   const { data: health } = useProviderHealth(
@@ -289,6 +310,10 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
+  const grokDesktopAccountId =
+    appId === "grokbuild" && isOfficial
+      ? provider.meta?.grokDesktopAccountId?.trim() || null
+      : null;
   // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
@@ -321,16 +346,19 @@ export function ProviderCard({
         t,
         claudeDefaultPlan?.subscriptionType,
         claudeDefaultPlan?.rateLimitTier,
+        claudeDefaultPlan?.displayName,
       )
     : null;
 
   // Copilot CLI 官方卡的 Premium 额度可在「配置用量查询」里开关；没设置过时，绑了授权中心
   // 账号的卡默认显示，没绑的默认不显示（打开后跟着 Copilot CLI 当前登录的账号查）。
   const isCopilotCliOfficial = appId === "copilot" && isOfficial;
+  const copilotCliBoundAccountId = isCopilotCliOfficial
+    ? resolveManagedAccountId(provider.meta, "github_copilot")?.trim() || null
+    : null;
   const copilotCliQuotaEnabled =
     isCopilotCliOfficial &&
-    (provider.meta?.usage_script?.enabled ??
-      Boolean(resolveManagedAccountId(provider.meta, "github_copilot")));
+    (provider.meta?.usage_script?.enabled ?? Boolean(copilotCliBoundAccountId));
   const isCopilot =
     appId !== "copilot" &&
     (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
@@ -369,38 +397,42 @@ export function ProviderCard({
         resolveManagedAccountId(provider.meta, PROVIDER_TYPES.GITHUB_COPILOT) ??
           "default",
       ]
-    : isCodexOauth
-      ? !isBoundCodexOfficial || usageEnabled
-        ? [
-            "codex_oauth",
-            "quota",
-            resolveManagedAccountId(
-              provider.meta,
-              PROVIDER_TYPES.CODEX_OAUTH,
-            ) ?? "default",
-          ]
-        : null
-      : isXaiOauth
-        ? !grokBoundAccountId || usageEnabled
+    : copilotCliQuotaEnabled && copilotCliBoundAccountId
+      ? ["copilot", "quota", copilotCliBoundAccountId]
+      : isCodexOauth
+        ? !isBoundCodexOfficial || usageEnabled
           ? [
-              "xai_oauth",
+              "codex_oauth",
               "quota",
               resolveManagedAccountId(
                 provider.meta,
-                PROVIDER_TYPES.XAI_OAUTH,
+                PROVIDER_TYPES.CODEX_OAUTH,
               ) ?? "default",
             ]
           : null
-        : appId === "kimi" && isOfficial
-          ? ["kimi_oauth", "quota", provider.id]
-          : isOfficial && officialSubscriptionEnabled && appId !== "claude"
-            ? agyBoundAccountId
-              ? ["agy_oauth", "quota", agyBoundAccountId]
-              : subscriptionKeys.quota(appId)
-            : null;
+        : isXaiOauth
+          ? !grokBoundAccountId || usageEnabled
+            ? [
+                "xai_oauth",
+                "quota",
+                resolveManagedAccountId(
+                  provider.meta,
+                  PROVIDER_TYPES.XAI_OAUTH,
+                ) ?? "default",
+              ]
+            : null
+          : appId === "kimi" && isOfficial
+            ? ["kimi_oauth", "quota", provider.id]
+            : isStepcodeOfficial && stepcodeAccountId
+              ? ["stepcodeAccountQuota", stepcodeAccountId]
+              : isOfficial && officialSubscriptionEnabled && appId !== "claude"
+                ? agyBoundAccountId
+                  ? ["agy_oauth", "quota", agyBoundAccountId]
+                  : subscriptionKeys.quota(appId)
+                : null;
   const quotaPlan = useQuotaPlan(
     quotaPlanKey,
-    isCopilot ? copilotPlan : undefined,
+    isCopilot || Boolean(copilotCliBoundAccountId) ? copilotPlan : undefined,
   );
   const subtitlePlan = claudeDefaultPlanLabel ?? quotaPlan;
   const planSuffix = (className = "-ms-1") =>
@@ -560,6 +592,23 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
+            {appId === "grokbuild" &&
+              !isOfficial &&
+              provider.meta?.grokDesktopSync && (
+                <CardChipBadge
+                  chip={{
+                    key: "desktopSync",
+                    label: t("grokBuild.desktopSync.chip", {
+                      defaultValue: "同步桌面端",
+                    }),
+                    tone: "outline",
+                    title: t("grokBuild.desktopSync.chipTitle", {
+                      defaultValue:
+                        "切换到这张卡时，地址和 API Key 也会写进 Grok Build Desktop。",
+                    }),
+                  }}
+                />
+              )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}
@@ -570,23 +619,17 @@ export function ProviderCard({
 
           {isCodebuddyOfficial ? (
             <CodebuddyOfficialAccountLine
-              provider={provider}
               accountId={codebuddyAccountId}
               manualNote={manualNote}
-              onEdit={onEdit}
+            />
+          ) : isStepcodeOfficial ? (
+            <StepcodeOfficialAccountLine
+              accountId={stepcodeAccountId}
+              manualNote={manualNote}
+              planSuffix={planSuffix()}
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
-            <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
-          ) : codexOfficialIdentity === "native_login" ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={manualNote}>
-                {manualNote ??
-                  t("codex.followCodexLoginDescription", {
-                    defaultValue: "账号会随 Codex CLI 当前登录变化",
-                  })}
-              </span>
-              {planSuffix()}
-            </div>
+            <WorkBuddyOfficialAccountLine provider={provider} />
           ) : isCodexOauth ? (
             <CodexOauthAccountLine
               provider={provider}
@@ -594,6 +637,7 @@ export function ProviderCard({
               manualNote={manualNote}
               planSuffix={planSuffix()}
               onEdit={onEdit}
+              allowChooseAccount={!isOfficial}
             />
           ) : grokBoundAccountId ? (
             <GrokBoundAccountLine
@@ -601,6 +645,12 @@ export function ProviderCard({
               providerName={provider.name}
               note={manualNote}
               plan={subtitlePlan}
+              desktopAccountId={grokDesktopAccountId}
+            />
+          ) : grokDesktopAccountId ? (
+            <GrokDesktopBoundAccountLine
+              accountId={grokDesktopAccountId}
+              note={manualNote}
             />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine
@@ -612,8 +662,17 @@ export function ProviderCard({
           ) : canShowAgyAccount ? (
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
+              manualNote={manualNote}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
+            />
+          ) : copilotCliBoundAccountId ? (
+            <CopilotCliOfficialSubtitle
+              providerName={provider.name}
+              accountId={copilotCliBoundAccountId}
+              manualNote={manualNote}
+              model={copilotSummary}
+              planSuffix={planSuffix("-ms-0.5")}
             />
           ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
@@ -628,8 +687,8 @@ export function ProviderCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
-          {/* 额度列 136 宽，带重置倒计时时 194 宽（见 QuotaLines） */}
-          <div className="max-w-[208px] text-end">
+          {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
+          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
               {copilotCliQuotaEnabled ? (
                 <CopilotCliQuotaFooter
@@ -673,6 +732,11 @@ export function ProviderCard({
                 <WorkBuddyQuotaFooter provider={provider} />
               ) : isCodebuddyOfficial ? (
                 <CodebuddyOfficialQuota accountId={codebuddyAccountId} />
+              ) : isStepcodeOfficial ? (
+                <StepcodeOfficialQuota
+                  accountId={stepcodeAccountId}
+                  isCurrent={isCurrent}
+                />
               ) : appId === "kimi" && isOfficial ? (
                 // 每张 Kimi 官方卡就是授权中心里的一个账号，额度按卡上那个号查
                 <KimiAccountQuotaFooter
@@ -760,7 +824,9 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
-              !(appId === "kimi" && isOfficial) &&
+              !isManagedOfficialAccountCard(appId, provider) &&
+              !((appId === "kimi" || appId === "qoder") && isOfficial) &&
+              !isStepcodeOfficial &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
-import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -30,8 +32,15 @@ import type {
 } from "@/types";
 import type { ProviderFormProps, ProviderFormValues } from "./ProviderForm";
 import { BasicFormFields } from "./BasicFormFields";
-import { CodexFormFields } from "./CodexFormFields";
-import { isValidBillingMultiplier } from "./BillingMultiplierField";
+import {
+  CodexFormFields,
+  type CodexFormFieldsActions,
+} from "./CodexFormFields";
+import {
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 import {
@@ -48,17 +57,41 @@ import {
 import {
   buildGrokBuildConfig,
   GROK_BUILD_DEFAULT_API_BACKEND,
+  GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
+  hasDefaultGrokModelTable,
   parseGrokBuildConfig,
+  supportsGrokDesktopSync,
   updateGrokBuildConfig,
-  validateGrokBuildConfig,
+  validateGrokBuildConfigSyntax,
 } from "@/utils/grokBuildConfig";
 import { resolveProviderIcon } from "@/utils/providerIcon";
+import { positiveInteger } from "@/lib/modelMetadata";
+import { settingsApi } from "@/lib/api";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
+import { useFormIssues } from "./hooks/useFormIssues";
+import {
+  NAME_FIELD,
+  apiKeyIssues,
+  nameIssues,
+  routeOptionIssues,
+  urlIssues,
+  type FormIssue,
+} from "./helpers/formIssues";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { GrokAccountSelect } from "./GrokOfficialAccount";
+import { GrokDesktopAccountSelect } from "./GrokOfficialAccount";
+import {
+  FieldError,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  TokenLimitInput,
+  useOfficialAccountAddStep,
+} from "./shared";
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
+
+const CONFIG_FIELD = "grokbuild-config-toml";
+const BILLING_MULTIPLIER_FIELD = "codex-billing-multiplier";
 
 // 预设列表见 grokBuildProviderPresets.ts：独立维护（与 Codex 预设无联动），
 // 不含官方 / OAuth / 国产官方直连 / 纯开源托管站，默认模型为 Grok 系。
@@ -84,6 +117,7 @@ export function GrokBuildProviderForm({
   inactiveFields = [],
   onEditorBaseChange,
   onManageAuthAccounts,
+  onAccountLoginChange,
 }: GrokBuildProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -106,6 +140,30 @@ export function GrokBuildProviderForm({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // 官方卡可选联动的 Grok Build Desktop 账号（null = 不联动桌面端）
+  const [selectedDesktopAccountId, setSelectedDesktopAccountId] = useState<
+    string | null
+  >(() => initialData?.meta?.grokDesktopAccountId ?? null);
+  const [desktopSync, setDesktopSync] = useState(
+    initialData?.meta?.grokDesktopSync === true,
+  );
+  const { data: desktopStatus } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
+  // 没装桌面端就不出这个开关；已经打开的留着，好让人关掉
+  const showDesktopSync =
+    desktopStatus?.installed === true ||
+    initialData?.meta?.grokDesktopSync === true;
+  const showDesktopAccount =
+    desktopStatus?.installed === true ||
+    Boolean(initialData?.meta?.grokDesktopAccountId);
+  const isOfficialAccountAdd = !initialData && category === "official";
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
   const [isPartner, setIsPartner] = useState(
     initialData?.meta?.isPartner ?? false,
   );
@@ -169,6 +227,9 @@ export function GrokBuildProviderForm({
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialData?.meta?.billingMultiplier ?? "",
   );
+  const [peakPricing, setPeakPricing] = useState(
+    initialData?.meta?.peakPricing,
+  );
   const [headersOverride, setHeadersOverride] = useState(
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -179,6 +240,10 @@ export function GrokBuildProviderForm({
       initialData?.meta?.localProxyRequestOverrides?.body,
     ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
   const [endpointAutoSelect, setEndpointAutoSelect] = useState(
     initialData?.meta?.endpointAutoSelect ?? true,
   );
@@ -206,7 +271,43 @@ export function GrokBuildProviderForm({
     mode: "onSubmit",
   });
   const { isSubmitting } = form.formState;
+  const name = form.watch("name");
   const websiteUrl = form.watch("websiteUrl") ?? "";
+
+  const isOfficial = category === "official";
+  const desktopSyncSupported = supportsGrokDesktopSync({
+    baseUrl,
+    model: upstreamModel,
+    apiFormat,
+    isFullUrl,
+  });
+  // 语法坏了就没法只改表单管的那几项，重写会丢掉里面的全局设置：先锁住上面的字段，等改好
+  const configSyntaxError = validateGrokBuildConfigSyntax(rawConfig);
+  const codexFieldsRef = useRef<CodexFormFieldsActions>(null);
+  const hasEnvKey = Boolean(parseGrokBuildConfig(rawConfig).envKey?.trim());
+  const issues: FormIssue[] = [
+    ...(isOfficial || !configSyntaxError ? nameIssues(t, name) : []),
+    ...(configSyntaxError
+      ? [{ field: CONFIG_FIELD, message: "" }]
+      : isOfficial
+        ? []
+        : [
+            ...apiKeyIssues(
+              t,
+              "codexApiKey",
+              Boolean(apiKey.trim()) || hasEnvKey,
+            ),
+            ...urlIssues(t, "codexBaseUrl", baseUrl),
+            ...routeOptionIssues({
+              billingMultiplierField: BILLING_MULTIPLIER_FIELD,
+              billingMultiplier,
+              headersOverride,
+              bodyOverride,
+              reveal: () => codexFieldsRef.current?.expandAdvanced(),
+            }),
+          ]),
+  ];
+  const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
   // 「获取 API Key」优先用预设的 apiKeyUrl（带推广参数），与 useApiKeyLink 一致
   const apiKeyLinkUrl =
     grokPresetEntries.find((entry) => entry.id === selectedPresetId)?.preset
@@ -217,19 +318,6 @@ export function GrokBuildProviderForm({
   }, [isSubmitting, onSubmittingChange]);
 
   // Grok Build 预设已不含 cn_official（国产官方直连无法在 Grok CLI 使用）
-  const presetCategoryLabels = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
-
   const speedTestEndpoints = useMemo(() => {
     const urls = new Set<string>();
     const add = (url?: string) => {
@@ -326,7 +414,7 @@ export function GrokBuildProviderForm({
 
   const handleRawConfigChange = (value: string) => {
     setRawConfig(value);
-    if (validateGrokBuildConfig(value)) return;
+    if (!hasDefaultGrokModelTable(value)) return;
     const parsed = parseGrokBuildConfig(value, form.getValues("name"));
     setProfile(parsed.model);
     setUpstreamModel(parsed.upstreamModel ?? parsed.model);
@@ -337,13 +425,15 @@ export function GrokBuildProviderForm({
   };
 
   const handleSubmit = async (values: ProviderFormData) => {
+    if (blockSave()) return;
     const name = values.name.trim();
 
     // 官方条目：config 快照原样透传（新增时为空），不做自定义模型字段校验，
-    // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
-    if (category === "official") {
+    // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息和
+    // 全局设置（config.toml 编辑器，保存时后端三方比较写 live、行保持快照）。
+    if (isOfficial) {
       // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
-      const officialMeta: ProviderMeta | undefined = selectedXaiAccountId
+      const boundMeta: ProviderMeta | undefined = selectedXaiAccountId
         ? {
             ...(initialData?.meta ?? {}),
             authBinding: {
@@ -355,6 +445,13 @@ export function GrokBuildProviderForm({
         : initialData?.meta?.authBinding
           ? { ...initialData.meta, authBinding: undefined }
           : initialData?.meta;
+      const officialMeta: ProviderMeta | undefined =
+        selectedDesktopAccountId || boundMeta?.grokDesktopAccountId
+          ? {
+              ...boundMeta,
+              grokDesktopAccountId: selectedDesktopAccountId ?? undefined,
+            }
+          : boundMeta;
       await onSubmit({
         ...values,
         name,
@@ -369,30 +466,9 @@ export function GrokBuildProviderForm({
       return;
     }
 
-    const parsedContextWindow = Number.parseInt(contextWindow, 10);
-    const envKey = parseGrokBuildConfig(rawConfig).envKey?.trim();
-    if (
-      !name ||
-      !baseUrl.trim() ||
-      (!apiKey.trim() && !envKey) ||
-      !profile.trim()
-    ) {
-      toast.error(
-        t("providerForm.requiredFields", {
-          defaultValue: "请填写供应商名称、API 地址、API Key 和模型",
-        }),
-      );
-      return;
-    }
-    if (!Number.isInteger(parsedContextWindow) || parsedContextWindow <= 0) {
-      toast.error(
-        t("grokBuild.contextWindowInvalid", {
-          defaultValue: "上下文窗口必须是正整数",
-        }),
-      );
-      return;
-    }
-
+    // 留空沿用 Grok Build 的默认窗口，和输入框里的提示一致
+    const parsedContextWindow =
+      positiveInteger(contextWindow) ?? GROK_BUILD_DEFAULT_CONTEXT_WINDOW;
     const finalConfig = updateGrokBuildConfig(rawConfig, {
       model: profile,
       upstreamModel,
@@ -402,33 +478,10 @@ export function GrokBuildProviderForm({
       apiBackend: GROK_BUILD_DEFAULT_API_BACKEND,
       contextWindow: parsedContextWindow,
     });
-    const configError = validateGrokBuildConfig(finalConfig);
-    if (configError) {
-      toast.error(
-        t("grokBuild.invalidToml", {
-          error: configError,
-          defaultValue: `config.toml 格式错误: ${configError}`,
-        }),
-      );
-      return;
-    }
-
     const requestOverrides = buildLocalProxyRequestOverrides(
       headersOverride,
       bodyOverride,
     );
-    if (requestOverrides.error) {
-      toast.error(requestOverrides.error);
-      return;
-    }
-    if (!isValidBillingMultiplier(billingMultiplier)) {
-      toast.error(
-        t("providerForm.billingMultiplierInvalid", {
-          defaultValue: "请输入 0 到 1000 的数字，或留空使用 1 倍。",
-        }),
-      );
-      return;
-    }
 
     const customEndpoints = Object.fromEntries(
       draftCustomEndpoints.map((url) => [
@@ -452,11 +505,14 @@ export function GrokBuildProviderForm({
       codexChatReasoning,
       customUserAgent: customUserAgent.trim() || undefined,
       billingMultiplier: billingMultiplier.trim() || undefined,
+      peakPricing,
       localProxyRequestOverrides: requestOverrides.overrides,
+      upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
       maxOutputTokens:
         Number.isInteger(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0
           ? parsedMaxOutputTokens
           : undefined,
+      grokDesktopSync: desktopSync || undefined,
     };
     if (!providerId && Object.keys(customEndpoints).length > 0) {
       meta.custom_endpoints = customEndpoints;
@@ -476,176 +532,246 @@ export function GrokBuildProviderForm({
     await onSubmit(payload);
   };
 
-  const rawConfigError = validateGrokBuildConfig(rawConfig);
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={grokPresetEntries}
+      onPresetChange={handlePresetChange}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider="xai_oauth"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
 
   return (
     <Form {...form}>
       <form
         id="provider-form"
-        onSubmit={form.handleSubmit(handleSubmit)}
+        // 网址格式不对时 zod 先拦下，其余没填的也要一起标出来
+        onSubmit={form.handleSubmit(handleSubmit, blockSave)}
         className="space-y-6"
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={selectedPresetId}
-            presetEntries={grokPresetEntries}
-            presetCategoryLabels={presetCategoryLabels}
-            onPresetChange={handlePresetChange}
-            category={category}
-          />
-        )}
+        {presetSelector}
 
-        <BasicFormFields form={form} />
+        <fieldset
+          disabled={!isOfficial && Boolean(configSyntaxError)}
+          className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
+        >
+          <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
 
-        {category === "official" && (
-          <GrokAccountSelect
-            value={selectedXaiAccountId}
-            onChange={(accountId, account) => {
-              setSelectedXaiAccountId(accountId);
-              // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
-              if (!initialData) {
-                const current = form.getValues("name").trim();
-                const presetName = grokBuildOfficialPreset.name;
-                if (
-                  current === presetName ||
-                  current.startsWith(`${presetName} (`)
-                ) {
-                  form.setValue(
-                    "name",
-                    account ? `${presetName} (${account.login})` : presetName,
-                  );
-                }
+          {isOfficial && (
+            <OfficialAccountManagedInfo
+              authProvider="xai_oauth"
+              accountId={selectedXaiAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
+              onBind={
+                initialData &&
+                !resolveManagedAccountId(initialData.meta, "xai_oauth")
+                  ? setSelectedXaiAccountId
+                  : undefined
               }
-            }}
-            onManageAccounts={
-              onManageAuthAccounts
-                ? () => onManageAuthAccounts("xai_oauth")
-                : undefined
-            }
-          />
-        )}
-
-        {category !== "official" && (
-          <>
-            <CodexFormFields
-              appId="grokbuild"
-              providerId={providerId}
-              codexApiKey={apiKey}
-              onApiKeyChange={(value) => {
-                setApiKey(value);
-                syncStructuredConfig({ apiKey: value });
-              }}
-              category={category}
-              shouldShowApiKeyLink={Boolean(apiKeyLinkUrl)}
-              websiteUrl={apiKeyLinkUrl}
-              isPartner={isPartner}
-              partnerPromotionKey={partnerPromotionKey}
-              shouldShowSpeedTest
-              codexBaseUrl={baseUrl}
-              onBaseUrlChange={(value) => {
-                setBaseUrl(value);
-                syncStructuredConfig({ baseUrl: value });
-              }}
-              isFullUrl={isFullUrl}
-              onFullUrlChange={setIsFullUrl}
-              isEndpointModalOpen={isEndpointModalOpen}
-              onEndpointModalToggle={setIsEndpointModalOpen}
-              onCustomEndpointsChange={setDraftCustomEndpoints}
-              autoSelect={endpointAutoSelect}
-              onAutoSelectChange={setEndpointAutoSelect}
-              codexModel={upstreamModel}
-              onModelChange={(value) => {
-                setUpstreamModel(value);
-                syncStructuredConfig({ upstreamModel: value });
-              }}
-              apiFormat={apiFormat}
-              onApiFormatChange={(value) => {
-                setApiFormat(value);
-              }}
-              anthropicAuthField={anthropicAuthField}
-              onAnthropicAuthFieldChange={setAnthropicAuthField}
-              impersonateClaudeCode={impersonateClaudeCode}
-              onImpersonateClaudeCodeChange={setImpersonateClaudeCode}
-              maxOutputTokens={maxOutputTokens}
-              onMaxOutputTokensChange={setMaxOutputTokens}
-              codexChatReasoning={codexChatReasoning}
-              onCodexChatReasoningChange={setCodexChatReasoning}
-              promptCacheRouting={promptCacheRouting}
-              onPromptCacheRoutingChange={setPromptCacheRouting}
-              speedTestEndpoints={speedTestEndpoints}
-              customUserAgent={customUserAgent}
-              billingMultiplier={billingMultiplier}
-              onBillingMultiplierChange={setBillingMultiplier}
-              onCustomUserAgentChange={setCustomUserAgent}
-              localProxyHeadersOverride={headersOverride}
-              onLocalProxyHeadersOverrideChange={setHeadersOverride}
-              localProxyBodyOverride={bodyOverride}
-              onLocalProxyBodyOverrideChange={setBodyOverride}
             />
+          )}
 
-            <FormItem>
-              <FormLabel htmlFor="grokbuild-context-window">
-                {t("grokBuild.contextWindow", { defaultValue: "上下文窗口" })}
-              </FormLabel>
-              <Input
-                id="grokbuild-context-window"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                value={contextWindow}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setContextWindow(value);
-                  syncStructuredConfig({
-                    contextWindow: Number.parseInt(value, 10),
-                  });
+          {isOfficial && showDesktopAccount && (
+            <GrokDesktopAccountSelect
+              value={selectedDesktopAccountId}
+              onChange={setSelectedDesktopAccountId}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("grokbuild_desktop_account")
+                  : undefined
+              }
+            />
+          )}
+
+          {!isOfficial && (
+            <>
+              <CodexFormFields
+                appId="grokbuild"
+                providerId={providerId}
+                codexApiKey={apiKey}
+                onApiKeyChange={(value) => {
+                  setApiKey(value);
+                  syncStructuredConfig({ apiKey: value });
                 }}
+                category={category}
+                shouldShowApiKeyLink={Boolean(apiKeyLinkUrl)}
+                websiteUrl={apiKeyLinkUrl}
+                isPartner={isPartner}
+                partnerPromotionKey={partnerPromotionKey}
+                shouldShowSpeedTest
+                codexBaseUrl={baseUrl}
+                onBaseUrlChange={(value) => {
+                  setBaseUrl(value);
+                  syncStructuredConfig({ baseUrl: value });
+                }}
+                isFullUrl={isFullUrl}
+                onFullUrlChange={setIsFullUrl}
+                isEndpointModalOpen={isEndpointModalOpen}
+                onEndpointModalToggle={setIsEndpointModalOpen}
+                onCustomEndpointsChange={setDraftCustomEndpoints}
+                autoSelect={endpointAutoSelect}
+                onAutoSelectChange={setEndpointAutoSelect}
+                codexModel={upstreamModel}
+                onModelChange={(value) => {
+                  setUpstreamModel(value);
+                  syncStructuredConfig({ upstreamModel: value });
+                }}
+                apiFormat={apiFormat}
+                onApiFormatChange={(value) => {
+                  setApiFormat(value);
+                }}
+                anthropicAuthField={anthropicAuthField}
+                onAnthropicAuthFieldChange={setAnthropicAuthField}
+                impersonateClaudeCode={impersonateClaudeCode}
+                onImpersonateClaudeCodeChange={setImpersonateClaudeCode}
+                maxOutputTokens={maxOutputTokens}
+                onMaxOutputTokensChange={setMaxOutputTokens}
+                codexChatReasoning={codexChatReasoning}
+                onCodexChatReasoningChange={setCodexChatReasoning}
+                promptCacheRouting={promptCacheRouting}
+                onPromptCacheRoutingChange={setPromptCacheRouting}
+                speedTestEndpoints={speedTestEndpoints}
+                customUserAgent={customUserAgent}
+                billingMultiplier={billingMultiplier}
+                onBillingMultiplierChange={setBillingMultiplier}
+                peakPricing={peakPricing}
+                onPeakPricingChange={setPeakPricing}
+                onCustomUserAgentChange={setCustomUserAgent}
+                localProxyHeadersOverride={headersOverride}
+                onLocalProxyHeadersOverrideChange={setHeadersOverride}
+                localProxyBodyOverride={bodyOverride}
+                onLocalProxyBodyOverrideChange={setBodyOverride}
+                upstreamStreamMode={upstreamStreamMode}
+                onUpstreamStreamModeChange={setUpstreamStreamMode}
+                errorFor={errorFor}
+                apiKeyRequired={!hasEnvKey}
+                actionsRef={codexFieldsRef}
               />
-            </FormItem>
 
-            <div className="space-y-2">
-              <FormLabel htmlFor="grokbuild-config-toml">
-                {t("grokBuild.rawConfig", { defaultValue: "config.toml" })}
-              </FormLabel>
-              <p className="text-xs text-fg-2">
-                {t("grokBuild.keyFieldsHint", {
-                  defaultValue:
-                    "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
-                })}
-              </p>
-              <JsonEditor
-                value={rawConfig}
-                onChange={handleRawConfigChange}
-                placeholder=""
-                darkMode={isDarkMode}
-                rows={3}
-                showValidation={false}
-                language="javascript"
-              />
-              {rawConfigError && (
-                <p className="text-xs text-destructive">
-                  {t("grokBuild.invalidToml", {
-                    error: rawConfigError,
-                    defaultValue: `Invalid config.toml: ${rawConfigError}`,
+              <FormItem>
+                <FormLabel htmlFor="grokbuild-context-window">
+                  {t("providerForm.tokenLimits.contextWindow", {
+                    defaultValue: "上下文窗口",
                   })}
-                </p>
+                </FormLabel>
+                <TokenLimitInput
+                  kind="context"
+                  id="grokbuild-context-window"
+                  value={contextWindow}
+                  placeholder={String(GROK_BUILD_DEFAULT_CONTEXT_WINDOW)}
+                  onChange={(value) => {
+                    setContextWindow(value);
+                    syncStructuredConfig({
+                      contextWindow: Number.parseInt(value, 10),
+                    });
+                  }}
+                />
+              </FormItem>
+
+              {showDesktopSync && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="grokbuild-desktop-sync">
+                      {t("grokBuild.desktopSync.label", {
+                        defaultValue: "同步到 Grok Build Desktop",
+                      })}
+                    </Label>
+                    <p
+                      id="grokbuild-desktop-sync-description"
+                      className="m-0 text-caption text-fg-2"
+                    >
+                      {t("grokBuild.desktopSync.description", {
+                        defaultValue:
+                          "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。不打开时，只切换 Grok Build CLI。",
+                      })}
+                    </p>
+                    {!desktopSyncSupported && (
+                      <p
+                        id="grokbuild-desktop-sync-unsupported"
+                        className="m-0 text-caption text-warning-text"
+                      >
+                        {t("notifications.grokBuildDesktop.unsupportedCard")}
+                      </p>
+                    )}
+                  </div>
+                  <Switch
+                    id="grokbuild-desktop-sync"
+                    aria-describedby={
+                      desktopSyncSupported
+                        ? "grokbuild-desktop-sync-description"
+                        : "grokbuild-desktop-sync-description grokbuild-desktop-sync-unsupported"
+                    }
+                    checked={desktopSync}
+                    // 已经打开的还能关掉
+                    disabled={!desktopSyncSupported && !desktopSync}
+                    onCheckedChange={setDesktopSync}
+                  />
+                </div>
               )}
-              <InactiveFieldsPanel
-                fields={inactiveFields}
-                hint={t("grokBuild.inactiveFieldsHint", {
-                  defaultValue:
-                    "这些是旧版存进卡里的设置，现在切换不会写出去。点一下复制 TOML，需要时粘贴到上方。",
-                })}
-                action={{
-                  kind: "copy",
-                  copiedText: t("grokBuild.inactiveFieldCopied", {
-                    defaultValue: "已复制",
-                  }),
-                }}
-              />
-            </div>
-          </>
+            </>
+          )}
+        </fieldset>
+
+        {/* 官方条目编辑态同样给 config.toml 入口（与 Codex/Gemini 官方卡一致）：
+            显示的是切到官方后的 live 投影，改的是全局设置；新增流程走 ensure
+            seed（行内容固定为空快照），没有编辑器可给。 */}
+        {(!isOfficial || initialData) && (
+          <div className="space-y-2">
+            <FormLabel htmlFor={CONFIG_FIELD}>
+              {t("grokBuild.rawConfig", { defaultValue: "config.toml" })}
+            </FormLabel>
+            <p className="text-xs text-fg-2">
+              {t("grokBuild.keyFieldsHint", {
+                defaultValue:
+                  "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
+              })}
+            </p>
+            <JsonEditor
+              id={CONFIG_FIELD}
+              value={rawConfig}
+              onChange={handleRawConfigChange}
+              placeholder=""
+              darkMode={isDarkMode}
+              rows={3}
+              showValidation={false}
+              language="javascript"
+            />
+            <FieldError
+              field={CONFIG_FIELD}
+              message={
+                configSyntaxError
+                  ? t("grokBuild.invalidToml", {
+                      error: configSyntaxError,
+                      defaultValue: `Invalid config.toml: ${configSyntaxError}`,
+                    })
+                  : undefined
+              }
+            />
+            <InactiveFieldsPanel
+              fields={inactiveFields}
+              hint={t("grokBuild.inactiveFieldsHint", {
+                defaultValue:
+                  "这些是旧版存进卡里的设置，现在切换不会写出去。点一下复制 TOML，需要时粘贴到上方。",
+              })}
+              action={{
+                kind: "copy",
+                copiedText: t("grokBuild.inactiveFieldCopied", {
+                  defaultValue: "已复制",
+                }),
+              }}
+            />
+          </div>
         )}
 
         <FormField

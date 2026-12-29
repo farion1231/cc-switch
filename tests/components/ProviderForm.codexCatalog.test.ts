@@ -141,6 +141,28 @@ describe("ProviderForm Codex catalog helpers", () => {
     expect(migrateLegacyOfficialSpeedTiers(rows, false)).toBe(rows);
   });
 
+  it("round-trips the per-model tool mode and drops unknown values", () => {
+    const save = (models: unknown[]) =>
+      normalizeCodexCatalogModelsForSave(
+        models.map(mapCodexCatalogModelForForm),
+      );
+    const stored = [
+      { model: "gemini", toolMode: "code_mode_only" },
+      { model: "gpt-6-sol", toolMode: "direct" },
+      { model: "unset" },
+    ];
+    expect(save(stored)).toEqual(stored);
+    expect(
+      save([
+        { model: "snake", tool_mode: "code_mode_only" },
+        { model: "unknown", toolMode: "code_mode" },
+      ]),
+    ).toEqual([
+      { model: "snake", toolMode: "code_mode_only" },
+      { model: "unknown" },
+    ]);
+  });
+
   it("ignores non-boolean tier values", () => {
     const stored = [
       { model: "invalid", fast: "true", lite: "false" },

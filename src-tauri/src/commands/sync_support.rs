@@ -227,6 +227,9 @@ pub(crate) fn run_post_import_sync(app_state: &AppState) -> Result<(), AppError>
             failures.push(format!("runtime log level: {error}"));
         }
     }
+    if let Err(error) = super::global_proxy::reload_global_proxy_from_db(&app_state.db) {
+        failures.push(format!("global proxy: {error}"));
+    }
     app_state.usage_cache.invalidate_all();
 
     if failures.is_empty() {

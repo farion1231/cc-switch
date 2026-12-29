@@ -33,27 +33,6 @@ exports[`ProviderForm 预设新增行金标 > claude > AWS Bedrock (API Key) 1`]
 }
 `;
 
-exports[`ProviderForm 预设新增行金标 > claude > Claude Official 1`] = `
-{
-  "apiKeyLocations": [],
-  "row": {
-    "icon": "anthropic",
-    "iconColor": "#D4915D",
-    "meta": {
-      "endpointAutoSelect": true,
-    },
-    "name": "Claude Official",
-    "notes": "",
-    "presetCategory": "official",
-    "presetId": "claude-<index>",
-    "settingsConfig": {
-      "env": {},
-    },
-    "websiteUrl": "https://www.anthropic.com/claude-code",
-  },
-}
-`;
-
 exports[`ProviderForm 预设新增行金标 > claude > E-FlowCode 1`] = `
 {
   "apiKeyLocations": [
@@ -103,13 +82,13 @@ exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
       "env": {
         "ANTHROPIC_AUTH_TOKEN": "sk-golden-test",
         "ANTHROPIC_BASE_URL": "https://api.kimi.com/coding/",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "kimi-for-coding",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "kimi-for-coding",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "kimi-for-coding",
-        "ANTHROPIC_MODEL": "kimi-for-coding",
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "262144",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "kimi-for-coding[1m]",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "kimi-for-coding[1m]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "kimi-for-coding[1m]",
+        "ANTHROPIC_MODEL": "kimi-for-coding[1m]",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1048576",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
-        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1048576",
       },
     },
     "websiteUrl": "https://www.kimi.com/code/?aff=cc-switch",
@@ -198,7 +177,7 @@ exports[`ProviderForm 预设新增行金标 > codex > E-FlowCode 1`] = `
         "OPENAI_API_KEY": "sk-golden-test",
       },
       "config": "model_provider = "custom"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]

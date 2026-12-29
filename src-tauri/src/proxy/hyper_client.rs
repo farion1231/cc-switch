@@ -5,7 +5,7 @@
 //! Falls back to hyper-util Client (title-case headers) when raw write is not feasible.
 //! Idle upstream connections are reused through `upstream_pool`.
 //! A failed pooled exchange gets one fresh raw attempt when no bytes reached TCP
-//! or when replacing the existing direct-path replay via hyper-util.
+//! or when a direct request uses a safe HTTP method.
 
 use super::upstream_pool::{
     self, PoolKey, PooledIo, PooledStream, ProxySocket, RawRequest, Taken, TrackedBody,
@@ -72,8 +72,13 @@ type HyperClient = Client<
 fn global_hyper_client() -> &'static HyperClient {
     static CLIENT: OnceLock<HyperClient> = OnceLock::new();
     CLIENT.get_or_init(|| {
+        // 和 raw TLS 路径用同一套根证书：只信 webpki 时，企业代理 / 杀软注入的、只装在
+        // 系统里的 CA 会让这条路径握手失败（#6581）。
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(tls_root_store().clone())
+            .with_no_client_auth();
         let connector = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
+            .with_tls_config(config)
             .https_or_http()
             .enable_http1()
             .build();
@@ -526,21 +531,22 @@ async fn exchange_raw_request(
     direct: bool,
     connect: impl Future<Output = Result<PooledStream, ProxyError>>,
 ) -> Result<ProxyResponse, RawExchangeError> {
+    // A lost response does not mean the upstream failed to process a POST.
+    // Only safe methods may be retried once delivery is ambiguous.
+    let can_replay = direct && method.is_safe();
     let fresh_error = if let Taken::Idle(stream) = pool.take(key) {
         log::debug!("[UpstreamPool] upstream connection: reused idle connection");
         let error = match upstream_pool::write_raw_request(pool, key, &request, stream).await {
             Ok(io) => match do_hyper_response(io, method.clone()).await {
                 Ok(response) => return Ok(response),
-                Err(error) if direct => error,
+                Err(error) if can_replay => error,
                 Err(error) => return Err(RawExchangeError::Final(error)),
             },
-            Err(failure) if direct || !failure.wrote_bytes => failure.error,
+            Err(failure) if can_replay || !failure.wrote_bytes => failure.error,
             Err(failure) => return Err(RawExchangeError::Final(failure.error)),
         };
         log::debug!("[UpstreamPool] retrying on a new raw connection: {error}");
-        // For direct requests this replaces the existing hyper-util replay. A
-        // failure here must not fall through to a third attempt. Through a proxy
-        // we only get here if TCP did not accept any bytes of the failed write.
+        // The fresh connection is the last attempt, even if it fails to connect.
         RawExchangeError::Final
     } else {
         log::debug!("[UpstreamPool] upstream connection: opened new connection (none idle)");
@@ -554,10 +560,20 @@ async fn exchange_raw_request(
     let stream = connect.await.map_err(fresh_error)?;
     let io = upstream_pool::write_raw_request(pool, key, &request, stream)
         .await
-        .map_err(|failure| fresh_error(failure.error))?;
+        .map_err(|failure| {
+            if failure.wrote_bytes && !can_replay {
+                RawExchangeError::Final(failure.error)
+            } else {
+                fresh_error(failure.error)
+            }
+        })?;
     do_hyper_response(io, method.clone())
         .await
-        .map_err(fresh_error)
+        .map_err(if can_replay {
+            fresh_error
+        } else {
+            RawExchangeError::Final
+        })
 }
 
 /// Open a direct TCP connection to `host:port` with Happy Eyeballs.
@@ -816,6 +832,17 @@ async fn connect_via_proxy(
 fn global_tls_connector() -> &'static tokio_rustls::TlsConnector {
     static CONNECTOR: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
     CONNECTOR.get_or_init(|| {
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(tls_root_store().clone())
+            .with_no_client_auth();
+        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+    })
+}
+
+/// webpki 根证书 + 系统根证书（含用户自己装的代理 CA），两条 TLS 路径共用，只加载一次。
+fn tls_root_store() -> &'static rustls::RootCertStore {
+    static ROOTS: OnceLock<rustls::RootCertStore> = OnceLock::new();
+    ROOTS.get_or_init(|| {
         let mut root_store = rustls::RootCertStore::empty();
         // Baseline: Mozilla/webpki roots
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -823,10 +850,7 @@ fn global_tls_connector() -> &'static tokio_rustls::TlsConnector {
         let native = rustls_native_certs::load_native_certs();
         let (added, _errors) = root_store.add_parsable_certificates(native.certs);
         log::debug!("[HyperClient] TLS root store: webpki + {added} native certs");
-        let config = rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+        root_store
     })
 }
 
@@ -1393,7 +1417,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_replay_after_a_reused_connection_fails_stays_raw_and_runs_once() {
+    async fn direct_post_is_not_replayed_after_the_upstream_received_it() {
+        for reused in [false, true] {
+            let expected = if reused { 2 } else { 1 };
+            let server = TestServer::start_script(move |request| {
+                (request.index != expected).then(|| Reply::fixed(request.bytes.clone()))
+            })
+            .await;
+            let url = server.url();
+            if reused {
+                send_and_expect_echo(&url, None).await;
+                assert_pooled_again(&UpstreamPool::global(), &pool_key_for(&server)).await;
+            }
+            let result = send_raw(&url, None).await;
+            assert_eq!(
+                server.requests(),
+                vec![standard_raw_request_bytes(); expected]
+            );
+            assert_eq!(server.accepted(), 1);
+            assert!(matches!(result, Err(ProxyError::ForwardFailed(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_get_replay_after_a_reused_connection_fails_stays_raw_and_runs_once() {
         for retry_succeeds in [true, false] {
             let server = TestServer::start_script(move |request| match request.index {
                 2 => None,
@@ -1405,15 +1452,33 @@ mod tests {
             send_and_expect_echo(&url, None).await;
             assert_pooled_again(&UpstreamPool::global(), &pool_key_for(&server)).await;
 
-            let result = send_raw(&url, None).await;
+            let (_, headers, cases, _) = pool_test_request();
+            let expected =
+                build_raw_request(&http::Method::GET, "/v1/messages", &headers, &cases, &[]);
+            let mut extensions = http::Extensions::new();
+            extensions.insert(cases);
+            let result = send_request(
+                url.parse().unwrap(),
+                "pool-test",
+                http::Method::GET,
+                headers,
+                extensions,
+                vec![],
+                Duration::from_secs(30),
+                None,
+            )
+            .await;
             if retry_succeeds {
                 let response = result.expect("a fresh raw connection should recover the request");
                 let echoed = response.bytes_with_limit(1 << 20).await.unwrap();
-                assert_eq!(echoed.as_ref(), standard_raw_request_bytes().as_slice());
+                assert_eq!(echoed.as_ref(), expected.as_slice());
             } else {
                 assert!(matches!(result, Err(ProxyError::ForwardFailed(_))));
             }
-            assert_eq!(server.requests(), vec![standard_raw_request_bytes(); 3]);
+            assert_eq!(
+                server.requests(),
+                vec![standard_raw_request_bytes(), expected.clone(), expected]
+            );
             assert_eq!(server.accepted(), 2);
         }
     }

@@ -8,12 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PromptPanel, {
   type PromptPanelProps,
 } from "@/components/prompts/PromptPanel";
 import { promptsApi, type AppId, type Prompt } from "@/lib/api";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
@@ -837,5 +839,59 @@ describe("PromptPanel", () => {
     await user.click(await screen.findByRole("button", { name: /Hermes/ }));
 
     expect(onAppChange).toHaveBeenCalledWith("hermes");
+  });
+
+  it.each(["agy", "workbuddy"] as const)(
+    "invokes open_prompt_folder with { app } for %s",
+    async (appId) => {
+      const payloads: unknown[] = [];
+      server.use(
+        http.post(
+          "http://tauri.local/open_prompt_folder",
+          async ({ request }) => {
+            payloads.push(await request.json());
+            return HttpResponse.json(true);
+          },
+        ),
+      );
+      renderPanel({ appId });
+      await waitForPanelReady();
+      const user = userEvent.setup();
+
+      await user.click(
+        screen.getByRole("button", { name: "prompts.moreActions" }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "prompts.openFolder" }),
+      );
+
+      await waitFor(() => expect(payloads).toEqual([{ app: appId }]));
+    },
+  );
+
+  it("shows an error toast when open_prompt_folder fails", async () => {
+    server.use(
+      http.post(
+        "http://tauri.local/open_prompt_folder",
+        () => new HttpResponse("permission denied", { status: 500 }),
+      ),
+    );
+    renderPanel({ appId: "agy" });
+    await waitForPanelReady();
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "prompts.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "prompts.openFolder" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "prompts.openFolderFailed",
+        { description: "permission denied" },
+      ),
+    );
   });
 });

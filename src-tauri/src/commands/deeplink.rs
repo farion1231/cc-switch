@@ -18,7 +18,7 @@ pub fn ack_pending_deeplink(id: u64) {
     crate::deeplink::ack_pending_deeplink(id);
 }
 
-/// Merge configuration from Base64/URL into a deep link request
+/// Merge inline Base64 configuration into a deep link request (remote URLs are not supported)
 /// This is used by the frontend to show the complete configuration in the confirmation dialog
 #[tauri::command]
 pub fn merge_deeplink_config(

@@ -39,6 +39,7 @@ pub fn is_proxy(app: &AppType) -> bool {
 /// 同 [`is_proxy`]，一次看几个应用，状态文件只读一次（状态面板每 2 秒轮询一次）。
 /// 有没有应用在路由模式（含 Claude Desktop），状态文件只读一次。
 pub fn any_proxy() -> bool {
+    // 不看启用：只读本机的模式状态，不碰客户端文件；停用的应用一定在直连
     proxy_flags(AppType::ALL).contains(&true)
 }
 
@@ -123,6 +124,16 @@ pub fn direct_provider(db: &Database, app: &AppType) -> Result<Option<Provider>,
 /// 设备本地记录的直连指针。路由在数据库快照内校验它，回滚直接恢复原值。
 pub fn local_direct_pointer(app: &AppType) -> Option<String> {
     crate::settings::get_current_provider(app)
+}
+
+/// 正在用的那家的 id（同 [`provider_for`] 的 `InUse`），只看本机记录、不查数据库：给已经
+/// 拿着连接锁的会话导入用，再取锁会死锁。
+pub(crate) fn id_in_use(app: &AppType) -> Option<String> {
+    let mode = mode_state(app);
+    if mode.is_proxy() && mode.proxy_route.is_some() {
+        return mode.proxy_route;
+    }
+    local_direct_pointer(app)
 }
 
 /// 删除前检查：直连指针（同 [`provider_for`] 的 `Direct`）或代理路由指着它，就算正在用。

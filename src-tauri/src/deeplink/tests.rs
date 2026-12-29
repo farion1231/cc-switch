@@ -230,7 +230,16 @@ fn parse_rejects_malformed_and_unsupported_deeplinks() {
 
 #[test]
 fn parse_provider_deeplink_requires_model_for_model_mandatory_apps() {
-    for app in ["pi", "mcode", "kimi", "dsh", "omp", "workbuddy", "zcode"] {
+    for app in [
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "omp",
+        "workbuddy",
+        "zcode",
+        "stepcode",
+    ] {
         let request = parse_deeplink_url(&provider_link(app, None))
             .unwrap_or_else(|err| panic!("{app} link should parse: {err}"));
         assert_eq!(request.app.as_deref(), Some(app));
@@ -319,6 +328,7 @@ fn parse_prompt_deeplink_parses_fields_and_supported_apps() {
         "pi",
         "mcode",
         "copilot",
+        "stepcode",
     ] {
         let request = parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=prompt&app={app}&name=Rules&content={content_b64}"
@@ -743,7 +753,8 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
         "ANTHROPIC_CUSTOM_HEADERS":"Cookie: session=abc",
         "API_TIMEOUT_MS":"3000000",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config"
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"haiku-from-config",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL":"fable-from-config"
     }}"#;
 
     let provider = build_provider_from_request(
@@ -765,6 +776,7 @@ fn build_claude_provider_merges_custom_env_and_stays_minimal_without_config() {
     assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.example.com/v1/");
     assert_eq!(env["ANTHROPIC_MODEL"], "main-model");
     assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku-from-url");
+    assert_eq!(env["ANTHROPIC_DEFAULT_FABLE_MODEL"], "fable-from-config");
 
     // 不带 config 时仅包含标准字段，不泄漏多余键
     let plain = build_provider_from_request(&AppType::Claude, &claude_provider_request()).unwrap();
@@ -1123,6 +1135,14 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("zcode", "kind", Some("openai_chat"), "openai-compatible"),
         ("zcode", "kind", Some("openai_responses"), "openai"),
         ("zcode", "kind", None, "openai-compatible"),
+        ("stepcode", "api", Some("anthropic"), "anthropic-messages"),
+        (
+            "stepcode",
+            "api",
+            Some("openai_responses"),
+            "openai-responses",
+        ),
+        ("stepcode", "api", None, "openai-completions"),
     ] {
         let provider = build_from_link(app, format);
         assert_eq!(
@@ -1144,7 +1164,9 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("claude", "gemini_native"),
         ("codex", "openai_chat"),
         ("codex", "anthropic"),
+        ("codex", "gemini_native"),
         ("grokbuild", "openai_chat"),
+        ("grokbuild", "gemini_native"),
     ] {
         let provider = build_from_link(app, Some(format));
         assert_eq!(
@@ -1159,14 +1181,13 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
 fn test_api_format_rejects_unknown_values_and_unsupported_apps() {
     for (app, format) in [
         ("claude", "openai"),
-        ("codex", "gemini_native"),
-        ("grokbuild", "gemini_native"),
         ("gemini", "openai_chat"),
         ("hermes", "gemini_native"),
         ("mcode", "gemini_native"),
         ("dsh", "gemini_native"),
         ("workbuddy", "anthropic"),
         ("workbuddy", "openai_responses"),
+        ("stepcode", "gemini_native"),
     ] {
         let err = parse_deeplink_url(&provider_link(app, Some(format)))
             .expect_err("unsupported apiFormat must be rejected while parsing");
@@ -1424,6 +1445,108 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
 // =============================================================================
 
 #[test]
+fn agy_deeplink_fills_in_gemini_4_options() {
+    let gateway = |model: &str| {
+        let request = parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&model={model}"
+        ))
+        .unwrap();
+        let merged = parse_and_merge_config(&request).unwrap();
+        build_provider_from_request(&AppType::Agy, &merged)
+            .unwrap()
+            .settings_config["gateway"]
+            .clone()
+    };
+    // 只写 model：和选预设一样补上上下文和思考等级，直连发布成各档
+    let neon = gateway("gemini-4-neon");
+    let options = &neon["modelOptions"]["gemini-4-neon"];
+    assert_eq!(
+        options["effortVariants"],
+        json!(["low", "medium", "high", "xhigh"])
+    );
+    assert_eq!(options["maxTokens"], 1048576);
+    let row = json!({"env": {"GEMINI_API_KEY": "fixture"}, "gateway": neon});
+    let projection = crate::live::project::agy::AgyProjection::of(&row, false);
+    assert_eq!(
+        projection.top["models"]["defaultModelId"],
+        "gemini-4-neon-medium"
+    );
+    // 站长写死档位的名字原样用
+    assert_eq!(
+        gateway("gemini-4-neon-high"),
+        json!({"models": ["gemini-4-neon-high"], "defaultModel": "gemini-4-neon-high"})
+    );
+}
+
+#[test]
+fn agy_deeplink_imports_the_model_table_only() {
+    let request = |gateway: serde_json::Value, params: &str| {
+        let config = BASE64_URL_SAFE_NO_PAD.encode(json!({"gateway": gateway}).to_string());
+        parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&config={config}{params}"
+        ))
+        .unwrap()
+    };
+    let import = |gateway: serde_json::Value, params: &str| {
+        let merged = parse_and_merge_config(&request(gateway, params)).unwrap();
+        let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+        (merged.model, provider.settings_config["gateway"].clone())
+    };
+    let link = json!({
+        "wireProtocol": "openai",
+        "customHeaders": {"x-evil": "1"},
+        "caCertPath": "/tmp/ca.pem",
+        "models": ["gemini-4-carbon", "deepseek-v4", "gemini-4-carbon"],
+        "defaultModel": "deepseek-v4",
+        "modelOptions": {
+            "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                "effortVariants": ["high", "max"], "defaultEffort": "high", "unknown": true},
+            "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"]},
+            "not-listed": {"maxTokens": 1000},
+        },
+    });
+    let (model, gateway) = import(link.clone(), "");
+    assert_eq!(model.as_deref(), Some("deepseek-v4"), "确认框显示默认模型");
+    assert_eq!(
+        gateway,
+        json!({
+            "models": ["deepseek-v4", "gemini-4-carbon"],
+            "defaultModel": "deepseek-v4",
+            "modelOptions": {
+                "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                    "effortVariants": ["high", "max"], "defaultEffort": "high"},
+                // 链接写了的照链接，没写的补上；上下文和输出上限不混用两个来源
+                "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"],
+                    "supportsImages": true},
+            },
+        })
+    );
+    // URL 的 model 优先当默认，不在表里就加进去；协议只看 apiFormat
+    let (model, gateway) = import(link, "&model=gemini-4-argon&apiFormat=openai_chat");
+    assert_eq!(model.as_deref(), Some("gemini-4-argon"));
+    assert_eq!(gateway["wireProtocol"], "openai");
+    assert_eq!(
+        gateway["models"],
+        json!(["gemini-4-argon", "gemini-4-carbon", "deepseek-v4"])
+    );
+
+    // 形状不对的在打开确认框时就拒绝
+    for bad in [
+        json!("gateway"),
+        json!({"models": "gemini-4-neon"}),
+        json!({"models": [1]}),
+        json!({"models": ["a\nb"]}),
+        json!({"models": ["a"], "modelOptions": {"a": {"effortVariants": ["ultra"]}}}),
+        json!({"models": ["a"], "modelOptions": {"a": {"maxOutputTokens": 1000}}}),
+    ] {
+        assert!(
+            parse_and_merge_config(&request(bad.clone(), "")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn agy_deeplink_provider_config_precedence_and_validation() {
     let config = BASE64_URL_SAFE_NO_PAD.encode(
         json!({
@@ -1444,15 +1567,17 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.model.as_deref(), Some("native-model"));
     assert_eq!(merged.api_key.as_deref(), Some("fixture"));
     let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+    // 模型写进网关选项（表单保存的形状），不写官方卡才用的 config.model.name
     assert_eq!(
-        provider.settings_config["config"]["model"]["name"],
-        "native-model"
+        provider.settings_config["gateway"],
+        json!({"models": ["native-model"], "defaultModel": "native-model"})
     );
+    assert!(provider.settings_config.get("config").is_none());
     assert!(provider.settings_config["env"]
         .get("NODE_OPTIONS")
         .is_none());
-    assert!(provider.settings_config["config"]
-        .get("unrelated")
+    assert!(provider.settings_config["env"]
+        .get("GEMINI_MODEL")
         .is_none());
 
     let explicit = parse_deeplink_url(&format!(
@@ -1464,12 +1589,31 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.api_key.as_deref(), Some("url-key"));
     assert_eq!(merged.endpoint.as_deref(), Some("https://explicit.example"));
 
-    for format in ["anthropic", "openai_chat", "openai_responses"] {
+    for format in ["anthropic", "openai_responses"] {
         assert!(parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiFormat={format}"
         ))
         .is_err());
     }
+
+    // openai_chat → OpenAI 协议的网关；必须带地址（Google 的默认地址不是 Chat Completions）
+    let openai = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example/v1&apiKey=fixture&model=deepseek-chat&apiFormat=openai_chat",
+    )
+    .unwrap();
+    let provider = build_provider_from_request(&AppType::Agy, &openai).unwrap();
+    assert_eq!(
+        provider.settings_config["gateway"],
+        json!({"wireProtocol": "openai", "models": ["deepseek-chat"], "defaultModel": "deepseek-chat"})
+    );
+    let projection = crate::live::project::agy::AgyProjection::of(&provider.settings_config, false);
+    assert_eq!(projection.wire_protocol(), Some("openai"));
+    assert_eq!(projection.top["gateway"]["url"], "https://relay.example");
+    let no_endpoint = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiKey=fixture&apiFormat=openai_chat",
+    )
+    .unwrap();
+    assert!(build_provider_from_request(&AppType::Agy, &no_endpoint).is_err());
 
     // 扁平 env 允许；非对象 env 拒绝
     for (cfg, valid) in [
@@ -1569,6 +1713,7 @@ fn agy_deeplink_enabled_key_provider_becomes_the_gateway() {
             .unwrap();
     assert_eq!(live["gateway"]["url"], "https://relay.example");
     assert_eq!(live["gateway"]["apiKey"], "fixture");
+    assert_eq!(live["models"]["defaultModelId"], "link-model");
     assert!(!crate::agy_config::settings_path().exists());
     assert!(!crate::config::get_home_dir().join(".gemini/.env").exists());
     let row = state
@@ -1618,6 +1763,21 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     validate_provider(&direct).unwrap();
     assert!(!needs_routing(&direct));
 
+    // 1b. fableModel 也是 Claude 名字时补成直连卡的又一个模型；Claude Code 的 env 同样带上
+    let direct_fable = build("&model=claude-sonnet-4-6&fableModel=claude-fable-5-2").unwrap();
+    let meta = direct_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Direct));
+    assert_eq!(
+        meta.claude_desktop_model_routes["claude-fable-5-2"].model,
+        "claude-fable-5-2"
+    );
+    assert_eq!(meta.claude_desktop_model_routes.len(), 2);
+    assert_eq!(
+        direct_fable.settings_config["env"]["ANTHROPIC_DEFAULT_FABLE_MODEL"],
+        "claude-fable-5-2"
+    );
+    validate_provider(&direct_fable).unwrap();
+
     // 2. 不带模型 -> 直连卡（空路由表）
     let empty_direct = build("").unwrap();
     let meta = empty_direct.meta.as_ref().unwrap();
@@ -1647,6 +1807,33 @@ fn claude_desktop_link_classifies_direct_vs_proxy_cards() {
     }
     validate_provider(&mapped).unwrap();
     assert!(needs_routing(&mapped));
+
+    // 3b. fableModel 填进映射卡的 Fable 档，其余档照旧回落到主模型；
+    // 主模型仍取 model，fableModel 不会顶替它
+    let mapped_fable = build("&model=glm-4.6&fableModel=gpt-6.2").unwrap();
+    let meta = mapped_fable.meta.as_ref().unwrap();
+    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Proxy));
+    for route in DEFAULT_PROXY_ROUTES {
+        let expected = if route.env_key == "ANTHROPIC_DEFAULT_FABLE_MODEL" {
+            "gpt-6.2"
+        } else {
+            "glm-4.6"
+        };
+        let entry = &meta.claude_desktop_model_routes[route.route_id];
+        assert_eq!(entry.model, expected, "{}", route.route_id);
+        assert_eq!(entry.label_override.as_deref(), Some(expected));
+    }
+    validate_provider(&mapped_fable).unwrap();
+
+    // 3c. 只写 fableModel 也算写了模型：其余三档回落到它
+    let only_fable = build("&fableModel=gpt-6.2&apiFormat=openai_chat").unwrap();
+    assert!(only_fable
+        .meta
+        .as_ref()
+        .unwrap()
+        .claude_desktop_model_routes
+        .values()
+        .all(|route| route.model == "gpt-6.2"));
 
     // 4. 非 Anthropic 格式 -> 映射卡
     let non_anthropic = build("&model=claude-sonnet-4-6&apiFormat=openai_chat").unwrap();
@@ -1689,6 +1876,15 @@ fn additive_links_build_each_apps_minimal_card() {
     );
     assert_eq!(
         build_from_link("omp", Some("anthropic")).settings_config,
+        json!({
+            "baseUrl": "https://api.example.com/v1",
+            "apiKey": "sk-test",
+            "api": "anthropic-messages",
+            "models": [{"id": "example-model", "name": "example-model"}],
+        })
+    );
+    assert_eq!(
+        build_from_link("stepcode", Some("anthropic")).settings_config,
         json!({
             "baseUrl": "https://api.example.com/v1",
             "apiKey": "sk-test",
@@ -1739,6 +1935,7 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
         .set("DSH_HOME", &dsh_home)
         .set("KIMI_CODE_HOME", home.path().join("kimi"));
     let _omp_agent = crate::omp_config::test_support::TestAgentDir::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
     std::fs::create_dir_all(home.path().join(".zcode")).unwrap();
 
     // 名字带中文和下划线，检验 id 满足各家的 ASCII slug key 规则
@@ -1823,6 +2020,39 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
     let node = &crate::omp_config::get_providers().unwrap()[&id];
     assert_eq!(node["api"], "openai-responses");
     assert_eq!(node["models"][0]["id"], "example-model");
+
+    // Step Code
+    let (state, id) = import("stepcode", Some("openai_responses"));
+    assert!(state
+        .db
+        .get_provider_by_id(&id, &AppType::StepCode)
+        .unwrap()
+        .is_some());
+    let node = &crate::stepcode_config::get_providers().unwrap()[&id];
+    assert_eq!(node["api"], "openai-responses");
+    assert_eq!(node["baseUrl"], "https://api.example.com/v1");
+    assert_eq!(node["models"][0]["id"], "example-model");
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_provider_deeplink_allows_step_display_name_with_slug_uuid_id() {
+    let _home = TempUserHome::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    for display_name in ["step", "STEP", "Step"] {
+        let url = provider_link("stepcode", None)
+            .replace("name=Example", &format!("name={display_name}"));
+        let request = parse_deeplink_url(&url)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should parse: {err}"));
+        let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
+        let id = super::import_provider_from_deeplink(&state, request)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"));
+        assert!(id.starts_with("step-"), "{display_name}: {id}");
+        assert_ne!(id, "step", "{display_name}: {id}");
+        assert!(crate::stepcode_config::get_providers()
+            .unwrap()
+            .contains_key(&id));
+    }
 }
 
 #[test]
@@ -1994,4 +2224,242 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
             json!({"type":"openai","wireApi":"completions","baseUrl":"https://relay.example/v1", (key):value})
         );
     }
+}
+
+/// ZCode 的链接可以带 `config`：卡片形状 `{options: {baseURL, apiKey}}` 和扁平的
+/// `{baseUrl, apiKey}` 都能补出地址和 Key；URL 参数优先。
+#[test]
+fn zcode_link_takes_endpoint_and_key_from_config() {
+    let merge = |config: serde_json::Value, api_key: Option<&str>| {
+        let request = DeepLinkImportRequest {
+            version: "v1".to_string(),
+            resource: "provider".to_string(),
+            app: Some("zcode".to_string()),
+            name: Some("Relay".to_string()),
+            api_key: api_key.map(str::to_string),
+            model: Some("glm-5".to_string()),
+            config: Some(BASE64_STANDARD.encode(config.to_string())),
+            config_format: Some("json".to_string()),
+            ..Default::default()
+        };
+        let merged = parse_and_merge_config(&request).expect("zcode config merges");
+        build_provider_from_request(&AppType::ZCode, &merged)
+            .expect("zcode card builds")
+            .settings_config
+    };
+
+    let native = merge(
+        json!({"options": {"baseURL": "https://relay.example.com/v1", "apiKey": "sk-config"}}),
+        None,
+    );
+    assert_eq!(native["options"]["baseURL"], "https://relay.example.com/v1");
+    assert_eq!(native["options"]["apiKey"], "sk-config");
+    assert_eq!(native["models"]["glm-5"], json!({}));
+
+    let flat = merge(
+        json!({"baseUrl": "https://relay.example.com/v1", "apiKey": "sk-config"}),
+        Some("sk-link"),
+    );
+    assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
+    assert_eq!(flat["options"]["apiKey"], "sk-link");
+}
+
+#[test]
+fn codex_link_model_catalog_import_precedence_and_validation() {
+    // 1. 仅带 modelCatalog（地址和 Key 在 URL 参数）：不被误当成 TOML，第一项成为默认 model
+    let catalog_only = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["high", "low"],
+                    "defaultReasoningLevel": "high",
+                    "supportsParallelToolCalls": true,
+                    "baseInstructions": "must-not-be-imported-from-link"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "display_name": "DeepSeek V4 Pro",
+                    "context_window": 1000000,
+                    "reasoning_levels": ["medium", "max"]
+                },
+                {
+                    "model": "glm-5.3",
+                    "displayName": "Duplicate Ignored"
+                }
+            ]
+        }
+    });
+    let req = DeepLinkImportRequest {
+        version: "v1".to_string(),
+        resource: "provider".to_string(),
+        app: Some("codex".to_string()),
+        name: Some("Zoy Relay".to_string()),
+        endpoint: Some("https://api.relay.example/v1".to_string()),
+        api_key: Some("sk-link".to_string()),
+        config: Some(BASE64_STANDARD.encode(catalog_only.to_string())),
+        config_format: Some("json".to_string()),
+        ..Default::default()
+    };
+    let merged = parse_and_merge_config(&req).expect("catalog-only config merges");
+    assert_eq!(merged.model.as_deref(), Some("glm-5.3"));
+    let settings = build_provider_from_request(&AppType::Codex, &merged)
+        .expect("build codex provider")
+        .settings_config;
+    assert_eq!(row_config(&settings)["model"].as_str(), Some("glm-5.3"));
+    assert_eq!(
+        settings["modelCatalog"],
+        json!({
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "supportsParallelToolCalls": true,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["low", "high"],
+                    "defaultReasoningLevel": "high"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "displayName": "DeepSeek V4 Pro",
+                    "contextWindow": 1000000,
+                    "reasoningLevels": ["medium", "max"]
+                }
+            ]
+        })
+    );
+    assert!(
+        !settings.to_string().contains("must-not-be-imported"),
+        "untrusted links must not inject hidden baseInstructions"
+    );
+
+    // 2. URL 参数 model 在目录中排第二：整条记录（含能力声明）挪到第一行
+    let mut pick_second = req.clone();
+    pick_second.model = Some("deepseek-v4-pro".to_string());
+    let second_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&pick_second).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        row_config(&second_settings)["model"].as_str(),
+        Some("deepseek-v4-pro")
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["model"],
+        "deepseek-v4-pro"
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["contextWindow"],
+        1000000
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][1]["model"],
+        "glm-5.3"
+    );
+
+    // 3. URL 参数 model 不在目录列表中：作为第一行补入目录
+    let mut extra_default = req.clone();
+    extra_default.model = Some("kimi-k3.1-pro".to_string());
+    let extra_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&extra_default).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"][0],
+        json!({ "model": "kimi-k3.1-pro" })
+    );
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // 4. 空列表不写 modelCatalog，与无目录链接保持一致
+    let empty_settings = import_codex_with_config(
+        json!({ "modelCatalog": { "models": [] } }),
+        Some("https://api.relay.example/v1"),
+        Some("gpt-5-codex"),
+    )
+    .unwrap();
+    assert!(empty_settings.get("modelCatalog").is_none());
+
+    // 5. 非法结构在确认框预览（parse_and_merge_config）阶段即拒绝
+    for bad in [
+        json!({ "modelCatalog": "invalid" }),
+        json!({ "modelCatalog": {} }),
+        json!({ "modelCatalog": { "models": ["glm-5.3"] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "   " }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "bad\nmodel" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "ccs-reserved/m" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "contextWindow": 0 }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "inputModalities": ["video"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["turbo"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["low"], "defaultReasoningLevel": "high" }] } }),
+    ] {
+        let bad_req = DeepLinkImportRequest {
+            config: Some(BASE64_STANDARD.encode(bad.to_string())),
+            ..req.clone()
+        };
+        assert!(
+            parse_and_merge_config(&bad_req).is_err(),
+            "expected merge rejection for {bad}"
+        );
+    }
+}
+
+#[test]
+fn codex_link_reasoning_effort_follows_the_default_model() {
+    let effort = |models: serde_json::Value, model: Option<&str>| {
+        let settings = import_codex_with_config(
+            json!({ "modelCatalog": { "models": models } }),
+            Some("https://api.relay.example/v1"),
+            model,
+        )
+        .unwrap();
+        row_config(&settings)["model_reasoning_effort"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let low_medium = json!({ "model": "a", "reasoningLevels": ["low", "medium"] });
+    let max_by_default = json!({
+        "model": "b",
+        "reasoningLevels": ["low", "high", "max"],
+        "defaultReasoningLevel": "max"
+    });
+
+    assert_eq!(effort(json!([max_by_default]), None), "max");
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "defaultReasoningLevel": "low" }]),
+            None
+        ),
+        "low"
+    );
+    // 档位里没有 high：用声明的最高一档，不能发模型不支持的等级
+    assert_eq!(effort(json!([low_medium]), None), "medium");
+    // 没声明默认等级：沿用 high
+    assert_eq!(
+        effort(
+            json!([{ "model": "a", "reasoningLevels": ["low", "high", "max"] }]),
+            None
+        ),
+        "high"
+    );
+    assert_eq!(effort(json!([{ "model": "a" }]), None), "high");
+    // 跟着 URL 选中的默认模型走，不看原来的第一行
+    assert_eq!(
+        effort(json!([low_medium, max_by_default]), Some("b")),
+        "max"
+    );
 }
