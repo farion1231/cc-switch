@@ -18,6 +18,7 @@ mod tool_rows;
 
 use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -331,11 +332,39 @@ pub fn delete_session(
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    delete_one(provider_id, session_id, source_path, &OnceCell::new())
+}
+
+pub fn delete_sessions(requests: &[DeleteSessionRequest]) -> Vec<DeleteSessionOutcome> {
+    // 同一批只等一次写入权。超时后逐条报错，避免每个文件都再等五秒。
+    let lease = OnceCell::new();
+    collect_delete_session_outcomes(requests, |request| {
+        delete_one(
+            &request.provider_id,
+            &request.session_id,
+            &request.source_path,
+            &lease,
+        )
+    })
+}
+
+fn delete_one(
+    provider_id: &str,
+    session_id: &str,
+    source_path: &str,
+    lease: &OnceCell<Result<search::ProcessLease, search::IndexError>>,
+) -> Result<bool, String> {
     if let Ok(app) = provider_id.parse::<crate::app_config::AppType>() {
         crate::scope::Feature::Sessions
             .require_for(&app)
             .map_err(|e| e.to_string())?;
     }
+    // CLI 从开始扫描到快照、正文落库一直持有同一份租约。先等它让出，取不到就保留原文件。
+    // 本进程的后台同步会共享租约，仍由扫描代次挡住旧写入。
+    lease
+        .get_or_init(|| search::lease_for(&search::index_path(), search::APP_ACCESS))
+        .as_ref()
+        .map_err(ToString::to_string)?;
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
         DELETIONS.fetch_add(1, Ordering::Release);
@@ -407,16 +436,6 @@ fn delete_session_source(
 
     let roots = provider_roots(provider_id)?;
     delete_session_with_roots(provider_id, session_id, Path::new(source_path), &roots)
-}
-
-pub fn delete_sessions(requests: &[DeleteSessionRequest]) -> Vec<DeleteSessionOutcome> {
-    collect_delete_session_outcomes(requests, |request| {
-        delete_session(
-            &request.provider_id,
-            &request.session_id,
-            &request.source_path,
-        )
-    })
 }
 
 fn delete_session_with_roots(
@@ -610,12 +629,22 @@ mod tests {
         let old = scan_and_record();
         let row = &old.sessions[0];
         assert_eq!(persisted(), old.sessions);
-        assert!(delete_session(
-            "claude",
-            &row.session_id,
-            row.source_path.as_deref().unwrap()
+        let path = row.source_path.as_deref().unwrap();
+        // 另一个进程仍在写时不能先删文件，否则稍后提交的快照会重新带回它。
+        let writer = index_lock::WriterLease::acquire(
+            &index_lock::lock_path(&search::index_path()),
+            Duration::ZERO,
         )
-        .unwrap());
+        .unwrap()
+        .unwrap();
+        let batch = OnceCell::new();
+        let delete = || delete_one("claude", &row.session_id, path, &batch);
+        assert_eq!(delete().unwrap_err(), search::IndexError::Busy.to_string());
+        drop(writer);
+        // 仍在同一批内，即使对方刚释放锁也不重试。下一次独立请求可以成功。
+        assert_eq!(delete().unwrap_err(), search::IndexError::Busy.to_string());
+        assert!(file.is_file());
+        assert!(delete_session("claude", &row.session_id, path).unwrap());
 
         // 模拟扫描已返回、后台快照在删除之后才拿到写锁。正文同步也不能复用这份扫描。
         meta::record_app_snapshot(&old);

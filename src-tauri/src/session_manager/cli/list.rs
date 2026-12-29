@@ -1,7 +1,7 @@
 //! `list`：读持久化的会话列表（spec「设计 6」）。
 //!
 //! - 默认直接读 `session_meta`；元数据从未写入过（或读不出来）时自动扫描一次，等同 `--refresh`。
-//! - `--refresh`：先做一次真实扫描。取得写入权（写入判定见 `ownership::decide_write`）时写入
+//! - `--refresh`：先经 `ownership::decide_write` 判定写入权，再做一次真实扫描。有写入权时写入
 //!   快照，再按同样的条件从库里读出；没有写入权（GUI 在运行、取不到租约）时不打开写连接，
 //!   扫描结果按同样的规则过滤、排序后照常返回。
 //! - 格式版本更高的库不读不写，报 `index_newer`。
@@ -22,7 +22,6 @@ use super::{Env, IdGroupCounts};
 pub(crate) fn run(args: &ListArgs, env: &Env<'_>) -> Result<ListOut, CliError> {
     let filter = meta_filter(&args.filters, args.limit, args.offset);
     let listed = if args.refresh {
-        super::super::search::check_index_format()?;
         refresh(&filter, env)?
     } else {
         read_or_scan(&filter, env)?
@@ -125,8 +124,7 @@ pub(super) fn read_or_scan(filter: &MetaFilter, env: &Env<'_>) -> Result<Listed,
 }
 
 fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<Listed, CliError> {
-    let scan = (env.scan)();
-    let scanned_at = (env.now_ms)();
+    // 写库的扫描从一开始就持有租约，避免把 GUI 已经删除的会话再写回去。
     let decision = match ownership::decide_write() {
         Ok(decision) => Some(decision),
         Err(error @ IndexError::Newer { .. }) => return Err(error.into()),
@@ -135,9 +133,12 @@ fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<Listed, CliError> {
             None
         }
     };
+    let scan = (env.scan)();
+    let scanned_at = (env.now_ms)();
     if let Some(WriteDecision::Writer(grant)) = decision {
         match meta::record_snapshot(&scan, grant.access()) {
-            Ok(_) => {
+            Ok(false) => {}
+            Ok(true) => {
                 drop(grant);
                 match meta::read_sessions(filter) {
                     Ok(list) => {
