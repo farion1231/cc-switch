@@ -2753,11 +2753,12 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn subagent_transcripts_are_discovered_under_the_session_directory() {
         use crate::session_manager::children;
 
-        let temp = tempdir().unwrap();
-        let (root, session) = session_with_subagents(temp.path());
+        let home = crate::test_support::TestHome::new();
+        let (root, session) = session_with_subagents(&home.path().join(".claude"));
         let subagents = session.with_extension("").join("subagents");
         let agent_a = subagents.join("agent-a.jsonl");
         let agent_b = subagents.join("workflows").join("wf").join("agent-b.jsonl");

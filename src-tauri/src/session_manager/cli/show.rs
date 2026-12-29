@@ -91,9 +91,9 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
             insert_tool_centre(&mut units, messages, Some(&validated), index);
         }
     }
-    let (start, end) = window(&units, args)?;
-    let next_from = units.get(end).map(|unit| unit.index);
-    let messages = units[start..end]
+    let (range, anchor_message_index) = window(&units, args)?;
+    let next_from = units.get(range.end).map(|unit| unit.index);
+    let messages = units[range]
         .iter()
         .flat_map(|unit| {
             unit.entries.iter().map(move |entry| {
@@ -123,6 +123,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
         agent: args.agent.clone(),
         messages,
         summary: ShowSummary {
+            anchor_message_index,
             total_messages,
             next_from,
         },
@@ -242,8 +243,11 @@ fn anchored_center(
     }
 }
 
-/// 要显示的区间 `[start, end)`（可见消息的下标）
-fn window(units: &[VisibleUnit], args: &ShowArgs) -> Result<(usize, usize), CliError> {
+/// 要显示的区间（可见消息的下标）和通过校验的中心消息在原转录里的序号。
+fn window(
+    units: &[VisibleUnit],
+    args: &ShowArgs,
+) -> Result<(std::ops::Range<usize>, Option<usize>), CliError> {
     match args.select {
         ShowSelect::Around { index, ref anchor } => {
             let center = match anchor {
@@ -260,14 +264,14 @@ fn window(units: &[VisibleUnit], args: &ShowArgs) -> Result<(usize, usize), CliE
                 .saturating_add(args.n)
                 .saturating_add(1)
                 .min(units.len());
-            Ok((start, end))
+            Ok((start..end, anchor.as_ref().map(|_| units[center].index)))
         }
         ShowSelect::From(from) => {
             let start = units.partition_point(|unit| unit.index < from);
             let end = start.saturating_add(args.n).min(units.len());
-            Ok((start, end))
+            Ok((start..end, None))
         }
-        ShowSelect::Tail => Ok((units.len().saturating_sub(args.n), units.len())),
+        ShowSelect::Tail => Ok((units.len().saturating_sub(args.n)..units.len(), None)),
     }
 }
 

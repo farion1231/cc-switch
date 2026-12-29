@@ -117,13 +117,11 @@ fn take_recent_scan(
     slot: &Mutex<Option<(Instant, SessionScan)>>,
     now: Instant,
 ) -> Option<SessionScan> {
-    slot.lock_recover()
-        .take()
-        .filter(|(created, scan)| {
-            scan.revision.is_current()
-                && now.saturating_duration_since(*created) <= SCAN_REUSE_WINDOW
-        })
-        .map(|(_, scan)| scan)
+    let (created, scan) = slot.lock_recover().take()?;
+    (now.saturating_duration_since(created) <= SCAN_REUSE_WINDOW
+        && scan.revision.is_current()
+        && scan.providers_still_enabled())
+    .then_some(scan)
 }
 
 // 删除会使之前开始的扫描过期，包括仍在排队的快照、可复用的列表和正在解析的正文。
@@ -150,6 +148,17 @@ pub(crate) struct SessionScan {
     pub sessions: Vec<SessionMeta>,
     pub complete_providers: HashSet<String>,
     revision: ScanRevision,
+}
+
+impl SessionScan {
+    // 列表返回后用户可能停用应用。复用前同时检查有会话的来源和本轮允许清理的来源。
+    fn providers_still_enabled(&self) -> bool {
+        let enabled: HashSet<_> = scanned_providers().collect();
+        self.complete_providers
+            .iter()
+            .chain(self.sessions.iter().map(|session| &session.provider_id))
+            .all(|id| enabled.contains(id.as_str()))
+    }
 }
 
 type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
@@ -563,6 +572,11 @@ mod tests {
         assert_eq!(scan.complete_providers, HashSet::from(["codex".into()]));
         assert!(take_recent_scan(&slot, now).is_none());
 
+        *slot.lock().unwrap() = Some((now, scan.clone()));
+        {
+            let _apps = crate::scope::enable_only_for_test(&[AppType::Claude]);
+            assert!(take_recent_scan(&slot, now).is_none());
+        }
         *slot.lock().unwrap() = Some((now, scan));
         assert!(
             take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()

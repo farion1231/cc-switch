@@ -968,26 +968,26 @@ fn search_anchor_follows_a_moved_message_and_refuses_a_guess() {
     let snippet = &found["hits"][0]["snippets"][0];
     let index = snippet["messageIndex"].to_string();
     let anchor = snippet["anchor"].as_str().unwrap();
-    let read = || {
-        fx.run(&[
-            "show",
-            "--session",
-            "moving",
-            "--around",
-            &index,
-            "--anchor",
-            anchor,
-            "-n",
-            "0",
-        ])
-    };
+    let args = [
+        "show",
+        "--session",
+        "moving",
+        "--around",
+        &index,
+        "--anchor",
+        anchor,
+    ];
+    let read = || fx.run(&args);
     let other = say("moving", "another silver finch");
     std::fs::write(&file, format!("{first}\n{target}\n{other}\n")).unwrap();
-    assert_eq!(read().json()["messages"][0]["messageIndex"], 1);
+    assert_eq!(read().json()["anchorMessageIndex"], 1);
     std::fs::write(&file, format!("{first}\n{other}\n{target}\n")).unwrap();
     let moved = read().json();
-    assert_eq!(moved["messages"][0]["messageIndex"], 2);
-    assert_eq!(moved["messages"][0]["text"], "the silver finch is here");
+    assert_eq!(moved["anchorMessageIndex"], 2);
+    assert_eq!(moved["messages"][2]["text"], "the silver finch is here");
+    let lines = fx.run(&[&args[..], &["--jsonl", "-n", "1"]].concat());
+    let summary: Value = serde_json::from_str(lines.stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["anchorMessageIndex"], 2);
     std::fs::write(&file, format!("{first}\n{other}\n{target}\n{target}\n")).unwrap();
     read().assert_error("not_found", 4);
     std::fs::write(&file, format!("{first}\n{other}\n")).unwrap();
@@ -1107,6 +1107,79 @@ fn write_subagent(parent: &std::path::Path, agent: &str, records: &[Value]) {
 
 #[test]
 #[serial]
+fn codex_child_follows_its_validated_parent_across_compression() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let dir = fx.home.path().join(".codex/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let parent = dir.join("rollout-parent.jsonl");
+    let child = dir.join("rollout-child.jsonl");
+    let head = json!({"type":"session_meta","payload":{"id":"root","source":"cli"}});
+    let spawn = json!({"type":"session_meta","payload":{"id":"child",
+        "source":{"subagent":{"thread_spawn":{"parent_thread_id":"root"}}}}});
+    let message = json!({"type":"response_item","payload":{"type":"message","role":"user","content":"child transcript"}});
+    let data = format!("{head}\n");
+    std::fs::write(&parent, &data).unwrap();
+    std::fs::write(&child, format!("{spawn}\n{message}\n")).unwrap();
+    let set_path = |path: &std::path::Path| {
+        fx.edit_last(|session| {
+            session.provider_id = "codex".into();
+            session.session_id = "root".into();
+            session.source_path = Some(path.to_string_lossy().into_owned());
+        });
+        fx.sync();
+    };
+    let read = |path: &std::path::Path| {
+        fx.run(&[
+            "show",
+            "--provider",
+            "codex",
+            "--source",
+            path.to_str().unwrap(),
+            "--agent",
+            "rollout-child",
+        ])
+    };
+    set_path(&parent);
+    let outside = fx.home.path().join("outside.jsonl");
+    std::fs::write(&outside, &data).unwrap();
+    read(&outside).assert_error("not_found", 4);
+    assert_eq!(
+        read(&parent).json()["messages"][0]["text"],
+        "child transcript"
+    );
+
+    let compressed = parent.with_extension("jsonl.zst");
+    std::fs::write(
+        &compressed,
+        zstd::stream::encode_all(data.as_bytes(), 1).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(&parent).unwrap();
+    assert_eq!(
+        read(&parent).json()["messages"][0]["text"],
+        "child transcript"
+    );
+    // 子文件不变，第二轮同步仍应更新它的父路径。
+    set_path(&compressed);
+    let found = fx
+        .run(&[
+            "search",
+            "child transcript",
+            "--in",
+            "agent",
+            "--full",
+            "--no-sync",
+        ])
+        .json();
+    assert_eq!(found["hits"][0]["sourcePath"], compressed.to_str().unwrap());
+    assert_eq!(found["hits"][0]["sessionId"], "root");
+}
+
+#[test]
+#[serial]
 fn show_reads_a_subagent_transcript() {
     if skip() {
         return;
@@ -1199,6 +1272,8 @@ fn show_reads_a_subagent_transcript() {
         &agent,
         "--around",
         &around,
+        "--anchor",
+        snippet["anchor"].as_str().unwrap(),
         "-n",
         "0",
         "--match",

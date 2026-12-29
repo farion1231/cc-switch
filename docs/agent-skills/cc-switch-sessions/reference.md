@@ -4,6 +4,8 @@ The long form of the contract. `SKILL.md` (`cc-switch-sessions docs`) has the wo
 
 ## Invocation
 
+Only enabled apps participate in `list`, `search` and `show`. Turning off Sessions hides all providers. Their saved rows are retained for re-enabling. Turning off content search alone still allows `list` and `show`.
+
 ```
 cc-switch-sessions [global options] <command> [options]
 ```
@@ -102,7 +104,7 @@ Reads the messages of one session directly from its file. It does not need the c
 | `--agent <agent>` | none | Read one subagent transcript of the session instead of the session file: pass `snippets[].agent` of a search excerpt as is, together with `--session` or `--provider` and `--source` of the session that started the subagent. `messageIndex`, `--around`, `--from` and `nextFrom` then count in that transcript; `session` is still the parent session and the output echoes `agent`. An `agent` that does not exist in this session, or that contains `..`, fails with `not_found`. A subagent transcript has no tool rows, so `--tools` changes nothing there. |
 | `--tools` | off | Also return the tool rows as visible messages: for each message, its tool calls (`[<tool name>] <command, path, pattern or URL> (<description>)`), failed results (`[error] <first lines>`) and subagent reports (`[agent result] <first lines>`), the same text the `tool` scope of `search` indexes, credential-like values replaced by `[REDACTED]`. Such an element has `"in":"tool"`. A message with both text and tool rows gives two elements with the same `messageIndex`, the text first. |
 | `--around <messageIndex>` | none | Centre the window on this position. A tool-only centre is included even without `--tools`. For a message with both text and a tool call, use `--tools` to read both. Without an anchor, an invisible centre falls forward to the next visible message or fails with `not_found`. |
-| `--anchor <anchor>` | none | Pass the excerpt’s `anchor` with `--around`. Checks the role, scope, subagent and indexed text at that position. A tool anchor implies `--tools`. If the row moved, follows a unique match and returns its current index. If missing or ambiguous, returns `not_found`. Sync and search again. Identical indexed content at the original position is indistinguishable. The check uses the indexed prefix (up to 20,000 characters) and redacted tool text, without opening the content index. |
+| `--anchor <anchor>` | none | Pass the excerpt’s `anchor` with `--around`. Checks the role, scope, subagent and indexed text at that position. A tool anchor implies `--tools`. Follows a unique moved match. The summary gives its current position in `anchorMessageIndex`. If missing or ambiguous, returns `not_found`. Sync and search again. Identical indexed content at the original position is indistinguishable. The check uses the indexed prefix (up to 20,000 characters) and redacted tool text, without opening the content index. |
 | `--from <messageIndex>` | `0` when none of the three selectors is given | Read forward: start at the first visible message whose `messageIndex` is not less than this, and return `-n` messages in order. If no visible message follows, `messages` is empty and the exit code is 0. |
 | `--tail` | off | Return the last `-n` visible messages. |
 | `-n <n>` | 3 with `--around`, 10 with `--from` or `--tail` | With `--around`: messages on each side, `0` is allowed (only the centre message). With `--from` or `--tail` (also when no selector is given): how many messages, at least 1; `-n 0` there is a `usage` error. |
@@ -111,7 +113,7 @@ Reads the messages of one session directly from its file. It does not need the c
 
 `--around`, `--from` and `--tail` are mutually exclusive (giving two is a `usage` error). `show` has no `--offset`: that option exists only for `list`.
 
-Visible messages are the user and assistant text messages (the `text` scope of `search`), and with `--tools` also the messages with tool rows. `-n`, `totalMessages` and `nextFrom` count messages, not elements: with `--tools`, `-n 1` can return two elements of one message. `messageIndex` is the message's position in the whole session (with `--agent`, in that subagent transcript) and is the only message number in the output: it is the same number that `search` reports in `snippets[].messageIndex`, and the one `--around`, `--from` and `nextFrom` use. Hidden messages (tool calls and the like) also take a number, so `messageIndex` is not consecutive and can be larger than `totalMessages`. A message cut by `--max-chars` has `truncated: true`; to read it whole use `--around <messageIndex> -n 0 --max-chars 0`.
+Visible messages are the user and assistant text messages (the `text` scope of `search`), and with `--tools` also the messages with tool rows. `-n`, `totalMessages` and `nextFrom` count messages, not elements: with `--tools`, `-n 1` can return two elements of one message. `messageIndex` is the message's position in the whole session (with `--agent`, in that subagent transcript) and is the only message number in the output: it is the same number that `search` reports in `snippets[].messageIndex`, and the one `--around`, `--from` and `nextFrom` use. Hidden messages (tool calls and the like) also take a number, so `messageIndex` is not consecutive and can be larger than `totalMessages`. A message cut by `--max-chars` has `truncated: true`; to read it whole use `--around <messageIndex> --anchor <anchor> -n 0 --max-chars 0`.
 
 ### docs
 
@@ -252,7 +254,7 @@ cc-switch-sessions list --project /path/to/project --since 2026-03-01
 Read the context of a hit. Most hits have no `sourcePath`: take its `sessionId` and a `snippets[].messageIndex`:
 
 ```
-cc-switch-sessions show --session <sessionId> --around <messageIndex> --match <the same query>
+cc-switch-sessions show --session <sessionId> --around <messageIndex> --anchor <anchor> --match <the same query>
 ```
 
 When the hit has `sourcePath` (its `sessionId` is absent or shared by several records, see `sessionRecords`), take `providerId` and `sourcePath` instead:
@@ -305,30 +307,30 @@ The full path, step by step. Values in `<...>` come from the output of the step 
    ```
    {"schemaVersion":2,"query":"rollout","rank":"recent","in":["text","tool","agent"],"hits":[
     {"providerId":"claude","sessionId":"aaaaaaaa-1111-2222-3333-444444444444","title":"How should we handle the rollout of the new cache?","projectDir":"/tmp/demo","lastActiveAt":"2026-12-20T18:13:00+08:00","matchCount":14,
-     "snippets":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan."}, ...]},
+     "snippets":[{"messageIndex":4,"anchor":"<anchor>","role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan."}, ...]},
     {"providerId":"codex","sessionId":"019c0000-0000-7000-8000-000000000001","title":"Plan the rollout part one","projectDir":"/tmp/proj","lastActiveAt":"2026-12-15T19:00:02+08:00","sessionRecords":2,"sourcePath":"/.../rollout-2026-12-15T11-00-00-019c0000-0000-7000-8000-000000000001.jsonl","matchCount":2,
-     "snippets":[{"messageIndex":1,"role":"assistant","text":"The rollout is staged part one"}, ...]}],
+     "snippets":[{"messageIndex":1,"anchor":"<anchor>","role":"assistant","text":"The rollout is staged part one"}, ...]}],
     "totalSessions":3,"textSessions":3,"totalMatches":18,"truncated":true, ...}
    ```
 
-2. Pick a hit and take two things from it: how to name the session, and a `snippets[].messageIndex`.
+2. Pick a hit. Keep the session identifier and both `messageIndex` and `anchor` from one excerpt.
    - The hit has no `sourcePath` (the first one): name it with `sessionId`, so `--session <sessionId>`.
    - The hit has `sourcePath` (the second one; its `sessionId` is shared by several records, here `sessionRecords` is 2): name it with `providerId` and `sourcePath`, so `--provider <providerId> --source <sourcePath>`.
 
-3. Read the message with `--around <messageIndex> -n 0`, giving the same query to `--match` so that a long message is cut around the match:
+3. Read the message with `--around <messageIndex> --anchor <anchor> -n 0`, giving the same query to `--match` so that a long message is cut around the match:
 
    ```
-   cc-switch-sessions show --session <sessionId> --around <messageIndex> -n 0 --match <the same query>
+   cc-switch-sessions show --session <sessionId> --around <messageIndex> --anchor <anchor> -n 0 --match <the same query>
    ```
 
    ```
-   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan.","ts":"2026-12-20T18:03:00+08:00","truncated":false}],"totalMessages":14,"nextFrom":5}
+   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan.","ts":"2026-12-20T18:03:00+08:00","truncated":false}],"anchorMessageIndex":4,"totalMessages":14,"nextFrom":5}
    ```
 
-   Use `-n 3` instead of `-n 0` to get three messages on each side. For the second kind of hit the command is `show --provider <providerId> --source <sourcePath> --around <messageIndex> -n 0 --match <the same query>`. An excerpt with `"in":"tool"` is read the same way: `show` returns that message's tool row (`"in":"tool"`) as the centre. For an excerpt with `"in":"agent"`, add its `agent` as is:
+   Use `-n 3` instead of `-n 0` to get three messages on each side. For the second kind of hit the command is `show --provider <providerId> --source <sourcePath> --around <messageIndex> --anchor <anchor> -n 0 --match <the same query>`. For `"in":"tool"`, pass `--tools` to include the tool row even when the message also has text. The tool anchor also enables this. For `"in":"agent"`, include the original `agent`.
 
    ```
-   cc-switch-sessions show --session <sessionId> --agent <agent> --around <messageIndex> -n 0 --match <the same query>
+   cc-switch-sessions show --session <sessionId> --agent <agent> --around <messageIndex> --anchor <anchor> -n 0 --match <the same query>
    ```
 
 4. To read on from there, pass `nextFrom` of the previous output as `--from`, and repeat while `nextFrom` is present:
@@ -346,7 +348,7 @@ If `show --session` fails with `ambiguous_session`, take `providerId` and `sourc
 ### Things to know
 
 - **One message number.** The only message number is `messageIndex`. It is the message's position in the whole session (or, for an excerpt with `agent`, in that subagent transcript: read it with `show --agent <agent>`), and hidden messages (tool calls and the like) also take a number. So it is not consecutive (in the output above 6 is followed by 8) and can be larger than `totalMessages`, which counts only the visible messages. Never use `totalMessages` or a count of messages you have read as a position; always take the number from `snippets[].messageIndex`, `messages[].messageIndex` or `nextFrom`. `show` has no other numbering.
-- **`--around <messageIndex> -n 0`** is valid and returns only that message. It is the cheapest way to read a hit, and with `--max-chars 0` it returns the message whole.
+- **`--around <messageIndex> --anchor <anchor> -n 0`** is valid and returns only that message. It is the cheapest way to read a hit, and with `--max-chars 0` it returns the message whole.
 - **Keeping the output small.** The default output is already compact. To shrink it further: lower `--limit`; use `--snippets 0` when you only need to know which sessions match (each hit then has only its counts and `level`); lower `show --max-chars` or read with `-n 0`. Raise `--snippet-chars` or `--snippets` only when the excerpts are not enough. Add `--full` only when you need `summary`, `resumeCommand` (outside `show`) or `snippets[].highlights`, or `sourcePath` for a session that `sessionId` already identifies. Do not redirect the output to a file to cut it down.
 - **Matches outside the conversation.** Within a level, sessions where the query was only touched in a tool call or a subagent come after those with a `text` match. `totalSessions - textSessions` counts them, together with the `levels.session` sessions when the query has several words. To see only the matches in tool calls and subagents, use `--in tool,agent`.
 - **When to use `--rank bm25`.** The default `recent` answers "where did we talk about this lately". Use `bm25` when the word is common and you want the session that discusses it most thoroughly, whenever that was. A query of 1 or 2 characters always uses `recent`; `rank` in the output tells which order was used.

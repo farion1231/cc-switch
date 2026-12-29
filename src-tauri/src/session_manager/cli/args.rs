@@ -81,8 +81,9 @@ show options (name the session with --provider and --source, or with --session):
   --agent <agent>      Read this subagent transcript of the session (`agent` of an excerpt)
   --tools              Also return tool rows (tool calls, failed results, subagent reports)
   --around <index>     Centre on this messageIndex, returned even when it holds only tool calls
-  --anchor <anchor>    With --around, verify the search excerpt and follow a unique moved match
                        (the next visible message if it holds neither text nor tool calls)
+  --anchor <anchor>    With --around, verify the excerpt and follow a unique moved match
+                       (a tool anchor includes --tools, a missing or ambiguous match fails)
   --from <index>       Read forward from the first visible message at or after this messageIndex
   --tail               Read the last n visible messages
                        (--around, --from and --tail are mutually exclusive; default is --from 0)

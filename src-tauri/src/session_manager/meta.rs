@@ -464,11 +464,15 @@ impl Drop for PanicExit<'_> {
     }
 }
 
-/// 把一次完整扫描的结果写成元数据快照（不看开关）。`access` 为 [`Access::ReadOnly`] 时
-/// 表示本次不写（调用方没有写入权）：不打开写连接、不碰磁盘，返回 `Ok(false)`；
+/// 把一次扫描的结果写成元数据快照，不依赖正文搜索开关。
+/// 没有写入权、扫描已过期或来源已停用时返回 `Ok(false)`。
 /// 写入成功返回 `Ok(true)`。失败时由调用方决定怎么报，扫描结果照常可用。
 // GUI 走 record_app_snapshot；CLI 按写入判定传入自己的写入权
 pub(crate) fn record_snapshot(scan: &SessionScan, access: Access) -> Result<bool, IndexError> {
+    // 后台快照还会逐个读取文件指纹，不能沿用扫描开始时的应用开关。
+    if !scan.providers_still_enabled() {
+        return Ok(false);
+    }
     record_snapshot_in(&INDEX, &search::index_path(), scan, access, now_ms())
 }
 

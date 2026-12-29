@@ -52,12 +52,12 @@ pub(crate) fn transcript_path(
     parent_path: &str,
     agent: &str,
 ) -> Option<PathBuf> {
-    if !super::provider_enabled(provider_id) {
-        return None;
-    }
+    // Codex 要打开父文件读线程关系。先校验父来源，并沿用压缩、解压后的同名文件回退。
+    let parent = super::content::validate_source(provider_id, parent_path).ok()?;
     match provider_id {
+        // 保留目录链接下的原始路径，子文件还要独立校验归属。
         "claude" => claude::subagent_transcript_path(Path::new(parent_path), agent),
-        "codex" => codex::subagent_rollout_path(Path::new(parent_path), agent),
+        "codex" => codex::subagent_rollout_path(Path::new(&parent.load_path()), agent),
         _ => None,
     }
 }

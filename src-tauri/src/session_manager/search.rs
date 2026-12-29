@@ -1501,13 +1501,18 @@ impl SessionIndex {
     }
 
     /// 一次性加载 `indexed_sources` 全表指纹，供一轮同步做 O(1) 内存比对，避免逐来源加锁点查。
-    fn load_fingerprints(&self) -> rusqlite::Result<HashMap<(String, String), StoredFingerprint>> {
+    fn load_fingerprints(&self) -> rusqlite::Result<HashMap<RoundSource, StoredFingerprint>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT provider_id, source_path, modified_ns, len FROM indexed_sources",
+            "SELECT provider_id, source_path, modified_ns, len, parent_path, agent FROM indexed_sources",
         )?;
         let rows = stmt.query_map([], |row| {
+            let parent: Option<String> = row.get(4)?;
             Ok((
-                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                RoundSource {
+                    provider_id: row.get(0)?,
+                    source_path: row.get(1)?,
+                    parent: parent.zip(row.get(5)?),
+                },
                 StoredFingerprint {
                     modified_ns: row.get(2)?,
                     len: row.get(3)?,
@@ -1517,23 +1522,38 @@ impl SessionIndex {
         rows.collect()
     }
 
-    pub fn stored_fingerprint(
+    /// 子文件本身没变也可能改挂到另一段父会话，或父文件已被压缩、解压。
+    fn matching_fingerprint(
+        &self,
+        provider_id: &str,
+        source_path: &str,
+        parent: Option<(&str, &str)>,
+    ) -> rusqlite::Result<Option<StoredFingerprint>> {
+        let (parent_path, agent) = parent.unzip();
+        self.conn
+            .prepare_cached(
+                "SELECT modified_ns, len FROM indexed_sources
+                 WHERE provider_id = ?1 AND source_path = ?2 AND parent_path IS ?3 AND agent IS ?4",
+            )?
+            .query_row(
+                params![provider_id, source_path, parent_path, agent],
+                |row| {
+                    Ok(StoredFingerprint {
+                        modified_ns: row.get(0)?,
+                        len: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    #[cfg(test)]
+    fn stored_fingerprint(
         &self,
         provider_id: &str,
         source_path: &str,
     ) -> rusqlite::Result<Option<StoredFingerprint>> {
-        self.conn
-            .prepare_cached(
-                "SELECT modified_ns, len FROM indexed_sources
-                 WHERE provider_id = ?1 AND source_path = ?2",
-            )?
-            .query_row(params![provider_id, source_path], |row| {
-                Ok(StoredFingerprint {
-                    modified_ns: row.get(0)?,
-                    len: row.get(1)?,
-                })
-            })
-            .optional()
+        self.matching_fingerprint(provider_id, source_path, None)
     }
 
     /// 用新解析的正文替换一个主来源的全部索引行，只写正文行（工具行、子来源用
@@ -3988,8 +4008,7 @@ impl Interrupts {
     }
 }
 
-/// 给非 GUI 调用方（CLI）的同步入口：在当前线程里同步执行一轮正文同步，含扫描与元数据快照
-/// （走 `scan_for_index`），跑完才返回。调用方先经
+/// CLI 的正文同步入口。直接使用调用方写元数据快照时的扫描结果，不读取 GUI 的扫描缓存。调用方先经
 /// [`decide_write`](super::ownership::decide_write) 取得写入权，并在调用期间一直持有 `grant`，
 /// 这一轮直接共用它的租约。
 ///
@@ -4140,6 +4159,7 @@ type WriteOne<'a> =
     dyn FnMut(&Connection, &str, &str, StoredFingerprint, &SourceRows) -> rusqlite::Result<()> + 'a;
 
 /// 一轮同步里的一个来源。子来源带 `(父会话的 source_path, agent)`
+#[derive(PartialEq, Eq, Hash)]
 struct RoundSource {
     provider_id: String,
     source_path: String,
@@ -4449,7 +4469,7 @@ struct SourceWriter<'a, 'w> {
     write: &'a mut WriteOne<'w>,
     /// 本轮同步开始时一次性预加载的 `indexed_sources` 指纹表；命中时 O(1) 内存查找，
     /// 避免空刷新对每个来源逐个拿锁查询 SQLite
-    fingerprints: Option<HashMap<(String, String), StoredFingerprint>>,
+    fingerprints: Option<HashMap<RoundSource, StoredFingerprint>>,
     /// 批量模式下一批的时长；平时为 `None`
     batch_span: Option<Duration>,
     /// 批量模式下一批留着的行的正文字节上限
@@ -4465,22 +4485,15 @@ struct SourceWriter<'a, 'w> {
 impl<'a> SourceWriter<'a, '_> {
     /// 库里存的指纹；优先查本轮预加载的内存表，不可用时回退走连接查询
     fn stored_fingerprint(&mut self, source: &RoundSource) -> Option<StoredFingerprint> {
-        let (provider_id, source_path) = (&source.provider_id, &source.source_path);
         if let Some(map) = &self.fingerprints {
-            return map
-                .get(&(provider_id.clone(), source_path.clone()))
-                .copied();
+            return map.get(source).copied();
         }
+        let lookup = |index: &mut SessionIndex| {
+            index.matching_fingerprint(&source.provider_id, &source.source_path, source.parent())
+        };
         match &mut self.batch {
-            Some(batch) => batch
-                .held
-                .index()
-                .stored_fingerprint(provider_id, source_path)
-                .ok(),
-            None => with_index_in(self.slot, self.path, self.is_enabled, |index| {
-                index.stored_fingerprint(provider_id, source_path)
-            })
-            .ok(),
+            Some(batch) => lookup(batch.held.index()).ok(),
+            None => with_index_in(self.slot, self.path, self.is_enabled, lookup).ok(),
         }
         .flatten()
     }
@@ -10485,16 +10498,15 @@ mod tests {
     /// 按真实文件比指纹：指纹取文件长度，正文用 Claude 的 loader 读，子来源按
     /// [`SourceRows::child`] 产出行（与 [`check_source`] 相同，只是不做来源校验）
     fn check_claude_file(
-        slot: &Mutex<Option<SessionIndex>>,
-        path: &Path,
         source_path: &str,
         parent: Option<(&str, &str)>,
+        stored: Option<StoredFingerprint>,
     ) -> Checked<'static> {
         let Ok(meta) = fs::metadata(source_path) else {
             return Checked::Skipped;
         };
         let fingerprint = fp(meta.len() as i64);
-        if stored_in(slot, path, "claude", source_path) == Some(fingerprint) {
+        if stored == Some(fingerprint) {
             return Checked::Unchanged;
         }
         let file = PathBuf::from(source_path);
@@ -10530,8 +10542,15 @@ mod tests {
         parent: Option<(&str, &str)>,
         writes: &mut Vec<String>,
     ) -> SourceSync {
+        let stored = with_index_in(
+            slot,
+            path,
+            || true,
+            |index| index.matching_fingerprint("claude", source_path, parent),
+        )
+        .unwrap();
         sync_one(
-            check_claude_file(slot, path, source_path, parent),
+            check_claude_file(source_path, parent, stored),
             |fingerprint, rows| {
                 with_index_in(
                     slot,
@@ -10570,7 +10589,7 @@ mod tests {
             &|| true,
             scan,
             children,
-            &mut |_, source_path, parent, _| check_claude_file(slot, path, source_path, parent),
+            &mut |_, source_path, parent, stored| check_claude_file(source_path, parent, stored),
             &mut |conn, _, source_path, fingerprint, rows| {
                 write_recorded(conn, &mut writes, source_path, fingerprint, rows)
             },
@@ -10779,7 +10798,7 @@ mod tests {
                 if source_path == b {
                     check_source(provider_id, source_path, parent, stored, &mut revisions)
                 } else {
-                    check_claude_file(&slot, &path, source_path, parent)
+                    check_claude_file(source_path, parent, stored)
                 }
             },
             &mut |conn, _, source_path, fingerprint, rows| {

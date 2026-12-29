@@ -1,7 +1,7 @@
 //! CLI 的输出：JSON 文档、JSONL、错误与退出码（spec「设计 6」的「JSON 输出」与「错误与退出码」）。
 //!
 //! 这里的结构体只给 CLI 用，与 GUI 的类型分开定义：GUI 的类型可以随界面需要变，CLI 的字段是
-//! 对外契约，改动要同时改文档、golden 文件和 [`SCHEMA_VERSION`]。
+//! 对外契约。改动要同步文档和 golden 文件，不兼容的变更还需更新 [`SCHEMA_VERSION`]。
 //!
 //! 输出分两档（会话检索 CLI 可用性改进 spec「设计 1」，D56）：结构体里装的是全部字段，
 //! 写出时不带 `--full` 就先换成精简档（[`Output::compact`]）：会话对象去掉 `summary`、
@@ -708,6 +708,9 @@ pub(crate) struct MessageOut {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ShowSummary {
+    /// 传入 --anchor 时，实际通过校验的中心消息序号。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_message_index: Option<usize>,
     /// 可见消息总数（按消息计，带 `--tools` 时含只有工具行的消息；一条消息的正文与工具行算一条）
     pub total_messages: usize,
     /// 返回的最后一条之后还有可见消息时，下一条可见消息的 `messageIndex`

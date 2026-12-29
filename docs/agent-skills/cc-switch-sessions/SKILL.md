@@ -149,6 +149,7 @@ Same in both tiers, apart from `session`.
 |---|---|---|
 | `session` | session | See above. With `--agent`, still the session that started the subagent. |
 | `agent` | string, optional | The `--agent` given. |
+| `anchorMessageIndex` | number, optional | Current position of the verified hit when using `--anchor`. |
 | `messages` | array | The selected messages, in order. With `--tools` a message with text and tool calls gives two elements, text first. |
 | `messages[].messageIndex` | number | Position in the whole session (with `--agent`, in that transcript). |
 | `messages[].role` | `"user"`, `"assistant"` or `"tool"` | `tool` for a tool result. |
