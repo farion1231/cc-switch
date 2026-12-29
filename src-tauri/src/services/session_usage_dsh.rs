@@ -45,6 +45,10 @@
 //! ```text
 //! ~/.dsh/sessions/*/*/session.v4.jsonl.zstd → 逐帧解压 → 解析 assistant/message、compaction/summary
 //!   → 去重 → 费用计算 → proxy_request_logs 表
+//!
+//! DSH 也支持把会话持久化到 `sessions/.segments/sessions.sqlite`。SQLite 后端的
+//! `session_events` 视图已经展开了分叉会话的祖先事件；读取后重建成同样的事件封套，
+//! 复用下面的解析、去重和计价逻辑。
 //! ```
 
 use crate::database::{lock_conn, Database};
@@ -168,6 +172,9 @@ fn sync_dsh_usage_from_with_cursors(
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
     let mut result = SessionSyncResult::default();
+    // SQLite 持久化和 JSONL 可以同时存在。先读 SQLite，再扫描保留下来的 JSONL；
+    // 长期去重账本会把 SQLite 导入和旧 JSONL 前缀合并成同一批请求。
+    result.merge(sync_dsh_sqlite_usage(db, root, cursors)?);
     // 目录层级：sessions/<项目>/<会话>/session.v4.jsonl(.zstd)
     let Ok(projects) = fs::read_dir(root) else {
         return Ok(result);
@@ -214,6 +221,262 @@ fn is_session_log(path: &Path) -> bool {
         return false;
     };
     name.starts_with("session.") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zstd"))
+}
+
+const DSH_SQLITE_APPLICATION_ID: i64 = 0x4453_5043;
+
+/// 从 DSH 的 SQLite 会话库导入用量。
+///
+/// DSH 的 SQLite provider 把新会话写到 `.segments/sessions.sqlite`，不再为每个
+/// 会话写一个可供 CC Switch 扫描的 JSONL 文件。每个 Session 使用自己的逻辑事件游标，
+/// 因此增量同步不会反复扫描整个数据库，也能沿用 JSONL 路径的 reasoning context。
+fn sync_dsh_sqlite_usage(
+    db: &Database,
+    root: &Path,
+    cursors: &HashMap<String, SyncCursor>,
+) -> Result<SessionSyncResult, AppError> {
+    let path = root.join(".segments").join("sessions.sqlite");
+    if !path.is_file() {
+        return Ok(SessionSyncResult::default());
+    }
+
+    let metadata = fs::metadata(&path).map_err(|error| AppError::io(&path, error))?;
+    let modified = metadata_modified_nanos(&metadata);
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| {
+                AppError::Message(format!(
+                    "打开 DSH SQLite 会话库失败（{}）: {error}",
+                    path.display()
+                ))
+            })?;
+    validate_dsh_sqlite_schema(&conn, &path)?;
+
+    let sessions = {
+        let mut stmt = conn
+            .prepare("SELECT session_id, event_count FROM session_summary ORDER BY session_id")
+            .map_err(|error| {
+                AppError::Database(format!("读取 DSH SQLite 会话列表失败: {error}"))
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|error| {
+                AppError::Database(format!("读取 DSH SQLite 会话列表失败: {error}"))
+            })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话列表失败: {error}")))?
+    };
+
+    let mut result = SessionSyncResult {
+        files_scanned: 1,
+        ..Default::default()
+    };
+    for (session_id, event_count) in sessions {
+        if event_count < 0 {
+            result.errors.push(format!(
+                "DeepSeek Harness SQLite 会话 {session_id} 的事件数无效: {event_count}"
+            ));
+            continue;
+        }
+        let key = dsh_sqlite_cursor_key(&path, &session_id);
+        match sync_dsh_sqlite_session(db, &conn, modified, &session_id, event_count, &key, cursors)
+        {
+            Ok(part) => result.merge(part),
+            Err(error) => result.errors.push(format!(
+                "DeepSeek Harness SQLite 会话 {session_id} 同步失败: {error}"
+            )),
+        }
+    }
+    Ok(result)
+}
+
+fn dsh_sqlite_cursor_key(path: &Path, session_id: &str) -> String {
+    format!("dsh:sqlite:{}:{session_id}", path.to_string_lossy())
+}
+
+fn validate_dsh_sqlite_schema(conn: &rusqlite::Connection, path: &Path) -> Result<(), AppError> {
+    let application_id: i64 = conn
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite application_id 失败: {error}"))
+        })?;
+    if application_id != DSH_SQLITE_APPLICATION_ID {
+        return Err(AppError::Message(format!(
+            "不是 DeepSeek Harness SQLite 会话库（{} 的 application_id 为 {application_id:#x}）",
+            path.display()
+        )));
+    }
+    for view in ["session_summary", "session_events"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = ?1)",
+                [view],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                AppError::Database(format!("检查 DSH SQLite {view} 视图失败: {error}"))
+            })?;
+        if !exists {
+            return Err(AppError::Message(format!(
+                "DSH SQLite 会话库缺少 {view} 视图，暂不支持该数据库格式"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn sync_dsh_sqlite_session(
+    db: &Database,
+    conn: &rusqlite::Connection,
+    modified: i64,
+    session_id: &str,
+    event_count: i64,
+    key: &str,
+    cursors: &HashMap<String, SyncCursor>,
+) -> Result<SessionSyncResult, AppError> {
+    let cursor = cursors.get(key);
+    let stored_offset = cursor
+        .and_then(|cursor| cursor.last_byte_offset.or(Some(cursor.last_line_offset)))
+        .filter(|offset| (0..=event_count).contains(offset))
+        .unwrap_or(0);
+    let effort_synced = cursor.is_some_and(|cursor| cursor.reasoning_effort_synced);
+    let replay_prefix = stored_offset > 0 && !effort_synced;
+    if stored_offset == event_count
+        && !replay_prefix
+        && cursor.is_some_and(|c| c.parser_state.is_some())
+    {
+        return Ok(SessionSyncResult::default());
+    }
+
+    let mut context = LogContext::default();
+    let mut already_synced = Vec::new();
+    if replay_prefix {
+        already_synced = collect_sqlite_requests(conn, session_id, 0, stored_offset, &mut context)?;
+    } else if stored_offset > 0 {
+        if let Some(state) = cursor.and_then(|cursor| cursor.parser_state.as_deref()) {
+            context = LogContext::decode(state)?;
+        }
+    }
+    let pending = if stored_offset < event_count {
+        collect_sqlite_requests(conn, session_id, stored_offset, event_count, &mut context)?
+    } else {
+        Vec::new()
+    };
+    let parser_state = context.encode()?;
+    let mut result = persist_requests(
+        db,
+        key,
+        modified,
+        event_count,
+        event_count,
+        &parser_state,
+        &already_synced,
+        pending,
+    )?;
+    result.files_scanned = 0;
+    Ok(result)
+}
+
+fn collect_sqlite_requests(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    start: i64,
+    end: i64,
+    context: &mut LogContext,
+) -> Result<Vec<PendingRequest>, AppError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT seq, type, time, codec, data
+             FROM session_events
+             WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3
+             ORDER BY seq",
+        )
+        .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话事件失败: {error}")))?;
+    let mut rows = stmt
+        .query(rusqlite::params![session_id, start, end])
+        .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话事件失败: {error}")))?;
+    let mut requests = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| AppError::Database(format!("读取 DSH SQLite 会话事件失败: {error}")))?
+    {
+        let seq: i64 = row.get(0).map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite 事件序号失败: {error}"))
+        })?;
+        let event_type: String = row.get(1).map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite 事件类型失败: {error}"))
+        })?;
+        let time: i64 = row.get(2).map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite 事件时间失败: {error}"))
+        })?;
+        let codec: i64 = row.get(3).map_err(|error| {
+            AppError::Database(format!("读取 DSH SQLite 事件编码失败: {error}"))
+        })?;
+        let data = decode_dsh_sqlite_event(
+            row.get_ref(4).map_err(|error| {
+                AppError::Database(format!("读取 DSH SQLite 事件数据失败: {error}"))
+            })?,
+            codec,
+            session_id,
+            seq,
+        )?;
+        let event = serde_json::json!({
+            "type": event_type,
+            "seq": seq,
+            "time": time,
+            "data": data,
+        });
+        let bytes = serde_json::to_vec(&event)
+            .map_err(|error| AppError::Message(format!("重建 DSH SQLite 事件失败: {error}")))?;
+        requests.extend(collect_requests(&bytes, session_id, context));
+    }
+    Ok(requests)
+}
+
+fn decode_dsh_sqlite_event(
+    value: rusqlite::types::ValueRef<'_>,
+    codec: i64,
+    session_id: &str,
+    seq: i64,
+) -> Result<serde_json::Value, AppError> {
+    let bytes = match codec {
+        0 => match value {
+            rusqlite::types::ValueRef::Text(bytes) | rusqlite::types::ValueRef::Blob(bytes) => {
+                bytes.to_vec()
+            }
+            _ => {
+                return Err(AppError::Message(format!(
+                    "DSH SQLite 会话 {session_id} 事件 {seq} 的 JSON 数据类型无效"
+                )))
+            }
+        },
+        1 => match value {
+            rusqlite::types::ValueRef::Blob(bytes) => {
+                zstd::stream::decode_all(bytes).map_err(|error| {
+                    AppError::Message(format!(
+                        "解压 DSH SQLite 会话 {session_id} 事件 {seq} 失败: {error}"
+                    ))
+                })?
+            }
+            _ => {
+                return Err(AppError::Message(format!(
+                    "DSH SQLite 会话 {session_id} 事件 {seq} 的 Zstandard 数据类型无效"
+                )))
+            }
+        },
+        other => {
+            return Err(AppError::Message(format!(
+            "DSH SQLite 会话 {session_id} 事件 {seq} 使用不支持的 codec {other}，请先恢复会话归档"
+        )))
+        }
+    };
+    serde_json::from_slice(&bytes).map_err(|error| {
+        AppError::Message(format!(
+            "解析 DSH SQLite 会话 {session_id} 事件 {seq} 失败: {error}"
+        ))
+    })
 }
 
 /// 一次同步从会话日志里读到的增量。
@@ -294,18 +557,41 @@ fn sync_file(
         .map(|(_, file_end)| *file_end)
         .unwrap_or(start);
 
-    let mut result = SessionSyncResult {
-        files_scanned: 1,
-        ..Default::default()
-    };
+    let mut result = persist_requests(
+        db,
+        key,
+        modified,
+        size,
+        next_offset,
+        &parser_state,
+        &already_synced,
+        pending,
+    )?;
+    result.files_scanned = 1;
+    Ok(result)
+}
+
+/// 将解析出的请求写入用量表，并和对应的同步游标一起提交。
+///
+/// JSONL 和 SQLite 两种存储后端都走这里，确保去重、补录思考强度和计价口径一致。
+fn persist_requests(
+    db: &Database,
+    key: &str,
+    modified: i64,
+    file_size: i64,
+    next_offset: i64,
+    parser_state: &str,
+    already_synced: &[PendingRequest],
+    pending: Vec<PendingRequest>,
+) -> Result<SessionSyncResult, AppError> {
+    let mut result = SessionSyncResult::default();
     let mut effort_updated = 0;
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
-    for request in &already_synced {
+    for request in already_synced {
         effort_updated += fill_reasoning_effort(&tx, request)?;
     }
     for request in pending {
-        // 先记长期收据：日志被重写、分叉或明细行被汇总剪掉之后，都不会重导。
         if tx.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
              VALUES (?1, ?2, ?2, 1)",
@@ -316,9 +602,6 @@ fn sync_file(
             result.skipped += 1;
             continue;
         }
-        // DSH 的模型 id 可能带 `<路由>:<模型>` 前缀（如 `global:deepseek-v4.1-flash`）。
-        // 计价按去掉前缀的模型名，并把真正用于计价的 id 记在 pricing_model 上，
-        // 面板的模型分组也按它收敛，避免同一个模型被拆成两行。
         let pricing_model = resolve_pricing_model(&tx, &request.model);
         let priced_as = pricing_model.as_deref().unwrap_or(&request.model);
         let amounts = cost_columns(
@@ -371,7 +654,7 @@ fn sync_file(
         Database::apply_session_peak_pricing(&tx, &request.request_id, priced_as, None, None)?;
         result.imported += 1;
     }
-    update_dsh_sync_state(&tx, key, modified, size, next_offset, &parser_state)?;
+    update_dsh_sync_state(&tx, key, modified, file_size, next_offset, parser_state)?;
     tx.commit()?;
     if effort_updated > 0 {
         crate::usage_events::notify_log_recorded();
@@ -859,6 +1142,122 @@ mod tests {
                 row.get(0)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn dsh_usage_imports_sqlite_sessions_and_resumes_incrementally() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sqlite_path = dir.path().join(".segments").join("sessions.sqlite");
+        fs::create_dir_all(sqlite_path.parent().unwrap()).unwrap();
+        let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+        conn.execute_batch(
+            "PRAGMA application_id = 0x44535043;
+             PRAGMA user_version = 3;
+             CREATE TABLE sessions (session_id TEXT PRIMARY KEY, event_count INTEGER NOT NULL);
+             CREATE TABLE events (
+                 session_id TEXT NOT NULL,
+                 seq INTEGER NOT NULL,
+                 type TEXT NOT NULL,
+                 time INTEGER NOT NULL,
+                 codec INTEGER NOT NULL,
+                 data BLOB NOT NULL,
+                 event_no INTEGER NOT NULL
+             );
+             CREATE VIEW session_summary AS
+                 SELECT session_id, event_count, 0 AS created_at, 0 AS last_event_time
+                 FROM sessions;
+             CREATE VIEW session_events AS
+                 SELECT session_id, seq, type, time, NULL AS surface_op,
+                        NULL AS source_seqs, NULL AS ignorable, codec, data,
+                        event_no
+                 FROM events;",
+        )
+        .unwrap();
+
+        let session_id = "session-sqlite";
+        let start = step_start(1, 1, 1_700_000_000_000);
+        let first = assistant_message(
+            1,
+            1,
+            "sqlite-m1",
+            1_700_000_003_000,
+            "deepseek-flash",
+            100,
+            50,
+            900,
+            1_700_000_000_200,
+        );
+        let second = assistant_message(
+            1,
+            2,
+            "sqlite-m2",
+            1_700_000_012_500,
+            "deepseek-flash",
+            20,
+            10,
+            1_000,
+            1_700_000_010_300,
+        );
+        let insert = |conn: &rusqlite::Connection, seq: i64, event: &Value, codec: i64| {
+            let data = serde_json::to_vec(&event["data"]).unwrap();
+            let data = if codec == 1 {
+                zstd::stream::encode_all(data.as_slice(), 3).unwrap()
+            } else {
+                data
+            };
+            conn.execute(
+                "INSERT INTO events (session_id, seq, type, time, codec, data, event_no)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2)",
+                rusqlite::params![
+                    session_id,
+                    seq,
+                    event["type"].as_str().unwrap(),
+                    event["time"].as_i64().unwrap(),
+                    codec,
+                    data,
+                ],
+            )
+            .unwrap();
+        };
+        insert(&conn, 0, &start, 0);
+        insert(&conn, 1, &first, 0);
+        insert(&conn, 2, &second, 1);
+        conn.execute(
+            "INSERT INTO sessions (session_id, event_count) VALUES (?1, ?2)",
+            rusqlite::params![session_id, 3i64],
+        )
+        .unwrap();
+        drop(conn);
+
+        let initial = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(initial.imported, 2);
+        assert_eq!(row_count(&db), 2);
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 0);
+
+        let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+        let third = assistant_message(
+            1,
+            3,
+            "sqlite-m3",
+            1_700_000_022_500,
+            "deepseek-flash",
+            30,
+            15,
+            1_100,
+            1_700_000_020_300,
+        );
+        insert(&conn, 3, &third, 0);
+        conn.execute(
+            "UPDATE sessions SET event_count = 4 WHERE session_id = ?1",
+            [session_id],
+        )
+        .unwrap();
+        drop(conn);
+
+        let incremental = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(incremental.imported, 1);
+        assert_eq!(row_count(&db), 3);
     }
 
     #[test]
