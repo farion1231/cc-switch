@@ -49,7 +49,7 @@ Sessions can be resumed in a terminal on Windows, and the privacy filter accepts
 - **Fetching Models From Custom Paths** (refs #11155, reported by @1q18; c767fe0c1): `{base}/models` is tried after `/v1/models` returns 404 or 405 for base URLs with a custom path.
 - **DeepSeek Harness Output Limits** (refs #9330, reported by @WuFan-sl; 03cb977ce): Presets no longer declare a maximum output that leaves no room for messages, which made switching fail with `MODEL_SWITCH_COMPACTION_FAILED`. Saved providers are unchanged.
 - **Deep Link Imports When Switching Fails** (refs #10665, reported by @zydo; 5be0a334c): The import is kept and the switch error is shown separately, so a retry no longer adds a duplicate.
-- **Deep Link Icons With IPv6 Fake-IP** (refs #10455, reported by @Ketooooooo; c5a991cf4): The default IPv6 fake-ip prefixes of Clash Verge Rev and Mihomo are accepted.
+- **Deep Link Icons With IPv6 Fake-IP** (refs #10455, reported by @Ketooooooo, with details from @Sunne927; c5a991cf4): The default IPv6 fake-ip prefixes of Clash Verge Rev and Mihomo are accepted.
 - **Startup Dialog Language** (refs #5998; afa37ae5c): Startup error dialogs follow the interface language instead of `LANG`. They are available in Chinese and English.
 - **Antigravity Icon** (#11114, fixes #11109, reported by @suspiral; 0e1191b52): Drawn without masks and blur filters, so it stays sharp at small sizes on macOS.
 
