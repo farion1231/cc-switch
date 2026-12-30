@@ -130,6 +130,7 @@ fn dsh_mcp_failure_leaves_native_file_and_managed_flags_unchanged() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, server.clone()).unwrap();

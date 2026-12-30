@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { PersonalMetadataUpdate } from "@/utils/personalMetadata";
 import type { AppId } from "@/lib/api/types";
 
 export type AppType =
@@ -58,6 +59,8 @@ export interface InstalledSkill {
   id: string;
   name: string;
   description?: string;
+  notes?: string;
+  tags?: string[];
   directory: string;
   /** 仓库所在主机；不写即 github.com，GitLab 仓库是实例的主机名 */
   repoHost?: string;
@@ -211,6 +214,12 @@ export const skillsApi = {
   /** 获取所有已安装的 Skills */
   async getInstalled(): Promise<InstalledSkill[]> {
     return await invoke("get_installed_skills");
+  },
+
+  async updatePersonalMetadata(
+    data: PersonalMetadataUpdate,
+  ): Promise<InstalledSkill> {
+    return await invoke("update_skill_personal_metadata", data);
   },
 
   /** 刷新本地 Skill 的过期元数据，返回实际更新的数量 */

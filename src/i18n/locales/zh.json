@@ -4526,7 +4526,19 @@
       "docsLink": "怎样让 Oh My Pi 不读取其他 Agent 的配置"
     }
   },
+  "personalMetadata": {
+    "edit": "编辑备注和标签",
+    "title": "{{name}} 的备注和标签",
+    "localOnly": "备注和标签保存在 CC Switch 数据库中，启用数据同步后会随数据库同步，不会写入 SKILL.md 或客户端的 MCP 配置。",
+    "notes": "个人备注",
+    "tags": "自定义标签",
+    "filter": "按标签筛选",
+    "clearFilter": "清除标签筛选",
+    "saved": "备注和标签已保存",
+    "saveFailed": "保存备注和标签失败"
+  },
   "mcpPage": {
+    "noFilterMatch": "没有符合筛选条件的服务器",
     "discovery": {
       "available": "本机有 {{count}} 个 MCP 尚未纳入 CC Switch 管理。",
       "review": "查看并导入",
@@ -4561,7 +4573,7 @@
     "add": "添加 MCP",
     "moreActions": "MCP 的更多操作",
     "copyAll": "复制全部为 mcpServers JSON",
-    "searchPlaceholder": "搜索名称、命令或地址",
+    "searchPlaceholder": "搜索名称、备注、标签、命令或地址",
     "count": "{{count}} 个 MCP",
     "countFiltered": "{{shown}} / {{count}} 个 MCP",
     "overwriteNote": "直接改应用配置里的同名项会被覆盖",
@@ -4712,7 +4724,7 @@
       "authIgnoredTitle": "{{apps}} 会忽略部分鉴权字段",
       "authIgnoredBody": "{{fields}} 在那里不会生效，其余配置照常写入。服务器需要鉴权的话，请在该应用里登录，或配置静态 headers。",
       "meta": "说明与链接",
-      "metaHint": "显示名、描述、标签、主页、文档",
+      "metaHint": "显示名、描述、备注、标签、主页、文档",
       "displayName": "显示名",
       "displayNameHelpTitle": "显示名用在哪",
       "displayNameHelp": "只在 CC Switch 里显示，不写进应用的配置。",
@@ -4745,7 +4757,7 @@
     "countOne": "{{count}} 个 Skill",
     "count": "{{count}} 个 Skill",
     "countFiltered": "{{shown}} / {{count}}",
-    "searchPlaceholder": "搜索名称、目录、描述或仓库",
+    "searchPlaceholder": "搜索名称、备注、标签、目录、描述或仓库",
     "lastChecked": "上次检查：{{when}}",
     "justNow": "刚刚",
     "banner": {
@@ -4804,7 +4816,7 @@
     "confirm": {
       "uninstallOne": "卸载 {{name}}？",
       "uninstallMany": "卸载 {{count}} 个 Skill？",
-      "uninstallBody": "会从所有应用中移除，并删除 CC Switch 里的主副本。卸载前会自动备份到 {{path}}。",
+      "uninstallBody": "会从所有应用中移除，并删除 CC Switch 里的主副本。卸载前会自动备份到 {{path}}。自动备份不包含个人备注和标签，卸载后这些信息将被删除。",
       "uninstallManyButton": "卸载 {{count}} 个",
       "updateAll": "更新 {{count}} 个 Skill？",
       "updateBody": "更新会用仓库里的内容替换本地目录。本地改过的地方只保留在备份里（{{path}}）。",

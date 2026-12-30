@@ -927,10 +927,27 @@ impl SkillService {
     pub fn get_all_installed(db: &Arc<Database>) -> Result<Vec<InstalledSkill>> {
         let mut skills = db.get_all_installed_skills()?;
         for skill in skills.values_mut() {
-            skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
-            skill.apps.omp = Self::skill_exists_in_app(&skill.directory, &AppType::Omp);
+            Self::refresh_directory_app_flags(skill);
         }
         Ok(skills.into_values().collect())
+    }
+
+    /// 个人字段只写数据库。Pi 与 OMP 的开关由安装目录决定，和列表返回值保持一致。
+    pub fn update_personal_metadata(
+        db: &Arc<Database>,
+        id: &str,
+        notes: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<InstalledSkill> {
+        let _state_guard = skill_state_write_guard();
+        let mut skill = db.update_skill_personal_metadata(id, notes, tags)?;
+        Self::refresh_directory_app_flags(&mut skill);
+        Ok(skill)
+    }
+
+    fn refresh_directory_app_flags(skill: &mut InstalledSkill) {
+        skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
+        skill.apps.omp = Self::skill_exists_in_app(&skill.directory, &AppType::Omp);
     }
 
     /// Reuse an existing installation or reject a directory owned by another repo.
@@ -1151,6 +1168,8 @@ impl SkillService {
             } else {
                 Some(skill.description.clone())
             },
+            notes: None,
+            tags: Vec::new(),
             directory: install_name.clone(),
             repo_host: Some(skill.repo_host.clone()),
             repo_owner: Some(skill.repo_owner.clone()),
@@ -2012,11 +2031,17 @@ impl SkillService {
             let ssot_skill_dir = ssot_dir.join(&dir_name);
             let content_hash = Self::compute_dir_hash(&ssot_skill_dir).ok();
 
-            // 创建记录
+            // 重复导入时返回的个人字段应与 save_skill 保留的值一致。
+            let (notes, tags) = db
+                .get_installed_skill(&id)?
+                .map(|s| (s.notes, s.tags))
+                .unwrap_or_default();
             let skill = InstalledSkill {
                 id,
                 name,
                 description,
+                notes,
+                tags,
                 directory: dir_name,
                 repo_host: None,
                 repo_owner,
@@ -2242,7 +2267,8 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 重建数据库
+    // 重试迁移时，保留已经写入的个人字段。
+    let mut existing = db.get_all_installed_skills()?;
     db.clear_skills()?;
 
     // 将 lock 文件中发现的仓库保存到 skill_repos
@@ -2260,10 +2286,16 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
 
         let content_hash = SkillService::compute_dir_hash(&ssot_path).ok();
 
+        let (notes, tags) = existing
+            .swap_remove(&id)
+            .map(|s| (s.notes, s.tags))
+            .unwrap_or_default();
         let skill = InstalledSkill {
             id,
             name,
             description,
+            notes,
+            tags,
             directory,
             repo_host: None,
             repo_owner,

@@ -194,10 +194,13 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
                 description: None,
                 homepage: None,
                 docs: None,
+                notes: None,
                 tags: vec![],
             }
         };
-        state.db.save_mcp_server(&server)?;
+        state
+            .db
+            .import_mcp_server(&server, &crate::app_config::AppType::Agy)?;
     }
     if skipped.is_empty() {
         Ok(count)

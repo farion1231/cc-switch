@@ -154,6 +154,10 @@ pub struct InstalledSkill {
     /// 描述
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// 安装目录名（在 SSOT 目录中的子目录名）
     pub directory: String,
     /// 仓库所在主机；缺省即 `github.com`，GitLab 仓库记实例的主机名
@@ -213,6 +217,8 @@ pub struct McpServer {
     pub homepage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub docs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
 }
@@ -1175,6 +1181,7 @@ impl MultiAppConfig {
                             description,
                             homepage,
                             docs,
+                            notes: None,
                             tags,
                         },
                     );

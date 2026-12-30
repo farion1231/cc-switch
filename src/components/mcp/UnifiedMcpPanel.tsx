@@ -35,9 +35,14 @@ import {
   useMcpDiscovery,
   useResyncMcpToApps,
   useToggleMcpApp,
+  useUpdateMcpPersonalMetadata,
 } from "@/hooks/useMcp";
 import type { McpServer } from "@/types";
 import { mcpApi, type McpAppSyncOutcome } from "@/lib/api/mcp";
+import { PersonalMetadataDialog } from "@/components/common/PersonalMetadataDialog";
+import { PersonalMetadataRow } from "@/components/common/PersonalMetadataRow";
+import { TagFilter, useTagFilter } from "@/components/common/TagFilter";
+import { countTags, matchesTag } from "@/utils/personalMetadata";
 import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import { mcpPresets } from "@/config/mcpPresets";
 import { settingsApi } from "@/lib/api";
@@ -71,6 +76,7 @@ function getMcpSearchText(id: string, server: McpServer): string {
     server.id,
     server.name,
     server.description,
+    server.notes,
     ...(Array.isArray(server.tags) ? server.tags : []),
     spec.type,
     spec.command,
@@ -184,6 +190,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   );
   const [importFilesOpen, setImportFilesOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [metadataItem, setMetadataItem] = useState<McpServer | null>(null);
+  const metadataMutation = useUpdateMcpPersonalMetadata();
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
   /** 整个应用重新同步失败（「重新同步到各应用」或通知条「重试」），不对应某一行 */
   const [appFails, setAppFails] = useState<
@@ -221,9 +229,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     bulkToggleAppMutation.isPending ||
     deleteServerMutation.isPending ||
     importMutation.isPending ||
-    resyncMutation.isPending;
+    resyncMutation.isPending ||
+    metadataMutation.isPending;
   const dialogOpen =
-    drawer !== null || deleteId !== null || importReport !== null;
+    drawer !== null ||
+    deleteId !== null ||
+    importReport !== null ||
+    metadataItem !== null;
   const interactionBlocked = writePending || mutationPending || dialogOpen;
   // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
   // 写入本身仍由写锁（writeLockRef / interactionBlocked）拦着。
@@ -238,6 +250,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     writePending ||
     mutationPending ||
     editorSaving ||
+    metadataItem !== null ||
     deleteId !== null ||
     importReport !== null;
   React.useEffect(() => {
@@ -272,18 +285,26 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     return Object.entries(serversMap);
   }, [serversMap]);
 
+  const tagCounts = useMemo(
+    () => countTags(serverEntries.map(([, server]) => server)),
+    [serverEntries],
+  );
+  const { tagFilter, setTagFilter } = useTagFilter(tagCounts);
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
   const filteredServerEntries = useMemo(() => {
-    if (!normalizedSearchQuery) return serverEntries;
-    return serverEntries.filter(([id, server]) =>
-      getMcpSearchText(id, server).includes(normalizedSearchQuery),
+    if (!normalizedSearchQuery && !tagFilter) return serverEntries;
+    return serverEntries.filter(
+      ([id, server]) =>
+        matchesTag(server, tagFilter) &&
+        (!normalizedSearchQuery ||
+          getMcpSearchText(id, server).includes(normalizedSearchQuery)),
     );
-  }, [normalizedSearchQuery, serverEntries]);
+  }, [normalizedSearchQuery, serverEntries, tagFilter]);
 
   const scope = resolveBulkScope(
     serverEntries,
     filteredServerEntries,
-    normalizedSearchQuery ? "search" : null,
+    tagFilter ? "filter" : normalizedSearchQuery ? "search" : null,
   );
 
   const noun = t("mcpPage.noun");
@@ -768,7 +789,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         {showList && (
-          <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+          <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2">
             <MatrixSearch
               className="w-[320px] min-w-[180px] shrink"
               value={searchQuery}
@@ -783,8 +804,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : ""
               }
             />
+            <TagFilter
+              tagCounts={tagCounts}
+              value={tagFilter}
+              onChange={setTagFilter}
+            />
             <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-2">
-              {normalizedSearchQuery
+              {normalizedSearchQuery || tagFilter
                 ? t("mcpPage.countFiltered", {
                     shown: filteredServerEntries.length,
                     count: serverEntries.length,
@@ -996,15 +1022,22 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   {filteredServerEntries.length === 0 ? (
                     <div className="flex flex-col items-center gap-3 px-6 py-8 text-center">
                       <span className="text-body text-fg-2">
-                        {t("mcpPage.noMatch", { query: searchQuery.trim() })}
+                        {normalizedSearchQuery
+                          ? t("mcpPage.noMatch", { query: searchQuery.trim() })
+                          : t("mcpPage.noFilterMatch")}
                       </span>
                       <Button
                         type="button"
                         variant="neutral"
                         size="regular"
-                        onClick={() => setSearchQuery("")}
+                        onClick={() => {
+                          setSearchQuery("");
+                          setTagFilter(null);
+                        }}
                       >
-                        {t("mcpPage.clearSearch")}
+                        {tagFilter
+                          ? t("skillsPage.clearFilters")
+                          : t("mcpPage.clearSearch")}
                       </Button>
                     </div>
                   ) : (
@@ -1040,11 +1073,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                             key={id}
                             onClick={() => openEdit(id)}
                             className={cn(
-                              "flex h-14 cursor-pointer items-center pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+                              "flex min-h-14 cursor-pointer items-center pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
                               index > 0 && "border-t border-border",
                             )}
                           >
-                            <div className="flex min-w-0 flex-1 flex-col pe-3">
+                            <div className="flex min-w-0 flex-1 flex-col py-2 pe-3">
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   role="img"
@@ -1092,6 +1125,14 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                 >
                                   {summary}
                                 </span>
+                                {server.description && (
+                                  <span
+                                    className="ms-2 min-w-0 truncate"
+                                    title={server.description}
+                                  >
+                                    {server.description}
+                                  </span>
+                                )}
                                 {rowFailedApps.length > 0 && (
                                   <span className="ms-2.5 shrink-0 whitespace-nowrap text-warning-text">
                                     {t("mcpPage.rowFail", {
@@ -1121,6 +1162,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                   </span>
                                 )}
                               </div>
+                              <PersonalMetadataRow
+                                item={server}
+                                tagFilter={tagFilter}
+                                onFilter={setTagFilter}
+                              />
                             </div>
                             <div className="flex shrink-0">
                               {appIds.map((app) => {
@@ -1190,6 +1236,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                   align="end"
                                   className="min-w-[200px]"
                                 >
+                                  <DropdownMenuItem
+                                    onSelect={() => setMetadataItem(server)}
+                                  >
+                                    {t("personalMetadata.edit")}
+                                  </DropdownMenuItem>
                                   {enabled && (
                                     <DropdownMenuItem
                                       disabled={connection === "checking"}
@@ -1252,6 +1303,17 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
           )}
         </div>
       </div>
+
+      {metadataItem && (
+        <PersonalMetadataDialog
+          key={metadataItem.id}
+          item={metadataItem}
+          tagCounts={tagCounts}
+          pending={metadataMutation.isPending}
+          onSave={metadataMutation.mutateAsync}
+          onClose={() => setMetadataItem(null)}
+        />
+      )}
 
       {drawer && (
         <McpFormModal

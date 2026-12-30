@@ -204,6 +204,7 @@ fn mcode_automatic_sync_preserves_unmanaged_same_name_servers() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     state.db.save_mcp_server(&server).unwrap();
@@ -927,9 +928,26 @@ command = "echo"
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         })
         .expect("seed existing mcp server");
+
+    let before = fs::read(get_claude_mcp_path()).unwrap();
+    let updated = McpService::update_personal_metadata(
+        &state,
+        "shared",
+        Some("  private  ".into()),
+        vec!["keep".into()],
+    )
+    .unwrap();
+    assert_eq!(updated.notes.as_deref(), Some("private"));
+    assert_eq!(updated.tags, ["keep"]);
+    assert_eq!(fs::read(get_claude_mcp_path()).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(&codex_config_path).unwrap(),
+        codex_original
+    );
 
     let changed =
         McpService::import_from_app(&state, &AppType::Claude).expect("import from claude");
@@ -943,6 +961,8 @@ command = "echo"
 
     let servers = state.db.get_all_mcp_servers().expect("get all mcp servers");
     let shared = servers.get("shared").expect("shared server exists");
+    assert_eq!(shared.notes, updated.notes);
+    assert_eq!(shared.tags, updated.tags);
     assert!(
         shared.apps.claude,
         "import should enable Claude in database"
@@ -1085,6 +1105,7 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );
@@ -1163,6 +1184,7 @@ fn enabling_codex_mcp_skips_when_codex_dir_missing() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1221,6 +1243,7 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1268,6 +1291,7 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1462,6 +1486,7 @@ fn enabling_gemini_mcp_skips_when_gemini_dir_missing() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1530,6 +1555,7 @@ fn enabling_claude_mcp_skips_when_claude_config_absent() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1598,6 +1624,7 @@ fn explicit_default_claude_dir_keeps_default_split_mcp_path() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1667,6 +1694,7 @@ fn custom_claude_dir_writes_mcp_inside_config_dir() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1759,6 +1787,7 @@ fn custom_claude_dir_sync_does_not_copy_default_profile() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     )
@@ -1856,6 +1885,7 @@ fn sync_all_enabled_removes_known_disabled_but_preserves_unknown_live_entries() 
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         })
         .expect("save disabled server");
@@ -1891,6 +1921,7 @@ fn sync_all_enabled_removes_known_disabled_but_preserves_unknown_live_entries() 
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         })
         .expect("save enabled server");

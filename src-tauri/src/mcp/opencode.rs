@@ -274,6 +274,7 @@ pub fn import_from_opencode(config: &mut MultiAppConfig) -> Result<usize, AppErr
                     description: None,
                     homepage: None,
                     docs: None,
+                    notes: None,
                     tags: Vec::new(),
                 },
             );

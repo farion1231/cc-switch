@@ -98,11 +98,14 @@ pub(crate) fn import(
                 description: None,
                 homepage: None,
                 docs: None,
+                notes: None,
                 tags: vec![],
             }
         };
         server.apps.dsh = entry["disabled"].as_bool() != Some(true);
-        state.db.save_mcp_server(&server)?;
+        state
+            .db
+            .import_mcp_server(&server, &crate::app_config::AppType::Dsh)?;
     }
     Ok(count)
 }

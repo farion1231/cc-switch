@@ -412,6 +412,7 @@ fn new_mcp_server(id: &str, server: Value, stepcode: bool, claude: bool) -> McpS
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: Vec::new(),
     }
 }
@@ -480,7 +481,9 @@ pub(crate) fn import(
             count += 1;
             new_mcp_server(&id, spec_v, true, false)
         };
-        state.db.save_mcp_server(&server)?;
+        state
+            .db
+            .import_mcp_server(&server, &crate::app_config::AppType::StepCode)?;
     }
 
     if skipped.is_empty() {

@@ -168,6 +168,7 @@ fn copilot_mcp_skills_and_prompts_follow_the_native_home() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, server).unwrap();

@@ -1406,6 +1406,8 @@ command = "own"
 
     fn claude_only_skill(id: &str, directory: &str) -> crate::app_config::InstalledSkill {
         crate::app_config::InstalledSkill {
+            notes: None,
+            tags: Vec::new(),
             id: id.into(),
             name: directory.into(),
             description: None,

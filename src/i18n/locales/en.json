@@ -4526,7 +4526,19 @@
       "docsLink": "How to stop Oh My Pi from loading other agents' config"
     }
   },
+  "personalMetadata": {
+    "edit": "Edit notes and tags",
+    "title": "Notes and tags for {{name}}",
+    "localOnly": "Notes and tags are stored in the CC Switch database and included in database sync when enabled. They are never written to SKILL.md or your apps' MCP configurations.",
+    "notes": "Personal notes",
+    "tags": "Custom tags",
+    "filter": "Filter by tag",
+    "clearFilter": "Clear tag filter",
+    "saved": "Notes and tags saved",
+    "saveFailed": "Couldn’t save notes and tags"
+  },
   "mcpPage": {
+    "noFilterMatch": "No servers match the filters",
     "discovery": {
       "available": "Unmanaged local MCP servers: {{count}}.",
       "review": "Review and import",
@@ -4561,7 +4573,7 @@
     "add": "Add MCP",
     "moreActions": "More MCP actions",
     "copyAll": "Copy all as mcpServers JSON",
-    "searchPlaceholder": "Search name, command or URL",
+    "searchPlaceholder": "Search name, notes, tags, command or URL",
     "count": "{{count}} MCP servers",
     "countFiltered": "{{shown}} of {{count}} MCP servers",
     "overwriteNote": "Edits made directly in app configs to the same entries get overwritten",
@@ -4712,7 +4724,7 @@
       "authIgnoredTitle": "{{apps}} ignores some auth fields",
       "authIgnoredBody": "{{fields}} won't be used there; everything else is still written. If the server requires authentication, sign in within the app or add static headers.",
       "meta": "Description & links",
-      "metaHint": "Display name, description, tags, homepage, docs",
+      "metaHint": "Display name, description, notes, tags, homepage, docs",
       "displayName": "Display name",
       "displayNameHelpTitle": "Where the display name shows",
       "displayNameHelp": "Only shown in CC Switch; not written to app configs.",
@@ -4745,7 +4757,7 @@
     "countOne": "{{count}} Skill",
     "count": "{{count}} Skills",
     "countFiltered": "{{shown}} of {{count}}",
-    "searchPlaceholder": "Search name, folder, description or repo",
+    "searchPlaceholder": "Search name, notes, tags, folder, description or repo",
     "lastChecked": "Last checked: {{when}}",
     "justNow": "just now",
     "banner": {
@@ -4804,7 +4816,7 @@
     "confirm": {
       "uninstallOne": "Uninstall {{name}}?",
       "uninstallMany": "Uninstall {{count}} Skills?",
-      "uninstallBody": "It's removed from every app and the main copy in CC Switch is deleted. A backup is saved to {{path}} first.",
+      "uninstallBody": "It's removed from every app and the main copy in CC Switch is deleted. A backup is saved to {{path}} first. The automatic backup excludes personal notes and tags, which are deleted when you uninstall the skill.",
       "uninstallManyButton": "Uninstall {{count}}",
       "updateAll": "Update {{count}} Skills?",
       "updateBody": "Updating replaces the local folder with the repository's content. Local edits are kept only in the backup ({{path}}).",

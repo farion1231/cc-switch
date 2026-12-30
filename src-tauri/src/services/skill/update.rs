@@ -428,8 +428,7 @@ impl SkillService {
         let mut skill = db
             .get_installed_skill(skill_id)?
             .ok_or_else(|| anyhow!("Skill not found: {skill_id}"))?;
-        skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
-        skill.apps.omp = Self::skill_exists_in_app(&skill.directory, &AppType::Omp);
+        Self::refresh_directory_app_flags(&mut skill);
 
         // 本函数后续三种危险操作都用 directory 拼路径：备份源（把任意目录复制进
         // 备份区并在界面列出）、remove_dir_all（删任意目录）、copy_dir_recursive
@@ -604,19 +603,13 @@ impl SkillService {
         );
 
         let updated_metadata = InstalledSkill {
-            id: skill.id.clone(),
             name: new_name,
             description: new_description,
-            directory: skill.directory.clone(),
-            repo_host: skill.repo_host.clone(),
-            repo_owner: skill.repo_owner.clone(),
-            repo_name: skill.repo_name.clone(),
             repo_branch: Some(used_branch),
             readme_url,
-            apps: skill.apps.clone(),
-            installed_at: skill.installed_at,
             content_hash: new_hash,
             updated_at: chrono::Utc::now().timestamp(),
+            ..skill.clone()
         };
 
         let mut updated_skill = if skill.apps.mcode
@@ -650,12 +643,7 @@ impl SkillService {
                         .map(|dir| (dir.join(&skill.directory), app.clone()))
                 })
                 .collect::<Result<Vec<_>>>()?,
-                || {
-                    if !db.update_skill_metadata(&updated_metadata)? {
-                        return Err(anyhow!("Skill no longer installed: {}", skill.id));
-                    }
-                    Ok(updated_metadata)
-                },
+                || Self::persist_updated_skill_metadata(db, &updated_metadata),
             )?
         } else {
             for (destination, deployment, app) in deployments {
@@ -669,8 +657,7 @@ impl SkillService {
             }
             Self::persist_updated_skill_metadata(db, &updated_metadata)?
         };
-        updated_skill.apps.pi = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Pi);
-        updated_skill.apps.omp = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Omp);
+        Self::refresh_directory_app_flags(&mut updated_skill);
 
         // 同步到所有已启用的应用目录
         for app in updated_skill.apps.enabled_apps() {

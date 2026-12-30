@@ -134,6 +134,8 @@ impl SkillService {
                 id: format!("local:{install_name}"),
                 name,
                 description,
+                notes: None,
+                tags: Vec::new(),
                 directory: install_name.clone(),
                 repo_host: None,
                 repo_owner: None,

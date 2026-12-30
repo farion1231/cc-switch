@@ -4526,7 +4526,19 @@
       "docsLink": "Como impedir que o Oh My Pi carregue a configuração de outros agentes"
     }
   },
+  "personalMetadata": {
+    "edit": "Editar notas e tags",
+    "title": "Notas e tags de {{name}}",
+    "localOnly": "As notas e tags são armazenadas no banco de dados do CC Switch e sincronizadas com ele quando a sincronização de dados está ativada. Elas nunca são gravadas no arquivo SKILL.md nem nas configurações de MCP dos aplicativos.",
+    "notes": "Notas pessoais",
+    "tags": "Tags personalizadas",
+    "filter": "Filtrar por tag",
+    "clearFilter": "Limpar filtro de tag",
+    "saved": "Notas e tags salvas",
+    "saveFailed": "Não foi possível salvar as notas e tags"
+  },
   "mcpPage": {
+    "noFilterMatch": "Nenhum servidor corresponde aos filtros",
     "discovery": {
       "available": "Servidores MCP locais não gerenciados: {{count}}.",
       "review": "Revisar e importar",
@@ -4561,7 +4573,7 @@
     "add": "Adicionar MCP",
     "moreActions": "Mais ações de MCP",
     "copyAll": "Copiar tudo como JSON mcpServers",
-    "searchPlaceholder": "Pesquisar nome, comando ou URL",
+    "searchPlaceholder": "Pesquisar nome, notas, tags, comando ou URL",
     "count": "{{count}} servidores MCP",
     "countFiltered": "{{shown}} de {{count}} servidores MCP",
     "overwriteNote": "Edições feitas diretamente nas configurações do aplicativo para as mesmas entradas são sobrescritas",
@@ -4710,7 +4722,7 @@
       "sseRejectedTitle": "SSE não é suportado por {{apps}}",
       "sseRejectedBody": "A gravação neles falhará ao salvar. Mude para HTTP ou desmarque esses aplicativos.",
       "meta": "Descrição e links",
-      "metaHint": "Nome de exibição, descrição, tags, página inicial, documentação",
+      "metaHint": "Nome de exibição, descrição, notas, tags, página inicial, documentação",
       "displayName": "Nome de exibição",
       "displayNameHelpTitle": "Onde o nome de exibição aparece",
       "displayNameHelp": "Exibido apenas no CC Switch; não é gravado nas configurações dos aplicativos.",
@@ -4745,7 +4757,7 @@
     "countOne": "{{count}} habilidade",
     "count": "{{count}} habilidades",
     "countFiltered": "{{shown}} de {{count}}",
-    "searchPlaceholder": "Pesquisar nome, pasta, descrição ou repositório",
+    "searchPlaceholder": "Pesquisar nome, notas, tags, pasta, descrição ou repositório",
     "lastChecked": "Última verificação: {{when}}",
     "justNow": "agora mesmo",
     "banner": {
@@ -4804,7 +4816,7 @@
     "confirm": {
       "uninstallOne": "Desinstalar {{name}}?",
       "uninstallMany": "Desinstalar {{count}} habilidades?",
-      "uninstallBody": "Ela é removida de todos os aplicativos e a cópia principal no CC Switch é excluída. Um backup é salvo em {{path}} antes.",
+      "uninstallBody": "Ela é removida de todos os aplicativos e a cópia principal no CC Switch é excluída. Um backup é salvo em {{path}} antes. As notas e tags pessoais não são incluídas no backup automático e são excluídas ao desinstalar a habilidade.",
       "uninstallManyButton": "Desinstalar {{count}}",
       "updateAll": "Atualizar {{count}} habilidades?",
       "updateBody": "Atualizar substitui a pasta local pelo conteúdo do repositório. Edições locais são mantidas apenas no backup ({{path}}).",

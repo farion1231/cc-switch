@@ -703,6 +703,7 @@ mod capability_tests {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: vec![],
         };
         McpService::upsert_server(&state, server.clone()).unwrap();

@@ -278,8 +278,11 @@ impl SkillService {
             let skill_backup_dir = backup_path.join("skill");
             Self::copy_dir_recursive(&source_path, &skill_backup_dir)?;
 
+            let mut backup_skill = skill.clone();
+            backup_skill.notes = None;
+            backup_skill.tags.clear();
             let metadata = SkillBackupMetadata {
-                skill: skill.clone(),
+                skill: backup_skill,
                 backup_created_at: Utc::now().timestamp(),
                 source_path: source_path.to_string_lossy().to_string(),
             };

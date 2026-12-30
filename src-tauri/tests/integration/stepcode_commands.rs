@@ -138,6 +138,7 @@ fn stepcode_mcp_sync_preserves_toml_and_writes_sse() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, stdio_server).unwrap();
@@ -158,6 +159,7 @@ fn stepcode_mcp_sync_preserves_toml_and_writes_sse() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, sse_server).unwrap();
@@ -176,6 +178,7 @@ fn stepcode_mcp_sync_preserves_toml_and_writes_sse() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     assert!(McpService::upsert_server(&state, unknown).is_err());
@@ -207,6 +210,7 @@ fn stepcode_mcp_import_conflict_preserves_native_server_on_resync() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: vec![],
         })
         .unwrap();

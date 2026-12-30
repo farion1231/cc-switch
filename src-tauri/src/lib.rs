@@ -1596,6 +1596,7 @@ pub fn run() {
             commands::get_balance,
             // Unified MCP management (SQLite SSOT)
             commands::get_mcp_servers,
+            commands::update_mcp_personal_metadata,
             commands::scan_unmanaged_mcp_servers,
             commands::get_unreadable_mcp_servers,
             commands::start_mcp_connectivity_checks,
@@ -1698,6 +1699,7 @@ pub fn run() {
             commands::delete_env_vars,
             // Skill management (v3.10.0+ unified)
             commands::get_installed_skills,
+            commands::update_skill_personal_metadata,
             commands::refresh_local_skill_metadata,
             commands::get_skill_backups,
             commands::delete_skill_backup,

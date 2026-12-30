@@ -245,10 +245,6 @@ pub fn import_mcp_from_deeplink(
         ));
     }
 
-    // Get existing servers to check for duplicates. An id whose stored row is unreadable is
-    // refused by `upsert_server` and lands in `failed`; the other ids still import.
-    let existing_servers = state.db.get_mcp_server_rows()?.readable;
-
     // Import each MCP server
     let mut imported_ids = Vec::new();
     let mut failed = Vec::new();
@@ -263,39 +259,19 @@ pub fn import_mcp_from_deeplink(
             continue;
         }
 
-        // Check if server already exists
-        let server = if let Some(existing) = existing_servers.get(id) {
-            // Server exists - merge apps only, keep other fields unchanged
-            log::info!("MCP server '{id}' already exists, merging apps only");
-
-            let merged_apps = merge_mcp_apps(&existing.apps, &target_apps);
-
-            McpServer {
-                id: existing.id.clone(),
-                name: existing.name.clone(),
-                server: existing.server.clone(), // Keep existing server config
-                apps: merged_apps,               // Merged apps
-                description: existing.description.clone(),
-                homepage: existing.homepage.clone(),
-                docs: existing.docs.clone(),
-                tags: existing.tags.clone(),
-            }
-        } else {
-            // New server - create with provided config
-            log::info!("Creating new MCP server: {id}");
-            McpServer {
-                id: id.clone(),
-                name: id.clone(),
-                server: server_spec.clone(),
-                apps: target_apps.clone(),
-                description: None,
-                homepage: None,
-                docs: None,
-                tags: vec!["imported".to_string()],
-            }
+        let server = McpServer {
+            id: id.clone(),
+            name: id.clone(),
+            server: server_spec.clone(),
+            apps: target_apps.clone(),
+            description: None,
+            homepage: None,
+            docs: None,
+            notes: None,
+            tags: vec!["imported".to_string()],
         };
 
-        match McpService::upsert_server(state, server) {
+        match McpService::import_deeplink_server(state, server) {
             Ok(_) => {
                 imported_ids.push(id.clone());
                 log::info!("Successfully imported/updated MCP server: {id}");
@@ -379,14 +355,6 @@ pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
     }
 
     Ok(apps)
-}
-
-fn merge_mcp_apps(existing: &McpApps, target: &McpApps) -> McpApps {
-    let mut merged = existing.clone();
-    for app in target.enabled_apps() {
-        merged.set_enabled_for(&app, true);
-    }
-    merged
 }
 
 #[cfg(test)]

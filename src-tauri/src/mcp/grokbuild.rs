@@ -118,6 +118,7 @@ fn insert_or_enable_imported_server(config: &mut MultiAppConfig, id: &str, spec:
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );

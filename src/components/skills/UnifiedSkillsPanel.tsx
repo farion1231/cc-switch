@@ -65,6 +65,7 @@ import {
   useMissingSkills,
   useRemoveMissingSkills,
   useUpdateSkill,
+  useUpdateSkillPersonalMetadata,
 } from "@/hooks/useSkills";
 import type { AppId } from "@/lib/api/types";
 import { settingsApi, skillsApi } from "@/lib/api";
@@ -81,6 +82,10 @@ import {
   resolveBulkScope,
   showUndoToast,
 } from "@/components/mcp/AppMatrix";
+import { PersonalMetadataDialog } from "@/components/common/PersonalMetadataDialog";
+import { PersonalMetadataRow } from "@/components/common/PersonalMetadataRow";
+import { TagFilter, useTagFilter } from "@/components/common/TagFilter";
+import { countTags, matchesTag } from "@/utils/personalMetadata";
 import { V7ConfirmDialog } from "@/components/mcp/formBits";
 import { useVisibleAppIds } from "@/components/mcp/useVisibleAppIds";
 import {
@@ -191,6 +196,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sourceFilter, setSourceFilter] = useState("all");
+  const [metadataItem, setMetadataItem] = useState<InstalledSkill | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -259,6 +265,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
   const updateSkillMutation = useUpdateSkill();
+  const metadataMutation = useUpdateSkillPersonalMetadata();
   const { resync: resyncToApps, isPending: resyncPending } = useSkillsResync();
 
   const mutationPending =
@@ -271,9 +278,14 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     importMutation.isPending ||
     installFromZipMutation.isPending ||
     updateSkillMutation.isPending ||
+    metadataMutation.isPending ||
     isUpdatingMany;
   const dialogOpen =
-    importOpen || restoreOpen || confirm !== null || repoManagerOpen;
+    importOpen ||
+    restoreOpen ||
+    confirm !== null ||
+    repoManagerOpen ||
+    metadataItem !== null;
   const navigationBlocked = writePending || mutationPending || dialogOpen;
   const interactionBlocked = navigationBlocked || isCheckingUpdates;
   // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
@@ -382,6 +394,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const enabledCount = (skill: InstalledSkill) =>
     APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
 
+  const tagCounts = useMemo(
+    () => countTags(installedSkills),
+    [installedSkills],
+  );
+  const { tagFilter, setTagFilter } = useTagFilter(tagCounts);
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredSkills = useMemo(() => {
     return installedSkills.filter((skill) => {
@@ -394,11 +411,14 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       if (sourceFilter !== "all" && sourceKey(skill) !== sourceFilter) {
         return false;
       }
+      if (!matchesTag(skill, tagFilter)) return false;
       if (!normalizedQuery) return true;
       return [
         skill.name,
         skill.id,
         skill.description,
+        skill.notes,
+        ...(skill.tags ?? []),
         skill.directory,
         skill.repoOwner,
         skill.repoName,
@@ -411,6 +431,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     installedSkills,
     statusFilter,
     sourceFilter,
+    tagFilter,
     normalizedQuery,
     updatesMap,
   ]);
@@ -429,11 +450,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     prevUpdatesRef.current = nApplicableUpdates;
   }, [nApplicableUpdates, statusFilter]);
 
-  const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
+  const menuFiltersActive = statusFilter !== "all" || sourceFilter !== "all";
+  const filtersActive = menuFiltersActive || tagFilter !== null;
   const scope = resolveBulkScope(
     installedSkills,
     filteredSkills,
-    normalizedQuery ? "search" : filtersActive ? "filter" : null,
+    filtersActive ? "filter" : normalizedQuery ? "search" : null,
   );
 
   // 已经不在列表里的勾选自动丢掉
@@ -1045,10 +1067,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
   };
 
-  const showInstalled = (skillId: string) => {
+  const clearFilters = () => {
     setSearchQuery("");
     setStatusFilter("all");
     setSourceFilter("all");
+    setTagFilter(null);
+  };
+
+  const showInstalled = (skillId: string) => {
+    clearFilters();
     setView("installed");
     setHighlightId(skillId);
   };
@@ -1423,7 +1450,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     : t("skillsPage.noFilterMatch")}
                 </h2>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {normalizedQuery ? (
+                  {normalizedQuery && (
                     <>
                       <Button
                         type="button"
@@ -1448,15 +1475,13 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                         })}
                       </Button>
                     </>
-                  ) : (
+                  )}
+                  {filtersActive && (
                     <Button
                       type="button"
                       variant="neutral"
                       size="regular"
-                      onClick={() => {
-                        setStatusFilter("all");
-                        setSourceFilter("all");
-                      }}
+                      onClick={clearFilters}
                     >
                       {t("skillsPage.clearFilters")}
                     </Button>
@@ -1472,6 +1497,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                   <InstalledRow
                     key={skill.id}
                     skill={skill}
+                    tagFilter={tagFilter}
+                    onFilter={setTagFilter}
+                    onEditMetadata={() => setMetadataItem(skill)}
                     first={index === 0}
                     appIds={appIds}
                     checked={selected.has(skill.id)}
@@ -1621,7 +1649,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 }
               />
               <InstalledFilterMenu
-                active={filtersActive}
+                active={menuFiltersActive}
                 statusItems={(["all", "updates", "none"] as StatusFilter[]).map(
                   (value) => ({
                     key: value,
@@ -1646,6 +1674,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     onSelect: () => setSourceFilter(key),
                   })),
                 ]}
+              />
+              <TagFilter
+                tagCounts={tagCounts}
+                value={tagFilter}
+                onChange={setTagFilter}
               />
               {statusFilter !== "all" && (
                 <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-control bg-subtle px-2 text-caption text-fg-1">
@@ -1876,6 +1909,17 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         </div>
       </div>
 
+      {metadataItem && (
+        <PersonalMetadataDialog
+          key={metadataItem.id}
+          item={metadataItem}
+          tagCounts={tagCounts}
+          pending={metadataMutation.isPending}
+          onSave={metadataMutation.mutateAsync}
+          onClose={() => setMetadataItem(null)}
+        />
+      )}
+
       <V7ConfirmDialog
         open={confirm?.kind === "uninstall"}
         // 卸载前会备份、能从备份恢复：可恢复操作，不用红色确认键
@@ -2063,6 +2107,9 @@ UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
 // ─── 已安装的一行 ────────────────────────────────────────────────────────
 interface InstalledRowProps {
   skill: InstalledSkill;
+  tagFilter: string | null;
+  onFilter: (tag: string | null) => void;
+  onEditMetadata: () => void;
   first: boolean;
   appIds: AppId[];
   checked: boolean;
@@ -2089,6 +2136,9 @@ interface InstalledRowProps {
 
 function InstalledRow({
   skill,
+  tagFilter,
+  onFilter,
+  onEditMetadata,
   first,
   appIds,
   checked,
@@ -2122,7 +2172,7 @@ function InstalledRow({
       id={`sk-row-${skill.id}`}
       tabIndex={-1}
       className={cn(
-        "group relative flex h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
+        "group relative flex min-h-14 items-center pe-2 outline-none transition-colors duration-150 hover:bg-subtle",
         !first && "border-t border-border",
         // 黄色垫在内容下面的一层，靠它的透明度闪
         highlighted &&
@@ -2153,7 +2203,7 @@ function InstalledRow({
             onChange={(event) => onPick(event.target.checked)}
           />
         </span>
-        <div className="ms-2 flex min-w-0 flex-1 flex-col pe-3">
+        <div className="ms-2 flex min-w-0 flex-1 flex-col py-2 pe-3">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
@@ -2236,6 +2286,11 @@ function InstalledRow({
               )}
             </div>
           )}
+          <PersonalMetadataRow
+            item={skill}
+            tagFilter={tagFilter}
+            onFilter={onFilter}
+          />
         </div>
       </div>
       <div className="flex shrink-0">
@@ -2278,6 +2333,9 @@ function InstalledRow({
             </DropdownMenuTrigger>
           </HoverTip>
           <DropdownMenuContent align="end" className="min-w-[180px]">
+            <DropdownMenuItem onSelect={onEditMetadata}>
+              {t("personalMetadata.edit")}
+            </DropdownMenuItem>
             {(skill.readmeUrl || hasRepo) && (
               <DropdownMenuItem onSelect={onOpenDocs}>
                 {t("mcpPage.openDocs")}
