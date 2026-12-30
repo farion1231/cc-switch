@@ -3740,7 +3740,10 @@ mod tests {
         #[cfg(not(target_os = "windows"))]
         assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_bin));
         #[cfg(target_os = "windows")]
-        assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_prefix));
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &vars),
+            Some(npm_prefix.clone())
+        );
         assert_eq!(manager_dir_from_env("yarn-dir", &vars), Some(yarn));
         assert_eq!(manager_dir_from_env("yarn-bin", &vars), None);
 
