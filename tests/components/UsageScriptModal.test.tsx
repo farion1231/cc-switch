@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -756,7 +756,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
       "sk-omp",
     );
     expect(
-      client.getQueryData(usageKeys.script("cc-switch-demo", "omp")),
+      client.getQueryData(providerUsageKeys.script("cc-switch-demo", "omp")),
     ).toEqual(balance);
   });
 });

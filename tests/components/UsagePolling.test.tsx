@@ -18,7 +18,7 @@ import {
 import UsageFooter from "@/components/UsageFooter";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { usageApi, type AppId } from "@/lib/api";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys, usageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -142,10 +142,15 @@ describe.each(["footer", "collapsed card"] as const)(
 
       await act(async () => {
         await client.invalidateQueries({
-          queryKey: usageKeys.script("usage-provider", "claude"),
+          queryKey: providerUsageKeys.script("usage-provider", "claude"),
         });
       });
       expect(query).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: providerUsageKeys.all });
+      });
+      expect(query).toHaveBeenCalledTimes(3);
     });
 
     it.each([0, null])(

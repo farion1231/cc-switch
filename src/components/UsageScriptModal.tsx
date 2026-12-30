@@ -12,7 +12,7 @@ import {
 } from "@/lib/api/copilot";
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -714,7 +714,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
-      const scriptKey = usageKeys.script(provider.id, appId);
+      const scriptKey = providerUsageKeys.script(provider.id, appId);
 
       // 官方余额查询模板使用专用 API
       if (selectedTemplate === TEMPLATE_TYPES.BALANCE) {
