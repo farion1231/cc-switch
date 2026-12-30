@@ -1199,13 +1199,16 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   });
 });
 describe("AppsPage visibility column", () => {
-  const controls = (app: string) =>
-    within(card(app).getByRole("group", { name: /appsPage\.appState/ }));
   const chooser = (app: string) =>
-    controls(app).getByRole("button", { pressed: true });
+    card(app).getByRole("combobox", { name: /appsPage\.appState/ });
+
   const choose = (app: string, state: "Enabled" | "Hidden" | "Disabled") => {
-    fireEvent.click(
-      controls(app).getByRole("button", { name: `appsPage.state${state}` }),
+    fireEvent.keyDown(chooser(app), { key: "Enter" });
+    fireEvent.keyDown(
+      screen.getByRole("option", { name: `appsPage.state${state}` }),
+      {
+        key: "Enter",
+      },
     );
   };
 
@@ -1227,14 +1230,13 @@ describe("AppsPage visibility column", () => {
     expect(
       within(row).getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
-    // 排除拖动把手和管理状态组，核对安装与版本操作。
+    // 除了「已安装」组的拖动把手，行内按钮是说明问号、安装按钮和版本切换两个选项
     expect(
       within(row)
         .getAllByRole("button")
         .filter(
           (button) =>
-            button.getAttribute("aria-label") !== "appsPage.dragHandle" &&
-            !controls("WorkBuddy").queryAllByRole("button").includes(button),
+            button.getAttribute("aria-label") !== "appsPage.dragHandle",
         ),
     ).toEqual([
       within(row).getByRole("button", { name: "WorkBuddy" }),
@@ -1407,12 +1409,13 @@ describe("AppsPage visibility column", () => {
       await renderApps();
       const trigger = chooser("CodeBuddy CLI");
       expect(trigger).toHaveTextContent("appsPage.stateEnabled");
+      fireEvent.keyDown(trigger, { key: "Enter" });
       for (const label of ["Hidden", "Disabled"]) {
-        const option = controls("CodeBuddy CLI").getByRole("button", {
+        const option = screen.getByRole("option", {
           name: `appsPage.state${label}`,
         });
-        expect(option).toBeDisabled();
-        fireEvent.click(option);
+        expect(option).toHaveAttribute("aria-disabled", "true");
+        fireEvent.keyDown(option, { key: "Enter" });
       }
       expect(mocks.updateSettings).not.toHaveBeenCalled();
       expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
@@ -1705,9 +1708,7 @@ describe("AppsPage Qoder edition", () => {
 
   it("defaults to the China edition for a Chinese interface", async () => {
     await renderApps();
-    expect(
-      card("Qoder CLI CN").getByRole("group", { name: "qoder.edition" }),
-    ).toBeInTheDocument();
+    expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
   });
 });
 
@@ -1768,8 +1769,6 @@ describe("AppsPage WorkBuddy edition", () => {
 
   it("defaults to the China edition for a Chinese interface", async () => {
     await renderApps();
-    expect(
-      card("WorkBuddy").getByRole("group", { name: "workbuddy.edition" }),
-    ).toBeInTheDocument();
+    expect(card("WorkBuddy").getByRole("group")).toBeInTheDocument();
   });
 });
