@@ -4,9 +4,7 @@ use serde::Serialize;
 use std::rc::Rc;
 
 use super::super::{
-    search::{
-        self, Access, IndexError, LevelCounts, MatchLevel, ScopeMatches, SearchRank, SearchScope,
-    },
+    search::{self, IndexError, LevelCounts, MatchLevel, ScopeMatches, SearchRank, SearchScope},
     SessionMeta,
 };
 use super::args::Options;
@@ -99,7 +97,7 @@ pub(super) fn search(
             "tool search requires at least three ASCII characters or a non-ASCII character",
         ));
     }
-    let found = search::search_filtered(&query, filter, limit, Access::ReadOnly)?;
+    let found = search::search_filtered(&query, filter, limit)?;
     let synced_at = found.synced_at.ok_or(IndexError::NotBuilt)?;
     let query: Rc<str> = query.into();
     let mut truncated = found.truncated;

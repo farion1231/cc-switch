@@ -3575,23 +3575,21 @@ pub fn try_search(
 /// 排序（1–2 字查询请求 bm25 时按最近活跃，实际排序见结果的 `rank`），命中带上元数据，
 /// 结果带出 `content_synced_at` 与 `content_skipped_sources`。`limit` 最大 [`DEFAULT_LIMIT`]。
 ///
-/// `access` 为调用方的写入权：有写入权时同 [`try_search`]，
-/// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
-/// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
-/// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
+/// CLI 只读已有索引，建库、迁移和修复由应用负责。库不存在或版本过低时报
+/// [`IndexError::NotBuilt`]，版本过高时报 [`IndexError::Newer`]。
+/// 「搜索消息正文」关闭时报 [`IndexError::Disabled`]。
 #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub(super) fn search_filtered(
     query: &str,
     mut filter: SearchFilter,
     limit: usize,
-    access: Access,
 ) -> Result<SearchHits, IndexError> {
     filter.providers = Some(super::visible_providers(filter.providers.as_deref()));
     search_filtered_in(
         &INDEX,
         &index_path(),
         enabled,
-        access,
+        Access::ReadOnly,
         query,
         &filter,
         limit,
