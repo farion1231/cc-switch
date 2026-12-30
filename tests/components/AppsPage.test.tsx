@@ -11,6 +11,7 @@ import { TOOL_APP_IDS } from "@/components/apps/useToolManagement";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   mocks,
+  mockToolInstallations,
   deferred,
   report,
   candidate,
@@ -165,17 +166,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await renderApps();
     expect(
       card("Claude Code").getByRole("button", {
-        name: "appPage.moreActions",
+        name: "Claude Code",
       }),
     ).toBeEnabled();
     expect(
       card("OpenCode").getByRole("button", {
-        name: "appPage.moreActions",
+        name: "OpenCode",
       }),
     ).toBeEnabled();
     expect(
       card("Codex").queryByRole("button", {
-        name: "appPage.moreActions",
+        name: "Codex",
       }),
     ).toBeNull();
     expect(
@@ -762,7 +763,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await renderApps();
     expect(
       card("CodeBuddy CLI").queryByRole("button", {
-        name: "appPage.moreActions",
+        name: "CodeBuddy CLI",
       }),
     ).toBeNull();
     fireEvent.click(
@@ -919,34 +920,26 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     },
   );
 
-  it("does not render installSourceUnknown on the main row when source is system", async () => {
-    mocks.getToolInstallationReports.mockImplementation(
-      async (tools: string[]) =>
-        tools.map((tool) =>
-          report(
-            tool,
-            tool === "claude"
-              ? {
-                  installs: [
-                    {
-                      path: "C:/custom/claude.exe",
-                      version: "1.0.0",
-                      runnable: true,
-                      error: null,
-                      source: "system",
-                      is_path_default: true,
-                    },
-                  ],
-                }
-              : {},
-          ),
-        ),
-    );
-    await renderApps();
-    const claude = card("Claude Code");
-    expect(await claude.findByText("C:/custom/claude.exe")).toBeInTheDocument();
-    expect(claude.queryByText("appsPage.installSourceUnknown")).toBeNull();
-  });
+  it.each([
+    ["claude", "Claude Code", "system", "common.unknown"],
+    ["opencode", "OpenCode", "system", "common.unknown"],
+    ["opencode", "OpenCode", "npm", "npm"],
+    ["opencode", "OpenCode", "curl", "curl"],
+  ] as const)(
+    "shows the %s channel in CLI details (%s, %s)",
+    async (tool, name, source, label) => {
+      const path = `/custom/${tool}`;
+      mockToolInstallations(tool, [candidate(null, { path, source })]);
+      await renderApps();
+      const row = card(name);
+      expect(await row.findByText(path)).toBeVisible();
+      expect(row.queryByText("common.unknown")).toBeNull();
+      fireEvent.click(row.getByRole("button", { name }));
+      const copy = within(await row.findByRole("listitem"));
+      expect(copy.getByText("CLI")).toBeVisible();
+      expect(copy.getByText(label)).not.toHaveClass("sr-only");
+    },
+  );
   it("reuses an in-flight background tool check without duplicate probes and renders completed cards immediately", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     const codexReady = deferred<void>();
@@ -1151,6 +1144,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await waitFor(() =>
       expect(rowApps("appsPage.sectionInstalled")).toContain("gemini"),
     );
+    const gemini = card("Gemini CLI");
+    fireEvent.click(gemini.getByRole("button", { name: "Gemini CLI" }));
+    expect(
+      gemini.getByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeEnabled();
   });
 
   it("allows installing a missing WSL tool despite a Windows scan error", async () => {
