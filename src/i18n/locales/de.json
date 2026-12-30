@@ -103,6 +103,7 @@
       "appsTitle": "Zu verwaltende Apps",
       "appsBody": "Haken Sie die Apps an, die Sie nutzen. Die übrigen erscheinen nicht in der Seitenleiste, und CC Switch liest und schreibt ihre Konfiguration nicht.",
       "appsCallout": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden alle Apps und Funktionen eingeschaltet.",
+      "appsCalloutNewInstall": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden die standardmäßig ausgewählten Apps und alle Funktionen eingeschaltet.",
       "featuresTitle": "Einzuschaltende Funktionen",
       "featuresBody": "Schalten Sie aus, was Sie nicht brauchen: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
       "featuresCallout": "Sie können das jederzeit unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die gerade gewählten Apps erhalten und alle Funktionen werden eingeschaltet.",

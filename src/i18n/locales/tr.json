@@ -103,6 +103,7 @@
       "appsTitle": "Yönetilecek uygulamalar",
       "appsBody": "Kullandığınız uygulamaları işaretleyin. Diğerleri kenar çubuğunda görünmez ve CC Switch onların yapılandırmasını okumaz veya yazmaz.",
       "appsCallout": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız tüm uygulamalar ve özellikler açılır.",
+      "appsCalloutNewInstall": "Bunu daha sonra Uygulamalar sayfasından istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız varsayılan olarak işaretli uygulamalar ve tüm özellikler açılır.",
       "featuresTitle": "Açılacak özellikler",
       "featuresBody": "İhtiyacınız olmayanları kapatabilirsiniz: Girişi gizlenir ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
       "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",

@@ -103,6 +103,7 @@
       "appsTitle": "Apps to manage",
       "appsBody": "Check the apps you use. The rest stay out of the sidebar, and CC Switch doesn't read or write their config.",
       "appsCallout": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on every app and feature.",
+      "appsCalloutNewInstall": "You can change this anytime on the Apps page. Skipping the tutorial at this step turns on the apps checked by default and every feature.",
       "featuresTitle": "Features to turn on",
       "featuresBody": "Turn off what you don't need: its entry is hidden, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
       "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",

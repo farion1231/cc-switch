@@ -103,6 +103,7 @@
       "appsTitle": "Aplicativos para gerenciar",
       "appsBody": "Marque os aplicativos que você usa. Os demais ficam fora da barra lateral, e o CC Switch não lê nem grava a configuração deles.",
       "appsCallout": "Você pode alterar isso a qualquer momento na página Aplicativos. Pular o tutorial nesta etapa ativa todos os aplicativos e recursos.",
+      "appsCalloutNewInstall": "Você pode alterar isso a qualquer momento na página Aplicativos. Pular o tutorial nesta etapa ativa os aplicativos marcados por padrão e todos os recursos.",
       "featuresTitle": "Recursos a ativar",
       "featuresBody": "Desative o que não precisar: a entrada fica oculta e o CC Switch para de ler e gravar arquivos de aplicativos para ela (em Contas, apenas a entrada fica oculta).",
       "featuresCallout": "Você pode alterar isso a qualquer momento em Configurações → Geral. Pular o tutorial nesta etapa mantém os aplicativos que você acabou de escolher e ativa todos os recursos.",
