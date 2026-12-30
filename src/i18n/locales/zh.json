@@ -1610,6 +1610,8 @@
     "searchPlaceholderContent": "搜索标题、目录、消息正文或会话 ID",
     "emptySearchContent": "没有会话的标题、目录或消息正文包含“{{query}}”",
     "contentSearchToggle": "搜索消息正文",
+    "indexToolsAndAgents": "同时索引工具摘要和子代理对话",
+    "indexToolsAndAgentsHint": "供命令行搜索，切换后会重建索引",
     "contentSearchToggleFailed": "无法更改正文搜索设置：{{error}}",
     "contentIndexing": "正在建立正文索引（{{processed}}/{{total}}），正文结果可能还不全",
     "contentSearchFailed": "正文搜索失败，暂时只能按标题、目录和首末消息查找",

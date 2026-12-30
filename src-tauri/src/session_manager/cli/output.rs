@@ -31,6 +31,14 @@ impl CliError {
         }
     }
 
+    pub fn extended_index_disabled() -> Self {
+        Self {
+            code: "extended_index_disabled",
+            message: r#"enable "Index tool summaries and subagent conversations" in Sessions, or pass {in: "text"} to search only main conversations"#,
+            exit: 3,
+        }
+    }
+
     pub fn not_found() -> Self {
         Self {
             code: "not_found",

@@ -36,7 +36,7 @@ import {
   useSettingsQuery,
 } from "@/lib/query";
 import { piApi, sessionsApi, type AppId } from "@/lib/api";
-import type { SessionMeta } from "@/types";
+import type { SessionMeta, Settings } from "@/types";
 import { isAppManaged, resolveVisibleApps } from "@/config/appConfig";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -88,6 +88,10 @@ import {
   type SessionTimeBucket,
 } from "./utils";
 
+type ContentSearchUpdate = Pick<
+  Settings,
+  "sessionContentSearchEnabled" | "sessionIndexToolsAndAgents"
+>;
 const CONTENT_SEARCH_TOGGLE_KEY = ["sessionContentSearchToggle"] as const;
 
 const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
@@ -194,6 +198,7 @@ export function SessionManagerPage({
     loadMetadata: false,
   });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
+  const indexToolsAndAgents = settings?.sessionIndexToolsAndAgents ?? false;
 
   const [appFilter, setAppFilter] = useState<AppFilter>(() =>
     toAppFilter(appId),
@@ -366,11 +371,13 @@ export function SessionManagerPage({
     useIsMutating({ mutationKey: CONTENT_SEARCH_TOGGLE_KEY }) > 0;
   const contentSearchToggle = useMutation({
     mutationKey: CONTENT_SEARCH_TOGGLE_KEY,
-    mutationFn: async (enabled: boolean) => {
-      const updates = { sessionContentSearchEnabled: enabled };
+    mutationFn: async (updates: ContentSearchUpdate) => {
       updateSettings(updates);
       const saved = await autoSaveSettings(updates);
-      if (saved && !enabled) {
+      if (!saved) return;
+      if (updates.sessionIndexToolsAndAgents !== undefined) {
+        await sessionsApi.syncContentIndex();
+      } else if (updates.sessionContentSearchEnabled === false) {
         const cleared = await sessionsApi.clearContentIndex();
         if (!cleared) {
           toast.warning(
@@ -390,11 +397,11 @@ export function SessionManagerPage({
         }),
       ),
   });
-  const toggleContentSearch = (enabled: boolean) => {
+  const toggleContentSearch = (updates: ContentSearchUpdate) => {
     // The mutation cache changes synchronously, before React disables the item.
     if (queryClient.isMutating({ mutationKey: CONTENT_SEARCH_TOGGLE_KEY }))
       return;
-    contentSearchToggle.mutate(enabled);
+    contentSearchToggle.mutate(updates);
   };
 
   const unknownLabel = t("sessionManager.unknownDirectory", {
@@ -1148,7 +1155,8 @@ export function SessionManagerPage({
                     defaultValue: "搜索消息正文",
                   }),
                   disabled: isTogglingContentSearch,
-                  onClick: () => toggleContentSearch(true),
+                  onClick: () =>
+                    toggleContentSearch({ sessionContentSearchEnabled: true }),
                 }
           }
           action={t("sessionManager.clearSearchAction", {
@@ -1253,7 +1261,7 @@ export function SessionManagerPage({
               </HoverTip>
               <DropdownMenuContent
                 align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
+                className="w-[280px] max-w-[calc(100vw-24px)] rounded-panel p-1 shadow-v7-md"
               >
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
@@ -1290,7 +1298,11 @@ export function SessionManagerPage({
                   aria-checked={contentSearchEnabled}
                   disabled={isTogglingContentSearch || !settings}
                   className={sessionMenuItemClass}
-                  onSelect={() => toggleContentSearch(!contentSearchEnabled)}
+                  onSelect={() =>
+                    toggleContentSearch({
+                      sessionContentSearchEnabled: !contentSearchEnabled,
+                    })
+                  }
                 >
                   <span className="min-w-0 flex-1 truncate">
                     {t("sessionManager.contentSearchToggle", {
@@ -1303,6 +1315,41 @@ export function SessionManagerPage({
                     className={cn(
                       "h-3.5 w-3.5 shrink-0",
                       !contentSearchEnabled && "invisible",
+                    )}
+                  />
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  role="menuitemcheckbox"
+                  aria-checked={contentSearchEnabled && indexToolsAndAgents}
+                  disabled={
+                    !contentSearchEnabled ||
+                    isTogglingContentSearch ||
+                    contentIndexNewer
+                  }
+                  className={cn(sessionMenuItemClass, "h-auto py-1.5 pl-5")}
+                  onSelect={() =>
+                    toggleContentSearch({
+                      sessionIndexToolsAndAgents: !indexToolsAndAgents,
+                    })
+                  }
+                >
+                  <span className="min-w-0 flex-1 whitespace-normal">
+                    {t("sessionManager.indexToolsAndAgents", {
+                      defaultValue: "同时索引工具摘要和子代理对话",
+                    })}
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {t("sessionManager.indexToolsAndAgentsHint", {
+                        defaultValue: "供命令行搜索，切换后会重建索引",
+                      })}
+                    </span>
+                  </span>
+                  <Check
+                    aria-hidden="true"
+                    strokeWidth={1.5}
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      !(contentSearchEnabled && indexToolsAndAgents) &&
+                        "invisible",
                     )}
                   />
                 </DropdownMenuItem>

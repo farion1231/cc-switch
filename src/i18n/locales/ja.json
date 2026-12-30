@@ -1610,6 +1610,8 @@
     "searchPlaceholderContent": "タイトル・ディレクトリ・メッセージ本文・セッション ID で検索",
     "emptySearchContent": "タイトル・ディレクトリ・メッセージ本文に「{{query}}」を含むセッションはありません",
     "contentSearchToggle": "メッセージ本文を検索",
+    "indexToolsAndAgents": "ツールの概要とサブエージェントの会話も索引に含める",
+    "indexToolsAndAgentsHint": "CLI 検索用です。変更すると索引を再構築します。",
     "contentSearchToggleFailed": "本文検索の設定を変更できません：{{error}}",
     "contentIndexing": "本文のインデックスを作成中（{{processed}}/{{total}}）。本文の結果はまだ不完全な場合があります",
     "contentSearchFailed": "本文検索に失敗しました。今はタイトル・ディレクトリ・最初と最後のメッセージだけで検索しています",

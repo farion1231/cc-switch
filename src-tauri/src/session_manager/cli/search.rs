@@ -98,7 +98,15 @@ pub(super) fn search(
             "tool search requires at least three ASCII characters or a non-ASCII character",
         ));
     }
+    let needs_extended = scopes.iter().any(|scope| *scope != SearchScope::Text);
+    if needs_extended && crate::settings::session_index_scope() == Some(false) {
+        return Err(CliError::extended_index_disabled());
+    }
     let found = search::search_filtered(query, filter, limit)?;
+    // 已开启但后台尚未切换索引时，旧的正文命中不能当成完整结果。
+    if needs_extended && !found.extended {
+        return Err(IndexError::NotBuilt.into());
+    }
     let synced_at = found.synced_at.ok_or(IndexError::NotBuilt)?;
     let query: Rc<str> = Rc::from(query);
     let mut truncated = found.truncated;

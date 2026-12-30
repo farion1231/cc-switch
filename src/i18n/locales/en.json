@@ -1610,6 +1610,8 @@
     "searchPlaceholderContent": "Search titles, folders, message text or session IDs",
     "emptySearchContent": "No session title, folder or message text contains “{{query}}”",
     "contentSearchToggle": "Search message text",
+    "indexToolsAndAgents": "Index tool summaries and subagent conversations",
+    "indexToolsAndAgentsHint": "For CLI search. Changing this rebuilds the index.",
     "contentSearchToggleFailed": "Couldn’t change the message text search setting: {{error}}",
     "contentIndexing": "Indexing message text ({{processed}}/{{total}}). Text matches may be incomplete",
     "contentSearchFailed": "Text search failed, so only titles, folders and first/last messages can be searched right now",

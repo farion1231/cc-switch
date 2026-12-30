@@ -1610,6 +1610,8 @@
     "searchPlaceholderContent": "Pesquisar títulos, pastas, texto das mensagens ou IDs de sessão",
     "emptySearchContent": "Nenhum título de sessão, pasta ou texto de mensagem contém “{{query}}”",
     "contentSearchToggle": "Pesquisar texto das mensagens",
+    "indexToolsAndAgents": "Indexar resumos de ferramentas e conversas de subagentes",
+    "indexToolsAndAgentsHint": "Para buscas pela CLI. Alterar esta opção recria o índice.",
     "contentSearchToggleFailed": "Não foi possível alterar a configuração de pesquisa no texto das mensagens: {{error}}",
     "contentIndexing": "Indexando o texto das mensagens ({{processed}}/{{total}}). As correspondências de texto podem estar incompletas",
     "contentSearchFailed": "A pesquisa de texto falhou, então no momento só é possível pesquisar títulos, pastas e primeiras/últimas mensagens",

@@ -47,7 +47,7 @@ const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
 /// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
 /// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
-pub(crate) const INDEX_VERSION: i64 = 8;
+pub(crate) const INDEX_VERSION: i64 = 9;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
 pub(super) const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
@@ -425,6 +425,8 @@ pub(super) struct SearchHits {
     pub rank: SearchRank,
     /// 正文索引最近一次完整同步的时间（`index_state.content_synced_at`，毫秒）；从未完整同步过时为 `None`
     pub synced_at: Option<i64>,
+    /// 这次查询的读快照是否也收录了工具行和子代理。
+    pub extended: bool,
     /// 最近一次完整同步里被跳过的来源数（`index_state.content_skipped_sources`），与 `synced_at`
     /// 在同一个读快照里取；没有记录时为 0
     pub skipped_sources: usize,
@@ -494,10 +496,15 @@ impl SourceRows {
     pub fn main_with_source(
         messages: &[SessionMessage],
         source: &content::ValidatedSource,
+        extended: bool,
     ) -> Self {
         Self::Main {
             text: message_rows(messages),
-            tool: super::tool_rows::tool_rows_with_source(messages, Some(source)),
+            tool: if extended {
+                super::tool_rows::tool_rows_with_source(messages, Some(source))
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -1601,25 +1608,34 @@ impl SessionIndex {
         self.checkpoint()
     }
 
-    /// 一轮正文同步开始时调用：定下这一轮是不是批量模式（性能 spec「设计 1」）。标记已存在
-    /// 就是；正文为空时写入标记，也是。
-    fn enter_bulk_mode(&self) -> rusqlite::Result<bool> {
-        let (pending, empty): (bool, bool) = self.conn.query_row(
+    /// 空库、切换范围和上次未完成的重建都走批量模式。
+    fn enter_bulk_mode(&self, extended: bool) -> rusqlite::Result<bool> {
+        let (pending, empty, previous): (bool, bool, Option<bool>) = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM index_state WHERE key = ?1),
-                    NOT EXISTS(SELECT 1 FROM indexed_sources)",
-            [schema::CONTENT_BULK_PENDING],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+                    NOT EXISTS(SELECT 1 FROM indexed_sources),
+                    (SELECT value FROM index_state WHERE key = ?2)",
+            params![schema::CONTENT_BULK_PENDING, schema::CONTENT_EXTENDED],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        if empty && !pending {
+        let changed = previous != Some(extended);
+        if changed || (empty && !pending) {
             self.idempotent_write(|conn| {
+                // 范围变化不会改变来源指纹。清空派生内容和记录新范围必须一起提交，保留会话列表。
+                if changed && (!empty || previous.is_some()) {
+                    clear_content(conn)?;
+                }
                 conn.execute(
-                    "INSERT INTO index_state (key, value) VALUES (?1, 1)
+                    "INSERT INTO index_state (key, value) VALUES (?1, ?2), (?3, 1)
                      ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    [schema::CONTENT_BULK_PENDING],
+                    params![
+                        schema::CONTENT_EXTENDED,
+                        extended,
+                        schema::CONTENT_BULK_PENDING
+                    ],
                 )
             })?;
         }
-        Ok(pending || empty)
+        Ok(pending || empty || changed)
     }
 
     /// 批量模式的一轮完整结束后的收尾。标记最后才删：中间任何一步失败或进程被杀，
@@ -1815,7 +1831,7 @@ impl SessionIndex {
         // metadata, message bodies, content_synced_at and content_skipped_sources on
         // one WAL snapshot while replace_source commits on the writer.
         let snapshot = self.conn.unchecked_transaction()?;
-        let (synced_at, skipped_sources, incomplete_providers) =
+        let (synced_at, extended, skipped_sources, incomplete_providers) =
             if schema::table_exists(&snapshot, "index_state")? {
                 let read = |key: &str| -> rusqlite::Result<Option<i64>> {
                     snapshot
@@ -1839,15 +1855,17 @@ impl SessionIndex {
                 incomplete.sort();
                 (
                     read(schema::CONTENT_SYNCED_AT)?,
+                    read(schema::CONTENT_EXTENDED)? == Some(1),
                     usize::try_from(skipped).unwrap_or(0),
                     incomplete,
                 )
             } else {
-                (None, 0, Vec::new())
+                (None, false, 0, Vec::new())
             };
         let empty = SearchHits {
             rank,
             synced_at,
+            extended,
             skipped_sources,
             incomplete_providers,
             words: filter.match_words.then(|| query_words(query)).flatten(),
@@ -3047,7 +3065,23 @@ pub fn index_path() -> PathBuf {
 }
 
 pub fn enabled() -> bool {
-    crate::settings::get_settings().session_content_search_enabled
+    crate::settings::session_index_scope().is_some()
+}
+
+/// v8 已同步的索引总是包含三个范围。主分支 v4 和只保存列表的库不自动开启扩展范围。
+pub(crate) fn has_full_v8_index() -> bool {
+    let Ok(index) = SessionIndex::open_reader(&index_path()) else {
+        return false;
+    };
+    format_version(&index.conn) == Ok(8)
+        && index
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM index_state WHERE key = ?1)",
+                [schema::CONTENT_SYNCED_AT],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(false)
 }
 
 pub fn status() -> IndexStatus {
@@ -3458,12 +3492,12 @@ fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
     delete_content_sync_state(conn)
 }
 
-/// 删掉描述正文同步的 `index_state` key（`content_synced_at`、`content_skipped_sources`、
-/// `content_bulk_pending`）：正文被清空或按新格式重建后它们不再成立。其余 key 不动。
+/// 清空或重建正文时同步移除其范围、进度和完成状态，保留其余 key。
 fn delete_content_sync_state(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM index_state WHERE key IN (?1, ?2, ?3)",
+        "DELETE FROM index_state WHERE key IN (?1, ?2, ?3, ?4)",
         [
+            schema::CONTENT_EXTENDED,
             schema::CONTENT_SYNCED_AT,
             schema::CONTENT_SKIPPED_SOURCES,
             schema::CONTENT_BULK_PENDING,
@@ -3918,7 +3952,7 @@ pub enum SyncEnd {
     Completed,
     /// 应用正在退出，保留已完成的来源
     Stopped,
-    /// 「搜索消息正文」开关在同步途中被关掉了
+    /// 同步途中关闭了搜索、切换了索引范围或扫描已失效
     Disabled,
 }
 
@@ -3965,10 +3999,15 @@ fn sync_round(
     scan: impl FnOnce() -> super::SessionScan,
 ) -> Result<SyncReport, IndexError> {
     let path = index_path();
+    let extended = crate::settings::session_index_scope().ok_or(IndexError::Disabled)?;
     let (scan, children) = match scan_unless_newer(&path, || {
         let scan = scan();
         // 子来源（子代理转录）由同步自己找，不进扫描结果（spec「设计 3」）
-        let children = super::children::discover(&scan.sessions);
+        let children = if extended {
+            super::children::discover(&scan.sessions)
+        } else {
+            Default::default()
+        };
         (scan, children)
     }) {
         Ok(found) => found,
@@ -3983,18 +4022,28 @@ fn sync_round(
     let report = sync_round_in(
         &INDEX,
         &path,
-        &|| revision.is_current() && enabled(),
+        &|| revision.is_current() && crate::settings::session_index_scope() == Some(extended),
+        extended,
         scan,
         children,
         ParseLimits::for_this_machine(),
         &mut |provider_id, source_path, parent, stored| {
-            check_source(provider_id, source_path, parent, stored, &mut revisions)
+            check_source(
+                provider_id,
+                source_path,
+                parent,
+                stored,
+                &mut revisions,
+                extended,
+            )
         },
         &mut write_source_rows,
         &mut shutdown_requested,
         &|status| set_status(status, on_status),
     );
-    if !revision.is_current() && enabled() {
+    if crate::settings::session_index_scope()
+        .is_some_and(|current| current != extended || !revision.is_current())
+    {
         RERUN.store(true, Ordering::SeqCst);
     }
     report
@@ -4142,6 +4191,7 @@ fn sync_round_in<'p>(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     is_enabled: &dyn Fn() -> bool,
+    extended: bool,
     scan: super::SessionScan,
     children: super::children::ChildDiscovery,
     limits: ParseLimits,
@@ -4172,20 +4222,26 @@ fn sync_round_in<'p>(
     report(status);
 
     let bulk = match with_index_access(slot, path, is_enabled, APP_ACCESS, |index| {
-        index.enter_bulk_mode()
+        index.enter_bulk_mode(extended)
     }) {
         Ok(bulk) => bulk,
-        // 格式版本更高的库不读不写：这一轮什么也做不了，别再逐个解析会话
-        Err(error @ IndexError::Newer { .. }) => {
-            log::warn!("会话正文索引不可用，本轮不同步: {error}");
+        Err(IndexError::Disabled) => {
+            status.running = false;
+            report(status);
+            return Ok(SyncReport {
+                end: SyncEnd::Disabled,
+                total,
+                processed: 0,
+                changed: 0,
+                skipped: 0,
+            });
+        }
+        // 范围切换失败时不能沿用旧指纹继续写入。
+        Err(error) => {
+            log::warn!("准备会话正文索引失败: {error}");
             status.running = false;
             report(status);
             return Err(error);
-        }
-        Err(IndexError::Disabled) => false,
-        Err(error) => {
-            log::warn!("判断会话正文索引是否处于批量建库失败，本轮按平时的方式写: {error}");
-            false
         }
     };
     // 对齐到这一轮的模式；上一轮崩溃后留下的参数也在这里回到正轨
@@ -4255,6 +4311,8 @@ fn sync_round_in<'p>(
             index.idempotent_write(|conn| {
                 for (key, value) in [
                     (schema::CONTENT_SYNCED_AT, synced_at),
+                    // 本轮写入期间若修复过损坏的库，开始时写入的范围标记已被清除。
+                    (schema::CONTENT_EXTENDED, i64::from(extended)),
                     (schema::CONTENT_SKIPPED_SOURCES, skipped_sources),
                 ] {
                     conn.execute(
@@ -4861,6 +4919,7 @@ fn check_source(
     parent: Option<(&str, &str)>,
     stored: Option<StoredFingerprint>,
     revisions: &mut super::search_revision::SqliteRevisions,
+    extended: bool,
 ) -> Checked<'static> {
     let source = match content::validate_source(provider_id, source_path) {
         Ok(source) => source,
@@ -4896,7 +4955,7 @@ fn check_source(
             let messages = super::load_messages(&source.provider_id, &source.load_path())?;
             Ok(match parent {
                 Some((parent_path, agent)) => SourceRows::child(parent_path, agent, &messages),
-                None => SourceRows::main_with_source(&messages, &source),
+                None => SourceRows::main_with_source(&messages, &source, extended),
             })
         }),
     })
@@ -6902,6 +6961,7 @@ mod tests {
                 )
                 .unwrap();
             set_state(&index.conn, schema::CONTENT_SYNCED_AT, 222);
+            set_state(&index.conn, schema::CONTENT_EXTENDED, 1);
             set_state(&index.conn, schema::CONTENT_SKIPPED_SOURCES, 3);
             set_state(&index.conn, schema::CONTENT_BULK_PENDING, 1);
             set_state(
@@ -6924,6 +6984,7 @@ mod tests {
                 "{label}"
             );
             assert_eq!(state(conn, schema::CONTENT_SYNCED_AT), None, "{label}");
+            assert_eq!(state(conn, schema::CONTENT_EXTENDED), None, "{label}");
             assert_eq!(
                 state(conn, schema::CONTENT_SKIPPED_SOURCES),
                 None,
@@ -8665,6 +8726,7 @@ mod tests {
                 slot,
                 path,
                 is_enabled,
+                true,
                 scan,
                 children,
                 limits,
@@ -8791,7 +8853,7 @@ mod tests {
             &ids,
             &mut |provider_id, source_path| match source_path {
                 "/outside.jsonl" => {
-                    check_source(provider_id, source_path, None, None, &mut revisions)
+                    check_source(provider_id, source_path, None, None, &mut revisions, true)
                 }
                 "/unreadable.jsonl" => check_loaded(&slot, &path, provider_id, source_path, |_| {
                     Err("temporary read failure".into())
@@ -9733,6 +9795,7 @@ mod tests {
                 || true,
                 |index| {
                     if seeded {
+                        set_state(&index.conn, schema::CONTENT_EXTENDED, 1);
                         index.replace_source("codex", "/seed.jsonl", fp(1), &rows(&["seed"]))?;
                     }
                     let commits = Arc::clone(&commits);
@@ -9851,6 +9914,16 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(INDEX_FILE);
             let slot = Mutex::new(None);
+            // 切换范围后中断，不能留下旧的完成时间或沿用未变的来源指纹。
+            {
+                let mut index = SessionIndex::open(&path).unwrap();
+                index.enter_bulk_mode(false).unwrap();
+                index
+                    .replace_source("codex", "/s1.jsonl", fp(1), &rows(&["old"]))
+                    .unwrap();
+                index.leave_bulk_mode().unwrap();
+                set_state(&index.conn, schema::CONTENT_SYNCED_AT, 1);
+            }
             let written = Cell::new(0);
             // 写完第 3 个来源后停下
             let report = leased_round_limited(
@@ -10167,6 +10240,7 @@ mod tests {
             index
                 .replace_source("codex", "/s1.jsonl", fp(1), &rows(&["needle"]))
                 .unwrap();
+            set_state(&index.conn, schema::CONTENT_EXTENDED, 1);
             index.align_merge_settings(BULK_MERGE).unwrap();
             assert_eq!(merge_settings(&index.conn), BULK_MERGE_EVERYWHERE);
         }
@@ -10214,6 +10288,7 @@ mod tests {
             || true,
             |index| {
                 index.replace_source("codex", "/gone.jsonl", fp(1), &rows(&["gone"]))?;
+                set_state(&index.conn, schema::CONTENT_EXTENDED, 1);
                 set_state(&index.conn, schema::CONTENT_BULK_PENDING, 1);
                 Ok(())
             },
@@ -10708,7 +10783,14 @@ mod tests {
             children,
             &mut |provider_id, source_path, parent, stored| {
                 if source_path == b {
-                    check_source(provider_id, source_path, parent, stored, &mut revisions)
+                    check_source(
+                        provider_id,
+                        source_path,
+                        parent,
+                        stored,
+                        &mut revisions,
+                        true,
+                    )
                 } else {
                     check_claude_file(source_path, parent, stored)
                 }

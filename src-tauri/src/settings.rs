@@ -585,9 +585,12 @@ pub struct AppSettings {
     /// hook，见 [`crate::grok_desktop_usage`]。只经 [`set_grok_desktop_usage`] 写，前端全量保存不透传。
     #[serde(default = "default_grok_desktop_usage")]
     pub grok_desktop_usage: bool,
-    /// 会话页搜索消息正文（默认关闭，开启后在本地建 `session-index.db` 索引）；关闭时删除索引
+    /// 会话页搜索消息正文（默认关闭，开启后在本地建 `session-index.db` 索引）；关闭时清空正文
     #[serde(default = "default_session_content_search_enabled")]
     pub session_content_search_enabled: bool,
+    /// 只供命令行额外检索的工具摘要和子代理对话。未设置时仅对已有完整索引保留原范围。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_index_tools_and_agents: Option<bool>,
     /// Whether to show the failover toggle independently on the main page
     #[serde(default)]
     pub enable_failover_toggle: bool,
@@ -910,6 +913,7 @@ impl Default for AppSettings {
             session_auto_sync_enabled: true,
             grok_desktop_usage: true,
             session_content_search_enabled: false,
+            session_index_tools_and_agents: None,
             enable_failover_toggle: false,
             show_profile_switcher: false,
             show_provider_search: true,
@@ -1511,6 +1515,26 @@ where
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
+}
+
+/// 路径覆盖加载后、首次打开索引前，保留 v8 用户已启用的完整检索范围。
+pub(crate) fn migrate_session_index_scope() -> Result<(), AppError> {
+    let settings = get_settings();
+    if settings.session_content_search_enabled
+        && settings.session_index_tools_and_agents.is_none()
+        && crate::session_manager::search::has_full_v8_index()
+    {
+        mutate_settings(|s| s.session_index_tools_and_agents = Some(true))?;
+    }
+    Ok(())
+}
+
+/// None 表示正文搜索关闭，开启时返回是否同时收录工具和子代理。
+pub(crate) fn session_index_scope() -> Option<bool> {
+    let settings = read_settings();
+    settings
+        .session_content_search_enabled
+        .then_some(settings.session_index_tools_and_agents.unwrap_or_default())
 }
 
 pub(crate) fn cli_installation_policy(tool: &str) -> (Option<String>, Vec<String>) {
@@ -2755,6 +2779,12 @@ mod tests {
         let on: AppSettings =
             serde_json::from_str(r#"{"sessionContentSearchEnabled":true}"#).unwrap();
         assert!(on.session_content_search_enabled);
+        assert_eq!(on.session_index_tools_and_agents, None);
+        let extended: AppSettings = serde_json::from_str(
+            r#"{"sessionContentSearchEnabled":true,"sessionIndexToolsAndAgents":true}"#,
+        )
+        .unwrap();
+        assert_eq!(extended.session_index_tools_and_agents, Some(true));
     }
 
     #[test]

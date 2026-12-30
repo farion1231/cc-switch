@@ -1543,6 +1543,8 @@
     "searchPlaceholderContent": "Başlıkları, klasörleri, mesaj metnini veya oturum kimliklerini arayın",
     "emptySearchContent": "Başlığı, klasörü veya mesaj metni “{{query}}” içeren oturum yok",
     "contentSearchToggle": "Mesaj metninde ara",
+    "indexToolsAndAgents": "Araç özetlerini ve alt aracı konuşmalarını da dizine ekle",
+    "indexToolsAndAgentsHint": "Komut satırında arama içindir. Değişiklik dizini yeniden oluşturur.",
     "contentSearchToggleFailed": "Mesaj metni arama ayarı değiştirilemedi: {{error}}",
     "contentIndexing": "Mesaj metni dizinleniyor ({{processed}}/{{total}}). Metin eşleşmeleri eksik olabilir",
     "contentSearchFailed": "Metin araması başarısız oldu; şu anda yalnızca başlık, klasör ve ilk/son mesajlarda arama yapılabiliyor",

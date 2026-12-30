@@ -36,12 +36,19 @@ fn enabled(on: bool) {
     crate::settings::update_settings(settings).unwrap();
 }
 
+fn set_extended(value: Option<bool>) {
+    let mut settings = crate::settings::get_settings();
+    settings.session_index_tools_and_agents = value;
+    crate::settings::update_settings(settings).unwrap();
+}
+
 impl Fixture {
     fn new() -> Self {
         let config = tempfile::tempdir().unwrap();
         config_dir::apply(Some(config.path()), None);
         let home = TestHome::new();
         enabled(true);
+        set_extended(Some(true));
         Self {
             home,
             config,
@@ -227,6 +234,101 @@ fn disabled_or_missing_index_never_bootstraps_or_repairs_data() {
         assert_eq!(fx.run(script, code)["error"]["code"], kind);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
+}
+
+#[test]
+#[serial]
+fn switching_index_scope_rebuilds_unchanged_sources_and_keeps_the_list() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let mut fx = Fixture::new();
+    set_extended(None);
+    let call = json!({"type":"assistant","sessionId":"scope","message":{"role":"assistant","content":[
+        {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo toolneedle"}}
+    ]}});
+    let path = fx.add("scope", &[user("scope", "mainneedle"), call]);
+    let child = path.with_extension("").join("subagents/agent-one.jsonl");
+    let mut row = user("scope", "childneedle");
+    row["isSidechain"] = json!(true);
+    write(&child, &[row]);
+
+    let check = |extended: bool| {
+        let conn = Connection::open(index::index_path()).unwrap();
+        let count = |table| {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+                r.get::<_, usize>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count("session_meta"), 1);
+        assert_eq!(count("indexed_sources"), 1 + usize::from(extended));
+        assert_eq!(count("message_body"), 1);
+        for table in [
+            "tool_body",
+            "tool_text",
+            "tool_short",
+            "agent_body",
+            "agent_text",
+            "agent_short",
+        ] {
+            assert_eq!(count(table), usize::from(extended), "{table}");
+        }
+        assert_eq!(
+            fx.result("return search('mainneedle',{in:'text'}).totalSessions"),
+            1
+        );
+    };
+    let all = "return search('needle').totalMatches";
+    fx.index();
+    check(false);
+    for script in [
+        all,
+        "return search('toolneedle',{in:'tool'})",
+        "return search('childneedle',{in:'agent'})",
+    ] {
+        assert_eq!(
+            fx.run(script, 3)["error"]["code"],
+            "extended_index_disabled"
+        );
+    }
+    set_extended(Some(true));
+    assert_eq!(fx.run(all, 3)["error"]["code"], "index_not_built");
+    fx.index();
+    check(true);
+    assert_eq!(fx.result(all), 3);
+    set_extended(Some(false));
+    assert_eq!(fx.run(all, 3)["error"]["code"], "extended_index_disabled");
+    fx.index();
+    check(false);
+}
+
+#[test]
+#[serial]
+fn only_a_synced_v8_index_opts_existing_users_into_extended_search() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let mut fx = Fixture::new();
+    set_extended(None);
+    let migrate = crate::settings::migrate_session_index_scope;
+    let scope = crate::settings::session_index_scope;
+    migrate().unwrap();
+    assert_eq!(scope(), Some(false));
+    fx.add("scope", &[user("scope", "before upgrade")]);
+    fx.index();
+    let conn = Connection::open(index::index_path()).unwrap();
+    conn.pragma_update(None, "user_version", 4).unwrap();
+    migrate().unwrap();
+    assert_eq!(scope(), Some(false));
+    conn.pragma_update(None, "user_version", 8).unwrap();
+    migrate().unwrap();
+    assert_eq!(scope(), Some(true));
+    crate::settings::reload_settings().unwrap();
+    assert_eq!(scope(), Some(true));
+    set_extended(Some(false));
+    migrate().unwrap();
+    assert_eq!(scope(), Some(false));
 }
 
 #[test]

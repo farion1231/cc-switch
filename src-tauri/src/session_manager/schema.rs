@@ -45,6 +45,9 @@ pub(super) struct KnownIndex {
     pub create: &'static str,
 }
 
+/// 当前正文索引的收录范围，1 表示同时索引工具摘要和子代理，0 表示仅主会话正文。
+pub(super) const CONTENT_EXTENDED: &str = "content_extended";
+
 /// `index_state` 里「最近一次正文同步完整结束的时间」；正文被清空或重建时删除。
 pub(super) const CONTENT_SYNCED_AT: &str = "content_synced_at";
 
@@ -72,7 +75,7 @@ const fn column(
     }
 }
 
-/// 当前格式（v7）的全部表，按建表顺序。
+/// 当前格式的全部表，按建表顺序。
 pub(super) static SCHEMA: &[KnownTable] = &[
     // 会话列表元数据：不受「搜索消息正文」开关控制
     KnownTable {

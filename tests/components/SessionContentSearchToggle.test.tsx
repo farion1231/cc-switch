@@ -87,6 +87,32 @@ describe("session content search toggle ordering", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("rebuilds for each scope change without turning off message search", async () => {
+    const { client } = await setup();
+    const sync = vi.mocked(sessionsApi.syncContentIndex);
+    const scopeItem = () =>
+      screen.getByRole("menuitemcheckbox", {
+        name: /同时索引工具摘要和子代理对话/,
+      });
+    for (const extended of [true, false]) {
+      const master = await openToggle();
+      expect(master).toHaveAttribute("aria-checked", "true");
+      expect(scopeItem()).toHaveAttribute("aria-checked", String(!extended));
+      sync.mockClear();
+      await userEvent.click(scopeItem());
+      await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+      expect(client.getQueryData<Settings>(["settings"])).toMatchObject({
+        sessionContentSearchEnabled: true,
+        sessionIndexToolsAndAgents: extended,
+      });
+      expect(sessionsApi.clearContentIndex).not.toHaveBeenCalled();
+    }
+    await userEvent.click(await openToggle());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    await openToggle();
+    expect(scopeItem()).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("finishes disabling and clearing before accepting another enable", async () => {
     const tray = deferred<boolean>();
     vi.mocked(providersApi.updateTrayMenu).mockImplementationOnce(

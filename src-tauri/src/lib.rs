@@ -856,6 +856,9 @@ pub fn run() {
 
             let app_state = AppState::new(db);
 
+            if let Err(error) = settings::migrate_session_index_scope() {
+                log::warn!("保留原会话索引范围失败: {error}");
+            }
             // 轻量模式下也由后端维护会话索引。
             {
                 let handle = app.handle().clone();

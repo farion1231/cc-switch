@@ -1610,6 +1610,8 @@
     "searchPlaceholderContent": "Titel, Ordner, Nachrichtentext oder Sitzungs-IDs suchen",
     "emptySearchContent": "Kein Sitzungstitel, Ordner oder Nachrichtentext enthält „{{query}}“",
     "contentSearchToggle": "Nachrichtentext durchsuchen",
+    "indexToolsAndAgents": "Tool-Zusammenfassungen und Unterhaltungen mit Unteragenten einbeziehen",
+    "indexToolsAndAgentsHint": "Für die CLI-Suche. Bei Änderungen wird der Index neu erstellt.",
     "contentSearchToggleFailed": "Die Einstellung für die Nachrichtentextsuche konnte nicht geändert werden: {{error}}",
     "contentIndexing": "Nachrichtentext wird indiziert ({{processed}}/{{total}}). Texttreffer sind möglicherweise unvollständig",
     "contentSearchFailed": "Textsuche fehlgeschlagen; derzeit kann nur in Titeln, Ordnern und der ersten/letzten Nachricht gesucht werden",
