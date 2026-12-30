@@ -7609,6 +7609,39 @@ async fn codex_proxy_catalog_follows_an_upgraded_codex() {
 
 #[tokio::test]
 #[serial]
+async fn codex_fresh_import_routes_official_mirror_with_websockets_disabled() {
+    let _home = Home::new();
+    crate::settings::update_settings(crate::settings::AppSettings {
+        preserve_codex_official_auth_on_switch: true,
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed_codex(
+        r#"model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+"#,
+        Some(&chatgpt_login("acct")),
+    );
+    let state = state_without_providers().await;
+    assert!(ProviderService::import_default_config(&state, AppType::Codex).unwrap());
+    // Explicitly select the imported card in the routing dialog before any editor save.
+    enter_with_route(&state, &AppType::Codex, false, Some("default"))
+        .await
+        .unwrap();
+    exit(&state, &AppType::Codex).await.unwrap();
+    assert_eq!(
+        codex_doc()["model_providers"]["custom"]["supports_websockets"].as_bool(),
+        Some(false)
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn codex_official_editor_keeps_transport_preference_after_switching_and_routing() {
     for supports_websockets in [false, true] {
         let _home = Home::new();

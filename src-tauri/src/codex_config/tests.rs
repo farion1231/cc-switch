@@ -4725,3 +4725,22 @@ fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off
         .collect();
     assert_eq!(flags, vec![false, true, false]);
 }
+
+#[test]
+fn unified_session_backfill_keeps_disabled_websockets_without_the_generated_route() {
+    let mut settings = serde_json::json!({"config": r#"model_provider = "custom"
+model = "gpt-5"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+"#});
+    strip_codex_unified_session_bucket_from_settings(&mut settings).unwrap();
+    let doc: toml::Table = toml::from_str(settings["config"].as_str().unwrap()).unwrap();
+    assert!(!doc.contains_key("model_provider"));
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+    let table = doc["model_providers"]["custom"].as_table().unwrap();
+    assert_eq!(table.len(), 1);
+    assert_eq!(table["supports_websockets"].as_bool(), Some(false));
+}
