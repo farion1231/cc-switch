@@ -1806,6 +1806,60 @@ mod anchored_upgrade {
         .unwrap();
         assert_eq!(retried.stdout, b"recovered\n");
         assert_eq!(err_calls.load(Ordering::SeqCst), 2);
+
+        // 3. Concurrent non-zero exits coalesce, and are NOT persisted for subsequent calls.
+        let exit_bin = dir.path().join("nonzero-cli");
+        std::fs::write(&exit_bin, "nonzero").unwrap();
+        let exit_calls = Arc::new(AtomicUsize::new(0));
+        let exit_barrier = Arc::new(std::sync::Barrier::new(3));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..3)
+                .map(|_| {
+                    let exit_calls = Arc::clone(&exit_calls);
+                    let exit_barrier = Arc::clone(&exit_barrier);
+                    let exit_bin = exit_bin.clone();
+                    scope.spawn(move || {
+                        exit_barrier.wait();
+                        run_probe_command_cached(
+                            env_gen,
+                            &exit_bin,
+                            "--version",
+                            path,
+                            None,
+                            || {
+                                exit_calls.fetch_add(1, Ordering::SeqCst);
+                                std::thread::sleep(std::time::Duration::from_millis(40));
+                                Ok(std::process::Output {
+                                    status: std::os::unix::process::ExitStatusExt::from_raw(1 << 8),
+                                    stdout: Vec::new(),
+                                    stderr: b"transient failure\n".to_vec(),
+                                })
+                            },
+                        )
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let out = handle.join().unwrap().unwrap();
+                assert!(!out.status.success());
+                assert_eq!(out.stderr, b"transient failure\n");
+            }
+        });
+        assert_eq!(exit_calls.load(Ordering::SeqCst), 1);
+
+        let recovered_exit =
+            run_probe_command_cached(env_gen, &exit_bin, "--version", path, None, || {
+                exit_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(std::process::Output {
+                    status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                    stdout: b"3.0.0\n".to_vec(),
+                    stderr: Vec::new(),
+                })
+            })
+            .unwrap();
+        assert!(recovered_exit.status.success());
+        assert_eq!(recovered_exit.stdout, b"3.0.0\n");
+        assert_eq!(exit_calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -2046,7 +2100,7 @@ mod anchored_upgrade {
     fn parse_login_shell_env_extracts_toolchain_vars_after_marker() {
         let raw = format!(
             "PATH=/stale/bin\nVP_HOME=/stale\n{LOGIN_ENV_MARKER}\
-             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/.local/share/pnpm\0VOLTA_HOME=/Users/me/custom-volta\0XDG_DATA_HOME=relative\0\
+             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/.local/share/pnpm\0BUN_INSTALL=/Users/me/.bun\0npm_config_prefix=/Users/me/.npm-global\0NPM_CONFIG_PREFIX=/Users/me/.npm-upper\0VOLTA_HOME=/Users/me/custom-volta\0XDG_DATA_HOME=relative\0\
              OTHER=value\nVP_HOME=/wrong/home\0NPM_CONFIG_REGISTRY=https://example.org\0"
         );
         let parsed = parse_login_shell_env_output(raw.as_bytes()).unwrap();
@@ -2058,6 +2112,15 @@ mod anchored_upgrade {
                 (
                     "PNPM_HOME".to_owned(),
                     "/Users/me/.local/share/pnpm".to_owned()
+                ),
+                ("BUN_INSTALL".to_owned(), "/Users/me/.bun".to_owned()),
+                (
+                    "npm_config_prefix".to_owned(),
+                    "/Users/me/.npm-global".to_owned()
+                ),
+                (
+                    "NPM_CONFIG_PREFIX".to_owned(),
+                    "/Users/me/.npm-upper".to_owned()
                 ),
                 ("VOLTA_HOME".to_owned(), "/Users/me/custom-volta".to_owned())
             ]
@@ -2275,6 +2338,52 @@ fn mise_shim_target_resolves_shim_through_mise_which() {
         crate::commands::tool_process::locate_cli_for_cc_switch("claude", None, |_| true).unwrap(),
         target
     );
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+#[serial_test::serial]
+fn mise_shim_target_does_not_cache_nonzero_exit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = crate::test_support::TestHome::new();
+    let root = home.path().join(".local/share/mise");
+    let node_bin = root.join("installs/node/22.12.0/bin");
+    std::fs::create_dir_all(&node_bin).expect("node bin should be created");
+    let target = node_bin.join("claude");
+    std::fs::write(&target, "").expect("target should be written");
+
+    let flag = root.join("should-succeed");
+    let mise_dir = root.join("bin");
+    std::fs::create_dir_all(&mise_dir).expect("mise dir should be created");
+    let mise = mise_dir.join("mise");
+    std::fs::write(
+        &mise,
+        format!(
+            "#!/bin/sh\nif [ -f '{}' ]; then echo '{}'; exit 0; fi\nexit 1\n",
+            flag.display(),
+            target.display()
+        ),
+    )
+    .expect("fake mise should be written");
+    std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755))
+        .expect("fake mise should be executable");
+
+    let shims = root.join("shims");
+    std::fs::create_dir_all(&shims).expect("shims dir should be created");
+    let shim = shims.join("claude");
+    std::os::unix::fs::symlink(&mise, &shim).expect("shim symlink should be created");
+    let shim_real = std::fs::canonicalize(&shim).expect("shim should canonicalize");
+
+    clear_tool_probe_caches();
+    assert_eq!(mise_shim_target("claude", &shim, &shim_real, None), None);
+
+    std::fs::write(&flag, "ok").expect("flag should be written");
+    assert_eq!(
+        mise_shim_target("claude", &shim, &shim_real, None),
+        Some(target)
+    );
+    clear_tool_probe_caches();
 }
 
 #[test]

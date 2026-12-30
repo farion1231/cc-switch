@@ -2836,6 +2836,9 @@ fn parse_login_shell_env_output(raw: &[u8]) -> Option<LoginShellEnv> {
         match key {
             b"YARN_GLOBAL_FOLDER"
             | b"YARN_PREFIX"
+            | b"BUN_INSTALL"
+            | b"npm_config_prefix"
+            | b"NPM_CONFIG_PREFIX"
             | b"VP_HOME"
             | b"VP_BIN_DIR"
             | b"VP_DATA_DIR"
@@ -3514,7 +3517,8 @@ impl ToolProbeFlightGuard {
         {
             let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             cache.in_flight.remove(&self.key);
-            if let Ok(output) = result {
+            // 仅缓存零退出码成功结果；非零退出可能是冷启动争抢或瞬态失败，不写入缓存以免架空前端 2 秒补查。
+            if let Some(output) = result.as_ref().ok().filter(|out| out.status.success()) {
                 if host_env_generation() == self.key.env_gen {
                     if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
                         cache
@@ -4628,7 +4632,8 @@ fn mise_shim_target(
             return (None, false);
         };
         if !out.status.success() {
-            return (None, true);
+            // 非零退出可能是瞬态失败，仅在途共享、不写入缓存。
+            return (None, false);
         }
         let raw = decode_command_output(&out.stdout);
         let target = first_abs_path_line(&raw)
