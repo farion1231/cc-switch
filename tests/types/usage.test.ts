@@ -22,6 +22,7 @@ describe("getCacheWriteAvailability", () => {
     expect(getCacheWriteAvailability(["codex"])).toBe("ok");
     expect(getCacheWriteAvailability(["claude", "codex"])).toBe("ok");
     expect(getCacheWriteAvailability(["pi"])).toBe("partial");
+    expect(getCacheWriteAvailability(["openclaw"])).toBe("partial");
     expect(getCacheWriteAvailability(["codex", "gemini"])).toBe("partial");
     expect(getCacheWriteAvailability(["gemini", "grokbuild"])).toBe("na");
     expect(getCacheWriteAvailability([])).toBe("ok");

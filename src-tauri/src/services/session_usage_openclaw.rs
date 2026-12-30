@@ -16,7 +16,7 @@
 //! ```
 //!
 //! 游标按库记录在 `session_log_sync`：`last_modified` 取主库与 `-wal`
-//! 的较大 mtime，`last_line_offset` 记主库大小，`parser_state` 保存每个
+//! 的较大 mtime，`last_line_offset` 记主库与 `-wal` 长度之和，`parser_state` 保存每个
 //! session 的 `next_seq` 和最近一次思考强度。明细按有界批次提交，游标
 //! 只在全部批次成功后写一次；中途失败时旧游标不变，下一轮靠去重台账
 //! 重扫，不会重复计费。
@@ -39,10 +39,12 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
@@ -65,7 +67,7 @@ const MAX_WARN_PER_STORE: u32 = 5;
 /// `parser_state` 结构版本。
 const PARSER_STATE_VERSION: u32 = 1;
 /// 思考强度映射规则版本；规则变更时递增以触发一次全量补录。
-const EFFORT_RULE_VERSION: u32 = 1;
+const EFFORT_RULE_VERSION: u32 = 2;
 /// 请求耗时超过 24 小时视为时钟异常，写 0。
 const MAX_LATENCY_MS: i64 = 24 * 60 * 60 * 1000;
 const LOG_PREFIX: &str = "[OPENCLAW-SYNC]";
@@ -109,12 +111,19 @@ static REDACTION_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 struct RawEvent {
     #[serde(rename = "type")]
     kind: Option<String>,
+    #[serde(rename = "customType")]
+    custom_type: Option<String>,
     id: Option<String>,
+    #[serde(rename = "supersedesEntryId")]
+    supersedes_entry_id: Option<String>,
     timestamp: Option<String>,
+    #[serde(rename = "durationMs")]
+    duration_ms: Option<Value>,
     #[serde(rename = "thinkingLevel")]
     thinking_level: Option<String>,
     level: Option<String>,
     message: Option<RawMessage>,
+    data: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -128,6 +137,8 @@ struct RawMessage {
     #[serde(rename = "errorMessage")]
     error_message: Option<String>,
     timestamp: Option<Value>,
+    #[serde(rename = "durationMs")]
+    duration_ms: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -140,6 +151,7 @@ struct RawUsage {
     cache_write: Option<Value>,
     #[serde(rename = "totalTokens")]
     total_tokens: Option<Value>,
+    cost: Option<Value>,
 }
 
 enum DecodedEvent {
@@ -155,6 +167,8 @@ struct PendingEvent {
     provider_id: String,
     model: String,
     usage: TokenUsage,
+    /// 源端显式费用；`Some` 时不再按模型定价重算。
+    source_costs: Option<[Decimal; 5]>,
     status_code: i64,
     error_message: Option<String>,
     session_id: String,
@@ -162,6 +176,13 @@ struct PendingEvent {
     latency_ms: i64,
     started_at: Option<i64>,
     reasoning_effort: Option<String>,
+}
+
+/// 一条待计费事件及其载荷；压缩收据的载荷在 `data`，普通消息在 `message`。
+struct BillingEvent<'a> {
+    event: &'a RawEvent,
+    message: Cow<'a, RawMessage>,
+    is_compaction: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -501,21 +522,17 @@ fn sync_store(db: &Database, db_path: &Path, cursors: &SyncCursors) -> StoreSync
     };
     let mut mtime = metadata_modified_nanos(&metadata);
     let wal_path = sibling_path(&canonical, "-wal");
+    let mut wal_size = 0_i64;
     if let Ok(wal_metadata) = fs::metadata(&wal_path) {
         mtime = mtime.max(metadata_modified_nanos(&wal_metadata));
+        wal_size = wal_metadata.len() as i64;
     }
-    let size = metadata.len() as i64;
+    // WAL 追加阶段主库长度不变；把 WAL 长度计入游标，避免同一时间片内
+    // 仅 WAL 增长时误命中快路径。
+    let size = (metadata.len() as i64).saturating_add(wal_size);
     let key = format!("{CURSOR_PREFIX}{}", canonical.display());
 
     let cursor = cursors.get(&key);
-    if cursor.is_some_and(|cursor| cursor.last_line_offset > size) {
-        log::warn!(
-            "{LOG_PREFIX} OpenClaw 主库变小 {}: {} -> {}",
-            db_path.display(),
-            cursor.map(|cursor| cursor.last_line_offset).unwrap_or(0),
-            size
-        );
-    }
     let saved_state = cursor.and_then(|cursor| decode_parser_state(cursor.parser_state.as_deref()));
     let effort_synced = cursor.is_some_and(|cursor| cursor.reasoning_effort_synced);
     let unchanged = cursor
@@ -734,8 +751,13 @@ fn scan_session(
     } else {
         ""
     };
+    let zstd_column = if columns.contains("event_zstd") {
+        "event_zstd"
+    } else {
+        "NULL AS event_zstd"
+    };
     let sql = format!(
-        "SELECT seq, event_json, event_zstd, created_at{utf8_column}
+        "SELECT seq, event_json, {zstd_column}, created_at{utf8_column}
          FROM transcript_events
          WHERE session_id = ?1 AND seq >= ?2
          ORDER BY seq"
@@ -795,6 +817,15 @@ fn scan_session(
             continue;
         };
 
+        if event
+            .supersedes_entry_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+        {
+            scan.result.skipped += 1;
+            continue;
+        }
+
         if event.kind.as_deref() == Some("thinking_level_change") {
             if let Some(next_level) = thinking_level_from_event(&event) {
                 *level = next_level;
@@ -802,20 +833,47 @@ fn scan_session(
             continue;
         }
 
-        let Some(message) = event.message.as_ref() else {
-            continue;
+        let (message, event_level, is_compaction) = match event.kind.as_deref() {
+            Some("message") => match event.message.as_ref() {
+                Some(message) if message.role.as_deref() == Some("assistant") => {
+                    (Cow::Borrowed(message), level.as_deref(), false)
+                }
+                _ => continue,
+            },
+            Some("custom")
+                if event.custom_type.as_deref() == Some("openclaw.compaction-attempt") =>
+            {
+                let Some(data) = event.data.as_ref() else {
+                    scan.result.skipped += 1;
+                    scan.warn.warn(
+                        WarnKind::Decode,
+                        format!("跳过缺少 data 的压缩回执 session={session_id} seq={seq}"),
+                    );
+                    continue;
+                };
+                let Ok(data) = serde_json::from_value::<RawMessage>(data.clone()) else {
+                    scan.result.skipped += 1;
+                    scan.warn.warn(
+                        WarnKind::Decode,
+                        format!("跳过无法解析的压缩回执 session={session_id} seq={seq}"),
+                    );
+                    continue;
+                };
+                (Cow::Owned(data), None, true)
+            }
+            _ => continue,
         };
-        if event.kind.as_deref() != Some("message") || message.role.as_deref() != Some("assistant")
-        {
-            continue;
-        }
 
         match parse_assistant_event(
-            &event,
+            BillingEvent {
+                event: &event,
+                message,
+                is_compaction,
+            },
             fingerprint,
             session_id,
             created_at,
-            level.as_deref(),
+            event_level,
             &mut scan.warn,
         ) {
             Some(pending) => scan.push(pending)?,
@@ -897,14 +955,19 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 
 /// 解析一条 assistant 事件；返回 `None` 表示按规则跳过。
 fn parse_assistant_event(
-    event: &RawEvent,
+    billing: BillingEvent<'_>,
     fingerprint: Option<String>,
     session_id: &str,
     source_created_at: Option<i64>,
     level: Option<&str>,
     warn: &mut WarnBudget,
 ) -> Option<PendingEvent> {
-    let message = event.message.as_ref()?;
+    let BillingEvent {
+        event,
+        message,
+        is_compaction,
+    } = billing;
+    let message = &*message;
     let provider_id = message.provider.as_deref().map(str::trim).unwrap_or("");
     if provider_id.is_empty() || provider_id == "openclaw" {
         if !provider_id.is_empty() {
@@ -926,6 +989,7 @@ fn parse_assistant_event(
         .unwrap_or("unknown")
         .to_string();
     let (usage, totals_consistent) = parse_usage(message.usage.as_ref(), warn);
+    let source_costs = parse_source_costs(message.usage.as_ref());
     if !totals_consistent {
         warn.warn(
             WarnKind::Data,
@@ -933,8 +997,12 @@ fn parse_assistant_event(
         );
     }
 
-    let stop_reason = message.stop_reason.as_deref();
-    if !is_known_stop_reason(stop_reason) {
+    let stop_reason = if is_compaction {
+        None
+    } else {
+        message.stop_reason.as_deref()
+    };
+    if !is_compaction && !is_known_stop_reason(stop_reason) {
         warn.warn(
             WarnKind::Data,
             format!("未知 stopReason，按 200 兜底 session={session_id}"),
@@ -948,49 +1016,90 @@ fn parse_assistant_event(
             .or_else(|| stop_reason.map(str::to_string))
     };
 
-    let completion_ms = match event.timestamp.as_deref() {
-        Some(timestamp) => match parse_iso_ms(timestamp) {
-            Some(milliseconds) if milliseconds > 0 => Some(milliseconds),
-            _ => {
-                warn.warn(
-                    WarnKind::Timestamp,
-                    format!("顶层 timestamp 无法解析，改用源列 created_at session={session_id}"),
-                );
-                None
-            }
-        },
-        None => None,
-    };
-    let start_ms = match message.timestamp.as_ref() {
-        Some(value) => match timestamp_value_ms(value) {
-            Some(milliseconds) => Some(milliseconds),
-            None => {
-                warn.warn(
-                    WarnKind::Timestamp,
-                    format!("message.timestamp 无法解析，耗时记 0 session={session_id}"),
-                );
-                None
-            }
-        },
-        None => {
+    let measured_duration = message
+        .duration_ms
+        .as_ref()
+        .and_then(duration_value_ms)
+        .or_else(|| event.duration_ms.as_ref().and_then(duration_value_ms));
+
+    // 压缩回执的 `data.timestamp` 是记录/完成时刻，顶层 timestamp 只是追加时刻；
+    // 普通 assistant 消息则用顶层 timestamp 作为完成时刻、message.timestamp 作为开始时刻。
+    let completion_ms = if is_compaction {
+        let completion = message
+            .timestamp
+            .as_ref()
+            .and_then(timestamp_value_ms)
+            .filter(|milliseconds| *milliseconds > 0);
+        if completion.is_none() {
             warn.warn(
                 WarnKind::Timestamp,
-                format!("message.timestamp 缺失，耗时记 0 session={session_id}"),
+                format!("压缩回执缺少 data.timestamp，改用源列 created_at session={session_id}"),
             );
-            None
+        }
+        completion
+    } else {
+        match event.timestamp.as_deref() {
+            Some(timestamp) => match parse_iso_ms(timestamp) {
+                Some(milliseconds) if milliseconds > 0 => Some(milliseconds),
+                _ => {
+                    warn.warn(
+                        WarnKind::Timestamp,
+                        format!(
+                            "顶层 timestamp 无法解析，改用源列 created_at session={session_id}"
+                        ),
+                    );
+                    None
+                }
+            },
+            None => None,
         }
     };
 
-    let latency_ms = match measured_latency(completion_ms, start_ms) {
-        Some(latency) => latency,
-        None => {
-            if completion_ms.is_some() && start_ms.is_some() {
+    // 有单调耗时时，message.timestamp 只用于 started_at，不再参与耗时估算，
+    // 因此缺失或非法时不应再提示“耗时记 0”。
+    let start_ms = if is_compaction {
+        None
+    } else if measured_duration.is_some() {
+        message.timestamp.as_ref().and_then(timestamp_value_ms)
+    } else {
+        match message.timestamp.as_ref() {
+            Some(value) => match timestamp_value_ms(value) {
+                Some(milliseconds) => Some(milliseconds),
+                None => {
+                    warn.warn(
+                        WarnKind::Timestamp,
+                        format!("message.timestamp 无法解析，耗时记 0 session={session_id}"),
+                    );
+                    None
+                }
+            },
+            None => {
                 warn.warn(
                     WarnKind::Timestamp,
-                    format!("耗时异常，记 0 session={session_id}"),
+                    format!("message.timestamp 缺失，耗时记 0 session={session_id}"),
                 );
+                None
             }
-            0
+        }
+    };
+
+    let latency_ms = if is_compaction {
+        measured_duration.unwrap_or(0)
+    } else {
+        match measured_duration {
+            Some(duration) => duration,
+            None => match measured_latency(completion_ms, start_ms) {
+                Some(latency) => latency,
+                None => {
+                    if completion_ms.is_some() && start_ms.is_some() {
+                        warn.warn(
+                            WarnKind::Timestamp,
+                            format!("耗时异常，记 0 session={session_id}"),
+                        );
+                    }
+                    0
+                }
+            },
         }
     };
 
@@ -1002,9 +1111,14 @@ fn parse_assistant_event(
                 .map(|milliseconds| milliseconds / 1000)
         });
     let Some(created_at) = created_at else {
+        let missing_timestamp = if is_compaction {
+            "data.timestamp"
+        } else {
+            "顶层 timestamp"
+        };
         warn.warn(
             WarnKind::Timestamp,
-            format!("顶层 timestamp 与源列 created_at 都缺失，跳过 session={session_id}"),
+            format!("{missing_timestamp} 与源列 created_at 都缺失，跳过 session={session_id}"),
         );
         return None;
     };
@@ -1028,6 +1142,7 @@ fn parse_assistant_event(
         provider_id: provider_id.to_string(),
         model,
         usage,
+        source_costs,
         status_code,
         error_message,
         session_id: session_id.to_string(),
@@ -1064,6 +1179,40 @@ fn parse_usage(usage: Option<&RawUsage>, warn: &mut WarnBudget) -> (TokenUsage, 
     )
 }
 
+/// OpenClaw 在 `usage.cost.total` 记录用户为私有模型配置的显式费用。
+/// 只有正数 total 才视为源端计费；缺失、0 或负数回退到模型定价。
+fn parse_source_costs(usage: Option<&RawUsage>) -> Option<[Decimal; 5]> {
+    let cost = usage?.cost.as_ref()?;
+    let total = parse_decimal(cost.get("total")?)?;
+    if total <= Decimal::ZERO {
+        return None;
+    }
+    let component = |key: &str| {
+        cost.get(key)
+            .and_then(parse_decimal)
+            .unwrap_or(Decimal::ZERO)
+            .max(Decimal::ZERO)
+    };
+    Some([
+        component("input"),
+        component("output"),
+        component("cacheRead"),
+        component("cacheWrite"),
+        total,
+    ])
+}
+
+fn parse_decimal(value: &Value) -> Option<Decimal> {
+    let raw = match value {
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.trim().to_string(),
+        _ => return None,
+    };
+    Decimal::from_str(&raw)
+        .or_else(|_| Decimal::from_scientific(&raw))
+        .ok()
+}
+
 fn token_value(value: &Value) -> Option<u64> {
     match value {
         Value::Number(number) => number
@@ -1097,6 +1246,23 @@ fn timestamp_value_ms(value: &Value) -> Option<i64> {
     }
 }
 
+/// 单调时钟耗时；只接受正数且不超过 24 小时，避免异常值污染耗时。
+fn duration_value_ms(value: &Value) -> Option<i64> {
+    let duration = match value {
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => text.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    if !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    let rounded = duration.round();
+    if rounded <= 0.0 || rounded > MAX_LATENCY_MS as f64 {
+        return None;
+    }
+    Some(rounded as i64)
+}
+
 fn parse_iso_ms(timestamp: &str) -> Option<i64> {
     let timestamp = timestamp.trim();
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(timestamp) {
@@ -1111,6 +1277,7 @@ fn status_to_code(stop_reason: Option<&str>) -> i64 {
     match stop_reason {
         Some("error") => 500,
         Some("aborted") => 499,
+        Some("timeout") => 504,
         _ => 200,
     }
 }
@@ -1124,7 +1291,7 @@ fn measured_latency(completion_ms: Option<i64>, start_ms: Option<i64>) -> Option
 fn is_known_stop_reason(stop_reason: Option<&str>) -> bool {
     matches!(
         stop_reason,
-        Some("stop" | "toolUse" | "length" | "error" | "aborted")
+        Some("stop" | "toolUse" | "length" | "error" | "aborted" | "timeout")
     )
 }
 
@@ -1150,8 +1317,9 @@ fn thinking_level_from_event(event: &RawEvent) -> Option<Option<String>> {
 fn normalize_thinking_level(level: &str) -> Option<String> {
     let level = level.trim().to_lowercase();
     match level.as_str() {
-        "off" => Some("none".to_string()),
-        "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => Some(level),
+        "off" | "none" => Some("none".to_string()),
+        "minimal" | "low" | "medium" | "high" | "xhigh" | "adaptive" | "max" | "ultra"
+        | "persistent" => Some(level),
         _ => None,
     }
 }
@@ -1188,10 +1356,10 @@ fn write_event(
         });
     }
 
-    if insert_detail(conn, event, pricing_cache)? {
-        Ok(WriteOutcome::Inserted)
-    } else {
-        Ok(WriteOutcome::Skipped)
+    match insert_detail(conn, event, pricing_cache) {
+        Ok(true) => Ok(WriteOutcome::Inserted),
+        Ok(false) => Ok(WriteOutcome::Skipped),
+        Err(error) => Err(error),
     }
 }
 
@@ -1232,9 +1400,10 @@ fn insert_detail(
     };
     let priced_as = pricing_model.as_deref().unwrap_or(&event.model);
     let pricing = pricing.as_ref();
-    let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] =
-        cost_columns(OPENCLAW_APP_TYPE, &event.usage, pricing, Decimal::ONE);
-
+    let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] = event
+        .source_costs
+        .map(|costs| costs.map(|cost| cost.to_string()))
+        .unwrap_or_else(|| cost_columns(OPENCLAW_APP_TYPE, &event.usage, pricing, Decimal::ONE));
     let inserted = conn
         .prepare_cached(
             "INSERT OR IGNORE INTO proxy_request_logs (
@@ -1283,7 +1452,10 @@ fn insert_detail(
                 ":reasoning_effort": event.reasoning_effort,
             })
         })?;
-    if inserted > 0 {
+    if inserted == 0 {
+        return Ok(false);
+    }
+    if event.source_costs.is_none() {
         Database::apply_session_peak_pricing(
             conn,
             &event.request_id,
@@ -1292,10 +1464,8 @@ fn insert_detail(
             event.started_at.map(|milliseconds| milliseconds / 1000),
         )
         .map_err(Failure::Transient)?;
-        Ok(true)
-    } else {
-        Ok(false)
     }
+    Ok(true)
 }
 
 fn write_cursor(

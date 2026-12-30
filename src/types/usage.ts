@@ -311,6 +311,7 @@ const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "kimi",
   "workbuddy",
   "codebuddy",
+  "openclaw",
 ]);
 
 export type CacheWriteAvailability = "ok" | "partial" | "na";

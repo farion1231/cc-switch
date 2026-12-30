@@ -19,7 +19,6 @@ const OLD_SOURCE_SCHEMA: &str = "CREATE TABLE transcript_events (
     seq INTEGER NOT NULL,
     event_json TEXT,
     created_at INTEGER NOT NULL,
-    event_zstd BLOB,
     PRIMARY KEY (session_id, seq)
 );";
 
@@ -207,9 +206,11 @@ fn status_and_error_message_mapping() {
     assert_eq!(status_to_code(Some("length")), 200);
     assert_eq!(status_to_code(Some("error")), 500);
     assert_eq!(status_to_code(Some("aborted")), 499);
+    assert_eq!(status_to_code(Some("timeout")), 504);
     assert_eq!(status_to_code(Some("mystery")), 200);
     assert_eq!(status_to_code(None), 200);
     assert!(is_known_stop_reason(Some("stop")));
+    assert!(is_known_stop_reason(Some("timeout")));
     assert!(!is_known_stop_reason(Some("mystery")));
     assert!(!is_known_stop_reason(None));
 }
@@ -328,8 +329,19 @@ fn seq_arithmetic_handles_extreme_values() {
 #[test]
 fn thinking_level_mapping_and_level_fallback() {
     assert_eq!(normalize_thinking_level("off").as_deref(), Some("none"));
+    assert_eq!(normalize_thinking_level("none").as_deref(), Some("none"));
     assert_eq!(normalize_thinking_level("High").as_deref(), Some("high"));
-    for level in ["minimal", "low", "medium", "high", "xhigh", "max"] {
+    for level in [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "adaptive",
+        "max",
+        "ultra",
+        "persistent",
+    ] {
         assert_eq!(normalize_thinking_level(level).as_deref(), Some(level));
     }
     assert_eq!(normalize_thinking_level("mystery"), None);
@@ -363,6 +375,57 @@ fn timestamp_parsing_accepts_epoch_and_iso() {
     );
     assert!(parse_iso_ms("2026-09-15T02:10:08.042Z").is_some());
     assert!(parse_iso_ms("not-a-time").is_none());
+}
+
+#[test]
+fn duration_parsing_accepts_positive_bounded_values() {
+    assert_eq!(duration_value_ms(&json!(5_660)), Some(5_660));
+    assert_eq!(duration_value_ms(&json!("7501.6")), Some(7_502));
+    assert_eq!(
+        duration_value_ms(&json!(MAX_LATENCY_MS)),
+        Some(MAX_LATENCY_MS)
+    );
+    assert_eq!(duration_value_ms(&json!(0)), None);
+    assert_eq!(duration_value_ms(&json!(-1)), None);
+    assert_eq!(duration_value_ms(&json!(MAX_LATENCY_MS + 1)), None);
+    assert_eq!(duration_value_ms(&json!("not-a-number")), None);
+}
+
+#[test]
+fn source_cost_parsing_requires_positive_total() {
+    let usage: RawUsage = serde_json::from_value(json!({
+        "cost": {
+            "input": "0.1",
+            "output": 0.2,
+            "cacheRead": 0.01,
+            "cacheWrite": 0.02,
+            "total": "0.33"
+        }
+    }))
+    .unwrap();
+    let costs = parse_source_costs(Some(&usage)).unwrap();
+    assert_eq!(costs[0].to_string(), "0.1");
+    assert_eq!(costs[1].to_string(), "0.2");
+    assert_eq!(costs[2].to_string(), "0.01");
+    assert_eq!(costs[3].to_string(), "0.02");
+    assert_eq!(costs[4].to_string(), "0.33");
+
+    let zero: RawUsage = serde_json::from_value(json!({"cost": {"total": 0}})).unwrap();
+    assert!(parse_source_costs(Some(&zero)).is_none());
+    let missing: RawUsage = serde_json::from_value(json!({})).unwrap();
+    assert!(parse_source_costs(Some(&missing)).is_none());
+
+    let scientific: RawUsage = serde_json::from_value(json!({"cost": {"total": 1e-7}})).unwrap();
+    assert_eq!(
+        parse_source_costs(Some(&scientific)).unwrap()[4].to_string(),
+        "0.0000001"
+    );
+    let scientific_text: RawUsage =
+        serde_json::from_value(json!({"cost": {"total": "1e-7"}})).unwrap();
+    assert_eq!(
+        parse_source_costs(Some(&scientific_text)).unwrap()[4].to_string(),
+        "0.0000001"
+    );
 }
 
 #[test]
@@ -438,7 +501,7 @@ fn imports_plain_and_zstd_events_with_field_mapping() {
     );
     let state = parser_state(&db, &path);
     assert_eq!(state["v"], 1);
-    assert_eq!(state["ev"], 1);
+    assert_eq!(state["ev"], json!(EFFORT_RULE_VERSION));
     assert_eq!(state["sessions"]["session-1"]["next_seq"], 2);
 }
 
@@ -642,7 +705,8 @@ fn ev_migration_triggers_full_rescan_and_backfills_effort() {
 
     {
         let mut state = parser_state(&db, &path);
-        state["ev"] = json!(0);
+        // 模拟升级前的规则版本，验证 1 -> 2 会触发全量补录。
+        state["ev"] = json!(1);
         let conn = conn(&db);
         conn.execute(
             "UPDATE proxy_request_logs SET reasoning_effort = NULL WHERE request_id = 'openclaw:a'",
@@ -665,7 +729,7 @@ fn ev_migration_triggers_full_rescan_and_backfills_effort() {
             .as_deref(),
         Some("high")
     );
-    assert_eq!(parser_state(&db, &path)["ev"], 1);
+    assert_eq!(parser_state(&db, &path)["ev"], json!(EFFORT_RULE_VERSION));
 }
 
 #[test]
@@ -927,6 +991,43 @@ fn prices_known_models_and_zeroes_unknown_models() {
 }
 
 #[test]
+fn source_cost_is_preserved_over_model_pricing() {
+    let temp = tempdir().expect("tempdir");
+    let root = temp.path();
+    let (_, source) = create_store(root, "main");
+    let mut event = assistant("billed", "p", "openclaw-priced-model");
+    event["message"]["usage"]["cost"] = json!({
+        "input": "0.2",
+        "output": "0.22",
+        "total": "0.42"
+    });
+    insert_json(&source, "session-1", 0, &event, 1);
+    drop(source);
+
+    let db = Database::memory().expect("memory db");
+    {
+        let conn = conn(&db);
+        conn.execute(
+            "INSERT INTO model_pricing
+                (model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES ('openclaw-priced-model', 'Test', '1', '2', '0.5', '1')",
+            [],
+        )
+        .expect("insert pricing");
+    }
+
+    let result = sync(root, &db);
+    assert_eq!(result.imported, 1);
+    let row = detail(&db, "openclaw:billed").unwrap();
+    assert_eq!(row.input_cost_usd, "0.2");
+    assert_eq!(row.output_cost_usd, "0.22");
+    assert_eq!(row.cache_read_cost_usd, "0");
+    assert_eq!(row.cache_creation_cost_usd, "0");
+    assert_eq!(row.total_cost_usd, "0.42");
+}
+
+#[test]
 fn discovers_only_exact_agent_stores_and_ignores_siblings() {
     let temp = tempdir().expect("tempdir");
     let root = temp.path();
@@ -988,7 +1089,7 @@ fn zero_batch_still_writes_the_cursor() {
     assert_eq!(result.imported, 0);
     assert_eq!(result.skipped, 0);
     let state = parser_state(&db, &path);
-    assert_eq!(state["ev"], 1);
+    assert_eq!(state["ev"], json!(EFFORT_RULE_VERSION));
     assert_eq!(state["sessions"]["s"]["level"], "high");
 }
 

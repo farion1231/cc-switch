@@ -3,7 +3,7 @@
 //! Every test builds a temporary source database and never reads the real
 //! `~/.openclaw` directory.
 
-use super::sync_openclaw_usage_from_path;
+use super::{sync_openclaw_usage_from_path, EFFORT_RULE_VERSION};
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
@@ -58,7 +58,6 @@ CREATE TABLE transcript_events (
   seq INTEGER NOT NULL,
   event_json TEXT,
   created_at INTEGER NOT NULL,
-  event_zstd BLOB,
   PRIMARY KEY (session_id, seq)
 );
 "#;
@@ -382,6 +381,7 @@ fn ac1_discovers_stores_ignores_siblings_and_uses_wal_mtime() -> Result<(), AppE
     set_mtime_nanos(&b_path, db_mtime_ns);
     set_mtime_nanos(&wal, wal_mtime_ns);
     let b_len_before = fs::metadata(&b_path).unwrap().len() as i64;
+    let b_wal_len_before = fs::metadata(&wal).unwrap().len() as i64;
 
     let db = Database::memory()?;
     let result = sync(root.path(), &db, &empty_cursors())?;
@@ -400,10 +400,61 @@ fn ac1_discovers_stores_ignores_siblings_and_uses_wal_mtime() -> Result<(), AppE
     assert_eq!(rows.len(), 2);
     let b_cursor = rows.iter().find(|row| row.file_path.contains('b')).unwrap();
     assert_eq!(b_cursor.last_modified, wal_mtime_ns);
-    assert_eq!(b_cursor.last_line_offset, b_len_before);
+    assert_eq!(b_cursor.last_line_offset, b_len_before + b_wal_len_before);
 
     drop(b_conn);
     drop(a_conn);
+    Ok(())
+}
+
+#[test]
+fn ac22_wal_growth_with_same_mtime_is_rescanned() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (path, conn) = create_store(root.path(), "a");
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    insert_plain(
+        &conn,
+        "s",
+        0,
+        &assistant_event("first", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
+    let wal = path.with_extension("sqlite-wal");
+    assert!(wal.exists());
+
+    let db_mtime_ns = 1_700_000_000_000_000_000_i64;
+    let wal_mtime_ns = db_mtime_ns + 7_000_000_000_000;
+    set_mtime_nanos(&path, db_mtime_ns);
+    set_mtime_nanos(&wal, wal_mtime_ns);
+
+    let db = Database::memory()?;
+    let first = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(first.imported, 1);
+    let first_cursor = only_cursor(&db);
+    assert_eq!(first_cursor.last_modified, wal_mtime_ns);
+    let first_size = first_cursor.last_line_offset;
+
+    insert_plain(
+        &conn,
+        "s",
+        1,
+        &assistant_event("second", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
+    // 只改 WAL 长度、不改 mtime，模拟同一时间片内的连续提交。
+    set_mtime_nanos(&path, db_mtime_ns);
+    set_mtime_nanos(&wal, wal_mtime_ns);
+
+    let second = sync(root.path(), &db, &load_sync_cursors(&db)?)?;
+    assert_eq!(second.imported, 1);
+    assert!(request_row(&db, "openclaw:second").is_some());
+    let second_cursor = only_cursor(&db);
+    assert!(
+        second_cursor.last_line_offset > first_size,
+        "cursor size must include WAL growth: {} -> {}",
+        first_size,
+        second_cursor.last_line_offset
+    );
+    drop(conn);
     Ok(())
 }
 
@@ -851,6 +902,7 @@ fn ac8_maps_status_and_redacts_error_message() -> Result<(), AppError> {
         ("tool", "toolUse"),
         ("length", "length"),
         ("unknown", "something-new"),
+        ("timeout", "timeout"),
     ]
     .into_iter()
     .enumerate()
@@ -920,7 +972,7 @@ fn ac8_maps_status_and_redacts_error_message() -> Result<(), AppError> {
 
     let db = Database::memory()?;
     let result = sync(root.path(), &db, &empty_cursors())?;
-    assert_eq!(result.imported, 8);
+    assert_eq!(result.imported, 9);
     assert_eq!(request_row(&db, "openclaw:stop").unwrap().status_code, 200);
     assert_eq!(request_row(&db, "openclaw:tool").unwrap().status_code, 200);
     assert_eq!(
@@ -931,6 +983,9 @@ fn ac8_maps_status_and_redacts_error_message() -> Result<(), AppError> {
         request_row(&db, "openclaw:unknown").unwrap().status_code,
         200
     );
+    let timeout = request_row(&db, "openclaw:timeout").unwrap();
+    assert_eq!(timeout.status_code, 504);
+    assert_eq!(timeout.error_message.as_deref(), Some("timeout"));
     assert_eq!(
         request_row(&db, "openclaw:aborted").unwrap().status_code,
         499
@@ -963,6 +1018,269 @@ fn ac8_maps_status_and_redacts_error_message() -> Result<(), AppError> {
         .unwrap()
         .error_message
         .is_none());
+    Ok(())
+}
+
+#[test]
+fn ac18_superseded_copy_is_not_billed() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    insert_plain(
+        &conn,
+        "s",
+        0,
+        &assistant_event("original", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
+    let mut copy = assistant_event("copy", "real", "m", usage(1, 1, 0, 0, 2), "stop", None);
+    copy["supersedesEntryId"] = json!("original");
+    insert_plain(&conn, "s", 1, &copy);
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 1);
+    assert_eq!(result.skipped, 1);
+    assert!(request_row(&db, "openclaw:original").is_some());
+    assert!(request_row(&db, "openclaw:copy").is_none());
+    Ok(())
+}
+
+#[test]
+fn ac19_compaction_attempt_is_billed() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    let compaction = json!({
+        "type": "custom",
+        "customType": "openclaw.compaction-attempt",
+        "id": "compaction-1",
+        "timestamp": TOP_TS,
+        "data": {
+            "provider": "real",
+            "model": "m",
+            "usage": usage(10, 5, 0, 0, 15),
+            "timestamp": DONE_MS - 2_000,
+            "durationMs": 5_660
+        }
+    });
+    insert_plain(&conn, "s", 0, &compaction);
+    let compaction_without_duration = json!({
+        "type": "custom",
+        "customType": "openclaw.compaction-attempt",
+        "id": "compaction-2",
+        "timestamp": TOP_TS,
+        "data": {
+            "provider": "real",
+            "model": "m",
+            "usage": usage(2, 1, 0, 0, 3),
+            "timestamp": DONE_MS - 1_000
+        }
+    });
+    insert_plain(&conn, "s", 1, &compaction_without_duration);
+    let other = json!({
+        "type": "custom",
+        "customType": "other",
+        "id": "other",
+        "timestamp": TOP_TS,
+        "data": "not-an-object"
+    });
+    insert_plain(&conn, "s", 2, &other);
+    let malformed = json!({
+        "type": "custom",
+        "customType": "openclaw.compaction-attempt",
+        "id": "malformed",
+        "timestamp": TOP_TS,
+        "data": "not-an-object"
+    });
+    insert_plain(&conn, "s", 3, &malformed);
+    let missing_data = json!({
+        "type": "custom",
+        "customType": "openclaw.compaction-attempt",
+        "id": "missing-data",
+        "timestamp": TOP_TS
+    });
+    insert_plain(&conn, "s", 4, &missing_data);
+    let missing_timestamp = json!({
+        "type": "custom",
+        "customType": "openclaw.compaction-attempt",
+        "id": "missing-timestamp",
+        "timestamp": TOP_TS,
+        "data": {
+            "provider": "real",
+            "model": "m",
+            "usage": usage(3, 2, 0, 0, 5),
+            "durationMs": 1_000
+        }
+    });
+    insert_plain(&conn, "s", 5, &missing_timestamp);
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 3);
+    assert_eq!(result.skipped, 2);
+    let row = request_row(&db, "openclaw:compaction-1").unwrap();
+    assert_eq!(row.provider_id, "real");
+    assert_eq!(row.model, "m");
+    assert_eq!(row.status_code, 200);
+    assert!(row.error_message.is_none());
+    assert_eq!(row.input_tokens, 10);
+    assert_eq!(row.output_tokens, 5);
+    assert_eq!(row.latency_ms, 5_660);
+    assert_eq!(row.duration_ms, Some(5_660));
+    assert_eq!(row.created_at, (DONE_MS - 2_000) / 1000);
+    assert_eq!(row.reasoning_effort, None);
+    let without_duration = request_row(&db, "openclaw:compaction-2").unwrap();
+    assert_eq!(without_duration.latency_ms, 0);
+    assert_eq!(without_duration.duration_ms, None);
+    assert_eq!(without_duration.created_at, (DONE_MS - 1_000) / 1000);
+    let missing_timestamp = request_row(&db, "openclaw:missing-timestamp").unwrap();
+    assert_eq!(missing_timestamp.latency_ms, 1_000);
+    assert_eq!(missing_timestamp.duration_ms, Some(1_000));
+    assert_eq!(missing_timestamp.created_at, DONE_MS / 1000);
+    assert!(request_row(&db, "openclaw:other").is_none());
+    assert!(request_row(&db, "openclaw:malformed").is_none());
+    assert!(request_row(&db, "openclaw:missing-data").is_none());
+    Ok(())
+}
+
+#[test]
+fn ac20_duration_ms_preferred_over_timestamp_delta() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    let mut message_duration = assistant_event(
+        "message-duration",
+        "real",
+        "m",
+        usage(1, 1, 0, 0, 2),
+        "stop",
+        None,
+    );
+    message_duration["message"]["durationMs"] = json!(5_660);
+    insert_plain(&conn, "s", 0, &message_duration);
+
+    let mut event_duration = assistant_event(
+        "event-duration",
+        "real",
+        "m",
+        usage(1, 1, 0, 0, 2),
+        "stop",
+        None,
+    );
+    event_duration["durationMs"] = json!(7_501);
+    insert_plain(&conn, "s", 1, &event_duration);
+
+    let mut invalid_duration = assistant_event(
+        "invalid-duration",
+        "real",
+        "m",
+        usage(1, 1, 0, 0, 2),
+        "stop",
+        None,
+    );
+    invalid_duration["message"]["durationMs"] = json!(-1);
+    insert_plain(&conn, "s", 2, &invalid_duration);
+    let mut event_fallback = assistant_event(
+        "event-fallback",
+        "real",
+        "m",
+        usage(1, 1, 0, 0, 2),
+        "stop",
+        None,
+    );
+    event_fallback["message"]["durationMs"] = json!(-1);
+    event_fallback["durationMs"] = json!(7_501);
+    insert_plain(&conn, "s", 3, &event_fallback);
+    let mut both_durations = assistant_event(
+        "both-durations",
+        "real",
+        "m",
+        usage(1, 1, 0, 0, 2),
+        "stop",
+        None,
+    );
+    both_durations["message"]["durationMs"] = json!(3_000);
+    both_durations["durationMs"] = json!(9_000);
+    insert_plain(&conn, "s", 4, &both_durations);
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 5);
+    let message_row = request_row(&db, "openclaw:message-duration").unwrap();
+    assert_eq!(message_row.latency_ms, 5_660);
+    assert_eq!(message_row.duration_ms, Some(5_660));
+    let event_row = request_row(&db, "openclaw:event-duration").unwrap();
+    assert_eq!(event_row.latency_ms, 7_501);
+    assert_eq!(event_row.duration_ms, Some(7_501));
+    let invalid_row = request_row(&db, "openclaw:invalid-duration").unwrap();
+    assert_eq!(invalid_row.latency_ms, DONE_MS - START_MS);
+    assert_eq!(invalid_row.duration_ms, Some(DONE_MS - START_MS));
+    let event_fallback = request_row(&db, "openclaw:event-fallback").unwrap();
+    assert_eq!(event_fallback.latency_ms, 7_501);
+    assert_eq!(event_fallback.duration_ms, Some(7_501));
+    let both_durations = request_row(&db, "openclaw:both-durations").unwrap();
+    assert_eq!(both_durations.latency_ms, 3_000);
+    assert_eq!(both_durations.duration_ms, Some(3_000));
+    Ok(())
+}
+
+#[test]
+fn ac21_source_cost_is_preserved() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    let mut billed = assistant_event(
+        "billed",
+        "real",
+        "known-model",
+        usage(1000, 100, 200, 50, 1350),
+        "stop",
+        None,
+    );
+    billed["message"]["usage"]["cost"] = json!({
+        "input": "0.2",
+        "output": "0.22",
+        "total": "0.42"
+    });
+    insert_plain(&conn, "s", 0, &billed);
+
+    let mut fallback = assistant_event(
+        "fallback",
+        "real",
+        "known-model",
+        usage(1000, 100, 200, 50, 1350),
+        "stop",
+        None,
+    );
+    fallback["message"]["usage"]["cost"] = json!({"total": 0});
+    insert_plain(&conn, "s", 1, &fallback);
+    drop(conn);
+
+    let db = Database::memory()?;
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO model_pricing
+                (model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES ('known-model', 'Test', '1', '2', '0.5', '1')",
+            [],
+        )
+        .unwrap();
+    }
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 2);
+
+    let billed = request_row(&db, "openclaw:billed").unwrap();
+    assert_eq!(decimal(&billed.input_cost_usd), decimal("0.2"));
+    assert_eq!(decimal(&billed.output_cost_usd), decimal("0.22"));
+    assert_eq!(decimal(&billed.cache_read_cost_usd), decimal("0"));
+    assert_eq!(decimal(&billed.cache_creation_cost_usd), decimal("0"));
+    assert_eq!(decimal(&billed.total_cost_usd), decimal("0.42"));
+
+    let fallback = request_row(&db, "openclaw:fallback").unwrap();
+    assert_eq!(decimal(&fallback.input_cost_usd), decimal("0.001"));
+    assert_eq!(decimal(&fallback.output_cost_usd), decimal("0.0002"));
+    assert_eq!(decimal(&fallback.total_cost_usd), decimal("0.00135"));
     Ok(())
 }
 
@@ -1141,11 +1459,18 @@ fn ac11_derives_reasoning_effort_per_session() -> Result<(), AppError> {
         0,
         &assistant_event("e", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
     );
+    insert_plain(&conn, "s4", 0, &thinking_event("adaptive"));
+    insert_plain(
+        &conn,
+        "s4",
+        1,
+        &assistant_event("f", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
     drop(conn);
 
     let db = Database::memory()?;
     let result = sync(root.path(), &db, &empty_cursors())?;
-    assert_eq!(result.imported, 5);
+    assert_eq!(result.imported, 6);
     assert_eq!(
         request_row(&db, "openclaw:a")
             .unwrap()
@@ -1174,6 +1499,13 @@ fn ac11_derives_reasoning_effort_per_session() -> Result<(), AppError> {
     assert_eq!(
         request_row(&db, "openclaw:e").unwrap().reasoning_effort,
         None
+    );
+    assert_eq!(
+        request_row(&db, "openclaw:f")
+            .unwrap()
+            .reasoning_effort
+            .as_deref(),
+        Some("adaptive")
     );
 
     Ok(())
@@ -1251,7 +1583,8 @@ fn ac11_ev_migration_backfills_reasoning_effort() -> Result<(), AppError> {
             [],
         )
         .unwrap();
-        state["ev"] = json!(0);
+        // 模拟升级前的规则版本，验证 1 -> 2 会触发全量补录。
+        state["ev"] = json!(1);
         conn.execute(
             "UPDATE session_log_sync SET parser_state = ?1 WHERE file_path LIKE 'openclaw:%'",
             params![state.to_string()],
@@ -1269,7 +1602,7 @@ fn ac11_ev_migration_backfills_reasoning_effort() -> Result<(), AppError> {
     );
     let state: Value =
         serde_json::from_str(only_cursor(&db).parser_state.as_deref().unwrap()).unwrap();
-    assert_eq!(state["ev"].as_i64(), Some(1));
+    assert_eq!(state["ev"].as_i64(), Some(EFFORT_RULE_VERSION as i64));
     Ok(())
 }
 
