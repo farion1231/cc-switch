@@ -10,6 +10,11 @@ import {
   parseOpencodeConfig,
   toOpencodeExtraOptions,
 } from "../helpers/opencodeFormUtils";
+import {
+  isOpencodeVariantsMap,
+  pruneVariantRenames,
+  recordVariantRename,
+} from "../helpers/opencodeVariants";
 
 interface UseOpencodeFormStateParams {
   initialData?: {
@@ -30,11 +35,17 @@ export interface OpencodeFormState {
   opencodeHeaders: Record<string, string>;
   opencodeModels: Record<string, OpenCodeModel>;
   opencodeExtraOptions: Record<string, string>;
+  opencodeVariantRenames: Record<string, Record<string, string>>;
   handleOpencodeNpmChange: (npm: string) => void;
   handleOpencodeApiKeyChange: (apiKey: string) => void;
   handleOpencodeBaseUrlChange: (baseUrl: string) => void;
   handleOpencodeHeadersChange: (headers: Record<string, string>) => void;
   handleOpencodeModelsChange: (models: Record<string, OpenCodeModel>) => void;
+  handleOpencodeVariantRename: (
+    modelKey: string,
+    oldVariantKey: string,
+    newVariantKey: string,
+  ) => void;
   handleOpencodeExtraOptionsChange: (options: Record<string, string>) => void;
   resetOpencodeState: (config?: OpenCodeProviderConfig) => void;
   syncOpencodeStateFromConfig: (json: string) => void;
@@ -98,6 +109,10 @@ export function useOpencodeFormState({
     if (appId !== "opencode") return {};
     return toOpencodeExtraOptions(initialOpencodeOptions);
   });
+
+  const [opencodeVariantRenames, setOpencodeVariantRenames] = useState<
+    Record<string, Record<string, string>>
+  >({});
 
   const updateOpencodeSettings = useCallback(
     (updater: (config: Record<string, any>) => void) => {
@@ -171,11 +186,62 @@ export function useOpencodeFormState({
   const handleOpencodeModelsChange = useCallback(
     (models: Record<string, OpenCodeModel>) => {
       setOpencodeModels(models);
+      setOpencodeVariantRenames((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        const next: Record<string, Record<string, string>> = {};
+        let changed = false;
+        for (const [modelKey, modelRenames] of Object.entries(prev)) {
+          const model = Object.prototype.hasOwnProperty.call(models, modelKey)
+            ? models[modelKey]
+            : undefined;
+          const variants =
+            model && isOpencodeVariantsMap(model.variants)
+              ? model.variants
+              : undefined;
+          const pruned = pruneVariantRenames(modelRenames, variants);
+          if (pruned) {
+            next[modelKey] = pruned;
+            if (
+              Object.keys(pruned).length !== Object.keys(modelRenames).length
+            ) {
+              changed = true;
+            }
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       updateOpencodeSettings((config) => {
         config.models = models;
       });
     },
     [updateOpencodeSettings],
+  );
+
+  const handleOpencodeVariantRename = useCallback(
+    (modelKey: string, oldVariantKey: string, newVariantKey: string) => {
+      setOpencodeVariantRenames((prev) => {
+        const updated = recordVariantRename(
+          prev[modelKey],
+          oldVariantKey,
+          newVariantKey,
+        );
+        if (Object.keys(updated).length === 0) {
+          if (!Object.prototype.hasOwnProperty.call(prev, modelKey)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[modelKey];
+          return next;
+        }
+        return {
+          ...prev,
+          [modelKey]: updated,
+        };
+      });
+    },
+    [],
   );
 
   const handleOpencodeExtraOptionsChange = useCallback(
@@ -197,6 +263,7 @@ export function useOpencodeFormState({
     setOpencodeHeaders(config?.options?.headers || {});
     setOpencodeModels(config?.models || {});
     setOpencodeExtraOptions(toOpencodeExtraOptions(config?.options || {}));
+    setOpencodeVariantRenames({});
   }, []);
 
   // The JSON editor writes settingsConfig directly. Mirror a hand-edited or
@@ -247,11 +314,13 @@ export function useOpencodeFormState({
     opencodeHeaders,
     opencodeModels,
     opencodeExtraOptions,
+    opencodeVariantRenames,
     handleOpencodeNpmChange,
     handleOpencodeApiKeyChange,
     handleOpencodeBaseUrlChange,
     handleOpencodeHeadersChange,
     handleOpencodeModelsChange,
+    handleOpencodeVariantRename,
     handleOpencodeExtraOptionsChange,
     resetOpencodeState,
     syncOpencodeStateFromConfig,

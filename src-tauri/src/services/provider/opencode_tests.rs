@@ -577,3 +577,256 @@ fn opencode_jsonc_omo_registration_removal_and_failure_rollback() {
     }
     assert_eq!(fs::read_to_string(&fixture.config_path).unwrap(), other);
 }
+
+#[test]
+#[serial]
+fn opencode_reimport_tracks_external_variants_order_and_preserves_it_on_save() {
+    let fixture = Fixture::new();
+    let jsonc_path = fixture.config_path.with_extension("jsonc");
+    let initial = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": {
+            "low": {},
+            "high": {}
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, initial).unwrap();
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Externally swap key order to `high, low` in opencode.jsonc.
+    let reordered = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": {
+            "high": {},
+            "low": {}
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, reordered).unwrap();
+
+    // First re-import updates 1 provider; second re-import is a no-op (0).
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Updating only the provider's display name must preserve `high, low` on disk.
+    let mut stored = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    stored.name = "Demo Renamed".into();
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, stored).unwrap();
+
+    let live = opencode_config::read_opencode_config().unwrap();
+    let keys: Vec<&str> = live["provider"]["demo"]["models"]["gpt-5"]["variants"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, vec!["high", "low"]);
+}
+
+#[test]
+#[serial]
+fn opencode_update_rejects_duplicate_variants_parent_field_and_rolls_back_db() {
+    let fixture = Fixture::new();
+    let jsonc_path = fixture.config_path.with_extension("jsonc");
+    let original = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": { "moderate": { "other": true } },
+          "variants": { "low": {}, "high": {} }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, original).unwrap();
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+
+    let before_db = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    let mut edited = before_db.clone();
+    let mut reordered = serde_json::Map::new();
+    reordered.insert("high".into(), json!({}));
+    reordered.insert("low".into(), json!({}));
+    edited.settings_config["models"]["gpt-5"]["variants"] = serde_json::Value::Object(reordered);
+
+    let err = ProviderService::update(&fixture.state, AppType::OpenCode, None, edited)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Cannot edit duplicate JSONC key: variants"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(fs::read_to_string(&jsonc_path).unwrap(), original);
+
+    let after_db = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(after_db).unwrap(),
+        serde_json::to_value(before_db).unwrap()
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_update_preserves_comments_with_variant_renames_and_strips_transient_meta() {
+    use std::collections::HashMap;
+
+    let fixture = Fixture::new();
+    let jsonc_path = fixture.config_path.with_extension("jsonc");
+    let initial = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": {
+            // low lead
+            "low": {}, // low inline
+            // mid lead
+            "mid": {}, // mid inline
+            "high": {}
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, initial).unwrap();
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+
+    // Rename `low` -> `fast` and delete `mid` in one save with explicit rename hints.
+    let mut renamed = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    renamed.settings_config["models"]["gpt-5"]["variants"] = json!({
+        "fast": {},
+        "high": {}
+    });
+    let mut variant_renames = HashMap::new();
+    variant_renames.insert(
+        "gpt-5".to_string(),
+        HashMap::from([("low".to_string(), "fast".to_string())]),
+    );
+    renamed
+        .meta
+        .get_or_insert_with(Default::default)
+        .opencode_variant_renames = Some(variant_renames);
+
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, renamed).unwrap();
+
+    // Transient rename hints must never be persisted in SQLite.
+    let stored_after_rename = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    assert!(stored_after_rename
+        .meta
+        .as_ref()
+        .is_none_or(|meta| meta.opencode_variant_renames.is_none()));
+
+    let after_rename_text = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(
+        after_rename_text.contains("// low lead"),
+        "{after_rename_text}"
+    );
+    assert!(
+        after_rename_text.contains("// low inline"),
+        "{after_rename_text}"
+    );
+    assert!(
+        !after_rename_text.contains("// mid lead"),
+        "{after_rename_text}"
+    );
+    assert!(
+        !after_rename_text.contains("// mid inline"),
+        "{after_rename_text}"
+    );
+    assert!(
+        after_rename_text.find("\"fast\"").unwrap() < after_rename_text.find("\"high\"").unwrap()
+    );
+
+    // Now reorder `fast` after `high` and verify comments move with `fast`.
+    let mut reordered = stored_after_rename;
+    reordered.settings_config["models"]["gpt-5"]["variants"] = json!({
+        "high": {},
+        "fast": {}
+    });
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, reordered).unwrap();
+
+    let after_reorder_text = fs::read_to_string(&jsonc_path).unwrap();
+    let high_pos = after_reorder_text.find("\"high\"").unwrap();
+    let lead_pos = after_reorder_text.find("// low lead").unwrap();
+    let fast_pos = after_reorder_text.find("\"fast\"").unwrap();
+    let inline_pos = after_reorder_text.find("// low inline").unwrap();
+    assert!(
+        high_pos < lead_pos && lead_pos < fast_pos && fast_pos < inline_pos,
+        "comments did not move with `fast`:\n{after_reorder_text}"
+    );
+}

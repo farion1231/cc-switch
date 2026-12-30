@@ -52,6 +52,8 @@ import {
   type OpenCodeModelDialect,
 } from "./helpers/opencodeFormUtils";
 import { StructuredOptionsEditor } from "./StructuredOptionsEditor";
+import { OpenCodeVariantsEditor } from "./OpenCodeVariantsEditor";
+import { isOpencodeVariantsMap } from "./helpers/opencodeVariants";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { REQUIRED_LABEL } from "./BasicFormFields";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
@@ -288,6 +290,11 @@ interface OpenCodeFormFieldsProps {
   // Models
   models: Record<string, OpenCodeModel>;
   onModelsChange: (models: Record<string, OpenCodeModel>) => void;
+  onModelVariantRename?: (
+    modelKey: string,
+    oldVariantKey: string,
+    newVariantKey: string,
+  ) => void;
 
   // Extra Options
   extraOptions: Record<string, string>;
@@ -332,6 +339,7 @@ export function OpenCodeFormFields({
   onHeadersChange,
   models,
   onModelsChange,
+  onModelVariantRename,
   extraOptions,
   onExtraOptionsChange,
   required,
@@ -1080,6 +1088,37 @@ export function OpenCodeFormFields({
                         }
                       />
                     </div>
+
+                    {modelDialect === "opencode" &&
+                      (model.variants === undefined ||
+                        isOpencodeVariantsMap(model.variants)) && (
+                        <OpenCodeVariantsEditor
+                          modelKey={key}
+                          npm={npm}
+                          variants={
+                            isOpencodeVariantsMap(model.variants)
+                              ? model.variants
+                              : undefined
+                          }
+                          onChange={(nextVariants) => {
+                            const { variants: _previous, ...rest } = model;
+                            updateModel(
+                              key,
+                              nextVariants &&
+                                Object.keys(nextVariants).length > 0
+                                ? { ...rest, variants: nextVariants }
+                                : (rest as OpenCodeModel),
+                            );
+                          }}
+                          onRenameVariant={(oldVariantKey, newVariantKey) =>
+                            onModelVariantRename?.(
+                              key,
+                              oldVariantKey,
+                              newVariantKey,
+                            )
+                          }
+                        />
+                      )}
 
                     {modelDialect === "dsh" &&
                       isReasoningEffortMap(model.reasoningEfforts) && (

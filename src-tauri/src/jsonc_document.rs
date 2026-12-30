@@ -10,11 +10,14 @@ use json_five::rt::parser::{
 use json_five::tokenize::{tokenize_rt_str, TokType};
 use serde_json::Value;
 
+type OrderedPredicate = std::sync::Arc<dyn Fn(&[String]) -> bool + Send + Sync>;
+
 pub(crate) struct JsoncDocument {
     original_source: String,
     original_value: Value,
     semantic: Value,
     text: RtJSONText,
+    ordered_predicate: Option<OrderedPredicate>,
 }
 
 impl JsoncDocument {
@@ -49,6 +52,7 @@ impl JsoncDocument {
             original_value: semantic.clone(),
             semantic,
             text,
+            ordered_predicate: None,
         })
     }
 
@@ -98,6 +102,34 @@ impl JsoncDocument {
     }
 
     pub(crate) fn apply(&mut self, desired: &Value) -> Result<bool, AppError> {
+        let existing = self.ordered_predicate.clone();
+        self.apply_internal(desired, existing, |_, _| None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_with_ordered_objects(
+        &mut self,
+        desired: &Value,
+        is_ordered: impl Fn(&[String]) -> bool + Send + Sync + 'static,
+    ) -> Result<bool, AppError> {
+        self.apply_with_ordered_objects_and_renames(desired, is_ordered, |_, _| None)
+    }
+
+    pub(crate) fn apply_with_ordered_objects_and_renames<'a>(
+        &mut self,
+        desired: &Value,
+        is_ordered: impl Fn(&[String]) -> bool + Send + Sync + 'static,
+        renamed_key: impl Fn(&[String], &str) -> Option<&'a str>,
+    ) -> Result<bool, AppError> {
+        self.apply_internal(desired, Some(std::sync::Arc::new(is_ordered)), renamed_key)
+    }
+
+    fn apply_internal<'a>(
+        &mut self,
+        desired: &Value,
+        ordered_predicate: Option<OrderedPredicate>,
+        renamed_key: impl Fn(&[String], &str) -> Option<&'a str>,
+    ) -> Result<bool, AppError> {
         let array = self.semantic.is_array();
         if !(if array {
             desired.is_array()
@@ -118,14 +150,33 @@ impl JsoncDocument {
         } else {
             "\n"
         };
-        let changed = merge_rt_value(
+        let snapshot = self.text.to_string();
+        let mut path = Vec::new();
+        let always_false = |_: &[String]| false;
+        let is_ordered: &dyn Fn(&[String]) -> bool = match &ordered_predicate {
+            Some(pred) => pred.as_ref(),
+            None => &always_false,
+        };
+        let changed = match merge_rt_value(
             &mut self.text.value,
             &self.semantic,
             desired,
             "",
             line_ending,
-        )?;
+            &mut path,
+            is_ordered,
+            &renamed_key,
+        ) {
+            Ok(changed) => changed,
+            Err(err) => {
+                if let Ok(restored) = parse_round_trip(&snapshot) {
+                    self.text = restored;
+                }
+                return Err(err);
+            }
+        };
         self.semantic = desired.clone();
+        self.ordered_predicate = ordered_predicate;
         Ok(changed)
     }
 
@@ -141,12 +192,24 @@ impl JsoncDocument {
                 "Refusing to write invalid JSONC config after round-trip serialization: {e}"
             ))
         })?;
-        if reparsed != self.semantic {
+        let matches_intended = match &self.ordered_predicate {
+            Some(is_ordered) => {
+                values_equal_with_order(&reparsed, &self.semantic, is_ordered.as_ref())
+            }
+            None => reparsed == self.semantic,
+        };
+        if !matches_intended {
             return Err(AppError::Config(
                 "Refusing to write JSONC config: serialized output does not match the intended state".into()
             ));
         }
-        if self.semantic == self.original_value {
+        let matches_original = match &self.ordered_predicate {
+            Some(is_ordered) => {
+                values_equal_with_order(&self.semantic, &self.original_value, is_ordered.as_ref())
+            }
+            None => self.semantic == self.original_value,
+        };
+        if matches_original {
             Ok(self.original_source.clone())
         } else {
             Ok(source)
@@ -160,6 +223,37 @@ impl JsoncDocument {
         } else {
             RtJSONValue::Identifier("{".into())
         };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn swap_first_two_object_pairs_at_for_test(&mut self, target_path: &[&str]) {
+        let mut node = &mut self.text.value;
+        for segment in target_path {
+            node = match node {
+                RtJSONValue::JSONObject {
+                    key_value_pairs, ..
+                } => key_value_pairs
+                    .iter_mut()
+                    .find(|pair| json5_key_name(&pair.key).ok().as_deref() == Some(*segment))
+                    .map(|pair| &mut pair.value)
+                    .expect("target path segment not found"),
+                _ => panic!("expected object along target path"),
+            };
+        }
+        if let RtJSONValue::JSONObject {
+            key_value_pairs, ..
+        } = node
+        {
+            assert!(
+                key_value_pairs.len() >= 2,
+                "need at least two pairs to swap"
+            );
+            let (first, rest) = key_value_pairs.split_at_mut(1);
+            std::mem::swap(&mut first[0].key, &mut rest[0].key);
+            std::mem::swap(&mut first[0].value, &mut rest[0].value);
+        } else {
+            panic!("expected object at target path");
+        }
     }
 }
 
@@ -420,6 +514,21 @@ fn remove_array_value_at(
     }
 }
 
+fn new_object_pair(
+    key: &str,
+    value: &Value,
+    child_indent: &str,
+    line_ending: &str,
+) -> Result<RtJSONKeyValuePair, AppError> {
+    Ok(RtJSONKeyValuePair {
+        key: value_to_rt_value(&Value::String(key.to_string()), "", line_ending)?,
+        value: value_to_rt_value(value, child_indent, line_ending)?,
+        context: Some(RtKeyValuePairContext {
+            wsc: (String::new(), " ".to_string(), String::new(), None),
+        }),
+    })
+}
+
 fn append_object_pair(
     pairs: &mut Vec<RtJSONKeyValuePair>,
     context: &mut Option<RtJSONObjectContext>,
@@ -434,13 +543,7 @@ fn append_object_pair(
     } else {
         String::new()
     };
-    let mut pair = RtJSONKeyValuePair {
-        key: value_to_rt_value(&Value::String(key.to_string()), "", line_ending)?,
-        value: value_to_rt_value(value, &child_indent, line_ending)?,
-        context: Some(RtKeyValuePairContext {
-            wsc: (String::new(), " ".to_string(), String::new(), None),
-        }),
-    };
+    let mut pair = new_object_pair(key, value, &child_indent, line_ending)?;
 
     if let Some(previous) = pairs.last_mut() {
         let previous_context = ensure_kvp_context(previous);
@@ -512,14 +615,240 @@ fn append_array_value(
     Ok(())
 }
 
-fn merge_rt_value(
+pub(crate) fn values_equal_with_order(
+    a: &Value,
+    b: &Value,
+    is_ordered: impl Fn(&[String]) -> bool,
+) -> bool {
+    values_equal_with_order_at(a, b, &mut Vec::new(), &is_ordered)
+}
+
+fn values_equal_with_order_at(
+    a: &Value,
+    b: &Value,
+    path: &mut Vec<String>,
+    is_ordered: &dyn Fn(&[String]) -> bool,
+) -> bool {
+    if a != b {
+        return false;
+    }
+    match (a, b) {
+        (Value::Object(map_a), Value::Object(map_b)) => {
+            if is_ordered(path) && !map_a.keys().eq(map_b.keys()) {
+                return false;
+            }
+            for (key, value_a) in map_a {
+                path.push(key.clone());
+                let equal = values_equal_with_order_at(value_a, &map_b[key], path, is_ordered);
+                path.pop();
+                if !equal {
+                    return false;
+                }
+            }
+            true
+        }
+        (Value::Array(arr_a), Value::Array(arr_b)) => arr_a
+            .iter()
+            .zip(arr_b.iter())
+            .all(|(va, vb)| values_equal_with_order_at(va, vb, path, is_ordered)),
+        _ => true,
+    }
+}
+
+// json-five stores the gap before a key on the previous comma (or the opening
+// brace). Move that gap with the key, keeping same-line comments on the value
+// they describe. The final gap and trailing-comma style belong to the object.
+fn reorder_object_pairs(
+    pairs: &mut Vec<RtJSONKeyValuePair>,
+    context: &mut Option<RtJSONObjectContext>,
+    desired: &serde_json::Map<String, Value>,
+    parent_indent: &str,
+    line_ending: &str,
+) -> Result<(), AppError> {
+    let (multiline, child_indent) = object_layout(pairs, context, parent_indent);
+    let separator = if multiline {
+        format!("{line_ending}{child_indent}")
+    } else {
+        String::new()
+    };
+    let mut leading = std::mem::take(&mut ensure_object_context(context).wsc.0);
+    let mut existing = std::collections::HashMap::with_capacity(pairs.len());
+    let mut trailing_comma = false;
+    let count = pairs.len();
+    for (index, mut pair) in pairs.drain(..).enumerate() {
+        let key = json5_key_name(&pair.key)?;
+        let wsc = &mut ensure_kvp_context(&mut pair).wsc;
+        trailing_comma = wsc.3.is_some();
+        let mut gap = wsc.3.take().unwrap_or_else(|| std::mem::take(&mut wsc.2));
+        let mut inline = String::new();
+        let end_of_line = gap.find(['\r', '\n']);
+        if index + 1 == count
+            && gap.trim_start_matches([' ', '\t']).starts_with("/*")
+            && gap.trim_end().ends_with("*/")
+        {
+            // Keep a final block comment before the inserted comma so it
+            // cannot become the next key's leading comment on a later edit.
+            let end = gap.trim_end().len();
+            wsc.2.push_str(&gap[..end]);
+            gap.drain(..end);
+        } else if let Some(end) = end_of_line {
+            let first = gap[..end].trim();
+            if first.starts_with("//") || (first.starts_with("/*") && first.ends_with("*/")) {
+                inline = gap.drain(..end).collect();
+            }
+        }
+        existing.insert(key, (leading, pair, inline));
+        leading = gap;
+    }
+
+    let closing = leading;
+    let mut previous_inline = String::new();
+    for (key, value) in desired {
+        let (before, pair, inline) = match existing.remove(key) {
+            Some(member) => member,
+            None => (
+                separator.clone(),
+                new_object_pair(key, value, &child_indent, line_ending)?,
+                String::new(),
+            ),
+        };
+        if let Some(previous) = pairs.last_mut() {
+            ensure_kvp_context(previous).wsc.3 =
+                Some(join_member_gap(previous_inline, &before, line_ending));
+        } else {
+            ensure_object_context(context).wsc.0 = before;
+        }
+        pairs.push(pair);
+        previous_inline = inline;
+    }
+    if let Some(last) = pairs.last_mut() {
+        let tail = join_member_gap(previous_inline, &closing, line_ending);
+        let wsc = &mut ensure_kvp_context(last).wsc;
+        if trailing_comma {
+            wsc.3 = Some(tail);
+        } else {
+            wsc.2.push_str(&tail);
+        }
+    }
+    Ok(())
+}
+
+fn join_member_gap(mut inline: String, following: &str, line_ending: &str) -> String {
+    if inline.trim_start().starts_with("//") && !following.starts_with(['\r', '\n']) {
+        inline.push_str(line_ending);
+    }
+    inline.push_str(following);
+    inline
+}
+
+fn resolve_ordered_renames<'a>(
+    decoded_keys: &[String],
+    current: &serde_json::Map<String, Value>,
+    desired: &serde_json::Map<String, Value>,
+    path: &mut Vec<String>,
+    is_ordered: &dyn Fn(&[String]) -> bool,
+    renamed_key: &dyn Fn(&[String], &str) -> Option<&'a str>,
+) -> std::collections::HashMap<String, String> {
+    let removed: Vec<&str> = decoded_keys
+        .iter()
+        .map(String::as_str)
+        .filter(|key| !desired.contains_key(*key))
+        .collect();
+    let added: Vec<&str> = desired
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !current.contains_key(*key))
+        .collect();
+    if removed.is_empty() || added.is_empty() {
+        return std::collections::HashMap::new();
+    }
+
+    let added_set: std::collections::HashSet<&str> = added.iter().copied().collect();
+    let mut claimed_added = std::collections::HashSet::new();
+    let mut rename_map = std::collections::HashMap::new();
+
+    // Pass 1: explicit rename correspondence from the caller.
+    for &old_key in &removed {
+        if let Some(new_key) = renamed_key(path, old_key) {
+            if let Some(&target) = added_set.get(new_key) {
+                if claimed_added.insert(target) {
+                    rename_map.insert(old_key.to_string(), target.to_string());
+                }
+            }
+        }
+    }
+
+    // Pass 2: unambiguous value-match fallback among remaining unmatched keys.
+    let unmatched_removed: Vec<&str> = removed
+        .into_iter()
+        .filter(|key| !rename_map.contains_key(*key))
+        .collect();
+    let unmatched_added: Vec<&str> = added
+        .into_iter()
+        .filter(|key| !claimed_added.contains(key))
+        .collect();
+
+    if !unmatched_removed.is_empty() && !unmatched_added.is_empty() {
+        let mut fallback_pairs = Vec::new();
+        for &old_key in &unmatched_removed {
+            let Some(old_value) = current.get(old_key) else {
+                continue;
+            };
+            let removed_matches = unmatched_removed
+                .iter()
+                .filter(|other_key| {
+                    current.get(**other_key).is_some_and(|other_value| {
+                        path.push((**other_key).to_string());
+                        let eq =
+                            values_equal_with_order_at(old_value, other_value, path, is_ordered);
+                        path.pop();
+                        eq
+                    })
+                })
+                .count();
+            if removed_matches != 1 {
+                continue;
+            }
+            let matching_added: Vec<&str> = unmatched_added
+                .iter()
+                .copied()
+                .filter(|new_key| {
+                    !claimed_added.contains(new_key)
+                        && desired.get(*new_key).is_some_and(|new_value| {
+                            path.push((*new_key).to_string());
+                            let eq =
+                                values_equal_with_order_at(old_value, new_value, path, is_ordered);
+                            path.pop();
+                            eq
+                        })
+                })
+                .collect();
+            if matching_added.len() == 1 {
+                fallback_pairs.push((old_key, matching_added[0]));
+            }
+        }
+        for (old_key, new_key) in fallback_pairs {
+            if claimed_added.insert(new_key) {
+                rename_map.insert(old_key.to_string(), new_key.to_string());
+            }
+        }
+    }
+
+    rename_map
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_rt_value<'a>(
     round_trip: &mut RtJSONValue,
     current: &Value,
     desired: &Value,
     parent_indent: &str,
     line_ending: &str,
+    path: &mut Vec<String>,
+    is_ordered: &dyn Fn(&[String]) -> bool,
+    renamed_key: &dyn Fn(&[String], &str) -> Option<&'a str>,
 ) -> Result<bool, AppError> {
-    if current == desired {
+    if values_equal_with_order_at(current, desired, path, is_ordered) {
         return Ok(false);
     }
 
@@ -532,36 +861,123 @@ fn merge_rt_value(
             Value::Object(current),
             Value::Object(desired),
         ) => {
+            let ordered = is_ordered(path);
+            let decoded_keys: Vec<String> = key_value_pairs
+                .iter()
+                .map(|pair| json5_key_name(&pair.key))
+                .collect::<Result<_, _>>()?;
+            let mut seen_check = std::collections::HashSet::with_capacity(decoded_keys.len());
+            for key in &decoded_keys {
+                if !seen_check.insert(key.as_str()) {
+                    if ordered {
+                        return Err(AppError::Config(format!(
+                            "Cannot edit duplicate JSONC key: {key}"
+                        )));
+                    }
+                    if let Some(desired_value) = desired.get(key) {
+                        let unchanged = current.get(key).is_some_and(|current_value| {
+                            path.push(key.clone());
+                            let eq = values_equal_with_order_at(
+                                current_value,
+                                desired_value,
+                                path,
+                                is_ordered,
+                            );
+                            path.pop();
+                            eq
+                        });
+                        if !unchanged {
+                            return Err(AppError::Config(format!(
+                                "Cannot edit duplicate JSONC key: {key}"
+                            )));
+                        }
+                    }
+                }
+            }
+
+            let rename_map = if ordered {
+                resolve_ordered_renames(
+                    &decoded_keys,
+                    current,
+                    desired,
+                    path,
+                    is_ordered,
+                    renamed_key,
+                )
+            } else {
+                std::collections::HashMap::new()
+            };
+            let has_unmapped_removals = ordered
+                && decoded_keys
+                    .iter()
+                    .any(|key| !desired.contains_key(key) && !rename_map.contains_key(key));
+            let rearrange = ordered
+                && !key_value_pairs.is_empty()
+                && !desired.is_empty()
+                && (has_unmapped_removals
+                    || decoded_keys.len() != desired.len()
+                    || !decoded_keys
+                        .iter()
+                        .map(|key| rename_map.get(key).map_or(key.as_str(), String::as_str))
+                        .eq(desired.keys().map(String::as_str)));
             let (_, child_indent) = object_layout(key_value_pairs, context, parent_indent);
             let mut changed = false;
             let mut seen = std::collections::HashSet::new();
             let mut index = 0;
             while index < key_value_pairs.len() {
                 let key = json5_key_name(&key_value_pairs[index].key)?;
-                let Some(desired_value) = desired.get(&key) else {
-                    remove_object_pair_at(key_value_pairs, context, index);
-                    changed = true;
-                    continue;
-                };
-                if !seen.insert(key.clone()) {
-                    if current.get(&key) == Some(desired_value) {
+                let target_key = if desired.contains_key(&key) {
+                    if !ordered && !seen.insert(key.clone()) {
+                        // Pre-scan already verified this duplicate key is unchanged.
                         index += 1;
                         continue;
                     }
-                    return Err(AppError::Config(format!(
-                        "Cannot edit duplicate JSONC key: {key}"
-                    )));
-                }
+                    seen.insert(key.clone());
+                    key.clone()
+                } else if let Some(new_key) = rename_map.get(&key) {
+                    key_value_pairs[index].key =
+                        value_to_rt_value(&Value::String(new_key.clone()), "", line_ending)?;
+                    changed = true;
+                    seen.insert(new_key.clone());
+                    new_key.clone()
+                } else {
+                    // Defer removals until the original gaps have been split.
+                    // Otherwise adjacent comments can be merged onto the wrong key.
+                    if rearrange {
+                        index += 1;
+                    } else {
+                        remove_object_pair_at(key_value_pairs, context, index);
+                        changed = true;
+                    }
+                    continue;
+                };
 
                 let current_value = current.get(&key).unwrap_or(&Value::Null);
+                let desired_value = &desired[&target_key];
+                path.push(target_key);
                 changed |= merge_rt_value(
                     &mut key_value_pairs[index].value,
                     current_value,
                     desired_value,
                     &child_indent,
                     line_ending,
+                    path,
+                    is_ordered,
+                    renamed_key,
                 )?;
+                path.pop();
                 index += 1;
+            }
+
+            if rearrange {
+                reorder_object_pairs(
+                    key_value_pairs,
+                    context,
+                    desired,
+                    parent_indent,
+                    line_ending,
+                )?;
+                return Ok(true);
             }
 
             for (key, desired_value) in desired {
@@ -595,6 +1011,9 @@ fn merge_rt_value(
                     &desired[index],
                     &child_indent,
                     line_ending,
+                    path,
+                    is_ordered,
+                    renamed_key,
                 )?;
             }
             while values.len() > desired.len() {
@@ -849,5 +1268,365 @@ mod tests {
             doc.corrupt_output_for_test(parseable);
             assert!(doc.validated_source().is_err());
         }
+    }
+
+    #[test]
+    fn ordered_objects_persist_key_reordering_while_preserving_surrounding_comments() {
+        let source = "{\n  // keep comment\n  \"provider\": {\n    \"demo\": {\n      \"models\": {\n        \"m\": {\n          \"variants\": {\n            \"high\": {\n              \"reasoningEffort\": \"high\"\n            },\n            \"low\": {\n              \"reasoningEffort\": \"low\"\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+        let is_variants = |path: &[String]| {
+            path.len() == 5 && path[0] == "provider" && path[2] == "models" && path[4] == "variants"
+        };
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = doc.value().clone();
+        let mut reordered = serde_json::Map::new();
+        reordered.insert("low".into(), json!({"reasoningEffort": "low"}));
+        reordered.insert("high".into(), json!({"reasoningEffort": "high"}));
+        desired["provider"]["demo"]["models"]["m"]["variants"] = Value::Object(reordered);
+
+        assert!(doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        let output = doc.validated_source().unwrap();
+        assert!(output.contains("// keep comment"));
+        let low_pos = output.find("\"low\"").unwrap();
+        let high_pos = output.find("\"high\"").unwrap();
+        assert!(
+            low_pos < high_pos,
+            "expected 'low' before 'high' in:\n{output}"
+        );
+
+        // No-op when order and values already match.
+        let mut second = JsoncDocument::parse(&output).unwrap();
+        assert!(!second
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        assert_eq!(second.validated_source().unwrap(), output);
+    }
+
+    #[test]
+    fn ordered_members_carry_leading_inline_and_nested_comments() {
+        for eol in ["\n", "\r\n"] {
+            for comma in ["", ","] {
+                let source = format!(
+                    r#"{{
+  "variants": {{
+    // low option
+    "low": {{ /* inner */ "reasoningEffort": "low" }}, // cheap
+    // high option
+    "high": {{}}{comma} // slow
+  }}
+}}"#
+                )
+                .replace('\n', eol);
+                let expected = format!(
+                    r#"{{
+  "variants": {{
+    // high option
+    "high": {{}}, // slow
+    "medium": {{}},
+    // low option
+    "low": {{ /* inner */ "reasoningEffort": "low" }}{comma} // cheap
+  }}
+}}"#
+                )
+                .replace('\n', eol);
+                let mut doc = JsoncDocument::parse(&source).unwrap();
+                let desired =
+                    json!({"variants":{"high":{}, "medium":{}, "low":{"reasoningEffort":"low"}}});
+                let ordered = |path: &[String]| path == ["variants"];
+                assert!(doc.apply_with_ordered_objects(&desired, ordered).unwrap());
+                assert_eq!(doc.validated_source().unwrap(), expected);
+                let mut reopened = JsoncDocument::parse(&expected).unwrap();
+                assert!(!reopened
+                    .apply_with_ordered_objects(&desired, ordered)
+                    .unwrap());
+                assert!(reopened
+                    .apply_with_ordered_objects(&doc.original_value, ordered)
+                    .unwrap());
+                assert_eq!(reopened.validated_source().unwrap(), source);
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_object_keeps_a_final_block_comment_on_its_value() {
+        for comma in ["", ","] {
+            let source = format!(r#"{{"variants":{{"low":{{}}{comma} /* fast */}}}}"#);
+            let mut doc = JsoncDocument::parse(&source).unwrap();
+            let desired = json!({"variants":{"low":{}, "high":{}}});
+            doc.apply_with_ordered_objects(&desired, |path| path == ["variants"])
+                .unwrap();
+            assert_eq!(
+                doc.validated_source().unwrap(),
+                format!(r#"{{"variants":{{"low":{{}} /* fast */,"high": {{}}{comma}}}}}"#)
+            );
+        }
+    }
+
+    #[test]
+    fn ordered_object_keeps_inline_comments_when_key_order_is_unchanged() {
+        let source = "{\n  \"variants\": {\n    // low comment\n    \"low\": {\n      \"reasoningEffort\": \"low\"\n    },\n    \"high\": {\n      \"reasoningEffort\": \"high\"\n    }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = doc.value().clone();
+        desired["variants"]["low"]["reasoningSummary"] = json!("auto");
+
+        assert!(doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        let output = doc.validated_source().unwrap();
+        assert!(output.contains("// low comment"));
+        assert!(output.contains("\"reasoningSummary\": \"auto\""));
+    }
+
+    #[test]
+    fn ordered_object_preserves_comments_on_append_and_prepend() {
+        let source = "{\n  \"variants\": {\n    // 低延迟\n    \"low\": { /* 保留此注释 */ \"reasoningEffort\": \"low\" }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Appending `high` after `low` must preserve both leading and inner comments on `low`.
+        let mut append_doc = JsoncDocument::parse(source).unwrap();
+        let mut appended = serde_json::Map::new();
+        appended.insert("low".into(), json!({"reasoningEffort": "low"}));
+        appended.insert("high".into(), json!({"reasoningEffort": "high"}));
+        assert!(append_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(appended)}), is_variants)
+            .unwrap());
+        let append_output = append_doc.validated_source().unwrap();
+        assert!(
+            append_output.contains("// 低延迟"),
+            "output:\n{append_output}"
+        );
+        assert!(
+            append_output.contains("/* 保留此注释 */"),
+            "output:\n{append_output}"
+        );
+        assert!(append_output.find("\"low\"").unwrap() < append_output.find("\"high\"").unwrap());
+
+        // Prepending `none` before `low` must move `low` together with its comments.
+        let mut prepend_doc = JsoncDocument::parse(source).unwrap();
+        let mut prepended = serde_json::Map::new();
+        prepended.insert("none".into(), json!({"reasoningEffort": "none"}));
+        prepended.insert("low".into(), json!({"reasoningEffort": "low"}));
+        assert!(prepend_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(prepended)}), is_variants)
+            .unwrap());
+        let prepend_output = prepend_doc.validated_source().unwrap();
+        assert!(
+            prepend_output.contains("// 低延迟"),
+            "output:\n{prepend_output}"
+        );
+        assert!(
+            prepend_output.contains("/* 保留此注释 */"),
+            "output:\n{prepend_output}"
+        );
+        assert!(prepend_output.find("\"none\"").unwrap() < prepend_output.find("\"low\"").unwrap());
+    }
+
+    #[test]
+    fn ordered_object_rejects_ambiguous_duplicate_keys() {
+        let source = "{\n  \"variants\": {\n    \"low\": { \"reasoningEffort\": \"low\" },\n    \"low\": { \"reasoningEffort\": \"minimal\" }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Editing the duplicate key must fail instead of silently collapsing it.
+        let mut edit_doc = JsoncDocument::parse(source).unwrap();
+        let err = edit_doc
+            .apply_with_ordered_objects(
+                &json!({"variants": {"low": {"reasoningEffort": "high"}}}),
+                is_variants,
+            )
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
+
+        // Appending a new key alongside an existing duplicate key must also reject ambiguity.
+        let mut append_doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = serde_json::Map::new();
+        desired.insert("low".into(), json!({"reasoningEffort": "minimal"}));
+        desired.insert("high".into(), json!({"reasoningEffort": "high"}));
+        let err = append_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(desired)}), is_variants)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
+
+        // A rename must not remove both declarations before checking duplicates.
+        let mut rename_doc = JsoncDocument::parse(source).unwrap();
+        let err = rename_doc
+            .apply_with_ordered_objects(&json!({"variants":{"fast":{}}}), is_variants)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
+    }
+
+    #[test]
+    fn ordered_object_rejects_duplicate_parent_field_on_reorder_and_keeps_source() {
+        let source = r#"{"models":{"m":{"variants":{"moderate":{"other":true}},"variants":{"low":{},"high":{}}}}}"#;
+        let is_variants = |path: &[String]| path == ["models", "m", "variants"];
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = doc.value().clone();
+        let mut reordered = serde_json::Map::new();
+        reordered.insert("high".into(), json!({}));
+        reordered.insert("low".into(), json!({}));
+        desired["models"]["m"]["variants"] = Value::Object(reordered);
+
+        let err = doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: variants"));
+        assert_eq!(doc.validated_source().unwrap(), source);
+    }
+
+    #[test]
+    fn validated_source_rejects_ordered_object_key_order_mismatch() {
+        let source = r#"{"variants":{"low":{},"high":{}}}"#;
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let desired = json!({"variants":{"high":{},"low":{}}});
+        assert!(doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        assert_eq!(
+            doc.validated_source().unwrap(),
+            r#"{"variants":{"high":{},"low":{}}}"#
+        );
+
+        doc.swap_first_two_object_pairs_at_for_test(&["variants"]);
+        let err = doc.validated_source().unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("serialized output does not match the intended state"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn ordered_object_preserves_leading_and_inline_comments_across_rename_and_subsequent_reorder() {
+        let source = "{\n  \"variants\": {\n    // low tier\n    \"low\": { /* inner */ \"reasoningEffort\": \"low\" }, // low inline\n    \"high\": { \"reasoningEffort\": \"high\" }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Step 1: rename `low` -> `fast` without changing order or value.
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let renamed_desired = json!({
+            "variants": {
+                "fast": { "reasoningEffort": "low" },
+                "high": { "reasoningEffort": "high" }
+            }
+        });
+        assert!(doc
+            .apply_with_ordered_objects(&renamed_desired, is_variants)
+            .unwrap());
+        let renamed_output = doc.validated_source().unwrap();
+        assert!(renamed_output.contains("// low tier"), "{renamed_output}");
+        assert!(renamed_output.contains("/* inner */"), "{renamed_output}");
+        assert!(renamed_output.contains("// low inline"), "{renamed_output}");
+        assert!(!renamed_output.contains("\"low\":"));
+        assert!(
+            renamed_output.find("\"fast\"").unwrap() < renamed_output.find("\"high\"").unwrap()
+        );
+
+        // Step 2: reopen and reorder `fast` after `high`; comments must follow `fast`.
+        let mut reopened = JsoncDocument::parse(&renamed_output).unwrap();
+        let reordered_desired = json!({
+            "variants": {
+                "high": { "reasoningEffort": "high" },
+                "fast": { "reasoningEffort": "low" }
+            }
+        });
+        assert!(reopened
+            .apply_with_ordered_objects(&reordered_desired, is_variants)
+            .unwrap());
+        let reordered_output = reopened.validated_source().unwrap();
+        let high_pos = reordered_output.find("\"high\"").unwrap();
+        let leading_pos = reordered_output.find("// low tier").unwrap();
+        let fast_pos = reordered_output.find("\"fast\"").unwrap();
+        let inner_pos = reordered_output.find("/* inner */").unwrap();
+        let inline_pos = reordered_output.find("// low inline").unwrap();
+        assert!(
+            high_pos < leading_pos
+                && leading_pos < fast_pos
+                && fast_pos < inner_pos
+                && inner_pos < inline_pos,
+            "comments did not follow `fast` in:\n{reordered_output}"
+        );
+    }
+
+    #[test]
+    fn ordered_object_disambiguates_identical_value_renames_with_explicit_mapping() {
+        let source = "{\n  \"variants\": {\n    // low lead\n    \"low\": {}, // low inline\n    // mid lead\n    \"mid\": {}, // mid inline\n    \"high\": {}\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Delete `mid` while renaming `low` -> `fast` with explicit mapping.
+        let mut delete_doc = JsoncDocument::parse(source).unwrap();
+        let delete_desired = json!({
+            "variants": {
+                "fast": {},
+                "high": {}
+            }
+        });
+        assert!(delete_doc
+            .apply_with_ordered_objects_and_renames(
+                &delete_desired,
+                is_variants,
+                |path, old_key| {
+                    if path == ["variants"] && old_key == "low" {
+                        Some("fast")
+                    } else {
+                        None
+                    }
+                },
+            )
+            .unwrap());
+        let delete_output = delete_doc.validated_source().unwrap();
+        assert!(delete_output.contains("// low lead"), "{delete_output}");
+        assert!(delete_output.contains("// low inline"), "{delete_output}");
+        assert!(!delete_output.contains("// mid lead"), "{delete_output}");
+        assert!(!delete_output.contains("// mid inline"), "{delete_output}");
+        assert!(delete_output.find("\"fast\"").unwrap() < delete_output.find("\"high\"").unwrap());
+
+        // Rename `low` -> `a` and `mid` -> `b`, and swap them to `b, a, high`.
+        let mut swap_doc = JsoncDocument::parse(source).unwrap();
+        let swap_desired = json!({
+            "variants": {
+                "b": {},
+                "a": {},
+                "high": {}
+            }
+        });
+        assert!(swap_doc
+            .apply_with_ordered_objects_and_renames(&swap_desired, is_variants, |path, old_key| {
+                match (path, old_key) {
+                    (p, "low") if p == ["variants"] => Some("a"),
+                    (p, "mid") if p == ["variants"] => Some("b"),
+                    _ => None,
+                }
+            },)
+            .unwrap());
+        let swap_output = swap_doc.validated_source().unwrap();
+        let mid_lead = swap_output.find("// mid lead").unwrap();
+        let b_pos = swap_output.find("\"b\"").unwrap();
+        let mid_inline = swap_output.find("// mid inline").unwrap();
+        let low_lead = swap_output.find("// low lead").unwrap();
+        let a_pos = swap_output.find("\"a\"").unwrap();
+        let low_inline = swap_output.find("// low inline").unwrap();
+        let high_pos = swap_output.find("\"high\"").unwrap();
+        assert!(
+            mid_lead < b_pos
+                && b_pos < mid_inline
+                && mid_inline < low_lead
+                && low_lead < a_pos
+                && a_pos < low_inline
+                && low_inline < high_pos,
+            "unexpected comment ordering:\n{swap_output}"
+        );
     }
 }

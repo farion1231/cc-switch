@@ -1,6 +1,7 @@
 import type { OpenCodeModel, OpenCodeProviderConfig } from "@/types";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { isPlainObject } from "@/lib/requestOverrides";
+import { isOpencodeVariantsMap } from "./opencodeVariants";
 
 // ── Default configs ──────────────────────────────────────────────────
 
@@ -249,10 +250,11 @@ export function isKnownModelKey(key: string): boolean {
 }
 
 /**
- * 模型字段的方言：OpenCode 和 MiniMax Code 用 OpenCode 的模型结构；DeepSeek Harness
- * 走 pi-ai 适配器，多认 `reasoningEfforts`（档位 → 上游值）和 `compat`。
+ * 模型字段的方言：OpenCode 有独立的 `variants` 推理等级编辑器；MiniMax Code 复用
+ * 基础模型结构（不含 `variants`）；DeepSeek Harness 走 pi-ai 适配器，多认
+ * `reasoningEfforts`（档位 → 上游值）和 `compat`。
  */
-export type OpenCodeModelDialect = "opencode" | "dsh";
+export type OpenCodeModelDialect = "opencode" | "mcode" | "dsh";
 
 type Modalities = { input: string[]; output?: string[] };
 
@@ -298,6 +300,8 @@ function hasDedicatedControl(
       return typeof value === "boolean";
     case "modalities":
       return isModalities(value);
+    case "variants":
+      return dialect === "opencode" && isOpencodeVariantsMap(value);
     case "reasoningEfforts":
       return (
         dialect === "dsh" && (value === false || isReasoningEffortMap(value))

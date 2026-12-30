@@ -2286,9 +2286,18 @@ function ProviderFormFull({
         ? normalizeClaudeStackModels(claudeStackRows)
         : undefined;
 
+    const opencodeVariantRenames =
+      appId === "opencode" &&
+      !isAnyOmoCategory &&
+      !isNativeOpencode &&
+      Object.keys(opencodeForm.opencodeVariantRenames).length > 0
+        ? opencodeForm.opencodeVariantRenames
+        : undefined;
+
     const nextMeta: ProviderMeta = {
       ...(baseMeta ?? {}),
       opencodeConfigFormat: isNativeOpencode ? "v2" : undefined,
+      opencodeVariantRenames,
       // Claude Code、Codex、Gemini CLI 的通用配置片段已冻结：沿用行里原有的标记，新增时
       // 由后端写 true（兼容旧版）。
       commonConfigEnabled:
@@ -2449,6 +2458,9 @@ function ProviderFormFull({
     }
     if (!nextMeta.githubAccountId && "githubAccountId" in nextMeta) {
       delete nextMeta.githubAccountId;
+    }
+    if (!opencodeVariantRenames && "opencodeVariantRenames" in nextMeta) {
+      delete nextMeta.opencodeVariantRenames;
     }
 
     if (supportsBillingMultiplier) {
@@ -3193,6 +3205,7 @@ function ProviderFormFull({
               onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
               models={opencodeForm.opencodeModels}
               onModelsChange={opencodeForm.handleOpencodeModelsChange}
+              onModelVariantRename={opencodeForm.handleOpencodeVariantRename}
               extraOptions={opencodeForm.opencodeExtraOptions}
               onExtraOptionsChange={
                 opencodeForm.handleOpencodeExtraOptionsChange
