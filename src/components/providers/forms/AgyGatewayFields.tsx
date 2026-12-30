@@ -129,6 +129,8 @@ function modelRow(
  */
 export interface AgyGatewayDraft {
   wireProtocol: AgyWireProtocol;
+  /** Only converted gateways set meta.apiFormat. AGY itself uses genai. */
+  apiFormat?: "openai_responses" | "anthropic" | "openai_chat";
   /** 模型 ID，第一行是默认模型 */
   models: AgyModelRow[];
   /** `customHeaders`；genai 协议下后端自动补 `x-goog-api-key`，不在这里显示 */
@@ -166,7 +168,10 @@ function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
   };
 }
 
-export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
+export function agyGatewayFromSettings(
+  settings: unknown,
+  apiFormat?: string,
+): AgyGatewayDraft {
   const raw = isRecord(settings) ? settings.gateway : undefined;
   const gateway = isRecord(raw) ? raw : {};
   const {
@@ -195,6 +200,11 @@ export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
   }
   return {
     wireProtocol: wireProtocol === "openai" ? "openai" : "genai",
+    ...(apiFormat === "openai_responses" ||
+    apiFormat === "anthropic" ||
+    apiFormat === "openai_chat"
+      ? { apiFormat }
+      : {}),
     models: ids.map((id) => modelRow(id, rowFields(options[id.trim()]))),
     headers,
     caCertPath: typeof caCertPath === "string" ? caCertPath : "",
@@ -398,10 +408,9 @@ export function AgyGatewayFields({
   );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
-  // 只有 genai 可以省略地址，OpenAI 兼容网关不能回退到 Google。
+  const upstream = value.apiFormat ?? value.wireProtocol;
   const modelBaseUrl =
-    baseUrl.trim() ||
-    (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
+    baseUrl.trim() || (upstream === "genai" ? GOOGLE_GEMINI_API_URL : "");
 
   // 切换网关、账号、协议或请求头时只清候选列表，保留已配置的行。旧请求即使晚到也不能
   // 打开选择框、弹错或结束新请求的加载状态（同 ZCodeFormFields）。
@@ -412,7 +421,7 @@ export function AgyGatewayFields({
     return () => {
       modelFetchGeneration.current += 1;
     };
-  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers]);
+  }, [apiKey, modelBaseUrl, upstream, value.headers]);
 
   const handleFetch = useCallback(() => {
     if (!apiKey.trim() || !modelBaseUrl) {
@@ -426,7 +435,11 @@ export function AgyGatewayFields({
     setIsFetching(true);
     fetchModelsForConfig(modelBaseUrl, apiKey, false, undefined, undefined, {
       apiFormat:
-        value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
+        upstream === "genai"
+          ? "google-generative-ai"
+          : upstream === "anthropic"
+            ? "anthropic-messages"
+            : undefined,
       requestHeaders: agyModelFetchHeaders(value.headers),
     })
       .then((models) => {
@@ -444,7 +457,7 @@ export function AgyGatewayFields({
       .finally(() => {
         if (generation === modelFetchGeneration.current) setIsFetching(false);
       });
-  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, t]);
+  }, [apiKey, modelBaseUrl, upstream, value.headers, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: modelBaseUrl,
@@ -527,21 +540,33 @@ export function AgyGatewayFields({
       <div className="space-y-2">
         <div className="flex items-center gap-0.5">
           <Label htmlFor="agy-wire-protocol">
-            {t("provider.form.agy.protocol")}
+            {t("providerForm.apiFormat")}
           </Label>
-          <HelpTip title={t("provider.form.agy.protocol")}>
+          <HelpTip title={t("providerForm.apiFormat")}>
             {t("provider.form.agy.protocolHelp")}
           </HelpTip>
         </div>
         <Select
-          value={value.wireProtocol}
+          value={upstream}
           onValueChange={(next) => {
-            // Radix Select 在表单里可能回报空串，忽略
-            if (next !== "genai" && next !== "openai") return;
-            commit({ ...value, wireProtocol: next });
+            if (next === "genai" || next === "openai") {
+              commit({ ...value, wireProtocol: next, apiFormat: undefined });
+            } else if (
+              next === "openai_responses" ||
+              next === "anthropic" ||
+              next === "openai_chat"
+            ) {
+              commit({ ...value, wireProtocol: "genai", apiFormat: next });
+            }
           }}
         >
-          <SelectTrigger id="agy-wire-protocol">
+          <SelectTrigger
+            id="agy-wire-protocol"
+            {...fieldErrorProps(
+              "agy-wire-protocol",
+              errorFor?.("agy-wire-protocol"),
+            )}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -551,8 +576,21 @@ export function AgyGatewayFields({
             <SelectItem value="openai">
               {t("provider.form.agy.protocolOpenai")}
             </SelectItem>
+            <SelectItem value="openai_responses">
+              {t("provider.form.agy.protocolResponses")}
+            </SelectItem>
+            <SelectItem value="anthropic">
+              {t("provider.form.agy.protocolMessages")}
+            </SelectItem>
+            <SelectItem value="openai_chat">
+              {t("provider.form.agy.protocolChat")}
+            </SelectItem>
           </SelectContent>
         </Select>
+        <FieldError
+          field="agy-wire-protocol"
+          message={errorFor?.("agy-wire-protocol")}
+        />
       </div>
 
       <div className="space-y-3">
@@ -560,7 +598,9 @@ export function AgyGatewayFields({
           <div className="flex items-center gap-0.5">
             <FormLabel>{t("provider.form.agy.models")}</FormLabel>
             <HelpTip title={t("provider.form.agy.models")}>
-              {t("provider.form.agy.modelsHelp")}
+              {value.apiFormat
+                ? t("provider.form.agy.routedModelsHelp")
+                : t("provider.form.agy.modelsHelp")}
             </HelpTip>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -587,7 +627,9 @@ export function AgyGatewayFields({
 
         {value.models.length === 0 ? (
           <p className="text-xs leading-relaxed text-fg-2">
-            {t("provider.form.agy.modelsEmpty")}
+            {value.apiFormat
+              ? t("provider.form.agy.routedModelsEmpty")
+              : t("provider.form.agy.modelsEmpty")}
           </p>
         ) : (
           <div className="space-y-2">

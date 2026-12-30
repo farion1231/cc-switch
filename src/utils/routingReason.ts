@@ -67,13 +67,16 @@ export function getRoutingReason(
       proxyRequiredReason = t("notifications.proxyReasonManagedOAuth", {
         defaultValue: "使用托管 OAuth 登录（令牌由本地路由注入）",
       });
-    } else if (provider.meta?.apiFormat === "openai_chat" && app === "claude") {
+    } else if (
+      provider.meta?.apiFormat === "openai_chat" &&
+      (app === "claude" || app === "agy")
+    ) {
       proxyRequiredReason = t("notifications.proxyReasonOpenAIChat", {
         defaultValue: "使用 OpenAI Chat 接口格式",
       });
     } else if (
       provider.meta?.apiFormat === "openai_responses" &&
-      app === "claude"
+      (app === "claude" || app === "agy")
     ) {
       proxyRequiredReason = t("notifications.proxyReasonOpenAIResponses", {
         defaultValue: "使用 OpenAI Responses 接口格式",
@@ -82,7 +85,10 @@ export function getRoutingReason(
       proxyRequiredReason = t("notifications.proxyReasonOpenAIChat", {
         defaultValue: "使用 OpenAI Chat 接口格式",
       });
-    } else if (isCodexAnthropicFormat) {
+    } else if (
+      isCodexAnthropicFormat ||
+      (app === "agy" && provider.meta?.apiFormat === "anthropic")
+    ) {
       proxyRequiredReason = t("notifications.proxyReasonAnthropicMessages", {
         defaultValue: "使用 Anthropic Messages 接口格式",
       });
