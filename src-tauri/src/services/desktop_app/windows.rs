@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::process::{
     args_run_node_script, args_start_helper, graceful_stop_timeout, ProcessTracker,
@@ -13,6 +14,7 @@ use crate::desktop_app::{
     is_display_name_of, read_windows_uninstall_entries, windows_exe_candidates_from_uninstall,
     windows_package_roots,
 };
+use crate::sync_utils::MutexExt;
 
 const CODEX_BETA_PACKAGE: &str = "OpenAI.CodexBeta";
 const CODEX_PACKAGES: &[&str] = &["OpenAI.Codex", CODEX_BETA_PACKAGE];
@@ -25,6 +27,8 @@ pub(super) struct Target {
     pub(super) app_id: Option<String>,
     pub(super) install_root: Option<PathBuf>,
     pub(super) extra_process_names: &'static [&'static str],
+    // Keep observed helpers tied to this installation across status and restart scans.
+    helper_profiles: Arc<Mutex<HelperProfiles>>,
 }
 
 impl Target {
@@ -34,6 +38,7 @@ impl Target {
             app_id: None,
             install_root: None,
             extra_process_names: &[],
+            helper_profiles: Arc::default(),
         }
     }
 
@@ -47,6 +52,7 @@ impl Target {
             app_id: None,
             install_root: Some(install_root),
             extra_process_names,
+            helper_profiles: Arc::default(),
         }
     }
 }
@@ -158,7 +164,9 @@ fn has_image_name(path: &Path, name: &str) -> bool {
 
 pub(super) fn is_running(target: &Target, app: &AppType) -> Result<bool, String> {
     let mut matcher = ProcessMatcher::new(target, app).ok_or("Invalid desktop executable")?;
-    Ok(!matcher.matching_pids()?.is_empty())
+    // Background status errors hide the restart action. Keep confirmation enabled
+    // for an uncertain profile and report the reason on an explicit restart.
+    Ok(matcher.scan()?.is_running())
 }
 
 pub(super) fn stop(target: &Target, app: &AppType, label: &str) -> Result<(), String> {
@@ -383,6 +391,7 @@ impl AppxPackage {
                 app_id: Some(format!("{}!{id}", self.family_name)),
                 install_root: None,
                 extra_process_names: &[],
+                helper_profiles: Arc::default(),
             })
         })
     }
@@ -474,8 +483,7 @@ fn process_args(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<St
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::{LocalFree, UNICODE_STRING};
-    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
 
     let mut size = 0;
     unsafe {
@@ -508,8 +516,16 @@ fn process_args(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<St
     if text.Buffer.is_null() || text.Length == 0 {
         return None;
     }
-    let mut command_line =
-        unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) }.to_vec();
+    let command_line =
+        unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) };
+    parse_command_line(command_line)
+}
+
+fn parse_command_line(command_line: &[u16]) -> Option<Vec<String>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    let mut command_line = command_line.to_vec();
     command_line.push(0);
 
     let mut count = 0;
@@ -532,6 +548,8 @@ struct ProcessMatcher {
     executables: Vec<Vec<u16>>,
     install_roots: Vec<Vec<u16>>,
     extra_process_names: &'static [&'static str],
+    codex_data_dirs: Option<Vec<Vec<u16>>>,
+    helper_profiles: Arc<Mutex<HelperProfiles>>,
     buffer: Vec<u16>,
 }
 
@@ -548,6 +566,174 @@ fn push_unique_wide_path(list: &mut Vec<Vec<u16>>, path: &Path, trailing_sep: bo
     push(path);
     if let Ok(canonical) = std::fs::canonicalize(path) {
         push(&canonical);
+    }
+}
+
+// Chromium helpers can spell out the default profile even when the main process
+// has no switch. MSIX can redirect the same profile into the package's cache.
+fn default_codex_data_dirs(target: &Target) -> Vec<Vec<u16>> {
+    let mut roots = Vec::new();
+    if let Some(roaming) = dirs::data_dir() {
+        roots.push(roaming.join("Codex"));
+    }
+    if let Some((family, _)) = target.app_id.as_deref().and_then(|id| id.split_once('!')) {
+        if let Some(local) = dirs::data_local_dir() {
+            roots.push(
+                local
+                    .join("Packages")
+                    .join(family)
+                    .join("LocalCache/Roaming/Codex"),
+            );
+        }
+    }
+    let mut dirs = Vec::new();
+    for root in roots {
+        push_unique_wide_path(&mut dirs, &root, false);
+        push_unique_wide_path(&mut dirs, &root.join("web/Codex"), false);
+    }
+    dirs
+}
+
+fn is_default_dir(path: &Path, defaults: &[Vec<u16>]) -> bool {
+    use std::path::{Component, Prefix};
+
+    let matches = |path: &Path| {
+        let wide = wide_normalized(path);
+        defaults.iter().any(|default| ordinal_eq(default, &wide))
+    };
+    // Resolve short paths and junctions without probing arbitrary UNC paths or
+    // resolving relative arguments against CC Switch's working directory.
+    matches(path)
+        || (path.is_absolute()
+            && matches!(path.components().next(), Some(Component::Prefix(p))
+                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+            && path.canonicalize().is_ok_and(|p| matches(&p)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Default,
+    Other,
+    Helper,
+    Unreadable,
+}
+
+fn codex_profile(args: &[String], defaults: &[Vec<u16>]) -> Profile {
+    let mut args = args.iter().skip(1);
+    let mut helper = false;
+    let mut explicit_profile = false;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let mut parts = arg.splitn(2, '=');
+        let name = parts.next().unwrap_or_default();
+        if name.eq_ignore_ascii_case("--type") {
+            helper = true;
+        } else if name.eq_ignore_ascii_case("--user-data-dir") {
+            let Some(dir) = parts.next().or_else(|| args.next().map(String::as_str)) else {
+                return Profile::Other;
+            };
+            let path = Path::new(dir.trim_end_matches(['/', '\\']));
+            if !is_default_dir(path, defaults) {
+                return Profile::Other;
+            }
+            explicit_profile = true;
+        }
+    }
+    // An environment-only override on a main process is invisible in argv.
+    if helper && !explicit_profile {
+        Profile::Helper
+    } else {
+        Profile::Default
+    }
+}
+
+fn creation_time(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<u64> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ok = unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
+    (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+// (PID, creation time) -> whether the helper belongs to the default profile.
+type HelperProfiles = HashMap<(u32, u64), bool>;
+
+#[derive(Default)]
+struct ProcessScan {
+    pids: Vec<u32>,
+    error: Option<String>,
+    parents: HashMap<u32, (u64, bool)>,
+    helpers: Vec<(u64, u32, u32)>,
+}
+
+impl ProcessScan {
+    fn is_running(&self) -> bool {
+        !self.pids.is_empty() || self.error.is_some()
+    }
+
+    fn into_pids(self) -> Result<Vec<u32>, String> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.pids),
+        }
+    }
+
+    fn record(&mut self, pid: u32, parent: u32, created: Option<u64>, profile: Profile) {
+        match profile {
+            Profile::Unreadable => {
+                self.error = Some(format!(
+                    "Cannot read the command line of Codex (PID {pid}) to verify its profile. \
+                     Close Codex manually or run Codex and CC Switch at the same privilege level."
+                ));
+            }
+            Profile::Helper => match created {
+                Some(time) => self.helpers.push((time, pid, parent)),
+                None => self.unknown_helper(pid),
+            },
+            Profile::Default | Profile::Other => {
+                let managed = profile == Profile::Default;
+                if managed {
+                    self.pids.push(pid);
+                }
+                if let Some(time) = created {
+                    self.parents.insert(pid, (time, managed));
+                }
+            }
+        }
+    }
+
+    fn unknown_helper(&mut self, pid: u32) {
+        self.error.get_or_insert_with(|| {
+            format!(
+                "Cannot verify which profile owns Codex helper PID {pid}. \
+                 Check it in Task Manager and close it manually before retrying."
+            )
+        });
+    }
+
+    fn resolve_helpers(&mut self, known: &mut HelperProfiles) {
+        // Toolhelp order is arbitrary. Resolve parents first, rejecting reused
+        // parent PIDs and remembering only the helpers still in this snapshot.
+        self.helpers.sort_unstable();
+        let previous = std::mem::take(known);
+        for (time, pid, parent) in std::mem::take(&mut self.helpers) {
+            let managed = previous.get(&(pid, time)).copied().or_else(|| {
+                let &(started, managed) = self.parents.get(&parent)?;
+                (started < time).then_some(managed)
+            });
+            if let Some(managed) = managed {
+                known.insert((pid, time), managed);
+                self.parents.insert(pid, (time, managed));
+                if managed {
+                    self.pids.push(pid);
+                }
+            } else {
+                self.unknown_helper(pid);
+            }
+        }
     }
 }
 
@@ -579,11 +765,13 @@ impl ProcessMatcher {
             executables,
             install_roots,
             extra_process_names: target.extra_process_names,
+            codex_data_dirs: matches!(app, AppType::Codex).then(|| default_codex_data_dirs(target)),
+            helper_profiles: target.helper_profiles.clone(),
             buffer: vec![0; 512],
         })
     }
 
-    fn image_matches(&mut self, handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    fn profile(&mut self, handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Profile> {
         use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
         use windows_sys::Win32::System::Threading::{
             QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -601,15 +789,35 @@ impl ProcessMatcher {
             };
             if ok != 0 {
                 let image = &self.buffer[..len as usize];
-                return self.image_slice_matches(image)
-                    && !process_args(handle).is_some_and(|args| args_run_node_script(&args));
+                return self
+                    .image_slice_matches(image)
+                    .then(|| self.args_profile(process_args(handle).as_deref()));
             }
             let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             if err == ERROR_INSUFFICIENT_BUFFER && self.buffer.len() < 32_768 {
                 self.buffer.resize(self.buffer.len() * 2, 0);
                 continue;
             }
-            return false;
+            return None;
+        }
+    }
+
+    fn args_profile(&self, args: Option<&[String]>) -> Profile {
+        match (args, &self.codex_data_dirs) {
+            (Some(args), _) if args_run_node_script(args) => Profile::Other,
+            (Some(args), Some(dirs)) => codex_profile(args, dirs),
+            (None, Some(_)) => Profile::Unreadable,
+            (_, None) => Profile::Default,
+        }
+    }
+
+    fn matches_handle(&mut self, pid: u32, handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        match self.profile(handle) {
+            Some(Profile::Default) => true,
+            Some(Profile::Helper) => creation_time(handle).is_some_and(|time| {
+                self.helper_profiles.lock_recover().get(&(pid, time)) == Some(&true)
+            }),
+            _ => false,
         }
     }
 
@@ -649,16 +857,40 @@ impl ProcessMatcher {
             return;
         };
         // Re-verify the image on the very handle we are about to terminate to defeat PID reuse.
-        if self.image_matches(handle.0) {
+        if self.matches_handle(pid, handle.0) {
             unsafe { TerminateProcess(handle.0, 1) };
         }
     }
-}
 
-impl ProcessTracker for ProcessMatcher {
-    type Pid = u32;
+    fn scan_pid(&mut self, scan: &mut ProcessScan, pid: u32, parent: u32) {
+        use windows_sys::Win32::Foundation::STILL_ACTIVE;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
 
-    fn matching_pids(&mut self) -> Result<Vec<u32>, String> {
+        let Some(handle) = OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid) else {
+            return;
+        };
+        let Some(profile) = self.profile(handle.0) else {
+            return;
+        };
+        // A process that exited between the snapshot and the command-line
+        // query no longer needs attention, even if its image is still readable.
+        let mut code = 0;
+        if profile == Profile::Unreadable
+            && unsafe { GetExitCodeProcess(handle.0, &mut code) } != 0
+            && code != STILL_ACTIVE as u32
+        {
+            return;
+        }
+        let created = self
+            .codex_data_dirs
+            .as_ref()
+            .and_then(|_| creation_time(handle.0));
+        scan.record(pid, parent, created, profile);
+    }
+
+    fn scan(&mut self) -> Result<ProcessScan, String> {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -677,20 +909,31 @@ impl ProcessTracker for ProcessMatcher {
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
 
-        let mut pids = Vec::new();
+        let mut scan = ProcessScan::default();
         if unsafe { Process32FirstW(snapshot, &mut entry) } == 0 {
-            return Ok(pids);
+            return Ok(scan);
         }
         loop {
             let pid = entry.th32ProcessID;
-            if pid != 0 && pid != current_pid && self.matches_pid(pid) {
-                pids.push(pid);
+            if pid != 0 && pid != current_pid {
+                self.scan_pid(&mut scan, pid, entry.th32ParentProcessID);
             }
             if unsafe { Process32NextW(snapshot, &mut entry) } == 0 {
                 break;
             }
         }
-        Ok(pids)
+        if self.codex_data_dirs.is_some() {
+            scan.resolve_helpers(&mut self.helper_profiles.lock_recover());
+        }
+        Ok(scan)
+    }
+}
+
+impl ProcessTracker for ProcessMatcher {
+    type Pid = u32;
+
+    fn matching_pids(&mut self) -> Result<Vec<u32>, String> {
+        self.scan()?.into_pids()
     }
 
     fn matches_pid(&mut self, pid: u32) -> bool {
@@ -698,7 +941,7 @@ impl ProcessTracker for ProcessMatcher {
         let Some(handle) = OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid) else {
             return false;
         };
-        self.image_matches(handle.0)
+        self.matches_handle(pid, handle.0)
     }
 
     fn is_main_process(&mut self, pid: u32) -> bool {
@@ -928,6 +1171,165 @@ mod tests {
             OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, std::process::id()).unwrap();
         let expected: Vec<String> = std::env::args().collect();
         assert_eq!(process_args(handle.0), Some(expected));
+    }
+
+    fn command_profile(matcher: &ProcessMatcher, command: &str) -> Profile {
+        let args = parse_command_line(&command.encode_utf16().collect::<Vec<_>>()).unwrap();
+        matcher.args_profile(Some(&args))
+    }
+
+    fn matches_command_line(matcher: &ProcessMatcher, command: &str) -> bool {
+        command_profile(matcher, command) == Profile::Default
+    }
+
+    #[test]
+    fn unreadable_codex_requires_confirmation_and_blocks_restart_before_close() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Codex.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        let mut scan = ProcessScan::default();
+        scan.record(42, 1, None, matcher.args_profile(None));
+        assert!(scan.is_running());
+        scan.record(43, 1, Some(1), Profile::Default);
+        let error = scan.into_pids().unwrap_err();
+        assert!(error.contains("command line"));
+        assert!(error.contains("PID 42"));
+        assert!(error.contains("privilege level"));
+    }
+
+    #[test]
+    fn codex_helpers_keep_their_parents_profile_after_exit() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Codex.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        let utility = command_profile(&matcher, "Codex.exe --type=utility");
+        let gpu = command_profile(&matcher, "Codex.exe --type=gpu-process");
+        let mut scan = ProcessScan::default();
+        scan.record(11, 10, Some(2), utility);
+        scan.record(21, 20, Some(3), gpu);
+        scan.record(12, 11, Some(4), gpu);
+        scan.record(20, 1, Some(1), Profile::Other);
+        scan.record(10, 1, Some(1), Profile::Default);
+        scan.resolve_helpers(&mut matcher.helper_profiles.lock_recover());
+        assert_eq!(scan.into_pids().unwrap(), [10, 11, 12]);
+
+        let restart = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        let mut scan = ProcessScan::default();
+        scan.record(21, 20, Some(3), gpu);
+        scan.record(11, 10, Some(2), utility);
+        scan.resolve_helpers(&mut restart.helper_profiles.lock_recover());
+        assert_eq!(scan.into_pids().unwrap(), [11]);
+    }
+
+    #[test]
+    fn unattributed_codex_helper_is_reported_even_if_pids_were_reused() {
+        let mut known = HelperProfiles::from([((11, 2), true)]);
+        let mut scan = ProcessScan::default();
+        scan.record(11, 10, Some(5), Profile::Helper);
+        scan.record(10, 1, Some(6), Profile::Default);
+        scan.resolve_helpers(&mut known);
+        assert!(known.is_empty());
+        assert!(scan.into_pids().unwrap_err().contains("PID 11"));
+
+        let mut scan = ProcessScan::default();
+        scan.record(12, 10, Some(7), Profile::Helper);
+        scan.resolve_helpers(&mut known);
+        assert!(scan.is_running());
+        assert!(scan.into_pids().unwrap_err().contains("Task Manager"));
+    }
+
+    #[test]
+    fn existing_codex_directory_alias_must_resolve_to_the_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Codex");
+        fs::create_dir_all(root.join("subdir")).unwrap();
+        let mut defaults = Vec::new();
+        push_unique_wide_path(&mut defaults, &root, false);
+        assert!(is_default_dir(&root.join(r"subdir\.."), &defaults));
+        assert!(!is_default_dir(&root.join("subdir"), &defaults));
+    }
+
+    #[test]
+    fn codex_matcher_excludes_independent_profiles_including_helpers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, dir) = package(tmp.path(), CODEX_FULL_NAME, "app/ChatGPT.exe");
+        let target = AppxPackage::parse(CODEX_FULL_NAME, dir)
+            .unwrap()
+            .target()
+            .unwrap();
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        for command in [
+            r#""C:\Program Files\Codex\ChatGPT.exe" --user-data-dir=D:\profile2"#,
+            r#"ChatGPT.exe --user-data-dir "D:\Other Account\数据""#,
+            r#"ChatGPT.exe --type=renderer --user-data-dir="D:\Other Account""#,
+            r#"ChatGPT.exe "--user-data-dir=D:\Other Account" --type=gpu-process"#,
+            r#"ChatGPT.exe --USER-DATA-DIR "D:\Other Account""#,
+            r#"ChatGPT.exe --user-data-dir="#,
+            r#"ChatGPT.exe --user-data-dir"#,
+        ] {
+            assert!(!matches_command_line(&matcher, command), "{command}");
+        }
+        let local = dirs::data_local_dir().unwrap();
+        let default =
+            local.join(r"Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Roaming\Codex\web\Codex");
+        let command = format!(
+            r#"ChatGPT.exe --type=renderer --user-data-dir="{}""#,
+            default.display()
+        );
+        assert!(matches_command_line(&matcher, &command));
+        assert!(!matches_command_line(
+            &matcher,
+            &command.replace("2p2nqsd0c76g0", "other")
+        ));
+        assert!(!matches_command_line(
+            &matcher,
+            &format!(r#"{command} --user-data-dir=D:\other"#)
+        ));
+    }
+
+    #[test]
+    fn codex_matcher_accepts_default_profile_but_not_node_scripts() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Codex.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Codex).unwrap();
+        assert!(matches_command_line(&matcher, "Codex.exe"));
+        assert!(matches_command_line(&matcher, "Codex.exe --hidden"));
+        assert!(matches_command_line(
+            &matcher,
+            r"Codex.exe -- --user-data-dir=D:\other"
+        ));
+        assert!(matches_command_line(
+            &matcher,
+            r#"Codex.exe --label="--user-data-dir=D:\other""#
+        ));
+        assert!(!matches_command_line(
+            &matcher,
+            r#"Codex.exe "C:\My App\worker.js""#
+        ));
+
+        let roaming = dirs::data_dir().unwrap().display().to_string();
+        for command in [
+            format!(r#"Codex.exe --user-data-dir "{roaming}\Codex""#),
+            format!(
+                r#"Codex.exe --type=crashpad-handler --user-data-dir="{roaming}/CODEX/web/Codex/""#
+            ),
+        ] {
+            assert!(matches_command_line(&matcher, &command), "{command}");
+        }
+        let custom = format!(r#"Codex.exe --user-data-dir="{roaming}\Codex\other""#);
+        assert!(!matches_command_line(&matcher, &custom));
+    }
+
+    #[test]
+    fn other_desktop_apps_still_allow_user_data_dirs_and_exclude_node_scripts() {
+        let target = Target::application(PathBuf::from(r"C:\Programs\Antigravity.exe"));
+        let matcher = ProcessMatcher::new(&target, &AppType::Agy).unwrap();
+        assert!(matches_command_line(
+            &matcher,
+            r#"Antigravity.exe --type=renderer --user-data-dir="D:\Other Account""#
+        ));
+        assert_eq!(matcher.args_profile(None), Profile::Default);
+        assert!(!matches_command_line(
+            &matcher,
+            "Antigravity.exe --expose-internals"
+        ));
     }
 
     #[test]
