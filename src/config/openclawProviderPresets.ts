@@ -151,6 +151,15 @@ const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
   },
   {
+    id: "kimi-k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
+  },
+  {
     id: "kimi-k3",
     name: "Kimi K3",
     contextWindow: 1048576,
@@ -161,6 +170,16 @@ const kimiModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 const kimiForCodingModels = (): NonNullable<
   OpenClawProviderConfig["models"]
 > => [
+  {
+    // 套餐里的 ID 没有 kimi- 前缀；各可用档位都是 1M（2026-12-29 核对）
+    id: "k3.2-flash",
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
+  },
   {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
@@ -760,7 +779,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -797,7 +815,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -832,7 +849,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -847,8 +863,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi-coding/kimi-for-coding" },
-      modelCatalog: { "kimi-coding/kimi-for-coding": { alias: "Kimi" } },
+      model: { primary: "kimi-coding/k3.2-flash" },
+      modelCatalog: { "kimi-coding/k3.2-flash": { alias: "Kimi" } },
     },
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
@@ -867,7 +883,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseUrl: {
         label: "Base URL",
@@ -882,8 +897,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "kimi-coding/kimi-for-coding" },
-      modelCatalog: { "kimi-coding/kimi-for-coding": { alias: "Kimi" } },
+      model: { primary: "kimi-coding/k3.2-flash" },
+      modelCatalog: { "kimi-coding/k3.2-flash": { alias: "Kimi" } },
     },
   },
 
@@ -1221,7 +1236,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
     // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
     // 未用真 Key 验证。窗口按中转口径封顶 272K

@@ -5877,3 +5877,43 @@ fn request_logs_show_codex_persistent_mode_for_disabled_effort() -> Result<(), A
     }
     Ok(())
 }
+
+#[test]
+fn raw_vendor_and_colon_pricing_matches_sql_and_catalog_with_normalized_fallback(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES
+            ('kimi/kimi-1218-preview', 'Kimi Raw', '9', '18', '0', '0'),
+            ('kimi-1218-preview', 'Kimi Base', '1', '2', '0', '0'),
+            ('qwen3:32b', 'Qwen3 32B', '3', '6', '0', '0'),
+            ('qwen3', 'Qwen3 Base', '0.5', '1', '0', '0')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+
+    for (model, expected) in [
+        ("kimi/kimi-1218-preview", Some("9")),
+        ("KIMI/KIMI-1218-PREVIEW", Some("9")),
+        ("kimi/kimi-1218-preview-high", Some("9")),
+        ("other/kimi-1218-preview", Some("1")),
+        ("qwen3:32b", Some("3")),
+        ("qwen3:32b-high", Some("3")),
+        ("qwen3:free", Some("0.5")),
+    ] {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        assert_eq!(sql.map(|row| row.0).as_deref(), expected, "{model}");
+    }
+    // 推理档位合并逻辑与直接查价语义保持一致
+    assert_eq!(
+        statistics_model(&conn, "kimi/kimi-1218-preview-high")?,
+        "kimi/kimi-1218-preview"
+    );
+    assert_eq!(statistics_model(&conn, "qwen3:32b-high")?, "qwen3:32b");
+    Ok(())
+}

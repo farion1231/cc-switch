@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI、Step Code 的全方位管理工具
+### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI、Step Code 的全方位管理工具
 
 **一键切换 API 供应商，统一管理 MCP、Skills 与提示词，不用再手改 JSON / TOML / YAML 配置文件。**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 唯一官方网站：**[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | 简体中文 | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [更新日志](CHANGELOG.md)
+[English](README.md) | 简体中文 | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [更新日志](CHANGELOG.md)
 
 **[下载安装](#下载安装) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [用户手册](docs/user-manual/zh/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>点击折叠</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-zh.png)](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-zh.png)](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch)
 
-Kimi K3.1 Pro 是 Moonshot AI 迄今最强的 3T 级开放权重模型，支持 100 万 Token 上下文。基于 Kimi K3，通过更大规模的后训练计算，K3.1 Pro 在编程、Agent 工作流、3D 创作和推理等方面实现持续提升。借助 CC Switch，你可以在各种 Agentic 工具中轻松配置并切换至 Kimi K3.1 Pro。
+Kimi K3.2 Flash 面向日常高频任务，主打快速响应与成本效率，支持 100 万 Token 上下文，并原生支持图片和视频输入。它在编程、推理和 Agent 任务中表现出色，适合批量处理和高频工作流，也适合并行执行子任务。借助 CC Switch，你可以方便地配置并切换 Kimi。
 
 主要进行编程工作？可以试试 **Kimi Code 订阅**（[中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)），或通过 Kimi 开放平台使用 **API**（[中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)）。
 
@@ -100,8 +100,8 @@ Claude Code / Codex / Gemini 官方渠道低至 3.8 / 0.2 / 0.9 折，充值更�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>感谢 WahoAI 赞助本项目！换渠道，不换 API Key。在 WahoAI 模型市场，你可以对比同一模型在不同渠道的价格、成功率和首字延迟，再把 Claude Code、Codex 或 Gemini CLI 的配置一键导入 CC Switch。通过 <a href="https://www.wahoai.com/s/2">CC Switch 专属链接</a>注册，个人账户首充 9 折，充值页自动填码。活动截至 2027 年 1 月 27 日 17:29（北京时间）。</td>
+<td width="180"><a href="https://www.wahoai.com/s/3"><img src="assets/partners/logos/wahoai-zh.gif" alt="WahoAI" width="150"></a></td>
+<td>感谢 WahoAI 赞助本项目！<strong>100 万 Token，换个渠道能省多少？</strong>　🎁 <strong><a href="https://www.wahoai.com/s/3">注册 WahoAI，个人首充享 9 折</a></strong><br>在 WahoAI 模型市场搜一下你常用的模型，把各渠道的输入、输出和缓存单价与官方价逐项对照。再看看首字延迟和成功率，挑一条价格合适、响应也快的渠道。<br><strong>换渠道，不换 API Key。</strong>调试代码选「低延迟优先」，给整个仓库补测试选「低价优先」。Claude Code、Codex 和 Gemini CLI 的配置都能一键导入 CC Switch。每次请求走了哪条渠道、花了多少钱，随时可查。<br>新用户通过上方链接注册，首充时自动填入优惠码。每人限一次，2027 年 1 月 27 日 17:29（北京时间）截止。</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code、Codex、Gemini CLI 等 AI 编程工具各有各的配置格式。�
 
 **CC Switch** 把这些工作集中到一个桌面应用里：选一个预设、填入 Key，一键即可切换。切换时只替换地址、Key、模型这几项连接信息，你自己加的插件、Hook、MCP 和注释都原样保留。
 
-- **一个应用，二十个工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI、Step Code
+- **一个应用，二十个工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI、Step Code
 - **告别手动编辑** — 90+ 供应商预设，包括 AWS Bedrock、NVIDIA NIM 和社区中转服务
 - **直连、路由、聚合，按需选择** — 直连是工具直接连供应商；路由经本机转发，能转换接口格式、自动故障转移，让 Claude Code 用 GPT、Codex 用 Claude；聚合把多家供应商的模型放进 Claude Code、Claude Desktop、Codex 或 Antigravity 的同一个模型列表，选哪个模型，请求就发给哪一家
 - **MCP、Skills 与提示词集中管理** — MCP 和 Skills 添加一次，按工具勾选同步；提示词按工具分别维护
@@ -336,7 +336,7 @@ paru -S cc-switch-bin
 - **Skills**：点击侧栏的“Skills” →“发现技能” → 搜索 skills.sh 或浏览 GitHub 仓库 → 一键安装到支持的工具
 - **项目**：先在「设置 → 通用」里打开“显示项目切换”，然后在 Claude Code、Claude Desktop 或 Codex 页面，打开顶部的项目切换器 →“新建项目”，把当前配置保存下来，之后从切换器里选择即可整套切换
 - **会话**：点击侧栏的“会话” → 浏览、搜索会话历史，打开阅读页，或恢复各工具的会话
-- **授权中心**：点击侧栏的“授权中心”，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder 等账号登录，把订阅当作供应商使用。Kimi Code 支持同时保存多个官方账号，每个账号使用独立凭据和原生供应商，首个登录沿用 Kimi 原生默认凭据槽位，在此添加、重新登录和退出账号。仍在原生配置中的 Kimi 官方 OAuth 节点在供应商页受到保护；原生节点被移除后，可以删除留下的档案。
+- **授权中心**：点击侧栏的“授权中心”，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、WorkBuddy Code、Qoder 等账号登录，把订阅当作供应商使用。Kimi Code 支持同时保存多个官方账号，每个账号使用独立凭据和原生供应商，首个登录沿用 Kimi 原生默认凭据槽位，在此添加、重新登录和退出账号。仍在原生配置中的 Kimi 官方 OAuth 节点在供应商页受到保护；原生节点被移除后，可以删除留下的档案。
 
 > **注意**：首次启动时，CC Switch 会自动把 Claude Code、Codex、Gemini CLI、Grok Build、Antigravity 的现有配置导入为名为 `default` 的供应商，并为这几个工具和 Claude Desktop 添加官方供应商，原有配置不会丢失。
 
@@ -366,7 +366,7 @@ paru -S cc-switch-bin
 | Oh My Pi                                                 | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | AGENTS.md                        |  ✓   |    ✓     |
 | [GitHub Copilot CLI](docs/copilot-cli-integration-zh.md) | 共存 / 打开终端 |    –     |  –   | 添加 |  ✓  |   ✓    | copilot-instructions.md          |  ✓   |    ✓     |
 | WorkBuddy                                                | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | MEMORY.md                        |  ✓   |    ✓     |
-| CodeBuddy CLI                                            | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | CODEBUDDY.md                     |  ✓   |    ✓     |
+| WorkBuddy Code                                            | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | CODEBUDDY.md                     |  ✓   |    ✓     |
 | ZCode                                                    | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | AGENTS.md                        |  ✓   |    ✓     |
 | Qoder CLI                                                | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | AGENTS.md                        |  ✓   |    ✓     |
 | [Step Code](docs/step-code-integration-zh.md)            | 共存            |    –     |  –   | 添加 |  ✓  |   ✓    | AGENTS.md                        |  ✓   |    ✓     |
@@ -384,7 +384,7 @@ paru -S cc-switch-bin
 - **90+ 供应商预设** — 选择预设、填入 Key 即可添加，也可以创建自定义配置。添加面板支持按中文名和域名搜索，同一家的不同套餐和地区合并成一行
 - **只改关键字段** — 切换时只替换请求地址、Key、模型等连接信息，插件、Hook、MCP、你自己加的设置和注释都原样保留；编辑器底部显示切换后配置文件的样子，CC Switch 第一次改写配置文件前会自动备份原文件
 - **项目** — 把 Claude Code 或 Codex 当前的供应商、MCP、Skills 和提示词文件保存为一个项目（Claude Desktop 只保存供应商），之后在页面顶部的项目切换器或托盘里一键整套切换；切到其他项目时，当前状态会自动存回原项目。项目切换器默认隐藏，在「设置 → 通用」里打开“显示项目切换”
-- **授权中心（Beta）** — 在侧栏的「授权中心」里登录多个 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder 账号，以及 DeepSeek Harness 的官方登录（单账号），把订阅当作供应商使用（在 Claude Code、Claude Desktop、Codex 中跨客户端使用的订阅卡如 Copilot、Codex OAuth、xAI OAuth 需要在路由模式下使用）。在官方客户端以外使用订阅可能违反厂商的服务条款，请自行评估风险
+- **授权中心（Beta）** — 在侧栏的「授权中心」里登录多个 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、WorkBuddy Code、Qoder 账号，以及 DeepSeek Harness 的官方登录（单账号），把订阅当作供应商使用（在 Claude Code、Claude Desktop、Codex 中跨客户端使用的订阅卡如 Copilot、Codex OAuth、xAI OAuth 需要在路由模式下使用）。在官方客户端以外使用订阅可能违反厂商的服务条款，请自行评估风险
 - **Claude Desktop 接入第三方** — 可以直连 Anthropic 兼容端点；非 Claude 模型选“模型映射”，经本地路由把 Sonnet、Opus、Haiku 等档位映射到供应商的实际模型
 - **通用供应商** — 一份配置同步到 Claude Code、Codex 和 Gemini CLI
 - 一键切换、系统托盘快速切换（切换式工具切换供应商，共存式工具添加供应商）、拖拽排序、导入导出
@@ -440,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch 支持哪些 AI 工具？</strong></summary>
 
-CC Switch 支持二十个工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**、**Step Code**。每个工具都有专属的供应商预设和配置管理，各自支持哪些功能见[各工具支持的功能](#各工具支持的功能)。
+CC Switch 支持二十个工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**WorkBuddy Code**、**ZCode**、**Qoder CLI**、**Step Code**。每个工具都有专属的供应商预设和配置管理，各自支持哪些功能见[各工具支持的功能](#各工具支持的功能)。
 
 </details>
 

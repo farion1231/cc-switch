@@ -17,6 +17,7 @@ import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -388,6 +389,7 @@ export function WorkBuddyProviderForm({
       });
   }, [apiKey, baseUrl, t]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
@@ -595,7 +597,10 @@ export function WorkBuddyProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                hint={t("workbuddy.form.apiKeyHint")}
+                placeholder={{
+                  official: t("codebuddy.apiKeyPlaceholder"),
+                  thirdParty: t("codebuddy.apiKeyPlaceholder"),
+                }}
               />
 
               <EndpointField
@@ -604,7 +609,7 @@ export function WorkBuddyProviderForm({
                 value={config.url}
                 onChange={(url) => update({ ...config, url })}
                 placeholder="https://api.example.com/v1/chat/completions"
-                hint={t("workbuddy.form.urlHint")}
+                help={t("workbuddy.form.urlHint")}
                 error={errorFor("workbuddy-url")}
                 showManageButton={false}
               />
@@ -717,6 +722,9 @@ export function WorkBuddyProviderForm({
                                 onChange={(event) =>
                                   updateModel(index, { id: event.target.value })
                                 }
+                                {...typedModelId((id) =>
+                                  fillModelMetadataFor(id),
+                                )}
                                 placeholder="model-id"
                                 aria-label={t("opencode.modelId")}
                                 aria-required

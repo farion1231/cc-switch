@@ -18,6 +18,7 @@
     <string>ko</string>
     <string>ru</string>
     <string>tr</string>
+    <string>pt-BR</string>
   </array>
 
   <!-- 注册 ccswitch:// 自定义 URL 协议，用于深链接导入 -->

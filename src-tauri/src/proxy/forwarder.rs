@@ -450,10 +450,10 @@ impl RequestForwarder {
         }
         let language = crate::tray::tray_language();
         let placeholders = super::privacy_filter::Placeholders::for_language(&language);
-        let count = super::privacy_filter::redact_request_body(
+        let count = super::privacy_filter::redact_request_body_with_config(
             body,
             placeholders,
-            self.privacy_filter.filter_tool_results,
+            &self.privacy_filter,
         );
         if count > 0 {
             log::info!(
@@ -1067,9 +1067,18 @@ impl RequestForwarder {
                             "[{app_type_str}] [RECT-030] provider={} 拒绝了压缩请求，去掉 tool_choice 后重试一次",
                             provider.id
                         );
+                        // 后续密文整流要沿用这次的摘要请求。若从原始 compaction_trigger
+                        // 重新改写，转发时会再次补上已被拒绝的 tool_choice: "none"。
+                        let replay = provider_body.get().map_err(replay_error)?;
+                        *replay = retry_body;
                         let mut retry_codex_upstream_format = None;
                         match self
-                            .forward(&attempt, retry_body, None, &mut retry_codex_upstream_format)
+                            .forward(
+                                &attempt,
+                                replay.clone(),
+                                None,
+                                &mut retry_codex_upstream_format,
+                            )
                             .await
                         {
                             Ok(forwarded) => {

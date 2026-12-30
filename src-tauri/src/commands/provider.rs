@@ -942,6 +942,15 @@ async fn query_provider_usage_inner(
                     .await
                     .map_err(|e| format!("Failed to query balance: {e}"));
             }
+            // MiniMax 按量 Key 没有套餐，余额要用另填的 Admin Key 查
+            crate::services::coding_plan::CodingPlanOutcome::MiniMaxPayg(_) => {
+                return crate::services::balance::query_minimax_balance(
+                    &base_url,
+                    usage_script.and_then(|s| s.access_token.as_deref()),
+                )
+                .await
+                .map_err(|e| format!("Failed to query balance: {e}"));
+            }
         };
 
         // 将 SubscriptionQuota 转换为 UsageResult
@@ -1019,6 +1028,16 @@ async fn query_provider_usage_inner(
     if template_type == TEMPLATE_TYPE_BALANCE {
         // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
         let (base_url, api_key) = resolve_native_credentials(&app_type, provider);
+
+        // MiniMax 的余额接口不收推理 Key，用另填的 Admin Key
+        if crate::services::balance::is_minimax(&base_url) {
+            return crate::services::balance::query_minimax_balance(
+                &base_url,
+                usage_script.and_then(|s| s.access_token.as_deref()),
+            )
+            .await
+            .map_err(|e| format!("Failed to query balance: {e}"));
+        }
 
         return crate::services::balance::get_balance(&base_url, &api_key)
             .await

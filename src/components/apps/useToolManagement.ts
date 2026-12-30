@@ -231,7 +231,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   mimocode: "MiMoCode",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy CLI",
+  codebuddy: "WorkBuddy Code",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
   step: "Step Code",

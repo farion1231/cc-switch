@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code için Hepsi Bir Arada Yönetici
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI ve Step Code için Hepsi Bir Arada Yönetici
 
 **API sağlayıcılarını tek tıkla değiştirin; MCP, Skills ve Prompts'u tek yerden yönetin — JSON / TOML / YAML yapılandırma dosyalarını elle düzenlemeye son.**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 Tek Resmi Web Sitesi: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Değişiklik Günlüğü](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [Değişiklik Günlüğü](CHANGELOG.md)
 
 **[İndir](#kurulum) · [Hızlı Başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [SSS](#sss) · [Kullanım Kılavuzu](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Daraltmak için tıklayın</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro, Moonshot AI'ın bugüne kadarki en yetenekli 3T sınıfı açık ağırlıklı modelidir ve 1 milyon token bağlam penceresine sahiptir. Kimi K3 üzerine, belirgin biçimde daha büyük bir son-eğitim hesaplama bütçesiyle inşa edilen model; kodlama, ajan iş akışları, 3D oluşturma ve akıl yürütme alanlarında tutarlı kazanımlar sunar. CC Switch ile ajan araçları genelinde Kimi K3.1 Pro'yu yapılandırmak ve ona geçmek çok kolaydır.
+Kimi K3.2 Flash, hızlı ve uygun maliyetli günlük işler için tasarlanmıştır; 1 milyon token bağlam penceresine sahiptir ve görüntü ile video girdilerini yerel olarak destekler. Kodlama, akıl yürütme ve ajan görevlerinde güçlü performans sunar; yüksek hacimli iş akışları ve ajanların paralel çalıştırılması için çok uygundur. CC Switch ile ajan araçları genelinde Kimi'yi yapılandırmak ve ona geçmek çok kolaydır.
 
 Bir **Kimi Code planı** deneyin ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) veya Kimi Açık Platformu üzerinden **API**'yi kullanın ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,8 +100,8 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! <strong>Bir milyon token'da ne kadar tasarruf edebilirsiniz?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Kaydolun, ilk yüklemenizde %10 indirim kazanın</a></strong><br>Modelinizi WahoAI'de arayın. Girdi, çıktı ve önbellek fiyatlarını resmî fiyatlarla karşılaştırın; kanal seçmeden önce ilk token süresine ve başarı oranlarına bakın.<br><strong>Kanalı değiştirin, API anahtarınız aynı kalsın.</strong> Claude Code, Codex veya Gemini CLI ayarlarınızı tek tıkla CC Switch'e aktarın. Hata ayıklarken hıza, tüm depoya test eklerken maliyete öncelik verin. Her isteğin ücretini kullanım geçmişinizde görebilirsiniz.<br>Yalnızca yeni kişisel hesaplar için geçerlidir. Yukarıdaki bağlantıdan kaydolun, kodunuz yükleme sayfasında otomatik girilsin. Kişi başı bir kez. 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code, Codex ve Gemini CLI gibi yapay zeka kodlama araçlarının her biri
 
 **CC Switch** bunların hepsini tek bir masaüstü uygulamasında toplar: bir hazır ayar seçin, anahtarınızı girin ve tek tıkla geçin. Geçiş yalnızca bağlantı ayrıntılarını — uç nokta, anahtar ve model — değiştirir; böylece eklentileriniz, hook'larınız, MCP'leriniz ve kendi eklediğiniz yorumlar olduğu gibi kalır.
 
-- **Tek Uygulama, Yirmi Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code
+- **Tek Uygulama, Yirmi Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI ve Step Code
 - **Elle Düzenlemeye Son** — AWS Bedrock, NVIDIA NIM ve topluluk aktarma hizmetleri dahil 90'dan fazla sağlayıcı hazır ayarı
 - **Doğrudan, Yönlendirme veya Birleştirme — Seçim Sizin** — Doğrudan, aracı doğrudan sağlayıcıya bağlar; Yönlendirme, istekleri makineniz üzerinden iletir, API biçimlerini dönüştürür ve otomatik yük devri yapar; böylece Claude Code'da GPT'yi, Codex'te Claude'u kullanabilirsiniz; Birleştirme ise birden fazla sağlayıcının modellerini Claude Code, Claude Desktop, Codex veya Antigravity'de tek bir model listesine koyar ve her istek seçtiğiniz modelin sağlayıcısına gider
 - **Merkezi MCP, Skills ve İstemler** — MCP sunucularını ve Skills'i bir kez ekleyin, ardından hangi araçlarla eşitleneceğini seçin; istemler her araç için ayrı ayrı tutulur
@@ -336,7 +336,7 @@ En son Linux derlemesini [Releases](../../releases) sayfasından indirin:
 - **Skills**: Kenar çubuğunda "Skills"e tıklayın → "Becerileri Keşfedin" → skills.sh'de arama yapın veya GitHub depolarına göz atın → Desteklenen araçlara tek tıkla kurun
 - **Projeler**: Önce "Ayarlar → Genel"de "Proje değiştiriciyi göster"i açın, ardından Claude Code, Claude Desktop veya Codex sayfasında üstteki proje değiştiriciyi açın → Mevcut yapılandırmayı kaydetmek için "Yeni proje"; daha sonra tüm kurulumu bir anda değiştirmek için değiştiriciden seçin
 - **Oturumlar**: Kenar çubuğunda "Oturumlar"a tıklayın → Konuşma geçmişine göz atın ve arayın, okuma görünümünü açın veya her aracın oturumlarını geri yükleyin
-- **Hesaplar**: Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy ve Qoder hesaplarındaki oturumları yönetmek ve aboneliklerinizi sağlayıcı olarak kullanmak için kenar çubuğunda "Hesaplar"a tıklayın. Kimi Code, her biri ayrı kimlik bilgilerine ve yerel bir sağlayıcıya sahip birden fazla resmi hesabı destekler; ilk giriş Kimi'nin yerel varsayılan kimlik bilgisi yuvasını kullanır. Oturum açma, yeniden kimlik doğrulama ve oturum kapatmayı buradan yönetin. Yerel yapılandırmada hâlâ bulunan resmi Kimi OAuth düğümleri sağlayıcı sayfasında korunur; kayıtlı profiller, yerel düğümleri kaldırıldıktan sonra silinebilir.
+- **Hesaplar**: Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, WorkBuddy Code ve Qoder hesaplarındaki oturumları yönetmek ve aboneliklerinizi sağlayıcı olarak kullanmak için kenar çubuğunda "Hesaplar"a tıklayın. Kimi Code, her biri ayrı kimlik bilgilerine ve yerel bir sağlayıcıya sahip birden fazla resmi hesabı destekler; ilk giriş Kimi'nin yerel varsayılan kimlik bilgisi yuvasını kullanır. Oturum açma, yeniden kimlik doğrulama ve oturum kapatmayı buradan yönetin. Yerel yapılandırmada hâlâ bulunan resmi Kimi OAuth düğümleri sağlayıcı sayfasında korunur; kayıtlı profiller, yerel düğümleri kaldırıldıktan sonra silinebilir.
 
 > **Not**: İlk açılışta CC Switch, mevcut Claude Code, Codex, Gemini CLI, Grok Build ve Antigravity yapılandırmanızı `default` adlı bir sağlayıcı olarak otomatik içe aktarır ve bu araçların ile Claude Desktop'ın her biri için bir resmi sağlayıcı ekler; böylece yapılandırdığınız hiçbir şey kaybolmaz.
 
@@ -366,7 +366,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 | Oh My Pi | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | GitHub Copilot CLI | Birlikte / Terminal aç | – | – | Ekle | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
 | WorkBuddy | Birlikte | – | – | Ekle | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | Birlikte | – | – | Ekle | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| WorkBuddy Code | Birlikte | – | – | Ekle | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Step Code | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
@@ -384,7 +384,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 - **90'dan fazla sağlayıcı hazır ayarı** — Bir hazır ayar seçip anahtarınızı girerek sağlayıcı ekleyin veya özel bir yapılandırma oluşturun. Ekleme paneli ad (Çince adlar dahil) ve alan adına göre aramaya izin verir; bir sağlayıcının farklı planları ve bölgeleri tek satırda birleştirilir
 - **Yalnızca anahtar alanlar** — Geçiş yalnızca uç nokta, anahtar ve model gibi bağlantı ayrıntılarını değiştirir; eklentiler, hook'lar, MCP, kendi eklediğiniz ayarlar ve yorumlar olduğu gibi kalır. Düzenleyici, geçişten sonra yapılandırma dosyasının nasıl görüneceğini gösterir ve CC Switch her yapılandırma dosyasını ilk kez yeniden yazmadan önce otomatik yedekler
 - **Projeler** — Claude Code'un veya Codex'in mevcut sağlayıcı, MCP, Skills ve istem dosyalarını bir proje olarak kaydedin (Claude Desktop için yalnızca sağlayıcı kaydedilir), ardından sayfanın üstündeki proje değiştiriciden veya tepsiden tüm kurulumu tek tıkla değiştirin; başka bir projeye geçtiğinizde mevcut durum otomatik olarak önceki projeye geri kaydedilir. Proje değiştirici varsayılan olarak gizlidir; "Ayarlar → Genel"de "Proje değiştiriciyi göster"i açın
-- **Hesaplar (Beta)** — Kenar çubuğundaki "Hesaplar"da birden fazla Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy ve Qoder hesabında ve DeepSeek Harness resmî hesabında (tek hesap) oturum açın ve bu abonelikleri sağlayıcı olarak kullanın (Claude Code, Claude Desktop ve Codex'te ters vekil olarak kullanılan Copilot, Codex OAuth ve xAI OAuth kartları Yönlendirme modunda kullanılmalıdır). Bir aboneliği resmi istemci dışında kullanmak sağlayıcının hizmet şartlarını ihlal edebilir; riski kendiniz değerlendirin
+- **Hesaplar (Beta)** — Kenar çubuğundaki "Hesaplar"da birden fazla Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, WorkBuddy Code ve Qoder hesabında ve DeepSeek Harness resmî hesabında (tek hesap) oturum açın ve bu abonelikleri sağlayıcı olarak kullanın (Claude Code, Claude Desktop ve Codex'te ters vekil olarak kullanılan Copilot, Codex OAuth ve xAI OAuth kartları Yönlendirme modunda kullanılmalıdır). Bir aboneliği resmi istemci dışında kullanmak sağlayıcının hizmet şartlarını ihlal edebilir; riski kendiniz değerlendirin
 - **Claude Desktop için üçüncü taraf sağlayıcılar** — Anthropic uyumlu uç noktalara doğrudan bağlanın; Claude olmayan modeller için "Model Eşleme"yi seçerek Sonnet, Opus ve Haiku gibi katmanları yerel yönlendirme üzerinden sağlayıcının gerçek modellerine eşleyin
 - **Evrensel sağlayıcılar** — Tek bir yapılandırma Claude Code, Codex ve Gemini CLI ile eşitlenir
 - Tek tıkla geçiş, sistem tepsisinden hızlı geçiş (geçiş modundaki araçlar sağlayıcı değiştirir, birlikte yaşama modundaki araçlar sağlayıcı ekler), sürükle-bırak sıralama, içe/dışa aktarma
@@ -440,7 +440,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 <details>
 <summary><strong>CC Switch hangi yapay zeka araçlarını destekliyor?</strong></summary>
 
-CC Switch yirmi aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
+CC Switch yirmi aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **WorkBuddy Code**, **ZCode**, **Qoder CLI**, **Step Code**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
 
 </details>
 

@@ -5,7 +5,7 @@ import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { AppId } from "@/lib/api/types";
 import type { Provider, UsageResult, SessionMeta } from "@/types";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { extractErrorMessage } from "@/utils/errorUtils";
 export { useSettingsQuery } from "./settings";
 
@@ -253,7 +253,7 @@ export const useUsageQuery = (
       : 5 * 60 * 1000; // 默认 5 分钟
 
   const query = useQuery<UsageResult>({
-    queryKey: usageKeys.script(providerId, appId),
+    queryKey: providerUsageKeys.script(providerId, appId),
     queryFn: async () => usageApi.query(providerId, appId),
     enabled: enabled && !!providerId,
     refetchInterval:

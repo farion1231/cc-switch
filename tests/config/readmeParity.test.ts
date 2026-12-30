@@ -15,6 +15,7 @@ const READMES = [
   ["README_TR.md", "Türkçe"],
   ["README_RU.md", "Русский"],
   ["README_DE.md", "Deutsch"],
+  ["README_BR.md", "Português-BR"],
 ] as const;
 
 // 简体中文版面向大陆读者，赞助商表有地区版本（国内活动页、中文横幅），

@@ -693,7 +693,7 @@ export function GrokBuildProviderForm({
                     >
                       {t("grokBuild.desktopSync.description", {
                         defaultValue:
-                          "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。桌面端的请求连同 Key 都会经过 Grok Build 的服务器，Plus 套餐不能用。之后你在桌面端里自己加的 Key，可能在下次切换时被替换。不打开时，只切换 Grok Build CLI。",
+                          "切换到这张卡时，把地址和 API Key 也写进桌面端，重启桌面端后生效。请求连同 Key 会经过 Grok Build 的服务器；你在桌面端里自己加的 Key 可能被替换。Plus 套餐不能用。",
                       })}
                     </p>
                     {!desktopSyncSupported && (
@@ -734,7 +734,7 @@ export function GrokBuildProviderForm({
             <p className="text-xs text-fg-2">
               {t("grokBuild.keyFieldsHint", {
                 defaultValue:
-                  "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
+                  "默认模型和它的模型表随供应商切换；其余是全局设置，保存后对所有供应商生效。",
               })}
             </p>
             <JsonEditor

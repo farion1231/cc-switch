@@ -1226,20 +1226,52 @@ pub async fn set_optimizer_config(
 pub async fn get_privacy_filter_config(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<crate::proxy::types::PrivacyFilterConfig, AppError> {
-    state.db.get_privacy_filter_config()
+    let mut config = state.db.get_privacy_filter_config()?;
+    crate::proxy::privacy_filter::normalize_config(&mut config);
+    Ok(config)
 }
 
 #[tauri::command]
 pub async fn set_privacy_filter_config(
     state: tauri::State<'_, crate::AppState>,
-    config: crate::proxy::types::PrivacyFilterConfig,
+    mut config: crate::proxy::types::PrivacyFilterConfig,
 ) -> Result<bool, String> {
+    crate::proxy::privacy_filter::normalize_config(&mut config);
+    let errors = crate::proxy::privacy_filter::validate_config(&config);
+    if let Some(first) = errors.first() {
+        return Err(format!("{}: {}", first.rule_id, first.message));
+    }
     state.db.set_privacy_filter_config(&config)?;
     if config.enabled {
-        // 规则编译有一次性耗时，开关打开时在后台预热，不压到第一个请求上
-        std::thread::spawn(crate::proxy::privacy_filter::warm_up);
+        // 规则编译有一次性耗时，仅在总开关开启时后台预热，不压到第一个请求上
+        std::thread::spawn(move || {
+            crate::proxy::privacy_filter::warm_up_with_config(config);
+        });
     }
     Ok(true)
+}
+
+#[tauri::command]
+pub async fn get_privacy_filter_builtin_rules(
+) -> Result<Vec<crate::proxy::types::PrivacyBuiltinRuleInfo>, String> {
+    tokio::task::spawn_blocking(crate::proxy::privacy_filter::builtin_rules)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn preview_privacy_filter(
+    config: crate::proxy::types::PrivacyFilterConfig,
+    sample_text: String,
+    language: Option<String>,
+) -> Result<crate::proxy::types::PrivacyFilterPreviewResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let lang = language.unwrap_or_else(crate::tray::tray_language);
+        let placeholders = crate::proxy::privacy_filter::Placeholders::for_language(&lang);
+        crate::proxy::privacy_filter::preview(&config, &sample_text, placeholders)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

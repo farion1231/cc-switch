@@ -734,6 +734,18 @@ pub(crate) fn chat_completion_body(body: &Value) -> Cow<'_, Value> {
     }
 }
 
+/// 请求只要 1 个 token 时（Claude Code 的 `/model` 切换前检查），Copilot 的 Chat 接口会回
+/// HTTP 200 加 `choices: []`。补成「到达长度上限、没有正文」，否则客户端收到 422、模型切不过去
+/// （#1678）。别的请求回空 `choices` 仍然报错，客户端才会重试（#4962）。
+pub(crate) fn fill_empty_single_token_choices(body: Value) -> Value {
+    let mut body = unwrap_chat_completion_envelope(body);
+    if body.get("choices") == Some(&json!([])) {
+        body["choices"] =
+            json!([{"message": {"role": "assistant", "content": null}, "finish_reason": "length"}]);
+    }
+    body
+}
+
 /// OpenAI 响应 → Anthropic 响应
 pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let body = unwrap_chat_completion_envelope(body);

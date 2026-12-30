@@ -84,6 +84,10 @@ describe("Kimi For Coding presets", () => {
       const preset = openclawProviderPresets.find((item) => item.name === name);
       expect(preset?.settingsConfig.models).toEqual([
         expect.objectContaining({
+          id: "k3.2-flash",
+          contextWindow: 1048576,
+        }),
+        expect.objectContaining({
           id: "kimi-for-coding",
           contextWindow: 1048576,
         }),

@@ -91,8 +91,6 @@ export interface ProviderSection {
   key: string;
   title?: string;
   help?: { title: string; body: string };
-  /** 标题后面一句常驻的灰字说明（DSH：Web 和 Desktop 共用这份列表） */
-  note?: string;
   emptyText?: string;
   items: { provider: Provider; presentation: CardPresentation }[];
 }
@@ -1022,7 +1020,7 @@ function codebuddyOfficialItem(
               onClick: () => {},
               disabledReason: t("codebuddy.official.removeHint", {
                 defaultValue:
-                  "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+                  "WorkBuddy Code 同时只能登录一个账号，添加另一张官方卡即可切换",
               }),
             },
           ],
@@ -1041,7 +1039,7 @@ function codebuddyOfficialItem(
     });
   } else if (state.status === "error") {
     disabledReason = t("authCenter.codebuddy.statusLoadFailed", {
-      defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+      defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
     });
   } else if (!account) {
     disabledReason = t("codebuddy.official.accountRemoved", {
@@ -1719,7 +1717,6 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
                 app: t(`apps.${app}`),
               }),
       },
-      note: app === "dsh" ? t("dsh.sharedProvidersNote") : undefined,
       emptyText: t("providerCard.section.addedEmpty"),
       items: [...official, ...added],
     },

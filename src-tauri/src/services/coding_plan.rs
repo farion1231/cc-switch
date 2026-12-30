@@ -203,12 +203,14 @@ fn expired_key_error(error: String) -> SubscriptionQuota {
 pub(crate) enum CodingPlanOutcome {
     Quota(SubscriptionQuota),
     ZhipuNoPlan(SubscriptionQuota),
+    /// MiniMax 按量付费 Key：没有套餐额度可查，调用方改查余额。
+    MiniMaxPayg(SubscriptionQuota),
 }
 
 impl CodingPlanOutcome {
     pub(crate) fn into_quota(self) -> SubscriptionQuota {
         match self {
-            Self::Quota(quota) | Self::ZhipuNoPlan(quota) => quota,
+            Self::Quota(quota) | Self::ZhipuNoPlan(quota) | Self::MiniMaxPayg(quota) => quota,
         }
     }
 }
@@ -283,8 +285,19 @@ pub(crate) async fn query_kimi_at(
         }
     }
 
-    // 总体用量（周限额）
-    if let Some(usage) = body.get("usage") {
+    // 总体用量（周限额）。Kimi 2026-12-23 起新老套餐都取消了周额度，但为兼容旧客户端仍返回
+    // 顶层 `usage`（实测是剩余 100/100 加每周重置时间，#11112）。实际生效的窗口以 `usages`
+    // 为准：里面列了别的窗口却没有 `limit_7d`，就没有周额度；没有 `usages` 的旧响应照旧读。
+    let has_window = |field: &str| {
+        body.get("usages")
+            .and_then(|usages| usages.get(field))
+            .is_some_and(|entry| entry.is_object())
+    };
+    let weekly_removed = !has_window("limit_7d")
+        && ["limit_5h", "limit_month_total", "limit_month_code"]
+            .into_iter()
+            .any(has_window);
+    if let Some(usage) = body.get("usage").filter(|_| !weekly_removed) {
         let limit = usage.get("limit").and_then(parse_f64).unwrap_or(1.0);
         let remaining = usage.get("remaining").and_then(parse_f64).unwrap_or(0.0);
         let resets_at = usage.get("resetTime").and_then(extract_reset_time);
@@ -573,6 +586,13 @@ fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
 }
 
 // ── MiniMax ─────────────────────────────────────────────────
+
+/// MiniMax 按量付费 Key（`sk-api-`，套餐 Key 是 `sk-cp-`）。按量 Key 查套餐额度接口也返回
+/// 成功 + 剩余 100%，窗口起点就是查询那一刻（2026-12-29 国际站实测），响应里没有「无套餐」
+/// 标记，只能查之前按前缀分开。与前端 `isMinimaxPaygKey` 一致。
+fn is_minimax_payg_key(api_key: &str) -> bool {
+    api_key.trim().starts_with("sk-api-")
+}
 
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
@@ -2048,7 +2068,7 @@ pub async fn get_coding_plan_quota(
     .map(CodingPlanOutcome::into_quota)
 }
 
-/// 同 [`get_coding_plan_quota`]，但把「智谱账户没有 Coding Plan」单独返回，
+/// 同 [`get_coding_plan_quota`]，但把「没有套餐的智谱账户」和「MiniMax 按量 Key」单独返回，
 /// 供用量查询入口改查余额。
 pub(crate) async fn query_coding_plan(
     base_url: &str,
@@ -2103,6 +2123,16 @@ pub(crate) async fn query_coding_plan(
     // 与 balance::get_balance 一致：给出明确错误，避免 footer 显示无信息的失败
     if api_key.trim().is_empty() {
         return Ok(Quota(coding_plan_not_found("API key is empty")));
+    }
+
+    if matches!(
+        provider,
+        CodingPlanProvider::MiniMaxCn | CodingPlanProvider::MiniMaxEn
+    ) && is_minimax_payg_key(api_key)
+    {
+        return Ok(CodingPlanOutcome::MiniMaxPayg(coding_plan_not_found(
+            "MiniMax pay-as-you-go keys have no plan quota",
+        )));
     }
 
     let quota = match provider {
@@ -2172,6 +2202,53 @@ mod tests {
             assert_eq!(tier.name, name);
             assert!((tier.utilization - used).abs() < 1e-9);
             assert_eq!(tier.resets_at.as_deref(), Some(reset));
+        }
+    }
+
+    /// 取消周额度后的真实响应：顶层 `usage` 还在，`usages` 里已没有 `limit_7d`（#11112）。
+    #[tokio::test]
+    async fn kimi_leftover_weekly_counter_is_ignored_once_usages_drops_it() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "usage": {"limit": "100", "remaining": "100",
+                "resetTime": "2030-01-05T03:34:42.542350Z"},
+            "limits": [{
+                "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                "detail": {"limit": "100", "remaining": "100",
+                    "resetTime": "2030-01-01T05:00:00Z"}
+            }],
+            "usages": {
+                "limit_5h": {"used_ratio": 0.001, "reset_time": "2030-01-01T05:00:00Z"},
+                "limit_month_total": {"used_ratio": 0.81, "reset_time": "2030-02-01T00:00:00Z"},
+                "limit_month_code": {"used_ratio": 0.72, "reset_time": "2030-02-01T00:00:00Z"}
+            }
+        });
+        let (base, handle) = spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+        let quota = query_kimi_at(&base, "test-key").await.unwrap();
+        handle.join().unwrap();
+
+        let names: Vec<_> = quota.tiers.iter().map(|tier| tier.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [TIER_FIVE_HOUR, "kimi_monthly_total", "kimi_monthly_code"]
+        );
+    }
+
+    #[tokio::test]
+    async fn kimi_weekly_counter_is_kept_without_usable_usages() {
+        ensure_no_proxy_for_loopback();
+        for usages in [json!(null), json!({}), json!({"limit_5h": null})] {
+            let body = json!({
+                "usage": {"limit": "100", "remaining": "100"},
+                "usages": usages
+            });
+            let (base, handle) =
+                spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+            let quota = query_kimi_at(&base, "test-key").await.unwrap();
+            handle.join().unwrap();
+
+            assert_eq!(quota.tiers.len(), 1, "{body}");
+            assert_eq!(quota.tiers[0].name, TIER_WEEKLY_LIMIT);
         }
     }
 
@@ -3265,6 +3342,23 @@ mod tests {
 
     // ── MiniMax ──
 
+    #[tokio::test]
+    async fn minimax_payg_key_skips_the_plan_query() {
+        for url in [
+            "https://api.minimax.io/anthropic",
+            "https://api.minimax.cn/v1",
+            "https://api.minimaxi.com/v1",
+        ] {
+            let outcome =
+                super::query_coding_plan(url, " sk-api-test", None, None, None, None, None)
+                    .await
+                    .unwrap();
+            assert!(matches!(outcome, CodingPlanOutcome::MiniMaxPayg(_)));
+        }
+        assert!(!super::is_minimax_payg_key("sk-cp-test"));
+        assert!(!super::is_minimax_payg_key("eyJhbGciOi"));
+    }
+
     #[test]
     fn minimax_general_two_tiers_from_remaining_percent() {
         // 主路径:general 桶 5h 剩 98% / weekly 剩 95% → 已用 2% / 5%
@@ -3988,7 +4082,7 @@ mod tests {
                 assert!(!quota.success);
                 assert!(quota.error.unwrap().contains("coding plan"));
             }
-            CodingPlanOutcome::Quota(_) => panic!("无套餐应单独返回"),
+            _ => panic!("无套餐应单独返回"),
         }
 
         for body in [

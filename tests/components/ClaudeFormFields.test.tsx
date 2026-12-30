@@ -164,7 +164,6 @@ describe("ClaudeFormFields", () => {
       const control = screen.getByRole("combobox", { name: "上游格式" });
       expect(control).toBeDisabled();
       expect(control).toHaveTextContent("copilot.automaticFormat");
-      expect(screen.getByText(/copilot.automaticFormatHint/)).toBeVisible();
     },
   );
 

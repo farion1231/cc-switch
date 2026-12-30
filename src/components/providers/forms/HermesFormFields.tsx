@@ -39,6 +39,7 @@ import {
 import type { ProviderCategory } from "@/types";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { hermesPresetModelSources } from "@/config/presetModelMetadata";
 import { fillHermesModel, metadataFilledAnything } from "./modelMetadataFill";
 
@@ -205,20 +206,22 @@ export function HermesFormFields({
     onModelsChange(next);
   };
 
-  // 选中拉取到的模型：改 ID，再补上它已知的上下文长度。
+  // 选中拉取到的模型、或手打完模型 ID 后，补上它已知的上下文长度。
   // 补全可能晚到，要用最新的列表和回调提交。
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: hermesPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  const handleSelectFetchedModel = (index: number, id: string) => {
+  const changeModelId = (index: number, id: string) =>
     commitModels(
       modelsRef.current.map((model, i) =>
         i === index ? { ...model, id } : model,
       ),
     );
+  const fillModelMetadataFor = (index: number, id: string) => {
     // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
     const rowKey = modelKeysRef.current[index];
     fillModelMetadata(id, (metadata) => {
@@ -322,7 +325,7 @@ export function HermesFormFields({
         {models.length === 0 ? (
           <p className="text-sm text-fg-2 py-2">
             {t("hermes.form.noModels", {
-              defaultValue: "暂无模型配置。切换到此供应商时将无默认模型。",
+              defaultValue: "暂无模型配置。设为默认时不会更新默认模型。",
             })}
           </p>
         ) : (
@@ -368,9 +371,10 @@ export function HermesFormFields({
                       <ImeSafeInput
                         id={idField}
                         value={model.id}
-                        onValueChange={(value) =>
-                          handleModelChange(index, "id", value)
-                        }
+                        onValueChange={(value) => changeModelId(index, value)}
+                        {...typedModelId((id) =>
+                          fillModelMetadataFor(index, id),
+                        )}
                         placeholder={t("hermes.form.modelIdPlaceholder", {
                           defaultValue: "anthropic/claude-opus-5",
                         })}
@@ -383,7 +387,10 @@ export function HermesFormFields({
                       {fetchedModels.length > 0 && (
                         <ModelDropdown
                           models={fetchedModels}
-                          onSelect={(id) => handleSelectFetchedModel(index, id)}
+                          onSelect={(id) => {
+                            changeModelId(index, id);
+                            fillModelMetadataFor(index, id);
+                          }}
                         />
                       )}
                     </div>
@@ -490,8 +497,7 @@ export function HermesFormFields({
 
         <p className="text-xs text-fg-2">
           {t("hermes.form.modelsHint", {
-            defaultValue:
-              "启用为当前供应商时，第一个模型会设为 Hermes 默认模型。",
+            defaultValue: "设为默认后，第一个模型就是 Hermes 的默认模型。",
           })}
         </p>
       </div>
@@ -519,13 +525,10 @@ export function HermesFormFields({
               Number.isFinite(n) && n >= 0 ? n : undefined,
             );
           }}
-          placeholder="0.5"
-        />
-        <p className="text-xs text-fg-2">
-          {t("hermes.form.rateLimitDelayHint", {
-            defaultValue: "连续请求间的最小间隔秒数（可选）。留空表示无限制。",
+          placeholder={t("hermes.form.rateLimitDelayPlaceholder", {
+            defaultValue: "留空不限制",
           })}
-        </p>
+        />
       </div>
     </>
   );

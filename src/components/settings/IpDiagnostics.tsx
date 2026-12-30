@@ -26,9 +26,11 @@ export function IpDiagnostics() {
   const url = route === "saved" ? (savedUrl ?? "") : customUrl;
 
   return (
-    <SettingsBlock title={t(key("title"))}>
+    <SettingsBlock
+      title={t(key("title"))}
+      help={{ title: t(key("title")), body: t(key("scope")) }}
+    >
       <div className="space-y-4 rounded-panel border border-border bg-surface p-5">
-        <p className="text-sm text-fg-2">{t(key("scope"))}</p>
         <SettingsRow
           className="p-0"
           label={t(key("route"))}

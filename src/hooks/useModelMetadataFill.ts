@@ -27,7 +27,8 @@ import { useLatestRef } from "./useLatestRef";
 const FILLED_TOAST_ID = "model-metadata-filled";
 
 /**
- * 表单从拉取列表里选中模型后，调 `fill(modelId, apply)` 补这一行空着的参数。
+ * 表单从拉取列表里选中模型、或手打完模型 ID（见 `useTypedModelId`）后，调
+ * `fill(modelId, apply)` 补这一行空着的参数。
  *
  * `apply(metadata)` 把参数补进当时仍是这个模型的那一行并提交，返回是否真的改动
  * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的目录数据），

@@ -165,9 +165,11 @@ pub async fn get_proxy_stack(
 #[tauri::command]
 pub async fn restart_codex_app_server_daemon(
 ) -> Result<crate::services::provider::codex_client_catalog::RestartOutcome, String> {
-    crate::services::provider::codex_direct::off_runtime(
-        crate::services::provider::codex_client_catalog::restart_daemon,
-    )
+    crate::services::provider::codex_direct::off_runtime(|| {
+        crate::services::provider::codex_client_catalog::restart_daemon(
+            &crate::live::engine::DeviceStore::for_device(),
+        )
+    })
     .await
     .map_err(|error| error.to_string())?
 }

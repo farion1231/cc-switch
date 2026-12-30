@@ -44,6 +44,8 @@ export interface ManagedAuthAccount {
   github_domain: string;
   /** Codex-only: the account lacks identity or workspace metadata required for binding. */
   reauth_required?: boolean;
+  /** Codex-only: set when several accounts share this email, to tell their workspaces apart. */
+  workspace_name?: string | null;
   /** xAI-only: the refresh credential is invalid and the account is unusable. */
   requires_reauth: boolean;
   /** WorkBuddy-only: the plaintext account type from the desktop sign-in. */

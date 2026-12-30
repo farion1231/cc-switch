@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
@@ -433,7 +434,7 @@ export function OpenCodeFormFields({
     });
   };
 
-  // 选中拉取到的模型时补上它已知的 limit 和模态（只补空着的）。
+  // 选中拉取到的模型、或手打完模型 ID 时，补上它已知的 limit 和模态（只补空着的）。
   // 补全可能晚到，要用最新的列表和回调提交。
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
@@ -502,6 +503,7 @@ export function OpenCodeFormFields({
       }
     }
     commitModels(newModels);
+    fillModelMetadataFor(newKey);
     // Update expanded set if this model was expanded
     if (expandedModels.has(oldKey)) {
       setExpandedModels((prev) => {
@@ -831,18 +833,22 @@ export function OpenCodeFormFields({
       {/* Extra Options Editor */}
       <div className="space-y-2 border-l border-border pl-3">
         <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
+          <div className="flex items-center gap-1">
             <FormLabel>
               {t("opencode.extraOptions", {
                 defaultValue: "Extra SDK Options",
               })}
             </FormLabel>
-            <p className="text-xs text-fg-2">
+            <HelpTip
+              title={t("opencode.extraOptions", {
+                defaultValue: "Extra SDK Options",
+              })}
+            >
               {t("opencode.extraOptionsHint", {
                 defaultValue:
-                  "Advanced SDK options not exposed by the structured fields.",
+                  "Such as timeout or setCacheKey. Values are parsed into numbers, booleans and so on.",
               })}
-            </p>
+            </HelpTip>
           </div>
           <Button
             type="button"
@@ -999,7 +1005,6 @@ export function OpenCodeFormFields({
                         onSelect={(id) => {
                           if (isModelIdTaken(id)) return;
                           handleModelIdChange(key, id);
-                          fillModelMetadataFor(id);
                         }}
                       />
                     )}
