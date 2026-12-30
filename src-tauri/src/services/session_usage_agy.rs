@@ -71,6 +71,31 @@ fn sync_agy_usage_from_files_with_cursors(
     if files.is_empty() {
         return Ok(result);
     }
+    let opaque_sessions: HashSet<String> = if cursors.values().any(|c| {
+        c.parser_state
+            .as_deref()
+            .is_some_and(|s| s.starts_with("v7:"))
+    }) {
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT session_id, model FROM proxy_request_logs
+             WHERE data_source='agy_session' AND session_id IS NOT NULL
+               AND (model LIKE 'cv-%' OR model LIKE 'MODEL_PLACEHOLDER_M%')",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut sessions = HashSet::new();
+        for row in rows {
+            let (session_id, model) = row?;
+            if is_opaque_model_slug(&model) {
+                sessions.insert(session_id);
+            }
+        }
+        sessions
+    } else {
+        HashSet::new()
+    };
     for (session_id, path) in files {
         result.files_scanned += 1;
         let cursor_key = format!("agy:{}", path.to_string_lossy());
@@ -86,14 +111,21 @@ fn sync_agy_usage_from_files_with_cursors(
         };
         let modified = metadata_modified_nanos(&metadata);
         let size = metadata.len() as i64;
-        // Revisit unchanged transcripts once to recover usage their export does not carry
-        // and resolve opaque model slugs (`cv-*` / `MODEL_PLACEHOLDER_M*`) via the native DB.
+        // Revisit unchanged v7 transcripts only when they still hold opaque model slugs
+        // (`cv-*` / `MODEL_PLACEHOLDER_M*`), so ordinary sessions keep their v7 cursor and
+        // historical costs do not get recalculated under newer pricing tables on upgrade.
         let native_state = native_models::native_state_fingerprint(&path);
         let parser_state = format!("v8:{native_state}");
         if cursor.is_some_and(|c| {
             c.last_modified == modified
                 && c.last_byte_offset == Some(size)
-                && c.parser_state.as_deref() == Some(parser_state.as_str())
+                && (c.parser_state.as_deref() == Some(parser_state.as_str())
+                    || (c
+                        .parser_state
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("v7:"))
+                        == Some(native_state.as_str())
+                        && !opaque_sessions.contains(&session_id)))
         }) {
             continue;
         }
@@ -970,9 +1002,9 @@ mod tests {
             assert_eq!(get(2), filled);
             let kept = get(4);
             assert_eq!((kept.1, kept.2, kept.3, kept.4), (7, 3, 0, 0));
-            // A cursor written by the previous parser must not hide the history.
+            // A cursor written by a pre-v7 parser must not hide the history.
             conn.execute_batch(
-                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');
+                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v6:');
                  DELETE FROM proxy_request_logs WHERE request_id='agy:history:1';
                  DELETE FROM session_usage_dedup WHERE request_id='agy:history:1';",
             )
@@ -2309,6 +2341,169 @@ mod tests {
         assert_eq!(
             c2.parse::<rust_decimal::Decimal>().unwrap(),
             "3".parse::<rust_decimal::Decimal>().unwrap()
+        );
+    }
+
+    #[test]
+    fn v7_cursor_preserves_normal_session_costs_across_price_changes() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&convs).unwrap();
+
+        let normal_logs = dir.path().join("brain/normal-flash/.system_generated/logs");
+        let placeholder_logs = dir
+            .path()
+            .join("brain/placeholder-sess/.system_generated/logs");
+        std::fs::create_dir_all(&normal_logs).unwrap();
+        std::fs::create_dir_all(&placeholder_logs).unwrap();
+
+        let normal_transcript = normal_logs.join("transcript_full.jsonl");
+        std::fs::write(
+            &normal_transcript,
+            format!(
+                "{}\n",
+                json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-12-30T10:00:00Z",
+                    "model": "gemini-3.8-flash-high",
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 0
+                })
+            ),
+        )
+        .unwrap();
+
+        let placeholder_transcript = placeholder_logs.join("transcript_full.jsonl");
+        std::fs::write(
+            &placeholder_transcript,
+            format!(
+                "{}\n",
+                json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-12-30T10:05:00Z",
+                    "model": "MODEL_PLACEHOLDER_M525",
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 0
+                })
+            ),
+        )
+        .unwrap();
+
+        let normal_native = native_models::write_test_database(
+            &convs.join("normal-flash.db"),
+            &[(1, 0, "gemini-3.8-flash")],
+        );
+        native_models::set_test_generation(
+            &normal_native,
+            0,
+            "gemini-3.8-flash",
+            &native_models::test_timing(500, 1000),
+        );
+        drop(normal_native);
+
+        let placeholder_native = native_models::write_test_database(
+            &convs.join("placeholder-sess.db"),
+            &[(1, 0, "gemini-4-hydrogen")],
+        );
+        native_models::set_test_generation(
+            &placeholder_native,
+            0,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        drop(placeholder_native);
+
+        let db = Database::memory().unwrap();
+        let files = || {
+            vec![
+                ("normal-flash".into(), normal_transcript.clone()),
+                ("placeholder-sess".into(), placeholder_transcript.clone()),
+            ]
+        };
+        let query_row = |request_id: &str| -> (String, String, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [request_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Initial sync imports both sessions at the intro price (0.75 / 1M for 3.8 Flash).
+        let initial = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!(
+            (initial.files_scanned, initial.imported, initial.skipped),
+            (2, 2, 0)
+        );
+        assert_eq!(
+            query_row("agy:normal-flash:1")
+                .2
+                .parse::<rust_decimal::Decimal>()
+                .unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
+        );
+
+        // 2. Simulate upgrading from a v7 release after pricing increases (0.75 -> 1.50):
+        //    normal-flash holds an ordinary model; placeholder-sess still holds an unresolved slug.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "UPDATE model_pricing
+                 SET input_cost_per_million='1.50',
+                     output_cost_per_million='7.50',
+                     cache_read_cost_per_million='0.15'
+                 WHERE model_id='gemini-3.8-flash';
+                 UPDATE proxy_request_logs
+                 SET model='MODEL_PLACEHOLDER_M525',
+                     request_model='MODEL_PLACEHOLDER_M525',
+                     input_cost_usd='0', output_cost_usd='0',
+                     cache_read_cost_usd='0', total_cost_usd='0'
+                 WHERE request_id='agy:placeholder-sess:1';
+                 UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');",
+            )
+            .unwrap();
+        }
+
+        // 3. Upgrade sync skips the ordinary v7 session (keeping 0.75) and heals only the opaque one.
+        let upgraded = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!(
+            (upgraded.files_scanned, upgraded.imported, upgraded.skipped),
+            (2, 1, 0)
+        );
+        let (nm, _, nc) = query_row("agy:normal-flash:1");
+        assert_eq!(nm, "gemini-3.8-flash-high");
+        assert_eq!(
+            nc.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (pm, pr, pc) = query_row("agy:placeholder-sess:1");
+        assert_eq!(pm, "gemini-4-hydrogen-high");
+        assert_eq!(pr, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            pc.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+
+        // 4. Steady-state sync skips both sessions without altering historical costs.
+        let steady = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((steady.imported, steady.skipped), (0, 0));
+        assert_eq!(
+            query_row("agy:normal-flash:1")
+                .2
+                .parse::<rust_decimal::Decimal>()
+                .unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
         );
     }
 }
