@@ -74,7 +74,8 @@ vi.mock("@/lib/query/usage", async () => {
   };
 });
 
-vi.mock("@/components/usage/UsageHero", () => ({
+vi.mock("@/components/usage/UsageHero", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/usage/UsageHero")>()),
   UsageHero: (props: unknown) => {
     usageHeroMock(props);
     return <div data-testid="usage-hero" />;

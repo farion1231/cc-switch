@@ -12,7 +12,6 @@ import {
   YAxis,
 } from "recharts";
 import { useUsageTrends } from "@/lib/query/usage";
-import { Notice } from "@/components/ui/notice";
 import { Loader2 } from "lucide-react";
 import {
   fmtInt,
@@ -22,7 +21,7 @@ import {
   resolveTrendChartType,
 } from "./format";
 import { resolveUsageRange } from "@/lib/usageRange";
-import type { UsageRangeSelection } from "@/types/usage";
+import type { UsageRangeSelection, UsageSummary } from "@/types/usage";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
 import type { UsageMetric } from "./rememberedChoice";
@@ -35,8 +34,8 @@ interface UsageTrendChartProps {
   providerName?: string;
   model?: string;
   refreshIntervalMs: number;
-  /** 保留期外的单日，在当前筛选范围内有用量汇总。 */
-  hasArchivedSummary?: boolean;
+  /** 可能已归档的整天，沿用指标条当前筛选下的汇总。 */
+  rollup?: { pending: boolean; summary?: UsageSummary };
   /** 嵌在热力图折叠抽屉里时收紧外边距，避免与外层卡片留白叠加 */
   embedded?: boolean;
 }
@@ -291,19 +290,18 @@ export function UsageTrendChart({
   providerName,
   model,
   refreshIntervalMs,
-  hasArchivedSummary = false,
+  rollup,
   embedded = false,
 }: UsageTrendChartProps) {
   const { t, i18n } = useTranslation();
   const { money, moneyTick, rate } = useMoneyFormat();
-  // 柱形图 / 曲线面积图在用量「设置」里选
   const { data: settings } = useSettingsQuery();
-  const chartType = resolveTrendChartType(settings?.usageDisplay);
   const { startDate, endDate } = resolveUsageRange(range);
   const {
     data: trends,
     isLoading,
     isPlaceholderData,
+    isError,
   } = useUsageTrends(
     range,
     { appType, providerName, model },
@@ -313,15 +311,27 @@ export function UsageTrendChart({
   );
 
   const durationSeconds = Math.max(endDate - startDate, 0);
-  const isHourly = durationSeconds <= 24 * 60 * 60;
-  // 小时查询只读明细，归档后会补出整天的零值。不能用切换筛选时的上一份数据判断。
-  const dailyOnly =
-    hasArchivedSummary &&
-    isHourly &&
-    !isPlaceholderData &&
-    trends !== undefined &&
-    trends.length > 0 &&
-    trends.every((point) => point.requestCount === 0);
+  const hourlyQuery = durationSeconds <= 24 * 60 * 60;
+  const waiting =
+    isLoading ||
+    (hourlyQuery && rollup && (isPlaceholderData || rollup.pending));
+  // 汇总包含明细和日归档。只有完整的小时序列仍少于同一筛选的汇总时，
+  // 才改画一根日柱，避免漏掉与新导入明细共存的旧请求。日汇总已含明细，不再相加。
+  const daily =
+    !waiting &&
+    !isError &&
+    hourlyQuery &&
+    rollup?.summary &&
+    trends?.length === Math.ceil(durationSeconds / 3600) &&
+    rollup.summary.totalRequests >
+      trends.reduce((sum, row) => sum + row.requestCount, 0)
+      ? rollup.summary
+      : undefined;
+  const isHourly = hourlyQuery && !daily;
+  // 单个汇总值没有曲线可连，按天画一根柱子。其他范围仍遵循显示设置。
+  const chartType = daily
+    ? "bar"
+    : resolveTrendChartType(settings?.usageDisplay);
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const dateLocale = getLocaleFromLanguage(language);
   const tokenTickFormatter = useMemo(
@@ -329,16 +339,23 @@ export function UsageTrendChart({
     [dateLocale],
   );
 
-  const chartData = useMemo(
-    () =>
-      buildUsageTrendChartData(trends, {
-        isHourly,
-        dateLocale,
-        startDate,
-        endDate,
-      }),
-    [trends, isHourly, dateLocale, startDate, endDate],
-  );
+  const chartData = useMemo(() => {
+    const rows = daily
+      ? [
+          {
+            ...daily,
+            date: new Date(startDate * 1000).toISOString(),
+            requestCount: daily.totalRequests,
+          },
+        ]
+      : trends;
+    return buildUsageTrendChartData(rows, {
+      isHourly,
+      dateLocale,
+      startDate,
+      endDate,
+    });
+  }, [daily, trends, isHourly, dateLocale, startDate, endDate]);
 
   // 单指标：图只画指标条选中的那一个，单 Y 轴，标题和 tooltip 跟着走。
   const metricLabel = {
@@ -410,24 +427,21 @@ export function UsageTrendChart({
         id={titleId}
         className="m-0 min-h-7 whitespace-nowrap text-caption font-semibold leading-7 text-fg-2"
       >
-        {t("usage.trend.titleMetric", {
-          metric: metricLabel,
-          granularity: isHourly
-            ? t("usage.trend.hourly")
-            : t("usage.trend.daily"),
-        })}
+        {waiting && rollup
+          ? metricLabel
+          : t("usage.trend.titleMetric", {
+              metric: metricLabel,
+              granularity: isHourly
+                ? t("usage.trend.hourly")
+                : t("usage.trend.daily"),
+            })}
       </h2>
 
-      <div
-        ref={chartBoxRef}
-        className={dailyOnly ? "mb-1.5 mt-1 w-full" : "mt-1 h-[132px] w-full"}
-      >
-        {isLoading ? (
+      <div ref={chartBoxRef} className="mt-1 h-[132px] w-full">
+        {waiting ? (
           <div className="flex h-full items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-fg-3" />
           </div>
-        ) : dailyOnly ? (
-          <Notice title={t("usage.heatmap.archivedTitle")} />
         ) : (
           <Chart
             width={chartWidth}
