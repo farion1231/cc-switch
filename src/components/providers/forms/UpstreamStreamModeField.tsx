@@ -37,8 +37,7 @@ interface UpstreamStreamModeFieldProps {
 }
 
 /**
- * 本地路由发给上游时用不用流式（Claude Code / Codex / Grok Build / Claude Desktop
- * 表单共用）。后端见 `proxy/upstream_stream_mode.rs`：只改发给上游的那一项，
+ * 本地路由发给上游时用不用流式。后端见 `proxy/upstream_stream_mode.rs`：只改发给上游的那一项，
  * 返回时还原成客户端要的形态。
  */
 export function UpstreamStreamModeField({

@@ -21,6 +21,7 @@ export type ToolVersions = Awaited<
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
+  getGrokBuildDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
   getOpencodeDesktopStatus: vi.fn(),
   getInstallManagerAvailability: vi.fn().mockResolvedValue({}),
@@ -47,14 +48,25 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   settings: {} as {
     visibleApps?: Record<string, boolean>;
+    managedApps?: string[];
     appOrder?: string[];
     preferredTerminal?: string;
   },
+  setAppManaged: vi.fn(async (_app: string, _managed: boolean) => ({
+    changed: true,
+    exitedRouteMode: false,
+  })),
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
   agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  grokBuildDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -210,16 +222,17 @@ export function rowApps(region: string) {
   );
 }
 
-/** 行尾「⋯」菜单（卸载在里面）。 */
-export function rowMenu(name: string) {
-  return card(name).getByRole("button", { name: "appPage.moreActions" });
+export function rowDisclosure(name: string) {
+  return card(name).getByRole("button", { name });
 }
 
 export async function openUninstall(name: string) {
   const user = userEvent.setup();
-  await user.click(rowMenu(name));
+  const trigger = rowDisclosure(name);
+  if (trigger.getAttribute("aria-expanded") === "false")
+    await user.click(trigger);
   await user.click(
-    await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
+    await card(name).findByRole("button", { name: "settings.toolUninstall" }),
   );
 }
 
@@ -317,6 +330,12 @@ beforeEach(() => {
     version: null,
     installPath: null,
   };
+  mocks.grokBuildDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+  };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",
@@ -325,6 +344,9 @@ beforeEach(() => {
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);
+  mocks.getGrokBuildDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.grokBuildDesktopStatus);
   mocks.getDshDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.dshDesktopStatus);

@@ -103,6 +103,24 @@ describe("Pi provider presets", () => {
     expect(windows).toEqual([1048576, 1048576]);
   });
 
+  // 套餐的 Anthropic 接口不理会 budget_tokens，只认 output_config.effort
+  it.each(["Kimi For Coding", "Kimi For Coding Global"])(
+    "sends K3.2 Flash effort levels instead of token budgets on %s",
+    (name) => {
+      const flash = piProviderPresets
+        .find((preset) => preset.name === name)
+        ?.settingsConfig.models.find((model) => model.id === "k3.2-flash");
+
+      expect(flash?.compat).toEqual({ forceAdaptiveThinking: true });
+      expect(flash?.thinkingLevelMap).toMatchObject({
+        off: null,
+        low: "low",
+        high: "high",
+        max: "max",
+      });
+    },
+  );
+
   it("uses Pi's 272K context value for every GPT-5.6 Sol preset", () => {
     const models = piProviderPresets.flatMap((preset) =>
       preset.settingsConfig.models.filter(

@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -303,14 +304,14 @@ export function ZCodeFormFields({
       <div className="rounded-md border border-border-default bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
         {t("zcode.activationHint", {
           defaultValue:
-            "ZCode keeps all providers live at once. After saving, switch to this provider inside ZCode's provider picker to actually use it.",
+            "After saving, select this provider in ZCode's provider picker for it to take effect.",
         })}
       </div>
 
       {/* Provider Kind Selector */}
       <div className="space-y-2">
         <FormLabel htmlFor="zcode-kind">
-          {t("zcode.kind", { defaultValue: "Provider Kind" })}
+          {t("zcode.kind", { defaultValue: "API Format" })}
         </FormLabel>
         <Select value={kind} onValueChange={onKindChange}>
           <SelectTrigger id="zcode-kind">
@@ -328,18 +329,12 @@ export function ZCodeFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.kindHint", {
-            defaultValue:
-              "Select the API protocol this provider speaks (Anthropic, OpenAI, or OpenAI-Compatible).",
-          })}
-        </p>
       </div>
 
       {/* Provider display name (optional) */}
       <div className="space-y-2">
         <FormLabel htmlFor="zcode-name">
-          {t("zcode.providerName", { defaultValue: "Provider Name" })}
+          {t("zcode.providerName", { defaultValue: "Name shown in ZCode" })}
         </FormLabel>
         <Input
           id="zcode-name"
@@ -349,12 +344,6 @@ export function ZCodeFormFields({
             defaultValue: "My Provider",
           })}
         />
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.providerNameHint", {
-            defaultValue:
-              "Optional display name stored in provider_config.json. Defaults to the provider key if left empty.",
-          })}
-        </p>
       </div>
 
       {/* API Key */}
@@ -403,7 +392,17 @@ export function ZCodeFormFields({
       {/* Models Editor */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <FormLabel>{t("zcode.models", { defaultValue: "Models" })}</FormLabel>
+          <div className="flex items-center gap-1">
+            <FormLabel>
+              {t("zcode.models", { defaultValue: "Models" })}
+            </FormLabel>
+            <HelpTip title={t("zcode.models", { defaultValue: "Models" })}>
+              {t("zcode.modelsHint", {
+                defaultValue:
+                  "Model ID is the model name sent to the API. Leave the token limits blank to use ZCode's recommended values.",
+              })}
+            </HelpTip>
+          </div>
           <div className="flex gap-1">
             <FetchedModelPicker
               models={fetchedModels}
@@ -522,12 +521,6 @@ export function ZCodeFormFields({
                           />
                         </div>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        {t("zcode.modelLimitsHint", {
-                          defaultValue:
-                            "Leave blank to use ZCode's recommended values.",
-                        })}
-                      </p>
                     </div>
                   </div>
                 )}
@@ -535,12 +528,6 @@ export function ZCodeFormFields({
             ))}
           </div>
         )}
-
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.modelsHint", {
-            defaultValue: "Model ID is the model name sent in API requests.",
-          })}
-        </p>
       </div>
     </>
   );

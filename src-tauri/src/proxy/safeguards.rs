@@ -36,7 +36,10 @@ use crate::proxy::forwarder::headers::{
     apply_local_proxy_header_overrides, build_native_claude_provider_headers,
     NativeClaudeHeaderParams,
 };
-use crate::proxy::forwarder::opencode::{conversation_fingerprint, native_session_header};
+use crate::proxy::forwarder::opencode::{
+    conversation_fingerprint, fill_command_code_session, is_command_code_upstream,
+    native_session_header, pick_gateway_session,
+};
 use crate::proxy::forwarder::request_body::{
     apply_local_proxy_body_overrides, prepare_upstream_request_body,
 };
@@ -182,10 +185,10 @@ pub fn extract_request_with_options(
     {
         if privacy_filter.enabled {
             let mut filtered = body.clone();
-            privacy_filter::redact_request_body(
+            privacy_filter::redact_request_body_with_config(
                 &mut filtered,
                 privacy_filter::placeholders_for_current_language(),
-                privacy_filter.filter_tool_results,
+                privacy_filter,
             );
             conversation_fingerprint(&filtered)
         } else {
@@ -733,6 +736,17 @@ fn classifier_request_headers(
             .and_then(|meta| meta.local_proxy_request_overrides.as_ref()),
         false,
     );
+    let command_code_session = is_command_code_upstream(upstream_host.as_deref())
+        .then(|| {
+            pick_gateway_session(
+                native_session_header(&request.client_headers),
+                request.client_session_id.as_deref(),
+                request.opencode_fingerprint.as_deref(),
+                "ccsw-safeguards-classifier",
+            )
+        })
+        .flatten();
+    fill_command_code_session(&mut headers, command_code_session);
     headers
 }
 
@@ -2400,6 +2414,50 @@ mod tests {
     }
 
     #[test]
+    fn classifier_adds_command_code_session_header() {
+        let provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://commandcode.ai/provider" } }),
+            None,
+        );
+        let auth_headers = vec![(
+            http::HeaderName::from_static("x-api-key"),
+            http::HeaderValue::from_static("provider-key"),
+        )];
+        let request = request_with_headers(Default::default());
+
+        let headers = classifier_request_headers(
+            &provider,
+            "https://commandcode.ai/provider/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        let session = headers
+            .get("commandcode-session-id")
+            .and_then(|value| value.to_str().ok())
+            .expect("command code session");
+        assert!(session.starts_with("ccsw-") && session.len() > 5);
+
+        let mut with_client_session = request.clone();
+        with_client_session.client_session_id = Some("client-session".to_string());
+        let headers = classifier_request_headers(
+            &provider,
+            "https://commandcode.ai/provider/v1/messages",
+            "anthropic",
+            &with_client_session,
+            &auth_headers,
+        );
+        assert_eq!(
+            headers
+                .get("commandcode-session-id")
+                .and_then(|value| value.to_str().ok()),
+            Some("client-session")
+        );
+    }
+
+    #[test]
     fn classifier_headers_follow_provider_and_client_forwarding_rules() {
         use crate::provider::{LocalProxyRequestOverrides, ProviderMeta};
 
@@ -2924,6 +2982,7 @@ mod tests {
         let without_tool_results = PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: false,
+            ..Default::default()
         };
         let request = extract_request_with_options(
             &body,
@@ -2947,6 +3006,7 @@ mod tests {
         let with_tool_results = PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: true,
+            ..Default::default()
         };
         let request = extract_request_with_options(
             &body,
@@ -2992,6 +3052,7 @@ mod tests {
         let privacy = PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: true,
+            ..Default::default()
         };
         let request = extract_request_with_options(
             &body,

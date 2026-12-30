@@ -207,6 +207,18 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    auth: grokAuth(),
+    // Grok-1 分组的 grok-4.7 标了 Responses（layso.ai/api/pricing，2026-12-26）
+    config: grokPresetConfig("LAYSO AI", "https://api.layso.ai/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -222,6 +234,18 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    auth: grokAuth(),
+    // grok-4.7 在模型市场里（wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: grokPresetConfig("WahoAI", "https://www.wahoai.com/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",

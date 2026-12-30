@@ -279,7 +279,7 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
           <DialogTitle>
             {t("usage.modelsDevAutoSync.configureTitle")}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="sr-only">
             {t("usage.modelsDevAutoSync.configureDescription")}
           </DialogDescription>
         </DialogHeader>
@@ -374,13 +374,10 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
                 </Button>
               </div>
 
-              <div className="flex items-center justify-between text-caption text-fg-2">
-                <span>
-                  {t("usage.modelsDevAutoSync.selectedCount", {
-                    count: effectiveSelectedKeys.size,
-                  })}
-                </span>
-                <span>{t("usage.modelsDevAutoSync.selectionHint")}</span>
+              <div className="text-caption text-fg-2">
+                {t("usage.modelsDevAutoSync.selectedCount", {
+                  count: effectiveSelectedKeys.size,
+                })}
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto rounded-panel border border-border">

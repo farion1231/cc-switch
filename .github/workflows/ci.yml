@@ -10,6 +10,10 @@ on:
     - cron: "41 19 * * 0" # 周一 03:41（北京时间）
   workflow_dispatch:
 
+# 默认只读；需要更多权限的 job 自己声明（如 changes 要读 PR）
+permissions:
+  contents: read
+
 concurrency:
   # PR：同一个 PR 连推几次只跑最新一次，旧的直接取消。
   # main（push / 定时 / 手动）：每次运行单独一组、从不取消，发版要求 main 上每个提交都完整跑过。
@@ -82,7 +86,6 @@ jobs:
               - "src-tauri/src/hermes_config.rs"
               - "src-tauri/src/sync_utils.rs"
               - "src-tauri/src/session_manager/**"
-              - "src-tauri/src/lib.rs"
               - "src-tauri/Cargo.toml"
               - "src-tauri/Cargo.lock"
               - "src-tauri/build.rs"
@@ -102,12 +105,14 @@ jobs:
               - "src-tauri/src/codex_config/**"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/commands/agy_account.rs"
+              - "src-tauri/src/commands/grokbuild_desktop_account.rs"
               - "src-tauri/src/commands/misc.rs"
               - "src-tauri/src/commands/terminal_launch.rs"
               - "src-tauri/src/commands/tool_*.rs"
               - "src-tauri/src/commands/tool_discovery/**"
               - "src-tauri/src/commands/workbuddy_account.rs"
               - "src-tauri/src/desktop_app.rs"
+              - "src-tauri/src/grok_desktop.rs"
               - "src-tauri/src/dsh_config.rs"
               - "src-tauri/src/host_open.rs"
               - "src-tauri/src/lib.rs"
@@ -436,7 +441,7 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: ${{ runner.os == 'Linux' && 'rustfmt, clippy' || (steps.scope.outputs.run_clippy == 'true' && 'clippy' || '') }}
@@ -529,7 +534,7 @@ jobs:
         with:
           distribution: Ubuntu-24.04
           wsl-version: 2
-          additional-packages: python3
+          # Hermes 用例要的 python3 镜像自带；写进 additional-packages 会先跑一遍 apt-get update，白等十几秒
 
       # 使用 /var/tmp 而非 /tmp（与 wsl2-nightly.yml 对齐，避免 distro 重启清空 /tmp）。
       # 直接定位 nextest 已编好的 cc_switch_lib-*.exe，不再调用 cargo test --lib --no-run，
@@ -635,7 +640,7 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: clippy

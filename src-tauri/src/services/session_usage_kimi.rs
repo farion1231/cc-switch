@@ -1,7 +1,7 @@
 //! Import Kimi Code's committed request usage. Tokens are already normalized to fresh input.
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
-use crate::kimi_session::{timestamp_ms, RequestIndex, RequestInfo};
+use crate::kimi_session::{alias_model, timestamp_ms, RequestIndex, RequestInfo};
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::{
     session_usage::{
@@ -22,7 +22,11 @@ use std::{
     path::Path,
 };
 
-const KIMI_USAGE_PARSER_STATE: &str = "step-usage-v2";
+const KIMI_USAGE_PARSER_STATE: &str = "step-usage-v3";
+/// v3 only fills in the thinking level and model name of rows v2 already imported. Details
+/// are pruned after 30 days, so wires idle for longer have nothing left to fill in.
+const KIMI_USAGE_PREVIOUS_PARSER_STATE: &str = "step-usage-v2";
+const KIMI_DETAIL_RETENTION_NANOS: i64 = 31 * 24 * 60 * 60 * 1_000_000_000;
 type UsageKey = (u64, u64, u64, u64);
 
 fn usage_key(usage: &Value) -> UsageKey {
@@ -64,6 +68,8 @@ fn sync_sessions_with_cursors(
     let Ok(workspaces) = fs::read_dir(root) else {
         return Ok(result);
     };
+    let oldest_detail =
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) - KIMI_DETAIL_RETENTION_NANOS;
     for workspace in workspaces.flatten() {
         let Ok(sessions) = fs::read_dir(workspace.path()) else {
             continue;
@@ -90,7 +96,11 @@ fn sync_sessions_with_cursors(
                             == fs::metadata(&path)
                                 .map(|meta| meta.len() as i64)
                                 .unwrap_or(-1)
-                        && cursor.parser_state.as_deref() == Some(KIMI_USAGE_PARSER_STATE)
+                        && match cursor.parser_state.as_deref() {
+                            Some(KIMI_USAGE_PARSER_STATE) => true,
+                            Some(KIMI_USAGE_PREVIOUS_PARSER_STATE) => modified < oldest_detail,
+                            _ => false,
+                        }
                 }) {
                     continue;
                 }
@@ -212,14 +222,18 @@ fn sync_file(
             let Some(usage) = event.get("usage").cloned() else {
                 continue;
             };
-            let model = step_models
+            let alias = step_models
                 .get_mut(&usage_key(&usage))
                 .and_then(VecDeque::pop_front)
                 .flatten();
             let provider = if main { "agent-loop" } else { "subagent" };
             let meta = serde_json::json!({
                 "messageId": event["messageId"],
-                "model": {"provider": provider, "model": model},
+                "model": {
+                    "provider": provider,
+                    "model": alias.as_deref().map(alias_model),
+                    "alias": alias,
+                },
             });
             (meta, usage)
         };
@@ -272,6 +286,7 @@ fn sync_file(
         if tx.execute("INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id) VALUES ('kimi_session', ?1, ?1, 1)", [&request])? == 0 {
             // As with Claude imports, enrichment counts as changed data so the normal
             // usage-log-recorded notification refreshes open tables and detail panels.
+            let renamed = drop_provider_key(&tx, &request, model)?;
             let refreshed = refresh_existing(&tx, &request, model, &usage, info, created)?;
             if refreshed {
                 Database::apply_session_peak_pricing(
@@ -284,7 +299,7 @@ fn sync_file(
             }
             let backfilled =
                 backfill_reasoning_effort_on_conn(&tx, &request, "kimi_session", effort)? > 0;
-            if refreshed || backfilled {
+            if renamed || refreshed || backfilled {
                 result.imported += 1;
             } else {
                 result.skipped += 1;
@@ -330,6 +345,22 @@ fn costs(
         find_model_pricing(conn, model).as_ref(),
         multiplier,
     )
+}
+
+/// Rows imported from wires without request events used to keep the whole `<provider>/<model>`
+/// alias. The price is the same either way, so rename them without touching the recorded cost.
+fn drop_provider_key(
+    conn: &rusqlite::Connection,
+    request: &str,
+    model: &str,
+) -> Result<bool, AppError> {
+    let renamed = conn.execute(
+        "UPDATE proxy_request_logs SET model = ?2, request_model = ?2
+         WHERE request_id = ?1 AND app_type = 'kimi' AND data_source = 'kimi_session'
+           AND model <> ?2 AND substr(model, instr(model, '/') + 1) = ?2",
+        [request, model],
+    )?;
+    Ok(renamed > 0)
 }
 
 /// Enrich retained details only. A receipt without a detail row belongs to pruned history;
@@ -1074,6 +1105,139 @@ mod tests {
         assert_eq!((result.imported, result.skipped), (1, 0));
         assert_eq!(effort(&db).as_deref(), Some("max"));
         assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+    }
+
+    /// Newer wires have no `llm.request`: the thinking level comes from the session settings
+    /// and the model from the alias in `usage.record`.
+    #[test]
+    fn kimi_usage_reads_wires_without_request_events_and_backfills_recent_ones() {
+        let db = Database::memory().unwrap();
+        // Peak pricing still needs the provider key that the model name no longer carries.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                r#"INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES
+                ('My DeepSeek','kimi','a','{"u":"https://api.deepseek.com","m":"deepseek-flash"}','{}')"#,
+                [],
+            )
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root
+            .path()
+            .join("wd_project")
+            .join("session_one")
+            .join("agents")
+            .join("main")
+            .join("wire.jsonl");
+        // Monday 2026-12-21, 10:00 Beijing time
+        let start = 1_797_818_400_000;
+        let mut records = vec![
+            json!({"type":"profile.bind","agentId":"main","modelAlias":"My DeepSeek/deepseek-flash","thinkingEffort":"high","time":start-100}),
+            json!({"type":"config.update","agentId":"main","thinkingEffort":"max","time":start-50}),
+        ];
+        records.extend(protocol_step(
+            "main",
+            "step",
+            "My DeepSeek/deepseek-flash",
+            start,
+            50,
+        ));
+        write_records(&path, &records);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().imported, 1);
+        type Row = (String, String, Option<String>, Option<String>, String);
+        let row = |db: &Database| -> Row {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, pricing_tier, total_cost_usd
+                     FROM proxy_request_logs",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        let imported = row(&db);
+        assert_eq!(imported.0, "deepseek-flash");
+        assert_eq!(imported.1, "deepseek-flash");
+        assert_eq!(imported.2.as_deref(), Some("max"));
+        assert_eq!(imported.3.as_deref(), Some("peak"));
+
+        // What the previous parser left behind.
+        let downgrade = |db: &Database| {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE proxy_request_logs SET model = 'My DeepSeek/deepseek-flash',
+                        request_model = 'My DeepSeek/deepseek-flash', reasoning_effort = NULL;
+                     UPDATE session_log_sync SET parser_state = 'step-usage-v2';",
+                )
+                .unwrap();
+        };
+        downgrade(&db);
+        let result = sync_sessions(&db, root.path()).unwrap();
+        assert_eq!((result.files_scanned, result.imported), (1, 1));
+        assert_eq!(row(&db), imported);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+
+        // Wires idle past the detail retention are not read again.
+        let idle = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(idle)
+            .unwrap();
+        sync_sessions(&db, root.path()).unwrap();
+        downgrade(&db);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+    }
+
+    #[test]
+    fn kimi_usage_keeps_recorded_cost_when_only_the_provider_key_is_dropped() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let records = protocol_step(
+            "main",
+            "one",
+            "deepseek/deepseek-flash",
+            1_700_000_000_000,
+            50,
+        );
+        write_records(&path, &records);
+        sync_file(&db, &path, "main", "session", "file", 1).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE proxy_request_logs SET model = 'deepseek/deepseek-flash', total_cost_usd = '1.5',
+                 pricing_tier = 'peak'",
+                [],
+            )
+            .unwrap();
+        sync_file(&db, &path, "main", "session", "file", 2).unwrap();
+        let row: (String, String) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT model, total_cost_usd FROM proxy_request_logs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("deepseek-flash".into(), "1.5".into()));
     }
 
     #[test]

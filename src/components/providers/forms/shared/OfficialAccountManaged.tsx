@@ -119,8 +119,7 @@ function OfficialAccountPresetPanel({
       <p className="text-body text-fg-2">
         {description ??
           t("provider.form.officialManaged.addDescription", {
-            defaultValue:
-              "官方账号在授权中心统一配置和管理。新增账号后会自动在供应商页面显示为独立卡片，方便随时切换。",
+            defaultValue: "在授权中心登录后，账号会自动出现在供应商列表里。",
           })}
       </p>
       {onManageAuthAccounts && (
@@ -269,16 +268,15 @@ export function OfficialAccountManagedInfo({
           {onBind
             ? t("provider.form.officialManaged.bindOnceHelp", {
                 defaultValue:
-                  "这张卡来自升级前，还没绑定账号。可以绑定一次授权中心账号，保存后不能再改。账号的添加和删除统一在授权中心处理。",
+                  "这张卡来自升级前，还没绑定账号。只能绑定一次，保存后不能再改。",
               })
             : normalizedId
               ? t("provider.form.officialManaged.editBoundHelp", {
                   defaultValue:
-                    "该卡片固定绑定此官方账号，不支持在卡片内切换账号。如需使用其他账号，请直接切换对应账号卡片或在授权中心管理。",
+                    "这张卡固定用此账号，换号请切换到对应账号的卡。",
                 })
               : t("provider.form.officialManaged.editUnboundHelp", {
-                  defaultValue:
-                    "每个官方账号均独立显示为一张卡片，不支持在卡片内切换账号。请前往授权中心登录或管理官方账号。",
+                  defaultValue: "每个官方账号各有一张卡，不能在卡里换号。",
                 })}
         </p>
       </div>

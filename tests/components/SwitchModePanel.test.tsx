@@ -7,9 +7,10 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
+import { settingsApi } from "@/lib/api";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
 import { resetDismissedCodexStaleRevision } from "@/components/providers/mode/codexStaleDismiss";
@@ -241,8 +242,12 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     expect(
-      await screen.findByText("mode.roleBindingsTitle"),
+      await screen.findByRole("heading", { name: "mode.roleBindingsTitle" }),
     ).toBeInTheDocument();
+    // 档位规则收在标题旁的「?」里
+    expect(
+      screen.getByRole("button", { name: "mode.roleBindingsTitle" }),
+    ).toHaveAccessibleDescription("mode.roleBindingsLead");
     expect(screen.getAllByRole("combobox")).toHaveLength(4);
     for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
       expect(screen.getByText(role)).toBeVisible();
@@ -1582,5 +1587,70 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     expect(
       screen.queryByRole("switch", { name: TOGGLE }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SwitchModePanel — routing and aggregation turned off", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const tabs = () => screen.queryByRole("group", { name: "mode.tabsLabel" });
+
+  it("drops the whole mode row with routing off, and only one tab with aggregation off", async () => {
+    setSettings({ disabledFeatures: ["routing"] });
+    mockMode("direct", "a");
+    const first = renderPanel("claude", { a: provider("a") });
+    await screen.findByTestId("card-a");
+    await waitFor(() => expect(tabs()).not.toBeInTheDocument());
+    first.unmount();
+
+    setSettings({ disabledFeatures: ["stack"] });
+    renderPanel("claude", { a: provider("a") });
+    await waitFor(() =>
+      expect(
+        within(tabs()!)
+          .getAllByRole("button")
+          .map((tab) => tab.textContent),
+      ).toEqual(["mode.names.direct", "mode.names.route"]),
+    );
+  });
+
+  it("still offers providers that need routing, and turns the feature on first", async () => {
+    const user = userEvent.setup();
+    setSettings({ disabledFeatures: ["routing"] });
+    mockMode("direct", "a");
+    const calls: string[] = [];
+    const enable = settingsApi.setFeatureEnabled;
+    vi.spyOn(settingsApi, "setFeatureEnabled").mockImplementation(
+      async (feature, enabled) => {
+        calls.push(`${feature}:${enabled}`);
+        return enable(feature, enabled);
+      },
+    );
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/set_proxy_takeover_for_app`, () => {
+        calls.push("enter");
+        return HttpResponse.json(null);
+      }),
+    );
+    renderPanel("claude", {
+      a: provider("a"),
+      copilot: {
+        ...provider("copilot"),
+        meta: { providerType: "github_copilot" },
+      },
+    });
+    await waitFor(() => expect(tabs()).not.toBeInTheDocument());
+    await user.click(await screen.findByTestId("switch-copilot"));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "mode.dialog.turnOnRouteAndUse",
+      }),
+    );
+
+    await waitFor(() => expect(calls).toEqual(["routing:true", "enter"]));
+    expect(getSettings().disabledFeatures).toBeUndefined();
+    await waitFor(() => expect(tabs()).toBeInTheDocument());
   });
 });

@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Универсальный менеджер для Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode и Qoder CLI
+### Универсальный менеджер для Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI и Step Code
 
 **Переключайте API-провайдеров в один клик и управляйте MCP, Skills и промптами в одном месте — больше никакой ручной правки конфигов JSON / TOML / YAML.**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 Единственный официальный сайт: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | Русский | [Deutsch](README_DE.md) | [История изменений](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | Русский | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [История изменений](CHANGELOG.md)
 
 **[Загрузка](#загрузка-и-установка) · [Быстрый старт](#быстрый-старт) · [Возможности](#возможности) · [FAQ](#faq) · [Руководство пользователя](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Нажмите, чтобы свернуть</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro — самая мощная на сегодня открытая модель класса 3T от Moonshot AI с контекстным окном в 1 миллион токенов. Построенная на Kimi K3 с существенно большими вычислительными ресурсами на посттренинг, она стабильно улучшает результаты в программировании, агентных сценариях, 3D-создании и рассуждениях. CC Switch позволяет легко настроить Kimi K3.1 Pro и переключаться на неё в агентных инструментах.
+Kimi K3.2 Flash создана для быстрой и экономичной повседневной работы: контекстное окно в 1 миллион токенов и встроенная поддержка изображений и видео на входе. Модель показывает высокие результаты в программировании, рассуждениях и агентных задачах и хорошо подходит для сценариев с большим объёмом запросов и параллельного запуска агентов. CC Switch позволяет легко настроить Kimi и переключаться на неё в агентных инструментах.
 
 Попробуйте **тариф Kimi Code** ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) или используйте **API** через Kimi Open Platform ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -90,8 +90,18 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Благодарим LAYSO AI за спонсорство этого проекта! LAYSO AI — стабильный и выгодный поставщик AI API, поддерживающий более 100 популярных ИИ-моделей, включая Claude Code, Codex, Gemini, DeepSeek, Kimi и GLM. GPT доступны с множителем от 0,025x, китайские модели — от 25% официальной цены, а контекст GPT не тарифицируется дополнительно вдвое. Также доступны выделенные линии для компаний, умная маршрутизация и выставление счетов. Для пользователей CC Switch действует эксклюзивное предложение: зарегистрируйтесь по <a href="https://www.layso.ai/?aff=ccswitch">этой ссылке</a> и при оплате первого пополнения введите промокод <strong>"ccswitch"</strong> — новые пользователи получат скидку 10%!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Благодарим ModelGo за спонсорство этого проекта! ModelGo — универсальная платформа-агрегатор ИИ-моделей. Один API-ключ открывает доступ к Claude, GPT, Gemini, DeepSeek и другим популярным моделям, а также к моделям для изображений, речи и видео. Платформа совместима с протоколами OpenAI и Anthropic и легко подключается к Claude Code, Codex, Cursor и другим инструментам. Доступность сервиса — 99,99%, техподдержка работает круглосуточно. Стоимость каждого вызова видна отдельно, есть наглядная панель мониторинга, управление бюджетом и лимитами расходов. 🎁 Зарегистрируйтесь по <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">этой ссылке</a> и получите скидку 50% на новейшую DeepSeek V4.1 Flash (версия 1214), а также бонус до $25 при первом пополнении!</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Благодарим WahoAI за спонсорство этого проекта! <strong>Сколько можно сэкономить на миллионе токенов?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Зарегистрируйтесь и получите скидку 10% на первое пополнение</a></strong><br>Найдите свою модель на WahoAI. Сравните цены на ввод, вывод и кэш с официальными, а перед выбором канала проверьте время до первого токена и долю успешных запросов.<br><strong>Меняйте канал, а не API-ключ.</strong> Импортируйте настройки Claude Code, Codex или Gemini CLI в CC Switch одним кликом. При отладке отдавайте приоритет скорости, а при добавлении тестов по всему репозиторию — стоимости. Стоимость каждого запроса видна в истории использования.<br>Только для новых личных аккаунтов. Зарегистрируйтесь по ссылке выше, и код подставится автоматически при пополнении. Один раз на человека. До 27 января 2027 г., 17:29 (UTC+8).</td>
 </tr>
 
 <tr>
@@ -139,11 +149,6 @@ TeamoRouter также предлагает корпоративные функ�
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Благодарим RunAPI за спонсорство этого проекта! RunAPI — производительный и надёжный шлюз API ИИ-моделей: с одним API-ключом вы получаете доступ к более чем 150 популярным моделям, включая OpenAI, Claude, Gemini, DeepSeek и Grok, по ценам от 10% от официальных и с отличной стабильностью. Он бесшовно работает с Claude Code, OpenClaw и другими инструментами. Эксклюзивный бонус для пользователей CC Switch: зарегистрируйтесь по <a href="https://runapi.site/register?aff=iOKB">этой ссылке</a> и получите скидку 10% на первое пополнение!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Благодарим OspreyAI за спонсорство этого проекта! ACS OspreyAI — универсальная мультимодельная API-платформа для разработчиков и компаний. Один API-ключ даёт доступ к ведущим китайским и международным моделям, включая Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek и Tencent Hunyuan. Платформа совместима с OpenAI, Anthropic и другими основными API-протоколами и работает с популярными ИИ-инструментами, такими как Claude Code, Codex, OpenCode, Pi и Hermes. Международные модели стоят на 20–40% дешевле официальных цен, китайские — на 30–50% дешевле. Единое пополнение, единая тарификация, учёт использования и гибкое переключение моделей делают её подходящей для разработки ИИ-приложений, производства контента и автоматизированных рабочих процессов. Создайте аккаунт по <a href="https://open.ospreyai.cn">этой ссылке</a>, чтобы получить скидку и быстро подключиться к ведущим моделям Китая и мира.</td>
 </tr>
 
 <tr>
@@ -236,7 +241,7 @@ TeamoRouter также предлагает корпоративные функ�
 
 **CC Switch** собирает всё это в одном десктопном приложении: выберите пресет, введите ключ и переключайтесь в один клик. При переключении заменяются только параметры подключения — адрес, ключ и модель, — поэтому плагины, хуки, MCP и добавленные вами комментарии остаются на месте.
 
-- **Одно приложение — девятнадцать инструментов** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode и Qoder CLI
+- **Одно приложение — двадцать инструментов** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI и Step Code
 - **Больше никакой ручной правки** — более 90 пресетов провайдеров, включая AWS Bedrock, NVIDIA NIM и community-ретрансляторы
 - **Напрямую, маршрутизация или агрегация — на ваш выбор** — «Напрямую» подключает инструмент прямо к провайдеру; «Маршрутизация» пересылает запросы через ваш компьютер, преобразуя форматы API и автоматически переключаясь на резерв, так что можно использовать GPT в Claude Code и Claude в Codex; «Агрегация» собирает модели нескольких провайдеров в один список моделей в Claude Code, Claude Desktop, Codex или Antigravity, и каждый запрос уходит провайдеру выбранной вами модели
 - **Единые MCP, навыки и промпты** — добавьте MCP-серверы и навыки один раз, затем выберите, в какие инструменты их синхронизировать; промпты ведутся отдельно для каждого инструмента
@@ -364,6 +369,7 @@ paru -S cc-switch-bin
 | CodeBuddy CLI | Сосуществование | – | – | Добавление | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | Сосуществование | – | – | Добавление | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Переключение**: одновременно активен только один провайдер; **Сосуществование**: несколько провайдеров одновременно записываются в собственный конфиг инструмента, а выбираете вы уже внутри инструмента. Карточки GitHub Copilot CLI со своими моделями (BYOK) сосуществуют, а карточка официального входа умеет только открывать терминал: она не записывает конфиг инструмента, а открытый из неё терминал запускает инструмент с параметрами этой карточки.
 - **Локальная маршрутизация**: CC Switch пересылает запросы на вашем компьютере и преобразует форматы API; см. [Локальная маршрутизация и резервное переключение](#локальная-маршрутизация-и-резервное-переключение) ниже. У Claude Desktop тоже есть режимы «Напрямую» и «Маршрутизация», он идёт через ту же локальную маршрутизацию, но без резервного переключения; провайдеры с «Сопоставлением моделей» (модели не Claude) работают только в режиме маршрутизации.
@@ -434,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>Какие ИИ-инструменты поддерживает CC Switch?</strong></summary>
 
-CC Switch поддерживает девятнадцать инструментов: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. Для каждого инструмента есть свои пресеты провайдеров и управление конфигурацией; что именно поддерживает каждый, см. в разделе [Поддерживаемые функции по инструментам](#поддерживаемые-функции-по-инструментам).
+CC Switch поддерживает двадцать инструментов: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Для каждого инструмента есть свои пресеты провайдеров и управление конфигурацией; что именно поддерживает каждый, см. в разделе [Поддерживаемые функции по инструментам](#поддерживаемые-функции-по-инструментам).
 
 </details>
 

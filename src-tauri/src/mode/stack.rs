@@ -933,8 +933,13 @@ pub enum StackMiss {
 
 impl StackMiss {
     /// 返回给客户端的错误文案。
-    pub fn message(&self, model: &str) -> String {
+    pub fn message(&self, app: &AppType, model: &str) -> String {
         match self {
+            // Codex 换模型后会先用上一轮的模型压缩一次，选对了模型也可能还带着旧名字
+            // （见 `proxy::codex_preturn_reroute`），只说「重新选择」会让人反复重试。
+            Self::StackOff if *app == AppType::Codex => format!(
+                "聚合的模型 {model} 只能在聚合模式下使用，当前没有开启聚合模式，请在模型列表里重新选择。如果重新选择并发送消息后仍报这个错，请在这个会话里运行 /compact，再完全退出并重启 Codex (Aggregated model {model} only works in Stack mode, which is off; pick a model from the model list again. If this error persists after you pick one and send a message, run /compact in this session, then fully quit and restart Codex)"
+            ),
             Self::StackOff => format!(
                 "聚合的模型 {model} 只能在聚合模式下使用，当前没有开启聚合模式，请在模型列表里重新选择 (Aggregated model {model} only works in Stack mode, which is off; pick a model from the model list again)"
             ),
@@ -1785,7 +1790,7 @@ mod tests {
             miss(resolve_in(&fx, AppType::Codex, "ccs-kimi/kimi-k3")),
             StackMiss::Unknown
         );
-        let message = StackMiss::Removed.message("ccs-claude-gone--g-1");
+        let message = StackMiss::Removed.message(&AppType::Claude, "ccs-claude-gone--g-1");
         assert!(message.contains("ccs-claude-gone--g-1"), "{message}");
     }
 
@@ -1819,7 +1824,7 @@ mod tests {
             miss(resolve_in(&fx, AppType::Claude, id)),
             StackMiss::StackOff
         );
-        let message = StackMiss::StackOff.message(id);
+        let message = StackMiss::StackOff.message(&AppType::Claude, id);
         assert!(message.contains(id), "{message}");
     }
 

@@ -699,6 +699,7 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
 
     use super::providers::{
         claude, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
+        stepcode,
     };
     let sessions = match source.provider_id.as_str() {
         "codex" => codex::scan_sessions(),
@@ -712,6 +713,7 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         "mcode" => mcode::scan_sessions(),
         "kimi" => kimi::scan_sessions(),
         "omp" => omp::scan_sessions(),
+        "stepcode" => stepcode::scan_sessions(),
         "codebuddy" => super::providers::codebuddy::scan_sessions(),
         "dsh" => super::providers::dsh::scan_sessions(),
         "workbuddy" => super::providers::workbuddy::scan_sessions(),
