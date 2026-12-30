@@ -7489,11 +7489,9 @@ impl ProviderService {
                 return Ok(ProviderMutationResult::UNCHANGED);
             }
             let existing_integration_hint = (app_type == AppType::OpenCode)
-                .then(|| {
-                    existing_provider
-                        .as_ref()
-                        .and_then(Provider::active_opencode_credential_integration)
-                        .or_else(|| provider.active_opencode_credential_integration())
+                .then(|| match existing_provider.as_ref() {
+                    Some(existing) => existing.active_opencode_credential_integration(),
+                    None => provider.active_opencode_credential_integration(),
                 })
                 .flatten();
             let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
@@ -7723,20 +7721,38 @@ impl ProviderService {
         live_config_managed: bool,
     ) -> Result<bool, AppError> {
         let app_type = AppType::OpenCode;
-        let mut provider = provider.clone();
-        if !live_config_managed {
-            if provider.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
-                && !live::is_official_or_default_opencode_go_config(&provider.settings_config)
-            {
-                live::detach_opencode_go_credential_meta(&mut provider);
-            } else if existing.is_some_and(Provider::is_opencode_credential_removed)
-                && provider.opencode_credential_integration().is_some()
-            {
-                provider
-                    .meta
-                    .get_or_insert_with(Default::default)
-                    .opencode_credential_removed = Some(true);
+        let is_cred_bound_go = provider.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
+            && existing
+                .and_then(Provider::opencode_credential_integration)
+                .or_else(|| provider.opencode_credential_integration())
+                .is_some();
+        if is_cred_bound_go {
+            let (fragment, _) = crate::opencode_config::provider_fragment(
+                &provider.id,
+                &provider.settings_config,
+                provider.opencode_config_format(),
+            )?;
+            if !live::is_official_or_default_opencode_go_config(fragment) {
+                return Err(live::opencode_go_custom_base_url_forbidden_error());
             }
+        }
+        let mut provider = provider.clone();
+        if !live_config_managed && existing.is_some_and(Provider::is_opencode_credential_removed) {
+            let existing_integration = existing
+                .and_then(Provider::opencode_credential_integration)
+                .map(str::to_owned);
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            if meta
+                .opencode_credential_integration
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+            {
+                meta.opencode_credential_integration = existing_integration;
+            }
+            meta.opencode_credential_removed = Some(true);
+            meta.opencode_credential_id = None;
         }
         state.db.save_provider(&app_type, &provider)?;
         // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。

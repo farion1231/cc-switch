@@ -18,6 +18,7 @@ export async function refreshAdditiveLiveState(
     await invalidatePiProviderCaches(queryClient, app);
   } else if (app === "opencode") {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["providers", "opencode"] }),
       queryClient.invalidateQueries({
         queryKey: ["opencodeLiveProviderIds"],
       }),

@@ -570,35 +570,22 @@ pub(crate) fn write_live_for_state(
     }
 
     if matches!(app_type, AppType::OpenCode) {
-        match write_opencode_live_snapshot(provider)? {
-            OpenCodeLiveWriteOutcome::Unchanged => {}
-            OpenCodeLiveWriteOutcome::Bound(written) => {
-                let next_integration = Some(written.integration_id.to_string());
-                let next_cred_id = written.credential_id;
-                if provider.opencode_credential_integration() != next_integration.as_deref()
-                    || provider.opencode_credential_id() != next_cred_id.as_deref()
-                    || provider.is_opencode_credential_removed()
-                {
-                    let mut updated = provider.clone();
-                    let meta = updated.meta.get_or_insert_with(Default::default);
-                    meta.opencode_credential_integration = next_integration;
-                    meta.opencode_credential_id = next_cred_id;
-                    meta.opencode_credential_removed = None;
-                    if let Err(err) = db.save_provider(app_type, &updated) {
-                        log::warn!(
-                            "Failed to persist normalized OpenCode credential binding '{}': {err}",
-                            written.integration_id
-                        );
-                    }
-                }
-            }
-            OpenCodeLiveWriteOutcome::UnboundFromCredentialStore => {
+        if let Some(written) = write_opencode_live_snapshot(provider)? {
+            let next_integration = Some(written.integration_id.to_string());
+            let next_cred_id = written.credential_id;
+            if provider.opencode_credential_integration() != next_integration.as_deref()
+                || provider.opencode_credential_id() != next_cred_id.as_deref()
+                || provider.is_opencode_credential_removed()
+            {
                 let mut updated = provider.clone();
-                detach_opencode_go_credential_meta(&mut updated);
+                let meta = updated.meta.get_or_insert_with(Default::default);
+                meta.opencode_credential_integration = next_integration;
+                meta.opencode_credential_id = next_cred_id;
+                meta.opencode_credential_removed = None;
                 if let Err(err) = db.save_provider(app_type, &updated) {
                     log::warn!(
-                        "Failed to detach OpenCode credential binding for '{}': {err}",
-                        provider.id
+                        "Failed to persist normalized OpenCode credential binding '{}': {err}",
+                        written.integration_id
                     );
                 }
             }
@@ -1674,32 +1661,22 @@ fn extract_and_strip_opencode_api_key(
     (api_key, stripped)
 }
 
-enum OpenCodeLiveWriteOutcome {
-    Unchanged,
-    Bound(crate::opencode_config::OpenCodeGoCredential),
-    UnboundFromCredentialStore,
+fn is_auto_opencode_go_token_plan_script(script: &crate::provider::UsageScript) -> bool {
+    script.template_type.as_deref() == Some("token_plan")
+        && script.coding_plan_provider.as_deref() == Some("opencode_go")
 }
 
-pub(crate) fn detach_opencode_go_credential_meta(provider: &mut Provider) {
-    if let Some(meta) = provider.meta.as_mut() {
-        meta.opencode_credential_integration = None;
-        meta.opencode_credential_id = None;
-        meta.opencode_credential_removed = None;
-        if meta.partner_promotion_key.as_deref() == Some("opencode_go") {
-            meta.partner_promotion_key = None;
-        }
-        if meta
-            .usage_script
-            .as_ref()
-            .and_then(|u| u.coding_plan_provider.as_deref())
-            == Some("opencode_go")
-        {
-            meta.usage_script = None;
-        }
-    }
+pub(crate) fn opencode_go_custom_base_url_forbidden_error() -> AppError {
+    AppError::localized(
+        "provider.opencode.go_custom_base_url_forbidden",
+        "已绑定 OpenCode 原生凭据的 OpenCode Go 卡片不能改为非官方地址（OpenCode 2.x 会优先发送原生凭据库中的官方 Key）；请使用其他供应商标识新建自定义供应商",
+        "An OpenCode Go card bound to OpenCode's native credential store cannot use a non-official Base URL (OpenCode 2.x prioritizes the official key in the credential store); create a custom provider under a different ID instead",
+    )
 }
 
-fn write_opencode_live_snapshot(provider: &Provider) -> Result<OpenCodeLiveWriteOutcome, AppError> {
+fn write_opencode_live_snapshot(
+    provider: &Provider,
+) -> Result<Option<crate::opencode_config::OpenCodeGoCredential>, AppError> {
     use crate::opencode_config;
     use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
     use serde::Deserialize;
@@ -1714,16 +1691,18 @@ fn write_opencode_live_snapshot(provider: &Provider) -> Result<OpenCodeLiveWrite
     )?;
 
     let integration_hint = provider.opencode_credential_integration();
-    let was_cred_bound_go =
+    let is_cred_managed_go =
         provider.id == opencode_config::OPENCODE_GO_PROVIDER_ID && integration_hint.is_some();
-    let is_official_go = is_official_or_default_opencode_go_config(config_to_write);
-    if was_cred_bound_go && is_official_go {
+    if is_cred_managed_go {
         if !config_to_write.is_object() {
             return Err(AppError::localized(
                 "provider.opencode.settings.not_object",
                 "OpenCode 配置必须是 JSON 对象",
                 "OpenCode configuration must be a JSON object",
             ));
+        }
+        if !is_official_or_default_opencode_go_config(config_to_write) {
+            return Err(opencode_go_custom_base_url_forbidden_error());
         }
         match format {
             OpenCodeConfigFormat::V2 => {
@@ -1760,19 +1739,12 @@ fn write_opencode_live_snapshot(provider: &Provider) -> Result<OpenCodeLiveWrite
                 opencode_config::remove_provider(&provider.id)?;
             }
         }
-        return Ok(OpenCodeLiveWriteOutcome::Bound(written_cred));
+        return Ok(Some(written_cred));
     }
 
     if format == OpenCodeConfigFormat::V2 {
-        if was_cred_bound_go {
-            opencode_config::validate_native_provider(&provider.id, config_to_write)?;
-        }
         opencode_config::set_provider_with_format(&provider.id, config_to_write.clone(), format)?;
-        return Ok(if was_cred_bound_go {
-            OpenCodeLiveWriteOutcome::UnboundFromCredentialStore
-        } else {
-            OpenCodeLiveWriteOutcome::Unchanged
-        });
+        return Ok(None);
     }
 
     // A new ID cannot inherit an existing provider's built-in definition.
@@ -1785,33 +1757,12 @@ fn write_opencode_live_snapshot(provider: &Provider) -> Result<OpenCodeLiveWrite
         .get("models")
         .and_then(Value::as_object)
         .is_some_and(|models| !models.is_empty());
-    if (!has_npm || !has_models)
-        && !was_cred_bound_go
-        && !opencode_config::get_providers()?.contains_key(&provider.id)
-    {
+    if (!has_npm || !has_models) && !opencode_config::get_providers()?.contains_key(&provider.id) {
         return Err(AppError::localized(
             "provider.opencode.custom_definition_required",
             "新的 OpenCode 供应商标识需要填写 npm 包和至少一个模型；只有配置中已有的同名供应商可以沿用默认定义",
             "A new OpenCode provider ID requires an npm package and at least one model; only an existing ID in the live config may inherit defaults",
         ));
-    }
-
-    if was_cred_bound_go {
-        if !config_to_write.is_object() {
-            return Err(AppError::localized(
-                "provider.opencode.settings.not_object",
-                "OpenCode 配置必须是 JSON 对象",
-                "OpenCode configuration must be a JSON object",
-            ));
-        }
-        OpenCodeProviderConfig::deserialize(config_to_write).map_err(|e| {
-            AppError::Message(format!(
-                "OpenCode provider '{}' has invalid config structure for live config: {e}",
-                provider.id
-            ))
-        })?;
-        opencode_config::set_provider_with_format(&provider.id, config_to_write.clone(), format)?;
-        return Ok(OpenCodeLiveWriteOutcome::UnboundFromCredentialStore);
     }
 
     // Validate with the existing type, but persist the original fragment:
@@ -1852,7 +1803,7 @@ fn write_opencode_live_snapshot(provider: &Provider) -> Result<OpenCodeLiveWrite
             }
         }
     }
-    Ok(OpenCodeLiveWriteOutcome::Unchanged)
+    Ok(None)
 }
 
 pub(crate) fn is_official_or_default_opencode_go_config(settings_config: &Value) -> bool {
@@ -2146,8 +2097,7 @@ pub(crate) fn import_opencode_providers_from_live_locked(
                             == Some("opencode_go")
                             || existing_meta
                                 .and_then(|m| m.usage_script.as_ref())
-                                .and_then(|u| u.coding_plan_provider.as_deref())
-                                == Some("opencode_go")
+                                .is_some_and(is_auto_opencode_go_token_plan_script)
                             || existing.is_opencode_credential_removed());
                     let live_managed_changed = cred_integration.is_some()
                         && existing_meta.and_then(|m| m.live_config_managed) != Some(true);
@@ -2180,8 +2130,7 @@ pub(crate) fn import_opencode_providers_from_live_locked(
                                 if meta
                                     .usage_script
                                     .as_ref()
-                                    .and_then(|u| u.coding_plan_provider.as_deref())
-                                    == Some("opencode_go")
+                                    .is_some_and(is_auto_opencode_go_token_plan_script)
                                 {
                                     meta.usage_script = None;
                                 }

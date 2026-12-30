@@ -1495,6 +1495,38 @@ fn opencode_go_remove_with_two_keys_keeps_card_removed_with_original_key_until_r
         "key-A"
     );
 
+    // Editing immediately after remove with a stale pre-removal snapshot must NOT re-add the card.
+    let mut stale_after_remove = imported.clone();
+    stale_after_remove.notes = Some("edited right after remove".to_string());
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, stale_after_remove).unwrap();
+    let after_stale_edit = fixture.imported();
+    assert_eq!(
+        after_stale_edit
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(after_stale_edit.is_opencode_credential_removed());
+    assert_eq!(after_stale_edit.opencode_credential_id(), None);
+    assert_eq!(
+        after_stale_edit.notes.as_deref(),
+        Some("edited right after remove")
+    );
+    assert!(!super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let remaining_after_stale: Vec<(String, i64)> = db
+        .prepare("SELECT id, active FROM credential ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(remaining_after_stale, vec![("go_b".to_string(), 1)]);
+
     // Editing the removed card keeps it removed and does not touch go_b in opencode.db.
     let mut edited = fixture.imported();
     edited.settings_config["options"]["apiKey"] = json!("key-A-edited");
@@ -1542,8 +1574,7 @@ fn opencode_go_remove_with_two_keys_keeps_card_removed_with_original_key_until_r
 
 #[test]
 #[serial]
-fn opencode_go_editing_bound_card_to_relay_base_url_unbinds_and_preserves_relay_and_official_keys()
-{
+fn opencode_go_editing_bound_card_to_relay_base_url_is_rejected_without_touching_store_or_config() {
     if crate::config::sqlite_unsupported_in_temp_dir() {
         return;
     }
@@ -1567,26 +1598,17 @@ fn opencode_go_editing_bound_card_to_relay_base_url_unbinds_and_preserves_relay_
     let mut card = fixture.imported();
     assert_eq!(card.opencode_credential_integration(), Some("opencode-go"));
 
-    // Edit bound Go card to point to a third-party relay with its own API key.
+    // Editing an active bound Go card to a third-party relay baseURL must be rejected.
     card.settings_config = json!({
         "options": {
             "baseURL": "https://relay.example.com/v1",
             "apiKey": "rk-relay-secret"
         }
     });
-    ProviderService::update(&fixture.state, AppType::OpenCode, None, card).unwrap();
-
-    let live_providers = opencode_config::get_providers().unwrap();
-    assert_eq!(
-        live_providers["opencode-go"]["options"]["baseURL"],
-        "https://relay.example.com/v1"
+    assert!(
+        ProviderService::update(&fixture.state, AppType::OpenCode, None, card.clone()).is_err()
     );
-    assert_eq!(
-        live_providers["opencode-go"]["options"]["apiKey"],
-        "rk-relay-secret"
-    );
-
-    // Official key in opencode.db must stay untouched.
+    assert!(!fixture.config_path.exists());
     let db = rusqlite::Connection::open(&db_path).unwrap();
     let official_val: String = db
         .query_row(
@@ -1597,46 +1619,90 @@ fn opencode_go_editing_bound_card_to_relay_base_url_unbinds_and_preserves_relay_
         .unwrap();
     drop(db);
     assert!(official_val.contains("oc_sk_official"));
-
-    // Card in state.db must be unbound and carry no official usage script.
     let saved = fixture.imported();
-    assert_eq!(saved.opencode_credential_integration(), None);
-    assert_eq!(saved.opencode_credential_id(), None);
-    assert!(saved
+    assert_eq!(saved.opencode_credential_integration(), Some("opencode-go"));
+    assert_eq!(saved.settings_config["options"]["apiKey"], "oc_sk_official");
+
+    // Removing the card first still rejects non-official baseURL edits on the bound card.
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+    let before_removed_edit = fixture.imported();
+    assert!(ProviderService::update(&fixture.state, AppType::OpenCode, None, card).is_err());
+    let after_removed_edit = fixture.imported();
+    assert_eq!(
+        after_removed_edit.settings_config,
+        before_removed_edit.settings_config
+    );
+    assert_eq!(
+        after_removed_edit.opencode_credential_integration(),
+        Some("opencode-go")
+    );
+    assert!(after_removed_edit.is_opencode_credential_removed());
+    assert!(!fixture.config_path.exists());
+}
+
+#[test]
+#[serial]
+fn opencode_go_custom_relay_preserves_non_token_plan_usage_script_on_reimport() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "provider": {
+                "opencode-go": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "models": { "m1": { "name": "M1" } },
+                    "options": {
+                        "baseURL": "https://relay.example.com/v1",
+                        "apiKey": "rk-relay-secret"
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut card = fixture.imported();
+    let meta = card.meta.get_or_insert_with(Default::default);
+    meta.usage_script = Some(crate::provider::UsageScript {
+        enabled: true,
+        language: "javascript".to_string(),
+        code: "return { isValid: true };".to_string(),
+        timeout: None,
+        api_key: None,
+        base_url: None,
+        access_token: Some("new-api-token".to_string()),
+        user_id: None,
+        template_type: Some("new_api".to_string()),
+        auto_query_interval: Some(5),
+        // Simulate switching template in UsageScriptModal where stale coding_plan_provider remains.
+        coding_plan_provider: Some("opencode_go".to_string()),
+        access_key_id: None,
+        secret_access_key: None,
+        team_organization_id: None,
+        team_project_id: None,
+    });
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &card)
+        .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    let after = fixture.imported();
+    let script = after
         .meta
         .as_ref()
         .and_then(|m| m.usage_script.as_ref())
-        .is_none());
-    assert_eq!(
-        saved.settings_config["options"]["apiKey"],
-        "rk-relay-secret"
-    );
-
-    // Simulated restart (full import + list) must keep the relay key and URL intact.
-    let _ = import_opencode_providers_from_live(&fixture.state).unwrap();
-    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
-    let after_restart = listed.get("opencode-go").unwrap();
-    assert_eq!(
-        after_restart.settings_config["options"]["baseURL"],
-        "https://relay.example.com/v1"
-    );
-    assert_eq!(
-        after_restart.settings_config["options"]["apiKey"],
-        "rk-relay-secret"
-    );
-
-    // Removing and deleting the relay card leaves the official key intact for re-discovery.
-    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
-        .unwrap();
-    ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
-    let rediscovered = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
-    let official = rediscovered.get("opencode-go").unwrap();
-    assert_eq!(
-        official.settings_config["options"]["apiKey"],
-        "oc_sk_official"
-    );
-    assert_eq!(
-        official.opencode_credential_integration(),
-        Some("opencode-go")
-    );
+        .expect("custom non-token_plan usage_script must be preserved");
+    assert_eq!(script.template_type.as_deref(), Some("new_api"));
+    assert_eq!(script.access_token.as_deref(), Some("new-api-token"));
 }
