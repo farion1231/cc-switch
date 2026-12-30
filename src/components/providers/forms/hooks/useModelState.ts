@@ -78,11 +78,13 @@ function parseModelsFromConfig(settingsConfig: string) {
     const small =
       typeof env.ANTHROPIC_SMALL_FAST_MODEL === "string"
         ? env.ANTHROPIC_SMALL_FAST_MODEL
-        : "";
+        : undefined;
+    // 只有旧版 SMALL_FAST 配置需要迁移。单独设置兜底模型时，空档位保持为空。
+    const legacyDefault = small === undefined ? "" : model || small;
     const haiku =
       typeof env.ANTHROPIC_DEFAULT_HAIKU_MODEL === "string"
         ? env.ANTHROPIC_DEFAULT_HAIKU_MODEL
-        : small || model;
+        : (small ?? "");
     const haikuName =
       typeof env.ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME === "string"
         ? env.ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME
@@ -90,7 +92,7 @@ function parseModelsFromConfig(settingsConfig: string) {
     const sonnet =
       typeof env.ANTHROPIC_DEFAULT_SONNET_MODEL === "string"
         ? env.ANTHROPIC_DEFAULT_SONNET_MODEL
-        : model || small;
+        : legacyDefault;
     const sonnetName =
       typeof env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME === "string"
         ? env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME
@@ -98,13 +100,12 @@ function parseModelsFromConfig(settingsConfig: string) {
     const opus =
       typeof env.ANTHROPIC_DEFAULT_OPUS_MODEL === "string"
         ? env.ANTHROPIC_DEFAULT_OPUS_MODEL
-        : model || small;
+        : legacyDefault;
     const opusName =
       typeof env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME === "string"
         ? env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME
         : stripClaudeOneMMarker(opus);
-    // 回填链镜像运行时映射链（fable → opus → default），保证 UI 展示
-    // 与代理实际转发的模型一致。
+    // Fable 仍沿用 Opus 的映射。
     const fable =
       typeof env.ANTHROPIC_DEFAULT_FABLE_MODEL === "string"
         ? env.ANTHROPIC_DEFAULT_FABLE_MODEL

@@ -9,6 +9,23 @@ import {
 } from "@/components/providers/forms/hooks/useModelState";
 
 describe("useModelState", () => {
+  it("keeps empty role mappings empty when reopening a fallback-only config", () => {
+    const { result } = renderHook(() =>
+      useModelState({
+        settingsConfig: JSON.stringify({
+          env: { ANTHROPIC_MODEL: "fallback" },
+        }),
+        onConfigChange: vi.fn(),
+      }),
+    );
+
+    expect(result.current.claudeModel).toBe("fallback");
+    expect(result.current.defaultHaikuModel).toBe("");
+    expect(result.current.defaultSonnetModel).toBe("");
+    expect(result.current.defaultOpusModel).toBe("");
+    expect(result.current.defaultFableModel).toBe("");
+  });
+
   it("hydrates role models and display names from Claude Code env", () => {
     const settingsConfig = JSON.stringify({
       env: {
