@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "Schlüssel erstellen unter:",
     "zhipuTeamHint": "Organisations- und Projekt-ID stehen in der URL der Team-Nutzungsseite. Der API-Schlüssel wird von diesem Anbieter übernommen und muss ein Team-Schlüssel sein.",
     "zhipuTeamConsoleLink": "Team-Nutzungsseite:",
+    "minimaxAdminKeyHint": "MiniMax gibt das nutzungsbasierte Guthaben nur mit einem Admin Key aus. Bleibt das Feld leer, zeigt die Karte kein Guthaben an.",
     "organizationId": "Organisations-ID",
     "organizationIdPlaceholder": "z. B. org-xxxxxx",
     "projectId": "Projekt-ID",

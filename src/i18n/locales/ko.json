@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "다음 위치에서 키를 생성하세요.",
     "zhipuTeamHint": "조직 ID와 프로젝트 ID는 팀 사용량 페이지의 URL에 있습니다. API 키는 이 공급자의 것을 그대로 쓰며, 팀 키여야 합니다.",
     "zhipuTeamConsoleLink": "팀 사용량 페이지:",
+    "minimaxAdminKeyHint": "MiniMax 종량제 잔액은 Admin Key로만 조회할 수 있습니다. 비워 두면 카드에 잔액이 표시되지 않습니다.",
     "organizationId": "조직 ID",
     "organizationIdPlaceholder": "예: org-xxxxxx",
     "projectId": "프로젝트 ID",

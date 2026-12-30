@@ -1,6 +1,6 @@
 //! 供应商余额查询服务
 //!
-//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo、88API 的账户余额查询；
+//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI、小米 MiMo、MiniMax、88API 的账户余额查询；
 //! 智谱 GLM 的余额只作为套餐查询的回落（见 `query_zhipu_balance`），不参与自动检测。
 //! 返回 UsageResult 格式，与现有用量系统无缝对接。
 //!
@@ -27,6 +27,11 @@ enum BalanceProvider {
     /// 小米 MiMo 按量付费（`api.xiaomimimo.com`，`sk-` Key）。Token Plan 是另一套
     /// 地址和 `tp-` Key，走套餐额度查询。
     Mimo,
+    /// MiniMax 按量付费余额。只认控制台单独创建的 Admin Key，推理 Key 会被拒
+    /// （403 token_type_mismatch）。
+    MiniMax {
+        is_cn: bool,
+    },
     /// 88API（New API 部署）。保存请求地址的 origin：88api.ai 和大陆直连域名
     /// 88api.net（及其子域名）都提供同一个余额接口，Codex 等应用的地址还带 `/v1`；
     /// 查询沿用用户填的域名，用 .net 的大陆用户就查 .net。
@@ -49,6 +54,10 @@ fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
         Some(BalanceProvider::NovitaAI)
     } else if host_is(&["api.xiaomimimo.com"]) {
         Some(BalanceProvider::Mimo)
+    } else if host_is(&["api.minimaxi.com", "api.minimax.cn"]) {
+        Some(BalanceProvider::MiniMax { is_cn: true })
+    } else if host_is(&["api.minimax.io"]) {
+        Some(BalanceProvider::MiniMax { is_cn: false })
     } else {
         api88_origin(base_url).map(BalanceProvider::Api88)
     }
@@ -81,6 +90,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         BalanceProvider::OpenRouter => "openrouter",
         BalanceProvider::NovitaAI => "novita",
         BalanceProvider::Mimo => "mimo",
+        BalanceProvider::MiniMax { .. } => "minimax",
         BalanceProvider::Api88(_) => "88api",
     })
 }
@@ -687,6 +697,86 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
     }
 }
 
+// ── MiniMax 按量付费 ────────────────────────────────────────
+// GET https://api.minimax.io/v1/admin/balance（国内 api.minimax.cn，旧域名 api.minimaxi.com 没有这个接口）
+// 文档 platform.minimax.io/docs/api-reference/admin/account/balance
+// Response: { available_amount, cash_balance, voucher_balance, overdraft_limit, owed_amount, currency, … }，
+// 金额都是两位小数的字符串，没有 base_resp 外壳
+
+/// 按地址认是不是 MiniMax：余额要用 Admin Key 查，调用方据此换凭据。
+pub(crate) fn is_minimax(base_url: &str) -> bool {
+    matches!(
+        detect_provider(base_url),
+        Some(BalanceProvider::MiniMax { .. })
+    )
+}
+
+/// 查 MiniMax 按量余额。没填 Admin Key 时返回「成功但没有数据」，卡片和托盘就什么都不显示：
+/// 这是可选项，不该让没填的卡一直挂着「查询失败」。
+pub(crate) async fn query_minimax_balance(
+    base_url: &str,
+    admin_key: Option<&str>,
+) -> Result<UsageResult, String> {
+    match admin_key.map(str::trim).filter(|key| !key.is_empty()) {
+        Some(key) => get_balance(base_url, key).await,
+        None => Ok(UsageResult {
+            success: true,
+            data: None,
+            error: None,
+        }),
+    }
+}
+
+async fn query_minimax(admin_key: &str, is_cn: bool) -> Result<UsageResult, String> {
+    // Admin Key 能管理整个空间的 Key，只发往写死的官方域名，不用卡片里填的地址
+    let host = if is_cn {
+        "https://api.minimax.cn"
+    } else {
+        "https://api.minimax.io"
+    };
+    let request = crate::proxy::http_client::get()
+        .get(format!("{host}/v1/admin/balance"))
+        .header("Authorization", format!("Bearer {}", admin_key.trim()))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(status) => return Ok(make_auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    Ok(parse_minimax_balance(&body, is_cn))
+}
+
+/// `available_amount` = 现金 + 代金券 + 透支额度 - 欠费，欠费时可以是负数。
+fn parse_minimax_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
+    let Some(available) = parse_f64_field(body, "available_amount").filter(|v| v.is_finite())
+    else {
+        return make_error("Unexpected balance response shape".to_string());
+    };
+    let currency = body
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_cn { "CNY" } else { "USD" });
+
+    UsageResult {
+        success: true,
+        data: Some(vec![UsageData {
+            plan_name: Some("MiniMax".to_string()),
+            remaining: Some(available),
+            remaining_kind: None,
+            total: None,
+            used: None,
+            unit: Some(currency.to_string()),
+            is_valid: Some(true),
+            pace_window: Default::default(),
+            invalid_message: None,
+            extra: None,
+        }]),
+        error: None,
+    }
+}
+
 // ── 工具函数 ────────────────────────────────────────────────
 
 /// 解析 JSON 字段为 f64，兼容数字和字符串格式
@@ -726,6 +816,7 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
         BalanceProvider::OpenRouter => query_openrouter(api_key).await,
         BalanceProvider::NovitaAI => query_novita(api_key).await,
         BalanceProvider::Mimo => query_mimo(api_key).await,
+        BalanceProvider::MiniMax { is_cn } => query_minimax(api_key, is_cn).await,
         BalanceProvider::Api88(origin) => query_88api(&origin, api_key).await,
     }
 }
@@ -1151,6 +1242,45 @@ mod tests {
     }
 
     /// 2026-10-18 国内站按量 Key 实测原文。
+    #[test]
+    fn minimax_balance_reads_available_amount() {
+        // 官方文档示例
+        let body = json!({
+            "group_id": "1234567890",
+            "available_amount": "152.35",
+            "cash_balance": "102.35",
+            "voucher_balance": "20.00",
+            "overdraft_limit": "30.00",
+            "owed_amount": "0.00",
+            "currency": "USD",
+            "balance_as_of": 1_780_000_000_i64
+        });
+        let balance = parse_minimax_balance(&body, false).data.unwrap().remove(0);
+        assert_eq!(balance.remaining, Some(152.35));
+        assert_eq!(balance.unit.as_deref(), Some("USD"));
+
+        // 欠费是负数，不算 Key 失效；缺币种时按站点
+        let body = json!({ "available_amount": "-3.20" });
+        let balance = parse_minimax_balance(&body, true).data.unwrap().remove(0);
+        assert_eq!(balance.remaining, Some(-3.2));
+        assert_eq!(balance.unit.as_deref(), Some("CNY"));
+        assert_eq!(balance.is_valid, Some(true));
+
+        assert!(!parse_minimax_balance(&json!({}), true).success);
+    }
+
+    #[tokio::test]
+    async fn minimax_balance_without_admin_key_shows_nothing() {
+        for key in [None, Some(""), Some("  ")] {
+            let result = query_minimax_balance("https://api.minimax.io/anthropic", key)
+                .await
+                .unwrap();
+            assert!(result.success);
+            assert!(result.data.is_none());
+            assert!(result.error.is_none());
+        }
+    }
+
     const ZHIPU_BALANCE_BODY: &str = r#"{"code":200,"msg":"操作成功","data":{"balance":14.68002004,"rechargeAmount":15.0,"giveAmount":0.0,"totalSpendAmount":0.31997996,"todaySpendAmount":null,"availableBalance":14.68002004,"frozenBalance":0.0,"creditBalance":null,"availableCreditBalance":null,"creditStatus":"NOT_OPEN","modelSpendAmountList":null,"isKA":false},"success":true}"#;
 
     #[test]

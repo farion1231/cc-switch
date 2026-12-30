@@ -838,6 +838,94 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
   });
 });
 
+describe("UsageScriptModal MiniMax pay-as-you-go", () => {
+  function renderMinimax(apiKey: string) {
+    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+    const getCodingPlanQuota = vi
+      .fn()
+      .mockResolvedValue({ success: false, tiers: [] });
+    vi.doMock("@/lib/api/subscription", () => ({
+      subscriptionApi: { getBalance, getCodingPlanQuota },
+    }));
+    const onSave = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <UsageScriptModal
+          provider={{
+            id: "minimax",
+            name: "MiniMax",
+            settingsConfig: {
+              env: {
+                ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
+                ANTHROPIC_AUTH_TOKEN: apiKey,
+              },
+            },
+            meta: {
+              usage_script: {
+                enabled: true,
+                language: "javascript",
+                code: "",
+                templateType: "token_plan",
+                codingPlanProvider: "minimax",
+              },
+            },
+          }}
+          appId="claude"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+    return { getBalance, getCodingPlanQuota, onSave };
+  }
+  const clickTest = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "usageScript.testScript" }),
+    );
+
+  it("tests and saves the Admin Key instead of the plan quota", async () => {
+    const { getBalance, getCodingPlanQuota, onSave } =
+      renderMinimax("sk-api-test");
+
+    // Nothing to query until the Admin Key is filled in.
+    await clickTest();
+    expect(getBalance).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText(/^Admin Key/), "admin-test");
+    await clickTest();
+    expect(getBalance).toHaveBeenCalledWith(
+      "https://api.minimax.io/anthropic",
+      "admin-test",
+    );
+    expect(getCodingPlanQuota).not.toHaveBeenCalled();
+
+    // Switching to the balance template keeps the key.
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.templateBalance" }),
+    );
+    expect(screen.getByLabelText(/^Admin Key/)).toHaveValue("admin-test");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "balance",
+        accessToken: "admin-test",
+      }),
+    );
+  });
+
+  it("keeps querying the plan quota for plan keys", async () => {
+    const { getBalance, getCodingPlanQuota } = renderMinimax("sk-cp-test");
+
+    expect(screen.queryByLabelText(/^Admin Key/)).not.toBeInTheDocument();
+    await clickTest();
+    expect(getCodingPlanQuota).toHaveBeenCalled();
+    expect(getBalance).not.toHaveBeenCalled();
+  });
+});
+
 describe("UsageScriptModal DeepSeek Harness credentials", () => {
   const dshProvider: Provider = {
     id: "deepseek-dsh",

@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "Создать ключи:",
     "zhipuTeamHint": "ID организации и проекта есть в адресе страницы использования команды. API-ключ берётся у этого провайдера и должен быть ключом команды.",
     "zhipuTeamConsoleLink": "Страница статистики команды:",
+    "minimaxAdminKeyHint": "MiniMax отдаёт баланс с оплатой по факту только по Admin Key. Если оставить поле пустым, баланс на карточке не отображается.",
     "organizationId": "ID организации",
     "organizationIdPlaceholder": "например, org-xxxxxx",
     "projectId": "ID проекта",

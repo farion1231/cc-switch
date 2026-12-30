@@ -2872,6 +2872,7 @@
     "volcengineKeyConsoleLink": "Anahtarları şu adreste oluşturun:",
     "zhipuTeamHint": "Kuruluş ve proje kimlikleri ekip kullanım sayfasının URL'sindedir. API anahtarı bu sağlayıcıdan alınır ve bir ekip anahtarı olmalıdır.",
     "zhipuTeamConsoleLink": "Takım kullanım sayfası:",
+    "minimaxAdminKeyHint": "MiniMax, kullandıkça öde bakiyesini yalnızca Admin Key ile verir. Boş bırakılırsa kartta bakiye gösterilmez.",
     "organizationId": "Kuruluş Kimliği",
     "organizationIdPlaceholder": "örneğin kuruluş-xxxxxx",
     "projectId": "Proje Kimliği",

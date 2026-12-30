@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "Criar chaves em:",
     "zhipuTeamHint": "Os IDs da organização e do projeto estão na URL da página de uso da equipe. A chave de API vem deste provedor e deve ser uma chave de equipe.",
     "zhipuTeamConsoleLink": "Página de uso da equipe:",
+    "minimaxAdminKeyHint": "O MiniMax só informa o saldo de pagamento conforme o uso com uma Admin Key. Se ficar em branco, o cartão não mostra o saldo.",
     "organizationId": "ID da Organização",
     "organizationIdPlaceholder": "ex: org-xxxxxx",
     "projectId": "ID do Projeto",

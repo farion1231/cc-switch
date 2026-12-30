@@ -139,6 +139,14 @@ export function detectCodingPlanProvider(
 }
 
 /**
+ * MiniMax 按量付费 Key（`sk-api-`，套餐 Key 是 `sk-cp-`）。按量 Key 查套餐额度
+ * 也会得到「剩余 100%」，所以后端按前缀改查余额；与后端 `is_minimax_payg_key` 一致。
+ */
+export function isMinimaxPaygKey(apiKey: string | undefined | null): boolean {
+  return apiKey?.trim().startsWith("sk-api-") ?? false;
+}
+
+/**
  * 认出套餐地址后，额度查询是否默认启用。火山查额度要账号级 AccessKey ID +
  * Secret（不是推理 Key），新建或导入时还没有这两项，启用了只会在卡片上显示
  * 「额度查询失败」，被误读成供应商没生效（#8494）。所以火山只预选套餐、不启用，

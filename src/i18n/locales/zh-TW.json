@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "金鑰建立網址：",
     "zhipuTeamHint": "組織 ID 和專案 ID 在團隊用量頁的網址裡；API Key 沿用本供應商的，須是團隊 Key。",
     "zhipuTeamConsoleLink": "團隊用量頁：",
+    "minimaxAdminKeyHint": "MiniMax 按量付費餘額只能用 Admin Key 查詢；不填則卡片不顯示餘額。",
     "organizationId": "組織 ID",
     "organizationIdPlaceholder": "例如：org-xxxxxx",
     "projectId": "專案 ID",

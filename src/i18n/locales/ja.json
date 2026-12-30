@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "キー作成ページ：",
     "zhipuTeamHint": "組織 ID とプロジェクト ID はチームの使用量ページの URL にあります。API キーはこのプロバイダーのものを使い、チームキーである必要があります。",
     "zhipuTeamConsoleLink": "チーム使用量ページ：",
+    "minimaxAdminKeyHint": "MiniMax の従量課金の残高は Admin Key でのみ照会できます。未入力の場合、カードに残高は表示されません。",
     "organizationId": "組織 ID",
     "organizationIdPlaceholder": "例: org-xxxxxx",
     "projectId": "プロジェクト ID",

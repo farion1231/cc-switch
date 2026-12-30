@@ -2939,6 +2939,7 @@
     "volcengineKeyConsoleLink": "Create keys at:",
     "zhipuTeamHint": "The organization and project IDs are in the team usage page's URL. The API key comes from this provider and must be a team key.",
     "zhipuTeamConsoleLink": "Team usage page:",
+    "minimaxAdminKeyHint": "MiniMax only returns the pay-as-you-go balance to an Admin Key. Leave it empty and the card shows no balance.",
     "organizationId": "Organization ID",
     "organizationIdPlaceholder": "e.g. org-xxxxxx",
     "projectId": "Project ID",
