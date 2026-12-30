@@ -17,8 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection};
 
 use super::cache::Fingerprint;
 use super::schema::{self, KnownTable, SCHEMA};
@@ -28,60 +27,8 @@ use super::search::{
 use super::{SessionMeta, SessionScan};
 use crate::sync_utils::MutexExt;
 
-/// `index_state` 里「最近一次元数据快照写入时间」（毫秒）
-pub(super) const META_SCANNED_AT: &str = "meta_scanned_at";
-
-/// 取会话活跃时间的表达式：`last_active_at`，取不到用 `created_at`。时间过滤与排序都用它；
-/// 正文搜索的时间过滤与最近活跃排序也用它
+/// 正文搜索按活跃时间过滤和排序，缺少 `last_active_at` 时用 `created_at`。
 pub(super) const ACTIVE_AT: &str = "COALESCE(last_active_at, created_at)";
-
-/// 读取持久化列表的条件。全部为空时返回全部会话。
-#[derive(Debug, Clone, Default)]
-pub struct MetaFilter {
-    /// 只要这些来源；`None` 为不按来源过滤，空列表匹配不到任何会话
-    pub providers: Option<Vec<String>>,
-    /// 只匹配这个 `session_id`（精确相等）
-    pub session_id: Option<String>,
-    /// 只匹配这个 `source_path`（精确相等）
-    pub source_path: Option<String>,
-    /// `project_dir` 等于该目录或在其下（见 [`project_dir_matches`]）
-    pub project_dir: Option<String>,
-    /// 活跃时间（毫秒，`last_active_at`，取不到用 `created_at`）不早于它；两者都没有的会话不匹配
-    pub since: Option<i64>,
-    /// 活跃时间不晚于它；两者都没有的会话不匹配
-    pub until: Option<i64>,
-    /// 最多返回几条；`None` 为不限
-    pub limit: Option<usize>,
-    /// 过滤、排序之后先跳过前几条，再套 `limit`；默认 0
-    pub offset: usize,
-}
-
-/// 读到的持久化列表
-#[derive(Debug, Clone, Default)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub struct MetaList {
-    /// 按活跃时间降序（`last_active_at`，取不到用 `created_at`，都没有的排最后），截断到 `limit`
-    pub sessions: Vec<SessionMeta>,
-    /// 符合条件的会话数（跳过与截断前）
-    pub total: usize,
-    /// 本页从第几条开始（即读取时的 `offset`）
-    pub offset: usize,
-    /// 最近一次写入快照的时间（毫秒）；`None` 表示元数据从未写入过
-    pub scanned_at: Option<i64>,
-}
-
-#[cfg(test)]
-impl MetaList {
-    /// 这一页之后还有记录
-    pub fn truncated(&self) -> bool {
-        self.total > self.next_offset()
-    }
-
-    /// 下一页的起点：偏移加本页条数
-    pub fn next_offset(&self) -> usize {
-        self.offset.saturating_add(self.sessions.len())
-    }
-}
 
 /// 项目目录条件里用来比较的值：去掉结尾的路径分隔符，`/a/b/` 与 `/a/b` 等价。
 /// 与 [`project_dir_matches`] 配对使用。
@@ -92,7 +39,6 @@ pub(super) fn project_dir_base(dir: &str) -> String {
 /// 「`column` 等于该目录或在其下」的 SQL 条件；`base` 是绑定了 [`project_dir_base`] 结果的
 /// 参数占位符（如 `?3`，会被引用多次，不要用匿名的 `?`）。`/a/b` 匹配 `/a/b`、`/a/b/`、
 /// `/a/b/c`，不匹配 `/a/bc`；`/` 与 `\` 都算分隔符；`column` 为 NULL 时不匹配。
-/// 元数据读取与正文搜索的项目过滤共用这一条规则。
 pub(super) fn project_dir_matches(column: &str, base: &str) -> String {
     format!(
         "(rtrim({column}, '/\\') = {base} \
@@ -109,68 +55,38 @@ pub(super) fn meta_table() -> &'static KnownTable {
 
 /// 读启用来源的持久化会话列表（只读连接，不依赖正文搜索开关）。库文件不存在、或还没有
 /// `session_meta` 表时返回空列表；格式版本更高时返回 [`IndexError::Newer`]。
-pub fn read_sessions(filter: &MetaFilter) -> Result<MetaList, IndexError> {
-    let filter = MetaFilter {
-        providers: Some(super::visible_providers(filter.providers.as_deref())),
-        ..filter.clone()
-    };
-    read_sessions_at(&search::index_path(), &filter)
+pub fn read_sessions() -> Result<Vec<SessionMeta>, IndexError> {
+    let providers: Vec<_> = super::scanned_providers().collect();
+    read_sessions_at(&search::index_path(), &providers)
 }
 
-/// [`read_sessions`] 的实现，路径可替换。计数、列表与快照时间在同一个读事务里取。
-pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaList, IndexError> {
+fn read_sessions_at(path: &Path, providers: &[&str]) -> Result<Vec<SessionMeta>, IndexError> {
     let _lifetime = INDEX_LIFETIME
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !path.exists() {
-        return Ok(MetaList::default());
+        return Ok(Vec::new());
     }
     let conn = SessionIndex::open_reader(path)?.conn;
     search::refuse_newer(search::format_version(&conn)?)?;
+    if providers.is_empty() {
+        return Ok(Vec::new());
+    }
     let tx = conn.unchecked_transaction()?;
-    let scanned_at = if schema::table_exists(&tx, "index_state")? {
-        tx.query_row(
-            "SELECT value FROM index_state WHERE key = ?1",
-            [META_SCANNED_AT],
-            |row| row.get(0),
-        )
-        .optional()?
-    } else {
-        None
-    };
-    // 缺的已知列按默认值读（只读路径不补列）；整张表不存在就是没有数据
     let Some(columns) = schema::select_list(&tx, meta_table())? else {
-        return Ok(MetaList {
-            scanned_at,
-            ..MetaList::default()
-        });
+        return Ok(Vec::new());
     };
-    let (condition, mut values) = filter_condition(filter);
-    let source = format!("(SELECT {columns} FROM session_meta) WHERE {condition}");
-    let total: i64 = tx.query_row(
-        &format!("SELECT COUNT(*) FROM {source}"),
-        params_from_iter(values.iter()),
-        |row| row.get(0),
-    )?;
-    let limit = filter
-        .limit
-        .map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
-    values.push(Value::Integer(limit));
-    values.push(Value::Integer(
-        i64::try_from(filter.offset).unwrap_or(i64::MAX),
-    ));
+    let marks = vec!["?"; providers.len()].join(",");
     let sql = format!(
         "SELECT provider_id, session_id, source_path, title, summary, project_dir,
                 created_at, last_active_at, resume_command
-         FROM {source}
+         FROM (SELECT {columns} FROM session_meta)
+         WHERE provider_id IN ({marks})
          ORDER BY COALESCE(last_active_at, created_at, 0) DESC,
-                  provider_id, session_id, source_path
-         LIMIT ?{} OFFSET ?{}",
-        values.len() - 1,
-        values.len()
+                  provider_id, session_id, source_path"
     );
     let mut stmt = tx.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(values.iter()), |row| {
+    let rows = stmt.query_map(params_from_iter(providers), |row| {
         let source_path: String = row.get(2)?;
         Ok(SessionMeta {
             provider_id: row.get(0)?,
@@ -184,13 +100,7 @@ pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaL
             resume_command: row.get(8)?,
         })
     })?;
-    let sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(MetaList {
-        sessions,
-        total: usize::try_from(total).unwrap_or(0),
-        offset: filter.offset,
-        scanned_at,
-    })
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// 只点查本页命中的同 id 组。复用检索的读快照与复合主键，不另开连接扫描全表。
@@ -204,51 +114,6 @@ pub(super) fn session_record_count(
         "SELECT COUNT(*) FROM session_meta WHERE provider_id = ?1 AND session_id = ?2",
     )?
     .query_row(params![provider, session], |row| row.get(0))
-}
-
-/// 把过滤条件拼成 WHERE 子句与按序号绑定的参数（`?1`、`?2`…）
-fn filter_condition(filter: &MetaFilter) -> (String, Vec<Value>) {
-    fn bind(values: &mut Vec<Value>, value: Value) -> String {
-        values.push(value);
-        format!("?{}", values.len())
-    }
-    let mut clauses = Vec::new();
-    let mut values = Vec::new();
-    if let Some(providers) = &filter.providers {
-        if providers.is_empty() {
-            clauses.push("0".to_string());
-        } else {
-            let marks: Vec<String> = providers
-                .iter()
-                .map(|provider| bind(&mut values, Value::Text(provider.clone())))
-                .collect();
-            clauses.push(format!("provider_id IN ({})", marks.join(", ")));
-        }
-    }
-    if let Some(session_id) = &filter.session_id {
-        let mark = bind(&mut values, Value::Text(session_id.clone()));
-        clauses.push(format!("session_id = {mark}"));
-    }
-    if let Some(source_path) = &filter.source_path {
-        let mark = bind(&mut values, Value::Text(source_path.clone()));
-        clauses.push(format!("source_path = {mark}"));
-    }
-    if let Some(dir) = &filter.project_dir {
-        let base = bind(&mut values, Value::Text(project_dir_base(dir)));
-        clauses.push(project_dir_matches("project_dir", &base));
-    }
-    if let Some(since) = filter.since {
-        let mark = bind(&mut values, Value::Integer(since));
-        clauses.push(format!("{ACTIVE_AT} >= {mark}"));
-    }
-    if let Some(until) = filter.until {
-        let mark = bind(&mut values, Value::Integer(until));
-        clauses.push(format!("{ACTIVE_AT} <= {mark}"));
-    }
-    if clauses.is_empty() {
-        clauses.push("1".to_string());
-    }
-    (clauses.join(" AND "), values)
 }
 
 /// 会话被删除后同步从持久化 `session_meta` 中移除对应行，避免删后立即退出或重扫失败时
@@ -448,16 +313,15 @@ pub(super) fn record_snapshot(scan: &SessionScan) -> Result<bool, IndexError> {
     if !scan.providers_still_enabled() {
         return Ok(false);
     }
-    record_snapshot_in(&INDEX, &search::index_path(), scan, APP_ACCESS, now_ms())
+    record_snapshot_in(&INDEX, &search::index_path(), scan, APP_ACCESS)
 }
 
-/// [`record_snapshot`] 的实现，索引槽、路径、写入时间可替换（测试用）。
+/// [`record_snapshot`] 的实现，索引槽、路径可替换（测试用）。
 pub(super) fn record_snapshot_in(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     scan: &SessionScan,
     access: Access,
-    scanned_at: i64,
 ) -> Result<bool, IndexError> {
     if access == Access::ReadOnly || !scan.revision.is_current() {
         return Ok(false);
@@ -473,9 +337,7 @@ pub(super) fn record_snapshot_in(
             if !scan.revision.is_current() {
                 return Ok(false);
             }
-            index.idempotent_write(|conn| {
-                write_snapshot(conn, &rows, &scan.complete_providers, scanned_at)
-            })?;
+            index.idempotent_write(|conn| write_snapshot(conn, &rows, &scan.complete_providers))?;
             Ok(true)
         },
     )
@@ -515,12 +377,11 @@ fn list_fingerprint(source_path: Option<&str>) -> Option<StoredFingerprint> {
 }
 
 /// 快照的事务体（整体幂等）：扫描到的会话写入或更新已知列；扫描完整的来源里本轮没扫到的
-/// 行删除，其余来源的旧行保留；更新 `meta_scanned_at`。由调用方开事务。
+/// 行删除，其余来源的旧行保留。由调用方开事务。
 fn write_snapshot(
     conn: &Connection,
     rows: &[SnapshotRow<'_>],
     complete_providers: &HashSet<String>,
-    scanned_at: i64,
 ) -> rusqlite::Result<()> {
     {
         let mut upsert = conn.prepare_cached(
@@ -597,11 +458,6 @@ fn write_snapshot(
             delete.execute(params![provider_id, session_id, source_path])?;
         }
     }
-    conn.execute(
-        "INSERT INTO index_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![META_SCANNED_AT, scanned_at],
-    )?;
     Ok(())
 }
 
@@ -653,35 +509,25 @@ mod tests {
         path: &Path,
         sessions: Vec<SessionMeta>,
         complete: &[&str],
-        scanned_at: i64,
     ) {
-        let written = record_snapshot_in(
-            slot,
-            path,
-            &scan(sessions, complete),
-            APP_ACCESS,
-            scanned_at,
-        )
-        .unwrap();
+        let written =
+            record_snapshot_in(slot, path, &scan(sessions, complete), APP_ACCESS).unwrap();
         assert!(written);
     }
 
-    fn read_all(path: &Path) -> MetaList {
-        read_sessions_at(path, &MetaFilter::default()).unwrap()
+    fn read_all(path: &Path) -> Vec<SessionMeta> {
+        let providers = crate::session_manager::scanners().map(|(id, _)| id);
+        read_sessions_at(path, &providers).unwrap()
     }
 
-    fn keys(list: &MetaList) -> Vec<(String, String)> {
-        list.sessions
-            .iter()
+    fn keys(list: &[SessionMeta]) -> Vec<(String, String)> {
+        list.iter()
             .map(|s| (s.provider_id.clone(), s.session_id.clone()))
             .collect()
     }
 
-    fn ids(list: &MetaList) -> Vec<&str> {
-        list.sessions
-            .iter()
-            .map(|s| s.session_id.as_str())
-            .collect()
+    fn ids(list: &[SessionMeta]) -> Vec<&str> {
+        list.iter().map(|s| s.session_id.as_str()).collect()
     }
 
     fn pair(provider: &str, id: &str) -> (String, String) {
@@ -714,11 +560,9 @@ mod tests {
                 session("claude", "d", None, None, Some(100)),
             ],
             &["codex", "claude"],
-            1_000,
         );
         let list = read_all(&path);
-        assert_eq!(list.total, 4);
-        assert_eq!(list.scanned_at, Some(1_000));
+        assert_eq!(list.len(), 4);
 
         // claude 扫描不完整、本轮一个也没扫到：它的旧行全部保留；codex 完整，b 被删
         snapshot(
@@ -726,14 +570,12 @@ mod tests {
             &path,
             vec![session("codex", "a", Some("/c/a.jsonl"), None, Some(400))],
             &["codex"],
-            2_000,
         );
         let list = read_all(&path);
         assert_eq!(
             keys(&list),
             [pair("codex", "a"), pair("claude", "c"), pair("claude", "d")]
         );
-        assert_eq!(list.scanned_at, Some(2_000));
 
         // 一个完整的来源都没有：什么都不删，只写入扫到的
         snapshot(
@@ -741,9 +583,8 @@ mod tests {
             &path,
             vec![session("gemini", "e", Some("/g/e.json"), None, Some(50))],
             &[],
-            3_000,
         );
-        assert_eq!(read_all(&path).total, 4);
+        assert_eq!(read_all(&path).len(), 4);
 
         // 同一会话换了来源路径：主键不同，完整来源里旧路径那一行被删
         snapshot(
@@ -754,15 +595,10 @@ mod tests {
                 session("gemini", "e", Some("/g/e.json"), None, Some(50)),
             ],
             &["codex", "claude"],
-            4_000,
         );
         let list = read_all(&path);
         assert_eq!(keys(&list), [pair("codex", "a"), pair("gemini", "e")]);
-        assert_eq!(
-            list.sessions[0].source_path.as_deref(),
-            Some("/c/moved.jsonl")
-        );
-        assert_eq!(list.scanned_at, Some(4_000));
+        assert_eq!(list[0].source_path.as_deref(), Some("/c/moved.jsonl"));
 
         // 重放同一份快照（幂等）结果不变
         for _ in 0..2 {
@@ -774,10 +610,9 @@ mod tests {
                     session("gemini", "e", Some("/g/e.json"), None, Some(50)),
                 ],
                 &["codex", "claude"],
-                4_000,
             );
         }
-        assert_eq!(read_all(&path).total, 2);
+        assert_eq!(read_all(&path).len(), 2);
     }
 
     #[test]
@@ -820,10 +655,9 @@ mod tests {
                 session("claude", "b", None, None, Some(1)),
             ],
             &["codex", "claude"],
-            1_000,
         );
 
-        // 清空正文：元数据行数与快照时间不变
+        // 清空正文：元数据行数不变
         search::clear_in(&slot, &status, &path, APP_ACCESS).unwrap();
         let conn = raw(&path);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM indexed_sources"), 0);
@@ -831,28 +665,24 @@ mod tests {
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM session_meta"), 2);
         drop(conn);
         let list = read_all(&path);
-        assert_eq!(list.total, 2);
-        assert_eq!(list.scanned_at, Some(1_000));
+        assert_eq!(list.len(), 2);
 
         // 开关关闭、库文件还不存在：写快照会建库，读取不建库
         let fresh_dir = tempfile::tempdir().unwrap();
         let fresh = fresh_dir.path().join("nested").join(INDEX_FILE);
         let fresh_slot = Mutex::new(None);
-        let list = read_sessions_at(&fresh, &MetaFilter::default()).unwrap();
-        assert!(list.sessions.is_empty());
-        assert_eq!(list.scanned_at, None);
+        let list = read_all(&fresh);
+        assert!(list.is_empty());
         assert!(!fresh.exists(), "reading never creates the index");
         snapshot(
             &fresh_slot,
             &fresh,
             vec![session("codex", "x", None, None, None)],
             &["codex"],
-            5,
         );
         assert!(fresh.exists());
         let list = read_all(&fresh);
         assert_eq!(keys(&list), [pair("codex", "x")]);
-        assert_eq!(list.scanned_at, Some(5));
     }
 
     #[test]
@@ -890,145 +720,43 @@ mod tests {
             &path,
             vec![full.clone(), empty.clone(), sqlite.clone()],
             &["codex", "claude", "opencode"],
-            1,
         );
 
         let list = read_all(&path);
-        let json = |sessions: &[SessionMeta]| serde_json::to_value(sessions).unwrap();
         // 活跃时间降序，两者都没有的排最后
-        assert_eq!(json(&list.sessions), json(&[full.clone(), sqlite, empty]));
+        assert_eq!(list, [full.clone(), sqlite, empty]);
 
         // 再写一次把字段改成空：更新也覆盖为 NULL，不残留旧值
         let cleared = session("codex", "full", full.source_path.as_deref(), None, None);
-        snapshot(&slot, &path, vec![cleared.clone()], &["codex"], 2);
-        let list = read_sessions_at(
-            &path,
-            &MetaFilter {
-                providers: Some(vec!["codex".into()]),
-                ..MetaFilter::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(json(&list.sessions), json(&[cleared]));
+        snapshot(&slot, &path, vec![cleared.clone()], &["codex"]);
+        let list = read_sessions_at(&path, &["codex"]).unwrap();
+        assert_eq!(list, [cleared]);
     }
 
     #[test]
-    fn meta_filters_by_provider_project_and_time() {
+    fn meta_lists_only_enabled_providers_in_activity_order() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
-        let slot = Mutex::new(None);
-        let mut s4 = session("claude", "s4", None, Some("/a/b/"), None);
-        s4.created_at = Some(150);
+        let mut fallback = session("claude", "created", None, None, None);
+        fallback.created_at = Some(150);
         snapshot(
-            &slot,
+            &Mutex::new(None),
             &path,
             vec![
-                session("codex", "s1", None, Some("/a/b"), Some(100)),
-                session("codex", "s2", None, Some("/a/b/c"), Some(200)),
-                session("claude", "s3", None, Some("/a/bc"), Some(300)),
-                s4,
-                session("gemini", "s5", None, None, Some(400)),
-                session("codex", "s6", None, Some("/x"), None),
-                session("claude", "s7", None, Some("C:\\w\\x"), Some(50)),
+                session("codex", "older", None, None, Some(100)),
+                session("codex", "recent", None, None, Some(200)),
+                session("gemini", "hidden", None, None, Some(300)),
+                fallback,
+                session("claude", "undated", None, None, None),
             ],
             &[],
-            1,
         );
-        let read = |filter: MetaFilter| read_sessions_at(&path, &filter).unwrap();
-        let providers = |list: &[&str]| Some(list.iter().map(|p| p.to_string()).collect());
-
-        let all = read(MetaFilter::default());
-        assert_eq!(ids(&all), ["s5", "s3", "s2", "s4", "s1", "s7", "s6"]);
-        assert_eq!(all.total, 7);
-        assert!(!all.truncated());
-
-        let codex = read(MetaFilter {
-            providers: providers(&["codex"]),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&codex), ["s2", "s1", "s6"]);
-        let none = read(MetaFilter {
-            providers: providers(&[]),
-            ..MetaFilter::default()
-        });
-        assert!(none.sessions.is_empty());
-        assert_eq!(none.total, 0);
-
-        // 项目前缀：/a/b 匹配 /a/b、/a/b/、/a/b/c，不匹配 /a/bc
-        for dir in ["/a/b", "/a/b/"] {
-            let project = read(MetaFilter {
-                project_dir: Some(dir.into()),
-                ..MetaFilter::default()
-            });
-            assert_eq!(ids(&project), ["s2", "s4", "s1"], "{dir}");
-        }
-        let nested = read(MetaFilter {
-            project_dir: Some("/a/b/c".into()),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&nested), ["s2"]);
-        let windows = read(MetaFilter {
-            project_dir: Some("C:\\w".into()),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&windows), ["s7"]);
-        let root = read(MetaFilter {
-            project_dir: Some("/".into()),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&root), ["s3", "s2", "s4", "s1", "s6"]);
-
-        // 时间：按 last_active_at，取不到用 created_at；两者都没有的不匹配；两端都含
-        let since = read(MetaFilter {
-            since: Some(150),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&since), ["s5", "s3", "s2", "s4"]);
-        let until = read(MetaFilter {
-            until: Some(150),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&until), ["s4", "s1", "s7"]);
-        let window = read(MetaFilter {
-            since: Some(150),
-            until: Some(300),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&window), ["s3", "s2", "s4"]);
-
-        // 组合条件
-        let combined = read(MetaFilter {
-            providers: providers(&["codex", "claude"]),
-            project_dir: Some("/a/b".into()),
-            since: Some(120),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&combined), ["s2", "s4"]);
-
-        // 条数上限：total 是截断前的数目
-        let limited = read(MetaFilter {
-            limit: Some(2),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&limited), ["s5", "s3"]);
-        assert_eq!(limited.total, 7);
-        assert!(limited.truncated());
-        let filtered_limit = read(MetaFilter {
-            project_dir: Some("/a/b".into()),
-            limit: Some(1),
-            ..MetaFilter::default()
-        });
-        assert_eq!(ids(&filtered_limit), ["s2"]);
-        assert_eq!(filtered_limit.total, 3);
-        let zero = read(MetaFilter {
-            limit: Some(0),
-            ..MetaFilter::default()
-        });
-        assert!(zero.sessions.is_empty());
-        assert_eq!(zero.total, 7);
+        let list = read_sessions_at(&path, &["codex", "claude"]).unwrap();
+        assert_eq!(ids(&list), ["recent", "created", "older", "undated"]);
+        assert!(read_sessions_at(&path, &[]).unwrap().is_empty());
     }
 
     #[test]
@@ -1052,61 +780,12 @@ mod tests {
                 session("gemini", "solo2", Some("/g/s2.jsonl"), None, Some(7)),
             ],
             &[],
-            1,
         );
         let conn = raw(&path);
         assert_eq!(session_record_count(&conn, "codex", "dup").unwrap(), 3);
         assert_eq!(session_record_count(&conn, "claude", "dup").unwrap(), 2);
         assert_eq!(session_record_count(&conn, "codex", "solo1").unwrap(), 1);
         assert_eq!(session_record_count(&conn, "codex", "absent").unwrap(), 0);
-    }
-
-    #[test]
-    fn meta_reads_a_page_with_offset() {
-        if crate::config::sqlite_unsupported_in_temp_dir() {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(INDEX_FILE);
-        let slot = Mutex::new(None);
-        snapshot(
-            &slot,
-            &path,
-            (1..=5)
-                .map(|i| session("codex", &format!("s{i}"), None, None, Some(i * 100)))
-                .collect(),
-            &[],
-            1,
-        );
-        let read = |offset: usize, limit: Option<usize>| {
-            read_sessions_at(
-                &path,
-                &MetaFilter {
-                    limit,
-                    offset,
-                    ..MetaFilter::default()
-                },
-            )
-            .unwrap()
-        };
-        let whole = read(0, None);
-        let mut joined = Vec::new();
-        let mut flags = Vec::new();
-        for offset in [0, 2, 4] {
-            let page = read(offset, Some(2));
-            assert_eq!(page.total, 5);
-            assert_eq!(page.next_offset(), (offset + 2).min(5));
-            flags.push(page.truncated());
-            joined.extend(ids(&page).into_iter().map(String::from));
-        }
-        assert_eq!(flags, [true, true, false]);
-        assert_eq!(joined, ids(&whole));
-        assert!(!whole.truncated());
-
-        let beyond = read(9, Some(2));
-        assert!(beyond.sessions.is_empty());
-        assert_eq!(beyond.total, 5);
-        assert!(!beyond.truncated());
     }
 
     #[test]
@@ -1119,7 +798,7 @@ mod tests {
         let slot = Mutex::new(None);
         let mut old = session("codex", "a", Some("/c/a.jsonl"), None, Some(1));
         old.title = Some("Old".into());
-        snapshot(&slot, &path, vec![old], &["codex"], 1);
+        snapshot(&slot, &path, vec![old], &["codex"]);
 
         // 更新的程序加的未知列：upsert 仅更新已知列，不覆盖未知列
         raw(&path)
@@ -1139,7 +818,6 @@ mod tests {
                 session("codex", "b", Some("/c/b.jsonl"), None, Some(1)),
             ],
             &["codex"],
-            2,
         );
 
         let conn = raw(&path);
@@ -1157,9 +835,8 @@ mod tests {
 
         let list = read_all(&path);
         assert_eq!(ids(&list), ["a", "b"]);
-        assert_eq!(list.sessions[0].title.as_deref(), Some("New"));
-        assert_eq!(list.sessions[0].last_active_at, Some(2));
-        assert_eq!(list.scanned_at, Some(2));
+        assert_eq!(list[0].title.as_deref(), Some("New"));
+        assert_eq!(list[0].last_active_at, Some(2));
     }
 
     #[test]
@@ -1222,7 +899,7 @@ mod tests {
         let released = Arc::clone(released);
         Arc::new(SnapshotWriter::new(
             move |scan: &SessionScan| {
-                record_snapshot_in(&write_slot, &write_path, scan, APP_ACCESS, 7).map(|_| ())
+                record_snapshot_in(&write_slot, &write_path, scan, APP_ACCESS).map(|_| ())
             },
             move || content_enabled,
             move || {
@@ -1284,7 +961,6 @@ mod tests {
             &path,
             &scan(vec![session("codex", "a", None, None, None)], &["codex"]),
             Access::ReadOnly,
-            1,
         )
         .unwrap();
         assert!(!written);
@@ -1295,8 +971,7 @@ mod tests {
             .execute_batch("CREATE TABLE legacy (x INTEGER); PRAGMA user_version = 4;")
             .unwrap();
         let list = read_all(&path);
-        assert!(list.sessions.is_empty());
-        assert_eq!(list.scanned_at, None);
+        assert!(list.is_empty());
         assert_eq!(count(&raw(&path), "PRAGMA user_version"), 4);
 
         snapshot(
@@ -1304,9 +979,8 @@ mod tests {
             &path,
             vec![session("codex", "a", None, None, None)],
             &["codex"],
-            1,
         );
-        assert_eq!(read_all(&path).total, 1);
+        assert_eq!(read_all(&path).len(), 1);
 
         // 格式版本更高：读、写都返回「不可用」，库不变
         let newer = search::INDEX_VERSION + 1;
@@ -1315,7 +989,7 @@ mod tests {
             .unwrap();
         let before = fs::read(&path).unwrap();
         assert!(matches!(
-            read_sessions_at(&path, &MetaFilter::default()),
+            read_sessions_at(&path, &["codex"]),
             Err(IndexError::Newer {
                 found,
                 supported
@@ -1327,7 +1001,6 @@ mod tests {
                 &path,
                 &scan(vec![session("codex", "b", None, None, None)], &["codex"]),
                 APP_ACCESS,
-                2,
             ),
             Err(IndexError::Newer { found, .. }) if found == newer
         ));

@@ -619,11 +619,7 @@ mod tests {
                 "timestamp":"2026-06-15T04:00:00Z","message":{"role":"user","content":text}});
             std::fs::write(&file, format!("{record}\n")).unwrap();
         };
-        let persisted = || {
-            meta::read_sessions(&meta::MetaFilter::default())
-                .unwrap()
-                .sessions
-        };
+        let persisted = || meta::read_sessions().unwrap();
 
         write("old session");
         let old = scan_and_record();

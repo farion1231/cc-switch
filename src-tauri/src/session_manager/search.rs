@@ -306,7 +306,7 @@ pub struct SearchFilter {
     pub offset: usize,
     /// 只要这些应用的会话；`None` 为不过滤，空列表匹配不到任何会话
     pub providers: Option<Vec<String>>,
-    /// `project_dir` 等于该目录或在其下；规则与会话列表的读取相同（[`meta::project_dir_matches`]）
+    /// `project_dir` 等于该目录或在其下（见 [`meta::project_dir_matches`]）
     pub project_dir: Option<String>,
     /// 活跃时间（毫秒，`last_active_at`，取不到用 `created_at`）不早于它
     pub since: Option<i64>,
@@ -402,10 +402,9 @@ pub struct ContentSearchResult {
     pub truncated: bool,
 }
 
-/// 带完整条件的正文搜索（[`search_filtered`]）的结果
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub struct FilteredSearchResult {
+/// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步状态
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct SearchHits {
     /// 截断到 `limit` 个会话后的命中，先按级别、级别内按 `rank` 排好序；每个命中带上它的元数据
     /// （`session`）
     pub hits: Vec<ContentHit>,
@@ -432,29 +431,6 @@ pub struct FilteredSearchResult {
     /// 最近一次完整同步所用的扫描里扫描不完整的来源 id（`index_state` 里带
     /// `content_incomplete_provider:` 前缀的 key），与 `synced_at` 在同一个读快照里取，升序
     pub incomplete_providers: Vec<String>,
-}
-
-/// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步状态
-#[derive(Debug, Default, PartialEq, Eq)]
-struct SearchHits {
-    hits: Vec<ContentHit>,
-    total_sessions: usize,
-    total_matches: usize,
-    /// 截断前有 `text` 命中的会话数
-    text_sessions: usize,
-    truncated: bool,
-    /// 启用了多词匹配时实际用的词
-    words: Option<Vec<String>>,
-    /// 截断前各级别的会话数
-    levels: LevelCounts,
-    /// 实际使用的排序
-    rank: SearchRank,
-    /// `index_state.content_synced_at`
-    synced_at: Option<i64>,
-    /// `index_state.content_skipped_sources`，没有时为 0
-    skipped_sources: usize,
-    /// `index_state` 里带 `content_incomplete_provider:` 前缀的 key 对应的来源 id，升序
-    incomplete_providers: Vec<String>,
 }
 
 /// 存进索引的指纹：mtime（纳秒，取不到为 None）+ 长度
@@ -3604,12 +3580,12 @@ pub fn try_search(
 /// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
 /// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
 #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
-pub fn search_filtered(
+pub(super) fn search_filtered(
     query: &str,
     mut filter: SearchFilter,
     limit: usize,
     access: Access,
-) -> Result<FilteredSearchResult, IndexError> {
+) -> Result<SearchHits, IndexError> {
     filter.providers = Some(super::visible_providers(filter.providers.as_deref()));
     search_filtered_in(
         &INDEX,
@@ -3635,22 +3611,9 @@ fn search_filtered_in(
     filter: &SearchFilter,
     limit: usize,
     task: &SearchTask,
-) -> Result<FilteredSearchResult, IndexError> {
-    let found = search_access(slot, path, is_enabled, access, query, filter, limit, task)?
-        .ok_or(IndexError::Disabled)?;
-    Ok(FilteredSearchResult {
-        hits: found.hits,
-        total_sessions: found.total_sessions,
-        total_matches: found.total_matches,
-        text_sessions: found.text_sessions,
-        truncated: found.truncated,
-        words: found.words,
-        levels: found.levels,
-        rank: found.rank,
-        synced_at: found.synced_at,
-        skipped_sources: found.skipped_sources,
-        incomplete_providers: found.incomplete_providers,
-    })
+) -> Result<SearchHits, IndexError> {
+    search_access(slot, path, is_enabled, access, query, filter, limit, task)?
+        .ok_or(IndexError::Disabled)
 }
 
 /// [`search`] 的实现，索引槽、路径、开关可替换（测试用）。
@@ -5992,6 +5955,10 @@ mod tests {
                     &["/p2.jsonl", "/p4.jsonl", "/p1.jsonl"],
                 );
             }
+            check(
+                filter(&|f| f.project_dir = Some("/".into())),
+                &["/p3.jsonl", "/p2.jsonl", "/p4.jsonl", "/p1.jsonl"],
+            );
             check(filter(&|f| f.project_dir = Some("/x".into())), &[]);
             // 时间：两端都含，取不到 last_active_at 用 created_at
             check(
@@ -6105,6 +6072,21 @@ mod tests {
             assert_eq!(hit_paths(&cut), ["/p3.jsonl"], "query {query}");
             assert_eq!((cut.total_sessions, cut.truncated), (3, true));
         }
+
+        put_meta(
+            &index.conn,
+            "codex",
+            "windows",
+            "/orphan.jsonl",
+            Some(r"C:\w\app"),
+            None,
+            None,
+        );
+        let windows = filter(&|f| f.project_dir = Some(r"C:\w".into()));
+        assert_eq!(
+            hit_paths(&search_by(&index, "needle", &windows, 10)),
+            ["/orphan.jsonl"]
+        );
     }
 
     #[test]
@@ -10130,7 +10112,7 @@ mod tests {
                         others.push(scope.spawn(move || {
                             started.fetch_add(1, Ordering::SeqCst);
                             let done =
-                                meta::record_snapshot_in(slot, path, &scan_of(&ids), APP_ACCESS, 7);
+                                meta::record_snapshot_in(slot, path, &scan_of(&ids), APP_ACCESS);
                             finished.fetch_add(1, Ordering::SeqCst);
                             assert!(done.unwrap());
                             indexed_sources_of(path)

@@ -27,13 +27,10 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
 /// 停用的应用不返回，和真实列表一致。
 #[tauri::command]
 pub async fn list_persisted_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        session_manager::meta::read_sessions(&session_manager::meta::MetaFilter::default())
-            .map(|list| list.sessions)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("Failed to read persisted sessions: {e}"))?
+    tauri::async_runtime::spawn_blocking(session_manager::meta::read_sessions)
+        .await
+        .map_err(|e| format!("Failed to read persisted sessions: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 /// 在后台把会话正文索引同步到当前会话列表；进度通过 `session-index-status` 事件推送。
