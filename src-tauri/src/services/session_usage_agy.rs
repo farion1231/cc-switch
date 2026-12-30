@@ -86,9 +86,10 @@ fn sync_agy_usage_from_files_with_cursors(
         };
         let modified = metadata_modified_nanos(&metadata);
         let size = metadata.len() as i64;
-        // Revisit unchanged transcripts once to recover usage their export does not carry.
+        // Revisit unchanged transcripts once to recover usage their export does not carry
+        // and resolve opaque model slugs (`cv-*` / `MODEL_PLACEHOLDER_M*`) via the native DB.
         let native_state = native_models::native_state_fingerprint(&path);
-        let parser_state = format!("v7:{native_state}");
+        let parser_state = format!("v8:{native_state}");
         if cursor.is_some_and(|c| {
             c.last_modified == modified
                 && c.last_byte_offset == Some(size)
@@ -224,6 +225,65 @@ fn is_unresolved_worker_target(model: &str) -> bool {
         || id == "gemini-flash"
 }
 
+/// Antigravity enum placeholder (`MODEL_PLACEHOLDER_M<digits>`) exported when a transcript
+/// records a slot number instead of a concrete model ID.
+fn is_model_placeholder(model: &str) -> bool {
+    const PREFIX: &str = "MODEL_PLACEHOLDER_M";
+    let trimmed = model.trim();
+    let Some(rest) = trimmed
+        .get(..PREFIX.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+        .and_then(|_| trimmed.get(PREFIX.len()..))
+    else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Opaque synthetic custom-model slug (`cv-<20 hex chars>`, optionally suffixed with `-<effort>`)
+/// injected into Antigravity's model catalog by external custom-model bridges.
+/// Returns `Some(effort)` when matched, with `effort` normalized to a lowercase reasoning level
+/// when the slug carries a non-`none` effort suffix.
+fn parse_cv_custom_slug(model: &str) -> Option<Option<&'static str>> {
+    let trimmed = model.trim();
+    let rest = trimmed
+        .strip_prefix("cv-")
+        .or_else(|| trimmed.strip_prefix("CV-"))?;
+    let hex = rest.get(..20)?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let suffix = rest.get(20..)?;
+    if suffix.is_empty() {
+        return Some(None);
+    }
+    let level = suffix.strip_prefix('-')?;
+    match level.to_ascii_lowercase().as_str() {
+        "none" => Some(None),
+        "minimal" => Some(Some("minimal")),
+        "low" => Some(Some("low")),
+        "medium" => Some(Some("medium")),
+        "high" => Some(Some("high")),
+        "xhigh" => Some(Some("xhigh")),
+        "max" => Some(Some("max")),
+        _ => None,
+    }
+}
+
+fn is_opaque_custom_model(model: &str) -> bool {
+    parse_cv_custom_slug(model).is_some()
+}
+
+fn is_opaque_model_slug(model: &str) -> bool {
+    is_model_placeholder(model) || is_opaque_custom_model(model)
+}
+
+fn concrete_native_model(candidate: Option<&str>) -> Option<&str> {
+    candidate.filter(|model| {
+        !is_opaque_model_slug(model) && !is_orchestrator(model) && !is_orchestrator_worker(model)
+    })
+}
+
 /// 五个金额（输入、输出、缓存读、缓存写、合计）；查不到价格的记 0。
 fn costs(
     conn: &rusqlite::Connection,
@@ -314,6 +374,7 @@ fn import_records_with_cursor(
     let mut foreign_steps = HashSet::new();
     let mut timing_by_step = std::collections::HashMap::new();
     let mut native_model_by_step = HashMap::new();
+    let mut native_response_model_by_step = HashMap::new();
     let mut native_ok = true;
     if let Some(transcript) = transcript {
         let response_steps: Vec<u64> = responses.iter().copied().collect();
@@ -336,9 +397,9 @@ fn import_records_with_cursor(
                 let selected =
                     known_model(row).or_else(|| model_by_step.get(&step).map(String::as_str));
                 // Pruned steps can never be updated again, so their model is moot.
-                let needs_model = selected
-                    .is_none_or(|m| is_orchestrator(m) || is_orchestrator_worker(m))
-                    && !pruned.contains(&step);
+                let needs_model = selected.is_none_or(|m| {
+                    is_orchestrator(m) || is_orchestrator_worker(m) || is_opaque_model_slug(m)
+                }) && !pruned.contains(&step);
                 (needs_model || !settled.contains(&step)).then_some(step)
             })
             .collect();
@@ -348,6 +409,9 @@ fn import_records_with_cursor(
                     for (step, generation) in generations {
                         if let Some(model) = generation.model {
                             native_model_by_step.insert(step, model);
+                        }
+                        if let Some(response_model) = generation.response_model {
+                            native_response_model_by_step.insert(step, response_model);
                         }
                         if let Some(timing) = generation.timing {
                             timing_by_step.insert(step, timing);
@@ -446,34 +510,78 @@ fn import_records_with_cursor(
             continue;
         }
         // `model` 存 ID（对得上定价和其它应用的统计），`request_model` 留显示名。
-        let display = recorded_model
+        let raw_display = recorded_model
             .map(str::to_string)
             .or_else(|| model_by_step.get(&step).cloned())
             .or_else(|| native_model_by_step.get(&step).cloned())
             .or_else(|| recovered_by_step.get(&step)?.generation.model.clone())
             .unwrap_or_else(|| "unknown".to_string());
-        let native_worker_model = native_model_by_step
+        let native_display = native_model_by_step
             .get(&step)
-            .map(String::as_str)
-            .filter(|model| !is_unresolved_worker_target(model));
+            .or_else(|| recovered_by_step.get(&step)?.generation.model.as_ref())
+            .map(String::as_str);
+        let native_response = native_response_model_by_step
+            .get(&step)
+            .or_else(|| {
+                recovered_by_step
+                    .get(&step)?
+                    .generation
+                    .response_model
+                    .as_ref()
+            })
+            .map(String::as_str);
+        let native_worker_model =
+            native_display.filter(|model| !is_unresolved_worker_target(model));
         let worker_without_native =
-            is_orchestrator_worker(&display) && native_worker_model.is_none();
-        let actual = if is_orchestrator(&display) {
-            native_model_by_step
-                .get(&step)
-                .map(String::as_str)
-                .unwrap_or(&display)
-        } else if is_orchestrator_worker(&display) {
-            native_worker_model.unwrap_or("gemini-4-hydrogen")
+            is_orchestrator_worker(&raw_display) && native_worker_model.is_none();
+        let reasoning_effort = parse_cv_custom_slug(&raw_display).flatten();
+        let (actual, display) = if is_opaque_custom_model(&raw_display) {
+            // External custom-model bridge (`cv-<20hex>-<effort>`): field 19 carries the real
+            // upstream model ID (`deepseek-flash`), while field 21 carries the user-facing label
+            // (`DeepSeek-V4.1-Flash 1214 (Max)`). Prefer field 19 for pricing/grouping and field 21
+            // for request provenance.
+            let resolved_model = concrete_native_model(native_response)
+                .or_else(|| concrete_native_model(native_display))
+                .unwrap_or(&raw_display);
+            let resolved_display = concrete_native_model(native_display)
+                .or_else(|| concrete_native_model(native_response))
+                .unwrap_or(&raw_display);
+            (resolved_model.to_string(), resolved_display.to_string())
+        } else if is_model_placeholder(&raw_display) {
+            // Native enum placeholder (`MODEL_PLACEHOLDER_M<digits>`): keep field 21 when it is a
+            // tiered form of field 19 (e.g. `Gemini 4 Hydrogen (High)` for `gemini-4-hydrogen`);
+            // otherwise prefer field 19 so non-matching display labels still price accurately.
+            let resp = concrete_native_model(native_response);
+            let disp = concrete_native_model(native_display);
+            let resolved_model = match (resp, disp) {
+                (Some(resp), Some(disp))
+                    if !model_id_of(disp)
+                        .to_ascii_lowercase()
+                        .starts_with(&resp.to_ascii_lowercase()) =>
+                {
+                    resp
+                }
+                (_, Some(disp)) => disp,
+                (Some(resp), None) => resp,
+                (None, None) => &raw_display,
+            };
+            let resolved_display = disp.or(resp).unwrap_or(&raw_display);
+            (resolved_model.to_string(), resolved_display.to_string())
+        } else if is_orchestrator(&raw_display) {
+            let resolved = native_display.unwrap_or(&raw_display);
+            (resolved.to_string(), raw_display)
+        } else if is_orchestrator_worker(&raw_display) {
+            let resolved = native_worker_model.unwrap_or("gemini-4-hydrogen");
+            (resolved.to_string(), raw_display)
         } else {
-            &display
+            (raw_display.clone(), raw_display)
         };
         // 路由下选的推理强度变体（`gemini-3.5-flash@effort-high`，旧版是 `@high`），agy 记的是带标记的 ID：`model`
         // 存去掉标记的（和代理记的、定价表对得上），`request_model` 留着标记，看得出选了哪档。
         //
         // 聚合模式的模型（`ccs-<key>--<模型>`）同理：`model` 存上游名，供应商按 key 记成那家
         // （openai 的成功请求只靠导入，不这样就看不出是哪家）。
-        let model = model_id_of(actual);
+        let model = model_id_of(&actual);
         let (model, provider_id) = match crate::mode::stack::decode(&AppType::Agy, &model) {
             crate::mode::stack::Decoded::Stack { key, model, .. } => (
                 model.to_string(),
@@ -489,7 +597,8 @@ fn import_records_with_cursor(
         // 原生库暂时不可读时，保留已恢复的模型；Token 仍按最新日志更新。
         let (model, display) = if (model == "unknown"
             || is_orchestrator(&model)
-            || worker_without_native)
+            || worker_without_native
+            || is_opaque_model_slug(&model))
             && fresh == 0
         {
             let previous = tx
@@ -504,6 +613,11 @@ fn import_records_with_cursor(
             match previous {
                 Some((old_model, old_display)) if model == "unknown" => (old_model, old_display),
                 Some((old_model, old_display))
+                    if is_opaque_model_slug(&model) && !is_opaque_model_slug(&old_model) =>
+                {
+                    (old_model, old_display)
+                }
+                Some((old_model, old_display))
                     if worker_without_native
                         && ((is_orchestrator_worker(&old_display)
                             && !is_unresolved_worker_target(&old_model))
@@ -514,6 +628,7 @@ fn import_records_with_cursor(
                 }
                 Some((old_model, old_display))
                     if !worker_without_native
+                        && !is_opaque_model_slug(&model)
                         && !is_orchestrator(&old_model)
                         && !is_orchestrator_worker(&old_model)
                         && orchestrator_mode(&old_display) == orchestrator_mode(&display) =>
@@ -540,8 +655,8 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
-                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms])?;
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms),reasoning_effort=COALESCE(?15,reasoning_effort) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14) OR (?15 IS NOT NULL AND reasoning_effort IS NOT ?15)) AND data_source='agy_session'")?
+                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms,reasoning_effort])?;
             if changed > 0 {
                 Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
             }
@@ -558,18 +673,20 @@ fn import_records_with_cursor(
             request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
-            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)
+            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics,
+            reasoning_effort
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9,?19)
         ON CONFLICT(request_id) DO UPDATE SET
             input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
             cache_read_tokens=excluded.cache_read_tokens, cache_creation_tokens=excluded.cache_creation_tokens,
             input_token_semantics=excluded.input_token_semantics, data_source=excluded.data_source,
             input_cost_usd=excluded.input_cost_usd, output_cost_usd=excluded.output_cost_usd,
             cache_read_cost_usd=excluded.cache_read_cost_usd, cache_creation_cost_usd=excluded.cache_creation_cost_usd,
-            total_cost_usd=excluded.total_cost_usd, cost_multiplier=excluded.cost_multiplier, pricing_model=excluded.model
+            total_cost_usd=excluded.total_cost_usd, cost_multiplier=excluded.cost_multiplier, pricing_model=excluded.model,
+            reasoning_effort=COALESCE(excluded.reasoning_effort, reasoning_effort)
         WHERE app_type='agy' AND data_source='proxy' AND is_streaming=1
           AND input_tokens=0 AND output_tokens=0 AND cache_read_tokens=0 AND cache_creation_tokens=0")?
-        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
+        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id, reasoning_effort])?;
         if inserted > 0 {
             Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
         }
@@ -855,7 +972,7 @@ mod tests {
             assert_eq!((kept.1, kept.2, kept.3, kept.4), (7, 3, 0, 0));
             // A cursor written by the previous parser must not hide the history.
             conn.execute_batch(
-                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v7:','v6:');
+                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');
                  DELETE FROM proxy_request_logs WHERE request_id='agy:history:1';
                  DELETE FROM session_usage_dedup WHERE request_id='agy:history:1';",
             )
@@ -1944,5 +2061,254 @@ mod tests {
             sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
         assert_eq!(r_rescan_fresh.imported, 0);
         assert_three_unique_rows(&fresh_db);
+    }
+
+    #[test]
+    fn opaque_slug_and_placeholder_predicates_avoid_false_positives() {
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-max"),
+            Some(Some("max"))
+        );
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-high"),
+            Some(Some("high"))
+        );
+        assert_eq!(
+            parse_cv_custom_slug("cv-F0636CE024011F5A9165-none"),
+            Some(None)
+        );
+        assert_eq!(parse_cv_custom_slug("cv-f0636ce024011f5a9165"), Some(None));
+        assert_eq!(parse_cv_custom_slug("cv-vision-v1"), None);
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-unknown"),
+            None
+        );
+        assert_eq!(parse_cv_custom_slug("cv-f0636ce024011f5a916"), None);
+
+        assert!(is_model_placeholder("MODEL_PLACEHOLDER_M525"));
+        assert!(is_model_placeholder("model_placeholder_m1646"));
+        assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M"));
+        assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M525X"));
+        assert!(!is_model_placeholder("gemini-4-hydrogen-high"));
+    }
+
+    #[test]
+    fn opaque_custom_model_slugs_resolve_from_native_db_and_heal_v7_rows() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let brain = dir.path().join("brain/custom-ds/.system_generated/logs");
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&brain).unwrap();
+        std::fs::create_dir_all(&convs).unwrap();
+        let transcript = brain.join("transcript_full.jsonl");
+        let text = [
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:00:00Z",
+                "model": "cv-f0636ce024011f5a9165-max",
+                "input_tokens": 1_000_000,
+                "output_tokens": 100_000,
+                "cache_read_tokens": 1_000_000
+            }),
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:01:00Z",
+                "model": "cv-f0636ce024011f5a9165-high",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0
+            }),
+            json!({
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:02:00Z",
+                "model": "cv-f0636ce024011f5a9165-none",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0
+            }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        std::fs::write(&transcript, format!("{text}\n")).unwrap();
+
+        let native = native_models::write_test_database(
+            &convs.join("custom-ds.db"),
+            &[
+                (1, 0, "deepseek-flash"),
+                (2, 1, "deepseek-flash"),
+                (3, 2, "deepseek-flash"),
+            ],
+        );
+        for (gen_idx, display) in [
+            (0, "DeepSeek-V4.1-Flash 1214 (Max)"),
+            (1, "DeepSeek-V4.1-Flash 1214 (High)"),
+            (2, "DeepSeek-V4.1-Flash 1214 (None)"),
+        ] {
+            let mut extra = native_models::test_model_id(display);
+            extra.extend(native_models::test_timing(600, 1400));
+            native_models::set_test_generation(&native, gen_idx, "deepseek-flash", &extra);
+        }
+        drop(native);
+
+        let db = Database::memory().unwrap();
+        let files = || vec![("custom-ds".into(), transcript.clone())];
+        let query_row = |step: u64| -> (String, String, Option<String>, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [format!("agy:custom-ds:{step}")],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Fresh sync resolves cv-* slugs using field 19 (`deepseek-flash`), preserves field 21
+        //    in `request_model`, records reasoning effort, and calculates DeepSeek pricing.
+        let fresh = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((fresh.imported, fresh.skipped), (3, 0));
+        let (m1, r1, e1, c1) = query_row(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (Max)");
+        assert_eq!(e1.as_deref(), Some("max"));
+        // 1M * 0.3 + 0.1M * 1.2 + 1M * 0.006 = 0.426
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.426".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m2, r2, e2, c2) = query_row(2);
+        assert_eq!(m2, "deepseek-flash");
+        assert_eq!(r2, "DeepSeek-V4.1-Flash 1214 (High)");
+        assert_eq!(e2.as_deref(), Some("high"));
+        assert_eq!(
+            c2.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.3".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m3, r3, e3, _) = query_row(3);
+        assert_eq!(m3, "deepseek-flash");
+        assert_eq!(r3, "DeepSeek-V4.1-Flash 1214 (None)");
+        assert_eq!(e3, None);
+
+        // 2. Simulate pre-fix v7 cursor with unpriced cv-* rows -> v8 self-heals them.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "UPDATE proxy_request_logs
+                 SET model='cv-f0636ce024011f5a9165-max',
+                     request_model='cv-f0636ce024011f5a9165-max',
+                     reasoning_effort=NULL,
+                     input_cost_usd='0', output_cost_usd='0',
+                     cache_read_cost_usd='0', total_cost_usd='0'
+                 WHERE request_id='agy:custom-ds:1';
+                 UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');",
+            )
+            .unwrap();
+        }
+        let healed = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((healed.imported, healed.skipped), (1, 2));
+        let (m1, r1, e1, c1) = query_row(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (Max)");
+        assert_eq!(e1.as_deref(), Some("max"));
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.426".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let steady = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((steady.imported, steady.skipped), (0, 0));
+
+        // 3. Removing the native DB afterwards must keep resolved rows instead of regressing to cv-*.
+        std::fs::remove_file(convs.join("custom-ds.db")).unwrap();
+        let after_remove = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((after_remove.imported, after_remove.skipped), (0, 3));
+        assert_eq!(query_row(1).0, "deepseek-flash");
+        assert_eq!(query_row(1).1, "DeepSeek-V4.1-Flash 1214 (Max)");
+    }
+
+    #[test]
+    fn model_placeholder_resolves_from_native_database() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("conversations")).unwrap();
+        let source = dir
+            .path()
+            .join("brain/placeholder/.system_generated/logs/transcript_full.jsonl");
+        let native = native_models::write_test_database(
+            &dir.path().join("conversations/placeholder.db"),
+            &[(1, 0, "gemini-4-hydrogen"), (2, 1, "gemini-4-neon")],
+        );
+        native_models::set_test_generation(
+            &native,
+            0,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            1,
+            "gemini-4-neon",
+            &native_models::test_model_id("Gemini Neon (High)"),
+        );
+        let rows = vec![
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M525",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M532",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+        ];
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            import_records(&db, "placeholder", &rows, Some(&source)).unwrap(),
+            (2, 0)
+        );
+        let conn = db.conn.lock().unwrap();
+        let get = |step: u64| -> (String, String, String) {
+            conn.query_row(
+                "SELECT model, request_model, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id=?1",
+                [format!("agy:placeholder:{step}")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        let (m1, r1, c1) = get(1);
+        assert_eq!(m1, "gemini-4-hydrogen-high");
+        assert_eq!(r1, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m2, r2, c2) = get(2);
+        assert_eq!(m2, "gemini-4-neon");
+        assert_eq!(r2, "Gemini Neon (High)");
+        assert_eq!(
+            c2.parse::<rust_decimal::Decimal>().unwrap(),
+            "3".parse::<rust_decimal::Decimal>().unwrap()
+        );
     }
 }
