@@ -165,9 +165,26 @@ mod tests {
 
     #[test]
     #[serial]
-    fn prepare_prompt_folder_uses_agy_customizations_dir_instead_of_cli_or_desktop_dir() {
+    fn prepare_prompt_folder_uses_agy_root_dir_instead_of_cli_or_desktop_dir() {
+        // 未初始化任何目录时，打开提示词文件夹应创建并返回 ~/.gemini。
+        {
+            let home = TestHome::new();
+            let expected = home.path().join(".gemini");
+            assert!(!expected.exists());
+            let dir = prepare_prompt_folder(&AppType::Agy).expect("agy fresh prompt folder");
+            assert_eq!(dir, expected);
+            assert!(dir.is_dir());
+            assert_eq!(
+                dir,
+                crate::prompt_files::prompt_file_path(&AppType::Agy)
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+            );
+        }
+
         // CLI 已初始化时，effective_config_dir 指向 ~/.gemini/antigravity-cli，
-        // 但提示词文件在 ~/.gemini/config/AGENTS.md。
+        // 但提示词文件在 ~/.gemini/AGENTS.md。
         {
             let home = TestHome::new();
             let cli_dir = home.path().join(".gemini").join("antigravity-cli");
@@ -175,8 +192,7 @@ mod tests {
             std::fs::write(cli_dir.join("settings.json"), "{}").unwrap();
             assert_eq!(crate::agy_config::effective_config_dir(), cli_dir);
 
-            let expected = home.path().join(".gemini").join("config");
-            assert!(!expected.exists());
+            let expected = home.path().join(".gemini");
             let dir = prepare_prompt_folder(&AppType::Agy).expect("agy prompt folder");
             assert_eq!(dir, expected);
             assert!(dir.is_dir());
@@ -189,23 +205,22 @@ mod tests {
             );
         }
 
-        // 仅桌面端已初始化且 ~/.gemini/config 尚不存在时，effective_config_dir 指向
-        // ~/.gemini/antigravity，但打开提示词文件夹仍应创建并打开 ~/.gemini/config。
+        // 仅桌面端已初始化时，effective_config_dir 指向 ~/.gemini/antigravity，
+        // 但打开提示词文件夹仍应返回 ~/.gemini。
         {
             let home = TestHome::new();
             let desktop_dir = home.path().join(".gemini").join("antigravity");
             std::fs::create_dir_all(&desktop_dir).unwrap();
             assert_eq!(crate::agy_config::effective_config_dir(), desktop_dir);
 
-            let expected = home.path().join(".gemini").join("config");
-            assert!(!expected.exists());
+            let expected = home.path().join(".gemini");
             let dir = prepare_prompt_folder(&AppType::Agy).expect("agy desktop prompt folder");
             assert_eq!(dir, expected);
             assert!(dir.is_dir());
         }
 
         // 设置里配置了 agyConfigDir 覆盖（即便指向 antigravity-cli 子目录）时，
-        // 仍应归一化到覆盖根目录下的 config 子目录。
+        // 仍应归一化到覆盖根目录本身。
         {
             let home = TestHome::new();
             let custom_root = home.path().join("custom-gemini");
@@ -218,8 +233,7 @@ mod tests {
             crate::settings::update_settings(settings).unwrap();
 
             assert_eq!(crate::agy_config::effective_config_dir(), custom_cli_dir);
-            let expected = custom_root.join("config");
-            assert!(!expected.exists());
+            let expected = custom_root;
             let dir = prepare_prompt_folder(&AppType::Agy).expect("agy override prompt folder");
             assert_eq!(dir, expected);
             assert!(dir.is_dir());
@@ -358,8 +372,7 @@ mod tests {
         assert!(!err.is_empty());
 
         let gemini_dir = home.path().join(".gemini");
-        std::fs::create_dir_all(&gemini_dir).unwrap();
-        std::fs::write(gemini_dir.join("config"), "not a directory").unwrap();
+        std::fs::write(&gemini_dir, "not a directory").unwrap();
 
         let collision = prepare_prompt_folder(&AppType::Agy).unwrap_err();
         assert!(
@@ -375,12 +388,10 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let home = TestHome::new();
-        let gemini_dir = home.path().join(".gemini");
-        let target_dir = home.path().join("shared-agy-config");
-        std::fs::create_dir_all(&gemini_dir).unwrap();
+        let target_dir = home.path().join("shared-agy-root");
         std::fs::create_dir_all(&target_dir).unwrap();
 
-        let link_path = gemini_dir.join("config");
+        let link_path = home.path().join(".gemini");
         symlink(&target_dir, &link_path).unwrap();
         let dir = prepare_prompt_folder(&AppType::Agy).expect("valid symlink prompt folder");
         assert_eq!(dir, link_path);

@@ -43,9 +43,10 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Dsh => crate::dsh_config::data_dir(),
         AppType::Kimi => crate::kimi_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
-        // agy 只从各「定制根目录」读独立的 AGENTS.md；全局那一个是 ~/.gemini/config，Key 模式的
-        // 私有 --gemini_dir 也经软链共享它。别用 ~/.gemini/GEMINI.md：那是 Gemini CLI 的。
-        AppType::Agy => crate::agy_config::customizations_dir(),
+        // agy 全局规则放在 ~/.gemini/AGENTS.md：原生 CLI / 桌面端及第三方 ACP 宿主（如 T3 Code
+        // 的隔离 --gemini-dir 同步）均会识别，同时避免与 Gemini CLI 的 ~/.gemini/GEMINI.md 冲突；
+        // Key 模式的私有 --gemini_dir 也会通过链接共享该文件。
+        AppType::Agy => crate::agy_config::agy_root_dir(),
         // omp 只读按 profile 切换的 agent 目录里的 AGENTS.md（上游 discovery/builtin.ts）
         AppType::Omp => crate::omp_config::get_omp_agent_dir()?,
         // Copilot CLI 的个人指令是 `~/.copilot/copilot-instructions.md`（`copilot instruction list`）。

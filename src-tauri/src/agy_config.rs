@@ -68,7 +68,7 @@ pub fn desktop_dir() -> PathBuf {
     agy_root_dir().join("antigravity")
 }
 
-/// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 提示词 / 插件配置目录。
+/// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 插件配置目录。
 pub fn customizations_dir() -> PathBuf {
     agy_root_dir().join("config")
 }
@@ -628,7 +628,43 @@ fn prepare_key_profile(
 ) -> Result<(), AppError> {
     let settings = dir.join("antigravity-cli").join("settings.json");
     write_patched(&settings, &key_profile_patch())?;
+    sync_shared_file_link(&agy_root_dir().join("AGENTS.md"), &dir.join("AGENTS.md"))?;
     prepare_private_config(&dir.join("config"), &customizations_dir(), gateway)
+}
+
+/// 把共享的单个文件（例如 `~/.gemini/AGENTS.md`）链到私有 `--gemini_dir` 对应位置：
+/// 源文件存在时建立/更新链接；源文件已删除时只清理旧链接，不碰用户自己放的真实文件。
+fn sync_shared_file_link(target: &Path, link: &Path) -> Result<(), AppError> {
+    if !target.is_file() {
+        if fs::symlink_metadata(link)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || is_junction(link))
+        {
+            remove_link(link)?;
+        }
+        return Ok(());
+    }
+
+    match fs::symlink_metadata(link) {
+        Ok(meta) if meta.file_type().is_symlink() || is_junction(link) => {
+            if fs::read_link(link).ok().as_deref() == Some(target) {
+                return Ok(());
+            }
+            remove_link(link)?;
+        }
+        Ok(_) => {
+            log::warn!(
+                "agy key profile has its own {}, leaving it as is",
+                link.display()
+            );
+            return Ok(());
+        }
+        Err(_) => {}
+    }
+
+    if let Some(parent) = link.parent() {
+        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+    }
+    create_file_link(target, link)
 }
 
 /// 读 `path`、打补丁，内容变了才写（0600）。
@@ -1748,18 +1784,20 @@ mod integration_tests {
             "other"
         );
 
-        // The global prompt lives in the shared customization root, so the
-        // private profile loads it too (linked on the next launch).
+        // The global prompt lives at ~/.gemini/AGENTS.md, so the private
+        // profile links it into its --gemini_dir root on launch (and cleans up
+        // the stale link if the prompt is later removed).
         let prompt = crate::prompt_files::prompt_file_path(&AppType::Agy).unwrap();
-        assert_eq!(prompt, shared.join("AGENTS.md"));
+        assert_eq!(prompt, agy_root_dir().join("AGENTS.md"));
         fs::write(&prompt, "rules").unwrap();
         fs::remove_file(shared.join("mcp_config.json")).unwrap();
         prepare_launch(&row.id, &row.settings_config).unwrap();
-        assert_eq!(
-            fs::read_to_string(config.join("AGENTS.md")).unwrap(),
-            "rules"
-        );
+        assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "rules");
         assert!(fs::symlink_metadata(config.join("mcp_config.json")).is_err());
+
+        fs::remove_file(&prompt).unwrap();
+        prepare_launch(&row.id, &row.settings_config).unwrap();
+        assert!(fs::symlink_metadata(dir.join("AGENTS.md")).is_err());
     }
 
     #[test]
