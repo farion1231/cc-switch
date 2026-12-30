@@ -2417,6 +2417,7 @@
       "expiredChip": "Abgelaufen",
       "noGoSubscription": "Kein OpenCode-Go-Abo",
       "apiKeyActiveNotice": "OpenCode nutzt derzeit einen API-Schlüssel. Wähle im Kontomenü das Konto aus, um zu OAuth zu wechseln.",
+      "requiresV2": "Die Anmeldung mit einem offiziellen OpenCode-Konto erfordert OpenCode 2.x. Es wurde OpenCode 1.x (oder eine noch nicht initialisierte 2.x-Datenbank) erkannt; verwenden Sie stattdessen die Vorlage OpenCode Go (API Key).",
       "signedIn": "Bei OpenCode-Konto angemeldet",
       "signInFailed": "OpenCode-Anmeldung fehlgeschlagen",
       "switched": "OpenCode-Konto gewechselt",

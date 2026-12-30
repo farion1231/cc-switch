@@ -2417,6 +2417,7 @@
       "expiredChip": "Sign-in expired",
       "noGoSubscription": "No OpenCode Go subscription",
       "apiKeyActiveNotice": "OpenCode is currently using an API key credential. Choose \"Switch OpenCode to this account\" from an account menu to use OAuth instead.",
+      "requiresV2": "OpenCode official account sign-in requires OpenCode 2.x. OpenCode 1.x (or an uninitialized 2.x database) was detected; use the OpenCode Go (API Key) preset instead.",
       "signedIn": "Signed in to OpenCode account",
       "signInFailed": "Couldn't sign in to OpenCode account",
       "switched": "Switched OpenCode account",

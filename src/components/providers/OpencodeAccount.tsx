@@ -232,6 +232,7 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
   const accounts = auth.status.data?.accounts ?? [];
   const currentId = auth.status.data?.currentAccountId ?? null;
   const activeIsApiKey = auth.status.data?.activeIsApiKey ?? false;
+  const v2Required = auth.status.data?.v2Required ?? false;
 
   useEffect(() => {
     if (auth.remove.isSuccess) setConfirmRemove(null);
@@ -274,6 +275,9 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
       iconName="opencode"
       help={t("opencode.oauth.help")}
       helpSide={helpSide}
+      loginDisabledReason={
+        v2Required ? t("opencode.oauth.requiresV2") : undefined
+      }
       notice={
         activeIsApiKey && accounts.length > 0 ? (
           <Notice

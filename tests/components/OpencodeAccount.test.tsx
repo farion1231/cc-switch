@@ -227,4 +227,30 @@ describe("OpencodeAccountLogin & OpencodeAccountCard", () => {
       ).toBeInTheDocument(),
     );
   });
+
+  it("shows requiresV2 warning and disables add button when OpenCode 2.x store is absent", async () => {
+    server.use(
+      http.post("http://tauri.local/opencode_oauth_status", () =>
+        HttpResponse.json({
+          accounts: [],
+          currentAccountId: null,
+          activeIsApiKey: false,
+          v2Required: true,
+        }),
+      ),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <OpencodeAccountLogin />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("opencode.oauth.requiresV2")).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: /authCenter\.add|添加/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+  });
 });

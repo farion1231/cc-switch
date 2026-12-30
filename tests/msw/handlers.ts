@@ -792,6 +792,7 @@ export const handlers = [
       accounts: [],
       currentAccountId: null,
       activeIsApiKey: false,
+      v2Required: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/opencode_oauth_start`, () =>
@@ -818,6 +819,7 @@ export const handlers = [
       accounts: [],
       currentAccountId: null,
       activeIsApiKey: false,
+      v2Required: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/opencode_oauth_remove`, () =>
@@ -825,6 +827,7 @@ export const handlers = [
       accounts: [],
       currentAccountId: null,
       activeIsApiKey: false,
+      v2Required: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/opencode_oauth_quota`, () =>

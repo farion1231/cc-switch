@@ -381,9 +381,8 @@ impl Provider {
                     base_url = crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string();
                 }
                 if api_key.is_empty()
-                    && (is_opencode_go
-                        || crate::services::coding_plan::detect_provider_id(&base_url)
-                            == Some("opencode_go"))
+                    && crate::services::coding_plan::detect_provider_id(&base_url)
+                        == Some("opencode_go")
                 {
                     api_key = crate::opencode_config::read_opencode_go_credential_with_hint(
                         self.opencode_credential_integration(),

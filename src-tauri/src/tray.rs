@@ -2171,18 +2171,23 @@ fn added_provider_ids(
         AppType::OpenCode => crate::opencode_config::get_providers().and_then(|providers| {
             let mut ids = Vec::new();
             for (id, provider) in rows {
-                let added =
-                    match provider.category.as_deref() {
-                        Some(category @ ("omo" | "omo-slim")) => {
-                            db.is_omo_provider_current(app, id, category)?
-                        }
-                        _ => providers.contains_key(id)
-                            || (id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
-                                && crate::opencode_config::read_opencode_go_credential_with_hint(
-                                    provider.opencode_credential_integration(),
-                                )?
+                let added = match provider.category.as_deref() {
+                    Some(category @ ("omo" | "omo-slim")) => {
+                        db.is_omo_provider_current(app, id, category)?
+                    }
+                    _ => providers.contains_key(id)
+                        || (id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
+                            && provider
+                                .opencode_credential_integration()
+                                .map(|hint| {
+                                    crate::opencode_config::read_opencode_go_credential_with_hint(
+                                        Some(hint),
+                                    )
+                                })
+                                .transpose()?
+                                .flatten()
                                 .is_some()),
-                    };
+                };
                 if added {
                     ids.push(id.clone());
                 }

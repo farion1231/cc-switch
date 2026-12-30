@@ -2171,13 +2171,13 @@ pub(crate) async fn query_coding_plan(
     }
 
     let provider = match detect_provider(base_url).or_else(|| {
-        coding_plan_provider
-            .filter(|p| p.trim().eq_ignore_ascii_case("opencode_go"))
-            .map(|_| CodingPlanProvider::OpencodeGo)
+        (base_url.trim().is_empty()
+            && coding_plan_provider.is_some_and(|p| p.trim().eq_ignore_ascii_case("opencode_go")))
+        .then_some(CodingPlanProvider::OpencodeGo)
     }) {
         Some(p) => p,
-        // 域名未命中已知套餐供应商（如第三方中转站）：仅对 OpenCode Go 允许显式回退，
-        // 其余供应商保持域名识别约束，避免把中转站 Key 发往默认填充的官方端点。
+        // 域名未命中已知套餐供应商（如第三方中转站）：仅在 base_url 为空时允许显式回退至 OpenCode Go，
+        // 非空未知域名一律返回 NotFound，避免把中转站 Key 发往官方端点。
         None => return Ok(Quota(coding_plan_not_found("Unknown coding plan provider"))),
     };
 
@@ -3327,6 +3327,37 @@ mod tests {
             CredentialStatus::NotFound
         ));
         assert_eq!(quota.error.as_deref(), Some("Unknown coding plan provider"));
+    }
+
+    #[tokio::test]
+    async fn explicit_opencode_go_rejects_non_empty_unknown_relay_url() {
+        let outcome = query_coding_plan(
+            "https://relay.example.com/v1",
+            "rk-secret",
+            None,
+            None,
+            Some("opencode_go"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let quota = outcome.into_quota();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert_eq!(quota.error.as_deref(), Some("Unknown coding plan provider"));
+
+        // Empty base_url still resolves explicit opencode_go fallback.
+        let empty_base = query_coding_plan("", "", None, None, Some("opencode_go"), None, None)
+            .await
+            .unwrap()
+            .into_quota();
+        assert_ne!(
+            empty_base.error.as_deref(),
+            Some("Unknown coding plan provider")
+        );
     }
 
     #[test]

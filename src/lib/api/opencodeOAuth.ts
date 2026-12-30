@@ -18,6 +18,7 @@ export interface OpencodeOAuthStatus {
   accounts: OpencodeOAuthAccount[];
   currentAccountId: string | null;
   activeIsApiKey: boolean;
+  v2Required?: boolean;
 }
 
 export interface OpencodeLoginStart {

@@ -203,6 +203,12 @@ pub(crate) fn sqlite_table_exists(
     .map_err(|e| AppError::Database(format!("查询 OpenCode 表 {table} 失败: {e}")))
 }
 
+/// OpenCode 1.x（v1.17.4+，含当前 npm `latest` v1.19.6）已在 `opencode.db` 中建了未启用的
+/// `credential` 表，但 1.x 运行时仅读写 `auth.json`；只有 2.x（含 `session_v2` 表）才真正使用 SQLite 凭据库。
+pub(crate) fn has_v2_credential_store(conn: &rusqlite::Connection) -> Result<bool, AppError> {
+    Ok(sqlite_table_exists(conn, "session_v2")? && sqlite_table_exists(conn, "credential")?)
+}
+
 pub(crate) fn sqlite_column_exists(
     conn: &rusqlite::Connection,
     table: &str,
@@ -424,7 +430,8 @@ pub(crate) fn read_opencode_auth_json(path: &Path) -> Result<Option<Map<String, 
 
 /// 只读读取 OpenCode 原生凭据库中的 OpenCode Go API Key。
 ///
-/// - V2 (`opencode.db` 含 `credential` 表) 为权威源，不会回退到遗留 `auth.json`。
+/// - V2 (`opencode.db` 同时含 `session_v2` 与 `credential` 表) 为权威源，不会回退到遗留 `auth.json`。
+/// - 1.x（即使 `opencode.db` 中已有未启用的 `credential` 表）仍以 `auth.json` 为权威源。
 /// - 仅返回当前生效且类型为 `key` / `api` 的凭据，跳过 `oauth` / `external`。
 /// - `integration_id = "opencode"` 的 API Key 仅在已绑定 (`integration_hint == Some("opencode")`)
 ///   或本机存在 `opencode-go` 模型使用痕迹时才识别为 OpenCode Go。
@@ -435,7 +442,7 @@ pub fn read_opencode_go_credential_with_hint(
 
     let db_path = get_opencode_db_path();
     if let Some(conn) = open_opencode_db_readonly(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
             if integration_hint == Some(OPENCODE_INTEGRATION_ID) {
                 if let Some(cred) = active_key_for_integration(&conn, OPENCODE_INTEGRATION_ID)? {
                     return Ok(Some(cred));
@@ -586,7 +593,7 @@ pub fn set_opencode_go_credential(
 
     let db_path = get_opencode_db_path();
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
             let preferred = if integration_hint == Some(OPENCODE_INTEGRATION_ID) {
                 OPENCODE_INTEGRATION_ID
             } else {
@@ -827,7 +834,7 @@ pub fn remove_opencode_go_credential(
 
     let db_path = get_opencode_db_path();
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
             let has_trace = has_local_opencode_go_trace(&conn);
             let tx = conn
                 .unchecked_transaction()

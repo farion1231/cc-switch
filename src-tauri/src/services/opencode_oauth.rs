@@ -5,10 +5,10 @@
 //! - Device flow: `POST {server}/auth/device/code` & `POST {server}/auth/device/token`
 //! - Profile / workspaces: `GET {server}/api/user` & `GET {server}/api/orgs`
 //! - Go usage: `GET {origin}/zen/go/v1/usage` (with `x-opencode-org-id`)
-//! - Credential store: OpenCode v2 SQLite `opencode.db` `credential` table
-//!   (`integration_id = "opencode"`, `type = "oauth"`) when migrated, or
-//!   legacy `~/.local/share/opencode/auth.json` + CC Switch mirror store
-//!   `~/.cc-switch/opencode_oauth_accounts.json` before OpenCode v2 first run.
+//! - Credential store: OpenCode 2.x SQLite `opencode.db` (`session_v2` + `credential`
+//!   tables, `integration_id = "opencode"`, `type = "oauth"`). OpenCode 1.x (including
+//!   1.17.4+ / 1.19.6 that ship an unused `credential` table) cannot consume OAuth entries,
+//!   so this service never reads or writes `auth.json`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,8 +22,9 @@ use tokio::sync::Mutex;
 use crate::config::{get_app_config_dir, write_json_file_private};
 use crate::error::AppError;
 use crate::opencode_config::{
-    get_opencode_auth_path, get_opencode_db_path, open_opencode_db_readwrite, opencode_config_lock,
-    read_opencode_auth_json, sqlite_column_exists, sqlite_table_exists, OPENCODE_INTEGRATION_ID,
+    get_opencode_db_path, has_v2_credential_store, open_opencode_db_readonly,
+    open_opencode_db_readwrite, opencode_config_lock, sqlite_column_exists,
+    OPENCODE_INTEGRATION_ID,
 };
 use crate::proxy::http_client::upstream_for_url;
 use crate::services::coding_plan::{classify_opencode_go_forbidden, parse_opencode_go_tiers};
@@ -43,6 +44,8 @@ pub struct OpencodeOAuthStatus {
     pub accounts: Vec<OpencodeOAuthAccount>,
     pub current_account_id: Option<String>,
     pub active_is_api_key: bool,
+    #[serde(default)]
+    pub v2_required: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,10 +313,6 @@ struct MirrorStore {
     /// Prevents deleted or externally removed SQLite rows from being resurrected.
     #[serde(default)]
     sqlite_synced: bool,
-    /// Backup of an existing non-OAuth `auth.json["opencode"]` entry (e.g. Zen API key)
-    /// replaced by CC Switch during v1 OAuth login, restored when the last OAuth account is removed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    v1_replaced_entry: Option<Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -556,55 +555,23 @@ fn read_sqlite_integration_rows(
     Ok((all, active_row))
 }
 
-fn write_auth_json_active_oauth(
-    account: Option<&StoredOAuthAccount>,
-    mirror: &mut MirrorStore,
-) -> Result<(), AppError> {
-    let auth_path = get_opencode_auth_path();
-    let mut map = read_opencode_auth_json(&auth_path)?.unwrap_or_default();
-    if let Some(acc) = account {
-        if let Some(existing) = map.get(OPENCODE_INTEGRATION_ID) {
-            if existing.get("type").and_then(Value::as_str) != Some("oauth") {
-                mirror.v1_replaced_entry = Some(existing.clone());
-            }
-        }
-        let mut entry = json!({
-            "type": "oauth",
-            "refresh": acc.refresh,
-            "access": acc.access,
-            "expires": acc.expires.max(0),
-        });
-        if let Some(ref account_id) = acc.account_id {
-            entry["accountId"] = json!(account_id);
-        }
-        map.insert(OPENCODE_INTEGRATION_ID.to_string(), entry);
-        write_json_file_private(&auth_path, &Value::Object(map))?;
-    } else if map
-        .get(OPENCODE_INTEGRATION_ID)
-        .and_then(|v| v.get("type"))
-        .and_then(Value::as_str)
-        == Some("oauth")
-    {
-        if let Some(restored) = mirror.v1_replaced_entry.take() {
-            map.insert(OPENCODE_INTEGRATION_ID.to_string(), restored);
-        } else {
-            map.remove(OPENCODE_INTEGRATION_ID);
-        }
-        write_json_file_private(&auth_path, &Value::Object(map))?;
-    } else if map.get(OPENCODE_INTEGRATION_ID).is_some() {
-        // User externally replaced the slot with a non-OAuth credential; drop any stale backup.
-        mirror.v1_replaced_entry = None;
-    }
-    Ok(())
+const V2_REQUIRED_ERROR: &str = "OpenCode official account sign-in requires OpenCode 2.x.";
+
+fn has_live_v2_store() -> Result<bool, AppError> {
+    let db_path = get_opencode_db_path();
+    let Some(conn) = open_opencode_db_readonly(&db_path)? else {
+        return Ok(false);
+    };
+    has_v2_credential_store(&conn)
 }
 
 fn status_from_store_locked() -> Result<(OpencodeOAuthStatus, Vec<StoredOAuthAccount>), AppError> {
-    let mut mirror = read_mirror_store();
-    let mirror_before = mirror.clone();
     let db_path = get_opencode_db_path();
 
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
+            let mut mirror = read_mirror_store();
+            let mirror_before = mirror.clone();
             let has_method_id = sqlite_column_exists(&conn, "credential", "method_id")?;
             let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
             let (rows, active_row) = read_sqlite_integration_rows(&conn)?;
@@ -701,80 +668,22 @@ fn status_from_store_locked() -> Result<(OpencodeOAuthStatus, Vec<StoredOAuthAcc
                     accounts: public_accounts,
                     current_account_id,
                     active_is_api_key,
+                    v2_required: false,
                 },
                 db_accounts,
             ));
         }
     }
 
-    // Legacy / pre-v2 fallback: read auth.json as the authoritative live slot (never create an unmigrated opencode.db)
-    let auth_path = get_opencode_auth_path();
-    let mut active_is_api_key = false;
-    let mut auth_oauth_active_id: Option<String> = None;
-    if let Ok(Some(map)) = read_opencode_auth_json(&auth_path) {
-        if let Some(entry) = map.get(OPENCODE_INTEGRATION_ID) {
-            if is_api_key_row(entry) {
-                active_is_api_key = true;
-                if mirror.v1_replaced_entry.as_ref() != Some(entry) {
-                    mirror.v1_replaced_entry = None;
-                }
-            } else if entry.get("type").and_then(Value::as_str) == Some("oauth") {
-                if let Some(mut imported) = StoredOAuthAccount::from_credential_row(
-                    new_credential_id(),
-                    "OpenCode".to_string(),
-                    entry,
-                    now_millis(),
-                ) {
-                    if let Some(acc_id) = entry.get("accountId").and_then(Value::as_str) {
-                        imported.account_id = Some(acc_id.to_string());
-                    }
-                    let matched_id = mirror
-                        .accounts
-                        .iter_mut()
-                        .find(|a| {
-                            (!imported.access.is_empty() && a.access == imported.access)
-                                || (!imported.refresh.is_empty() && a.refresh == imported.refresh)
-                                || a.matches_identity(&imported)
-                        })
-                        .map(|existing| {
-                            existing.access = imported.access.clone();
-                            existing.refresh = imported.refresh.clone();
-                            existing.expires = imported.expires;
-                            if !imported.access.is_empty() && !imported.refresh.is_empty() {
-                                existing.rejected = false;
-                            }
-                            existing.enrich_from(&imported);
-                            existing.id.clone()
-                        });
-                    let active_id = matched_id.unwrap_or_else(|| {
-                        let id = imported.id.clone();
-                        mirror.accounts.insert(0, imported);
-                        id
-                    });
-                    auth_oauth_active_id = Some(active_id);
-                }
-            }
-        }
-    }
-
-    mirror.current_account_id = auth_oauth_active_id;
-    if mirror != mirror_before {
-        let _ = write_mirror_store(&mirror);
-    }
-
-    let current_account_id = mirror.current_account_id.clone();
-    let public_accounts = mirror
-        .accounts
-        .iter()
-        .map(StoredOAuthAccount::to_public)
-        .collect();
+    // OpenCode 1.x cannot consume OAuth entries; never read or modify auth.json here.
     Ok((
         OpencodeOAuthStatus {
-            accounts: public_accounts,
-            current_account_id,
-            active_is_api_key,
+            accounts: vec![],
+            current_account_id: None,
+            active_is_api_key: false,
+            v2_required: true,
         },
-        mirror.accounts,
+        vec![],
     ))
 }
 
@@ -785,10 +694,10 @@ fn save_oauth_account_locked(
 ) -> Result<StoredOAuthAccount, AppError> {
     let now_ms = now_millis();
     let db_path = get_opencode_db_path();
-    let mut mirror = read_mirror_store();
 
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
+            let mut mirror = read_mirror_store();
             let has_method_id = sqlite_column_exists(&conn, "credential", "method_id")?;
             let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
             let (rows, _) = read_sqlite_integration_rows(&conn)?;
@@ -859,75 +768,7 @@ fn save_oauth_account_locked(
         }
     }
 
-    // Pre-v2 fallback: save in mirror JSON and sync active slot with auth.json only when live slot still belongs to us
-    let matched_pos = match mode {
-        SaveMatchMode::ExactExistingId => Some(
-            mirror
-                .accounts
-                .iter()
-                .position(|a| a.id == account.id)
-                .ok_or_else(|| {
-                    AppError::InvalidInput(format!(
-                        "OpenCode OAuth account not found: {}",
-                        account.id
-                    ))
-                })?,
-        ),
-        SaveMatchMode::Login { reauth_target_id } => mirror
-            .accounts
-            .iter()
-            .position(|a| a.matches_identity(&account))
-            .or_else(|| {
-                reauth_target_id.and_then(|target| {
-                    mirror
-                        .accounts
-                        .iter()
-                        .position(|a| a.id == target && a.can_rebind_to(&account))
-                })
-            }),
-    };
-    if let Some(pos) = matched_pos {
-        let prev = &mirror.accounts[pos];
-        account.id = prev.id.clone();
-        if prev.time_created > 0 {
-            account.time_created = prev.time_created;
-        }
-        mirror.accounts[pos] = account.clone();
-    } else {
-        mirror.accounts.insert(0, account.clone());
-    }
-    let was_current = mirror.current_account_id.as_deref() == Some(account.id.as_str());
-    let auth_slot_is_oauth = read_opencode_auth_json(&get_opencode_auth_path())?
-        .and_then(|m| {
-            m.get(OPENCODE_INTEGRATION_ID)
-                .and_then(|v| v.get("type"))
-                .and_then(Value::as_str)
-                .map(|t| t == "oauth")
-        })
-        .unwrap_or(false);
-    if activate {
-        if account.is_authenticated() {
-            mirror.current_account_id = Some(account.id.clone());
-            write_auth_json_active_oauth(Some(&account), &mut mirror)?;
-        } else {
-            mirror.current_account_id = None;
-            write_auth_json_active_oauth(None, &mut mirror)?;
-        }
-    } else if was_current {
-        if auth_slot_is_oauth {
-            if account.is_authenticated() {
-                write_auth_json_active_oauth(Some(&account), &mut mirror)?;
-            } else {
-                mirror.current_account_id = None;
-                write_auth_json_active_oauth(None, &mut mirror)?;
-            }
-        } else {
-            // User externally logged out or switched auth.json to an API key: never write back old OAuth!
-            mirror.current_account_id = None;
-        }
-    }
-    write_mirror_store(&mirror)?;
-    Ok(account)
+    Err(AppError::InvalidInput(V2_REQUIRED_ERROR.to_string()))
 }
 
 fn find_account_locked(account_id: &str) -> Result<Option<StoredOAuthAccount>, AppError> {
@@ -958,6 +799,12 @@ pub(crate) async fn start_login_at(
     server: &str,
     target_account_id: Option<String>,
 ) -> Result<OpencodeLoginStart, String> {
+    {
+        let _guard = lock_file_operation(opencode_config_lock());
+        if !has_live_v2_store().map_err(|e| e.to_string())? {
+            return Err(V2_REQUIRED_ERROR.to_string());
+        }
+    }
     let server = normalize_console_server(server);
     let url = format!("{server}/auth/device/code");
     let (_, client) = upstream_for_url(&url);
@@ -1337,10 +1184,10 @@ pub async fn cancel_login(flow_id: &str) -> bool {
 pub fn use_account(account_id: &str) -> Result<OpencodeOAuthStatus, AppError> {
     let _guard = lock_file_operation(opencode_config_lock());
     let db_path = get_opencode_db_path();
-    let mut mirror = read_mirror_store();
 
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
+            let mut mirror = read_mirror_store();
             let (rows, _) = read_sqlite_integration_rows(&conn)?;
             let target = rows
                 .into_iter()
@@ -1389,23 +1236,7 @@ pub fn use_account(account_id: &str) -> Result<OpencodeOAuthStatus, AppError> {
         }
     }
 
-    let target = mirror
-        .accounts
-        .iter()
-        .find(|a| a.id == account_id)
-        .cloned()
-        .ok_or_else(|| {
-            AppError::InvalidInput(format!("OpenCode OAuth account not found: {account_id}"))
-        })?;
-    if !target.is_authenticated() {
-        return Err(AppError::InvalidInput(
-            "This OpenCode session has expired. Please sign in again.".to_string(),
-        ));
-    }
-    mirror.current_account_id = Some(target.id.clone());
-    write_auth_json_active_oauth(Some(&target), &mut mirror)?;
-    write_mirror_store(&mirror)?;
-    status_from_store_locked().map(|(status, _)| status)
+    Err(AppError::InvalidInput(V2_REQUIRED_ERROR.to_string()))
 }
 
 async fn revoke_refresh_token(server: &str, refresh_token: &str) {
@@ -1437,12 +1268,11 @@ pub async fn remove_account(account_id: &str) -> Result<OpencodeOAuthStatus, App
     }
 
     let _guard = lock_file_operation(opencode_config_lock());
-    let mut mirror = read_mirror_store();
-    mirror.accounts.retain(|a| a.id != account_id);
-
     let db_path = get_opencode_db_path();
     if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if sqlite_table_exists(&conn, "credential")? {
+        if has_v2_credential_store(&conn)? {
+            let mut mirror = read_mirror_store();
+            mirror.accounts.retain(|a| a.id != account_id);
             let tx = conn
                 .unchecked_transaction()
                 .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
@@ -1485,17 +1315,6 @@ pub async fn remove_account(account_id: &str) -> Result<OpencodeOAuthStatus, App
         }
     }
 
-    let was_current = mirror.current_account_id.as_deref() == Some(account_id);
-    if was_current || mirror.accounts.is_empty() {
-        let next_active = mirror
-            .accounts
-            .iter()
-            .find(|a| a.is_authenticated())
-            .cloned();
-        mirror.current_account_id = next_active.as_ref().map(|a| a.id.clone());
-        write_auth_json_active_oauth(next_active.as_ref(), &mut mirror)?;
-    }
-    write_mirror_store(&mirror)?;
     status_from_store_locked().map(|(status, _)| status)
 }
 
@@ -1862,7 +1681,8 @@ mod tests {
             let db_path = get_opencode_db_path();
             let conn = rusqlite::Connection::open(&db_path).unwrap();
             conn.execute_batch(
-                "CREATE TABLE credential (
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE credential (
                     id TEXT PRIMARY KEY,
                     integration_id TEXT,
                     label TEXT NOT NULL,
@@ -2179,136 +1999,66 @@ mod tests {
         assert!(!acc.authenticated);
     }
 
-    #[test]
-    #[serial]
-    fn v1_fallback_writes_auth_json_without_creating_opencode_db() {
-        let _env = TestEnv::new();
-        let db_path = get_opencode_db_path();
-        assert!(!db_path.exists());
-
-        let auth_path = get_opencode_auth_path();
-        std::fs::write(
-            &auth_path,
-            json!({"anthropic": {"type": "api", "key": "anth-keep"}}).to_string(),
-        )
-        .unwrap();
-
-        let acc = StoredOAuthAccount {
-            id: "cred_v1_1".to_string(),
-            label: "Workspace A".to_string(),
-            access: "acc-v1".to_string(),
-            refresh: "ref-v1".to_string(),
-            expires: now_millis() + 3_600_000,
-            server: DEFAULT_CONSOLE_SERVER.to_string(),
-            account_id: Some("usr_1".to_string()),
-            email: Some("v1@example.com".to_string()),
-            org_id: Some("wrk_a".to_string()),
-            org_name: Some("Workspace A".to_string()),
-            rejected: false,
-            time_created: now_millis(),
-        };
-        {
-            let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
-                acc,
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
-            )
-            .unwrap();
-        }
-        assert!(!db_path.exists());
-        let auth_val: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert_eq!(auth_val["anthropic"]["key"], "anth-keep");
-        assert_eq!(auth_val["opencode"]["type"], "oauth");
-        assert_eq!(auth_val["opencode"]["access"], "acc-v1");
-    }
-
     #[tokio::test]
     #[serial]
-    async fn legacy_auth_json_refresh_persists_and_invalid_grant_clears() {
+    async fn v1_and_1_19_with_unused_credential_table_require_v2_and_never_touch_auth_json() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
         let _env = TestEnv::new();
-        let auth_path = get_opencode_auth_path();
-        std::fs::write(
-            &auth_path,
-            json!({"anthropic": {"type": "api", "key": "anth-keep"}}).to_string(),
+        let db_path = get_opencode_db_path();
+        let auth_path = crate::opencode_config::get_opencode_auth_path();
+        let original_auth = json!({
+            "opencode": {"type": "api", "key": "zen-1x-key"},
+            "anthropic": {"type": "api", "key": "anth-keep"}
+        })
+        .to_string();
+        std::fs::write(&auth_path, &original_auth).unwrap();
+
+        // Pure 1.x (no opencode.db): OAuth requires 2.x and never writes auth.json or creates opencode.db.
+        let st1 = status().unwrap();
+        assert!(st1.v2_required);
+        assert!(st1.accounts.is_empty());
+        assert!(st1.current_account_id.is_none());
+        assert!(!db_path.exists());
+        let start_err = start_login_at(DEFAULT_CONSOLE_SERVER, None)
+            .await
+            .unwrap_err();
+        assert!(start_err.contains("2.x"), "unexpected error: {start_err}");
+        assert!(use_account("any").is_err());
+        assert_eq!(std::fs::read_to_string(&auth_path).unwrap(), original_auth);
+
+        // OpenCode 1.19.6: opencode.db has unused `credential` table WITHOUT `session_v2`.
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE credential (
+                id TEXT PRIMARY KEY,
+                integration_id TEXT,
+                label TEXT NOT NULL,
+                value TEXT NOT NULL,
+                connector_id TEXT,
+                method_id TEXT,
+                active INTEGER,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL
+            );",
         )
         .unwrap();
+        drop(conn);
 
-        let (base_url, _reqs, _handle) = spawn_mock_server(move |_method, path, _body| {
-            if path == "/console/auth/device/token" {
-                (
-                    200,
-                    json!({
-                        "access_token": "acc-v1-new",
-                        "refresh_token": "ref-v1-new",
-                        "expires_in": 3600
-                    })
-                    .to_string(),
-                )
-            } else {
-                (404, "{}".to_string())
-            }
-        });
-        let server = format!("{base_url}/console");
-        let saved = {
-            let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
-                StoredOAuthAccount {
-                    id: "cred_v1_refresh".to_string(),
-                    label: "Legacy Active".to_string(),
-                    access: "acc-v1-old".to_string(),
-                    refresh: "ref-v1-old".to_string(),
-                    expires: now_millis() + 10_000,
-                    server: server.clone(),
-                    account_id: Some("usr_v1".to_string()),
-                    email: Some("v1@example.com".to_string()),
-                    org_id: Some("wrk_v1".to_string()),
-                    org_name: Some("Legacy Active".to_string()),
-                    rejected: false,
-                    time_created: now_millis(),
-                },
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
-            )
-            .unwrap()
-        };
-
-        let outcome = refresh_account_token(&saved).await;
-        assert!(matches!(outcome, RefreshOutcome::Refreshed(_)));
-        let auth_val: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert_eq!(auth_val["opencode"]["access"], "acc-v1-new");
-        assert_eq!(auth_val["opencode"]["refresh"], "ref-v1-new");
-        assert_eq!(auth_val["anthropic"]["key"], "anth-keep");
-
-        // Now simulate invalid_grant clearing the active legacy credential
-        let (base_url2, _reqs2, _handle2) = spawn_mock_server(move |_method, path, _body| {
-            if path == "/console/auth/device/token" {
-                (400, json!({"error": "invalid_grant"}).to_string())
-            } else {
-                (404, "{}".to_string())
-            }
-        });
-        let mut stale = saved.clone();
-        stale.server = format!("{base_url2}/console");
-        stale.access = "acc-v1-new".to_string();
-        stale.refresh = "ref-v1-new".to_string();
-        {
-            let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(stale.clone(), SaveMatchMode::ExactExistingId, false)
-                .unwrap();
-        }
-        let outcome2 = refresh_account_token(&stale).await;
-        assert!(matches!(outcome2, RefreshOutcome::Invalidated));
-        let auth_after: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert!(auth_after.get("opencode").is_none());
-        assert_eq!(auth_after["anthropic"]["key"], "anth-keep");
+        let st2 = status().unwrap();
+        assert!(st2.v2_required);
+        assert!(st2.accounts.is_empty());
+        let start_err2 = start_login_at(DEFAULT_CONSOLE_SERVER, None)
+            .await
+            .unwrap_err();
+        assert!(start_err2.contains("2.x"), "unexpected error: {start_err2}");
+        assert_eq!(std::fs::read_to_string(&auth_path).unwrap(), original_auth);
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let row_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM credential", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row_count, 0);
     }
 
     #[test]
@@ -2338,7 +2088,6 @@ mod tests {
             }],
             current_account_id: Some("cred_migrate".to_string()),
             sqlite_synced: false,
-            v1_replaced_entry: None,
         };
         write_mirror_store(&pre_v2).unwrap();
 
@@ -2502,106 +2251,6 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn v1_preserves_and_restores_zen_api_key_and_respects_external_logout() {
-        let _env = TestEnv::new();
-        let auth_path = get_opencode_auth_path();
-        std::fs::write(
-            &auth_path,
-            json!({
-                "opencode": {"type": "api", "key": "zen-key-keep"},
-                "anthropic": {"type": "api", "key": "anth-keep"}
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let (base_url, _reqs, _handle) = spawn_mock_server(move |_method, path, _body| {
-            if path == "/console/auth/device/token" {
-                (
-                    200,
-                    json!({
-                        "access_token": "acc-refreshed-bg",
-                        "refresh_token": "ref-refreshed-bg",
-                        "expires_in": 3600
-                    })
-                    .to_string(),
-                )
-            } else {
-                (404, "{}".to_string())
-            }
-        });
-
-        let acc = StoredOAuthAccount {
-            id: "cred_v1_oauth".to_string(),
-            label: "Workspace".to_string(),
-            access: "acc-1".to_string(),
-            refresh: "ref-1".to_string(),
-            expires: now_millis() + 10_000,
-            server: format!("{base_url}/console"),
-            account_id: Some("usr_1".to_string()),
-            email: Some("v1@example.com".to_string()),
-            org_id: Some("wrk_1".to_string()),
-            org_name: Some("Workspace".to_string()),
-            rejected: false,
-            time_created: now_millis(),
-        };
-        {
-            let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
-                acc.clone(),
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
-            )
-            .unwrap();
-        }
-        let auth_during: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert_eq!(auth_during["opencode"]["type"], "oauth");
-
-        // Removing the last managed OAuth account restores the replaced Zen API key
-        let after_rm = remove_account(&acc.id).await.unwrap();
-        assert!(after_rm.accounts.is_empty());
-        assert!(after_rm.active_is_api_key);
-        let auth_restored: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert_eq!(auth_restored["opencode"]["type"], "api");
-        assert_eq!(auth_restored["opencode"]["key"], "zen-key-keep");
-        assert_eq!(auth_restored["anthropic"]["key"], "anth-keep");
-
-        // Re-login, then simulate external switch back to API key in auth.json
-        {
-            let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
-                acc.clone(),
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
-            )
-            .unwrap();
-        }
-        std::fs::write(
-            &auth_path,
-            json!({"opencode": {"type": "api", "key": "zen-key-new"}}).to_string(),
-        )
-        .unwrap();
-        let st_ext = status().unwrap();
-        assert!(st_ext.active_is_api_key);
-        assert!(st_ext.current_account_id.is_none());
-
-        // Background refresh must NOT overwrite user's newly configured API key
-        let refreshed = refresh_account_token(&acc).await;
-        assert!(matches!(refreshed, RefreshOutcome::Refreshed(_)));
-        let auth_after_refresh: Value =
-            serde_json::from_str(&std::fs::read_to_string(&auth_path).unwrap()).unwrap();
-        assert_eq!(auth_after_refresh["opencode"]["type"], "api");
-        assert_eq!(auth_after_refresh["opencode"]["key"], "zen-key-new");
-    }
-
-    #[tokio::test]
-    #[serial]
     async fn duplicate_workspace_invalid_grant_only_invalidates_target_id() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
@@ -2701,7 +2350,6 @@ mod tests {
             ],
             current_account_id: Some("cred_a".to_string()),
             sqlite_synced: false,
-            v1_replaced_entry: None,
         })
         .unwrap();
 

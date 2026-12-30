@@ -2417,6 +2417,7 @@
       "expiredChip": "로그인 만료",
       "noGoSubscription": "OpenCode Go 구독 없음",
       "apiKeyActiveNotice": "OpenCode가 현재 API 키를 사용 중입니다. 계정 메뉴에서 전환하여 OAuth를 사용할 수 있습니다.",
+      "requiresV2": "OpenCode 공식 계정 로그인은 OpenCode 2.x에서만 지원됩니다. 현재 OpenCode 1.x(또는 초기화되지 않은 2.x 데이터베이스)가 감지되었으므로 공급자 목록에서 OpenCode Go(API Key) 프리셋을 사용해 주세요.",
       "signedIn": "OpenCode 계정에 로그인했습니다",
       "signInFailed": "OpenCode 계정 로그인에 실패했습니다",
       "switched": "OpenCode 계정을 전환했습니다",

@@ -2350,6 +2350,7 @@
       "expiredChip": "Süresi doldu",
       "noGoSubscription": "OpenCode Go aboneliği yok",
       "apiKeyActiveNotice": "OpenCode şu anda bir API anahtarı kullanıyor. OAuth kullanmak için hesap menüsünden geçiş yapın.",
+      "requiresV2": "OpenCode resmi hesap girişi OpenCode 2.x gerektirir. OpenCode 1.x (veya henüz başlatılmamış bir 2.x veritabanı) algılandı; bunun yerine sağlayıcı listesinden OpenCode Go (API Key) ön ayarını kullanın.",
       "signedIn": "OpenCode hesabına giriş yapıldı",
       "signInFailed": "OpenCode hesabına giriş yapılamadı",
       "switched": "OpenCode hesabı değiştirildi",

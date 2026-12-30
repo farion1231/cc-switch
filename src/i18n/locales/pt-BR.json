@@ -2417,6 +2417,7 @@
       "expiredChip": "Expirado",
       "noGoSubscription": "Sem assinatura OpenCode Go",
       "apiKeyActiveNotice": "O OpenCode está usando uma chave de API no momento. Selecione a conta no menu para usar OAuth.",
+      "requiresV2": "O login com conta oficial do OpenCode requer o OpenCode 2.x. Foi detectado o OpenCode 1.x (ou um banco de dados 2.x não inicializado); use a predefinição OpenCode Go (API Key) na lista de provedores.",
       "signedIn": "Conectado à conta OpenCode",
       "signInFailed": "Falha ao entrar na conta OpenCode",
       "switched": "Conta OpenCode alternada",

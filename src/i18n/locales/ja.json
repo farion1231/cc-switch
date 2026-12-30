@@ -2417,6 +2417,7 @@
       "expiredChip": "期限切れ",
       "noGoSubscription": "OpenCode Go 未契約",
       "apiKeyActiveNotice": "OpenCode は現在 API キー認証を使用しています。アカウントメニューから切り替えると OAuth に変更できます。",
+      "requiresV2": "OpenCode 公式アカウントのサインインには OpenCode 2.x が必要です。OpenCode 1.x（または未初期化の 2.x データベース）が検出されたため、プロバイダー一覧から OpenCode Go（API Key）プリセットをご利用ください。",
       "signedIn": "OpenCode アカウントにサインインしました",
       "signInFailed": "OpenCode アカウントのサインインに失敗しました",
       "switched": "OpenCode アカウントを切り替えました",

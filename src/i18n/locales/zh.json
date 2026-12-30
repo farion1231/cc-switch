@@ -2417,6 +2417,7 @@
       "expiredChip": "登录已失效",
       "noGoSubscription": "未订阅 OpenCode Go",
       "apiKeyActiveNotice": "OpenCode 当前正在使用 API Key 凭据，点击账号菜单中的「切换 OpenCode 到这个账号」可改用 OAuth 登录。",
+      "requiresV2": "OpenCode 官方账号登录仅支持 OpenCode 2.x；当前检测到 1.x（或尚未初始化 2.x 数据库），请在供应商列表中使用 OpenCode Go（API Key）预设。",
       "signedIn": "OpenCode 账号已登录",
       "signInFailed": "OpenCode 账号登录失败",
       "switched": "已切换 OpenCode 账号",

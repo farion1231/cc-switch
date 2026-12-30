@@ -2417,6 +2417,7 @@
       "expiredChip": "Истёк",
       "noGoSubscription": "Нет подписки OpenCode Go",
       "apiKeyActiveNotice": "Сейчас OpenCode использует API-ключ. Выберите аккаунт в меню, чтобы переключиться на OAuth.",
+      "requiresV2": "Вход в официальный аккаунт OpenCode поддерживается только в OpenCode 2.x. Обнаружен OpenCode 1.x (или неинициализированная база данных 2.x); используйте пресет OpenCode Go (API Key) в списке провайдеров.",
       "signedIn": "Вход в аккаунт OpenCode выполнен",
       "signInFailed": "Не удалось войти в аккаунт OpenCode",
       "switched": "Аккаунт OpenCode переключён",
