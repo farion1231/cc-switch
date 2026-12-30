@@ -4284,6 +4284,12 @@
     },
     "chip": {
       "official": "Resmi",
+      "nativeLogin": "Yerel giriş",
+      "loginHint": {
+        "native_login": "Bu cihazdaki {{client}} oturumunu kullanır.",
+        "managed_account": "Bu kart, Hesaplar bölümündeki bir hesaba bağlıdır.",
+        "api_key": "Bu sağlayıcı için yapılandırılan API anahtarını kullanır."
+      },
       "needsRoute": "Yönlendirme gerekiyor",
       "directWhenDirect": "Doğrudan kullanıldığında kullanılır",
       "default": "Varsayılan",

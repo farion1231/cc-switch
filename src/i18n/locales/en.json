@@ -4351,6 +4351,12 @@
     },
     "chip": {
       "official": "Official",
+      "nativeLogin": "Local login",
+      "loginHint": {
+        "native_login": "Follows the {{client}} login on this device.",
+        "managed_account": "This card is linked to an account in Accounts.",
+        "api_key": "Uses the API key configured for this provider."
+      },
       "needsRoute": "Needs routing",
       "directWhenDirect": "Used when direct",
       "default": "Default",

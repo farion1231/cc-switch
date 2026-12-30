@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import claudeFields from "../config/claudeKeyFields.json";
 import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
@@ -88,6 +89,86 @@ const setDefaultItem = (sections: ProviderSection[], id: string) => {
 };
 
 describe("buildSwitchSections — direct", () => {
+  it.each([
+    ...claudeFields.protocolSelectors,
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_CUSTOM_HEADERS",
+  ])("does not assume a local Claude login with %s", (key) => {
+    const card = { ...official, settingsConfig: { env: { [key]: "1" } } };
+    const { sections } = build({
+      active: "direct",
+      view: "direct",
+      providers: [card],
+    });
+    expect(item(sections, card.id).chips[0].label).toBe(
+      "providerCard.chip.official",
+    );
+  });
+
+  it("labels Codex official sources without guessing for incomplete or third-party cards", () => {
+    const { sections } = build({
+      app: "codex",
+      active: "direct",
+      view: "direct",
+      providers: [
+        provider("codex-official", { category: "official" }),
+        provider("key", {
+          category: "official",
+          settingsConfig: { auth: { OPENAI_API_KEY: "test" } },
+        }),
+        official,
+        relay,
+      ],
+    });
+    expect(item(sections, "codex-official").chips[0].label).toBe(
+      "providerCard.chip.official · providerCard.chip.nativeLogin",
+    );
+    expect(item(sections, "key").chips[0].label).toBe(
+      "providerCard.chip.official · API Key",
+    );
+    expect(item(sections, "official").chips[0].label).toBe(
+      "providerCard.chip.official",
+    );
+    expect(item(sections, "relay").chips).toEqual([]);
+  });
+
+  it.each([
+    [{ OPENAI_API_KEY: "test" }, "providerCard.chip.official · API Key"],
+    [
+      { auth_mode: "apikey", OPENAI_API_KEY: "test" },
+      "providerCard.chip.official · API Key",
+    ],
+    [
+      { auth_mode: "chatgpt", OPENAI_API_KEY: "old" },
+      "providerCard.chip.official",
+    ],
+    [
+      { bedrock_access_keys: {}, OPENAI_API_KEY: "old" },
+      "providerCard.chip.official",
+    ],
+    [{ tokens: { access_token: "saved" } }, "providerCard.chip.official"],
+    [
+      { tokens: { refresh_token: "saved" }, OPENAI_API_KEY: "test" },
+      "providerCard.chip.official",
+    ],
+  ])(
+    "does not label a stored Codex credential as local login (%#)",
+    (auth, label) => {
+      const card = provider("codex-official", {
+        category: "official",
+        settingsConfig: { auth },
+      });
+      const { sections } = build({
+        app: "codex",
+        active: "direct",
+        view: "direct",
+        providers: [card],
+      });
+      expect(item(sections, card.id).chips[0].label).toBe(label);
+    },
+  );
+
   it("marks the direct provider in use and asks before switching to one that needs routing", () => {
     const { sections, input } = build({ active: "direct", view: "direct" });
 
@@ -497,9 +578,10 @@ describe("buildSwitchSections — stack", () => {
       stackMembers: new Map([["relay", 1]]),
     });
 
-    expect(item(sections, "managed").chips.map((c) => c.key)).toContain(
-      "official",
-    );
+    expect(item(sections, "managed").chips[0]).toMatchObject({
+      key: "official",
+      label: "providerCard.chip.official · nav.auth",
+    });
     expect(button(sections, "managed", "add").disabledReason).toBe(
       "providerCard.reason.officialStack",
     );
@@ -1232,6 +1314,9 @@ describe("buildAdditiveSections", () => {
       "current",
       "other",
     ]);
+    expect(item(sections, "login").chips[0].label).toBe(
+      "providerCard.chip.official · providerCard.chip.nativeLogin",
+    );
     expect(item(sections, "login").buttons.map((b) => b.key)).toEqual([
       "openTerminal",
     ]);
@@ -1544,6 +1629,12 @@ describe("official account card management", () => {
         grokbuild: "xai_oauth",
         agy: "agy_oauth",
       };
+      const settingsConfig =
+        app === "codex"
+          ? { auth: {} }
+          : app === "claude"
+            ? { env: { ANTHROPIC_MODEL: "test" } }
+            : {};
       const card = provider("bound", {
         category: "official",
         meta: {
@@ -1559,8 +1650,14 @@ describe("official account card management", () => {
           app,
           active: "direct",
           view,
-          providers: [card, official, relay],
+          providers: [card, { ...official, settingsConfig }, relay],
         });
+        expect(item(sections, "bound").chips[0].label).toBe(
+          "providerCard.chip.official · nav.auth",
+        );
+        expect(item(sections, "official").chips[0].label).toBe(
+          "providerCard.chip.official · providerCard.chip.nativeLogin",
+        );
         expect(item(sections, "bound").deleteDisabledReason).toBe(
           "provider.form.officialManaged.deleteHint",
         );
@@ -1598,6 +1695,11 @@ describe("official account card management", () => {
           setDefault: vi.fn(),
         },
       });
+      expect(item(sections, "bound").chips[0].label).toBe(
+        app === "copilot"
+          ? "providerCard.chip.official · nav.auth"
+          : "providerCard.chip.official",
+      );
       expect(item(sections, "bound").deleteDisabledReason).toBe(
         "provider.form.officialManaged.deleteHint",
       );

@@ -4351,6 +4351,12 @@
     },
     "chip": {
       "official": "官方",
+      "nativeLogin": "本機登入",
+      "loginHint": {
+        "native_login": "跟隨此裝置上的 {{client}} 登入狀態。",
+        "managed_account": "這張卡片已綁定授權中心的帳號。",
+        "api_key": "使用供應商設定中的 API Key。"
+      },
       "needsRoute": "需要路由",
       "directWhenDirect": "直連時使用",
       "default": "預設",

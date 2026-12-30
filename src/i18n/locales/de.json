@@ -4351,6 +4351,12 @@
     },
     "chip": {
       "official": "Offiziell",
+      "nativeLogin": "Lokal",
+      "loginHint": {
+        "native_login": "Verwendet die {{client}}-Anmeldung auf diesem Gerät.",
+        "managed_account": "Diese Karte ist mit einem Konto unter „Konten“ verknüpft.",
+        "api_key": "Verwendet den für diesen Anbieter konfigurierten API-Schlüssel."
+      },
       "needsRoute": "Routing nötig",
       "directWhenDirect": "Wird im Direktmodus verwendet",
       "default": "Standard",

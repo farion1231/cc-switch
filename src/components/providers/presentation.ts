@@ -14,6 +14,7 @@ import {
   isOfficialAccount,
   isManagedOfficialAccountCard,
   providerNeedsRouting,
+  resolveCodexOfficialIdentity,
   supportsFailover,
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
@@ -257,6 +258,92 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   }));
 }
 
+// 只有这些客户端的官方卡可以在本机登录和授权中心账号之间选择。
+const loginClients: Partial<Record<AppId, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  grokbuild: "Grok CLI",
+  agy: "Antigravity CLI",
+  copilot: "GitHub Copilot CLI",
+};
+
+// 路由身份不等于切换时使用的凭据。旧卡可能恢复已保存的登录，此时只标「官方」。
+function codexLoginSource(p: Provider) {
+  const identity = resolveCodexOfficialIdentity("codex", p);
+  if (!identity) return null;
+
+  const auth = p.settingsConfig?.auth ?? {};
+  // 只识别空配置和单一 API Key，不在前端复制 Codex 的多凭据优先级。
+  if (
+    Object.keys(auth).some(
+      (key) =>
+        auth[key] != null &&
+        !["OPENAI_API_KEY", "auth_mode", "last_refresh"].includes(key),
+    )
+  )
+    return null;
+
+  const key = auth.OPENAI_API_KEY;
+  if (key == null && auth.auth_mode == null) return identity;
+  return (auth.auth_mode == null || auth.auth_mode === "apikey") &&
+    typeof key === "string" &&
+    key.trim()
+    ? "api_key"
+    : null;
+}
+
+function loginSource(app: AppId, p: Provider) {
+  if (isManagedOfficialAccountCard(app, p)) return "managed_account";
+  if (app === "codex") return codexLoginSource(p);
+  if (app === "claude") {
+    // 只给默认配置和模型偏好标本机登录，避免把自定义认证或网关误标为本机。
+    const { env, ...settings } = p.settingsConfig ?? {};
+    if (
+      Object.keys(settings).some(
+        (key) =>
+          ![
+            "model",
+            "primaryModel",
+            "smallFastModel",
+            "fallbackModel",
+            "modelOverrides",
+            "modelPicker",
+            "advisorModel",
+          ].includes(key),
+      ) ||
+      Object.entries(env ?? {}).some(
+        ([key, value]) => value && !key.endsWith("_MODEL"),
+      )
+    )
+      return null;
+  }
+  return "native_login";
+}
+
+function officialChip(app: AppId, p: Provider, t: TFunction): CardChip {
+  const badge: CardChip = {
+    key: "official",
+    label: t("providerCard.chip.official"),
+    tone: "outline",
+  };
+  const client = loginClients[app];
+  if (!client) return badge;
+
+  const source = loginSource(app, p);
+  if (!source) return badge;
+
+  const label = {
+    native_login: t("providerCard.chip.nativeLogin"),
+    managed_account: t("nav.auth"),
+    api_key: "API Key",
+  }[source];
+  return {
+    ...badge,
+    label: `${badge.label} · ${label}`,
+    title: t(`providerCard.chip.loginHint.${source}`, { client }),
+  };
+}
+
 function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   const {
     app,
@@ -276,11 +363,6 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   const official = (p: Provider) => isOfficialAccount(app, p);
 
   const chip = {
-    official: (): CardChip => ({
-      key: "official",
-      label: t("providerCard.chip.official"),
-      tone: "outline",
-    }),
     needsRoute: (p: Provider): CardChip => ({
       key: "needsRoute",
       label: t("providerCard.chip.needsRoute"),
@@ -298,11 +380,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   };
   const base = (p: Provider) => {
     const chips: CardChip[] = [];
-    if (official(p)) chips.push(chip.official());
+    if (official(p)) chips.push(officialChip(app, p, t));
     if (providerNeedsRouting(app, p)) chips.push(chip.needsRoute(p));
     return chips;
   };
-  const officialOnly = (p: Provider) => (official(p) ? [chip.official()] : []);
+  const officialOnly = (p: Provider) =>
+    official(p) ? [officialChip(app, p, t)] : [];
   const blocked = (p: Provider, label: string, reason: string) => ({
     provider: p,
     presentation: {
@@ -554,7 +637,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
               presentation: {
                 // Antigravity 只能直连的第三方卡没有「官方」徽标可挂原因，只置灰
                 chips: isOfficialAccount(app, p)
-                  ? [{ ...chip.official(), title: noRouteReason(app, p, t) }]
+                  ? [
+                      {
+                        ...officialChip(app, p, t),
+                        title: noRouteReason(app, p, t),
+                      },
+                    ]
                   : officialOnly(p),
                 dim: true,
                 buttons: [],
@@ -697,7 +785,7 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         return {
           provider: p,
           presentation: {
-            chips: [chip.official()],
+            chips: [officialChip(app, p, t)],
             menuItems: setDefaultItems(p),
             buttons: [
               {
@@ -1410,18 +1498,11 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     }
     if (app === "copilot") {
       if (isOfficialAccount(app, p)) {
-        // 官方卡用 Copilot CLI 自己的 GitHub 登录，不写任何文件：没有添加 / 移除，
-        // 主操作就是「打开终端」，哪张都能删
+        // 官方卡只用来打开终端，不写入 providers.json。
         official.push({
           provider: p,
           presentation: {
-            chips: [
-              {
-                key: "official",
-                label: t("providerCard.chip.official"),
-                tone: "outline",
-              },
-            ],
+            chips: [officialChip(app, p, t)],
             buttons: [
               {
                 key: "openTerminal",

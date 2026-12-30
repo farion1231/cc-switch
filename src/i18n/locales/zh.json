@@ -4351,6 +4351,12 @@
     },
     "chip": {
       "official": "官方",
+      "nativeLogin": "本机登录",
+      "loginHint": {
+        "native_login": "跟随此设备上的 {{client}} 登录。",
+        "managed_account": "这张卡片已绑定授权中心的账号。",
+        "api_key": "使用供应商配置中的 API Key。"
+      },
       "needsRoute": "需要路由",
       "directWhenDirect": "直连时使用",
       "default": "默认",

@@ -4351,6 +4351,12 @@
     },
     "chip": {
       "official": "公式",
+      "nativeLogin": "ローカルログイン",
+      "loginHint": {
+        "native_login": "この端末の {{client}} のログイン状態に従います。",
+        "managed_account": "このカードは「アカウント」のアカウントに紐付けられています。",
+        "api_key": "プロバイダーに設定した API キーを使用します。"
+      },
       "needsRoute": "ルーティングが必要",
       "directWhenDirect": "直接接続時に使用",
       "default": "既定",
