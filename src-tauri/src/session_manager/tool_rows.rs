@@ -21,7 +21,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::content::{self, ValidatedSource};
+use super::content::{ContentReader, ValidatedSource};
 use super::model::{ContentRef, EventKind, SessionBlock, SessionMessage, ToolKind, ToolStatus};
 use super::search::{truncate_chars, MessageRow, MAX_MESSAGES_PER_SOURCE, MAX_ROW_CHARS};
 
@@ -55,6 +55,7 @@ pub fn tool_rows_with_source(
             _ => None,
         })
         .collect();
+    let mut reader = source.map(ContentReader::new);
     messages
         .iter()
         .enumerate()
@@ -66,7 +67,7 @@ pub fn tool_rows_with_source(
             let mut segments = Vec::new();
             let mut total_chars = 0usize;
             for block in &message.blocks {
-                let Some(seg) = segment(block, &agent_calls, source) else {
+                let Some(seg) = segment(block, &agent_calls, reader.as_mut()) else {
                     continue;
                 };
                 let redacted = redact(&seg).into_owned();
@@ -97,7 +98,7 @@ pub fn tool_rows_with_source(
 fn segment(
     block: &SessionBlock,
     agent_calls: &HashSet<&str>,
-    source: Option<&ValidatedSource>,
+    reader: Option<&mut ContentReader>,
 ) -> Option<String> {
     match block {
         SessionBlock::ToolCall {
@@ -152,7 +153,7 @@ fn segment(
             if !call_id.is_empty() && agent_calls.contains(call_id.as_str()) {
                 Some(labelled("[agent result]", preview))
             } else if *status == ToolStatus::Error {
-                let body = error_head_and_tail(preview, *truncated, full.as_ref(), source);
+                let body = error_head_and_tail(preview, *truncated, full.as_ref(), reader);
                 Some(labelled("[error]", &body))
             } else {
                 None
@@ -197,15 +198,15 @@ fn error_head_and_tail<'a>(
     preview: &'a str,
     truncated: bool,
     full: Option<&ContentRef>,
-    source: Option<&ValidatedSource>,
+    reader: Option<&mut ContentReader>,
 ) -> Cow<'a, str> {
     if !truncated {
         return Cow::Borrowed(preview);
     }
-    let (Some(source), Some(content_ref)) = (source, full) else {
+    let (Some(reader), Some(content_ref)) = (reader, full) else {
         return Cow::Borrowed(preview);
     };
-    let Ok(full_text) = content::resolve_content_ref(source, content_ref) else {
+    let Ok(full_text) = reader.resolve(content_ref) else {
         return Cow::Borrowed(preview);
     };
     let tail = extract_tail(&full_text, ERROR_TAIL_LINES, ERROR_TAIL_CHARS);
@@ -539,6 +540,7 @@ fn is_reference_path_or_word(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_manager::content;
     use crate::session_manager::search::message_rows;
 
     fn call(
