@@ -11,56 +11,27 @@ use toml_edit::{DocumentMut, Item, TableLike};
 use crate::app_config::AppType;
 use crate::config::{get_claude_settings_path, read_json_file};
 use crate::error::AppError;
-use crate::provider::Provider;
+use crate::opencode_config::{self, OpenCodeGoCredential, OPENCODE_GO_PROVIDER_ID};
+use crate::provider::{OpenCodeConfigFormat, Provider, ProviderMeta};
 use crate::proxy::providers::codex_oauth_auth::{CodexLiveAuthSwitchGuard, CodexOAuthManager};
 use crate::services::mcp::McpService;
 use crate::store::AppState;
 
 use super::normalize_claude_models_in_value;
 
-pub(crate) fn provider_exists_in_opencode_live_with_hint(
-    provider_id: &str,
-    integration_hint: Option<&str>,
-) -> Result<bool, AppError> {
-    if crate::opencode_config::get_providers()?.contains_key(provider_id) {
-        return Ok(true);
-    }
-    if provider_id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID {
-        if let Some(hint) = integration_hint {
-            return Ok(
-                crate::opencode_config::read_opencode_go_credential_with_hint(Some(hint))?
-                    .is_some(),
-            );
-        }
-    }
-    Ok(false)
-}
-
 pub fn get_opencode_live_provider_ids(state: &AppState) -> Result<Vec<String>, AppError> {
-    let mut ids: Vec<String> = crate::opencode_config::get_providers()?
-        .keys()
-        .cloned()
-        .collect();
-    if !ids
-        .iter()
-        .any(|id| id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID)
-    {
-        let existing_go = state.db.get_provider_by_id(
-            crate::opencode_config::OPENCODE_GO_PROVIDER_ID,
-            &AppType::OpenCode,
-        )?;
-        let is_live_cred = match existing_go {
-            Some(ref p) => match p.active_opencode_credential_integration() {
-                Some(hint) => {
-                    crate::opencode_config::read_opencode_go_credential_with_hint(Some(hint))?
-                        .is_some()
-                }
-                None => false,
-            },
-            None => crate::opencode_config::read_opencode_go_credential_with_hint(None)?.is_some(),
+    let providers = opencode_config::get_providers()?;
+    let mut ids: Vec<_> = providers.keys().cloned().collect();
+    if !providers.contains_key(OPENCODE_GO_PROVIDER_ID) {
+        let added = match state
+            .db
+            .get_provider_by_id(OPENCODE_GO_PROVIDER_ID, &AppType::OpenCode)?
+        {
+            Some(provider) => provider.has_live_opencode_credential()?,
+            None => opencode_config::read_opencode_go_credential_with_hint(None)?.is_some(),
         };
-        if is_live_cred {
-            ids.push(crate::opencode_config::OPENCODE_GO_PROVIDER_ID.to_string());
+        if added {
+            ids.push(OPENCODE_GO_PROVIDER_ID.to_string());
         }
     }
     Ok(ids)
@@ -71,7 +42,7 @@ pub(crate) fn provider_exists_in_live_config(
     provider_id: &str,
 ) -> Result<bool, AppError> {
     match app_type {
-        AppType::OpenCode => provider_exists_in_opencode_live_with_hint(provider_id, None),
+        AppType::OpenCode => Ok(opencode_config::get_providers()?.contains_key(provider_id)),
         AppType::OpenClaw => crate::openclaw_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         AppType::Hermes => crate::hermes_config::get_providers()
@@ -112,9 +83,10 @@ pub(crate) fn provider_exists_in_live_config(
 pub(crate) fn remove_provider_from_live(
     app_type: &AppType,
     provider_id: &str,
+    provider: Option<&Provider>,
 ) -> Result<(), AppError> {
     match app_type {
-        AppType::OpenCode => remove_opencode_provider_from_live(provider_id),
+        AppType::OpenCode => remove_opencode_provider_from_live(provider_id, provider),
         AppType::OpenClaw => remove_openclaw_provider_from_live(provider_id),
         AppType::Hermes => remove_hermes_provider_from_live(provider_id),
         AppType::Mcode => crate::mcode_config::remove_provider(provider_id),
@@ -1527,80 +1499,37 @@ pub(crate) fn should_import_default_config_on_enable(
 ///
 /// This is specific to OpenCode's additive mode - removing a provider
 /// from the opencode.json file (and credential store for credential-backed Go).
-fn opencode_fragment_has_explicit_api_key(settings_config: &Value) -> bool {
-    ["/options/apiKey", "/settings/apiKey"]
-        .into_iter()
-        .any(|pointer| {
-            settings_config
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-        })
-}
-
-fn extract_opencode_provider_api_key(provider: &Provider) -> Option<String> {
-    ["/options/apiKey", "/settings/apiKey"]
-        .into_iter()
-        .find_map(|pointer| {
-            provider
-                .settings_config
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        })
-}
-
-fn remove_opencode_provider_from_live(provider_id: &str) -> Result<(), AppError> {
-    remove_opencode_provider_from_live_for_provider(provider_id, None)
-}
-
-pub(crate) fn remove_opencode_provider_from_live_for_provider(
+fn remove_opencode_provider_from_live(
     provider_id: &str,
     provider: Option<&Provider>,
 ) -> Result<(), AppError> {
-    use crate::opencode_config;
-
-    if opencode_config::get_opencode_dir().exists() {
-        let config_path = opencode_config::get_opencode_config_path()?;
-        if config_path
-            .try_exists()
-            .map_err(|e| AppError::io(&config_path, e))?
-        {
-            opencode_config::remove_provider(provider_id)?;
-            log::info!("OpenCode provider '{provider_id}' removed from live config");
-        }
-    } else {
-        log::debug!(
-            "OpenCode config directory doesn't exist, skipping file removal of '{provider_id}'"
-        );
+    opencode_config::remove_provider(provider_id)?;
+    if provider_id != OPENCODE_GO_PROVIDER_ID {
+        return Ok(());
     }
-
-    if provider_id == opencode_config::OPENCODE_GO_PROVIDER_ID {
-        let should_remove_cred = match provider {
-            Some(p) => p.active_opencode_credential_integration().is_some(),
-            None => opencode_config::read_opencode_go_credential_with_hint(None)?.is_some(),
-        };
-        if should_remove_cred {
-            let (integration_hint, cred_id_hint, api_key_hint) = match provider {
-                Some(p) => (
-                    p.opencode_credential_integration(),
-                    p.opencode_credential_id(),
-                    extract_opencode_provider_api_key(p),
-                ),
-                None => (None, None, None),
+    let (integration, id, key) = match provider {
+        Some(p) => {
+            let Some(integration) = p.active_opencode_credential_integration() else {
+                return Ok(());
             };
-            if opencode_config::remove_opencode_go_credential(
-                integration_hint,
-                cred_id_hint,
-                api_key_hint.as_deref(),
-            )? {
-                log::info!("OpenCode Go credential removed from native credential store");
-            }
+            (
+                Some(integration),
+                p.opencode_credential_id(),
+                opencode_config::provider_setting(
+                    &p.settings_config,
+                    "apiKey",
+                    OpenCodeConfigFormat::V1,
+                ),
+            )
         }
+        None if opencode_config::read_opencode_go_credential_with_hint(None)?.is_some() => {
+            (None, None, None)
+        }
+        None => return Ok(()),
+    };
+    if opencode_config::remove_opencode_go_credential(integration, id, key)? {
+        log::info!("OpenCode Go credential removed from native credential store");
     }
-
     Ok(())
 }
 
@@ -1624,46 +1553,17 @@ fn default_opencode_go_usage_script() -> crate::provider::UsageScript {
     }
 }
 
-fn extract_and_strip_opencode_api_key(
-    fragment: &Value,
-    format: crate::provider::OpenCodeConfigFormat,
-) -> (Option<String>, Value) {
-    use crate::provider::OpenCodeConfigFormat;
-
-    let pointers = match format {
-        OpenCodeConfigFormat::V2 => ["/settings/apiKey", "/options/apiKey"],
-        OpenCodeConfigFormat::V1 => ["/options/apiKey", "/settings/apiKey"],
-    };
-    let api_key = pointers.into_iter().find_map(|pointer| {
-        fragment
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    });
-
-    let mut stripped = fragment.clone();
-    if let Some(root) = stripped.as_object_mut() {
+fn strip_opencode_api_key(fragment: &mut Value) {
+    if let Some(root) = fragment.as_object_mut() {
         for section in ["options", "settings"] {
-            let remove_section =
-                if let Some(child) = root.get_mut(section).and_then(Value::as_object_mut) {
-                    child.remove("apiKey");
-                    child.is_empty()
-                } else {
-                    false
-                };
-            if remove_section {
-                root.remove(section);
+            if let Some(child) = root.get_mut(section).and_then(Value::as_object_mut) {
+                child.remove("apiKey");
+                if child.is_empty() {
+                    root.remove(section);
+                }
             }
         }
     }
-    (api_key, stripped)
-}
-
-fn is_auto_opencode_go_token_plan_script(script: &crate::provider::UsageScript) -> bool {
-    script.template_type.as_deref() == Some("token_plan")
-        && script.coding_plan_provider.as_deref() == Some("opencode_go")
 }
 
 pub(crate) fn opencode_go_custom_base_url_forbidden_error() -> AppError {
@@ -1676,9 +1576,8 @@ pub(crate) fn opencode_go_custom_base_url_forbidden_error() -> AppError {
 
 fn write_opencode_live_snapshot(
     provider: &Provider,
-) -> Result<Option<crate::opencode_config::OpenCodeGoCredential>, AppError> {
-    use crate::opencode_config;
-    use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
+) -> Result<Option<OpenCodeGoCredential>, AppError> {
+    use crate::provider::OpenCodeProviderConfig;
     use serde::Deserialize;
 
     // Native declarations may rely on a built-in definition without a package:
@@ -1691,8 +1590,7 @@ fn write_opencode_live_snapshot(
     )?;
 
     let integration_hint = provider.opencode_credential_integration();
-    let is_cred_managed_go =
-        provider.id == opencode_config::OPENCODE_GO_PROVIDER_ID && integration_hint.is_some();
+    let is_cred_managed_go = provider.id == OPENCODE_GO_PROVIDER_ID && integration_hint.is_some();
     if is_cred_managed_go {
         if !config_to_write.is_object() {
             return Err(AppError::localized(
@@ -1717,13 +1615,14 @@ fn write_opencode_live_snapshot(
                 })?;
             }
         }
-        let (api_key, config_for_file) =
-            extract_and_strip_opencode_api_key(config_to_write, format);
+        let api_key = opencode_config::provider_setting(config_to_write, "apiKey", format);
         let written_cred = opencode_config::set_opencode_go_credential(
             integration_hint,
             provider.opencode_credential_id(),
-            api_key.as_deref().unwrap_or(""),
+            api_key.unwrap_or_default(),
         )?;
+        let mut config_for_file = config_to_write.clone();
+        strip_opencode_api_key(&mut config_for_file);
         let has_file_fields = config_for_file
             .as_object()
             .is_some_and(|obj| !obj.is_empty());
@@ -1807,495 +1706,242 @@ fn write_opencode_live_snapshot(
 }
 
 pub(crate) fn is_official_or_default_opencode_go_config(settings_config: &Value) -> bool {
-    let base_url = ["/options/baseURL", "/settings/baseURL"]
-        .into_iter()
-        .find_map(|pointer| {
-            settings_config
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        });
-    match base_url {
-        None => true,
-        Some(url) => crate::services::coding_plan::detect_provider_id(url) == Some("opencode_go"),
-    }
+    opencode_config::provider_setting(settings_config, "baseURL", OpenCodeConfigFormat::V1)
+        .is_none_or(|url| {
+            crate::services::coding_plan::detect_provider_id(url) == Some("opencode_go")
+        })
 }
 
-fn overlay_opencode_credential_api_key(
-    settings_config: &mut Value,
-    format: crate::provider::OpenCodeConfigFormat,
-    api_key: &str,
-) {
-    let section = match format {
-        crate::provider::OpenCodeConfigFormat::V2 => "settings",
-        crate::provider::OpenCodeConfigFormat::V1 => "options",
-    };
-    if let Some(root) = settings_config.as_object_mut() {
-        let entry = root.entry(section.to_string()).or_insert_with(|| json!({}));
-        if let Some(child) = entry.as_object_mut() {
-            child.insert("apiKey".to_string(), Value::String(api_key.to_string()));
+fn new_opencode_go_provider() -> Provider {
+    let mut provider = Provider::with_id(
+        OPENCODE_GO_PROVIDER_ID.to_string(),
+        "OpenCode Go".to_string(),
+        json!({}),
+        Some("https://opencode.ai/go".to_string()),
+    );
+    provider.category = Some("third_party".to_string());
+    provider.icon = Some("opencode".to_string());
+    provider.icon_color = Some("#211E1E".to_string());
+    provider.meta = Some(ProviderMeta {
+        live_config_managed: Some(true),
+        partner_promotion_key: Some("opencode_go".to_string()),
+        usage_script: Some(default_opencode_go_usage_script()),
+        ..Default::default()
+    });
+    provider
+}
+
+// Only a native key is overlaid. An explicit file key always stays in the file.
+fn apply_opencode_go_credential(
+    provider: &mut Provider,
+    settings: &mut Value,
+    format: OpenCodeConfigFormat,
+    credential: Option<OpenCodeGoCredential>,
+) -> bool {
+    let integration = credential.as_ref().map(|c| c.integration_id);
+    let id = credential.as_ref().and_then(|c| c.credential_id.as_deref());
+    let mut changed = provider.opencode_credential_integration() != integration
+        || provider.opencode_credential_id() != id
+        || provider.is_opencode_credential_removed();
+    let meta = provider.meta.get_or_insert_with(Default::default);
+    meta.opencode_credential_integration = integration.map(str::to_owned);
+    meta.opencode_credential_id = None;
+    meta.opencode_credential_removed = None;
+    if let Some(cred) = credential {
+        let section = match format {
+            OpenCodeConfigFormat::V1 => "options",
+            OpenCodeConfigFormat::V2 => "settings",
+        };
+        if let Some(root) = settings.as_object_mut() {
+            if let Some(child) = root
+                .entry(section)
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+            {
+                child.insert("apiKey".to_string(), Value::String(cred.api_key));
+            }
+        }
+        changed |= meta.live_config_managed != Some(true)
+            || meta.usage_script.is_none()
+            || meta.partner_promotion_key.is_none();
+        meta.live_config_managed = Some(true);
+        meta.opencode_credential_id = cred.credential_id;
+        meta.usage_script
+            .get_or_insert_with(default_opencode_go_usage_script);
+        meta.partner_promotion_key
+            .get_or_insert_with(|| "opencode_go".to_string());
+    } else if !is_official_or_default_opencode_go_config(settings) {
+        if meta.partner_promotion_key.as_deref() == Some("opencode_go") {
+            meta.partner_promotion_key = None;
+            changed = true;
+        }
+        if meta.usage_script.as_ref().is_some_and(|script| {
+            script.template_type.as_deref() == Some("token_plan")
+                && script.coding_plan_provider.as_deref() == Some("opencode_go")
+        }) {
+            meta.usage_script = None;
+            changed = true;
         }
     }
+    changed
 }
 
-/// Narrow credential-only sync used by `ProviderService::list(AppType::OpenCode)`:
-/// reconciles native OpenCode Go credential-store entries without touching user-customized
-/// provider names or unrelated OpenCode providers.
-pub(crate) fn sync_opencode_go_credential_locked(state: &AppState) -> Result<usize, AppError> {
-    use crate::opencode_config::{self, OPENCODE_GO_PROVIDER_ID};
-
-    let providers = opencode_config::get_providers_with_format()?;
-    let existing_go = state
+fn sync_opencode_go_without_file(state: &AppState) -> Result<usize, AppError> {
+    let existing = state
         .db
         .get_provider_by_id(OPENCODE_GO_PROVIDER_ID, &AppType::OpenCode)?;
-    let go_hint = existing_go
+    let hint = existing
         .as_ref()
-        .and_then(Provider::active_opencode_credential_integration)
-        .map(str::to_owned);
-    let go_cred = opencode_config::read_opencode_go_credential_with_hint(go_hint.as_deref())?;
-
-    if let Some((file_config, format)) = providers.get(OPENCODE_GO_PROVIDER_ID) {
-        if opencode_fragment_has_explicit_api_key(file_config)
-            || !is_official_or_default_opencode_go_config(file_config)
-        {
-            return Ok(0);
-        }
-        let Some(existing) = existing_go else {
-            return Ok(0);
-        };
-        let mut settings_config = file_config.clone();
-        let (next_integration, next_cred_id) = match go_cred {
-            Some(ref cred) => {
-                overlay_opencode_credential_api_key(&mut settings_config, *format, &cred.api_key);
-                (
-                    Some(cred.integration_id.to_string()),
-                    cred.credential_id.clone(),
-                )
-            }
-            None => (None, None),
-        };
-        let existing_meta = existing.meta.as_ref();
-        let need_usage_script = next_integration.is_some()
-            && existing_meta
-                .and_then(|m| m.usage_script.as_ref())
-                .is_none();
-        let live_managed_changed = next_integration.is_some()
-            && existing_meta.and_then(|m| m.live_config_managed) != Some(true);
-        let removed_flag_changed =
-            next_integration.is_some() && existing.is_opencode_credential_removed();
-        let binding_changed = existing.opencode_credential_integration()
-            != next_integration.as_deref()
-            || existing.opencode_credential_id() != next_cred_id.as_deref();
-        if existing.settings_config != settings_config
-            || need_usage_script
-            || live_managed_changed
-            || removed_flag_changed
-            || binding_changed
-        {
-            let mut provider = existing;
-            provider.settings_config = settings_config;
-            let meta = provider.meta.get_or_insert_with(Default::default);
-            meta.opencode_credential_integration = next_integration.clone();
-            meta.opencode_credential_id = next_cred_id;
-            if next_integration.is_some() {
-                meta.opencode_credential_removed = None;
-                meta.live_config_managed = Some(true);
-                if meta.usage_script.is_none() {
-                    meta.usage_script = Some(default_opencode_go_usage_script());
-                }
-                if meta.partner_promotion_key.is_none() {
-                    meta.partner_promotion_key = Some("opencode_go".to_string());
-                }
-            }
-            state.db.save_provider(&AppType::OpenCode, &provider)?;
-            return Ok(1);
-        }
+        .and_then(Provider::active_opencode_credential_integration);
+    // A different native key must not take over a removed or file-only card.
+    if existing.is_some() && hint.is_none() {
         return Ok(0);
     }
-
-    if let Some(cred) = go_cred {
-        if let Some(existing) = existing_go {
-            if existing.active_opencode_credential_integration().is_none()
-                || !is_official_or_default_opencode_go_config(&existing.settings_config)
+    let Some(cred) = opencode_config::read_opencode_go_credential_with_hint(hint)? else {
+        if let Some(mut provider) = existing {
+            if let Some(meta) = provider
+                .meta
+                .as_mut()
+                .filter(|m| m.live_config_managed == Some(true))
             {
-                return Ok(0);
-            }
-            let format = existing
-                .opencode_config_format()
-                .unwrap_or(crate::provider::OpenCodeConfigFormat::V1);
-            let mut settings_config = existing.settings_config.clone();
-            overlay_opencode_credential_api_key(&mut settings_config, format, &cred.api_key);
-            let meta = existing.meta.as_ref();
-            let need_usage_script = meta.and_then(|m| m.usage_script.as_ref()).is_none();
-            let need_live_managed = meta.and_then(|m| m.live_config_managed) != Some(true);
-            let need_binding = existing.opencode_credential_integration()
-                != Some(cred.integration_id)
-                || existing.opencode_credential_id() != cred.credential_id.as_deref();
-            if existing.settings_config != settings_config
-                || need_usage_script
-                || need_live_managed
-                || need_binding
-            {
-                let mut provider = existing;
-                provider.settings_config = settings_config;
-                let meta = provider.meta.get_or_insert_with(Default::default);
-                meta.live_config_managed = Some(true);
-                meta.opencode_credential_integration = Some(cred.integration_id.to_string());
-                meta.opencode_credential_id = cred.credential_id;
-                if meta.usage_script.is_none() {
-                    meta.usage_script = Some(default_opencode_go_usage_script());
-                }
-                if meta.partner_promotion_key.is_none() {
-                    meta.partner_promotion_key = Some("opencode_go".to_string());
-                }
+                meta.live_config_managed = Some(false);
                 state.db.save_provider(&AppType::OpenCode, &provider)?;
-                return Ok(1);
             }
-            return Ok(0);
         }
-        let settings_config = json!({ "options": { "apiKey": cred.api_key } });
-        let mut provider = Provider::with_id(
-            OPENCODE_GO_PROVIDER_ID.to_string(),
-            "OpenCode Go".to_string(),
-            settings_config,
-            Some("https://opencode.ai/go".to_string()),
-        );
-        provider.category = Some("third_party".to_string());
-        provider.icon = Some("opencode".to_string());
-        provider.icon_color = Some("#211E1E".to_string());
-        provider.meta = Some(crate::provider::ProviderMeta {
-            live_config_managed: Some(true),
-            opencode_credential_integration: Some(cred.integration_id.to_string()),
-            opencode_credential_id: cred.credential_id,
-            partner_promotion_key: Some("opencode_go".to_string()),
-            usage_script: Some(default_opencode_go_usage_script()),
-            ..Default::default()
-        });
+        return Ok(0);
+    };
+    let mut provider = existing.unwrap_or_else(new_opencode_go_provider);
+    if !is_official_or_default_opencode_go_config(&provider.settings_config) {
+        return Ok(0);
+    }
+    let format = provider
+        .opencode_config_format()
+        .unwrap_or(OpenCodeConfigFormat::V1);
+    let mut settings = provider.settings_config.clone();
+    if apply_opencode_go_credential(&mut provider, &mut settings, format, Some(cred))
+        || provider.settings_config != settings
+    {
+        provider.settings_config = settings;
         state.db.save_provider(&AppType::OpenCode, &provider)?;
         return Ok(1);
-    }
-
-    if let Some(mut existing) = existing_go {
-        if existing.opencode_credential_integration().is_some()
-            && existing.meta.as_ref().and_then(|m| m.live_config_managed) == Some(true)
-        {
-            existing
-                .meta
-                .get_or_insert_with(Default::default)
-                .live_config_managed = Some(false);
-            state.db.save_provider(&AppType::OpenCode, &existing)?;
-        }
     }
     Ok(0)
 }
 
-/// Import all providers from OpenCode live config (and native credential store for Go) to database.
-pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
-    let _guard = super::lock_native_provider_operations(state, &AppType::OpenCode);
-    import_opencode_providers_from_live_locked(state)
+/// Listing only reconciles Go credentials, preserving names and unrelated providers.
+pub(super) fn sync_opencode_go_credential_locked(state: &AppState) -> Result<(), AppError> {
+    let mut providers = opencode_config::get_providers_with_format()?;
+    let Some((mut settings, format)) = providers.swap_remove(OPENCODE_GO_PROVIDER_ID) else {
+        sync_opencode_go_without_file(state)?;
+        return Ok(());
+    };
+    if opencode_config::provider_setting(&settings, "apiKey", format).is_some()
+        || !is_official_or_default_opencode_go_config(&settings)
+    {
+        return Ok(());
+    }
+    let Some(mut provider) = state
+        .db
+        .get_provider_by_id(OPENCODE_GO_PROVIDER_ID, &AppType::OpenCode)?
+    else {
+        return Ok(());
+    };
+    let cred = opencode_config::read_opencode_go_credential_with_hint(
+        provider.active_opencode_credential_integration(),
+    )?;
+    if apply_opencode_go_credential(&mut provider, &mut settings, format, cred)
+        || provider.settings_config != settings
+    {
+        provider.settings_config = settings;
+        state.db.save_provider(&AppType::OpenCode, &provider)?;
+    }
+    Ok(())
 }
 
-pub(crate) fn import_opencode_providers_from_live_locked(
-    state: &AppState,
-) -> Result<usize, AppError> {
-    use crate::opencode_config::{self, OPENCODE_GO_PROVIDER_ID};
-    use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
+pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    use crate::provider::OpenCodeProviderConfig;
     use serde::Deserialize;
 
+    let _guard = super::lock_native_provider_operations(state, &AppType::OpenCode);
     let providers = opencode_config::get_providers_with_format()?;
-    let existing_ids = state.db.get_provider_ids(&AppType::OpenCode)?;
-    let existing_go = if existing_ids.contains(OPENCODE_GO_PROVIDER_ID) {
-        state
-            .db
-            .get_provider_by_id(OPENCODE_GO_PROVIDER_ID, &AppType::OpenCode)
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
-    let go_hint = existing_go
-        .as_ref()
-        .and_then(Provider::active_opencode_credential_integration)
-        .map(str::to_owned);
-    let go_cred = opencode_config::read_opencode_go_credential_with_hint(go_hint.as_deref())?;
-
-    let mut imported = 0;
-    let mut updated = 0;
     let has_go_in_config = providers.contains_key(OPENCODE_GO_PROVIDER_ID);
-
-    for (id, (mut settings_config, format)) in providers {
-        // Keep validation and display-name extraction separate from persistence.
-        // Serializing this partial type would discard fields such as api, env,
-        // and models.<id>.limit.input before they ever reach the database.
+    let mut imported = 0;
+    for (id, (mut settings, format)) in providers {
+        // Validate without reserializing the partial type, which loses model fields.
         let name = match format {
-            OpenCodeConfigFormat::V1 => {
-                match OpenCodeProviderConfig::deserialize(&settings_config) {
-                    Ok(config) => config.name,
-                    Err(e) => {
-                        log::warn!("Failed to parse provider '{id}': {e}");
-                        continue;
-                    }
+            OpenCodeConfigFormat::V1 => match OpenCodeProviderConfig::deserialize(&settings) {
+                Ok(config) => config.name,
+                Err(e) => {
+                    log::warn!("Failed to parse provider '{id}': {e}");
+                    continue;
                 }
-            }
-            OpenCodeConfigFormat::V2 => settings_config
+            },
+            OpenCodeConfigFormat::V2 => settings
                 .get("name")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         };
-        let native_format =
-            (format == OpenCodeConfigFormat::V2).then_some(OpenCodeConfigFormat::V2);
-        let is_go = id == OPENCODE_GO_PROVIDER_ID;
-        let is_official_go = is_go && is_official_or_default_opencode_go_config(&settings_config);
-        let has_explicit_file_key =
-            is_official_go && opencode_fragment_has_explicit_api_key(&settings_config);
-        let (cred_integration, cred_id) = if is_official_go && !has_explicit_file_key {
-            match go_cred.as_ref() {
-                Some(cred) => {
-                    overlay_opencode_credential_api_key(
-                        &mut settings_config,
-                        format,
-                        &cred.api_key,
-                    );
-                    (Some(cred.integration_id), cred.credential_id.clone())
-                }
-                None => (None, None),
+        let existing = match state.db.get_provider_by_id(&id, &AppType::OpenCode) {
+            Ok(provider) => provider,
+            Err(e) => {
+                log::warn!("Failed to look up OpenCode provider '{id}': {e}");
+                continue;
             }
-        } else {
-            (None, None)
         };
-
-        if existing_ids.contains(&id) {
-            match state.db.get_provider_by_id(&id, &AppType::OpenCode) {
-                Ok(Some(existing)) => {
-                    let display_name = if existing.name.trim().is_empty() || existing.name == id {
-                        name.clone().unwrap_or_else(|| existing.name.clone())
-                    } else {
-                        existing.name.clone()
-                    };
-                    let existing_meta = existing.meta.as_ref();
-                    let next_cred_integration = if is_go {
-                        cred_integration.map(str::to_owned)
-                    } else {
-                        existing
-                            .opencode_credential_integration()
-                            .map(str::to_owned)
-                    };
-                    let next_cred_id = if is_go {
-                        cred_id.clone()
-                    } else {
-                        existing.opencode_credential_id().map(str::to_owned)
-                    };
-                    let need_usage_script = is_official_go
-                        && cred_integration.is_some()
-                        && existing_meta
-                            .and_then(|m| m.usage_script.as_ref())
-                            .is_none();
-                    let need_clear_official_meta = is_go
-                        && !is_official_go
-                        && (existing_meta.and_then(|m| m.partner_promotion_key.as_deref())
-                            == Some("opencode_go")
-                            || existing_meta
-                                .and_then(|m| m.usage_script.as_ref())
-                                .is_some_and(is_auto_opencode_go_token_plan_script)
-                            || existing.is_opencode_credential_removed());
-                    let live_managed_changed = cred_integration.is_some()
-                        && existing_meta.and_then(|m| m.live_config_managed) != Some(true);
-                    let removed_flag_changed = is_go && existing.is_opencode_credential_removed();
-                    let cred_binding_changed = is_go
-                        && (existing.opencode_credential_integration() != cred_integration
-                            || existing.opencode_credential_id() != cred_id.as_deref());
-                    if existing.settings_config != settings_config
-                        || existing.name != display_name
-                        || existing.opencode_config_format() != native_format
-                        || need_usage_script
-                        || need_clear_official_meta
-                        || live_managed_changed
-                        || removed_flag_changed
-                        || cred_binding_changed
-                    {
-                        let mut provider = existing;
-                        provider.name = display_name;
-                        provider.settings_config = settings_config;
-                        let meta = provider.meta.get_or_insert_with(Default::default);
-                        meta.opencode_config_format = native_format;
-                        if is_go {
-                            meta.opencode_credential_integration = next_cred_integration;
-                            meta.opencode_credential_id = next_cred_id;
-                            meta.opencode_credential_removed = None;
-                            if !is_official_go {
-                                if meta.partner_promotion_key.as_deref() == Some("opencode_go") {
-                                    meta.partner_promotion_key = None;
-                                }
-                                if meta
-                                    .usage_script
-                                    .as_ref()
-                                    .is_some_and(is_auto_opencode_go_token_plan_script)
-                                {
-                                    meta.usage_script = None;
-                                }
-                            }
-                        }
-                        if cred_integration.is_some() {
-                            meta.live_config_managed = Some(true);
-                            if meta.usage_script.is_none() {
-                                meta.usage_script = Some(default_opencode_go_usage_script());
-                            }
-                            if meta.partner_promotion_key.is_none() {
-                                meta.partner_promotion_key = Some("opencode_go".to_string());
-                            }
-                        }
-                        if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
-                            log::warn!(
-                                "Failed to update OpenCode provider '{id}' from live config: {e}"
-                            );
-                        } else {
-                            updated += 1;
-                            log::info!("Updated OpenCode provider '{id}' from live config");
-                        }
-                    }
-                }
-                Ok(None) => {
-                    log::warn!("OpenCode provider '{id}' disappeared while importing live config")
-                }
-                Err(e) => log::warn!("Failed to look up OpenCode provider '{id}': {e}"),
+        let is_go = id == OPENCODE_GO_PROVIDER_ID;
+        let official = is_go && is_official_or_default_opencode_go_config(&settings);
+        let is_new = existing.is_none();
+        let mut provider = existing.unwrap_or_else(|| {
+            if official {
+                return new_opencode_go_provider();
             }
+            let mut provider = Provider::with_id(id.clone(), id.clone(), json!({}), None);
+            provider.meta = Some(ProviderMeta {
+                live_config_managed: Some(true),
+                ..Default::default()
+            });
+            provider
+        });
+        let native_format = (format == OpenCodeConfigFormat::V2).then_some(format);
+        let mut changed = is_new || provider.opencode_config_format() != native_format;
+        if is_new || provider.name.trim().is_empty() || provider.name == id {
+            if let Some(name) = name {
+                changed |= provider.name != name;
+                provider.name = name;
+            }
+        }
+        if is_go {
+            let credential = if official
+                && opencode_config::provider_setting(&settings, "apiKey", format).is_none()
+            {
+                opencode_config::read_opencode_go_credential_with_hint(
+                    provider.active_opencode_credential_integration(),
+                )?
+            } else {
+                None
+            };
+            changed |=
+                apply_opencode_go_credential(&mut provider, &mut settings, format, credential);
+        }
+        if !changed && provider.settings_config == settings {
             continue;
         }
-
-        // Create provider
-        let display_name = name.unwrap_or_else(|| {
-            if is_official_go {
-                "OpenCode Go".to_string()
-            } else {
-                id.clone()
-            }
-        });
-        let website_url = is_official_go.then(|| "https://opencode.ai/go".to_string());
-        let mut provider =
-            Provider::with_id(id.clone(), display_name, settings_config, website_url);
-        if is_official_go {
-            provider.category = Some("third_party".to_string());
-            provider.icon = Some("opencode".to_string());
-            provider.icon_color = Some("#211E1E".to_string());
-        }
-        provider.meta = Some(crate::provider::ProviderMeta {
-            live_config_managed: Some(true),
-            opencode_config_format: native_format,
-            opencode_credential_integration: cred_integration.map(str::to_owned),
-            opencode_credential_id: cred_id,
-            partner_promotion_key: is_official_go.then(|| "opencode_go".to_string()),
-            usage_script: is_official_go.then(default_opencode_go_usage_script),
-            ..Default::default()
-        });
-
-        // Save to database
+        provider.settings_config = settings;
+        provider
+            .meta
+            .get_or_insert_with(Default::default)
+            .opencode_config_format = native_format;
         if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
             log::warn!("Failed to import OpenCode provider '{id}': {e}");
             continue;
         }
-
         imported += 1;
         log::info!("Imported OpenCode provider '{id}' from live config");
     }
-
     if !has_go_in_config {
-        if let Some(cred) = go_cred {
-            if existing_ids.contains(OPENCODE_GO_PROVIDER_ID) {
-                if let Some(existing) = existing_go {
-                    if existing.active_opencode_credential_integration().is_some()
-                        && is_official_or_default_opencode_go_config(&existing.settings_config)
-                    {
-                        let format = existing
-                            .opencode_config_format()
-                            .unwrap_or(OpenCodeConfigFormat::V1);
-                        let mut settings_config = existing.settings_config.clone();
-                        overlay_opencode_credential_api_key(
-                            &mut settings_config,
-                            format,
-                            &cred.api_key,
-                        );
-                        let meta = existing.meta.as_ref();
-                        let need_usage_script =
-                            meta.and_then(|m| m.usage_script.as_ref()).is_none();
-                        let need_live_managed =
-                            meta.and_then(|m| m.live_config_managed) != Some(true);
-                        let need_binding = existing.opencode_credential_integration()
-                            != Some(cred.integration_id)
-                            || existing.opencode_credential_id() != cred.credential_id.as_deref();
-                        if existing.settings_config != settings_config
-                            || need_usage_script
-                            || need_live_managed
-                            || need_binding
-                        {
-                            let mut provider = existing;
-                            provider.settings_config = settings_config;
-                            let meta = provider.meta.get_or_insert_with(Default::default);
-                            meta.live_config_managed = Some(true);
-                            meta.opencode_credential_integration =
-                                Some(cred.integration_id.to_string());
-                            meta.opencode_credential_id = cred.credential_id;
-                            if meta.usage_script.is_none() {
-                                meta.usage_script = Some(default_opencode_go_usage_script());
-                            }
-                            if meta.partner_promotion_key.is_none() {
-                                meta.partner_promotion_key = Some("opencode_go".to_string());
-                            }
-                            if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
-                                log::warn!(
-                                    "Failed to update credential-backed OpenCode Go provider: {e}"
-                                );
-                            } else {
-                                updated += 1;
-                                log::info!("Updated credential-backed OpenCode Go provider");
-                            }
-                        }
-                    }
-                }
-            } else {
-                let settings_config = json!({ "options": { "apiKey": cred.api_key } });
-                let mut provider = Provider::with_id(
-                    OPENCODE_GO_PROVIDER_ID.to_string(),
-                    "OpenCode Go".to_string(),
-                    settings_config,
-                    Some("https://opencode.ai/go".to_string()),
-                );
-                provider.category = Some("third_party".to_string());
-                provider.icon = Some("opencode".to_string());
-                provider.icon_color = Some("#211E1E".to_string());
-                provider.meta = Some(crate::provider::ProviderMeta {
-                    live_config_managed: Some(true),
-                    opencode_credential_integration: Some(cred.integration_id.to_string()),
-                    opencode_credential_id: cred.credential_id,
-                    partner_promotion_key: Some("opencode_go".to_string()),
-                    usage_script: Some(default_opencode_go_usage_script()),
-                    ..Default::default()
-                });
-                if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
-                    log::warn!("Failed to import credential-backed OpenCode Go provider: {e}");
-                } else {
-                    imported += 1;
-                    log::info!("Imported credential-backed OpenCode Go provider");
-                }
-            }
-        } else if let Some(mut existing) = existing_go {
-            if existing.opencode_credential_integration().is_some()
-                && existing.meta.as_ref().and_then(|m| m.live_config_managed) == Some(true)
-            {
-                existing
-                    .meta
-                    .get_or_insert_with(Default::default)
-                    .live_config_managed = Some(false);
-                if let Err(e) = state.db.save_provider(&AppType::OpenCode, &existing) {
-                    log::warn!("Failed to mark logged-out OpenCode Go provider as unmanaged: {e}");
-                } else {
-                    log::info!("Marked externally logged-out OpenCode Go provider as unmanaged");
-                }
-            }
-        }
+        imported += sync_opencode_go_without_file(state)?;
     }
-
-    Ok(imported + updated)
+    Ok(imported)
 }
 
 /// 从 ZCode 的个人规则文件导入供应商到数据库。

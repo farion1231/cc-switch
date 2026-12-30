@@ -206,6 +206,16 @@ impl Provider {
         self.opencode_credential_integration()
     }
 
+    pub(crate) fn has_live_opencode_credential(&self) -> Result<bool, crate::error::AppError> {
+        if self.id != crate::opencode_config::OPENCODE_GO_PROVIDER_ID {
+            return Ok(false);
+        }
+        let Some(hint) = self.active_opencode_credential_integration() else {
+            return Ok(false);
+        };
+        Ok(crate::opencode_config::read_opencode_go_credential_with_hint(Some(hint))?.is_some())
+    }
+
     fn claude_base_url_contains(&self, needle: &str) -> bool {
         self.settings_config
             .pointer("/env/ANTHROPIC_BASE_URL")
@@ -376,22 +386,12 @@ impl Provider {
             // For `opencode-go`, fall back to OpenCode's default Go baseURL and native
             // credential store when the card only carries partial/key-less overrides.
             AppType::OpenCode => {
-                let first_non_empty_pointer = |pointers: [&str; 2]| {
-                    pointers.into_iter().find_map(|pointer| {
-                        settings
-                            .pointer(pointer)
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                    })
+                use crate::opencode_config::{provider_setting, resolve_usage_api_key};
+                let setting = |key| {
+                    provider_setting(settings, key, OpenCodeConfigFormat::V1).unwrap_or_default()
                 };
-                let mut base_url =
-                    first_non_empty_pointer(["/options/baseURL", "/settings/baseURL"])
-                        .unwrap_or_default();
-                let raw_api_key = first_non_empty_pointer(["/options/apiKey", "/settings/apiKey"])
-                    .unwrap_or_default();
-                let mut api_key = crate::opencode_config::resolve_usage_api_key(&raw_api_key);
+                let mut base_url = setting("baseURL").to_string();
+                let mut api_key = resolve_usage_api_key(setting("apiKey"));
                 let is_opencode_go = self.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID;
                 if is_opencode_go && base_url.is_empty() {
                     base_url = crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string();

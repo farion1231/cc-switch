@@ -4,6 +4,7 @@ import { hermesKeys } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
+import { opencodeOAuthStatusQuery } from "./managedAuth";
 import { invalidatePiProviderCaches } from "./pi";
 
 /**
@@ -24,7 +25,7 @@ export async function refreshAdditiveLiveState(
       }),
       queryClient.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
       queryClient.invalidateQueries({
-        queryKey: ["opencode-oauth-status"],
+        queryKey: opencodeOAuthStatusQuery.queryKey,
       }),
       queryClient.invalidateQueries({
         queryKey: ["omo", "current-provider-id"],

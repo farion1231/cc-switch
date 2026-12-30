@@ -257,7 +257,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
     )
 }
 
-pub(super) fn lock_native_provider_operations(
+fn lock_native_provider_operations(
     state: &AppState,
     app_type: &AppType,
 ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
@@ -6132,11 +6132,20 @@ impl ProviderService {
         app_type: &AppType,
         provider_id: &str,
         live_config_managed: Option<bool>,
+        provider: Option<&Provider>,
     ) -> Result<bool, AppError> {
+        let exists = provider_exists_in_live_config(app_type, provider_id).and_then(|in_file| {
+            if !in_file && *app_type == AppType::OpenCode {
+                if let Some(provider) = provider {
+                    return provider.has_live_opencode_credential();
+                }
+            }
+            Ok(in_file)
+        });
         if live_config_managed == Some(false) {
-            Ok(provider_exists_in_live_config(app_type, provider_id).unwrap_or(false))
+            Ok(exists.unwrap_or(false))
         } else {
-            provider_exists_in_live_config(app_type, provider_id)
+            exists
         }
     }
 
@@ -7406,6 +7415,7 @@ impl ProviderService {
                 &app_type,
                 &original_id,
                 Self::provider_live_config_managed(&existing_provider),
+                Some(&existing_provider),
             )?;
             if original_in_live {
                 return Err(AppError::Message(
@@ -7418,6 +7428,7 @@ impl ProviderService {
                 &app_type,
                 &provider.id,
                 Self::provider_live_config_managed(&existing_provider),
+                None,
             )?;
             if state
                 .db
@@ -7488,42 +7499,17 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(ProviderMutationResult::UNCHANGED);
             }
-            let existing_integration_hint = (app_type == AppType::OpenCode)
-                .then(|| match existing_provider.as_ref() {
-                    Some(existing) => existing.active_opencode_credential_integration(),
-                    None => provider.active_opencode_credential_integration(),
-                })
-                .flatten();
             let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
-                && if app_type == AppType::OpenCode {
-                    let managed = Self::provider_live_config_managed(&provider).or_else(|| {
+                && Self::check_live_config_exists(
+                    &app_type,
+                    &provider.id,
+                    Self::provider_live_config_managed(&provider).or_else(|| {
                         existing_provider
                             .as_ref()
                             .and_then(Self::provider_live_config_managed)
-                    });
-                    if managed == Some(false) {
-                        live::provider_exists_in_opencode_live_with_hint(
-                            &provider.id,
-                            existing_integration_hint,
-                        )
-                        .unwrap_or(false)
-                    } else {
-                        live::provider_exists_in_opencode_live_with_hint(
-                            &provider.id,
-                            existing_integration_hint,
-                        )?
-                    }
-                } else {
-                    Self::check_live_config_exists(
-                        &app_type,
-                        &provider.id,
-                        Self::provider_live_config_managed(&provider).or_else(|| {
-                            existing_provider
-                                .as_ref()
-                                .and_then(Self::provider_live_config_managed)
-                        }),
-                    )?
-                };
+                    }),
+                    existing_provider.as_ref().or(Some(&provider)),
+                )?;
             // Copilot 官方卡不在 providers.json 里（同名条目属于别人）。
             let live_config_managed = live_config_managed
                 && !(app_type == AppType::Copilot && copilot_direct::is_official(&provider));
@@ -7738,19 +7724,15 @@ impl ProviderService {
         }
         let mut provider = provider.clone();
         if !live_config_managed && existing.is_some_and(Provider::is_opencode_credential_removed) {
-            let existing_integration = existing
-                .and_then(Provider::opencode_credential_integration)
-                .map(str::to_owned);
-            let meta = provider.meta.get_or_insert_with(Default::default);
-            if meta
-                .opencode_credential_integration
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_none()
-            {
-                meta.opencode_credential_integration = existing_integration;
+            if provider.opencode_credential_integration().is_none() {
+                provider
+                    .meta
+                    .get_or_insert_with(Default::default)
+                    .opencode_credential_integration = existing
+                    .and_then(Provider::opencode_credential_integration)
+                    .map(str::to_owned);
             }
+            let meta = provider.meta.get_or_insert_with(Default::default);
             meta.opencode_credential_removed = Some(true);
             meta.opencode_credential_id = None;
         }
@@ -7990,29 +7972,11 @@ impl ProviderService {
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
-            let opencode_integration_hint = (app_type == AppType::OpenCode)
-                .then(|| {
-                    existing
-                        .as_ref()
-                        .and_then(Provider::active_opencode_credential_integration)
-                })
-                .flatten();
-            let exists_in_live = if app_type == AppType::OpenCode {
-                if live_managed == Some(false) {
-                    live::provider_exists_in_opencode_live_with_hint(id, opencode_integration_hint)
-                        .unwrap_or(false)
-                } else {
-                    live::provider_exists_in_opencode_live_with_hint(id, opencode_integration_hint)?
-                }
-            } else {
-                Self::check_live_config_exists(&app_type, id, live_managed)?
-            };
-            if !workbuddy_official && !codebuddy_official && exists_in_live {
-                if app_type == AppType::OpenCode {
-                    live::remove_opencode_provider_from_live_for_provider(id, existing.as_ref())?;
-                } else {
-                    remove_provider_from_live(&app_type, id)?;
-                }
+            if !workbuddy_official
+                && !codebuddy_official
+                && Self::check_live_config_exists(&app_type, id, live_managed, existing.as_ref())?
+            {
+                remove_provider_from_live(&app_type, id, existing.as_ref())?;
             }
             state.db.delete_provider(&app_type, id)?;
             return Ok(ProviderMutationResult::UNCHANGED);
@@ -8193,12 +8157,10 @@ impl ProviderService {
             }
         }
 
+        let existing = state.db.get_provider_by_id(id, &app_type)?;
         let omo_variant = if app_type == AppType::OpenCode {
-            let provider_category = state
-                .db
-                .get_provider_by_id(id, &app_type)?
-                .and_then(|p| p.category);
-            match provider_category.as_deref() {
+            let provider_category = existing.as_ref().and_then(|p| p.category.as_deref());
+            match provider_category {
                 Some("omo") => Some(&crate::services::omo::STANDARD),
                 Some("omo-slim") => Some(&crate::services::omo::SLIM),
                 _ => None,
@@ -8231,14 +8193,11 @@ impl ProviderService {
             } else {
                 crate::services::OmoService::delete_config_file(variant)?;
             }
-        } else if app_type == AppType::OpenCode {
-            let existing = state.db.get_provider_by_id(id, &app_type)?;
-            live::remove_opencode_provider_from_live_for_provider(id, existing.as_ref())?;
         } else {
-            remove_provider_from_live(&app_type, id)?;
+            remove_provider_from_live(&app_type, id, existing.as_ref())?;
         }
 
-        if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
+        if let Some(mut provider) = existing {
             Self::set_provider_live_config_managed(&mut provider, false);
             if app_type == AppType::OpenCode && provider.opencode_credential_integration().is_some()
             {
@@ -8590,15 +8549,7 @@ impl ProviderService {
                 }
             }
             if let Err(e) = state.db.save_provider(&app_type, &updated) {
-                let rollback_result = if app_type == AppType::OpenCode {
-                    live::remove_opencode_provider_from_live_for_provider(
-                        &updated.id,
-                        Some(&updated),
-                    )
-                } else {
-                    remove_provider_from_live(&app_type, &provider.id)
-                };
-                match rollback_result {
+                match remove_provider_from_live(&app_type, &updated.id, Some(&updated)) {
                     Ok(()) => {
                         return Err(AppError::Message(format!(
                             "Failed to persist live_config_managed for '{}' after writing live config; live changes were rolled back: {e}",

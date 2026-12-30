@@ -25,6 +25,7 @@ import { appHas } from "@/config/appSpecs";
 import {
   managedAuthStatusQuery,
   managedAuthStatusQueryKey,
+  opencodeOAuthStatusQuery,
 } from "./managedAuth";
 import { resolveDisplayUsage, type LastGoodSnapshot } from "./queries";
 import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
@@ -741,7 +742,7 @@ export function useKimiAccountQuota(
  * 令牌快过期时后端会刷新；授权中心行和 OpenCode 供应商页卡片共用同一份缓存。
  */
 export function useOpencodeAccountQuota(
-  accountId: string | null | undefined,
+  accountId: string,
   options: UseCodexOauthQuotaOptions = {},
 ) {
   const {
@@ -752,34 +753,30 @@ export function useOpencodeAccountQuota(
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
   const queryClient = useQueryClient();
-  const normalizedId = accountId ?? "";
   const query = useQuery({
-    queryKey: ["opencode_oauth", "quota", normalizedId],
+    queryKey: ["opencode_oauth", "quota", accountId],
     queryFn: async () => {
-      const quota = await opencodeOAuthApi.quota(normalizedId);
+      const quota = await opencodeOAuthApi.quota(accountId);
       if (quota.credentialStatus === "expired") {
-        const cached = queryClient.getQueryData<{
-          accounts?: Array<{ id: string; authenticated: boolean }>;
-        }>(["opencode-oauth-status"]);
+        const { queryKey } = opencodeOAuthStatusQuery;
+        const cached = queryClient.getQueryData(queryKey);
         if (
-          cached?.accounts?.some(
-            (item) => item.id === normalizedId && item.authenticated,
+          cached?.accounts.some(
+            (item) => item.id === accountId && item.authenticated,
           )
         ) {
-          void queryClient.invalidateQueries({
-            queryKey: ["opencode-oauth-status"],
-          });
+          void queryClient.invalidateQueries({ queryKey });
         }
       }
       return quota;
     },
-    enabled: autoAllowed && enabled && Boolean(normalizedId),
+    enabled: autoAllowed && enabled && Boolean(accountId),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime: REFETCH_INTERVAL,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, normalizedId, policy);
+  return useQuotaKeepLastGood(query, accountId, policy);
 }
 
 let codebuddyForceRefreshEpoch = 0;

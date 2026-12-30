@@ -68,10 +68,8 @@ import {
   accountName as dshAccountName,
   useDshAccountStatus,
 } from "@/components/providers/DshAccount";
-import {
-  OpencodeAccountCard,
-  useOpencodeOAuthStatus,
-} from "@/components/providers/OpencodeAccount";
+import { OpencodeAccountCard } from "@/components/providers/OpencodeAccount";
+import { opencodeOAuthStatusQuery } from "@/lib/query/managedAuth";
 import {
   buildAdditiveSections,
   buildSwitchSections,
@@ -309,9 +307,12 @@ export function ProviderList({
     },
     onSuccess: (imported) => {
       if (imported) {
-        queryClient.invalidateQueries({ queryKey: ["providers", appId] });
         if (appId === "opencode") {
-          void refreshAdditiveLiveState(queryClient, "opencode");
+          void refreshAdditiveLiveState(queryClient, appId);
+        } else {
+          void queryClient.invalidateQueries({
+            queryKey: ["providers", appId],
+          });
         }
         if (appId === "claude-desktop") {
           queryClient.invalidateQueries({
@@ -417,9 +418,10 @@ export function ProviderList({
   );
 
   // OpenCode OAuth 登录了官方账号时，「已添加」最前面画一张官方账号卡（不是供应商行）
-  const { data: opencodeOAuthStatus } = useOpencodeOAuthStatus(
-    appId === "opencode",
-  );
+  const { data: opencodeOAuthStatus } = useQuery({
+    ...opencodeOAuthStatusQuery,
+    enabled: appId === "opencode",
+  });
   const opencodeAccountCard =
     appId === "opencode" && opencodeOAuthStatus?.currentAccountId
       ? (opencodeOAuthStatus.accounts.find(

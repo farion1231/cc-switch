@@ -1,13 +1,13 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   OpencodeAccountCard,
   OpencodeAccountLogin,
 } from "@/components/providers/OpencodeAccount";
+import { deliverLoginLink } from "@/lib/authLoginLink";
 import { server } from "../msw/server";
-import { createTestQueryClient } from "../utils/testQueryClient";
+import { renderWithQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/lib/authLoginLink", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/authLoginLink")>()),
@@ -74,16 +74,6 @@ describe("OpencodeAccountLogin & OpencodeAccountCard", () => {
           });
         },
       ),
-      http.post("http://tauri.local/opencode_oauth_start", () =>
-        HttpResponse.json({
-          flowId: "flow-1",
-          userCode: "OCDE-9876",
-          verificationUri:
-            "https://opencode.ai/console/device?user_code=OCDE-9876&client_id=opencode-cli",
-          expiresIn: 600,
-          interval: 5,
-        }),
-      ),
       http.post(
         "http://tauri.local/opencode_oauth_cancel",
         async ({ request }) => {
@@ -92,73 +82,106 @@ describe("OpencodeAccountLogin & OpencodeAccountCard", () => {
           return HttpResponse.json(true);
         },
       ),
-      http.post("http://tauri.local/opencode_oauth_quota", () =>
-        HttpResponse.json({
-          tool: "opencode_oauth",
-          credentialStatus: "valid",
-          credentialMessage: null,
-          success: true,
-          tiers: [
-            {
-              name: "five_hour",
-              utilization: 20,
-              resetsAt: "2030-01-01T05:00:00Z",
-            },
-          ],
-          extraUsage: null,
-          resetCredits: null,
-          creditsBalance: null,
-          planName: "Go",
-          error: null,
-          queriedAt: Date.now(),
-        }),
-      ),
     );
 
-    render(
-      <QueryClientProvider client={createTestQueryClient()}>
-        <OpencodeAccountLogin />
-      </QueryClientProvider>,
-    );
+    renderWithQueryClient(<OpencodeAccountLogin />);
 
     await waitFor(() =>
       expect(screen.getByText("Personal")).toBeInTheDocument(),
     );
-    expect(screen.getByText("Team")).toBeInTheDocument();
+    const team = screen
+      .getByText("Team")
+      .closest(".auth-account-row") as HTMLElement;
+    expect(
+      await within(team).findByText("opencode.oauth.noGoSubscription"),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(
+      within(team).getByRole("button", {
+        name: /更多操作|authCenter.accountMenu/,
+      }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: /切换 OpenCode|authCenter.switchAppTo/,
+      }),
+    );
+    await waitFor(() => expect(currentAccountId).toBe("cred_2"));
+    expect(
+      await within(team).findByText(/OpenCode 在用|authCenter.inUseBy/),
+    ).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: /authCenter\.add|添加/ }),
     );
     await waitFor(() =>
-      expect(screen.getByText("OCDE-9876")).toBeInTheDocument(),
+      expect(screen.getByText("MOCK-CODE")).toBeInTheDocument(),
     );
 
     fireEvent.click(
       screen.getByRole("button", { name: /common\.cancel|取消/ }),
     );
-    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("flow-1"));
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("mock-flow"));
+  });
+
+  it("cancels a late device code without opening the login link", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cancelled = vi.fn();
+    server.use(
+      http.post("http://tauri.local/opencode_oauth_start", async () => {
+        await pending;
+        return HttpResponse.json({
+          flowId: "late",
+          userCode: "LATE-CODE",
+          verificationUri: "https://opencode.ai/console/device",
+          interval: 5,
+        });
+      }),
+      http.post(
+        "http://tauri.local/opencode_oauth_cancel",
+        async ({ request }) => {
+          cancelled(await request.json());
+          return HttpResponse.json(true);
+        },
+      ),
+    );
+    vi.mocked(deliverLoginLink).mockClear();
+    renderWithQueryClient(<OpencodeAccountLogin />);
+    await screen.findByText("opencode.oauth.empty");
+    fireEvent.click(
+      screen.getByRole("button", { name: /authCenter\.add|添加/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /common\.cancel|取消/ }),
+    );
+    release();
+    await waitFor(() =>
+      expect(cancelled).toHaveBeenCalledWith({ flowId: "late" }),
+    );
+    expect(deliverLoginLink).not.toHaveBeenCalled();
   });
 
   it("renders OpencodeAccountCard with workspace details and manage button", () => {
     const onManageAccounts = vi.fn();
-    render(
-      <QueryClientProvider client={createTestQueryClient()}>
-        <OpencodeAccountCard
-          account={{
-            id: "cred_1",
-            email: "alice@example.com",
-            orgId: "wrk_1",
-            orgName: "Personal",
-            label: "Personal",
-            server: "https://opencode.ai/console",
-            authenticated: true,
-            expiresAt: Date.now() + 3600_000,
-            authenticatedAt: Date.now(),
-            error: null,
-          }}
-          onManageAccounts={onManageAccounts}
-        />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <OpencodeAccountCard
+        account={{
+          id: "cred_1",
+          email: "alice@example.com",
+          orgId: "wrk_1",
+          orgName: "Personal",
+          label: "Personal",
+          server: "https://opencode.ai/console",
+          authenticated: true,
+          expiresAt: Date.now() + 3600_000,
+          authenticatedAt: Date.now(),
+          error: null,
+        }}
+        onManageAccounts={onManageAccounts}
+      />,
     );
 
     expect(screen.getByText("Personal")).toBeInTheDocument();
@@ -212,11 +235,7 @@ describe("OpencodeAccountLogin & OpencodeAccountCard", () => {
       }),
     );
 
-    render(
-      <QueryClientProvider client={createTestQueryClient()}>
-        <OpencodeAccountLogin />
-      </QueryClientProvider>,
-    );
+    renderWithQueryClient(<OpencodeAccountLogin />);
 
     await waitFor(() =>
       expect(screen.getByText("expired@example.com")).toBeInTheDocument(),
@@ -240,11 +259,7 @@ describe("OpencodeAccountLogin & OpencodeAccountCard", () => {
       ),
     );
 
-    render(
-      <QueryClientProvider client={createTestQueryClient()}>
-        <OpencodeAccountLogin />
-      </QueryClientProvider>,
-    );
+    renderWithQueryClient(<OpencodeAccountLogin />);
 
     await waitFor(() =>
       expect(screen.getByText("opencode.oauth.requiresV2")).toBeInTheDocument(),

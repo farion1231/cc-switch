@@ -13,21 +13,23 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, Connection, OpenFlags, Transaction};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use crate::config::{get_app_config_dir, write_json_file_private};
+use crate::database::Database;
 use crate::error::AppError;
 use crate::opencode_config::{
-    get_opencode_db_path, has_v2_credential_store, open_opencode_db_readonly,
-    open_opencode_db_readwrite, opencode_config_lock, sqlite_column_exists,
+    delete_credential, is_api_key_credential_value, open_v2_credential_store, opencode_config_lock,
     OPENCODE_INTEGRATION_ID,
 };
 use crate::proxy::http_client::upstream_for_url;
-use crate::services::coding_plan::{classify_opencode_go_forbidden, parse_opencode_go_tiers};
+use crate::services::coding_plan::{parse_opencode_go_usage, send_opencode_go_usage};
 use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
 use crate::sync_utils::lock_file_operation;
 
@@ -127,11 +129,7 @@ struct StoredOAuthAccount {
 
 impl StoredOAuthAccount {
     fn normalized_server(&self) -> String {
-        normalize_console_server(if self.server.trim().is_empty() {
-            DEFAULT_CONSOLE_SERVER
-        } else {
-            self.server.trim()
-        })
+        normalize_console_server(&self.server)
     }
 
     fn is_authenticated(&self) -> bool {
@@ -139,22 +137,19 @@ impl StoredOAuthAccount {
     }
 
     fn to_credential_value(&self) -> Value {
-        let mut metadata = serde_json::Map::new();
-        metadata.insert("server".to_string(), json!(self.normalized_server()));
-        if let Some(ref v) = self.account_id {
-            metadata.insert("accountID".to_string(), json!(v));
-        }
-        if let Some(ref v) = self.email {
-            metadata.insert("email".to_string(), json!(v));
-        }
-        if let Some(ref v) = self.org_id {
-            metadata.insert("orgID".to_string(), json!(v));
-        }
-        if let Some(ref v) = self.org_name {
-            metadata.insert("orgName".to_string(), json!(v));
+        let mut metadata = json!({"server": self.normalized_server()});
+        for (key, field) in [
+            ("accountID", &self.account_id),
+            ("email", &self.email),
+            ("orgID", &self.org_id),
+            ("orgName", &self.org_name),
+        ] {
+            if let Some(value) = field {
+                metadata[key] = json!(value);
+            }
         }
         if self.rejected {
-            metadata.insert("rejected".to_string(), json!(true));
+            metadata["rejected"] = json!(true);
         }
         json!({
             "type": "oauth",
@@ -162,7 +157,7 @@ impl StoredOAuthAccount {
             "access": self.access,
             "refresh": self.refresh,
             "expires": self.expires.max(0),
-            "metadata": Value::Object(metadata),
+            "metadata": metadata,
         })
     }
 
@@ -175,41 +170,16 @@ impl StoredOAuthAccount {
         if value.get("type").and_then(Value::as_str) != Some("oauth") {
             return None;
         }
-        let meta = value.get("metadata").and_then(Value::as_object);
-        let opt_str = |key: &str| {
-            meta.and_then(|m| m.get(key))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-        let access = value
-            .get("access")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let refresh = value
-            .get("refresh")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let expires = value
-            .get("expires")
-            .and_then(Value::as_i64)
-            .or_else(|| {
-                value
-                    .get("expires")
-                    .and_then(Value::as_f64)
-                    .map(|f| f as i64)
-            })
-            .unwrap_or(0);
-        let rejected = meta
-            .and_then(|m| m.get("rejected"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let server = opt_str("server")
-            .map(|s| normalize_console_server(&s))
-            .unwrap_or_else(|| DEFAULT_CONSOLE_SERVER.to_string());
+        let meta = &value["metadata"];
+        let opt_str = |key: &str| non_empty_str(&meta[key]).map(str::to_owned);
+        let access = value["access"].as_str().unwrap_or_default().to_owned();
+        let refresh = value["refresh"].as_str().unwrap_or_default().to_owned();
+        let expires = value["expires"]
+            .as_i64()
+            .or_else(|| value["expires"].as_f64().map(|f| f as i64))
+            .unwrap_or_default();
+        let rejected = meta["rejected"].as_bool().unwrap_or(false);
+        let server = normalize_console_server(meta["server"].as_str().unwrap_or_default());
         let account_id = opt_str("accountID").or_else(|| opt_str("accountId"));
         let email = opt_str("email");
         let org_id = opt_str("orgID").or_else(|| opt_str("orgId"));
@@ -255,17 +225,13 @@ impl StoredOAuthAccount {
     }
 
     fn matches_identity(&self, other: &Self) -> bool {
-        if let (Some(a), Some(b)) = (&self.account_id, &other.account_id) {
-            if a == b && self.org_id == other.org_id {
-                return true;
-            }
-        }
-        if let (Some(a), Some(b)) = (&self.email, &other.email) {
-            if a.eq_ignore_ascii_case(b) && self.org_id == other.org_id {
-                return true;
-            }
-        }
-        false
+        self.org_id == other.org_id
+            && ((self.account_id.is_some() && self.account_id == other.account_id)
+                || self
+                    .email
+                    .as_ref()
+                    .zip(other.email.as_ref())
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
     }
 
     fn can_rebind_to(&self, incoming: &Self) -> bool {
@@ -275,21 +241,16 @@ impl StoredOAuthAccount {
 
     fn enrich_from(&mut self, other: &Self) -> bool {
         let mut changed = false;
-        if self.account_id.is_none() && other.account_id.is_some() {
-            self.account_id = other.account_id.clone();
-            changed = true;
-        }
-        if self.email.is_none() && other.email.is_some() {
-            self.email = other.email.clone();
-            changed = true;
-        }
-        if self.org_id.is_none() && other.org_id.is_some() {
-            self.org_id = other.org_id.clone();
-            changed = true;
-        }
-        if self.org_name.is_none() && other.org_name.is_some() {
-            self.org_name = other.org_name.clone();
-            changed = true;
+        for (field, cached) in [
+            (&mut self.account_id, &other.account_id),
+            (&mut self.email, &other.email),
+            (&mut self.org_id, &other.org_id),
+            (&mut self.org_name, &other.org_name),
+        ] {
+            if field.is_none() && cached.is_some() {
+                field.clone_from(cached);
+                changed = true;
+            }
         }
         if (self.label.is_empty() || self.label == "OpenCode" || self.label == "OAuth")
             && !other.label.is_empty()
@@ -315,18 +276,35 @@ struct MirrorStore {
     sqlite_synced: bool,
 }
 
-#[derive(Clone, Copy)]
-enum SaveMatchMode<'a> {
-    Login { reauth_target_id: Option<&'a str> },
-    ExactExistingId,
-}
-
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct TokenExchange {
     access_token: String,
     refresh_token: String,
-    expires_in: i64,
+    expires: i64,
     org_id: Option<String>,
+}
+
+impl TokenExchange {
+    fn parse(payload: &Value) -> Result<Self, String> {
+        let required = |key: &str| {
+            payload[key]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("OpenCode token response missing {key}"))
+        };
+        let expires = payload["expires_in"]
+            .as_i64()
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| now_millis().saturating_add(seconds.saturating_mul(1000)))
+            .unwrap_or_default();
+        Ok(Self {
+            access_token: required("access_token")?,
+            refresh_token: required("refresh_token")?,
+            expires,
+            org_id: non_empty_str(&payload["org_id"]).map(str::to_owned),
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -348,10 +326,11 @@ static PENDING_LOGINS: LazyLock<Mutex<HashMap<String, PendingLogin>>> =
 static REFRESH_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn non_empty_str(value: &Value) -> Option<&str> {
+    value.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn normalize_console_server(server: &str) -> String {
@@ -405,380 +384,229 @@ fn read_mirror_store() -> MirrorStore {
 }
 
 fn write_mirror_store(store: &MirrorStore) -> Result<(), AppError> {
-    let path = mirror_store_path();
-    let value = serde_json::to_value(store).map_err(|e| AppError::JsonSerialize { source: e })?;
-    write_json_file_private(&path, &value)
+    write_json_file_private(&mirror_store_path(), store)
 }
 
-fn is_api_key_row(value: &Value) -> bool {
-    value
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|t| matches!(t, "key" | "api"))
-}
-
-fn insert_or_update_sqlite_row(
-    tx: &rusqlite::Transaction<'_>,
+fn write_oauth_row(
+    tx: &Transaction<'_>,
     account: &StoredOAuthAccount,
-    has_method_id: bool,
-    has_time_updated: bool,
     activate: bool,
-    now_ms: i64,
     exists: bool,
 ) -> Result<(), AppError> {
     if activate {
         tx.execute(
             "UPDATE credential SET active = 0 WHERE integration_id = ?1",
             [OPENCODE_INTEGRATION_ID],
-        )
-        .map_err(|e| AppError::Database(format!("更新 OpenCode 凭据激活状态失败: {e}")))?;
+        )?;
     }
-    let encoded = serde_json::to_string(&account.to_credential_value())
-        .map_err(|e| AppError::JsonSerialize { source: e })?;
-    let active_flag = i64::from(activate);
-
+    let encoded = account.to_credential_value().to_string();
+    let now = now_millis();
+    // Some OpenCode schemas omit one or both optional columns.
+    let method = Database::has_column(tx, "credential", "method_id")?;
+    let updated = Database::has_column(tx, "credential", "time_updated")?;
     if exists {
-        match (has_method_id, has_time_updated) {
-            (true, true) => {
-                tx.execute(
-                    "UPDATE credential SET label = ?1, value = ?2, method_id = ?3, active = CASE WHEN ?4 = 1 THEN 1 ELSE active END, time_updated = ?5 WHERE id = ?6",
-                    rusqlite::params![account.label, encoded, METHOD_ID, active_flag, now_ms, account.id],
-                )
-            }
-            (true, false) => {
-                tx.execute(
-                    "UPDATE credential SET label = ?1, value = ?2, method_id = ?3, active = CASE WHEN ?4 = 1 THEN 1 ELSE active END WHERE id = ?5",
-                    rusqlite::params![account.label, encoded, METHOD_ID, active_flag, account.id],
-                )
-            }
-            (false, true) => {
-                tx.execute(
-                    "UPDATE credential SET label = ?1, value = ?2, active = CASE WHEN ?3 = 1 THEN 1 ELSE active END, time_updated = ?4 WHERE id = ?5",
-                    rusqlite::params![account.label, encoded, active_flag, now_ms, account.id],
-                )
-            }
-            (false, false) => {
-                tx.execute(
-                    "UPDATE credential SET label = ?1, value = ?2, active = CASE WHEN ?3 = 1 THEN 1 ELSE active END WHERE id = ?4",
-                    rusqlite::params![account.label, encoded, active_flag, account.id],
-                )
-            }
+        let method_sql = if method { ", method_id = 'device'" } else { "" };
+        let updated_sql = if updated { ", time_updated = ?6" } else { "" };
+        let sql = format!(
+            "UPDATE credential SET label = ?1, value = ?2, active = CASE WHEN ?3 THEN 1 ELSE active END
+             {method_sql}{updated_sql} WHERE id = ?4 AND integration_id = ?5"
+        );
+        let mut args: Vec<&dyn rusqlite::ToSql> = vec![
+            &account.label,
+            &encoded,
+            &activate,
+            &account.id,
+            &OPENCODE_INTEGRATION_ID,
+        ];
+        if updated {
+            args.push(&now);
         }
-        .map_err(|e| AppError::Database(format!("更新 OpenCode OAuth 凭据失败: {e}")))?;
+        tx.execute(&sql, args.as_slice())?;
     } else {
         let created = if account.time_created > 0 {
             account.time_created
         } else {
-            now_ms
+            now
         };
-        match (has_method_id, has_time_updated) {
-            (true, true) => {
-                tx.execute(
-                    "INSERT INTO credential (id, integration_id, label, value, method_id, active, time_created, time_updated) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    rusqlite::params![account.id, OPENCODE_INTEGRATION_ID, account.label, encoded, METHOD_ID, active_flag, created, now_ms],
-                )
-            }
-            (true, false) => {
-                tx.execute(
-                    "INSERT INTO credential (id, integration_id, label, value, method_id, active, time_created) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    rusqlite::params![account.id, OPENCODE_INTEGRATION_ID, account.label, encoded, METHOD_ID, active_flag, created],
-                )
-            }
-            (false, true) => {
-                tx.execute(
-                    "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    rusqlite::params![account.id, OPENCODE_INTEGRATION_ID, account.label, encoded, active_flag, created, now_ms],
-                )
-            }
-            (false, false) => {
-                tx.execute(
-                    "INSERT INTO credential (id, integration_id, label, value, active, time_created) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    rusqlite::params![account.id, OPENCODE_INTEGRATION_ID, account.label, encoded, active_flag, created],
-                )
-            }
+        let (method_col, method_val) = if method {
+            (", method_id", ", 'device'")
+        } else {
+            ("", "")
+        };
+        let (updated_col, updated_val) = if updated {
+            (", time_updated", ", ?7")
+        } else {
+            ("", "")
+        };
+        let sql = format!(
+            "INSERT INTO credential (id, integration_id, label, value, active, time_created{method_col}{updated_col})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6{method_val}{updated_val})"
+        );
+        let mut args: Vec<&dyn rusqlite::ToSql> = vec![
+            &account.id,
+            &OPENCODE_INTEGRATION_ID,
+            &account.label,
+            &encoded,
+            &activate,
+            &created,
+        ];
+        if updated {
+            args.push(&now);
         }
-        .map_err(|e| AppError::Database(format!("写入 OpenCode OAuth 凭据失败: {e}")))?;
+        tx.execute(&sql, args.as_slice())?;
     }
     Ok(())
 }
 
-type SqliteCredentialRow = (String, String, Value, bool, i64);
 type ActiveCredentialRow = (String, Value);
 
-fn read_sqlite_integration_rows(
-    conn: &rusqlite::Connection,
-) -> Result<(Vec<SqliteCredentialRow>, Option<ActiveCredentialRow>), AppError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, label, value, COALESCE(active, 0), COALESCE(time_created, 0) \
-             FROM credential \
-             WHERE integration_id = ?1 \
-             ORDER BY COALESCE(active, 0) DESC, COALESCE(time_created, 0) DESC, id DESC",
-        )
-        .map_err(|e| AppError::Database(format!("查询 OpenCode OAuth 凭据失败: {e}")))?;
-    let mut rows = stmt
-        .query([OPENCODE_INTEGRATION_ID])
-        .map_err(|e| AppError::Database(format!("读取 OpenCode OAuth 凭据失败: {e}")))?;
-    let mut all = Vec::new();
-    let mut active_row = None;
-    while let Some(row) = rows
-        .next()
-        .map_err(|e| AppError::Database(format!("遍历 OpenCode OAuth 凭据失败: {e}")))?
-    {
-        let id: String = row
-            .get(0)
-            .map_err(|e| AppError::Database(format!("读取凭据 ID 失败: {e}")))?;
-        let label: String = row
-            .get(1)
-            .map_err(|e| AppError::Database(format!("读取凭据标签失败: {e}")))?;
-        let raw_value: String = row
-            .get(2)
-            .map_err(|e| AppError::Database(format!("读取凭据值失败: {e}")))?;
-        let active_int: i64 = row
-            .get(3)
-            .map_err(|e| AppError::Database(format!("读取凭据激活状态失败: {e}")))?;
-        let time_created: i64 = row
-            .get(4)
-            .map_err(|e| AppError::Database(format!("读取凭据创建时间失败: {e}")))?;
-        let Ok(value) = serde_json::from_str::<Value>(&raw_value) else {
+fn read_sqlite_accounts(
+    conn: &Connection,
+) -> Result<(Vec<StoredOAuthAccount>, Option<ActiveCredentialRow>), AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, label, value, COALESCE(time_created, 0)
+         FROM credential WHERE integration_id = ?1
+         ORDER BY COALESCE(active, 0) DESC, COALESCE(time_created, 0) DESC, id DESC",
+    )?;
+    let mut rows = stmt.query([OPENCODE_INTEGRATION_ID])?;
+    let mut accounts = Vec::new();
+    let mut active = None;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let raw: String = row.get(2)?;
+        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
-        if active_row.is_none() {
-            active_row = Some((id.clone(), value.clone()));
+        if let Some(account) =
+            StoredOAuthAccount::from_credential_row(id.clone(), row.get(1)?, &value, row.get(3)?)
+        {
+            accounts.push(account);
         }
-        all.push((id, label, value, active_int != 0, time_created));
+        if active.is_none() {
+            active = Some((id, value));
+        }
     }
-    Ok((all, active_row))
+    Ok((accounts, active))
 }
 
 const V2_REQUIRED_ERROR: &str = "OpenCode official account sign-in requires OpenCode 2.x.";
 
-fn has_live_v2_store() -> Result<bool, AppError> {
-    let db_path = get_opencode_db_path();
-    let Some(conn) = open_opencode_db_readonly(&db_path)? else {
-        return Ok(false);
+fn oauth_db() -> Result<Connection, AppError> {
+    open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_WRITE)?
+        .ok_or_else(|| AppError::InvalidInput(V2_REQUIRED_ERROR.to_string()))
+}
+
+fn synced_accounts_locked() -> Result<(MirrorStore, bool), AppError> {
+    let Some(mut conn) = open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_WRITE)? else {
+        return Ok((MirrorStore::default(), false));
     };
-    has_v2_credential_store(&conn)
-}
-
-fn status_from_store_locked() -> Result<(OpencodeOAuthStatus, Vec<StoredOAuthAccount>), AppError> {
-    let db_path = get_opencode_db_path();
-
-    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if has_v2_credential_store(&conn)? {
-            let mut mirror = read_mirror_store();
-            let mirror_before = mirror.clone();
-            let has_method_id = sqlite_column_exists(&conn, "credential", "method_id")?;
-            let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
-            let (rows, active_row) = read_sqlite_integration_rows(&conn)?;
-            let mut db_accounts: Vec<StoredOAuthAccount> = rows
-                .into_iter()
-                .filter_map(|(id, label, value, _active, created)| {
-                    StoredOAuthAccount::from_credential_row(id, label, &value, created)
-                })
-                .collect();
-            let now_ms = now_millis();
-
-            // Enrich migrated/minimal SQLite rows with metadata cached in the mirror store.
-            // Only import missing mirror accounts during the one-time pre-v2 -> v2 migration
-            // so deleted or externally logged-out accounts are never resurrected.
-            let mut missing_to_insert = Vec::new();
-            let mut enriched_to_update = Vec::new();
-            for cached in &mirror.accounts {
-                if let Some(existing) = db_accounts
-                    .iter_mut()
-                    .find(|a| a.id == cached.id || a.matches_identity(cached))
-                {
-                    if existing.enrich_from(cached) {
-                        enriched_to_update.push(existing.clone());
-                    }
-                } else if !mirror.sqlite_synced && cached.is_authenticated() {
-                    missing_to_insert.push(cached.clone());
-                }
+    let mirror = read_mirror_store();
+    let tx = conn.transaction()?;
+    let (mut accounts, mut active) = read_sqlite_accounts(&tx)?;
+    // Only the first migration may insert missing accounts. Later deletions are authoritative.
+    let mut inserted = false;
+    for cached in &mirror.accounts {
+        if let Some(existing) = accounts
+            .iter_mut()
+            .find(|a| a.id == cached.id || a.matches_identity(cached))
+        {
+            if existing.enrich_from(cached) {
+                write_oauth_row(&tx, existing, false, true)?;
             }
-
-            if !missing_to_insert.is_empty() || !enriched_to_update.is_empty() {
-                let has_any_row = active_row.is_some();
-                let target_active_id = if !has_any_row {
-                    mirror
-                        .current_account_id
-                        .as_deref()
-                        .filter(|cid| missing_to_insert.iter().any(|acc| acc.id == *cid))
-                        .map(str::to_owned)
-                } else {
-                    None
-                };
-                let tx = conn.unchecked_transaction().map_err(|e| {
-                    AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}"))
-                })?;
-                for acc in &enriched_to_update {
-                    insert_or_update_sqlite_row(
-                        &tx,
-                        acc,
-                        has_method_id,
-                        has_time_updated,
-                        false,
-                        now_ms,
-                        true,
-                    )?;
-                }
-                for acc in &missing_to_insert {
-                    let activate = target_active_id.as_deref() == Some(acc.id.as_str());
-                    insert_or_update_sqlite_row(
-                        &tx,
-                        acc,
-                        has_method_id,
-                        has_time_updated,
-                        activate,
-                        now_ms,
-                        false,
-                    )?;
-                }
-                tx.commit()
-                    .map_err(|e| AppError::Database(format!("提交 OpenCode 凭据同步失败: {e}")))?;
-                db_accounts.extend(missing_to_insert);
-            }
-
-            let (_, active_row_after) = read_sqlite_integration_rows(&conn)?;
-            let (current_account_id, active_is_api_key) = match active_row_after {
-                Some((id, value)) if value.get("type").and_then(Value::as_str) == Some("oauth") => {
-                    (Some(id), false)
-                }
-                Some((_, value)) if is_api_key_row(&value) => (None, true),
-                _ => (None, false),
-            };
-
-            mirror.accounts = db_accounts.clone();
-            mirror.current_account_id = current_account_id.clone();
-            mirror.sqlite_synced = true;
-            if mirror != mirror_before {
-                let _ = write_mirror_store(&mirror);
-            }
-
-            let public_accounts = db_accounts
-                .iter()
-                .map(StoredOAuthAccount::to_public)
-                .collect();
-            return Ok((
-                OpencodeOAuthStatus {
-                    accounts: public_accounts,
-                    current_account_id,
-                    active_is_api_key,
-                    v2_required: false,
-                },
-                db_accounts,
-            ));
+        } else if !mirror.sqlite_synced && cached.is_authenticated() {
+            let activate =
+                active.is_none() && mirror.current_account_id.as_ref() == Some(&cached.id);
+            write_oauth_row(&tx, cached, activate, false)?;
+            inserted = true;
         }
     }
-
-    // OpenCode 1.x cannot consume OAuth entries; never read or modify auth.json here.
-    Ok((
-        OpencodeOAuthStatus {
-            accounts: vec![],
-            current_account_id: None,
-            active_is_api_key: false,
-            v2_required: true,
-        },
-        vec![],
-    ))
+    if inserted {
+        (accounts, active) = read_sqlite_accounts(&tx)?;
+    }
+    tx.commit()?;
+    let (current_account_id, active_is_api_key) = match active {
+        Some((id, value)) if value["type"] == "oauth" => (Some(id), false),
+        Some((_, value)) => (None, is_api_key_credential_value(&value)),
+        None => (None, false),
+    };
+    let synced = MirrorStore {
+        accounts,
+        current_account_id,
+        sqlite_synced: true,
+    };
+    if synced != mirror {
+        if let Err(error) = write_mirror_store(&synced) {
+            log::warn!("Failed to update OpenCode account mirror: {error}");
+        }
+    }
+    Ok((synced, active_is_api_key))
 }
 
-fn save_oauth_account_locked(
+fn status_from_store_locked() -> Result<OpencodeOAuthStatus, AppError> {
+    let (store, active_is_api_key) = synced_accounts_locked()?;
+    Ok(OpencodeOAuthStatus {
+        accounts: store
+            .accounts
+            .iter()
+            .map(StoredOAuthAccount::to_public)
+            .collect(),
+        current_account_id: store.current_account_id,
+        active_is_api_key,
+        v2_required: !store.sqlite_synced,
+    })
+}
+
+fn save_login_locked(
     mut account: StoredOAuthAccount,
-    mode: SaveMatchMode<'_>,
-    activate: bool,
+    reauth_target_id: Option<&str>,
 ) -> Result<StoredOAuthAccount, AppError> {
-    let now_ms = now_millis();
-    let db_path = get_opencode_db_path();
-
-    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if has_v2_credential_store(&conn)? {
-            let mut mirror = read_mirror_store();
-            let has_method_id = sqlite_column_exists(&conn, "credential", "method_id")?;
-            let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
-            let (rows, _) = read_sqlite_integration_rows(&conn)?;
-            let existing_oauth: Vec<StoredOAuthAccount> = rows
-                .into_iter()
-                .filter_map(|(id, label, value, _active, created)| {
-                    StoredOAuthAccount::from_credential_row(id, label, &value, created)
-                })
-                .collect();
-
-            let matched = match mode {
-                SaveMatchMode::ExactExistingId => {
-                    let found = existing_oauth
-                        .iter()
-                        .find(|a| a.id == account.id)
-                        .ok_or_else(|| {
-                            AppError::InvalidInput(format!(
-                                "OpenCode OAuth account not found: {}",
-                                account.id
-                            ))
-                        })?;
-                    Some(found)
-                }
-                SaveMatchMode::Login { reauth_target_id } => existing_oauth
+    let mut conn = oauth_db()?;
+    let tx = conn.transaction()?;
+    let (accounts, _) = read_sqlite_accounts(&tx)?;
+    let matched = accounts
+        .iter()
+        .find(|a| a.matches_identity(&account))
+        .or_else(|| {
+            reauth_target_id.and_then(|target| {
+                accounts
                     .iter()
-                    .find(|a| a.matches_identity(&account))
-                    .or_else(|| {
-                        reauth_target_id.and_then(|target| {
-                            existing_oauth
-                                .iter()
-                                .find(|a| a.id == target && a.can_rebind_to(&account))
-                        })
-                    }),
-            };
-            let exists = matched.is_some();
-            if let Some(prev) = matched {
-                account.id = prev.id.clone();
-                if prev.time_created > 0 {
-                    account.time_created = prev.time_created;
-                }
-            }
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
-            insert_or_update_sqlite_row(
-                &tx,
-                &account,
-                has_method_id,
-                has_time_updated,
-                activate,
-                now_ms,
-                exists,
-            )?;
-            tx.commit()
-                .map_err(|e| AppError::Database(format!("提交 OpenCode OAuth 凭据失败: {e}")))?;
-
-            if let Some(pos) = mirror.accounts.iter().position(|a| a.id == account.id) {
-                mirror.accounts[pos] = account.clone();
-            } else {
-                mirror.accounts.insert(0, account.clone());
-            }
-            if activate {
-                mirror.current_account_id = Some(account.id.clone());
-            }
-            mirror.sqlite_synced = true;
-            write_mirror_store(&mirror)?;
-            return Ok(account);
+                    .find(|a| a.id == target && a.can_rebind_to(&account))
+            })
+        });
+    if let Some(prev) = matched {
+        account.id.clone_from(&prev.id);
+        if prev.time_created > 0 {
+            account.time_created = prev.time_created;
         }
     }
+    write_oauth_row(&tx, &account, true, matched.is_some())?;
+    tx.commit()?;
+    save_mirror_account(&account, true)?;
+    Ok(account)
+}
 
-    Err(AppError::InvalidInput(V2_REQUIRED_ERROR.to_string()))
+fn save_mirror_account(account: &StoredOAuthAccount, activate: bool) -> Result<(), AppError> {
+    let mut mirror = read_mirror_store();
+    if let Some(previous) = mirror.accounts.iter_mut().find(|a| a.id == account.id) {
+        previous.clone_from(account);
+    } else {
+        mirror.accounts.insert(0, account.clone());
+    }
+    if activate {
+        mirror.current_account_id = Some(account.id.clone());
+    }
+    mirror.sqlite_synced = true;
+    write_mirror_store(&mirror)
 }
 
 fn find_account_locked(account_id: &str) -> Result<Option<StoredOAuthAccount>, AppError> {
-    let (_, accounts) = status_from_store_locked()?;
-    Ok(accounts.into_iter().find(|a| a.id == account_id))
+    let (store, _) = synced_accounts_locked()?;
+    Ok(store.accounts.into_iter().find(|a| a.id == account_id))
 }
 
 pub fn status() -> Result<OpencodeOAuthStatus, AppError> {
     let _guard = lock_file_operation(opencode_config_lock());
-    status_from_store_locked().map(|(status, _)| status)
+    status_from_store_locked()
 }
 
 pub async fn start_login(account_id: Option<String>) -> Result<OpencodeLoginStart, String> {
@@ -795,13 +623,13 @@ pub async fn start_login(account_id: Option<String>) -> Result<OpencodeLoginStar
     start_login_at(&server, account_id).await
 }
 
-pub(crate) async fn start_login_at(
+async fn start_login_at(
     server: &str,
     target_account_id: Option<String>,
 ) -> Result<OpencodeLoginStart, String> {
     {
         let _guard = lock_file_operation(opencode_config_lock());
-        if !has_live_v2_store().map_err(|e| e.to_string())? {
+        if open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_ONLY)?.is_none() {
             return Err(V2_REQUIRED_ERROR.to_string());
         }
     }
@@ -948,51 +776,31 @@ async fn build_account_from_token(
         None => parsed_orgs.into_iter().next(),
     };
 
-    let account_id = user
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let email = user
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let (org_id, org_name) = match selected_org {
-        Some((id, name)) => (Some(id), Some(name)),
-        None => (None, None),
-    };
+    let account_id = non_empty_str(&user["id"]).map(str::to_owned);
+    let email = non_empty_str(&user["email"]).map(str::to_owned);
+    let (org_id, org_name) = selected_org.unzip();
     let label = org_name
         .clone()
         .or_else(|| email.clone())
         .unwrap_or_else(|| "OpenCode".to_string());
-    let now_ms = now_millis();
-    let expires = if token.expires_in > 0 {
-        now_ms + token.expires_in * 1000
-    } else {
-        0
-    };
-
     Ok(StoredOAuthAccount {
         id: new_credential_id(),
         label,
         access: token.access_token.clone(),
         refresh: token.refresh_token.clone(),
-        expires,
+        expires: token.expires,
         server: normalize_console_server(server),
         account_id,
         email,
         org_id,
         org_name,
         rejected: false,
-        time_created: now_ms,
+        time_created: now_millis(),
     })
 }
 
 pub async fn poll_login(flow_id: &str) -> Result<OpencodeLoginPoll, String> {
-    let mut snapshot = {
+    let snapshot = {
         let mut pending = PENDING_LOGINS.lock().await;
         let Some(flow) = pending.get_mut(flow_id) else {
             return Ok(OpencodeLoginPoll::ended("missing"));
@@ -1016,7 +824,7 @@ pub async fn poll_login(flow_id: &str) -> Result<OpencodeLoginPoll, String> {
         }
     }
 
-    let token = if let Some(cached) = snapshot.token.clone() {
+    let token = if let Some(cached) = snapshot.token {
         cached
     } else {
         let url = format!("{}/auth/device/token", snapshot.server);
@@ -1051,36 +859,17 @@ pub async fn poll_login(flow_id: &str) -> Result<OpencodeLoginPoll, String> {
             }
         };
 
-        if let Some(access_token) = payload
-            .get("access_token")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        if payload["access_token"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
         {
-            let Some(refresh_token) = payload
-                .get("refresh_token")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            else {
-                PENDING_LOGINS.lock().await.remove(flow_id);
-                return Err("OpenCode token response missing refresh_token".to_string());
+            let exchanged = match TokenExchange::parse(&payload) {
+                Ok(token) => token,
+                Err(e) => {
+                    PENDING_LOGINS.lock().await.remove(flow_id);
+                    return Err(e);
+                }
             };
-            let expires_in = payload
-                .get("expires_in")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let org_id = payload
-                .get("org_id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let exchanged = TokenExchange {
-                access_token: access_token.to_string(),
-                refresh_token: refresh_token.to_string(),
-                expires_in,
-                org_id,
-            };
-            snapshot.token = Some(exchanged.clone());
             let mut pending = PENDING_LOGINS.lock().await;
             if let Some(flow) = pending.get_mut(flow_id) {
                 flow.token = Some(exchanged.clone());
@@ -1138,23 +927,14 @@ pub async fn poll_login(flow_id: &str) -> Result<OpencodeLoginPoll, String> {
         }
     };
 
-    let claimed = {
-        let mut pending = PENDING_LOGINS.lock().await;
-        pending.remove(flow_id)
-    };
+    let claimed = PENDING_LOGINS.lock().await.remove(flow_id);
     let Some(mut claimed) = claimed else {
         return Ok(OpencodeLoginPoll::ended("cancelled"));
     };
 
     let saved = {
         let _guard = lock_file_operation(opencode_config_lock());
-        match save_oauth_account_locked(
-            account,
-            SaveMatchMode::Login {
-                reauth_target_id: claimed.target_account_id.as_deref(),
-            },
-            true,
-        ) {
+        match save_login_locked(account, claimed.target_account_id.as_deref()) {
             Ok(acc) => acc,
             Err(e) => {
                 drop(_guard);
@@ -1183,60 +963,37 @@ pub async fn cancel_login(flow_id: &str) -> bool {
 
 pub fn use_account(account_id: &str) -> Result<OpencodeOAuthStatus, AppError> {
     let _guard = lock_file_operation(opencode_config_lock());
-    let db_path = get_opencode_db_path();
-
-    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if has_v2_credential_store(&conn)? {
-            let mut mirror = read_mirror_store();
-            let (rows, _) = read_sqlite_integration_rows(&conn)?;
-            let target = rows
-                .into_iter()
-                .filter_map(|(id, label, value, _active, created)| {
-                    StoredOAuthAccount::from_credential_row(id, label, &value, created)
-                })
-                .find(|a| a.id == account_id)
-                .ok_or_else(|| {
-                    AppError::InvalidInput(format!(
-                        "OpenCode OAuth account not found: {account_id}"
-                    ))
-                })?;
-            if !target.is_authenticated() {
-                return Err(AppError::InvalidInput(
-                    "This OpenCode session has expired. Please sign in again.".to_string(),
-                ));
-            }
-            let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
-            let now_ms = now_millis();
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
-            tx.execute(
-                "UPDATE credential SET active = 0 WHERE integration_id = ?1",
-                [OPENCODE_INTEGRATION_ID],
-            )
-            .map_err(|e| AppError::Database(format!("重置 OpenCode 激活状态失败: {e}")))?;
-            if has_time_updated {
-                tx.execute(
-                    "UPDATE credential SET active = 1, time_updated = ?1 WHERE id = ?2",
-                    rusqlite::params![now_ms, account_id],
-                )
-            } else {
-                tx.execute(
-                    "UPDATE credential SET active = 1 WHERE id = ?1",
-                    [account_id],
-                )
-            }
-            .map_err(|e| AppError::Database(format!("切换 OpenCode 账号失败: {e}")))?;
-            tx.commit()
-                .map_err(|e| AppError::Database(format!("提交 OpenCode 账号切换失败: {e}")))?;
-            mirror.current_account_id = Some(account_id.to_string());
-            mirror.sqlite_synced = true;
-            write_mirror_store(&mirror)?;
-            return status_from_store_locked().map(|(status, _)| status);
-        }
+    let mut conn = oauth_db()?;
+    let tx = conn.transaction()?;
+    let (accounts, _) = read_sqlite_accounts(&tx)?;
+    let target = accounts
+        .iter()
+        .find(|a| a.id == account_id)
+        .ok_or_else(|| {
+            AppError::InvalidInput(format!("OpenCode OAuth account not found: {account_id}"))
+        })?;
+    if !target.is_authenticated() {
+        return Err(AppError::InvalidInput(
+            "This OpenCode session has expired. Please sign in again.".to_string(),
+        ));
     }
-
-    Err(AppError::InvalidInput(V2_REQUIRED_ERROR.to_string()))
+    tx.execute(
+        "UPDATE credential SET active = 0 WHERE integration_id = ?1",
+        [OPENCODE_INTEGRATION_ID],
+    )?;
+    if Database::has_column(&tx, "credential", "time_updated")? {
+        tx.execute(
+            "UPDATE credential SET active = 1, time_updated = ?1 WHERE id = ?2",
+            params![now_millis(), account_id],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE credential SET active = 1 WHERE id = ?1",
+            [account_id],
+        )?;
+    }
+    tx.commit()?;
+    status_from_store_locked()
 }
 
 async fn revoke_refresh_token(server: &str, refresh_token: &str) {
@@ -1268,133 +1025,87 @@ pub async fn remove_account(account_id: &str) -> Result<OpencodeOAuthStatus, App
     }
 
     let _guard = lock_file_operation(opencode_config_lock());
-    let db_path = get_opencode_db_path();
-    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
-        if has_v2_credential_store(&conn)? {
-            let mut mirror = read_mirror_store();
-            mirror.accounts.retain(|a| a.id != account_id);
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
-            tx.execute(
-                "DELETE FROM credential WHERE id = ?1 AND integration_id = ?2",
-                rusqlite::params![account_id, OPENCODE_INTEGRATION_ID],
-            )
-            .map_err(|e| AppError::Database(format!("删除 OpenCode 账号失败: {e}")))?;
-            let has_active: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM credential WHERE integration_id = ?1 AND COALESCE(active, 0) = 1)",
-                    [OPENCODE_INTEGRATION_ID],
-                    |row| row.get(0),
-                )
-                .map_err(|e| AppError::Database(format!("检查 OpenCode 激活账号失败: {e}")))?;
-            if !has_active {
-                let next_id: Option<String> = tx
-                    .query_row(
-                        "SELECT id FROM credential WHERE integration_id = ?1 \
-                         ORDER BY COALESCE(time_created, 0) DESC, id DESC LIMIT 1",
-                        [OPENCODE_INTEGRATION_ID],
-                        |row| row.get(0),
-                    )
-                    .ok();
-                if let Some(next_id) = next_id {
-                    tx.execute("UPDATE credential SET active = 1 WHERE id = ?1", [next_id])
-                        .map_err(|e| {
-                            AppError::Database(format!("恢复 OpenCode 默认账号失败: {e}"))
-                        })?;
-                }
-            }
-            tx.commit()
-                .map_err(|e| AppError::Database(format!("提交 OpenCode 账号删除失败: {e}")))?;
-            if mirror.current_account_id.as_deref() == Some(account_id) {
-                mirror.current_account_id = None;
-            }
-            mirror.sqlite_synced = true;
-            write_mirror_store(&mirror)?;
-            return status_from_store_locked().map(|(status, _)| status);
+    if let Some(target) = target {
+        let mut conn = oauth_db()?;
+        let tx = conn.transaction()?;
+        let (accounts, _) = read_sqlite_accounts(&tx)?;
+        if accounts
+            .iter()
+            .any(|a| a.id == target.id && a.refresh == target.refresh)
+        {
+            delete_credential(&tx, OPENCODE_INTEGRATION_ID, account_id)?;
         }
+        tx.commit()?;
     }
-
-    status_from_store_locked().map(|(status, _)| status)
+    status_from_store_locked()
 }
 
 fn expired_quota(message: String) -> SubscriptionQuota {
     SubscriptionQuota {
-        tool: "opencode_oauth".to_string(),
-        credential_status: CredentialStatus::Expired,
         credential_message: Some("Session expired".to_string()),
-        success: false,
-        tiers: vec![],
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: None,
-        error: Some(message),
-        queried_at: Some(now_millis()),
+        ..SubscriptionQuota::error("opencode_oauth", CredentialStatus::Expired, message)
     }
 }
 
-fn error_quota(message: String) -> SubscriptionQuota {
-    SubscriptionQuota {
-        tool: "opencode_oauth".to_string(),
-        credential_status: CredentialStatus::Valid,
-        credential_message: None,
-        success: false,
-        tiers: vec![],
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: None,
-        error: Some(message),
-        queried_at: Some(now_millis()),
-    }
-}
-
-enum RefreshOutcome {
-    Refreshed(Box<StoredOAuthAccount>),
-    Invalidated,
-    Failed(String),
-}
-
-fn invalidate_account_if_unchanged_locked(expected: &StoredOAuthAccount) -> bool {
-    let Ok(Some(mut disk)) = find_account_locked(&expected.id) else {
-        return true;
+// Compare and write in one transaction. A late refresh (or 401) must not replace a newer login.
+fn commit_refresh(
+    expected: &StoredOAuthAccount,
+    token: Option<TokenExchange>,
+) -> Result<Option<StoredOAuthAccount>, AppError> {
+    let _guard = lock_file_operation(opencode_config_lock());
+    let mut conn = oauth_db()?;
+    let tx = conn.transaction()?;
+    let (accounts, _) = read_sqlite_accounts(&tx)?;
+    let Some(mut account) = accounts
+        .into_iter()
+        .find(|a| a.id == expected.id && a.is_authenticated())
+    else {
+        return Ok(None);
     };
-    if !disk.is_authenticated() {
-        return true;
+    if account.access != expected.access || account.refresh != expected.refresh {
+        return Ok(Some(account));
     }
-    if disk.access != expected.access || disk.refresh != expected.refresh {
-        return false;
+    if let Some(token) = token {
+        account.access = token.access_token;
+        account.refresh = token.refresh_token;
+        account.expires = token.expires;
+        if let Some(org_id) = token
+            .org_id
+            .filter(|id| Some(id) != account.org_id.as_ref())
+        {
+            account.org_name = Some(org_id.clone());
+            account.org_id = Some(org_id);
+        }
+    } else {
+        account.access.clear();
+        account.refresh.clear();
+        account.expires = 0;
+        account.rejected = true;
     }
-    disk.access.clear();
-    disk.refresh.clear();
-    disk.expires = 0;
-    disk.rejected = true;
-    let _ = save_oauth_account_locked(disk, SaveMatchMode::ExactExistingId, false);
-    true
+    write_oauth_row(&tx, &account, false, true)?;
+    tx.commit()?;
+    save_mirror_account(&account, false)?;
+    Ok((!account.rejected).then_some(account))
 }
 
-async fn refresh_account_token(current: &StoredOAuthAccount) -> RefreshOutcome {
+async fn refresh_account_token(
+    current: &StoredOAuthAccount,
+) -> Result<Option<StoredOAuthAccount>, String> {
     let _refresh_guard = REFRESH_LOCK.lock().await;
-    // Re-read inside lock in case another caller refreshed or deleted it meanwhile
     let latest = {
         let _guard = lock_file_operation(opencode_config_lock());
-        match find_account_locked(&current.id) {
-            Ok(Some(acc)) => acc,
-            Ok(None) => return RefreshOutcome::Invalidated,
-            Err(e) => return RefreshOutcome::Failed(e.to_string()),
-        }
+        find_account_locked(&current.id)?
     };
-    if !latest.is_authenticated() {
-        return RefreshOutcome::Invalidated;
-    }
+    let Some(latest) = latest.filter(StoredOAuthAccount::is_authenticated) else {
+        return Ok(None);
+    };
     if latest.access != current.access && latest.expires > now_millis() + REFRESH_MARGIN_MS {
-        return RefreshOutcome::Refreshed(Box::new(latest));
+        return Ok(Some(latest));
     }
 
     let url = format!("{}/auth/device/token", latest.normalized_server());
     let (_, client) = upstream_for_url(&url);
-    let resp = match client
+    let resp = client
         .post(&url)
         .header("Accept", "application/json")
         .header("User-Agent", USER_AGENT)
@@ -1406,248 +1117,83 @@ async fn refresh_account_token(current: &StoredOAuthAccount) -> RefreshOutcome {
         }))
         .send()
         .await
-    {
-        Ok(resp) => resp,
-        Err(e) => return RefreshOutcome::Failed(format!("Network error refreshing session: {e}")),
-    };
+        .map_err(|e| format!("Network error refreshing session: {e}"))?;
     let status = resp.status();
     let payload: Value = resp.json().await.unwrap_or(Value::Null);
-
-    if (status == reqwest::StatusCode::BAD_REQUEST
-        && payload.get("error").and_then(Value::as_str) == Some("invalid_grant"))
-        || status == reqwest::StatusCode::UNAUTHORIZED
+    let token = if status == reqwest::StatusCode::UNAUTHORIZED
+        || (status == reqwest::StatusCode::BAD_REQUEST && payload["error"] == "invalid_grant")
     {
-        let _guard = lock_file_operation(opencode_config_lock());
-        if let Ok(Some(disk)) = find_account_locked(&latest.id) {
-            if (disk.access != latest.access || disk.refresh != latest.refresh)
-                && disk.is_authenticated()
-            {
-                return RefreshOutcome::Refreshed(Box::new(disk));
-            }
-        }
-        invalidate_account_if_unchanged_locked(&latest);
-        return RefreshOutcome::Invalidated;
-    }
-    if !status.is_success() {
-        return RefreshOutcome::Failed(format!(
+        None
+    } else if status.is_success() {
+        Some(TokenExchange::parse(&payload)?)
+    } else {
+        return Err(format!(
             "Failed to refresh OpenCode session (HTTP {status})"
         ));
-    }
-
-    let Some(access) = payload
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    else {
-        return RefreshOutcome::Failed("Refresh response missing access_token".to_string());
     };
-    let Some(refresh) = payload
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    else {
-        return RefreshOutcome::Failed("Refresh response missing refresh_token".to_string());
-    };
-    let expires_in = payload
-        .get("expires_in")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let mut updated = latest.clone();
-    updated.access = access.to_string();
-    updated.refresh = refresh.to_string();
-    updated.expires = if expires_in > 0 {
-        now_millis() + expires_in * 1000
-    } else {
-        0
-    };
-    updated.rejected = false;
-    if let Some(org_id) = payload
-        .get("org_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if updated.org_id.as_deref() != Some(org_id) {
-            updated.org_id = Some(org_id.to_string());
-            updated.org_name = Some(org_id.to_string());
-        }
-    }
-
-    let saved = {
-        let _guard = lock_file_operation(opencode_config_lock());
-        match find_account_locked(&latest.id) {
-            Ok(None) => return RefreshOutcome::Invalidated,
-            Ok(Some(disk)) if disk.access != latest.access || disk.refresh != latest.refresh => {
-                return RefreshOutcome::Refreshed(Box::new(disk));
-            }
-            Ok(Some(_)) => {}
-            Err(e) => return RefreshOutcome::Failed(e.to_string()),
-        }
-        match save_oauth_account_locked(updated, SaveMatchMode::ExactExistingId, false) {
-            Ok(saved) => saved,
-            Err(e) => return RefreshOutcome::Failed(e.to_string()),
-        }
-    };
-    RefreshOutcome::Refreshed(Box::new(saved))
-}
-
-async fn send_go_usage_oauth(
-    url: &str,
-    access_token: &str,
-    org_id: Option<&str>,
-) -> Result<(reqwest::StatusCode, bytes::Bytes), String> {
-    let (_, client) = upstream_for_url(url);
-    let mut req = client
-        .get(url)
-        .header("Authorization", format!("Bearer {access_token}"))
-        .header("Accept", "application/json")
-        .header("User-Agent", USER_AGENT)
-        .timeout(Duration::from_secs(15));
-    if let Some(org) = org_id.filter(|s| !s.is_empty()) {
-        req = req.header("x-opencode-org-id", org);
-    }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {e}"))?;
-    let status = resp.status();
-    let raw = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read response: {e}"))?;
-    Ok((status, raw))
+    Ok(commit_refresh(&latest, token)?)
 }
 
 pub async fn quota(account_id: &str) -> Result<SubscriptionQuota, String> {
     let account = {
         let _guard = lock_file_operation(opencode_config_lock());
-        find_account_locked(account_id).map_err(|e| e.to_string())?
+        find_account_locked(account_id)?
     }
     .ok_or_else(|| format!("OpenCode OAuth account not found: {account_id}"))?;
-    let origin = origin_of(&account.normalized_server())?;
-    let usage_url = format!("{origin}/zen/go/v1/usage");
-    quota_at(&account.id, &usage_url).await
-}
-
-pub(crate) async fn quota_at(
-    account_id: &str,
-    usage_url: &str,
-) -> Result<SubscriptionQuota, String> {
-    let mut account = {
-        let _guard = lock_file_operation(opencode_config_lock());
-        find_account_locked(account_id).map_err(|e| e.to_string())?
-    }
-    .ok_or_else(|| format!("OpenCode OAuth account not found: {account_id}"))?;
-
-    if !account.is_authenticated() {
-        return Ok(expired_quota(
+    let expired = || {
+        expired_quota(
             "Authentication failed: OpenCode session expired, please sign in again".to_string(),
-        ));
+        )
+    };
+    if !account.is_authenticated() {
+        return Ok(expired());
     }
 
-    let mut refreshed = false;
-    if account.expires > 0 && account.expires <= now_millis() + REFRESH_MARGIN_MS {
-        match refresh_account_token(&account).await {
-            RefreshOutcome::Refreshed(next) => {
-                account = *next;
-                refreshed = true;
-            }
-            RefreshOutcome::Invalidated => {
-                return Ok(expired_quota(
-                    "Authentication failed: OpenCode session expired, please sign in again"
-                        .to_string(),
-                ));
-            }
-            RefreshOutcome::Failed(err) => return Err(err),
+    // Refresh at most once, either proactively or after a 401.
+    if account.expires <= 0 || account.expires > now_millis() + REFRESH_MARGIN_MS {
+        let (status, raw) = fetch_go_usage(&account).await?;
+        if status != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(go_quota(status, &raw));
         }
     }
-
-    let (mut status, mut raw) =
-        send_go_usage_oauth(usage_url, &account.access, account.org_id.as_deref()).await?;
-
-    if status == reqwest::StatusCode::UNAUTHORIZED && !refreshed {
-        match refresh_account_token(&account).await {
-            RefreshOutcome::Refreshed(next) => {
-                account = *next;
-                (status, raw) =
-                    send_go_usage_oauth(usage_url, &account.access, account.org_id.as_deref())
-                        .await?;
-            }
-            RefreshOutcome::Invalidated => {
-                return Ok(expired_quota(
-                    "Authentication failed: OpenCode session expired, please sign in again"
-                        .to_string(),
-                ));
-            }
-            RefreshOutcome::Failed(err) => return Err(err),
-        }
-    }
-
+    let Some(account) = refresh_account_token(&account).await? else {
+        return Ok(expired());
+    };
+    let (status, raw) = fetch_go_usage(&account).await?;
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        let _guard = lock_file_operation(opencode_config_lock());
-        invalidate_account_if_unchanged_locked(&account);
+        commit_refresh(&account, None)?;
         return Ok(expired_quota(format!(
             "Authentication failed (HTTP {status})"
         )));
     }
-    if status == reqwest::StatusCode::FORBIDDEN {
-        let is_entitlement = serde_json::from_slice::<Value>(&raw).ok().is_some_and(|v| {
-            v.pointer("/error/type").and_then(Value::as_str) == Some("EntitlementError")
-                || v.pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .is_some_and(|m| m.contains("Go subscription"))
-        });
-        if is_entitlement {
-            // Pure Console / Zen workspace without a Go subscription
-            return Ok(SubscriptionQuota {
-                tool: "opencode_oauth".to_string(),
-                credential_status: CredentialStatus::Valid,
-                credential_message: None,
-                success: true,
-                tiers: vec![],
-                extra_usage: None,
-                reset_credits: None,
-                credits_balance: None,
-                plan_name: None,
-                error: None,
-                queried_at: Some(now_millis()),
-            });
-        }
-        return Ok(error_quota(classify_opencode_go_forbidden(&raw)));
-    }
-    if !status.is_success() {
-        return Ok(error_quota(format!(
-            "API error (HTTP {status}): {}",
-            String::from_utf8_lossy(&raw)
-        )));
-    }
+    Ok(go_quota(status, &raw))
+}
 
-    let body: Value = match serde_json::from_slice(&raw) {
-        Ok(v) => v,
-        Err(e) => return Ok(error_quota(format!("Failed to parse response: {e}"))),
-    };
-    let tiers = parse_opencode_go_tiers(&body);
-    if tiers.is_empty() {
-        return Ok(error_quota("Unexpected usage response shape".to_string()));
+async fn fetch_go_usage(
+    account: &StoredOAuthAccount,
+) -> Result<(reqwest::StatusCode, bytes::Bytes), String> {
+    let origin = origin_of(&account.normalized_server())?;
+    send_opencode_go_usage(
+        &format!("{origin}/zen/go/v1/usage"),
+        &account.access,
+        account.org_id.as_deref(),
+    )
+    .await
+}
+
+fn go_quota(status: reqwest::StatusCode, raw: &[u8]) -> SubscriptionQuota {
+    let mut quota = parse_opencode_go_usage(status, raw);
+    quota.tool = "opencode_oauth".to_string();
+    if !quota.tiers.is_empty() {
+        quota.plan_name = Some("Go".to_string());
     }
-    Ok(SubscriptionQuota {
-        tool: "opencode_oauth".to_string(),
-        credential_status: CredentialStatus::Valid,
-        credential_message: None,
-        success: true,
-        tiers,
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: Some("Go".to_string()),
-        error: None,
-        queried_at: Some(now_millis()),
-    })
+    quota
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opencode_config::get_opencode_db_path;
     use crate::test_support::EnvVars;
     use serial_test::serial;
     use std::io::{Read, Write};
@@ -1769,6 +1315,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn oauth_insert_and_refresh_support_optional_columns() {
+        for columns in [
+            "",
+            ", method_id TEXT",
+            ", time_updated INTEGER NOT NULL",
+            ", method_id TEXT, time_updated INTEGER NOT NULL",
+        ] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+                 value TEXT, active INTEGER, time_created INTEGER{columns})"
+            ))
+            .unwrap();
+            let tx = conn.transaction().unwrap();
+            let mut account = StoredOAuthAccount::from_credential_row(
+                "cred".into(),
+                "team".into(),
+                &json!({"type": "oauth", "access": "old"}),
+                1,
+            )
+            .unwrap();
+            write_oauth_row(&tx, &account, true, false).unwrap();
+            account.access = "new".into();
+            write_oauth_row(&tx, &account, false, true).unwrap();
+            let (accounts, _) = read_sqlite_accounts(&tx).unwrap();
+            assert_eq!(accounts, [account]);
+        }
+    }
+
     #[tokio::test]
     #[serial]
     async fn device_login_roundtrip_and_v2_sqlite_account_lifecycle() {
@@ -1882,9 +1458,8 @@ mod tests {
         assert_eq!(st.accounts[0].org_name.as_deref(), Some("Personal"));
 
         // Quota auto-refreshes expiring token and sends x-opencode-org-id + User-Agent
-        let quota = quota_at(&acc_id, &format!("{base_url}/zen/go/v1/usage"))
-            .await
-            .unwrap();
+        let before_refresh = read_mirror_store().accounts.remove(0);
+        let quota = quota(&acc_id).await.unwrap();
         assert!(quota.success);
         assert_eq!(quota.tiers.len(), 3);
         let usage_req = reqs
@@ -1898,10 +1473,15 @@ mod tests {
         assert!(usage_req.contains("x-opencode-org-id: wrk_1"));
         assert!(usage_req.contains("user-agent: cc-switch/"));
 
+        // A concurrent request's late 401 must leave the refreshed credential intact.
+        let current = commit_refresh(&before_refresh, None).unwrap().unwrap();
+        assert_eq!(current.access, "acc-refreshed");
+
         // Remove OAuth account restores existing API key row as active
         let after_rm = remove_account(&acc_id).await.unwrap();
         assert!(after_rm.accounts.is_empty());
         assert!(after_rm.active_is_api_key);
+        assert!(remove_account("k1").await.unwrap().active_is_api_key);
     }
 
     #[tokio::test]
@@ -1935,7 +1515,7 @@ mod tests {
         let server = format!("{base_url}/console");
         let saved = {
             let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
+            save_login_locked(
                 StoredOAuthAccount {
                     id: "cred_go_none".to_string(),
                     label: "Zen Only".to_string(),
@@ -1950,23 +1530,18 @@ mod tests {
                     rejected: false,
                     time_created: now_millis(),
                 },
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
+                None,
             )
             .unwrap()
         };
 
-        let q = quota_at(&saved.id, &format!("{base_url}/zen/go/v1/usage"))
-            .await
-            .unwrap();
+        let q = quota(&saved.id).await.unwrap();
         assert!(q.success);
         assert!(q.tiers.is_empty());
 
         let expiring = {
             let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
+            save_login_locked(
                 StoredOAuthAccount {
                     id: "cred_revoked".to_string(),
                     label: "Revoked".to_string(),
@@ -1981,17 +1556,12 @@ mod tests {
                     rejected: false,
                     time_created: now_millis(),
                 },
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
+                None,
             )
             .unwrap()
         };
 
-        let q2 = quota_at(&expiring.id, &format!("{base_url}/zen/go/v1/usage"))
-            .await
-            .unwrap();
+        let q2 = quota(&expiring.id).await.unwrap();
         assert!(!q2.success);
         assert!(matches!(q2.credential_status, CredentialStatus::Expired));
         let st = status().unwrap();
@@ -2151,23 +1721,9 @@ mod tests {
         };
         {
             let _guard = lock_file_operation(opencode_config_lock());
-            save_oauth_account_locked(
-                personal,
-                SaveMatchMode::Login {
-                    reauth_target_id: None,
-                },
-                true,
-            )
-            .unwrap();
+            save_login_locked(personal, None).unwrap();
             // User clicked reauth on cred_personal, but signed into Team workspace in browser
-            save_oauth_account_locked(
-                team,
-                SaveMatchMode::Login {
-                    reauth_target_id: Some("cred_personal"),
-                },
-                true,
-            )
-            .unwrap();
+            save_login_locked(team, Some("cred_personal")).unwrap();
         }
         let st = status().unwrap();
         assert_eq!(st.accounts.len(), 2);
@@ -2307,9 +1863,7 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let q = quota_at("cred_b_stale", &format!("{base_url}/zen/go/v1/usage"))
-            .await
-            .unwrap();
+        let q = quota("cred_b_stale").await.unwrap();
         assert!(matches!(q.credential_status, CredentialStatus::Expired));
 
         let st = status().unwrap();

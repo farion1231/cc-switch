@@ -17,6 +17,7 @@ import {
 } from "@/lib/api/opencodeOAuth";
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
+import { opencodeOAuthStatusQuery } from "@/lib/query/managedAuth";
 import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import { useOpencodeAccountQuota } from "@/lib/query/subscription";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -28,42 +29,7 @@ import { CardChipBadge } from "./ProviderCard";
 import { ProviderCardActions } from "./ProviderCardActions";
 import type { CardChip } from "./presentation";
 
-export const OPENCODE_OAUTH_STATUS_KEY = ["opencode-oauth-status"] as const;
-
-export function useOpencodeOAuthStatus(enabled = true) {
-  return useQuery({
-    queryKey: OPENCODE_OAUTH_STATUS_KEY,
-    queryFn: opencodeOAuthApi.status,
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
-    enabled,
-  });
-}
-
-function useInvalidateOpencodeAuth() {
-  const queryClient = useQueryClient();
-  return useCallback(
-    async (options?: { resetQuotaAccountId?: string | null }) => {
-      const quotaTask =
-        options?.resetQuotaAccountId !== undefined
-          ? queryClient.resetQueries({
-              queryKey: options.resetQuotaAccountId
-                ? ["opencode_oauth", "quota", options.resetQuotaAccountId]
-                : ["opencode_oauth", "quota"],
-            })
-          : queryClient.invalidateQueries({
-              queryKey: ["opencode_oauth", "quota"],
-            });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: OPENCODE_OAUTH_STATUS_KEY }),
-        quotaTask,
-        queryClient.invalidateQueries({ queryKey: ["providers", "opencode"] }),
-        refreshAdditiveLiveState(queryClient, "opencode"),
-      ]);
-    },
-    [queryClient],
-  );
-}
+const quotaKey = ["opencode_oauth", "quota"];
 
 function formatAccountDisplayName(
   account: OpencodeOAuthAccount | null,
@@ -75,128 +41,128 @@ function formatAccountDisplayName(
   return account.email || account.label || "OpenCode";
 }
 
-export function useOpencodeOAuth() {
+export function OpencodeAccountLogin({
+  helpSide,
+}: {
+  helpSide?: "top" | "bottom";
+}) {
   const { t } = useTranslation();
-  const status = useOpencodeOAuthStatus(true);
-  const invalidate = useInvalidateOpencodeAuth();
+  const queryClient = useQueryClient();
+  const status = useQuery(opencodeOAuthStatusQuery);
+  const {
+    accounts = [],
+    currentAccountId,
+    activeIsApiKey,
+    v2Required,
+  } = status.data ?? {};
+  const [confirmRemove, setConfirmRemove] =
+    useState<OpencodeOAuthAccount | null>(null);
   const [flow, setFlow] = useState<OpencodeLoginStart | null>(null);
-  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [retryable, setRetryable] = useState(false);
-  const [lastTargetId, setLastTargetId] = useState<string | undefined>(
-    undefined,
-  );
-  const flowRef = useRef<OpencodeLoginStart | null>(null);
-  flowRef.current = flow;
-  const pollDelayRef = useRef(5000);
+  const pollDelay = useRef(5000);
+  const activeFlow = useRef<{ id?: string } | null>(null);
 
-  const start = useCallback(
-    async (accountId?: string) => {
+  const refresh = useCallback(
+    async (loginId?: string | null) => {
+      await Promise.all([
+        refreshAdditiveLiveState(queryClient, "opencode"),
+        // Re-login must clear expired quota even when automatic queries are off.
+        loginId === undefined
+          ? queryClient.invalidateQueries({ queryKey: quotaKey })
+          : queryClient.resetQueries({
+              queryKey: loginId ? [...quotaKey, loginId] : quotaKey,
+            }),
+      ]);
+    },
+    [queryClient],
+  );
+
+  const cancelFlow = useCallback(() => {
+    const id = activeFlow.current?.id;
+    activeFlow.current = null;
+    if (id) void opencodeOAuthApi.cancel(id).catch(() => {});
+  }, []);
+  useEffect(() => cancelFlow, [cancelFlow]);
+
+  const start = useMutation({
+    mutationFn: opencodeOAuthApi.start,
+    onMutate: () => {
+      cancelFlow();
+      setFlow(null);
       setError(null);
-      setRetryable(false);
-      setLastTargetId(accountId);
-      setStarting(true);
-      try {
-        const next = await opencodeOAuthApi.start(accountId);
-        pollDelayRef.current = Math.max(next.interval || 5, 2) * 1000;
-        setFlow(next);
-        void deliverLoginLink(next.verificationUri, t);
-      } catch (e) {
-        setFlow(null);
+      const attempt: { id?: string } = {};
+      activeFlow.current = attempt;
+      return attempt;
+    },
+    onSuccess: (next, _, attempt) => {
+      // Cancel can happen before the server returns a device code.
+      if (activeFlow.current !== attempt) {
+        void opencodeOAuthApi.cancel(next.flowId).catch(() => {});
+        return;
+      }
+      attempt.id = next.flowId;
+      pollDelay.current = Math.max(next.interval || 5, 2) * 1000;
+      setFlow(next);
+      void deliverLoginLink(next.verificationUri, t);
+    },
+    onError: (e, _, attempt) => {
+      if (activeFlow.current === attempt) {
         setError(extractErrorMessage(e) || t("opencode.oauth.signInFailed"));
-      } finally {
-        setStarting(false);
       }
     },
-    [t],
-  );
-
-  const cancel = useCallback(() => {
-    const current = flowRef.current;
-    if (current) {
-      void opencodeOAuthApi.cancel(current.flowId).catch(() => {});
-    }
-    setFlow(null);
-    setError(null);
-    setRetryable(false);
-  }, []);
-
-  const retry = useCallback(() => {
-    setError(null);
-    setRetryable(false);
-  }, []);
+  });
 
   useEffect(() => {
     if (!flow || error) return;
     let active = true;
-    let timer = 0;
-
-    const tick = () => {
-      opencodeOAuthApi
-        .poll(flow.flowId)
-        .then((res) => {
-          if (!active || flowRef.current?.flowId !== flow.flowId) return;
+    const tick = async () => {
+      try {
+        const res = await opencodeOAuthApi.poll(flow.flowId);
+        if (!active || activeFlow.current?.id !== flow.flowId) return;
+        if (res.authenticated || res.ended) {
+          activeFlow.current = null;
+          setFlow(null);
           if (res.authenticated) {
-            setFlow(null);
-            setError(null);
-            setRetryable(false);
             toast.success(t("opencode.oauth.signedIn"));
-            void invalidate({ resetQuotaAccountId: res.accountId ?? null });
-            return;
-          }
-          if (res.ended) {
-            setFlow(null);
-            setRetryable(false);
+            void refresh(res.accountId);
+          } else {
             setError(t("opencode.oauth.signInFailed"));
-            return;
           }
-          if (res.interval > 0) {
-            pollDelayRef.current = Math.max(res.interval, 2) * 1000;
-          }
-          timer = window.setTimeout(tick, pollDelayRef.current);
-        })
-        .catch((e) => {
-          if (!active || flowRef.current?.flowId !== flow.flowId) return;
-          setRetryable(true);
-          setError(extractErrorMessage(e) || t("opencode.oauth.signInFailed"));
-        });
+          return;
+        }
+        if (res.interval > 0)
+          pollDelay.current = Math.max(res.interval, 2) * 1000;
+        timer = window.setTimeout(tick, pollDelay.current);
+      } catch (e) {
+        if (!active || activeFlow.current?.id !== flow.flowId) return;
+        setError(extractErrorMessage(e) || t("opencode.oauth.signInFailed"));
+      }
     };
-
-    timer = window.setTimeout(tick, pollDelayRef.current);
+    let timer = window.setTimeout(tick, pollDelay.current);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [flow, error, invalidate, t]);
+  }, [flow, error, refresh, t]);
 
-  useEffect(
-    () => () => {
-      const current = flowRef.current;
-      if (current) {
-        void opencodeOAuthApi.cancel(current.flowId).catch(() => {});
-      }
-    },
-    [],
-  );
-
-  const useAccount = useMutation({
+  const switchAccount = useMutation({
     mutationFn: opencodeOAuthApi.useAccount,
-    onSuccess: async () => {
+    onSuccess: () => {
       toast.success(t("opencode.oauth.switched"));
-      await invalidate();
     },
     onError: (e) => {
       toast.error(t("opencode.oauth.switchFailed"), {
         description: extractErrorMessage(e) || undefined,
       });
-      void invalidate();
     },
+    onSettled: () => refresh(),
   });
 
   const remove = useMutation({
     mutationFn: opencodeOAuthApi.remove,
-    onSuccess: async () => {
-      await invalidate();
+    onSuccess: () => {
+      setConfirmRemove(null);
+      return refresh();
     },
     onError: (e) => {
       toast.error(t("opencode.oauth.removeFailed"), {
@@ -204,39 +170,6 @@ export function useOpencodeOAuth() {
       });
     },
   });
-
-  return {
-    status,
-    flow,
-    starting,
-    error,
-    retryable,
-    lastTargetId,
-    start,
-    cancel,
-    retry,
-    useAccount,
-    remove,
-  };
-}
-
-interface OpencodeAccountLoginProps {
-  helpSide?: "top" | "bottom";
-}
-
-export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
-  const { t } = useTranslation();
-  const auth = useOpencodeOAuth();
-  const [confirmRemove, setConfirmRemove] =
-    useState<OpencodeOAuthAccount | null>(null);
-  const accounts = auth.status.data?.accounts ?? [];
-  const currentId = auth.status.data?.currentAccountId ?? null;
-  const activeIsApiKey = auth.status.data?.activeIsApiKey ?? false;
-  const v2Required = auth.status.data?.v2Required ?? false;
-
-  useEffect(() => {
-    if (auth.remove.isSuccess) setConfirmRemove(null);
-  }, [auth.remove.isSuccess]);
 
   const plans = useAccountQuotaPlans(
     "opencode_oauth",
@@ -258,7 +191,7 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
       login: primaryName,
       avatarUrl: null,
       details,
-      isDefault: account.id === currentId,
+      isDefault: account.id === currentAccountId,
       needsReauth: !account.authenticated,
       users: [],
       quota: account.authenticated ? (
@@ -287,17 +220,11 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
         ) : undefined
       }
       accounts={rows}
-      status={
-        auth.status.isError
-          ? "error"
-          : auth.status.isSuccess
-            ? "ready"
-            : "loading"
-      }
+      status={status.isError ? "error" : status.isSuccess ? "ready" : "loading"}
       statusErrorText={t("opencode.oauth.statusFailed")}
-      onRetryStatus={() => void auth.status.refetch()}
+      onRetryStatus={() => void status.refetch()}
       emptyText={t("opencode.oauth.empty")}
-      onAdd={() => void auth.start()}
+      onAdd={() => start.mutate(undefined)}
       defaultLabel={t("authCenter.inUseBy", {
         defaultValue: "{{app}} 在用",
         app: "OpenCode",
@@ -307,30 +234,33 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
         app: "OpenCode",
       })}
       canReauth
-      onReauth={(accountId) => void auth.start(accountId)}
-      onSetDefault={(accountId) => {
-        void auth.useAccount.mutateAsync(accountId).catch(() => {});
-      }}
-      settingDefault={auth.useAccount.isPending}
+      onReauth={start.mutate}
+      onSetDefault={switchAccount.mutate}
+      settingDefault={switchAccount.isPending}
       onRemove={(accountId) =>
         setConfirmRemove(accounts.find((a) => a.id === accountId) ?? null)
       }
-      removing={auth.remove.isPending}
+      removing={remove.isPending}
       login={{
-        starting: auth.starting,
-        polling: Boolean(auth.flow) && !auth.error,
-        pollingState: auth.error ? "error" : auth.flow ? "polling" : "idle",
-        deviceCode: auth.flow
+        starting: start.isPending,
+        polling: Boolean(flow) && !error,
+        pollingState: error ? "error" : flow ? "polling" : "idle",
+        deviceCode: flow
           ? {
-              user_code: auth.flow.userCode,
-              verification_uri: auth.flow.verificationUri,
+              user_code: flow.userCode,
+              verification_uri: flow.verificationUri,
             }
           : null,
-        error: auth.error,
-        onCancel: auth.cancel,
+        error,
+        onCancel: () => {
+          cancelFlow();
+          start.reset();
+          setFlow(null);
+          setError(null);
+        },
         onRetry: () => {
-          if (auth.retryable) auth.retry();
-          else void auth.start(auth.lastTargetId);
+          if (flow) setError(null);
+          else start.mutate(start.variables);
         },
       }}
     >
@@ -340,10 +270,10 @@ export function OpencodeAccountLogin({ helpSide }: OpencodeAccountLoginProps) {
         message={t("opencode.oauth.removeConfirm", {
           name: formatAccountDisplayName(confirmRemove),
         })}
-        pending={auth.remove.isPending}
+        pending={remove.isPending}
         confirmText={t("opencode.oauth.removeAccount")}
         onConfirm={() => {
-          if (confirmRemove) auth.remove.mutate(confirmRemove.id);
+          if (confirmRemove) remove.mutate(confirmRemove.id);
         }}
         onCancel={() => setConfirmRemove(null)}
       />

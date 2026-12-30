@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { authApi } from "@/lib/api";
+import { opencodeOAuthApi } from "@/lib/api/opencodeOAuth";
 import type { ManagedAuthProvider, ManagedAuthStatus } from "@/lib/api/auth";
 
 export const managedAuthStatusQueryKey = (authProvider: ManagedAuthProvider) =>
@@ -18,3 +19,10 @@ export const xaiAuthStatusQuery = {
   ...managedAuthStatusQuery("xai_oauth"),
   refetchInterval: 15_000,
 };
+
+export const opencodeOAuthStatusQuery = queryOptions({
+  queryKey: ["opencode-oauth-status"],
+  queryFn: opencodeOAuthApi.status,
+  staleTime: 30_000,
+  refetchOnWindowFocus: true,
+});

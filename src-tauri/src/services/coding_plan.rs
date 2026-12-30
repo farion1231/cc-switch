@@ -840,7 +840,7 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 /// `status=="rate-limited"` 时上游已把 percent 钉在 100，无需特判；
 /// percent 为 0 时上游的 `resetsAt` 是「now+窗口时长」的占位值（滚动窗按
 /// 最后记账时间整窗清零，此时窗口早已过期），丢弃不展示倒计时。
-pub(crate) fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
+fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     const WINDOWS: [(&str, &str); 3] = [
         ("rolling", TIER_FIVE_HOUR),
         ("weekly", TIER_WEEKLY_LIMIT),
@@ -878,7 +878,8 @@ const OPENCODE_GO_USER_AGENT: &str = concat!("cc-switch/", env!("CARGO_PKG_VERSI
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
 const OPENCODE_GO_LEGACY_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-pub(crate) fn classify_opencode_go_forbidden(raw: &[u8]) -> String {
+// None means the workspace is valid but has no Go subscription.
+fn classify_opencode_go_forbidden(raw: &[u8]) -> Option<String> {
     if let Ok(json) = serde_json::from_slice::<serde_json::Value>(raw) {
         let error_type = json
             .pointer("/error/type")
@@ -894,32 +895,37 @@ pub(crate) fn classify_opencode_go_forbidden(raw: &[u8]) -> String {
         if error_type == Some("EntitlementError")
             || error_msg.is_some_and(|m| m.contains("Go subscription"))
         {
-            return "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string();
+            return None;
         }
         if error_type == Some("missing_scope") {
             let detail = error_msg.unwrap_or("missing_scope");
-            return format!(
+            return Some(format!(
                 "API key lacks permission to query OpenCode Go usage (HTTP 403): {detail}"
-            );
+            ));
         }
         if let Some(msg) = error_msg {
-            return format!("OpenCode Go usage access denied (HTTP 403): {msg}");
+            return Some(format!("OpenCode Go usage access denied (HTTP 403): {msg}"));
         }
     }
-    "OpenCode Go usage blocked by gateway or WAF (HTTP 403)".to_string()
+    Some("OpenCode Go usage blocked by gateway or WAF (HTTP 403)".to_string())
 }
 
-async fn send_opencode_go_usage(
+pub(super) async fn send_opencode_go_usage(
     url: &str,
-    api_key: &str,
+    token: &str,
+    org_id: Option<&str>,
 ) -> Result<(reqwest::StatusCode, bytes::Bytes), String> {
     let (_, client) = crate::proxy::http_client::upstream_for_url(url);
-    let resp = client
+    let mut request = client
         .get(url)
-        .header("Authorization", format!("Bearer {api_key}"))
+        .bearer_auth(token)
         .header("Accept", "application/json")
         .header("User-Agent", OPENCODE_GO_USER_AGENT)
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(15));
+    if let Some(org) = org_id.filter(|s| !s.is_empty()) {
+        request = request.header("x-opencode-org-id", org);
+    }
+    let resp = request
         .send()
         .await
         .map_err(|e| format!("Network error: {e}"))?;
@@ -948,40 +954,52 @@ async fn query_opencode_go_at(
     // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。同时必须显式带上客户端 User-Agent，
     // 否则前置 Cloudflare 可能直接返回 403 Access denied。
-    let (mut status, mut raw) = send_opencode_go_usage(primary_url, api_key).await?;
+    let (mut status, mut raw) = send_opencode_go_usage(primary_url, api_key, None).await?;
 
     // 未迁移工作区的旧 `sk-` Go Key 仍由 `/zen/go/v1/usage` 提供服务，
     // 仅在非 `oc_sk_` Key 遇到 401 时回退一次旧端点。
     if status == reqwest::StatusCode::UNAUTHORIZED && !api_key.trim().starts_with("oc_sk_") {
         if let Some(fallback) = legacy_url {
-            (status, raw) = send_opencode_go_usage(fallback, api_key).await?;
+            (status, raw) = send_opencode_go_usage(fallback, api_key, None).await?;
         }
     }
 
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Ok(auth_error(status));
     }
-    if status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(make_error(classify_opencode_go_forbidden(&raw)));
+    let quota = parse_opencode_go_usage(status, &raw);
+    if quota.success && quota.tiers.is_empty() {
+        return Ok(make_error(
+            "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
+        ));
     }
-    if !status.is_success() {
-        let body = String::from_utf8_lossy(&raw);
-        return Ok(make_error(format!("API error (HTTP {status}): {body}")));
-    }
+    Ok(quota)
+}
 
-    let body: serde_json::Value = match serde_json::from_slice(&raw) {
-        Ok(body) => body,
-        Err(e) => return Ok(make_error(format!("Failed to parse response: {e}"))),
+pub(super) fn parse_opencode_go_usage(
+    status: reqwest::StatusCode,
+    raw: &[u8],
+) -> SubscriptionQuota {
+    let tiers = if status == reqwest::StatusCode::FORBIDDEN {
+        if let Some(error) = classify_opencode_go_forbidden(raw) {
+            return make_error(error);
+        }
+        Vec::new()
+    } else if !status.is_success() {
+        let body = String::from_utf8_lossy(raw);
+        return make_error(format!("API error (HTTP {status}): {body}"));
+    } else {
+        let body = match serde_json::from_slice(raw) {
+            Ok(body) => body,
+            Err(e) => return make_error(format!("Failed to parse response: {e}")),
+        };
+        let tiers = parse_opencode_go_tiers(&body);
+        if tiers.is_empty() {
+            return make_error("Unexpected usage response shape".to_string());
+        }
+        tiers
     };
-
-    let tiers = parse_opencode_go_tiers(&body);
-    // 三个窗口一个都没解析出来 = 响应形态不认识（未文档化端点可能再次
-    // 变形），明确报错而不是渲染一张空卡片。
-    if tiers.is_empty() {
-        return Ok(make_error("Unexpected usage response shape".to_string()));
-    }
-
-    Ok(SubscriptionQuota {
+    SubscriptionQuota {
         tool: "coding_plan".to_string(),
         credential_status: CredentialStatus::Valid,
         credential_message: None,
@@ -993,7 +1011,7 @@ async fn query_opencode_go_at(
         plan_name: None,
         error: None,
         queried_at: Some(now_millis()),
-    })
+    }
 }
 
 // ── Ollama Cloud ─────────────────────────────────────────────
@@ -3275,19 +3293,25 @@ mod tests {
         assert!(legacy_listener.accept().is_err());
     }
 
-    #[test]
-    fn opencode_go_distinguishes_entitlement_403_from_waf_and_missing_scope_403() {
-        let entitlement = classify_opencode_go_forbidden(
-            br#"{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}"#,
-        );
+    #[tokio::test]
+    async fn opencode_go_distinguishes_entitlement_403_from_waf_and_missing_scope_403() {
+        let (url, handle) = spawn_once_server(Some(http_response(
+            "403 Forbidden",
+            r#"{"error":{"type":"EntitlementError"}}"#,
+        )));
+        let quota = query_opencode_go_at(&url, None, "oc_sk_test")
+            .await
+            .unwrap();
+        handle.join().unwrap();
         assert_eq!(
-            entitlement,
-            "API key is valid but has no OpenCode Go subscription (HTTP 403)"
+            quota.error.as_deref(),
+            Some("API key is valid but has no OpenCode Go subscription (HTTP 403)")
         );
 
         let missing_scope = classify_opencode_go_forbidden(
             br#"{"error":{"code":"missing_scope","message":"Missing required scope"}}"#,
-        );
+        )
+        .unwrap();
         assert!(
             missing_scope.contains("lacks permission") && missing_scope.contains("(HTTP 403)"),
             "unexpected missing_scope msg: {missing_scope}"
@@ -3295,13 +3319,14 @@ mod tests {
 
         let cf_json = classify_opencode_go_forbidden(
             br#"{"title":"Error 1010: Access denied","status":403}"#,
-        );
+        )
+        .unwrap();
         assert!(
             cf_json.contains("Error 1010") && cf_json.contains("(HTTP 403)"),
             "unexpected cf_json msg: {cf_json}"
         );
 
-        let waf_html = classify_opencode_go_forbidden(b"<html>403 Forbidden</html>");
+        let waf_html = classify_opencode_go_forbidden(b"<html>403 Forbidden</html>").unwrap();
         assert_eq!(
             waf_html,
             "OpenCode Go usage blocked by gateway or WAF (HTTP 403)"

@@ -2175,18 +2175,7 @@ fn added_provider_ids(
                     Some(category @ ("omo" | "omo-slim")) => {
                         db.is_omo_provider_current(app, id, category)?
                     }
-                    _ => providers.contains_key(id)
-                        || (id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
-                            && provider
-                                .active_opencode_credential_integration()
-                                .map(|hint| {
-                                    crate::opencode_config::read_opencode_go_credential_with_hint(
-                                        Some(hint),
-                                    )
-                                })
-                                .transpose()?
-                                .flatten()
-                                .is_some()),
+                    _ => providers.contains_key(id) || provider.has_live_opencode_credential()?,
                 };
                 if added {
                     ids.push(id.clone());

@@ -32,7 +32,7 @@ export interface OpencodeLoginStart {
 export interface OpencodeLoginPoll {
   authenticated: boolean;
   interval: number;
-  ended: "missing" | "expired" | "denied" | null;
+  ended: "missing" | "expired" | "denied" | "cancelled" | null;
   accountId: string | null;
 }
 
