@@ -675,11 +675,12 @@ describe("OpenCodeFormFields", () => {
         "No extra SDK options configured",
       ),
     ).toBeVisible();
+    // 这个名字的按钮只有标题旁的「?」，没有折叠开关。
     expect(
-      within(section as HTMLElement).queryByRole("button", {
+      within(section as HTMLElement).getByRole("button", {
         name: /Extra SDK Options/,
       }),
-    ).not.toBeInTheDocument();
+    ).toHaveAccessibleDescription(/timeout or setCacheKey/);
 
     fireEvent.click(
       within(section as HTMLElement).getByRole("button", { name: "Add" }),

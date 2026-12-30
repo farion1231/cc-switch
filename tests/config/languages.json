@@ -7,7 +7,8 @@
     "ja",
     "ko",
     "ru",
-    "tr"
+    "tr",
+    "pt-BR"
   ],
   "localeToLanguage": {
     "": "zh",
@@ -40,6 +41,6 @@
     "en-US": "en",
     "fr-FR": "en",
     "es": "en",
-    "pt-BR": "en"
+    "pt-BR": "pt-BR"
   }
 }

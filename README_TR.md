@@ -20,7 +20,7 @@
 
 ### 🌐 Tek Resmi Web Sitesi: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Değişiklik Günlüğü](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [Değişiklik Günlüğü](CHANGELOG.md)
 
 **[İndir](#kurulum) · [Hızlı Başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [SSS](#sss) · [Kullanım Kılavuzu](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Daraltmak için tıklayın</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro, Moonshot AI'ın bugüne kadarki en yetenekli 3T sınıfı açık ağırlıklı modelidir ve 1 milyon token bağlam penceresine sahiptir. Kimi K3 üzerine, belirgin biçimde daha büyük bir son-eğitim hesaplama bütçesiyle inşa edilen model; kodlama, ajan iş akışları, 3D oluşturma ve akıl yürütme alanlarında tutarlı kazanımlar sunar. CC Switch ile ajan araçları genelinde Kimi K3.1 Pro'yu yapılandırmak ve ona geçmek çok kolaydır.
+Kimi K3.2 Flash, hızlı ve uygun maliyetli günlük işler için tasarlanmıştır; 1 milyon token bağlam penceresine sahiptir ve görüntü ile video girdilerini yerel olarak destekler. Kodlama, akıl yürütme ve ajan görevlerinde güçlü performans sunar; yüksek hacimli iş akışları ve ajanların paralel çalıştırılması için çok uygundur. CC Switch ile ajan araçları genelinde Kimi'yi yapılandırmak ve ona geçmek çok kolaydır.
 
 Bir **Kimi Code planı** deneyin ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) veya Kimi Açık Platformu üzerinden **API**'yi kullanın ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,8 +100,8 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! Kanalı değiştirin, API anahtarınız aynı kalsın. WahoAI model pazarında aynı modelin farklı kanallardaki fiyatını, başarı oranını ve ilk token süresini karşılaştırabilir; Claude Code, Codex veya Gemini CLI yapılandırmanızı tek tıkla CC Switch'e aktarabilirsiniz. <a href="https://www.wahoai.com/s/2/en">CC Switch bağlantısı</a> üzerinden kaydolun, kişisel hesabınıza yapacağınız ilk yüklemede %10 indirim kazanın. Kod, yükleme sayfasında otomatik girilir. Kampanya 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! <strong>Bir milyon token'da ne kadar tasarruf edebilirsiniz?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Kaydolun, ilk yüklemenizde %10 indirim kazanın</a></strong><br>Modelinizi WahoAI'de arayın. Girdi, çıktı ve önbellek fiyatlarını resmî fiyatlarla karşılaştırın; kanal seçmeden önce ilk token süresine ve başarı oranlarına bakın.<br><strong>Kanalı değiştirin, API anahtarınız aynı kalsın.</strong> Claude Code, Codex veya Gemini CLI ayarlarınızı tek tıkla CC Switch'e aktarın. Hata ayıklarken hıza, tüm depoya test eklerken maliyete öncelik verin. Her isteğin ücretini kullanım geçmişinizde görebilirsiniz.<br>Yalnızca yeni kişisel hesaplar için geçerlidir. Yukarıdaki bağlantıdan kaydolun, kodunuz yükleme sayfasında otomatik girilsin. Kişi başı bir kez. 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
 </tr>
 
 <tr>

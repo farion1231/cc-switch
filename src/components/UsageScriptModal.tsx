@@ -1,5 +1,14 @@
 import React, { useState } from "react";
-import { Play, Wand2, Eye, EyeOff, Save, ExternalLink } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Play,
+  Wand2,
+  Eye,
+  EyeOff,
+  Save,
+  ExternalLink,
+} from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -26,6 +35,11 @@ import * as prettier from "prettier/standalone";
 import * as parserBabel from "prettier/parser-babel";
 import * as pluginEstree from "prettier/plugins/estree";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -607,6 +621,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ? 0
       : 5;
 
+  // 脚本说明默认收起，只有「自定义」模板（要自己从头写）默认展开；手动点过之后以手动为准
+  const [scriptHelpToggled, setScriptHelpToggled] = useState<boolean | null>(
+    null,
+  );
+  const scriptHelpOpen =
+    scriptHelpToggled ?? selectedTemplate === TEMPLATE_TYPES.CUSTOM;
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -1271,9 +1291,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   <h4 className="text-sm font-medium text-fg-1">
                     {t("usageScript.credentialsConfig")}
                   </h4>
-                  <p className="text-xs text-fg-2">
-                    {t("usageScript.credentialsHint")}
-                  </p>
+                  {/* 通用 / Sub2API 的输入框占位符已经写了「留空则使用供应商的…」 */}
+                  {selectedTemplate !== TEMPLATE_TYPES.GENERAL &&
+                    selectedTemplate !== TEMPLATE_TYPES.SUB2API && (
+                      <p className="text-xs text-fg-2">
+                        {t("usageScript.credentialsHint")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
@@ -1746,11 +1770,27 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
           {/* 帮助信息 - 专用模板不需要 */}
           {!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "") && (
-            <div className="glass rounded-xl border border-white/10 p-6 text-sm text-fg-1">
-              <h4 className="font-medium mb-2">
-                {t("usageScript.scriptHelp")}
-              </h4>
-              <div className="space-y-3 text-xs">
+            <Collapsible
+              open={scriptHelpOpen}
+              onOpenChange={setScriptHelpToggled}
+              className="glass rounded-xl border border-white/10 px-6 py-3 text-sm text-fg-1"
+            >
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  variant={null}
+                  size="sm"
+                  className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                >
+                  {scriptHelpOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  {t("usageScript.scriptHelp")}
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-3 pb-3 pt-2 text-xs">
                 <div>
                   <strong>{t("usageScript.configFormat")}</strong>
                   <pre className="mt-1 p-2 bg-black/20 text-fg-1 rounded border border-white/10 text-badge overflow-x-auto">
@@ -1801,8 +1841,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                     <li>{t("usageScript.tip3")}</li>
                   </ul>
                 </div>
-              </div>
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </div>
       )}

@@ -331,14 +331,13 @@ export function ManualUninstallDialog({
                       );
                     })}
                   </ul>
-                  <div className="space-y-1.5 text-caption text-fg-2">
-                    <p>{t("settings.manualUninstallEnvironmentHint")}</p>
-                    <p>{t("settings.manualUninstallOtherMethods")}</p>
-                  </div>
+                  <p className="text-caption text-fg-2">
+                    {t("settings.manualUninstallEnvironmentHint")}
+                  </p>
                 </>
               ) : (
                 <p className="rounded-panel border border-border bg-subtle p-3 text-body text-fg-2">
-                  {t("settings.manualUninstallOtherMethods")}
+                  {t("settings.manualUninstallNoCommands")}
                 </p>
               )}
             </div>

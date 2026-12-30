@@ -20,7 +20,7 @@
 
 ### 🌐 Die einzige offizielle Website: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | Deutsch | [Changelog](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | Deutsch | [Português-BR](README_BR.md) | [Changelog](CHANGELOG.md)
 
 **[Download](#download--installation) · [Schnellstart](#schnellstart) · [Funktionen](#funktionen) · [FAQ](#faq) · [Benutzerhandbuch (Englisch)](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Zum Einklappen klicken</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro ist das bislang leistungsstärkste Open-Weight-Modell der 3T-Klasse von Moonshot AI und bietet ein Kontextfenster von 1 Million Token. Aufbauend auf Kimi K3 und mit deutlich mehr Rechenleistung im Post-Training erzielt es durchgängige Verbesserungen beim Programmieren, bei agentischen Workflows, in der 3D-Erstellung und beim Reasoning. Mit CC Switch lässt sich Kimi K3.1 Pro in den verschiedensten Agenten-Tools bequem konfigurieren und umschalten.
+Kimi K3.2 Flash ist für schnelles, kosteneffizientes Arbeiten im Alltag ausgelegt und bietet ein Kontextfenster von 1 Million Token sowie native Unterstützung für Bild- und Videoeingaben. Das Modell überzeugt beim Programmieren, beim Reasoning und bei agentischen Aufgaben und eignet sich gut für Workflows mit hohem Volumen und die parallele Ausführung von Agenten. Mit CC Switch lässt sich Kimi in den verschiedensten Agenten-Tools bequem konfigurieren und umschalten.
 
 Arbeiten Sie hauptsächlich mit Programmierung? Probieren Sie einen **Kimi Code Tarif** ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) aus, oder nutzen Sie die **API** über die Kimi Open Platform ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,8 +100,8 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Danke an WahoAI für die Unterstützung dieses Projekts! Anbieter wechseln, API-Schlüssel behalten. Vergleichen Sie auf dem Modellmarktplatz von WahoAI Preise, Erfolgsquoten und die Zeit bis zum ersten Token verschiedener Anbieter für dasselbe Modell und importieren Sie Ihre Konfiguration für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Bei Registrierung über den <a href="https://www.wahoai.com/s/2/en">CC-Switch-Link</a> erhalten Sie 10 % Rabatt auf die erste Aufladung Ihres persönlichen Kontos. Der Code wird beim Aufladen automatisch eingetragen. Das Angebot endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Danke an WahoAI für die Unterstützung dieses Projekts! <strong>Wie viel könnten Sie pro Million Token sparen?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Registrieren und 10 % Rabatt auf die erste Aufladung erhalten</a></strong><br>Suchen Sie Ihr Modell auf WahoAI. Vergleichen Sie die Preise für Eingabe, Ausgabe und Cache mit den offiziellen Preisen und prüfen Sie die Zeit bis zum ersten Token und die Erfolgsquoten, bevor Sie einen Anbieter wählen.<br><strong>Anbieter wechseln, API-Schlüssel behalten.</strong> Importieren Sie Ihre Einstellungen für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Setzen Sie beim Debuggen auf Geschwindigkeit und beim Ergänzen von Tests im gesamten Repository auf niedrige Kosten. Die Kosten jeder Anfrage sehen Sie in Ihrem Nutzungsverlauf.<br>Nur für neue persönliche Konten. Registrieren Sie sich über den Link oben, dann wird Ihr Code beim Aufladen automatisch eingetragen. Einmal pro Person. Endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
 </tr>
 
 <tr>

@@ -90,9 +90,9 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
   // 获取有效颜色：优先使用传入的有效 color，否则从元数据获取 defaultColor。
   // 近黑色（#000 / #111 这类）的颜色不写死，交给外层文字色，
   // 否则深色模式下是黑底上的黑图标。已经把近黑笔画换成 currentColor 的图标
-  // 也不能再套品牌色，否则眼睛、嘴这些细节会和脸同色
+  // 也不能再套品牌色，否则眼睛、嘴这些细节会和脸同色；themeInk 的双色图标同理
   const effectiveColor = useMemo(() => {
-    if (adapted) return undefined;
+    if (adapted || (icon && getIconMetadata(icon)?.themeInk)) return undefined;
     let resolved: string | undefined;
     if (color && typeof color === "string" && color.trim() !== "") {
       resolved = color;

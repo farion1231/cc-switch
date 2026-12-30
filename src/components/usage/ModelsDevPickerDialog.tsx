@@ -351,7 +351,7 @@ export function ModelsDevPickerDialog({
                               shown: visible.length,
                               total: filtered.length,
                               defaultValue:
-                                "默认展示最新发布的 {{shown}} 个模型（共 {{total}} 个），输入关键字可全量搜索",
+                                "仅显示最新的 {{shown}} 个，共 {{total}} 个",
                             })}
                       </div>
                     )}

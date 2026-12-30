@@ -20,7 +20,7 @@
 
 ### 🌐 The Only Official Website: **[ccswitch.io](https://ccswitch.io)**
 
-English | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Changelog](CHANGELOG.md)
+English | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [Changelog](CHANGELOG.md)
 
 **[Download](#download--installation) · [Quick Start](#quick-start) · [Features](#features) · [FAQ](#faq) · [User Manual](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@ English | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日�
 <details open>
 <summary>Click to collapse</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro is Moonshot AI's most capable 3T-class open-weight model to date, with a 1-million-token context window. Built on Kimi K3 with substantially larger post-training compute, it delivers consistent gains across coding, agentic workflows, 3D creation, and reasoning. CC Switch makes it easy to configure and switch to Kimi K3.1 Pro across agentic tools.
+Kimi K3.2 Flash is built for fast, cost-efficient everyday work, with a 1-million-token context window and native support for image and video inputs. It delivers strong performance across coding, reasoning, and agentic tasks, and is well suited to high-volume workflows and parallel agent execution. CC Switch makes it easy to configure and switch to Kimi across agentic tools.
 
 Try a **Kimi Code plan** ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)), or use the **API** through the Kimi Open Platform ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,8 +100,8 @@ The platform also supports enterprise-grade concurrency, a dedicated admin conso
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Thanks to WahoAI for sponsoring this project! Switch providers. Keep your API key. Compare prices, success rates, and time to first token across providers for the same model. Import your Claude Code, Codex, or Gemini CLI configuration into CC Switch in one click. Sign up through the <a href="https://www.wahoai.com/s/2/en">CC Switch link</a> for 10% off your first top-up to your personal balance. The code is applied automatically at checkout. Offer ends January 27, 2027 at 17:29 (UTC+8).</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Thanks to WahoAI for sponsoring CC Switch! <strong>How much could you save per million tokens?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Sign up for 10% off your first top-up</a></strong><br>Look up your model on WahoAI. Compare input, output and cache rates with official prices, then check time to first token and success rates before you choose a provider.<br><strong>Switch providers without changing your API key.</strong> Import Claude Code, Codex or Gemini CLI settings into CC Switch in one click. Prioritize speed when debugging and cost when adding tests across a repo. Check the charge for each request in your usage history.<br>New personal accounts only. Sign up above and your code will be prefilled at checkout. One use per person. Ends 27 Jan 2027, 17:29 (UTC+8).</td>
 </tr>
 
 <tr>

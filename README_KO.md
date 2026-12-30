@@ -20,7 +20,7 @@
 
 ### 🌐 유일한 공식 웹사이트: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [변경 이력](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [변경 이력](CHANGELOG.md)
 
 **[다운로드](#다운로드-및-설치) · [빠른 시작](#빠른-시작) · [기능](#기능) · [자주 묻는 질문](#자주-묻는-질문) · [사용자 매뉴얼](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>클릭하여 접기</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro는 Moonshot AI가 지금까지 선보인 가장 강력한 3T급 오픈 웨이트 모델로, 100만 토큰 컨텍스트 윈도우를 지원합니다. Kimi K3를 기반으로 훨씬 큰 규모의 후속 학습 연산을 투입해 코딩, 에이전트 워크플로, 3D 제작, 추론 전반에서 꾸준한 성능 향상을 이뤘습니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi K3.1 Pro를 손쉽게 설정하고 전환할 수 있습니다.
+Kimi K3.2 Flash는 빠른 응답과 비용 효율에 중점을 두고 일상적인 고빈도 작업을 위해 만들어진 모델로, 100만 토큰 컨텍스트 윈도우와 이미지·동영상 입력을 기본 지원합니다. 코딩, 추론, 에이전트 작업에서 뛰어난 성능을 보이며, 대량 처리와 고빈도 워크플로는 물론 하위 작업의 병렬 실행에도 적합합니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi를 손쉽게 설정하고 전환할 수 있습니다.
 
 **Kimi Code 요금제**([중문 사이트](https://www.kimi.com/code?aff=cc-switch) | [글로벌](https://www.kimi.ai/code?aff=cc-switch))를 체험해 보시거나, Kimi 오픈 플랫폼([중문 사이트](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [글로벌](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch))을 통해 **API**를 사용해 보세요.
 
@@ -100,8 +100,8 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 WahoAI에 감사드립니다! 채널은 바꿔도 API 키는 그대로. WahoAI 모델 마켓에서 같은 모델의 가격, 성공률, 첫 토큰 지연 시간을 채널별로 비교하고, Claude Code, Codex, Gemini CLI 설정을 클릭 한 번으로 CC Switch에 가져올 수 있습니다. <a href="https://www.wahoai.com/s/2/en">CC Switch 전용 링크</a>로 가입하면 개인 계정 첫 충전 시 10% 할인을 받을 수 있으며, 코드는 충전 페이지에 자동으로 입력됩니다. 2027년 1월 27일 17:29(UTC+8)까지.</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 WahoAI에 감사드립니다! <strong>토큰 100만 개당 얼마나 아낄 수 있을까요?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">가입하고 첫 충전 10% 할인받기</a></strong><br>WahoAI에서 사용하는 모델을 검색하세요. 입력·출력·캐시 단가를 공식 가격과 비교하고, 첫 토큰 지연 시간과 성공률까지 확인한 뒤 채널을 고를 수 있습니다.<br><strong>채널은 바꿔도 API 키는 그대로.</strong> Claude Code, Codex, Gemini CLI 설정을 클릭 한 번으로 CC Switch에 가져오세요. 디버깅할 때는 속도를, 저장소 전체에 테스트를 추가할 때는 비용을 우선하세요. 요청별 요금은 사용 내역에서 확인할 수 있습니다.<br>신규 개인 계정만 해당됩니다. 위 링크로 가입하면 충전 페이지에 코드가 자동으로 입력됩니다. 1인 1회 한정. 2027년 1월 27일 17:29(UTC+8)까지.</td>
 </tr>
 
 <tr>

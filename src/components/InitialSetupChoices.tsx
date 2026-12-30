@@ -133,8 +133,6 @@ interface ChoiceRowProps {
   onChange: (checked: boolean) => void;
   children: React.ReactNode;
   description?: string;
-  /** 接在说明后面另起一行：关掉会怎样 */
-  note?: string;
   /** 说明写在名字下面，不和名字并排 */
   stacked?: boolean;
 }
@@ -145,7 +143,6 @@ function ChoiceRow({
   onChange,
   children,
   description,
-  note,
   stacked,
 }: ChoiceRowProps) {
   return (
@@ -174,7 +171,6 @@ function ChoiceRow({
         {description && (
           <span className="min-w-0 flex-1 pt-px text-caption leading-normal text-fg-2">
             {description}
-            {note && <span className="block">{note}</span>}
           </span>
         )}
       </span>
@@ -310,37 +306,41 @@ export function InitialModeChoices({ draft }: InitialSetupChoicesProps) {
     feature === "stack" && isOff("routing");
 
   return (
-    <div className={PANEL_CLASS}>
-      <div className="flex items-start gap-2.5 px-3 py-1.5">
-        <span
-          aria-hidden="true"
-          className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
-        >
-          <span className="h-2 w-2 rounded-full bg-direct" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-body text-fg-1">
-            {t("mode.names.direct")}
+    <div>
+      <div className={PANEL_CLASS}>
+        <div className="flex items-start gap-2.5 px-3 py-1.5">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
+          >
+            <span className="h-2 w-2 rounded-full bg-direct" />
           </span>
-          <span className="block pt-px text-caption leading-normal text-fg-2">
-            {t("tutorial.modes.directDesc")}
+          <span className="min-w-0 flex-1">
+            <span className="block text-body text-fg-1">
+              {t("mode.names.direct")}
+            </span>
+            <span className="block pt-px text-caption leading-normal text-fg-2">
+              {t("tutorial.modes.directDesc")}
+            </span>
           </span>
-        </span>
+        </div>
+        {MODE_FEATURE_IDS.map((feature) => (
+          <ChoiceRow
+            key={feature}
+            stacked
+            checked={!isOff(feature) && !lockedOff(feature)}
+            disabled={lockedOff(feature)}
+            onChange={(checked) => draft.setFeatureChecked(feature, checked)}
+            description={t(`tutorial.setup.featureDesc.${feature}`)}
+          >
+            {featureLabel(t, feature)}
+          </ChoiceRow>
+        ))}
       </div>
-      {MODE_FEATURE_IDS.map((feature) => (
-        <ChoiceRow
-          key={feature}
-          stacked
-          checked={!isOff(feature) && !lockedOff(feature)}
-          disabled={lockedOff(feature)}
-          onChange={(checked) => draft.setFeatureChecked(feature, checked)}
-          description={t(`tutorial.setup.featureDesc.${feature}`)}
-          // 不管勾没勾都写着，理由同上
-          note={t("settings.features.willLeaveRoute")}
-        >
-          {featureLabel(t, feature)}
-        </ChoiceRow>
-      ))}
+      {/* 路由、聚合共用一句，写在面板下面。不管勾没勾都写着，理由同上 */}
+      <p className="m-0 mt-1.5 text-caption leading-normal text-fg-2">
+        {t("tutorial.setup.modesLeaveRoute")}
+      </p>
     </div>
   );
 }

@@ -20,7 +20,7 @@
 
 ### 🌐 唯一官方网站：**[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | 简体中文 | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [更新日志](CHANGELOG.md)
+[English](README.md) | 简体中文 | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [更新日志](CHANGELOG.md)
 
 **[下载安装](#下载安装) · [快速开始](#快速开始) · [功能特性](#功能特性) · [常见问题](#常见问题) · [用户手册](docs/user-manual/zh/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>点击折叠</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-zh.png)](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-zh.png)](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch)
 
-Kimi K3.1 Pro 是 Moonshot AI 迄今最强的 3T 级开放权重模型，支持 100 万 Token 上下文。基于 Kimi K3，通过更大规模的后训练计算，K3.1 Pro 在编程、Agent 工作流、3D 创作和推理等方面实现持续提升。借助 CC Switch，你可以在各种 Agentic 工具中轻松配置并切换至 Kimi K3.1 Pro。
+Kimi K3.2 Flash 面向日常高频任务，主打快速响应与成本效率，支持 100 万 Token 上下文，并原生支持图片和视频输入。它在编程、推理和 Agent 任务中表现出色，适合批量处理和高频工作流，也适合并行执行子任务。借助 CC Switch，你可以方便地配置并切换 Kimi。
 
 主要进行编程工作？可以试试 **Kimi Code 订阅**（[中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)），或通过 Kimi 开放平台使用 **API**（[中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)）。
 
@@ -100,8 +100,8 @@ Claude Code / Codex / Gemini 官方渠道低至 3.8 / 0.2 / 0.9 折，充值更�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>感谢 WahoAI 赞助本项目！换渠道，不换 API Key。在 WahoAI 模型市场，你可以对比同一模型在不同渠道的价格、成功率和首字延迟，再把 Claude Code、Codex 或 Gemini CLI 的配置一键导入 CC Switch。通过 <a href="https://www.wahoai.com/s/2">CC Switch 专属链接</a>注册，个人账户首充 9 折，充值页自动填码。活动截至 2027 年 1 月 27 日 17:29（北京时间）。</td>
+<td width="180"><a href="https://www.wahoai.com/s/3"><img src="assets/partners/logos/wahoai-zh.gif" alt="WahoAI" width="150"></a></td>
+<td>感谢 WahoAI 赞助本项目！<strong>100 万 Token，换个渠道能省多少？</strong>　🎁 <strong><a href="https://www.wahoai.com/s/3">注册 WahoAI，个人首充享 9 折</a></strong><br>在 WahoAI 模型市场搜一下你常用的模型，把各渠道的输入、输出和缓存单价与官方价逐项对照。再看看首字延迟和成功率，挑一条价格合适、响应也快的渠道。<br><strong>换渠道，不换 API Key。</strong>调试代码选「低延迟优先」，给整个仓库补测试选「低价优先」。Claude Code、Codex 和 Gemini CLI 的配置都能一键导入 CC Switch。每次请求走了哪条渠道、花了多少钱，随时可查。<br>新用户通过上方链接注册，首充时自动填入优惠码。每人限一次，2027 年 1 月 27 日 17:29（北京时间）截止。</td>
 </tr>
 
 <tr>
