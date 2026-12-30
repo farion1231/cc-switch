@@ -5,7 +5,7 @@
 //! 只允许在这里和它们自己的定义处，由下面的测试把关。
 
 use crate::app_config::AppType;
-use crate::database::Database;
+use crate::database::{Database, FailoverQueue};
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::provider::Provider;
@@ -79,9 +79,9 @@ pub(crate) fn routing_providers(
     db: &Database,
     app: &AppType,
     auto_failover_enabled: bool,
-) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+) -> Result<(Option<Provider>, Option<FailoverQueue>), AppError> {
     if !auto_failover_enabled {
-        return Ok((provider_in_use(db, app).ok().flatten(), Vec::new()));
+        return Ok((provider_in_use(db, app).ok().flatten(), None));
     }
 
     let mode = mode_state(app);
@@ -90,7 +90,8 @@ pub(crate) fn routing_providers(
     } else {
         None
     };
-    db.get_failover_route(app, proxy_id, local_direct_pointer(app))
+    let (current, queue) = db.get_failover_route(app, proxy_id, local_direct_pointer(app))?;
+    Ok((current, Some(queue)))
 }
 
 /// 代理模式下代理路由那一家的 id；不在代理模式、或者路由那家在库里不存在（按直连处理）

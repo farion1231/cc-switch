@@ -611,7 +611,18 @@ async fn failover_moves_the_route_without_writing_client_files() {
     let revision = state.db.route_revision(&app);
     let before = settled_bytes();
 
-    assert!(record_failover_route(&state, &app, "b", revision)
+    state.db.add_to_failover_queue(&app, "a").unwrap();
+    state.db.add_to_failover_queue(&app, "b").unwrap();
+    let old_queue = state.db.failover_queue_snapshot(&app).unwrap();
+    state.db.remove_from_failover_queue(&app, "a").unwrap();
+    assert!(
+        !record_failover_route(&state, &app, "b", revision, &old_queue)
+            .await
+            .expect("reject old queue result")
+    );
+    assert_eq!(in_use(&state, &app).as_deref(), Some("a"));
+    let queue = state.db.failover_queue_snapshot(&app).unwrap();
+    assert!(record_failover_route(&state, &app, "b", revision, &queue)
         .await
         .expect("record failover"));
     assert_eq!(settled_bytes(), before);
@@ -4976,13 +4987,16 @@ async fn a_failover_finishing_after_entering_stack_mode_is_dropped() {
     config.auto_failover_enabled = true;
     state.db.update_proxy_config_for_app(config).await.unwrap();
     let revision = state.db.route_revision(&app);
+    let queue = state.db.failover_queue_snapshot(&app).unwrap();
     enter(&state, &app, true).await.expect("enter Stack");
     let before = settled_bytes();
 
     // 进入 Stack 模式之前发出的路由请求，这时才转移到 kimi 成功。
-    assert!(!record_failover_route(&state, &app, "kimi", revision)
-        .await
-        .expect("record failover"));
+    assert!(
+        !record_failover_route(&state, &app, "kimi", revision, &queue)
+            .await
+            .expect("record failover")
+    );
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("a"));
     assert_eq!(stack_state().members, vec!["a"]);
     assert_eq!(settled_bytes(), before);

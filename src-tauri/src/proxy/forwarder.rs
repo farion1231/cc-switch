@@ -183,6 +183,7 @@ pub struct RequestForwarder {
     /// 请求开始时的"当前供应商 ID"（用于判断是否需要同步 UI/托盘）
     current_provider_id_at_start: String,
     route_revision: Option<u64>,
+    failover_queue: Option<crate::database::FailoverQueue>,
     /// 代理会话 ID（用于 Gemini Native shadow replay）
     session_id: String,
     /// Session ID 是否由客户端提供；生成值不能作为上游缓存身份。
@@ -366,6 +367,7 @@ impl RequestForwarder {
             app_handle,
             current_provider_id_at_start,
             route_revision: None,
+            failover_queue: None,
             session_id,
             session_client_provided,
             rectifier_config,
@@ -529,6 +531,43 @@ impl RequestForwarder {
         self
     }
 
+    pub(super) fn failover_queue(mut self, queue: Option<crate::database::FailoverQueue>) -> Self {
+        self.failover_queue = queue;
+        self
+    }
+
+    /// None means the provider was removed; Some reports whether the queue is
+    /// still the same one that admitted the request (for active-target updates).
+    async fn attempt_queue_state(
+        &self,
+        app: &AppType,
+        provider: &Provider,
+    ) -> Result<Option<bool>, ForwardError> {
+        let Some(expected) = &self.failover_queue else {
+            return Ok(Some(true));
+        };
+        let live = self
+            .router
+            .live_failover_queue(app)
+            .await
+            .map_err(|error| ForwardError {
+                error: ProxyError::DatabaseError(error.to_string()),
+                provider: None,
+                outbound_model: None,
+            })?;
+        if crate::database::same_failover_queue(app, expected, &live) {
+            return Ok(Some(true));
+        }
+        Ok(live
+            .iter()
+            .any(|current| {
+                current.id == provider.id
+                    && super::provider_router::provider_supports_failover(app, current)
+                    && super::provider_router::same_wire_protocol(app, provider, current)
+            })
+            .then_some(false))
+    }
+
     /// 故障转移换家时按目标家改 Codex 模型名，只对对话请求。图片、搜索这些独立接口带的是
     /// 图片 / 搜索模型，不在目标家的文本模型目录里，换成它的文本模型就发错了。
     fn maps_codex_failover_model(&self, app_type: &AppType, endpoint: &str) -> bool {
@@ -552,30 +591,32 @@ impl RequestForwarder {
 
     async fn record_success_result(
         &self,
-        provider_id: &str,
+        provider: &Provider,
         app_type: &AppType,
         used_half_open_permit: bool,
     ) {
         // 名额本身由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果，所以传 false。
+        let queue_guard = self.health_queue_guard(provider);
         if used_half_open_permit {
             if let Err(e) = self
                 .router
-                .record_result(provider_id, app_type, false, true, None)
+                .record_result(&provider.id, app_type, false, true, None, queue_guard)
                 .await
             {
                 log::warn!(
-                    "[{app_type}] 记录 Provider 成功结果失败: provider_id={provider_id}, error={e}"
+                    "[{app_type}] 记录 Provider 成功结果失败: provider_id={}, error={e}",
+                    provider.id
                 );
             }
             return;
         }
 
         let router = self.router.clone();
-        let provider_id = provider_id.to_string();
+        let provider_id = provider.id.clone();
         let app_type = app_type.clone();
         tokio::spawn(async move {
             if let Err(e) = router
-                .record_result(&provider_id, &app_type, false, true, None)
+                .record_result(&provider_id, &app_type, false, true, None, queue_guard)
                 .await
             {
                 log::warn!(
@@ -583,6 +624,14 @@ impl RequestForwarder {
                 );
             }
         });
+    }
+
+    fn health_queue_guard(&self, provider: &Provider) -> crate::database::FailoverHealthGuard {
+        use crate::database::FailoverHealthGuard;
+        match &self.failover_queue {
+            Some(queue) => FailoverHealthGuard::Snapshot(queue.clone()),
+            None => provider.in_failover_queue.into(),
+        }
     }
 
     /// 整流（thinking signature 或 budget）重试失败后的统一收尾。
@@ -631,11 +680,17 @@ impl RequestForwarder {
     // 都经下面这几个方法，不在重试循环里直接写。
 
     /// 开始尝试一家：界面上显示正在尝试哪家。
-    async fn note_attempt(&self, provider: &Provider) {
-        if !self.routing_state_enabled() {
+    async fn note_attempt(&self, app: &AppType, provider: &Provider, same_queue: bool) {
+        if !self.routing_state_enabled() || !same_queue {
             return;
         }
         let mut status = self.status.write().await;
+        if self
+            .route_revision
+            .is_some_and(|revision| revision != self.router.route_revision(app))
+        {
+            return;
+        }
         status.current_provider = Some(provider.name.clone());
         status.current_provider_id = Some(provider.id.clone());
     }
@@ -668,10 +723,10 @@ impl RequestForwarder {
 
         // 普通闭合熔断状态异步记录，避免阻塞流式首包返回；
         // HalfOpen 探测仍同步等待，保证熔断状态在归还名额前就转回 Closed。
-        self.record_success_result(&provider.id, app_type, used_half_open_permit)
+        self.record_success_result(provider, app_type, used_half_open_permit)
             .await;
 
-        {
+        if self.can_publish_active_provider(app_type).await {
             let mut current_providers = self.current_providers.write().await;
             if self
                 .route_revision
@@ -691,7 +746,8 @@ impl RequestForwarder {
             if self.current_provider_id_at_start.as_str() != provider.id.as_str() {
                 status.failover_count += 1;
 
-                if let Some(revision) = self.route_revision.filter(|_| self.failover_chain) {
+                if let (Some(revision), Some(queue)) = (self.route_revision, &self.failover_queue) {
+                    let queue = queue.clone();
                     let fm = self.failover_manager.clone();
                     let ah = self.app_handle.clone();
                     let pid = provider.id.clone();
@@ -699,7 +755,7 @@ impl RequestForwarder {
                     let at = app_type.to_string();
                     tokio::spawn(async move {
                         let _ = fm
-                            .try_switch(ah.as_ref(), &at, &pid, &pname, revision)
+                            .try_switch(ah.as_ref(), &at, &pid, &pname, revision, &queue)
                             .await;
                     });
                 }
@@ -708,6 +764,19 @@ impl RequestForwarder {
         }
 
         result
+    }
+
+    async fn can_publish_active_provider(&self, app: &AppType) -> bool {
+        if self
+            .route_revision
+            .is_some_and(|revision| revision != self.router.route_revision(app))
+        {
+            return false;
+        }
+        match &self.failover_queue {
+            Some(queue) => self.router.is_same_failover_queue(app, queue).await,
+            None => true,
+        }
     }
 
     /// 这家本身出了问题（下一家可能可用）：记熔断器失败，更新最近错误。调用方接着试下一家。
@@ -729,6 +798,7 @@ impl RequestForwarder {
                 false,
                 false,
                 Some(error.to_string()),
+                self.health_queue_guard(provider),
             )
             .await;
         self.status.write().await.last_error = Some(last_error);
@@ -852,6 +922,7 @@ impl RequestForwarder {
         let mut last_error = None;
         let mut last_provider = None;
         let mut attempted_providers = 0usize;
+        let mut skipped_queue_member = false;
 
         // 单 Provider 场景下跳过熔断器检查（故障转移关闭时）；Stack 模型的请求不碰熔断器。
         let bypass_circuit_breaker = providers.len() == 1 || !self.routing_state_enabled();
@@ -902,6 +973,11 @@ impl RequestForwarder {
                 continue;
             }
 
+            let Some(same_queue) = self.attempt_queue_state(app_type, provider).await? else {
+                skipped_queue_member = true;
+                continue;
+            };
+
             let mut provider_body = body.next().map_err(|error| ForwardError {
                 error,
                 provider: Some(provider.clone()),
@@ -916,7 +992,7 @@ impl RequestForwarder {
             // total_requests / last_request_at / active_connections 已由
             // forward_with_retry wrapper 在客户端请求维度统一处理，这里只刷
             // 新「正在尝试哪个 provider」的展示字段。
-            self.note_attempt(provider).await;
+            self.note_attempt(app_type, provider, same_queue).await;
             let attempt = Attempt {
                 app_type,
                 method: &method,
@@ -950,6 +1026,16 @@ impl RequestForwarder {
                         .await);
                 }
                 Err(mut e) => {
+                    // Don't resend to a provider removed while its first attempt was in flight.
+                    if self
+                        .attempt_queue_state(app_type, provider)
+                        .await?
+                        .is_none()
+                    {
+                        last_error = Some(e);
+                        last_provider = Some(provider.clone());
+                        continue;
+                    }
                     // Reconstruct at most once, and only after an error-only rectifier
                     // check matches. Ordinary failures replay on the next provider only.
                     let mut provider_body = RetryBody::new(self, &body, provider);
@@ -1090,6 +1176,15 @@ impl RequestForwarder {
                                     "[{app_type_str}] [RECT-032] 压缩重试仍失败: {retry_err}"
                                 );
                                 e = retry_err;
+                                if self
+                                    .attempt_queue_state(app_type, provider)
+                                    .await?
+                                    .is_none()
+                                {
+                                    last_error = Some(e);
+                                    last_provider = Some(provider.clone());
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -1428,9 +1523,12 @@ impl RequestForwarder {
         }
 
         if attempted_providers == 0 {
-            // providers 列表非空，但全部被熔断器拒绝（典型：HalfOpen 探测名额被占用）
-            self.record_failed_request("所有供应商暂时不可用（熔断器限制）".to_string())
-                .await;
+            let reason = if skipped_queue_member {
+                "故障转移队列已变更，旧候选不可用"
+            } else {
+                "所有供应商暂时不可用（熔断器限制）"
+            };
+            self.record_failed_request(reason.to_string()).await;
             return Err(ForwardError {
                 error: ProxyError::NoAvailableProvider,
                 provider: None,

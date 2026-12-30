@@ -434,6 +434,18 @@ impl Database {
             )
             .ok();
 
+        if existing.as_ref().is_some_and(|(_, queued, _)| *queued)
+            && (*app_type == AppType::Agy
+                || !crate::proxy::provider_router::provider_supports_failover(app_type, provider))
+        {
+            super::failover::guard_failover_queue_removal(
+                &tx,
+                app_type,
+                &provider.id,
+                Some(provider),
+            )?;
+        }
+
         let is_update = existing.is_some();
         let (is_current, in_failover_queue) = match existing {
             Some((current, queued, stored_meta)) => {
@@ -625,12 +637,14 @@ impl Database {
     }
 
     pub fn delete_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-        conn.execute(
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        super::failover::guard_failover_queue_removal(&tx, app_type, id, None)?;
+        tx.execute(
             "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
             params![id, app_type],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

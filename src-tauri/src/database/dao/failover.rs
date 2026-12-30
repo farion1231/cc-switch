@@ -6,9 +6,24 @@ use crate::app_config::AppType;
 use crate::database::{lock_conn, Database, RecoverPoisoned};
 use crate::error::AppError;
 use crate::provider::Provider;
-use rusqlite::{Connection, OpenFlags};
+use crate::proxy::provider_router::{provider_supports_failover, same_wire_protocol};
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+
+pub(crate) type FailoverQueue = Arc<[Provider]>;
+
+/// Data-version changes can be unrelated writes (including request logs).
+/// Compare the actual ordered queue and routing eligibility, not the DB version.
+pub(crate) fn same_failover_queue(app: &AppType, old: &FailoverQueue, new: &FailoverQueue) -> bool {
+    Arc::ptr_eq(old, new)
+        || (old.len() == new.len()
+            && old.iter().zip(new.iter()).all(|(old, new)| {
+                old.id == new.id
+                    && provider_supports_failover(app, old) == provider_supports_failover(app, new)
+                    && same_wire_protocol(app, old, new)
+            }))
+}
 
 // Use a separate WAL reader so routing never needs the writer mutex to check for commits.
 pub(in crate::database) struct FailoverReader {
@@ -18,7 +33,7 @@ pub(in crate::database) struct FailoverReader {
 
 struct FailoverSnapshot {
     data_version: i64,
-    providers: Vec<Provider>,
+    providers: FailoverQueue,
     current: Option<Provider>,
     pointers: Option<RoutePointers>,
 }
@@ -54,7 +69,7 @@ impl FailoverReader {
         &mut self,
         app_type: &AppType,
         pointers: Option<RoutePointers>,
-    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+    ) -> Result<(Option<Provider>, FailoverQueue), AppError> {
         let data_version = self
             .conn
             .prepare_cached("PRAGMA main.data_version")?
@@ -73,7 +88,7 @@ impl FailoverReader {
             Some(pointers) => pointers.read(&tx, app_type)?,
             None => None,
         };
-        let providers = load_failover_providers(&tx, app_type)?;
+        let providers: FailoverQueue = load_failover_providers(&tx, app_type)?.into();
         tx.commit()?;
         self.queues.insert(
             key.to_owned(),
@@ -95,7 +110,7 @@ impl RecoverPoisoned for FailoverReader {
     }
 }
 
-fn load_failover_providers(
+pub(super) fn load_failover_providers(
     conn: &Connection,
     app_type: &AppType,
 ) -> Result<Vec<Provider>, AppError> {
@@ -104,6 +119,66 @@ fn load_failover_providers(
         .into_readable("故障转移队列")
         .into_values()
         .collect())
+}
+
+/// Reject a mutation only if it would make a usable, enabled queue unusable.
+/// Check against the same transaction as the mutation, including external writers.
+pub(super) fn guard_failover_queue_removal(
+    conn: &Connection,
+    app: &AppType,
+    provider_id: &str,
+    replacement: Option<&Provider>,
+) -> Result<(), AppError> {
+    if !app.spec().local_proxy
+        || !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM proxy_config WHERE app_type = ?1 AND auto_failover_enabled != 0)
+                AND EXISTS(SELECT 1 FROM providers WHERE app_type = ?1 AND id = ?2 AND in_failover_queue = 1)",
+            params![app, provider_id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Ok(());
+    }
+    let route = if *app == AppType::Agy {
+        let mode = crate::mode::current::mode_state(app);
+        let proxy_id = if mode.is_proxy() {
+            mode.proxy_route
+        } else {
+            None
+        };
+        let local_id = crate::mode::current::local_direct_pointer(app);
+        Database::routing_current_on_conn(conn, app, proxy_id.as_deref(), local_id.as_deref())?
+    } else {
+        None
+    };
+    let eligible = |provider: &Provider, route: Option<&Provider>| {
+        provider_supports_failover(app, provider)
+            && route.is_none_or(|route| same_wire_protocol(app, route, provider))
+    };
+    let queue = load_failover_providers(conn, app)?;
+    if !queue
+        .iter()
+        .any(|provider| provider.id == provider_id && eligible(provider, route.as_ref()))
+    {
+        return Ok(());
+    }
+    let new_route = if route.as_ref().is_some_and(|route| route.id == provider_id) {
+        replacement.or(route.as_ref())
+    } else {
+        route.as_ref()
+    };
+    if replacement.is_some_and(|provider| eligible(provider, new_route))
+        || queue
+            .iter()
+            .any(|provider| provider.id != provider_id && eligible(provider, new_route))
+    {
+        return Ok(());
+    }
+    Err(AppError::localized(
+        "failover.queue.last_provider",
+        "自动故障转移已开启。请先加入另一个可用供应商，或关闭自动故障转移。",
+        "Automatic failover is enabled. Add another eligible provider or turn off automatic failover first.",
+    ))
 }
 
 /// 故障转移队列条目（简化版，用于前端展示）
@@ -150,8 +225,11 @@ impl Database {
         Ok(items)
     }
 
-    /// 获取故障转移队列中的供应商（完整 Provider 信息，与队列的排序一致）
-    pub fn get_failover_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
+    /// Full queued provider rows in retry order, from committed storage.
+    pub(crate) fn failover_queue_snapshot(
+        &self,
+        app_type: &AppType,
+    ) -> Result<FailoverQueue, AppError> {
         if let Some(reader) = &self.read_cache.failover_reader {
             return lock_conn!(reader)
                 .get(app_type, None)
@@ -160,7 +238,7 @@ impl Database {
 
         self.read_cache.failover.get_or_load(app_type.as_str(), || {
             let conn = lock_conn!(self.conn);
-            load_failover_providers(&conn, app_type)
+            Ok(load_failover_providers(&conn, app_type)?.into())
         })
     }
 
@@ -169,7 +247,7 @@ impl Database {
         app_type: &AppType,
         proxy_id: Option<String>,
         local_id: Option<String>,
-    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+    ) -> Result<(Option<Provider>, FailoverQueue), AppError> {
         let pointers = RoutePointers { proxy_id, local_id };
         if let Some(reader) = &self.read_cache.failover_reader {
             return lock_conn!(reader).get(app_type, Some(pointers));
@@ -180,7 +258,7 @@ impl Database {
         let current = pointers.read(&tx, app_type)?;
         let queue = load_failover_providers(&tx, app_type)?;
         tx.commit()?;
-        Ok((current, queue))
+        Ok((current, queue.into()))
     }
 
     /// 添加供应商到故障转移队列
@@ -192,12 +270,21 @@ impl Database {
         let conn = lock_conn!(self.conn);
 
         conn.execute(
-            "UPDATE providers SET in_failover_queue = 1 WHERE id = ?1 AND app_type = ?2",
+            "UPDATE providers SET in_failover_queue = 1 WHERE id = ?1 AND app_type = ?2 AND in_failover_queue = 0",
             rusqlite::params![provider_id, app_type],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
         Ok(())
+    }
+
+    pub(crate) fn check_failover_queue_removal(
+        &self,
+        app: &AppType,
+        provider_id: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        guard_failover_queue_removal(&conn, app, provider_id, None)
     }
 
     /// 从故障转移队列中移除供应商
@@ -206,21 +293,18 @@ impl Database {
         app_type: &AppType,
         provider_id: &str,
     ) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-
-        // 1. 从队列中移除
-        conn.execute(
-            "UPDATE providers SET in_failover_queue = 0 WHERE id = ?1 AND app_type = ?2",
-            rusqlite::params![provider_id, app_type],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // 2. 清除该供应商的健康状态（退出队列后不再需要健康监控）
-        conn.execute(
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        guard_failover_queue_removal(&tx, app_type, provider_id, None)?;
+        tx.execute(
+            "UPDATE providers SET in_failover_queue = 0 WHERE id = ?1 AND app_type = ?2 AND in_failover_queue = 1",
+            params![provider_id, app_type],
+        )?;
+        tx.execute(
             "DELETE FROM provider_health WHERE provider_id = ?1 AND app_type = ?2",
-            rusqlite::params![provider_id, app_type],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
+            params![provider_id, app_type],
+        )?;
+        tx.commit()?;
 
         log::info!("已从故障转移队列移除供应商 {provider_id} ({app_type}), 并清除其健康状态");
 
@@ -232,6 +316,50 @@ impl Database {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn enabled_queue_keeps_its_last_provider_on_removal_or_deletion() {
+        let db = Database::memory().unwrap();
+        let app = &AppType::Claude;
+        for id in ["a", "b"] {
+            db.save_provider(
+                app,
+                &Provider::with_id(id.into(), id.into(), json!({}), None),
+            )
+            .unwrap();
+        }
+        let mut official = Provider::with_id("official".into(), "Official".into(), json!({}), None);
+        official.category = Some("official".into());
+        official.in_failover_queue = true;
+        db.save_provider(app, &official).unwrap();
+        db.add_to_failover_queue(app, "a").unwrap();
+        db.set_auto_failover_enabled_sync(app, true).unwrap();
+
+        for result in [
+            db.remove_from_failover_queue(app, "a"),
+            db.delete_provider(app, "a"),
+        ] {
+            assert!(matches!(
+                result,
+                Err(AppError::Localized {
+                    key: "failover.queue.last_provider",
+                    ..
+                })
+            ));
+        }
+        assert!(db
+            .get_failover_queue(app)
+            .unwrap()
+            .iter()
+            .any(|p| p.provider_id == "a"));
+        db.remove_from_failover_queue(app, "official").unwrap();
+        db.add_to_failover_queue(app, "b").unwrap();
+        db.delete_provider(app, "a").unwrap();
+        assert!(!db.provider_exists("a", app).unwrap());
+        db.set_auto_failover_enabled_sync(app, false).unwrap();
+        db.remove_from_failover_queue(app, "b").unwrap();
+        assert!(db.get_failover_queue(app).unwrap().is_empty());
+    }
 
     #[tokio::test]
     #[serial_test::serial]
@@ -379,7 +507,7 @@ mod tests {
             all.keys().map(String::as_str).collect::<Vec<_>>(),
             ["outside", "b", "a"]
         );
-        let queued = db.get_failover_providers(&AppType::Claude).unwrap();
+        let queued = db.failover_queue_snapshot(&AppType::Claude).unwrap();
         let queue = db.get_failover_queue(&AppType::Claude).unwrap();
         assert_eq!(
             queued.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
@@ -390,7 +518,7 @@ mod tests {
         );
         assert_eq!(queued[0].id, "a");
         assert_eq!(queued[1].id, "b");
-        for provider in &queued {
+        for provider in queued.iter() {
             let meta = provider.meta.as_ref().unwrap();
             let url = format!("https://{}.example.com", provider.id);
             assert_eq!(meta.custom_endpoints.len(), 1);

@@ -45,6 +45,7 @@ pub struct RequestContext {
     pub provider: Provider,
     /// 完整的 Provider 列表（用于故障转移）
     providers: Vec<Provider>,
+    failover_queue: Option<crate::database::FailoverQueue>,
     /// 请求开始时的"当前供应商"（用于判断是否需要同步 UI/托盘）
     ///
     /// 这里使用本地 settings 的设备级 current provider。
@@ -137,7 +138,7 @@ impl RequestContext {
                 let providers = if needs_route {
                     crate::mode::current::routing_providers(db, &app, check_stack && !stack_mode)?
                 } else {
-                    (None, Vec::new())
+                    (None, None)
                 };
                 Ok((
                     db.get_rectifier_config().unwrap_or_default(),
@@ -212,8 +213,7 @@ impl RequestContext {
                         .select_providers_from_snapshot(
                             &app_type,
                             current_provider,
-                            queue,
-                            app_config.auto_failover_enabled,
+                            queue.as_deref(),
                         )
                         .await
                         .map_err(|e| match e {
@@ -244,11 +244,19 @@ impl RequestContext {
             }
         };
 
+        // Legacy empty queues and selected official cards follow the current
+        // route only; don't give these requests a queued writeback or retry.
+        let failover_queue = queue.filter(|_| {
+            provider.in_failover_queue
+                && super::provider_router::provider_supports_failover(&app_type, &provider)
+        });
+        app_config.auto_failover_enabled = failover_queue.is_some();
         Ok(Self {
             start_time,
             app_config,
             provider,
             providers,
+            failover_queue,
             current_provider_id,
             route_revision,
             request_model,
@@ -340,6 +348,7 @@ impl RequestContext {
         )
         .stack_request(self.is_stack)
         .failover_chain(self.app_config.auto_failover_enabled)
+        .failover_queue(self.failover_queue.clone())
         .route_revision(self.route_revision)
         .privacy_filter(self.privacy_filter_config.clone())
         .copilot_auto_sessions(state.copilot_auto_sessions.clone())

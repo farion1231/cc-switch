@@ -2069,6 +2069,7 @@ pub async fn record_failover_route(
     app: &AppType,
     provider_id: &str,
     route_revision: u64,
+    queue: &crate::database::FailoverQueue,
 ) -> Result<bool, String> {
     let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let mode = current::mode_state(app);
@@ -2091,8 +2092,12 @@ pub async fn record_failover_route(
     {
         return Ok(false);
     }
-    let Some(target) = provider(state, app, provider_id)? else {
-        return Err(format!("供应商不存在: {provider_id}"));
+    let live = state.db.failover_queue_snapshot(app)?;
+    if !crate::database::same_failover_queue(app, queue, &live) {
+        return Ok(false);
+    }
+    let Some(target) = live.iter().find(|target| target.id == provider_id) else {
+        return Ok(false);
     };
     commit_state(
         state,
@@ -2105,7 +2110,7 @@ pub async fn record_failover_route(
             ..PendingTarget::default()
         },
     )?;
-    state.proxy_service.set_active_target(app, &target).await;
+    state.proxy_service.set_active_target(app, target).await;
     Ok(true)
 }
 
