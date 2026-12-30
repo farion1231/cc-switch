@@ -2400,17 +2400,11 @@ fn initialize_common_config_snippets(state: &store::AppState) {
 // 迁移错误对话框辅助函数
 // ============================================================
 
-/// 检测是否为中文环境
+/// 启动弹窗用中文还是英文：跟界面语言走，没设过时按系统区域。
+/// 设置不在数据库里，数据库打不开时也读得到。不能看 `LANG`：从访达、程序坞或
+/// Windows 桌面启动时通常没有它，中文用户会看到英文弹窗。
 fn is_chinese_locale() -> bool {
-    std::env::var("LANG")
-        .or_else(|_| std::env::var("LC_ALL"))
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .map(|lang| {
-            lang.split(['-', '_', '.', '@'])
-                .next()
-                .is_some_and(|language| language.eq_ignore_ascii_case("zh"))
-        })
-        .unwrap_or(false)
+    crate::tray::tray_language().starts_with("zh")
 }
 
 /// 显示迁移错误对话框
@@ -2892,6 +2886,23 @@ mod tests {
         redact_url_origin_for_log, runtime_log_level_allows, window_state_unreliable,
         ExitRequestAction,
     };
+
+    #[test]
+    #[serial_test::serial]
+    fn startup_dialogs_follow_the_saved_language_not_lang() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("LANG", "en_US.UTF-8");
+        let prev = crate::settings::get_settings();
+        for (language, chinese) in [("zh", true), ("zh-TW", true), ("en", false), ("ja", false)] {
+            let mut next = prev.clone();
+            next.language = Some(language.into());
+            crate::settings::update_settings(next).unwrap();
+            assert_eq!(super::is_chinese_locale(), chinese, "{language}");
+        }
+        crate::settings::update_settings(prev).unwrap();
+    }
 
     #[test]
     fn hidden_main_window_state_is_not_saved() {
