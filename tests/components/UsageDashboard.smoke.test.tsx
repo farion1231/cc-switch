@@ -1,5 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
@@ -144,6 +152,73 @@ describe("UsageDashboard (smoke)", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("keeps the daily total but replaces empty hourly buckets for a rolled-up day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 30, 12));
+    const client = createTestQueryClient();
+    const start = new Date(2026, 10, 20).getTime() / 1000;
+    const hours = Array.from({ length: 24 }, (_, i) => ({
+      date: new Date((start + i * 3600) * 1000).toISOString(),
+      requestCount: 0,
+      totalCost: "0",
+      totalTokens: 0,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCacheCreationTokens: 0,
+      totalCacheReadTokens: 0,
+    }));
+    usageApiMock.getUsageSummaryByApp.mockResolvedValue([
+      { appType: "claude", summary: { ...summary, totalRequests: 2 } },
+    ]);
+    usageApiMock.getUsageTrends.mockResolvedValue(hours);
+    render(
+      <QueryClientProvider client={client}>
+        <UsageDashboard sessionAutoSyncEnabled={false} />
+      </QueryClientProvider>,
+    );
+
+    const notice = "usage.heatmap.archivedTitle";
+    const total = { name: "usage.totalRequests 2" };
+    expect(await screen.findByRole("button", total)).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    usageApiMock.getUsageSummaryByApp.mockClear();
+    fireEvent.click(screen.getByTitle(/^usage\.timeRange:/));
+    const date = document.querySelector('input[type="date"]')!;
+    fireEvent.change(date, { target: { value: "2026-11-20" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(usageApiMock.getUsageSummaryByApp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", total)).toBeInTheDocument();
+    expect(
+      screen.queryByText("usage.heatmap.archivedBody"),
+    ).not.toBeInTheDocument();
+
+    // 同一天，应用筛选后没有用量，不应拿其他应用的汇总来判断归档。
+    fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+    await waitFor(() =>
+      expect(screen.queryByText(notice)).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: "usage.totalRequests —" }),
+    ).toBeInTheDocument();
+
+    // 历史数据重新导入后仍有小时明细，不能只根据日期隐藏图表。
+    let resolveTrends!: (data: typeof hours) => void;
+    usageApiMock.getUsageTrends.mockReturnValueOnce(
+      new Promise<typeof hours>((resolve) => {
+        resolveTrends = resolve;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(await screen.findByRole("button", total)).toBeInTheDocument();
+    // 等待新数据时，不能拿上一应用的占位零值判定归档。
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    resolveTrends([{ ...hours[0], requestCount: 2 }]);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(screen.getByText("usage.trend.titleMetric")).toBeInTheDocument();
   });
 
   it("scans session logs on open and shows imported usage via the backend event", async () => {

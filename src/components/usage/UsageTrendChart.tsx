@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { useUsageTrends } from "@/lib/query/usage";
+import { Notice } from "@/components/ui/notice";
 import { Loader2 } from "lucide-react";
 import {
   fmtInt,
@@ -34,6 +35,8 @@ interface UsageTrendChartProps {
   providerName?: string;
   model?: string;
   refreshIntervalMs: number;
+  /** 保留期外的单日，在当前筛选范围内有用量汇总。 */
+  hasArchivedSummary?: boolean;
   /** 嵌在热力图折叠抽屉里时收紧外边距，避免与外层卡片留白叠加 */
   embedded?: boolean;
 }
@@ -288,6 +291,7 @@ export function UsageTrendChart({
   providerName,
   model,
   refreshIntervalMs,
+  hasArchivedSummary = false,
   embedded = false,
 }: UsageTrendChartProps) {
   const { t, i18n } = useTranslation();
@@ -296,7 +300,11 @@ export function UsageTrendChart({
   const { data: settings } = useSettingsQuery();
   const chartType = resolveTrendChartType(settings?.usageDisplay);
   const { startDate, endDate } = resolveUsageRange(range);
-  const { data: trends, isLoading } = useUsageTrends(
+  const {
+    data: trends,
+    isLoading,
+    isPlaceholderData,
+  } = useUsageTrends(
     range,
     { appType, providerName, model },
     {
@@ -306,6 +314,14 @@ export function UsageTrendChart({
 
   const durationSeconds = Math.max(endDate - startDate, 0);
   const isHourly = durationSeconds <= 24 * 60 * 60;
+  // 小时查询只读明细，归档后会补出整天的零值。不能用切换筛选时的上一份数据判断。
+  const dailyOnly =
+    hasArchivedSummary &&
+    isHourly &&
+    !isPlaceholderData &&
+    trends !== undefined &&
+    trends.length > 0 &&
+    trends.every((point) => point.requestCount === 0);
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const dateLocale = getLocaleFromLanguage(language);
   const tokenTickFormatter = useMemo(
@@ -402,11 +418,16 @@ export function UsageTrendChart({
         })}
       </h2>
 
-      <div ref={chartBoxRef} className="mt-1 h-[132px] w-full">
+      <div
+        ref={chartBoxRef}
+        className={dailyOnly ? "mb-1.5 mt-1 w-full" : "mt-1 h-[132px] w-full"}
+      >
         {isLoading ? (
           <div className="flex h-full items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-fg-3" />
           </div>
+        ) : dailyOnly ? (
+          <Notice title={t("usage.heatmap.archivedTitle")} />
         ) : (
           <Chart
             width={chartWidth}

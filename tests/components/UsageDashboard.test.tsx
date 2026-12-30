@@ -85,7 +85,8 @@ vi.mock("@/components/usage/UsageTrendChart", () => ({
   UsageTrendChart: () => <div data-testid="usage-trend" />,
 }));
 
-vi.mock("@/components/usage/UsageHeatmap", () => ({
+vi.mock("@/components/usage/UsageHeatmap", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/usage/UsageHeatmap")>()),
   UsageHeatmap: () => <div data-testid="usage-heatmap" />,
 }));
 

@@ -50,6 +50,7 @@ import {
   useProviderStats,
   useRequestLogs,
   useSessionUsageLastSync,
+  useUsageSummaryByApp,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
@@ -73,7 +74,7 @@ import { RequestLogColumnsMenu } from "./RequestLogColumnsMenu";
 import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
-import { UsageHeatmap } from "./UsageHeatmap";
+import { isSingleDayArchived, UsageHeatmap } from "./UsageHeatmap";
 import { UsageExportDialog } from "./UsageExportDialog";
 import {
   LOG_PAGE_SIZES,
@@ -810,6 +811,28 @@ export function UsageDashboard({
   // ── 明细面板 ─────────────────────────────────────────────────────────
   const scopedAppType = appType === "all" ? undefined : appType;
 
+  // 复用指标条的查询。保留期外的日期也可能没有用量，或仍有未归档的明细。
+  const archivedDay =
+    range.preset === "custom" &&
+    !range.liveEndTime &&
+    isSingleDayArchived({
+      start: new Date(resolvedRange.startDate * 1000),
+      end: new Date(resolvedRange.endDate * 1000),
+    });
+  const dailySummary = useUsageSummaryByApp(
+    range,
+    { providerName, model },
+    { ...refetch, enabled: archivedDay },
+  );
+  const hasArchivedSummary =
+    archivedDay &&
+    !dailySummary.isPlaceholderData &&
+    dailySummary.data?.some(
+      (row) =>
+        (!scopedAppType || row.appType === scopedAppType) &&
+        row.summary.totalRequests > 0,
+    );
+
   // 页签上的计数：和各表格同样的查询参数，react-query 会合并成一次请求。
   // 三个页签都查（只查当前页签时，没点过的页签一直没有数字）；换筛选时沿用上一份
   // 数据直到新数到达，三个数字原地更新，不会先整体消失再冒出来把页签栏挤得抖一下
@@ -1004,6 +1027,7 @@ export function UsageDashboard({
         <UsageTrendChart
           range={range}
           metric={metric}
+          hasArchivedSummary={hasArchivedSummary}
           appType={appType}
           providerName={providerName}
           model={model}
