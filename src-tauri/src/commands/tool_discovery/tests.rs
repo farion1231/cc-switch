@@ -2130,6 +2130,7 @@ mod anchored_upgrade {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
+    #[serial_test::serial]
     fn apply_login_shell_vars_fills_missing_without_clobbering_process_env() {
         let existing_home = std::env::var("HOME").expect("HOME should be set on Unix");
         let vars = vec![
@@ -2151,6 +2152,50 @@ mod anchored_upgrade {
             String::from_utf8_lossy(&out.stdout),
             format!("/Users/me/.vite-plus|{existing_home}")
         );
+
+        // 进程环境已设置 NPM_CONFIG_PREFIX 时，不应再注入登录 shell 的 npm_config_prefix。
+        {
+            let _env = crate::test_support::EnvVars::new()
+                .remove("npm_config_prefix")
+                .set("NPM_CONFIG_PREFIX", "/session/prefix");
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "printf '%s|%s' \"${npm_config_prefix-<unset>}\" \"$NPM_CONFIG_PREFIX\"",
+            ]);
+            apply_login_shell_vars(
+                &mut cmd,
+                &[("npm_config_prefix".to_string(), "/login/prefix".to_string())],
+            );
+            let out = cmd.output().expect("sh should run");
+            assert!(out.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "<unset>|/session/prefix"
+            );
+        }
+
+        // 反向亦然：进程环境已设置 npm_config_prefix 时，不应再注入 NPM_CONFIG_PREFIX。
+        {
+            let _env = crate::test_support::EnvVars::new()
+                .remove("NPM_CONFIG_PREFIX")
+                .set("npm_config_prefix", "/session/lower");
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "printf '%s|%s' \"$npm_config_prefix\" \"${NPM_CONFIG_PREFIX-<unset>}\"",
+            ]);
+            apply_login_shell_vars(
+                &mut cmd,
+                &[("NPM_CONFIG_PREFIX".to_string(), "/login/upper".to_string())],
+            );
+            let out = cmd.output().expect("sh should run");
+            assert!(out.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "/session/lower|<unset>"
+            );
+        }
     }
 
     #[test]
@@ -2375,6 +2420,13 @@ fn mise_shim_target_does_not_cache_nonzero_exit() {
     std::os::unix::fs::symlink(&mise, &shim).expect("shim symlink should be created");
     let shim_real = std::fs::canonicalize(&shim).expect("shim should canonicalize");
 
+    struct CacheGuard;
+    impl Drop for CacheGuard {
+        fn drop(&mut self) {
+            clear_tool_probe_caches();
+        }
+    }
+    let _cache_guard = CacheGuard;
     clear_tool_probe_caches();
     assert_eq!(mise_shim_target("claude", &shim, &shim_real, None), None);
 
@@ -2383,7 +2435,6 @@ fn mise_shim_target_does_not_cache_nonzero_exit() {
         mise_shim_target("claude", &shim, &shim_real, None),
         Some(target)
     );
-    clear_tool_probe_caches();
 }
 
 #[test]

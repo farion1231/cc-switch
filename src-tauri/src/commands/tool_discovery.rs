@@ -2861,7 +2861,15 @@ fn parse_login_shell_env_output(raw: &[u8]) -> Option<LoginShellEnv> {
 /// 显式设置的会话覆盖；调用方再通过 `apply_extra_env` 覆盖应用配置目录等强约束变量。
 #[cfg(not(target_os = "windows"))]
 pub(super) fn apply_login_shell_vars(cmd: &mut std::process::Command, vars: &[(String, String)]) {
+    // npm 对 npm_config_* 大小写不敏感；进程环境已设任意一种写法时，跳过登录 shell 的另一种写法。
+    let has_process_npm_prefix = std::env::var_os("npm_config_prefix").is_some()
+        || std::env::var_os("NPM_CONFIG_PREFIX").is_some();
     for (key, value) in vars {
+        if has_process_npm_prefix
+            && matches!(key.as_str(), "npm_config_prefix" | "NPM_CONFIG_PREFIX")
+        {
+            continue;
+        }
         if std::env::var_os(key).is_none() {
             cmd.env(key, value);
         }

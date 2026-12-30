@@ -1445,18 +1445,22 @@ fn manager_executable_for_query(query: &str) -> Option<&'static str> {
     }
 }
 
-fn manager_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
-    if let Some(value) = std::env::var_os(name) {
-        let s = value.to_string_lossy();
-        let trimmed = s.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
+fn process_env_var(name: &str) -> Option<String> {
+    let value = std::env::var_os(name)?;
+    let s = value.to_string_lossy();
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn login_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
     vars.iter()
         .find(|(k, _)| k == name)
         .map(|(_, v)| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+fn manager_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
+    process_env_var(name).or_else(|| login_env_var(vars, name))
 }
 
 /// 优先从进程环境或登录 shell 快照环境变量解析包管理器全局目录，避免为已有显式配置的
@@ -1468,8 +1472,12 @@ fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBu
         "bun-bin" => {
             manager_env_var(vars, "BUN_INSTALL").map(|root| PathBuf::from(root).join("bin"))
         }
-        "npm-prefix" => manager_env_var(vars, "npm_config_prefix")
-            .or_else(|| manager_env_var(vars, "NPM_CONFIG_PREFIX"))
+        // npm 对 npm_config_* 大小写不敏感：先完整检查进程环境的两种写法，
+        // 避免会话显式覆盖的 NPM_CONFIG_PREFIX 被登录 shell 的 npm_config_prefix 倒置覆盖。
+        "npm-prefix" => process_env_var("npm_config_prefix")
+            .or_else(|| process_env_var("NPM_CONFIG_PREFIX"))
+            .or_else(|| login_env_var(vars, "npm_config_prefix"))
+            .or_else(|| login_env_var(vars, "NPM_CONFIG_PREFIX"))
             .map(|prefix| {
                 #[cfg(not(target_os = "windows"))]
                 {
@@ -3735,6 +3743,38 @@ mod tests {
         assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_prefix));
         assert_eq!(manager_dir_from_env("yarn-dir", &vars), Some(yarn));
         assert_eq!(manager_dir_from_env("yarn-bin", &vars), None);
+
+        // 进程环境任一大小写写法都应优先于登录 shell 快照中的另一种写法。
+        let session_prefix = dir.path().join("session-npm");
+        let session_bin = session_prefix.join("bin");
+        std::fs::create_dir_all(&session_bin).unwrap();
+        #[cfg(not(target_os = "windows"))]
+        let expected_session = session_bin;
+        #[cfg(target_os = "windows")]
+        let expected_session = session_prefix.clone();
+
+        unsafe { std::env::set_var("NPM_CONFIG_PREFIX", &session_prefix) };
+        let lower_login_vars = vec![(
+            "npm_config_prefix".to_string(),
+            npm_prefix.to_string_lossy().into_owned(),
+        )];
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &lower_login_vars),
+            Some(expected_session.clone())
+        );
+
+        unsafe {
+            std::env::remove_var("NPM_CONFIG_PREFIX");
+            std::env::set_var("npm_config_prefix", &session_prefix);
+        }
+        let upper_login_vars = vec![(
+            "NPM_CONFIG_PREFIX".to_string(),
+            npm_prefix.to_string_lossy().into_owned(),
+        )];
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &upper_login_vars),
+            Some(expected_session)
+        );
     }
 
     #[cfg(unix)]
