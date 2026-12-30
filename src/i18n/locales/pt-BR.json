@@ -621,7 +621,7 @@
           "addRule": "Adicionar regra",
           "addFirstRule": "Adicionar primeira regra",
           "resetAllBuiltin": "Restaurar todos os padrões",
-          "customHint": "Regras personalizadas têm prioridade sobre as regras integradas quando há correspondências sobrepostas. Deixe o marcador vazio para usar o marcador localizado padrão. Adicionar o nome de um projeto ou pasta como palavra-chave também censura caminhos de diretórios de trabalho nos prompts de sistema (por exemplo, /Users/me/[REDACTED]/src), o que pode afetar a busca de arquivos.",
+          "customHint": "Regras personalizadas têm prioridade sobre as regras integradas quando há correspondências sobrepostas. Deixe o marcador vazio para usar o marcador localizado padrão ou coloque marcadores personalizados entre colchetes, como [NAME]. Adicionar o nome de um projeto ou pasta como palavra-chave também censura caminhos de diretórios de trabalho nos prompts de sistema (por exemplo, /Users/me/[REDACTED]/src), o que pode afetar a busca de arquivos.",
           "emptyTitle": "Nenhuma regra personalizada ainda",
           "emptyDescription": "Adicione palavras-chave literais para nomes de projetos sensíveis ou expressões regulares para formatos de tokens internos.",
           "toggleCustomRule": "Ativar regra personalizada {{name}}",
