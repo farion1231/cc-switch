@@ -25,7 +25,9 @@ interface PricingEditModalProps {
   onClose: () => void;
 }
 
-const PRICE_INPUT_STEP = "0.0001";
+// 目录导入的价格最多 6 位小数；步长写死成 4 位时浏览器会拦下整张表单，不能保存。
+// 数值由 handleSubmit 校验。
+const PRICE_INPUT_STEP = "any";
 
 export function PricingEditModal({
   open,

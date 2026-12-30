@@ -574,7 +574,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-input-cost-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.input ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -599,7 +599,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-output-cost-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.output ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -624,7 +624,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-cache-read-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.cacheRead ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -649,7 +649,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-cache-write-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.cacheWrite ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
