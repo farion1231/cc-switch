@@ -174,11 +174,12 @@ impl Database {
         // cannot be re-imported if an archived session file is touched later.
         // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
         // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
+        // OpenCode 会话里有一条被中断的消息，游标就不推进、每次整段重读，同样靠收据挡住（#7674）。
         conn.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
              SELECT data_source, request_id, request_id, 1
              FROM proxy_request_logs
-             WHERE created_at < ?1 AND data_source IN ('gemini_session', 'grok_session')",
+             WHERE created_at < ?1 AND data_source IN ('gemini_session', 'grok_session', 'opencode_session')",
             [cutoff],
         )
         .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
