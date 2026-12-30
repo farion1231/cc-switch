@@ -9069,7 +9069,7 @@ mod tests {
         let path_b = dir_b.path().join(INDEX_FILE);
         let slot = Mutex::new(None);
         // 打开目录 A，使 slot 非空
-        let _ = with_index_access(&slot, &path_a, || true, APP_ACCESS, |_| Ok(())).unwrap();
+        with_index_access(&slot, &path_a, || true, APP_ACCESS, |_| Ok(())).unwrap();
         // 在目录 B 放一个旧格式索引（v4）
         {
             let conn = Connection::open(&path_b).unwrap();

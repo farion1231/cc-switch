@@ -2690,7 +2690,7 @@ mod tests {
             { "type": "tool_result", "tool_use_id": "t1", "content": [{ "type": "text", "text": "private tool stdout" }] },
             { "type": "text", "text": "real follow-up question" },
         ]));
-        write_records(&path, &[mixed.clone()]);
+        write_records(&path, &[mixed]);
         let meta = parse_session(&path).unwrap();
         assert_eq!(meta.title.as_deref(), Some("real follow-up question"));
         assert_eq!(meta.summary.as_deref(), Some("real follow-up question"));
