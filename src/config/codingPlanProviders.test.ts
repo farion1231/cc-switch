@@ -168,6 +168,7 @@ describe("extractBaseUrlForUsageDetection", () => {
 });
 
 type TestProvider = {
+  providerKey?: string;
   settingsConfig?: Record<string, any>;
   meta?: Record<string, any>;
 };
@@ -281,6 +282,31 @@ describe("injectCodingPlanUsageScript", () => {
         },
       }).meta?.usage_script,
     ).toBeUndefined();
+  });
+
+  it("only enables DSH catalog plans with an API key or key reference", () => {
+    const plan = (apiKey: string, apiKeyEnv?: string, providerKey = "zai") =>
+      inject("dsh", {
+        providerKey,
+        settingsConfig: {
+          kind: "dsh-catalog",
+          profile: {
+            baseURL: "https://api.z.ai/api/coding/paas/v4",
+            apiKeyEnv,
+          },
+          options: { apiKey },
+        },
+      }).meta?.usage_script;
+    expect(plan("fixture")).toMatchObject({
+      enabled: true,
+      codingPlanProvider: "zhipu",
+    });
+    expect(plan("", "ZAI_KEY")?.enabled).toBe(true);
+    expect(plan(" ")).toMatchObject({
+      enabled: false,
+      codingPlanProvider: "zhipu",
+    });
+    expect(plan("", "ZAI_KEY", "openai-codex")?.enabled).toBe(false);
   });
 
   it("injects every coding plan for non-claude apps", () => {

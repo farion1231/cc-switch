@@ -182,9 +182,14 @@ export function extractBaseUrlForUsageDetection(
           ? extractGrokBuildBaseUrl(settingsConfig.config)
           : null;
       break;
+    case "dsh":
+      raw =
+        settingsConfig.kind === "dsh-catalog"
+          ? settingsConfig.profile?.baseURL
+          : settingsConfig.options?.baseURL;
+      break;
     case "opencode":
     case "mcode":
-    case "dsh":
     case "zcode":
       raw = settingsConfig.options?.baseURL;
       break;
@@ -206,6 +211,28 @@ export function extractBaseUrlForUsageDetection(
   return typeof raw === "string" ? raw : null;
 }
 
+export type UsageProvider = {
+  providerKey?: string;
+  settingsConfig?: Record<string, any>;
+  meta?: Record<string, any>;
+};
+
+export function canEnableUsageQuery(
+  appId: string,
+  provider: UsageProvider,
+): boolean {
+  const config = provider.settingsConfig;
+  if (appId !== "dsh" || config?.kind !== "dsh-catalog") return true;
+
+  // DSH writes a new key reference on save. OAuth grants cannot supply an API key.
+  return (
+    provider.providerKey !== "openai-codex" &&
+    [config.profile?.apiKeyEnv, config.options?.apiKey].some(
+      (key) => typeof key === "string" && key.trim(),
+    )
+  );
+}
+
 /**
  * 新建供应商时，若 base_url 命中 Coding Plan 路由表，自动把
  * `meta.usage_script` 标记为 token_plan 并启用。
@@ -217,12 +244,10 @@ export function extractBaseUrlForUsageDetection(
  *   其他 app 的推理地址未验证能返回额度
  * - code 置空：Rust 端走专用 `coding_plan::get_coding_plan_quota`，不执行 JS 脚本
  */
-export function injectCodingPlanUsageScript<
-  T extends {
-    settingsConfig?: Record<string, any>;
-    meta?: Record<string, any>;
-  },
->(appId: string, provider: T): T {
+export function injectCodingPlanUsageScript<T extends UsageProvider>(
+  appId: string,
+  provider: T,
+): T {
   if (provider.meta?.usage_script) return provider;
 
   const baseUrl = extractBaseUrlForUsageDetection(
@@ -238,7 +263,9 @@ export function injectCodingPlanUsageScript<
     meta: {
       ...(provider.meta ?? {}),
       usage_script: createUsageScript({
-        enabled: codingPlanEnabledByDefault(codingPlanProvider),
+        enabled:
+          canEnableUsageQuery(appId, provider) &&
+          codingPlanEnabledByDefault(codingPlanProvider),
         templateType: TEMPLATE_TYPES.TOKEN_PLAN,
         codingPlanProvider,
       }),

@@ -51,6 +51,29 @@ describe("detectBalanceProvider (88API)", () => {
 });
 
 describe("injectBalanceUsageScript", () => {
+  it("only enables 88API for DSH catalog entries with API credentials", () => {
+    const balance = (
+      apiKey: string,
+      apiKeyEnv?: string,
+      providerKey = "openai",
+    ): TestProvider =>
+      injectBalanceUsageScript("dsh", {
+        providerKey,
+        settingsConfig: {
+          kind: "dsh-catalog",
+          profile: { baseURL: "https://api.88api.ai/v1", apiKeyEnv },
+          options: { apiKey },
+        },
+      });
+
+    expectBalanceEnabled(balance("fixture"));
+    expectBalanceEnabled(balance("", "API_KEY"));
+    expect(balance(" ").meta?.usage_script?.enabled).toBe(false);
+    expect(
+      balance("", "API_KEY", "openai-codex").meta?.usage_script?.enabled,
+    ).toBe(false);
+  });
+
   it("enables the balance query when the 88API preset is added to Claude Code", () => {
     const preset = providerPresets.find((p) => p.name === "88API");
     expect(preset).toBeDefined();

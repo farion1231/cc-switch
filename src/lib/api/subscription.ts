@@ -47,6 +47,7 @@ export const subscriptionApi = {
     codingPlanProvider?: string,
     teamOrganizationId?: string,
     teamProjectId?: string,
+    dshProviderId?: string,
   ): Promise<SubscriptionQuota> =>
     invoke("get_coding_plan_quota", {
       baseUrl,
@@ -56,10 +57,12 @@ export const subscriptionApi = {
       codingPlanProvider,
       teamOrganizationId,
       teamProjectId,
+      dshProviderId,
     }),
   getBalance: (
     baseUrl: string,
     apiKey: string,
+    dshProviderId?: string,
   ): Promise<import("@/types").UsageResult> =>
-    invoke("get_balance", { baseUrl, apiKey }),
+    invoke("get_balance", { baseUrl, apiKey, dshProviderId }),
 };
