@@ -594,7 +594,7 @@ export function UsageDashboard({
   const headerActions = (
     <div
       data-tour="usage-actions"
-      className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-control border border-border-strong bg-surface"
+      className="flex h-control shrink-0 items-stretch overflow-hidden rounded-control border border-border-strong bg-surface"
     >
       <HoverTip
         content={
@@ -605,16 +605,17 @@ export function UsageDashboard({
       >
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 whitespace-nowrap pe-3 ps-2.5 text-body font-medium tabular-nums text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:text-fg-2"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap pe-3 ps-2.5 text-body font-medium tabular-nums text-fg-1 transition-[background-color,color,opacity,scale] hover:bg-subtle active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
           disabled={syncingSession}
           onClick={() => void runManualSessionSync()}
         >
           <RefreshCw
             aria-hidden="true"
             className={cn(
-              "h-3.5 w-3.5 text-fg-2",
+              "h-4 w-4",
               syncingSession && "motion-safe:animate-spin",
             )}
+            strokeWidth={2}
           />
           {syncButtonLabel}
         </button>
@@ -624,10 +625,10 @@ export function UsageDashboard({
           type="button"
           aria-label={t("usage.settings.title")}
           aria-haspopup="dialog"
-          className="inline-flex w-8 items-center justify-center border-s border-border text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex w-control items-center justify-center border-s border-border text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => setSettingsOpen(true)}
         >
-          <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />
+          <Settings2 aria-hidden="true" className="h-4 w-4" />
         </button>
       </HoverTip>
     </div>
@@ -1033,7 +1034,14 @@ export function UsageDashboard({
           disabled={syncingSession}
           onClick={() => void runManualSessionSync()}
         >
-          {syncingSession && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <RefreshCw
+            aria-hidden="true"
+            className={cn(
+              "h-4 w-4",
+              syncingSession && "motion-safe:animate-spin",
+            )}
+            strokeWidth={2}
+          />
           {t("usage.sessionSync.syncNow")}
         </Button>
         <Button

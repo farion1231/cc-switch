@@ -343,7 +343,12 @@ export function UsageDisplaySection({
                     disabled={rateFetching}
                   >
                     <RefreshCw
-                      className={cn("size-3.5", rateFetching && "animate-spin")}
+                      aria-hidden="true"
+                      className={cn(
+                        "h-4 w-4",
+                        rateFetching && "motion-safe:animate-spin",
+                      )}
+                      strokeWidth={2}
                     />
                     {t("usage.display.rateRefresh")}
                   </Button>

@@ -20,6 +20,7 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
+  RefreshCw,
 } from "lucide-react";
 import { useSessionSearch } from "@/hooks/useSessionSearch";
 import {
@@ -172,7 +173,7 @@ export function SessionManagerPage({
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data, dataUpdatedAt, isSuccess, isLoading, refetch } =
+  const { data, dataUpdatedAt, isSuccess, isLoading, isFetching, refetch } =
     useSessionsQuery();
   const sessions = useMemo(() => data ?? [], [data]);
   const { data: settings } = useSettingsQuery();
@@ -1186,86 +1187,105 @@ export function SessionManagerPage({
             </HelpTip>
           }
           actions={
-            <DropdownMenu>
-              <HoverTip content={t("common.more", { defaultValue: "更多" })}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="quiet"
-                    size="icon-compact"
-                    className="h-8 w-8"
-                    aria-label={t("sessionManager.moreActions", {
-                      defaultValue: "会话的更多操作",
-                    })}
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </HoverTip>
-              <DropdownMenuContent
-                align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
+            <div className="inline-flex items-center gap-1.5">
+              <HoverTip
+                content={t("sessionManager.refreshList", {
+                  defaultValue: "刷新列表",
+                })}
               >
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => void refreshList()}
-                >
-                  {t("sessionManager.refreshList", {
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="icon"
+                  disabled={isFetching}
+                  aria-label={t("sessionManager.refreshList", {
                     defaultValue: "刷新列表",
                   })}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => {
-                    enterSelection();
-                    focusSoon(["session-search"]);
-                  }}
+                  onClick={() => void refreshList()}
                 >
-                  {t("sessionManager.selectMany", {
-                    defaultValue: "选择多个…",
-                  })}
-                </DropdownMenuItem>
-                {onOpenTerminalSettings && (
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={cn(
+                      "h-4 w-4",
+                      isFetching && "motion-safe:animate-spin",
+                    )}
+                    strokeWidth={2}
+                  />
+                </Button>
+              </HoverTip>
+              <DropdownMenu>
+                <HoverTip content={t("common.more", { defaultValue: "更多" })}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="quiet"
+                      size="icon-compact"
+                      className="h-8 w-8"
+                      aria-label={t("sessionManager.moreActions", {
+                        defaultValue: "会话的更多操作",
+                      })}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </HoverTip>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-[196px] rounded-panel p-1 shadow-v7-md"
+                >
                   <DropdownMenuItem
                     className={sessionMenuItemClass}
-                    onSelect={onOpenTerminalSettings}
+                    onSelect={() => {
+                      enterSelection();
+                      focusSoon(["session-search"]);
+                    }}
                   >
-                    {t("sessionManager.preferredTerminal", {
-                      defaultValue: "首选终端…",
+                    {t("sessionManager.selectMany", {
+                      defaultValue: "选择多个…",
                     })}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  role="menuitemcheckbox"
-                  aria-checked={contentSearchEnabled}
-                  disabled={isTogglingContentSearch || !settings}
-                  className={sessionMenuItemClass}
-                  onSelect={() => toggleContentSearch(!contentSearchEnabled)}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {t("sessionManager.contentSearchToggle", {
-                      defaultValue: "搜索消息正文",
+                  {onOpenTerminalSettings && (
+                    <DropdownMenuItem
+                      className={sessionMenuItemClass}
+                      onSelect={onOpenTerminalSettings}
+                    >
+                      {t("sessionManager.preferredTerminal", {
+                        defaultValue: "首选终端…",
+                      })}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    role="menuitemcheckbox"
+                    aria-checked={contentSearchEnabled}
+                    disabled={isTogglingContentSearch || !settings}
+                    className={sessionMenuItemClass}
+                    onSelect={() => toggleContentSearch(!contentSearchEnabled)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("sessionManager.contentSearchToggle", {
+                        defaultValue: "搜索消息正文",
+                      })}
+                    </span>
+                    <Check
+                      aria-hidden="true"
+                      strokeWidth={1.5}
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0",
+                        !contentSearchEnabled && "invisible",
+                      )}
+                    />
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={sessionMenuItemClass}
+                    onSelect={() => setWhereOpen(true)}
+                  >
+                    {t("sessionManager.whereMenu", {
+                      defaultValue: "会话记录在哪里…",
                     })}
-                  </span>
-                  <Check
-                    aria-hidden="true"
-                    strokeWidth={1.5}
-                    className={cn(
-                      "h-3.5 w-3.5 shrink-0",
-                      !contentSearchEnabled && "invisible",
-                    )}
-                  />
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => setWhereOpen(true)}
-                >
-                  {t("sessionManager.whereMenu", {
-                    defaultValue: "会话记录在哪里…",
-                  })}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           }
         />
       )}
