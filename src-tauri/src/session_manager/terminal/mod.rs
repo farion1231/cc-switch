@@ -581,9 +581,19 @@ pub(crate) fn shell_escape(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
+/// PowerShell also ends a single-quoted string at the typographic quotes U+2018..U+201B, so a
+/// directory named `Taylor’s project` needs those doubled as well.
 #[cfg(target_os = "windows")]
 pub(crate) fn shell_escape(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+    let mut quoted = String::from("'");
+    for ch in value.chars() {
+        if matches!(ch, '\'' | '\u{2018}'..='\u{201B}') {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -835,5 +845,6 @@ mod windows_tests {
     fn quotes_unicode_paths_and_embedded_apostrophes_for_powershell() {
         assert_eq!(shell_escape(r"C:\项目\it's"), r"'C:\项目\it''s'");
         assert_eq!(shell_escape("$(calc); &"), "'$(calc); &'");
+        assert_eq!(shell_escape("a’; calc; ‘b"), "'a’’; calc; ‘‘b'");
     }
 }
