@@ -9,6 +9,7 @@ import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOffici
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
 import { StepcodeAccountSection } from "@/components/providers/forms/StepcodeAccountSection";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
+import { OpencodeAccountLogin } from "@/components/providers/OpencodeAccount";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
@@ -78,6 +79,7 @@ const AUTH_CARD_RENDERERS: Record<
   grokbuild_desktop_account: (helpSide) => (
     <GrokBuildDesktopAccountSection helpSide={helpSide} />
   ),
+  opencode_oauth: (helpSide) => <OpencodeAccountLogin helpSide={helpSide} />,
   kimi_oauth: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
   dsh_account: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
   agy_oauth: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,

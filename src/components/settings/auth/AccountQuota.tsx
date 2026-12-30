@@ -55,6 +55,7 @@ import {
   useCodebuddyAccountQuota,
   useClaudeAccountQuota,
   useKimiAccountQuota,
+  useOpencodeAccountQuota,
   useXaiOauthQuotaByAccountId,
 } from "@/lib/query/subscription";
 import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
@@ -430,7 +431,7 @@ export function CopilotAccountQuota({
   );
 }
 
-/** 按账号查的订阅额度列：xAI、Claude 只是查询 hook 不同 */
+/** 按账号查的订阅额度列。某些套餐用空额度表示没有订阅。 */
 function subscriptionAccountQuota(
   useQuota: (
     accountId: string,
@@ -441,6 +442,7 @@ function subscriptionAccountQuota(
     refetch: () => unknown;
     manualIdle: boolean;
   },
+  noSubscriptionKey?: string,
 ) {
   return function SubscriptionAccountQuota({
     accountId,
@@ -457,16 +459,21 @@ function subscriptionAccountQuota(
       refetch,
       manualIdle,
     } = useQuota(accountId, { enabled: true, autoQuery: false });
+    const state = subscriptionQuotaState(
+      t,
+      quota,
+      loading,
+      i18n.language,
+      display,
+    );
     return (
       <AccountQuotaColumn
         login={login}
-        state={subscriptionQuotaState(
-          t,
-          quota,
-          loading,
-          i18n.language,
-          display,
-        )}
+        state={
+          !state && quota?.success && noSubscriptionKey
+            ? { kind: "note", text: t(noSubscriptionKey) }
+            : state
+        }
         queriedAt={quota?.queriedAt ?? null}
         loading={loading}
         onRefresh={() => void refetch()}
@@ -481,45 +488,15 @@ export const XaiAccountQuota = subscriptionAccountQuota(
   useXaiOauthQuotaByAccountId,
 );
 
-/** Kimi 官方账号的剩余额度（kimi_oauth_quota(accountId)，不用先切号） */
-export function KimiAccountQuota({
-  accountId,
-  login,
-}: {
-  accountId: string;
-  login: string;
-}) {
-  const { t, i18n } = useTranslation();
-  const display = useQuotaDisplay();
-  const {
-    data: quota,
-    isFetching: loading,
-    refetch,
-    manualIdle,
-  } = useKimiAccountQuota(accountId, { enabled: true, autoQuery: false });
-  const state = subscriptionQuotaState(
-    t,
-    quota,
-    loading,
-    i18n.language,
-    display,
-  );
-  return (
-    <AccountQuotaColumn
-      login={login}
-      // 没订阅 Kimi Code 的号，额度接口返回空对象：查成功但一档都没有
-      state={
-        !state && quota?.success
-          ? { kind: "note", text: t("kimi.oauth.noSubscription") }
-          : state
-      }
-      queriedAt={quota?.queriedAt ?? null}
-      loading={loading}
-      onRefresh={() => void refetch()}
-      idle={manualIdle}
-    />
-  );
-}
+export const KimiAccountQuota = subscriptionAccountQuota(
+  useKimiAccountQuota,
+  "kimi.oauth.noSubscription",
+);
+
+export const OpencodeAccountQuota = subscriptionAccountQuota(
+  useOpencodeAccountQuota,
+  "opencode.oauth.noGoSubscription",
+);
 
 /**
  * Antigravity 账号的剩余额度：只有 agy 当前登着的号能经 `/usage` 实时刷新；

@@ -239,6 +239,22 @@ describe("injectCodingPlanUsageScript", () => {
         settingsConfig: { baseUrl: "https://opencode.ai/zen/go/v1" },
       }),
     );
+    expectInjected(
+      inject("opencode", {
+        id: "opencode-go",
+        settingsConfig: {
+          options: { apiKey: "oc_sk_test" },
+        },
+      } as TestProvider),
+    );
+    expectInjected(
+      inject("opencode", {
+        providerKey: "opencode-go",
+        settingsConfig: {
+          options: { apiKey: "oc_sk_test" },
+        },
+      } as TestProvider),
+    );
   });
 
   it("keeps the existing claude behavior for other coding plans", () => {

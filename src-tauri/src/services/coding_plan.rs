@@ -874,35 +874,132 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     tiers
 }
 
-async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+const OPENCODE_GO_USER_AGENT: &str = concat!("cc-switch/", env!("CARGO_PKG_VERSION"));
+const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
+const OPENCODE_GO_LEGACY_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-    // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
-    // x-api-key 正好相反，不能互换。
-    let request = client
-        .get("https://opencode.ai/inference/go/v1/usage")
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(15));
-    let body = match send_for_json(request).await? {
-        JsonReply::Body(body) => body,
-        JsonReply::Denied(reqwest::StatusCode::FORBIDDEN) => {
-            return Ok(make_error(
-                "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
-            ))
+// None means the workspace is valid but has no Go subscription.
+fn classify_opencode_go_forbidden(raw: &[u8]) -> Option<String> {
+    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(raw) {
+        let error_type = json
+            .pointer("/error/type")
+            .and_then(|v| v.as_str())
+            .or_else(|| json.pointer("/error/code").and_then(|v| v.as_str()));
+        let error_msg = json
+            .pointer("/error/message")
+            .and_then(|v| v.as_str())
+            .or_else(|| json.get("title").and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if error_type == Some("EntitlementError")
+            || error_msg.is_some_and(|m| m.contains("Go subscription"))
+        {
+            return None;
         }
-        JsonReply::Denied(status) => return Ok(auth_error(status)),
-        JsonReply::Failed(message) => return Ok(make_error(message)),
-    };
+        if error_type == Some("missing_scope") {
+            let detail = error_msg.unwrap_or("missing_scope");
+            return Some(format!(
+                "API key lacks permission to query OpenCode Go usage (HTTP 403): {detail}"
+            ));
+        }
+        if let Some(msg) = error_msg {
+            return Some(format!("OpenCode Go usage access denied (HTTP 403): {msg}"));
+        }
+    }
+    Some("OpenCode Go usage blocked by gateway or WAF (HTTP 403)".to_string())
+}
 
-    let tiers = parse_opencode_go_tiers(&body);
-    // 三个窗口一个都没解析出来 = 响应形态不认识（未文档化端点可能再次
-    // 变形），明确报错而不是渲染一张空卡片。
-    if tiers.is_empty() {
-        return Ok(make_error("Unexpected usage response shape".to_string()));
+pub(super) async fn send_opencode_go_usage(
+    url: &str,
+    token: &str,
+    org_id: Option<&str>,
+) -> Result<(reqwest::StatusCode, bytes::Bytes), String> {
+    let (_, client) = crate::proxy::http_client::upstream_for_url(url);
+    let mut request = client
+        .get(url)
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .header("User-Agent", OPENCODE_GO_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(15));
+    if let Some(org) = org_id.filter(|s| !s.is_empty()) {
+        request = request.header("x-opencode-org-id", org);
+    }
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| format!("Network error: {e}"))?;
+    let status = resp.status();
+    let raw = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read response: {e}"))?;
+    Ok((status, raw))
+}
+
+async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
+    query_opencode_go_at(
+        OPENCODE_GO_USAGE_URL,
+        Some(OPENCODE_GO_LEGACY_USAGE_URL),
+        api_key,
+    )
+    .await
+}
+
+async fn query_opencode_go_at(
+    primary_url: &str,
+    legacy_url: Option<&str>,
+    api_key: &str,
+) -> Result<SubscriptionQuota, String> {
+    // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
+    // x-api-key 正好相反，不能互换。同时必须显式带上客户端 User-Agent，
+    // 否则前置 Cloudflare 可能直接返回 403 Access denied。
+    let (mut status, mut raw) = send_opencode_go_usage(primary_url, api_key, None).await?;
+
+    // 未迁移工作区的旧 `sk-` Go Key 仍由 `/zen/go/v1/usage` 提供服务，
+    // 仅在非 `oc_sk_` Key 遇到 401 时回退一次旧端点。
+    if status == reqwest::StatusCode::UNAUTHORIZED && !api_key.trim().starts_with("oc_sk_") {
+        if let Some(fallback) = legacy_url {
+            (status, raw) = send_opencode_go_usage(fallback, api_key, None).await?;
+        }
     }
 
-    Ok(SubscriptionQuota {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(auth_error(status));
+    }
+    let quota = parse_opencode_go_usage(status, &raw);
+    if quota.success && quota.tiers.is_empty() {
+        return Ok(make_error(
+            "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
+        ));
+    }
+    Ok(quota)
+}
+
+pub(super) fn parse_opencode_go_usage(
+    status: reqwest::StatusCode,
+    raw: &[u8],
+) -> SubscriptionQuota {
+    let tiers = if status == reqwest::StatusCode::FORBIDDEN {
+        if let Some(error) = classify_opencode_go_forbidden(raw) {
+            return make_error(error);
+        }
+        Vec::new()
+    } else if !status.is_success() {
+        let body = String::from_utf8_lossy(raw);
+        return make_error(format!("API error (HTTP {status}): {body}"));
+    } else {
+        let body = match serde_json::from_slice(raw) {
+            Ok(body) => body,
+            Err(e) => return make_error(format!("Failed to parse response: {e}")),
+        };
+        let tiers = parse_opencode_go_tiers(&body);
+        if tiers.is_empty() {
+            return make_error("Unexpected usage response shape".to_string());
+        }
+        tiers
+    };
+    SubscriptionQuota {
         tool: "coding_plan".to_string(),
         credential_status: CredentialStatus::Valid,
         credential_message: None,
@@ -914,7 +1011,7 @@ async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
         plan_name: None,
         error: None,
         queried_at: Some(now_millis()),
-    })
+    }
 }
 
 // ── Ollama Cloud ─────────────────────────────────────────────
@@ -2091,9 +2188,14 @@ pub(crate) async fn query_coding_plan(
             .map(Quota);
     }
 
-    let provider = match detect_provider(base_url) {
+    let provider = match detect_provider(base_url).or_else(|| {
+        (base_url.trim().is_empty()
+            && coding_plan_provider.is_some_and(|p| p.trim().eq_ignore_ascii_case("opencode_go")))
+        .then_some(CodingPlanProvider::OpencodeGo)
+    }) {
         Some(p) => p,
-        // 域名未命中已知套餐供应商（如第三方中转站）：给出明确错误而非静默失败
+        // 域名未命中已知套餐供应商（如第三方中转站）：仅在 base_url 为空时允许显式回退至 OpenCode Go，
+        // 非空未知域名一律返回 NotFound，避免把中转站 Key 发往官方端点。
         None => return Ok(Quota(coding_plan_not_found("Unknown coding plan provider"))),
     };
 
@@ -2141,15 +2243,16 @@ pub(crate) async fn query_coding_plan(
 #[cfg(test)]
 mod tests {
     use super::{
-        detect_provider, detect_provider_id, kimi_quota_base, parse_afp_tiers,
-        parse_coding_plan_tiers, parse_command_code_quota, parse_mimo_token_plan_tiers,
-        parse_minimax_tiers, parse_ollama_cloud_tiers, parse_opencode_go_tiers,
-        parse_zhipu_token_tiers, query_command_code_at, query_kimi_at, query_openkodo_at,
-        query_zhipu_at, query_zhipu_team_at, volcengine_canonical_query,
-        volcengine_is_auth_error_code, volcengine_plan, volcengine_region,
-        volcengine_response_error, volcengine_sign, zhipu_outcome_from_body, zhipu_quota_base,
-        CodingPlanOutcome, CodingPlanProvider, CredentialStatus, VolcenginePlan, TIER_CREDITS,
-        TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
+        classify_opencode_go_forbidden, detect_provider, detect_provider_id, kimi_quota_base,
+        parse_afp_tiers, parse_coding_plan_tiers, parse_command_code_quota,
+        parse_mimo_token_plan_tiers, parse_minimax_tiers, parse_ollama_cloud_tiers,
+        parse_opencode_go_tiers, parse_zhipu_token_tiers, query_coding_plan, query_command_code_at,
+        query_kimi_at, query_opencode_go_at, query_openkodo_at, query_zhipu_at,
+        query_zhipu_team_at, volcengine_canonical_query, volcengine_is_auth_error_code,
+        volcengine_plan, volcengine_region, volcengine_response_error, volcengine_sign,
+        zhipu_outcome_from_body, zhipu_quota_base, CodingPlanOutcome, CodingPlanProvider,
+        CredentialStatus, VolcenginePlan, TIER_CREDITS, TIER_FIVE_HOUR, TIER_MONTHLY,
+        TIER_WEEKLY_LIMIT,
     };
     use serde_json::json;
 
@@ -3111,6 +3214,175 @@ mod tests {
             "rollingUsage": { "status": "ok", "usagePercent": 37, "resetInSec": 3600 }
         });
         assert!(parse_opencode_go_tiers(&body).is_empty());
+    }
+
+    #[tokio::test]
+    async fn opencode_go_sends_user_agent_and_bearer_header() {
+        let body = json!({
+            "usage": {
+                "rolling": { "status": "ok", "percent": 15, "resetsAt": "2030-01-01T05:00:00Z" }
+            }
+        });
+        let (url, captured, handle) =
+            spawn_request_capturing_server(Some(http_response("200 OK", &body.to_string())));
+
+        let quota = query_opencode_go_at(&url, None, "oc_sk_test")
+            .await
+            .expect("ok");
+        handle.join().expect("server thread");
+
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 1);
+        let raw_req = captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("captured raw request")
+            .to_ascii_lowercase();
+        assert!(
+            raw_req.contains("authorization: bearer oc_sk_test\r\n"),
+            "missing bearer header: {raw_req}"
+        );
+        assert!(
+            raw_req.contains("user-agent: cc-switch/"),
+            "missing client user-agent header: {raw_req}"
+        );
+    }
+
+    #[tokio::test]
+    async fn opencode_go_falls_back_to_legacy_zen_on_401_for_sk_keys_only() {
+        let ok_body = json!({
+            "usage": {
+                "rolling": { "status": "ok", "percent": 25, "resetsAt": "2030-01-01T05:00:00Z" }
+            }
+        });
+        let unauth_resp = http_response(
+            "401 Unauthorized",
+            r#"{"type":"error","error":{"type":"AuthError","message":"Unauthorized"}}"#,
+        );
+
+        // Legacy sk- key falls back to /zen/go/v1/usage on 401 and succeeds
+        let (primary_url, primary_handle) = spawn_once_server(Some(unauth_resp.clone()));
+        let (legacy_url, legacy_captured, legacy_handle) =
+            spawn_request_capturing_server(Some(http_response("200 OK", &ok_body.to_string())));
+        let quota = query_opencode_go_at(&primary_url, Some(&legacy_url), "sk-legacy-123")
+            .await
+            .expect("ok");
+        primary_handle.join().expect("primary thread");
+        legacy_handle.join().expect("legacy thread");
+        assert!(quota.success);
+        assert!(legacy_captured.lock().unwrap().is_some());
+
+        // Modern oc_sk_ key does NOT fall back to legacy endpoint on 401
+        let (primary_url2, primary_handle2) = spawn_once_server(Some(unauth_resp));
+        let legacy_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        legacy_listener.set_nonblocking(true).unwrap();
+        let legacy_url2 = format!(
+            "http://127.0.0.1:{}/zen/go/v1/usage",
+            legacy_listener.local_addr().unwrap().port()
+        );
+        let quota2 = query_opencode_go_at(&primary_url2, Some(&legacy_url2), "oc_sk_modern")
+            .await
+            .expect("ok");
+        primary_handle2.join().expect("primary2 thread");
+        assert!(!quota2.success);
+        assert!(matches!(
+            quota2.credential_status,
+            CredentialStatus::Expired
+        ));
+        assert!(legacy_listener.accept().is_err());
+    }
+
+    #[tokio::test]
+    async fn opencode_go_distinguishes_entitlement_403_from_waf_and_missing_scope_403() {
+        let (url, handle) = spawn_once_server(Some(http_response(
+            "403 Forbidden",
+            r#"{"error":{"type":"EntitlementError"}}"#,
+        )));
+        let quota = query_opencode_go_at(&url, None, "oc_sk_test")
+            .await
+            .unwrap();
+        handle.join().unwrap();
+        assert_eq!(
+            quota.error.as_deref(),
+            Some("API key is valid but has no OpenCode Go subscription (HTTP 403)")
+        );
+
+        let missing_scope = classify_opencode_go_forbidden(
+            br#"{"error":{"code":"missing_scope","message":"Missing required scope"}}"#,
+        )
+        .unwrap();
+        assert!(
+            missing_scope.contains("lacks permission") && missing_scope.contains("(HTTP 403)"),
+            "unexpected missing_scope msg: {missing_scope}"
+        );
+
+        let cf_json = classify_opencode_go_forbidden(
+            br#"{"title":"Error 1010: Access denied","status":403}"#,
+        )
+        .unwrap();
+        assert!(
+            cf_json.contains("Error 1010") && cf_json.contains("(HTTP 403)"),
+            "unexpected cf_json msg: {cf_json}"
+        );
+
+        let waf_html = classify_opencode_go_forbidden(b"<html>403 Forbidden</html>").unwrap();
+        assert_eq!(
+            waf_html,
+            "OpenCode Go usage blocked by gateway or WAF (HTTP 403)"
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_coding_plan_provider_rejects_non_opencode_go_unknown_url() {
+        let outcome = query_coding_plan(
+            "https://my-relay.example.com/v1",
+            "sk-relay-secret",
+            None,
+            None,
+            Some("kimi"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let quota = outcome.into_quota();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert_eq!(quota.error.as_deref(), Some("Unknown coding plan provider"));
+    }
+
+    #[tokio::test]
+    async fn explicit_opencode_go_rejects_non_empty_unknown_relay_url() {
+        let outcome = query_coding_plan(
+            "https://relay.example.com/v1",
+            "rk-secret",
+            None,
+            None,
+            Some("opencode_go"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let quota = outcome.into_quota();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert_eq!(quota.error.as_deref(), Some("Unknown coding plan provider"));
+
+        // Empty base_url still resolves explicit opencode_go fallback.
+        let empty_base = query_coding_plan("", "", None, None, Some("opencode_go"), None, None)
+            .await
+            .unwrap()
+            .into_quota();
+        assert_ne!(
+            empty_base.error.as_deref(),
+            Some("Unknown coding plan provider")
+        );
     }
 
     #[test]

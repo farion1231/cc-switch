@@ -2407,7 +2407,29 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "Параметры SDK",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "Официальный вход OpenCode",
+      "help": "Войдите в аккаунт OpenCode Console по коду устройства (поддерживаются Zen и Go). Учётные данные сохраняются в нативном хранилище OpenCode (opencode.db в v2, auth.json в v1).",
+      "statusFailed": "Не удалось прочитать статус входа OpenCode",
+      "empty": "Вы не вошли в аккаунт OpenCode",
+      "expired": "Сессия истекла. Войдите снова",
+      "expiredChip": "Истёк",
+      "noGoSubscription": "Нет подписки OpenCode Go",
+      "apiKeyActiveNotice": "Сейчас OpenCode использует API-ключ. Выберите аккаунт в меню, чтобы переключиться на OAuth.",
+      "requiresV2": "Вход в официальный аккаунт OpenCode поддерживается только в OpenCode 2.x. Обнаружен OpenCode 1.x (или неинициализированная база данных 2.x); используйте пресет OpenCode Go (API Key) в списке провайдеров.",
+      "signedIn": "Вход в аккаунт OpenCode выполнен",
+      "signInFailed": "Не удалось войти в аккаунт OpenCode",
+      "switched": "Аккаунт OpenCode переключён",
+      "switchFailed": "Не удалось переключить аккаунт OpenCode",
+      "removeAccount": "Удалить аккаунт",
+      "removeConfirm": "Удалить аккаунт OpenCode «{{name}}»? Связанный OAuth-вход в OpenCode также будет удалён.",
+      "removeFailed": "Не удалось удалить аккаунт OpenCode",
+      "cardSubtitle": "Официальный аккаунт · управление в центре авторизации",
+      "manageAccounts": "Управление аккаунтами",
+      "editDisabled": "Управляется в центре авторизации; редактирование здесь не требуется.",
+      "managedHint": "Аккаунт управляется в центре авторизации и исчезнет после удаления."
+    }
   },
   "providerPreset": {
     "custom": "Пользовательская конфигурация",
@@ -2455,7 +2477,8 @@
       "xai": "Войти через аккаунт xAI",
       "google": "Войти через аккаунт Google",
       "qoder": "Войти через аккаунт Qoder",
-      "stepcode": "Войти с аккаунтом StepFun Step Plan"
+      "stepcode": "Войти с аккаунтом StepFun Step Plan",
+      "opencode": "Войти с аккаунтом OpenCode"
     },
     "versionCount": "{{domain}} · версий: {{n}}",
     "matchedVersion": "Совпадает с {{name}}",

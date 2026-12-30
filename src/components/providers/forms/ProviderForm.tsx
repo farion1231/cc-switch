@@ -64,6 +64,8 @@ import {
 } from "@/config/geminiProviderPresets";
 import { usesGeminiStyleForm } from "@/config/appConfig";
 import {
+  OPENCODE_ACCOUNT_PRESET_ID,
+  opencodeAccountPreset,
   opencodeProviderPresets,
   type OpenCodeProviderPreset,
 } from "@/config/opencodeProviderPresets";
@@ -1096,10 +1098,13 @@ function ProviderFormFull({
             !(entry.preset as GeminiProviderPreset).apiFormat,
         );
     } else if (appId === "opencode") {
-      return opencodeProviderPresets.map<PresetEntry>((preset, index) => ({
-        id: `opencode-${index}`,
-        preset,
-      }));
+      return [
+        { id: OPENCODE_ACCOUNT_PRESET_ID, preset: opencodeAccountPreset },
+        ...opencodeProviderPresets.map<PresetEntry>((preset, index) => ({
+          id: `opencode-${index}`,
+          preset,
+        })),
+      ];
     } else if (appId === "openclaw") {
       return openclawProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `openclaw-${index}`,
@@ -1359,11 +1364,15 @@ function ProviderFormFull({
     keepsOpencodeProviderId &&
     isOpencodeLiveProviderIdsSuccess &&
     opencodeLiveProviderIds.includes(opencodeForm.opencodeProviderKey);
+  const isCredentialManagedOpencode =
+    keepsOpencodeProviderId &&
+    Boolean(initialData?.meta?.opencodeCredentialIntegration);
   // Unlike V1, no older version copied native rows without their definition
   // (copies now require one), so a stored native row keeping its ID may stay
   // package-less after removal from the live config.
   const canInheritOpencodeDefinition =
     canKeepExistingOpencodeOverride ||
+    isCredentialManagedOpencode ||
     (keepsOpencodeProviderId &&
       initialData?.meta?.opencodeConfigFormat === "v2");
 
@@ -2289,6 +2298,15 @@ function ProviderFormFull({
     const nextMeta: ProviderMeta = {
       ...(baseMeta ?? {}),
       opencodeConfigFormat: isNativeOpencode ? "v2" : undefined,
+      opencodeCredentialIntegration: keepsOpencodeProviderId
+        ? baseMeta?.opencodeCredentialIntegration
+        : undefined,
+      opencodeCredentialId: keepsOpencodeProviderId
+        ? baseMeta?.opencodeCredentialId
+        : undefined,
+      opencodeCredentialRemoved: keepsOpencodeProviderId
+        ? baseMeta?.opencodeCredentialRemoved
+        : undefined,
       // Claude Code、Codex、Gemini CLI 的通用配置片段已冻结：沿用行里原有的标记，新增时
       // 由后端写 true（兼容旧版）。
       commonConfigEnabled:
@@ -3171,7 +3189,14 @@ function ProviderFormFull({
 
           {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
             <OpenCodeFormFields
-              allowBuiltinDefaults={canKeepExistingOpencodeOverride}
+              allowBuiltinDefaults={
+                canKeepExistingOpencodeOverride || isCredentialManagedOpencode
+              }
+              defaultBaseUrl={
+                opencodeForm.opencodeProviderKey === "opencode-go"
+                  ? "https://opencode.ai/inference/go/openai/v1"
+                  : undefined
+              }
               required={{
                 npm: !canInheritOpencodeDefinition,
                 models: !canInheritOpencodeDefinition,

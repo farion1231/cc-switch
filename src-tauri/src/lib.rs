@@ -1928,6 +1928,13 @@ pub fn run() {
             commands::kimi_oauth_quota,
             commands::kimi_oauth_use_account,
             commands::kimi_oauth_models,
+            commands::opencode_oauth_status,
+            commands::opencode_oauth_start,
+            commands::opencode_oauth_poll,
+            commands::opencode_oauth_cancel,
+            commands::opencode_oauth_use_account,
+            commands::opencode_oauth_remove,
+            commands::opencode_oauth_quota,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_get_models,
             commands::copilot_get_models_for_account,

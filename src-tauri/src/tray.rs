@@ -2175,7 +2175,7 @@ fn added_provider_ids(
                     Some(category @ ("omo" | "omo-slim")) => {
                         db.is_omo_provider_current(app, id, category)?
                     }
-                    _ => providers.contains_key(id),
+                    _ => providers.contains_key(id) || provider.has_live_opencode_credential()?,
                 };
                 if added {
                     ids.push(id.clone());

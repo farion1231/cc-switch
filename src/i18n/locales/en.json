@@ -2407,7 +2407,29 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK Options",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "OpenCode official sign-in",
+      "help": "Sign in to your OpenCode Console account via device code (works with Zen and Go). Credentials are stored in OpenCode's native store (opencode.db on v2, auth.json on v1). Manage multiple workspaces and check Go usage limits.",
+      "statusFailed": "Couldn't read OpenCode account sign-in status",
+      "empty": "Not signed in to an OpenCode account",
+      "expired": "Sign-in expired. Please sign in again",
+      "expiredChip": "Sign-in expired",
+      "noGoSubscription": "No OpenCode Go subscription",
+      "apiKeyActiveNotice": "OpenCode is currently using an API key credential. Choose \"Switch OpenCode to this account\" from an account menu to use OAuth instead.",
+      "requiresV2": "OpenCode official account sign-in requires OpenCode 2.x. OpenCode 1.x (or an uninitialized 2.x database) was detected; use the OpenCode Go (API Key) preset instead.",
+      "signedIn": "Signed in to OpenCode account",
+      "signInFailed": "Couldn't sign in to OpenCode account",
+      "switched": "Switched OpenCode account",
+      "switchFailed": "Couldn't switch OpenCode account",
+      "removeAccount": "Remove account",
+      "removeConfirm": "Remove OpenCode account \"{{name}}\"? Its OAuth login in OpenCode will also be removed.",
+      "removeFailed": "Couldn't remove OpenCode account",
+      "cardSubtitle": "Official account · managed in Auth Center",
+      "manageAccounts": "Manage accounts",
+      "editDisabled": "Managed in the Auth Center; no editing needed here.",
+      "managedHint": "This account is managed in the Auth Center; the card disappears after you remove it."
+    }
   },
   "providerPreset": {
     "custom": "Custom Configuration",
@@ -2455,7 +2477,8 @@
       "xai": "Sign in with an xAI account",
       "google": "Sign in with a Google account",
       "qoder": "Sign in with a Qoder account",
-      "stepcode": "Sign in with a StepFun Step Plan account"
+      "stepcode": "Sign in with a StepFun Step Plan account",
+      "opencode": "Sign in with an OpenCode account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",

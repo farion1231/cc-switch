@@ -23,6 +23,7 @@ export type CodexLoginMethod = "browser" | "device_code";
 export type ManagedLoginMethod = CodexLoginMethod | "copy_link";
 export type AuthCenterTarget =
   | ManagedAuthProvider
+  | "opencode_oauth"
   | "kimi_oauth"
   | "dsh_account"
   | "qoder_oauth";

@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { subscriptionApi } from "@/lib/api/subscription";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
+import { opencodeOAuthApi } from "@/lib/api/opencodeOAuth";
 import { authApi } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
 import type { ProviderMeta } from "@/types";
@@ -24,6 +25,7 @@ import { appHas } from "@/config/appSpecs";
 import {
   managedAuthStatusQuery,
   managedAuthStatusQueryKey,
+  opencodeOAuthStatusQuery,
 } from "./managedAuth";
 import { resolveDisplayUsage, type LastGoodSnapshot } from "./queries";
 import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
@@ -727,6 +729,48 @@ export function useKimiAccountQuota(
     queryKey: ["kimi_oauth", "quota", accountId],
     queryFn: () => kimiOAuthApi.quota(accountId),
     enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    staleTime: REFETCH_INTERVAL,
+    retry: 1,
+  });
+
+  return useQuotaKeepLastGood(query, accountId, policy);
+}
+
+/**
+ * OpenCode 官方账号的 Go 额度（按授权中心账号 ID）。
+ * 令牌快过期时后端会刷新；授权中心行和 OpenCode 供应商页卡片共用同一份缓存。
+ */
+export function useOpencodeAccountQuota(
+  accountId: string,
+  options: UseCodexOauthQuotaOptions = {},
+) {
+  const {
+    enabled = true,
+    autoQuery = false,
+    autoQueryIntervalMinutes = 5,
+  } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["opencode_oauth", "quota", accountId],
+    queryFn: async () => {
+      const quota = await opencodeOAuthApi.quota(accountId);
+      if (quota.credentialStatus === "expired") {
+        const { queryKey } = opencodeOAuthStatusQuery;
+        const cached = queryClient.getQueryData(queryKey);
+        if (
+          cached?.accounts.some(
+            (item) => item.id === accountId && item.authenticated,
+          )
+        ) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+      }
+      return quota;
+    },
+    enabled: autoAllowed && enabled && Boolean(accountId),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime: REFETCH_INTERVAL,
     retry: 1,

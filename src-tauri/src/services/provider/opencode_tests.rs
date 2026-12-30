@@ -414,7 +414,8 @@ fn opencode_builtin_credential_only_import_does_not_create_config() {
     let db_path = opencode_config::get_opencode_db_path();
     let db = rusqlite::Connection::open(&db_path).unwrap();
     db.execute_batch(
-        "CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, value TEXT,
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, value TEXT,
             connector_id TEXT, active INTEGER, time_created INTEGER);
          INSERT INTO credential VALUES ('go', 'opencode-go', 'default',
             '{\"type\":\"key\",\"key\":\"credential-test-key\"}', NULL, 1, 1);",
@@ -424,16 +425,585 @@ fn opencode_builtin_credential_only_import_does_not_create_config() {
     let original_db = fs::read(&db_path).unwrap();
     assert_eq!(
         import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
         0
     );
     assert!(!fixture.config_path.exists());
-    assert!(fixture
+    let imported = fixture.imported();
+    assert_eq!(imported.name, "OpenCode Go");
+    assert_eq!(
+        imported.settings_config,
+        json!({"options": {"apiKey": "credential-test-key"}})
+    );
+    assert_eq!(imported.category.as_deref(), Some("third_party"));
+    assert_eq!(
+        imported.website_url.as_deref(),
+        Some("https://opencode.ai/go")
+    );
+    let meta = imported.meta.as_ref().unwrap();
+    assert_eq!(meta.live_config_managed, Some(true));
+    assert_eq!(
+        meta.opencode_credential_integration.as_deref(),
+        Some("opencode-go")
+    );
+    assert_eq!(
+        meta.usage_script
+            .as_ref()
+            .and_then(|s| s.coding_plan_provider.as_deref()),
+        Some("opencode_go")
+    );
+    assert_eq!(meta.usage_script.as_ref().map(|s| s.enabled), Some(true));
+    assert_eq!(fs::read(&db_path).unwrap(), original_db);
+}
+
+#[test]
+#[serial]
+fn opencode_go_v2_sqlite_bidirectional_lifecycle_without_and_with_time_updated() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    for with_time_updated in [false, true] {
+        let fixture = Fixture::new();
+        let db_path = opencode_config::get_opencode_db_path();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        let ddl = if with_time_updated {
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+             CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT NOT NULL,
+                value TEXT NOT NULL, connector_id TEXT, method_id TEXT, active INTEGER,
+                time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+             INSERT INTO credential VALUES ('go', 'opencode-go', 'API key',
+                '{\"type\":\"key\",\"key\":\"initial-key\",\"metadata\":{\"note\":\"keep\"}}',
+                NULL, NULL, 1, 100, 100);"
+        } else {
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+             CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+                value TEXT, connector_id TEXT, active INTEGER, time_created INTEGER);
+             INSERT INTO credential VALUES ('go', 'opencode-go', 'default',
+                '{\"type\":\"key\",\"key\":\"initial-key\",\"metadata\":{\"note\":\"keep\"}}',
+                NULL, 1, 100);"
+        };
+        db.execute_batch(ddl).unwrap();
+        drop(db);
+
+        // Import via list()
+        let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+        assert!(listed.contains_key("opencode-go"));
+        assert!(!fixture.config_path.exists());
+
+        // Edit API key -> updates opencode.db preserving metadata, never creates opencode.json
+        let mut edited = fixture.imported();
+        edited.settings_config["options"]["apiKey"] = json!("updated-key");
+        ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap();
+        assert!(!fixture.config_path.exists());
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        let raw: String = db
+            .query_row(
+                "SELECT value FROM credential WHERE integration_id = 'opencode-go' AND active = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(db);
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["type"], "key");
+        assert_eq!(parsed["key"], "updated-key");
+        assert_eq!(parsed["metadata"]["note"], "keep");
+
+        // Invalid edit fails without changing DB row
+        let mut invalid = fixture.imported();
+        invalid.settings_config = json!({"models": []});
+        assert!(ProviderService::update(&fixture.state, AppType::OpenCode, None, invalid).is_err());
+        assert_eq!(
+            opencode_config::read_opencode_go_credential_with_hint(Some("opencode-go"))
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "updated-key"
+        );
+
+        // Remove from live -> deletes key row from opencode.db, marks card unmanaged
+        ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+            .unwrap();
+        assert!(!fixture.config_path.exists());
+        assert!(
+            opencode_config::read_opencode_go_credential_with_hint(Some("opencode-go"))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            fixture.imported().meta.unwrap().live_config_managed,
+            Some(false)
+        );
+
+        // Re-add via switch() -> inserts key row back into opencode.db
+        ProviderService::switch(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+        assert!(!fixture.config_path.exists());
+        assert_eq!(
+            opencode_config::read_opencode_go_credential_with_hint(Some("opencode-go"))
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "updated-key"
+        );
+
+        // Delete -> removes key row and DB card; subsequent import does not resurrect
+        ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+        assert!(fixture
+            .state
+            .db
+            .get_provider_by_id("opencode-go", &AppType::OpenCode)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            import_opencode_providers_from_live(&fixture.state).unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
+#[serial]
+fn opencode_go_unified_opencode_integration_requires_go_trace_and_preserves_oauth() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let state_dir = fixture._dir.path().join("state");
+    let _xdg_state = EnvVars::new().set("XDG_STATE_HOME", &state_dir);
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT NOT NULL,
+            value TEXT NOT NULL, connector_id TEXT, method_id TEXT, active INTEGER,
+            time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+         INSERT INTO credential VALUES ('k1', 'opencode', 'API key',
+            '{\"type\":\"key\",\"key\":\"zen-or-go-key\"}', NULL, NULL, 1, 100, 100);",
+    )
+    .unwrap();
+    drop(db);
+
+    // No Go trace -> pure Zen user must not be imported as Go
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Add an OAuth row and make it active with a Go trace -> must not import OAuth
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "UPDATE credential SET active = 0 WHERE id = 'k1';
+         INSERT INTO credential VALUES ('o1', 'opencode', 'OAuth',
+            '{\"type\":\"oauth\",\"methodID\":\"device\",\"refresh\":\"r\",\"access\":\"a\",\"expires\":9999999999}',
+            NULL, 'device', 1, 200, 200);",
+    )
+    .unwrap();
+    drop(db);
+    fs::write(&fixture.config_path, r#"{"model":"opencode-go/kimi-k3"}"#).unwrap();
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Make key row active -> now imported as opencode-go bound to integration_id "opencode"
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "UPDATE credential SET active = 0 WHERE id = 'o1';
+         UPDATE credential SET active = 1 WHERE id = 'k1';",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(
+        imported
+            .meta
+            .as_ref()
+            .unwrap()
+            .opencode_credential_integration
+            .as_deref(),
+        Some("opencode")
+    );
+
+    // Updating API key updates only the key row and leaves OAuth row untouched
+    let mut edited = imported.clone();
+    edited.settings_config["options"]["apiKey"] = json!("new-go-key");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let oauth_still_there: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM credential WHERE id = 'o1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(oauth_still_there, 1);
+    drop(db);
+
+    // Removing from live deletes only the key row and promotes OAuth back to active
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let key_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM credential WHERE id = 'k1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let oauth_active: i64 = db
+        .query_row("SELECT active FROM credential WHERE id = 'o1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(key_count, 0);
+    assert_eq!(oauth_active, 1);
+}
+
+#[test]
+#[serial]
+fn opencode_go_detects_model_pref_and_session_message_traces() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    // 1. model.json trace
+    {
+        let fixture = Fixture::new();
+        let state_dir = fixture._dir.path().join("state");
+        let _xdg_state = EnvVars::new().set("XDG_STATE_HOME", &state_dir);
+        let opencode_state = state_dir.join("opencode");
+        fs::create_dir_all(&opencode_state).unwrap();
+        fs::write(
+            opencode_state.join("model.json"),
+            r#"{"recent":[{"providerID":"opencode-go","modelID":"kimi-k3"}]}"#,
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(opencode_config::get_opencode_db_path()).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+             CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+                value TEXT, active INTEGER, time_created INTEGER);
+             INSERT INTO credential VALUES ('k1', 'opencode', 'API key',
+                '{\"type\":\"key\",\"key\":\"model-pref-key\"}', 1, 100);",
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(
+            import_opencode_providers_from_live(&fixture.state).unwrap(),
+            1
+        );
+        assert_eq!(
+            fixture.imported().settings_config["options"]["apiKey"],
+            "model-pref-key"
+        );
+    }
+
+    // 2. session_message trace
+    {
+        let fixture = Fixture::new();
+        let state_dir = fixture._dir.path().join("state");
+        let _xdg_state = EnvVars::new().set("XDG_STATE_HOME", &state_dir);
+        let db = rusqlite::Connection::open(opencode_config::get_opencode_db_path()).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+             CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+                value TEXT, active INTEGER, time_created INTEGER);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, data TEXT);
+             INSERT INTO credential VALUES ('k1', 'opencode', 'API key',
+                '{\"type\":\"key\",\"key\":\"session-trace-key\"}', 1, 100);
+             INSERT INTO session_message VALUES ('m1',
+                '{\"model\":{\"providerID\":\"opencode-go\",\"id\":\"glm-5.3\"}}');",
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(
+            import_opencode_providers_from_live(&fixture.state).unwrap(),
+            1
+        );
+        assert_eq!(
+            fixture.imported().settings_config["options"]["apiKey"],
+            "session-trace-key"
+        );
+    }
+}
+
+#[test]
+#[serial]
+fn opencode_go_v1_auth_json_lifecycle_and_v2_precedence() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let data_home = fixture._dir.path().join("xdg-data");
+    let _xdg_data = EnvVars::new().set("XDG_DATA_HOME", &data_home);
+    let auth_path = opencode_config::get_opencode_auth_path();
+    fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
+    fs::write(
+        &auth_path,
+        json!({
+            "anthropic": {"type": "api", "key": "anth-keep"},
+            "opencode-go": {"type": "api", "key": "v1-go-key"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Import V1 auth.json without creating opencode.json
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert!(!fixture.config_path.exists());
+    assert_eq!(
+        fixture.imported().settings_config["options"]["apiKey"],
+        "v1-go-key"
+    );
+
+    // Edit preserves sibling anthropic entry
+    let mut edited = fixture.imported();
+    edited.settings_config["options"]["apiKey"] = json!("v1-go-updated");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap();
+    let auth_val: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert_eq!(auth_val["anthropic"]["key"], "anth-keep");
+    assert_eq!(auth_val["opencode-go"]["key"], "v1-go-updated");
+    assert!(!fixture.config_path.exists());
+
+    // Delete removes only opencode-go
+    ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+    let auth_val: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert_eq!(auth_val["anthropic"]["key"], "anth-keep");
+    assert!(auth_val.get("opencode-go").is_none());
+
+    // OpenCode 1.19.6: unused `credential` table WITHOUT `session_v2` must still read/write auth.json.
+    fs::write(
+        &auth_path,
+        json!({
+            "opencode": {"type": "api", "key": "zen-19-key"},
+            "opencode-go": {"type": "api", "key": "v1-19-key"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(opencode_config::get_opencode_db_path()).unwrap();
+    db.execute_batch(
+        "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut imported_19 = fixture.imported();
+    assert_eq!(
+        imported_19.settings_config["options"]["apiKey"],
+        "v1-19-key"
+    );
+    imported_19.settings_config["options"]["apiKey"] = json!("v1-19-updated");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, imported_19).unwrap();
+    let auth_val: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+    assert_eq!(auth_val["opencode"]["key"], "zen-19-key");
+    assert_eq!(auth_val["opencode-go"]["key"], "v1-19-updated");
+    let db = rusqlite::Connection::open(opencode_config::get_opencode_db_path()).unwrap();
+    let count_19: i64 = db
+        .query_row("SELECT COUNT(*) FROM credential", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count_19, 0);
+    ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+
+    // Stale auth.json is ignored once V2 opencode.db has both `session_v2` and `credential` (even empty).
+    fs::write(
+        &auth_path,
+        json!({"opencode-go": {"type": "api", "key": "stale-v1-key"}}).to_string(),
+    )
+    .unwrap();
+    db.execute_batch("CREATE TABLE session_v2 (id TEXT PRIMARY KEY);")
+        .unwrap();
+    drop(db);
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_external_logout_marks_card_unmanaged() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go', 'opencode-go', 'default',
+            '{\"type\":\"key\",\"key\":\"temp-key\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        fixture.imported().meta.unwrap().live_config_managed,
+        Some(true)
+    );
+
+    // User logs out externally in OpenCode
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute("DELETE FROM credential WHERE id = 'go'", [])
+        .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    assert_eq!(
+        fixture.imported().meta.unwrap().live_config_managed,
+        Some(false)
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_coexistence_logout_clears_stale_credential_integration() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go', 'opencode-go', 'default',
+            '{\"type\":\"key\",\"key\":\"coexist-key\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "providers": {
+                "opencode-go": {
+                    "models": {
+                        "glm-5.3": { "name": "GLM 5.3" }
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(
+        imported.opencode_credential_integration(),
+        Some("opencode-go")
+    );
+    assert_eq!(
+        imported.settings_config["settings"]["apiKey"],
+        "coexist-key"
+    );
+
+    // User logs out externally while opencode.json still keeps the model override entry
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute("DELETE FROM credential WHERE id = 'go'", [])
+        .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut after_logout = fixture.imported();
+    assert_eq!(after_logout.opencode_credential_integration(), None);
+    assert!(after_logout
+        .settings_config
+        .pointer("/settings/apiKey")
+        .is_none());
+
+    // Subsequent edit on model overrides succeeds without requiring an API key
+    after_logout.settings_config["models"]["glm-5.3"]["name"] = json!("GLM 5.3 Edited");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, after_logout).unwrap();
+    let live_config = opencode_config::read_opencode_config().unwrap();
+    assert_eq!(
+        live_config["providers"]["opencode-go"]["models"]["glm-5.3"]["name"],
+        "GLM 5.3 Edited"
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_switch_persists_normalized_credential_integration() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('o1', 'opencode', 'OAuth',
+            '{\"type\":\"oauth\",\"methodID\":\"device\",\"refresh\":\"r\",\"access\":\"a\",\"expires\":9999999999}', 1, 100);",
+    )
+    .unwrap();
+    drop(db);
+
+    let mut provider = Provider::with_id(
+        "opencode-go".to_string(),
+        "OpenCode Go".to_string(),
+        json!({ "options": { "apiKey": "fallback-key" } }),
+        Some("https://opencode.ai/go".to_string()),
+    );
+    provider.meta = Some(crate::provider::ProviderMeta {
+        live_config_managed: Some(false),
+        opencode_credential_integration: Some("opencode".to_string()),
+        ..Default::default()
+    });
+    fixture
         .state
         .db
-        .get_all_providers(&AppType::OpenCode)
-        .unwrap()
-        .is_empty());
-    assert_eq!(fs::read(&db_path).unwrap(), original_db);
+        .save_provider(&AppType::OpenCode, &provider)
+        .unwrap();
+
+    // Active OAuth row on "opencode" forces fallback write to "opencode-go",
+    // and switch() must persist the normalized integration ID + live_config_managed=true.
+    ProviderService::switch(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+    let saved = fixture.imported();
+    assert_eq!(saved.opencode_credential_integration(), Some("opencode-go"));
+    assert_eq!(
+        saved.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(true)
+    );
+    assert_eq!(
+        opencode_config::read_opencode_go_credential_with_hint(Some("opencode-go"))
+            .unwrap()
+            .unwrap()
+            .api_key,
+        "fallback-key"
+    );
 }
 
 #[cfg(unix)]
@@ -576,4 +1146,563 @@ fn opencode_jsonc_omo_registration_removal_and_failure_rollback() {
         assert_eq!(fs::read_to_string(&path).unwrap(), "{broken");
     }
     assert_eq!(fs::read_to_string(&fixture.config_path).unwrap(), other);
+}
+
+#[test]
+#[serial]
+fn opencode_go_remove_deletes_only_bound_credential_id_and_preserves_siblings() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_backup', 'opencode-go', 'backup',
+            '{\"type\":\"key\",\"key\":\"oc_sk_backup\"}', 0, 1);
+         INSERT INTO credential VALUES ('go_active', 'opencode-go', 'active',
+            '{\"type\":\"key\",\"key\":\"oc_sk_active\"}', 1, 2);
+         INSERT INTO credential VALUES ('zen_other', 'opencode', 'zen',
+            '{\"type\":\"key\",\"key\":\"oc_sk_zen\"}', 1, 3);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(imported.opencode_credential_id(), Some("go_active"));
+    assert_eq!(
+        imported.settings_config["options"]["apiKey"],
+        "oc_sk_active"
+    );
+
+    ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let rows: Vec<(String, String, i64)> = db
+        .prepare("SELECT id, integration_id, active FROM credential ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("go_backup".to_string(), "opencode-go".to_string(), 1),
+            ("zen_other".to_string(), "opencode".to_string(), 1),
+        ]
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_explicit_file_key_and_custom_name_survive_list_and_edit() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_db', 'opencode-go', 'db',
+            '{\"type\":\"key\",\"key\":\"db-key-B\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "provider": {
+                "opencode-go": {
+                    "name": "OpenCode Go",
+                    "options": { "apiKey": "file-key-A" }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut imported = fixture.imported();
+    assert_eq!(imported.settings_config["options"]["apiKey"], "file-key-A");
+    assert_eq!(imported.opencode_credential_integration(), None);
+    assert_eq!(imported.opencode_credential_id(), None);
+
+    // Rename display name without modifying settingsConfig.name; list() must preserve both
+    imported.name = "公司 Go".to_string();
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, imported).unwrap();
+    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let card = listed.get("opencode-go").unwrap();
+    assert_eq!(card.name, "公司 Go");
+    assert_eq!(card.settings_config["options"]["apiKey"], "file-key-A");
+    assert_eq!(card.opencode_credential_integration(), None);
+
+    let live_config = opencode_config::get_providers().unwrap();
+    assert_eq!(
+        live_config["opencode-go"]["options"]["apiKey"],
+        "file-key-A"
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_removed_unbound_card_preserves_config_and_bound_card_preserves_models() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_db', 'opencode-go', 'db',
+            '{\"type\":\"key\",\"key\":\"db-key-B\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "provider": {
+                "opencode-go": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "models": { "glm-5": { "name": "GLM-5" } },
+                    "options": { "apiKey": "file-key-A", "timeout": 60000 }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+
+    // Unbound removed card must NOT be reported as live or overwritten by db-key-B.
+    assert!(!super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let card = listed.get("opencode-go").unwrap();
+    assert_eq!(card.settings_config["options"]["apiKey"], "file-key-A");
+    assert_eq!(card.settings_config["options"]["timeout"], 60000);
+    assert_eq!(card.settings_config["models"]["glm-5"]["name"], "GLM-5");
+    assert_eq!(card.opencode_credential_integration(), None);
+    assert_eq!(
+        card.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    let card_after_import = fixture.imported();
+    assert_eq!(
+        card_after_import.settings_config["options"]["apiKey"],
+        "file-key-A"
+    );
+    assert_eq!(
+        card_after_import.settings_config["models"]["glm-5"]["name"],
+        "GLM-5"
+    );
+
+    // Bound card with custom models updates only apiKey in-place when native key rotates.
+    let mut bound = card_after_import;
+    let meta = bound.meta.get_or_insert_with(Default::default);
+    meta.opencode_credential_integration = Some("opencode-go".to_string());
+    meta.opencode_credential_id = Some("go_db".to_string());
+    meta.live_config_managed = Some(true);
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &bound)
+        .unwrap();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute(
+        "UPDATE credential SET value = '{\"type\":\"key\",\"key\":\"db-key-C\"}' WHERE id = 'go_db'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let listed2 = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let bound_after = listed2.get("opencode-go").unwrap();
+    assert_eq!(bound_after.settings_config["options"]["apiKey"], "db-key-C");
+    assert_eq!(
+        bound_after.settings_config["models"]["glm-5"]["name"],
+        "GLM-5"
+    );
+    assert_eq!(bound_after.settings_config["options"]["timeout"], 60000);
+}
+
+#[test]
+#[serial]
+fn opencode_go_custom_relay_base_url_skips_official_usage_script_and_native_key() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_db', 'opencode-go', 'db',
+            '{\"type\":\"key\",\"key\":\"oc_sk_official\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "provider": {
+                "opencode-go": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "models": { "m1": { "name": "M1" } },
+                    "options": {
+                        "baseURL": "https://relay.example.com/v1",
+                        "apiKey": "rk-relay-secret"
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(imported.opencode_credential_integration(), None);
+    assert!(imported
+        .meta
+        .as_ref()
+        .and_then(|m| m.usage_script.as_ref())
+        .is_none());
+    assert!(imported
+        .meta
+        .as_ref()
+        .and_then(|m| m.partner_promotion_key.as_ref())
+        .is_none());
+    assert_eq!(
+        imported.resolve_usage_credentials(&AppType::OpenCode),
+        (
+            "https://relay.example.com/v1".to_string(),
+            "rk-relay-secret".to_string()
+        )
+    );
+
+    // Even with an empty apiKey, a relay baseURL must never read native OpenCode Go credentials.
+    let mut relay_no_key = imported;
+    relay_no_key.settings_config["options"]
+        .as_object_mut()
+        .unwrap()
+        .remove("apiKey");
+    assert_eq!(
+        relay_no_key.resolve_usage_credentials(&AppType::OpenCode),
+        ("https://relay.example.com/v1".to_string(), String::new())
+    );
+}
+
+#[test]
+#[serial]
+fn opencode_go_remove_with_two_keys_keeps_card_removed_with_original_key_until_readded() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_a', 'opencode-go', 'key A',
+            '{\"type\":\"key\",\"key\":\"key-A\"}', 1, 2);
+         INSERT INTO credential VALUES ('go_b', 'opencode-go', 'key B',
+            '{\"type\":\"key\",\"key\":\"key-B\"}', 0, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(imported.opencode_credential_id(), Some("go_a"));
+    assert_eq!(imported.settings_config["options"]["apiKey"], "key-A");
+
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+
+    // Only go_a should be removed; go_b remains active in opencode.db.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let remaining: Vec<(String, i64)> = db
+        .prepare("SELECT id, active FROM credential ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(remaining, vec![("go_b".to_string(), 1)]);
+
+    // Card must stay removed with key-A intact across live ID query, list(), and full import.
+    assert!(!super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let card = listed.get("opencode-go").unwrap();
+    assert_eq!(card.settings_config["options"]["apiKey"], "key-A");
+    assert_eq!(
+        card.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(card.is_opencode_credential_removed());
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    assert_eq!(
+        fixture.imported().settings_config["options"]["apiKey"],
+        "key-A"
+    );
+
+    // Editing immediately after remove with a stale pre-removal snapshot must NOT re-add the card.
+    let mut stale_after_remove = imported.clone();
+    stale_after_remove.notes = Some("edited right after remove".to_string());
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, stale_after_remove).unwrap();
+    let after_stale_edit = fixture.imported();
+    assert_eq!(
+        after_stale_edit
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(after_stale_edit.is_opencode_credential_removed());
+    assert_eq!(after_stale_edit.opencode_credential_id(), None);
+    assert_eq!(
+        after_stale_edit.notes.as_deref(),
+        Some("edited right after remove")
+    );
+    assert!(!super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let remaining_after_stale: Vec<(String, i64)> = db
+        .prepare("SELECT id, active FROM credential ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(remaining_after_stale, vec![("go_b".to_string(), 1)]);
+
+    // Editing the removed card keeps it removed and does not touch go_b in opencode.db.
+    let mut edited = fixture.imported();
+    edited.settings_config["options"]["apiKey"] = json!("key-A-edited");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap();
+    let after_edit = fixture.imported();
+    assert_eq!(
+        after_edit.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(after_edit.is_opencode_credential_removed());
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let go_b_key: String = db
+        .query_row("SELECT value FROM credential WHERE id = 'go_b'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    drop(db);
+    assert!(go_b_key.contains("key-B"));
+
+    // Re-adding via switch() inserts key-A-edited as a new active row without overwriting go_b.
+    ProviderService::switch(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+    let readded = fixture.imported();
+    assert_eq!(
+        readded.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(true)
+    );
+    assert!(!readded.is_opencode_credential_removed());
+    assert!(super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let rows: Vec<(String, String, i64)> = db
+        .prepare("SELECT id, value, active FROM credential ORDER BY active DESC, id ASC")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].1.contains("key-A-edited") && rows[0].2 == 1);
+    assert_eq!(rows[1].0, "go_b");
+    assert!(rows[1].1.contains("key-B") && rows[1].2 == 0);
+}
+
+#[test]
+#[serial]
+fn opencode_go_editing_bound_card_to_relay_base_url_is_rejected_without_touching_store_or_config() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_official', 'opencode-go', 'official',
+            '{\"type\":\"key\",\"key\":\"oc_sk_official\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut card = fixture.imported();
+    assert_eq!(card.opencode_credential_integration(), Some("opencode-go"));
+
+    // Editing an active bound Go card to a third-party relay baseURL must be rejected.
+    card.settings_config = json!({
+        "options": {
+            "baseURL": "https://relay.example.com/v1",
+            "apiKey": "rk-relay-secret"
+        }
+    });
+    assert!(
+        ProviderService::update(&fixture.state, AppType::OpenCode, None, card.clone()).is_err()
+    );
+    assert!(!fixture.config_path.exists());
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let official_val: String = db
+        .query_row(
+            "SELECT value FROM credential WHERE id = 'go_official'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    assert!(official_val.contains("oc_sk_official"));
+    let saved = fixture.imported();
+    assert_eq!(saved.opencode_credential_integration(), Some("opencode-go"));
+    assert_eq!(saved.settings_config["options"]["apiKey"], "oc_sk_official");
+
+    // Removing the card first still rejects non-official baseURL edits on the bound card.
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+    let before_removed_edit = fixture.imported();
+    assert!(ProviderService::update(&fixture.state, AppType::OpenCode, None, card).is_err());
+    let after_removed_edit = fixture.imported();
+    assert_eq!(
+        after_removed_edit.settings_config,
+        before_removed_edit.settings_config
+    );
+    assert_eq!(
+        after_removed_edit.opencode_credential_integration(),
+        Some("opencode-go")
+    );
+    assert!(after_removed_edit.is_opencode_credential_removed());
+    assert!(!fixture.config_path.exists());
+}
+
+#[test]
+#[serial]
+fn opencode_go_custom_relay_preserves_non_token_plan_usage_script_on_reimport() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.config_path,
+        json!({
+            "provider": {
+                "opencode-go": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "models": { "m1": { "name": "M1" } },
+                    "options": {
+                        "baseURL": "https://relay.example.com/v1",
+                        "apiKey": "rk-relay-secret"
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut card = fixture.imported();
+    let meta = card.meta.get_or_insert_with(Default::default);
+    meta.usage_script = Some(crate::provider::UsageScript {
+        enabled: true,
+        language: "javascript".to_string(),
+        code: "return { isValid: true };".to_string(),
+        timeout: None,
+        api_key: None,
+        base_url: None,
+        access_token: Some("new-api-token".to_string()),
+        user_id: None,
+        template_type: Some("new_api".to_string()),
+        auto_query_interval: Some(5),
+        // Simulate switching template in UsageScriptModal where stale coding_plan_provider remains.
+        coding_plan_provider: Some("opencode_go".to_string()),
+        access_key_id: None,
+        secret_access_key: None,
+        team_organization_id: None,
+        team_project_id: None,
+    });
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &card)
+        .unwrap();
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    let after = fixture.imported();
+    let script = after
+        .meta
+        .as_ref()
+        .and_then(|m| m.usage_script.as_ref())
+        .expect("custom non-token_plan usage_script must be preserved");
+    assert_eq!(script.template_type.as_deref(), Some("new_api"));
+    assert_eq!(script.access_token.as_deref(), Some("new-api-token"));
 }

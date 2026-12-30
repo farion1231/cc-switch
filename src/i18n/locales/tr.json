@@ -2340,7 +2340,29 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK Seçenekleri",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "OpenCode resmi girişi",
+      "help": "Cihaz koduyla OpenCode Console hesabınıza giriş yapın (Zen ve Go uyumlu). Kimlik bilgileri OpenCode'un yerel deposuna kaydedilir (v2'de opencode.db, v1'de auth.json).",
+      "statusFailed": "OpenCode hesap giriş durumu okunamadı",
+      "empty": "OpenCode hesabına giriş yapılmadı",
+      "expired": "Oturum süresi doldu. Tekrar giriş yapın",
+      "expiredChip": "Süresi doldu",
+      "noGoSubscription": "OpenCode Go aboneliği yok",
+      "apiKeyActiveNotice": "OpenCode şu anda bir API anahtarı kullanıyor. OAuth kullanmak için hesap menüsünden geçiş yapın.",
+      "requiresV2": "OpenCode resmi hesap girişi OpenCode 2.x gerektirir. OpenCode 1.x (veya henüz başlatılmamış bir 2.x veritabanı) algılandı; bunun yerine sağlayıcı listesinden OpenCode Go (API Key) ön ayarını kullanın.",
+      "signedIn": "OpenCode hesabına giriş yapıldı",
+      "signInFailed": "OpenCode hesabına giriş yapılamadı",
+      "switched": "OpenCode hesabı değiştirildi",
+      "switchFailed": "OpenCode hesabı değiştirilemedi",
+      "removeAccount": "Hesabı kaldır",
+      "removeConfirm": "\"{{name}}\" OpenCode hesabı kaldırılsın mı? OpenCode'daki ilgili OAuth girişi de silinir.",
+      "removeFailed": "OpenCode hesabı kaldırılamadı",
+      "cardSubtitle": "Resmi hesap · Yetki Merkezinde yönetilir",
+      "manageAccounts": "Hesapları yönet",
+      "editDisabled": "Yetki Merkezinde yönetilir; burada düzenleme gerekmez.",
+      "managedHint": "Bu hesap Yetki Merkezinde yönetilir; kaldırıldığında bu kart otomatik olarak kaybolur."
+    }
   },
   "providerPreset": {
     "custom": "Özel Yapılandırma",
@@ -2388,7 +2410,8 @@
       "xai": "Bir xAI hesabıyla oturum açın",
       "google": "Google hesabıyla oturum açın",
       "qoder": "Qoder hesabıyla oturum açın",
-      "stepcode": "StepFun Step Plan hesabıyla oturum aç"
+      "stepcode": "StepFun Step Plan hesabıyla oturum aç",
+      "opencode": "OpenCode hesabı ile giriş yap"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",

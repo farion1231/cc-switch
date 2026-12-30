@@ -1,20 +1,25 @@
 use crate::config::atomic_write;
+use crate::database::Database;
 use crate::error::AppError;
 use crate::jsonc_document::JsoncDocument;
 use crate::provider::OpenCodeConfigFormat;
 use crate::settings::get_override_dir;
 use indexmap::IndexMap;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
+pub const OPENCODE_GO_PROVIDER_ID: &str = "opencode-go";
+pub const OPENCODE_GO_DEFAULT_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+pub(crate) const OPENCODE_INTEGRATION_ID: &str = "opencode";
 #[cfg(windows)]
 const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
 #[cfg(any(windows, test))]
 pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
-fn opencode_config_lock() -> &'static Mutex<()> {
+pub(crate) fn opencode_config_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }
@@ -106,6 +111,539 @@ fn get_opencode_data_dir() -> PathBuf {
         .join(".local")
         .join("share")
         .join("opencode")
+}
+
+/// 获取 OpenCode v1 凭据文件路径 (`~/.local/share/opencode/auth.json`)
+pub fn get_opencode_auth_path() -> PathBuf {
+    get_opencode_data_dir().join("auth.json")
+}
+
+/// 获取 OpenCode 状态目录 (`$XDG_STATE_HOME/opencode` 或 `~/.local/state/opencode`)
+pub fn get_opencode_state_dir() -> PathBuf {
+    if let Ok(xdg_state) = std::env::var("XDG_STATE_HOME") {
+        if !xdg_state.is_empty() {
+            return PathBuf::from(xdg_state).join("opencode");
+        }
+    }
+
+    crate::config::get_home_dir()
+        .join(".local")
+        .join("state")
+        .join("opencode")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCodeGoCredential {
+    pub api_key: String,
+    pub integration_id: &'static str,
+    pub credential_id: Option<String>,
+}
+
+pub(crate) fn provider_setting<'a>(
+    settings: &'a Value,
+    key: &str,
+    format: OpenCodeConfigFormat,
+) -> Option<&'a str> {
+    let sections = match format {
+        OpenCodeConfigFormat::V1 => ["options", "settings"],
+        OpenCodeConfigFormat::V2 => ["settings", "options"],
+    };
+    sections.into_iter().find_map(|section| {
+        settings
+            .get(section)?
+            .get(key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+/// 解析 OpenCode 配置中的 `{env:VAR_NAME}` 环境变量引用，供用量/额度查询使用。
+///
+/// - `{env:NAME}` → 读取当前进程环境变量 `NAME`（未设置或为空时返回空串，以便回退原生凭据库）。
+/// - `{file:...}` → 安全边界：绝不按任意供应商配置路径读取本地文件外发到 HTTP 请求头，返回空串。
+/// - 其余字面量原样返回。
+pub fn resolve_usage_api_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(var_name) = trimmed
+        .strip_prefix("{env:")
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        let var_name = var_name.trim();
+        if var_name.is_empty() {
+            return String::new();
+        }
+        return std::env::var(var_name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+    }
+    if trimmed.starts_with("{file:") && trimmed.ends_with('}') {
+        return String::new();
+    }
+    trimmed.to_string()
+}
+
+// OpenCode 1.x can have an unused credential table. Only 2.x also has session_v2.
+pub(crate) fn open_v2_credential_store(flags: OpenFlags) -> Result<Option<Connection>, AppError> {
+    let path = get_opencode_db_path();
+    if !path.try_exists().map_err(|e| AppError::io(&path, e))? {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(&path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| AppError::Database(format!("打开 OpenCode 数据库失败: {e}")))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let v2 = Database::table_exists(&conn, "session_v2")?
+        && Database::table_exists(&conn, "credential")?;
+    Ok(v2.then_some(conn))
+}
+
+pub(crate) fn is_api_key_credential_value(value: &Value) -> bool {
+    matches!(value["type"].as_str(), Some("key" | "api"))
+}
+
+fn credential_api_key(value: &Value) -> Option<&str> {
+    if !is_api_key_credential_value(value) {
+        return None;
+    }
+    value["key"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn is_opencode_go_model_ref(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| s.starts_with("opencode-go/"))
+}
+
+fn config_has_opencode_go_trace(config: &Value) -> bool {
+    if is_opencode_go_model_ref(config.get("model"))
+        || is_opencode_go_model_ref(config.get("small_model"))
+    {
+        return true;
+    }
+    for section in ["agent", "command"] {
+        if let Some(map) = config.get(section).and_then(Value::as_object) {
+            if map
+                .values()
+                .any(|entry| is_opencode_go_model_ref(entry.get("model")))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn model_pref_has_opencode_go_trace(pref: &Value) -> bool {
+    for section in ["recent", "favorite"] {
+        if let Some(items) = pref.get(section).and_then(Value::as_array) {
+            if items.iter().any(|item| {
+                item.get("providerID").and_then(Value::as_str) == Some(OPENCODE_GO_PROVIDER_ID)
+            }) {
+                return true;
+            }
+        }
+    }
+    if let Some(variants) = pref.get("variant").and_then(Value::as_object) {
+        if variants.keys().any(|key| key.starts_with("opencode-go/")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_local_opencode_go_trace(conn: &rusqlite::Connection) -> bool {
+    // 1. opencode.json / opencode.jsonc 中的默认/agent/command 模型引用
+    if read_opencode_config().is_ok_and(|config| config_has_opencode_go_trace(&config)) {
+        return true;
+    }
+
+    // 2. <state>/model.json 中的 recent / favorite / variant 痕迹
+    let model_pref_path = get_opencode_state_dir().join("model.json");
+    if let Ok(contents) = std::fs::read_to_string(&model_pref_path) {
+        let trimmed = contents.trim_start_matches('\u{feff}');
+        if let Ok(pref) = serde_json::from_str::<Value>(trimmed) {
+            if model_pref_has_opencode_go_trace(&pref) {
+                return true;
+            }
+        }
+    }
+
+    // 3. opencode.db 历史会话消息中的 providerID 痕迹
+    for table in ["session_message", "message"] {
+        if !Database::table_exists(conn, table).unwrap_or(false) {
+            continue;
+        }
+        let sql = format!(
+            "SELECT EXISTS(
+                SELECT 1 FROM {table}
+                WHERE data LIKE '%opencode-go%'
+                  AND json_valid(data)
+                  AND (
+                      json_extract(data, '$.model.providerID') = 'opencode-go'
+                      OR json_extract(data, '$.providerID') = 'opencode-go'
+                  )
+                LIMIT 1
+            )"
+        );
+        if conn
+            .query_row(&sql, [], |row| row.get::<_, bool>(0))
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+// An explicit ID selects the bound row even if another credential is active.
+fn credential_row(
+    conn: &Connection,
+    integration: &str,
+    id: Option<&str>,
+) -> Result<Option<(String, Value)>, AppError> {
+    let row = conn
+        .query_row(
+            "SELECT id, value FROM credential
+         WHERE integration_id = ?1 AND (?2 IS NULL OR id = ?2)
+         ORDER BY active DESC, time_created DESC, id DESC LIMIT 1",
+            params![integration, id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((id, raw)) = row else {
+        return Ok(None);
+    };
+    match serde_json::from_str(&raw) {
+        Ok(value) => Ok(Some((id, value))),
+        Err(e) => {
+            log::warn!("Invalid JSON in OpenCode credential '{id}': {e}");
+            Ok(None)
+        }
+    }
+}
+
+fn active_key_for_integration(
+    conn: &rusqlite::Connection,
+    integration_id: &'static str,
+) -> Result<Option<OpenCodeGoCredential>, AppError> {
+    let Some((row_id, value)) = credential_row(conn, integration_id, None)? else {
+        return Ok(None);
+    };
+    Ok(
+        credential_api_key(&value).map(|api_key| OpenCodeGoCredential {
+            api_key: api_key.to_owned(),
+            integration_id,
+            credential_id: Some(row_id),
+        }),
+    )
+}
+
+fn read_opencode_auth_json(path: &Path) -> Result<Option<Map<String, Value>>, AppError> {
+    let Some(contents) = read_config_contents(path)? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&contents).map_err(|e| {
+        AppError::Config(format!(
+            "Invalid UTF-8 in OpenCode auth file {}: {e}",
+            path.display()
+        ))
+    })?;
+    let value: Value = serde_json::from_str(text).map_err(|e| {
+        AppError::Config(format!(
+            "Invalid JSON in OpenCode auth file {}: {e}",
+            path.display()
+        ))
+    })?;
+    match value {
+        Value::Object(map) => Ok(Some(map)),
+        _ => Err(AppError::Config(format!(
+            "OpenCode auth file {} root must be a JSON object",
+            path.display()
+        ))),
+    }
+}
+
+/// 只读读取 OpenCode 原生凭据库中的 OpenCode Go API Key。
+///
+/// - V2 (`opencode.db` 同时含 `session_v2` 与 `credential` 表) 为权威源，不会回退到遗留 `auth.json`。
+/// - 1.x（即使 `opencode.db` 中已有未启用的 `credential` 表）仍以 `auth.json` 为权威源。
+/// - 仅返回当前生效且类型为 `key` / `api` 的凭据，跳过 `oauth` / `external`。
+/// - `integration_id = "opencode"` 的 API Key 仅在已绑定 (`integration_hint == Some("opencode")`)
+///   或本机存在 `opencode-go` 模型使用痕迹时才识别为 OpenCode Go。
+pub fn read_opencode_go_credential_with_hint(
+    integration_hint: Option<&str>,
+) -> Result<Option<OpenCodeGoCredential>, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    if let Some(conn) = open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_ONLY)? {
+        if integration_hint == Some(OPENCODE_INTEGRATION_ID) {
+            if let Some(cred) = active_key_for_integration(&conn, OPENCODE_INTEGRATION_ID)? {
+                return Ok(Some(cred));
+            }
+            return active_key_for_integration(&conn, OPENCODE_GO_PROVIDER_ID);
+        }
+        if let Some(cred) = active_key_for_integration(&conn, OPENCODE_GO_PROVIDER_ID)? {
+            return Ok(Some(cred));
+        }
+        return Ok(active_key_for_integration(&conn, OPENCODE_INTEGRATION_ID)?
+            .filter(|_| has_local_opencode_go_trace(&conn)));
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let map = match read_opencode_auth_json(&auth_path) {
+        Ok(Some(map)) => map,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            log::warn!("Ignoring unreadable OpenCode auth.json during discovery: {e}");
+            return Ok(None);
+        }
+    };
+    for (key, value) in &map {
+        if key.trim_end_matches('/') == OPENCODE_GO_PROVIDER_ID {
+            if let Some(api_key) = credential_api_key(value) {
+                return Ok(Some(OpenCodeGoCredential {
+                    api_key: api_key.to_owned(),
+                    integration_id: OPENCODE_GO_PROVIDER_ID,
+                    credential_id: None,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn upsert_sqlite_key_credential(
+    tx: &Transaction<'_>,
+    integration: &'static str,
+    api_key: &str,
+    existing: Option<(String, Value)>,
+) -> Result<OpenCodeGoCredential, AppError> {
+    let has_updated = Database::has_column(tx, "credential", "time_updated")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    tx.execute(
+        "UPDATE credential SET active = 0 WHERE integration_id = ?1",
+        [integration],
+    )?;
+    let id = if let Some((id, mut value)) = existing {
+        value["type"] = json!("key");
+        value["key"] = json!(api_key);
+        let encoded = value.to_string();
+        if has_updated {
+            tx.execute(
+                "UPDATE credential SET value = ?1, active = 1, time_updated = ?2 WHERE id = ?3",
+                params![encoded, now, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE credential SET value = ?1, active = 1 WHERE id = ?2",
+                params![encoded, id],
+            )?;
+        }
+        id
+    } else {
+        let id = format!("cred_ccswitch_{}", uuid::Uuid::new_v4().simple());
+        let encoded = json!({"type": "key", "key": api_key}).to_string();
+        let sql = if has_updated {
+            "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+             VALUES (?1, ?2, 'API key', ?3, 1, ?4, ?4)"
+        } else {
+            "INSERT INTO credential (id, integration_id, label, value, active, time_created)
+             VALUES (?1, ?2, 'API key', ?3, 1, ?4)"
+        };
+        tx.execute(sql, params![id, integration, encoded, now])?;
+        id
+    };
+    Ok(OpenCodeGoCredential {
+        api_key: api_key.to_owned(),
+        integration_id: integration,
+        credential_id: Some(id),
+    })
+}
+
+/// 将 OpenCode Go API Key 写回 OpenCode 原生凭据库（V2 `opencode.db` 或 V1 `auth.json`）。
+/// 返回实际写入的 `integration_id` 与 `credential_id`（不会覆盖已激活的 `oauth` 凭据）。
+pub fn set_opencode_go_credential(
+    integration_hint: Option<&str>,
+    credential_id_hint: Option<&str>,
+    api_key: &str,
+) -> Result<OpenCodeGoCredential, AppError> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(AppError::localized(
+            "provider.opencode.api_key_required",
+            "OpenCode Go 需要填写 API Key",
+            "OpenCode Go requires an API key",
+        ));
+    }
+
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    if let Some(mut conn) = open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_WRITE)? {
+        let mut integration = match integration_hint {
+            Some(OPENCODE_INTEGRATION_ID) => OPENCODE_INTEGRATION_ID,
+            _ => OPENCODE_GO_PROVIDER_ID,
+        };
+        let tx = conn.transaction()?;
+        let mut target = match credential_id_hint.filter(|id| !id.is_empty()) {
+            Some(id) => credential_row(&tx, integration, Some(id))?
+                .filter(|(_, value)| is_api_key_credential_value(value)),
+            None => None,
+        };
+        if target.is_none() {
+            let mut active = credential_row(&tx, integration, None)?;
+            // Keep a live OAuth session on the shared integration intact.
+            if integration == OPENCODE_INTEGRATION_ID
+                && active
+                    .as_ref()
+                    .is_some_and(|(_, v)| !is_api_key_credential_value(v))
+            {
+                integration = OPENCODE_GO_PROVIDER_ID;
+                active = credential_row(&tx, integration, None)?;
+            }
+            target = active.filter(|(_, v)| credential_api_key(v) == Some(api_key));
+        }
+        let written = upsert_sqlite_key_credential(&tx, integration, api_key, target)?;
+        tx.commit()?;
+        return Ok(written);
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let mut map = read_opencode_auth_json(&auth_path)?.unwrap_or_default();
+    let mut entry = json!({"type": "api", "key": api_key});
+    map.retain(|key, value| {
+        if key.trim_end_matches('/') != OPENCODE_GO_PROVIDER_ID {
+            return true;
+        }
+        if key == OPENCODE_GO_PROVIDER_ID || entry.get("metadata").is_none() {
+            if let Some(meta) = value.get("metadata").filter(|v| v.is_object()) {
+                entry["metadata"] = meta.clone();
+            }
+        }
+        false
+    });
+    map.insert(OPENCODE_GO_PROVIDER_ID.to_string(), entry);
+    crate::config::write_json_file_private(&auth_path, &Value::Object(map))?;
+    Ok(OpenCodeGoCredential {
+        api_key: api_key.to_string(),
+        integration_id: OPENCODE_GO_PROVIDER_ID,
+        credential_id: None,
+    })
+}
+
+/// Removing the active credential promotes the newest remaining one, regardless of type.
+pub(crate) fn delete_credential(
+    tx: &Transaction<'_>,
+    integration: &str,
+    id: &str,
+) -> Result<bool, AppError> {
+    let deleted = tx.execute(
+        "DELETE FROM credential WHERE integration_id = ?1 AND id = ?2",
+        [integration, id],
+    )?;
+    if deleted > 0 {
+        tx.execute(
+            "UPDATE credential SET active = 1
+             WHERE integration_id = ?1 AND id = (
+                 SELECT id FROM credential WHERE integration_id = ?1
+                 ORDER BY COALESCE(time_created, 0) DESC, id DESC LIMIT 1
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM credential WHERE integration_id = ?1 AND active = 1
+             )",
+            [integration],
+        )?;
+    }
+    Ok(deleted > 0)
+}
+
+fn delete_sqlite_key_credential(
+    tx: &Transaction<'_>,
+    integration: &str,
+    credential_id: Option<&str>,
+    literal_key: Option<&str>,
+) -> Result<bool, AppError> {
+    let mut stmt = tx.prepare(
+        "SELECT id, value, COALESCE(active, 0) FROM credential WHERE integration_id = ?1",
+    )?;
+    let mut rows = stmt.query([integration])?;
+    let mut candidates = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let raw: String = row.get(1)?;
+        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if !is_api_key_credential_value(&value) {
+            continue;
+        }
+        if credential_id == Some(&id) {
+            return delete_credential(tx, integration, &id);
+        }
+        if literal_key.is_none_or(|key| credential_api_key(&value) == Some(key)) {
+            candidates.push((id, row.get::<_, bool>(2)?));
+        }
+    }
+    // A stale ID or ambiguous match can only fall back to an active, matching key.
+    if credential_id.is_some() || candidates.len() > 1 {
+        if literal_key.is_none() {
+            return Ok(false);
+        }
+        candidates.retain(|(_, active)| *active);
+    }
+    match candidates.as_slice() {
+        [(id, _)] => delete_credential(tx, integration, id),
+        _ => Ok(false),
+    }
+}
+
+/// 从 OpenCode 原生凭据库精确移除 OpenCode Go 的 API Key 凭据（不会触碰备用 Key 或 `oauth` / `external` 行）。
+pub fn remove_opencode_go_credential(
+    integration_hint: Option<&str>,
+    credential_id_hint: Option<&str>,
+    api_key_hint: Option<&str>,
+) -> Result<bool, AppError> {
+    let literal_key = api_key_hint.map(str::trim).filter(|s| {
+        !s.is_empty() && !s.starts_with("{env:") && !s.starts_with("{file:") && !s.starts_with('$')
+    });
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    if let Some(mut conn) = open_v2_credential_store(OpenFlags::SQLITE_OPEN_READ_WRITE)? {
+        let tx = conn.transaction()?;
+        let id = credential_id_hint.filter(|s| !s.is_empty());
+        let delete = |integration| delete_sqlite_key_credential(&tx, integration, id, literal_key);
+        let deleted = match integration_hint {
+            Some(integration @ (OPENCODE_GO_PROVIDER_ID | OPENCODE_INTEGRATION_ID)) => {
+                delete(integration)?
+            }
+            _ => {
+                delete(OPENCODE_GO_PROVIDER_ID)?
+                    || (has_local_opencode_go_trace(&tx) && delete(OPENCODE_INTEGRATION_ID)?)
+            }
+        };
+        tx.commit()?;
+        return Ok(deleted);
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let Some(mut map) = read_opencode_auth_json(&auth_path)? else {
+        return Ok(false);
+    };
+    let before = map.len();
+    map.retain(|key, value| {
+        key.trim_end_matches('/') != OPENCODE_GO_PROVIDER_ID
+            || !is_api_key_credential_value(value)
+            || literal_key.is_some_and(|key| credential_api_key(value) != Some(key))
+    });
+    if map.len() == before {
+        return Ok(false);
+    }
+    crate::config::write_json_file_private(&auth_path, &Value::Object(map))?;
+    Ok(true)
 }
 
 struct OpenCodeDocument {

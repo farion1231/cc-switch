@@ -183,6 +183,8 @@ export function extractBaseUrlForUsageDetection(
           : null;
       break;
     case "opencode":
+      raw = settingsConfig.options?.baseURL ?? settingsConfig.settings?.baseURL;
+      break;
     case "mcode":
     case "dsh":
     case "zcode":
@@ -225,10 +227,17 @@ export function injectCodingPlanUsageScript<
 >(appId: string, provider: T): T {
   if (provider.meta?.usage_script) return provider;
 
-  const baseUrl = extractBaseUrlForUsageDetection(
+  const rawBaseUrl = extractBaseUrlForUsageDetection(
     appId,
     provider.settingsConfig,
   );
+  const providerId =
+    (provider as { id?: string; providerKey?: string }).id ??
+    (provider as { providerKey?: string }).providerKey;
+  const baseUrl =
+    !rawBaseUrl && appId === "opencode" && providerId === "opencode-go"
+      ? "https://opencode.ai/inference/go/openai/v1"
+      : rawBaseUrl;
   const codingPlanProvider = detectCodingPlanProvider(baseUrl);
   if (!codingPlanProvider) return provider;
   if (codingPlanProvider === "zenmux" && appId !== "claude") return provider;

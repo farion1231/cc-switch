@@ -21,9 +21,10 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { OpenClawProviderConfig, Provider } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
-import type { AppId } from "@/lib/api";
+import type { AppId, AuthCenterTarget } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import {
   extractErrorMessage,
   translatePiProviderMutationError,
@@ -67,6 +68,8 @@ import {
   accountName as dshAccountName,
   useDshAccountStatus,
 } from "@/components/providers/DshAccount";
+import { OpencodeAccountCard } from "@/components/providers/OpencodeAccount";
+import { opencodeOAuthStatusQuery } from "@/lib/query/managedAuth";
 import {
   buildAdditiveSections,
   buildSwitchSections,
@@ -97,6 +100,7 @@ interface ProviderListProps {
   onDuplicate: (provider: Provider) => void;
   onConfigureUsage?: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
   onOpenTerminal?: (provider: Provider) => void;
   onCreate?: () => void;
   /** OpenClaw 的默认模型、Hermes 的当前供应商 */
@@ -127,6 +131,7 @@ export function ProviderList({
   onDuplicate,
   onConfigureUsage,
   onOpenWebsite,
+  onOpenAuthCenter,
   onOpenTerminal,
   onCreate,
   onSetAsDefault,
@@ -302,7 +307,13 @@ export function ProviderList({
     },
     onSuccess: (imported) => {
       if (imported) {
-        queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+        if (appId === "opencode") {
+          void refreshAdditiveLiveState(queryClient, appId);
+        } else {
+          void queryClient.invalidateQueries({
+            queryKey: ["providers", appId],
+          });
+        }
         if (appId === "claude-desktop") {
           queryClient.invalidateQueries({
             queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
@@ -406,6 +417,33 @@ export function ProviderList({
           .includes(searchKeyword)),
   );
 
+  // OpenCode OAuth 登录了官方账号时，「已添加」最前面画一张官方账号卡（不是供应商行）
+  const { data: opencodeOAuthStatus } = useQuery({
+    ...opencodeOAuthStatusQuery,
+    enabled: appId === "opencode",
+  });
+  const opencodeAccountCard =
+    appId === "opencode" && opencodeOAuthStatus?.currentAccountId
+      ? (opencodeOAuthStatus.accounts.find(
+          (account) => account.id === opencodeOAuthStatus.currentAccountId,
+        ) ?? null)
+      : null;
+  const showOpencodeAccountCard = Boolean(
+    opencodeAccountCard &&
+      (!searchKeyword ||
+        [
+          "opencode",
+          opencodeAccountCard.label,
+          opencodeAccountCard.email,
+          opencodeAccountCard.orgName,
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .toLowerCase()
+          .includes(searchKeyword)),
+  );
+  const hasExtraOfficialCard = showDshAccountCard || showOpencodeAccountCard;
+
   // 关掉面板就不再过滤：搜索词留着，下次打开还在，但列表不会悄悄少几家
   const filteredProviders = useMemo(() => {
     const keyword = searchKeyword;
@@ -488,7 +526,8 @@ export function ProviderList({
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       qoderCurrentId: appId === "qoder" ? currentProviderId : null,
       qoderAccounts,
-      extraAdded: showDshAccountCard ? 1 : 0,
+      extraAdded:
+        (showDshAccountCard ? 1 : 0) + (showOpencodeAccountCard ? 1 : 0),
       actions: {
         add: onSwitch,
         remove: (provider) =>
@@ -539,6 +578,7 @@ export function ProviderList({
     stepcodeAccounts,
     switchStepcodeAccount,
     showDshAccountCard,
+    showOpencodeAccountCard,
     onRemoveFromConfig,
     onDelete,
     onDisableOmo,
@@ -620,7 +660,7 @@ export function ProviderList({
     );
   }
 
-  if (sortedProviders.length === 0 && !dshAccountCard) {
+  if (sortedProviders.length === 0 && !dshAccountCard && !opencodeAccountCard) {
     return (
       <div className="space-y-4">
         {piStateErrorNotice}
@@ -764,7 +804,7 @@ export function ProviderList({
   const liftLeadTitle =
     !hostedSearch &&
     Boolean(leadSection?.title) &&
-    (filteredProviders.length > 0 || showDshAccountCard);
+    (filteredProviders.length > 0 || hasExtraOfficialCard);
   const showListHeader =
     !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
 
@@ -789,7 +829,7 @@ export function ProviderList({
         </div>
       )}
 
-      {filteredProviders.length === 0 && !showDshAccountCard ? (
+      {filteredProviders.length === 0 && !hasExtraOfficialCard ? (
         <div className="rounded-panel border border-dashed border-border px-6 py-8 text-center text-body text-fg-2">
           {t("provider.noSearchResults", {
             defaultValue: "No providers match your search.",
@@ -810,9 +850,21 @@ export function ProviderList({
               {section.key === "added" &&
                 showDshAccountCard &&
                 dshAccountCard && <DshAccountCard status={dshAccountCard} />}
+              {section.key === "added" &&
+                showOpencodeAccountCard &&
+                opencodeAccountCard && (
+                  <OpencodeAccountCard
+                    account={opencodeAccountCard}
+                    onManageAccounts={
+                      onOpenAuthCenter
+                        ? () => onOpenAuthCenter("opencode_oauth")
+                        : undefined
+                    }
+                  />
+                )}
               {section.items.length === 0 &&
               section.emptyText &&
-              !(section.key === "added" && showDshAccountCard) ? (
+              !(section.key === "added" && hasExtraOfficialCard) ? (
                 <div className="rounded-panel border border-dashed border-border px-4 py-3 text-caption text-fg-3">
                   {section.emptyText}
                 </div>
@@ -846,6 +898,7 @@ interface SortableProviderCardProps {
   onDuplicate: (provider: Provider) => void;
   onConfigureUsage: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
   onOpenTerminal?: (provider: Provider) => void;
   onTest?: (provider: Provider) => void;
   isTesting: boolean;
