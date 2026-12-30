@@ -623,7 +623,10 @@ pub fn set_opencode_go_credential(
                 (preferred, id)
             } else {
                 match active_credential_row(&tx, preferred)? {
-                    Some((row_id, value)) if is_api_key_credential_value(&value) => {
+                    Some((row_id, value))
+                        if extract_api_key_from_credential_value(&value).as_deref()
+                            == Some(api_key) =>
+                    {
                         let id = upsert_sqlite_key_credential(
                             &tx,
                             preferred,
@@ -634,9 +637,15 @@ pub fn set_opencode_go_credential(
                         )?;
                         (preferred, id)
                     }
-                    Some(_) if preferred == OPENCODE_INTEGRATION_ID => {
+                    Some((_, value))
+                        if preferred == OPENCODE_INTEGRATION_ID
+                            && !is_api_key_credential_value(&value) =>
+                    {
                         let fallback_row = active_credential_row(&tx, OPENCODE_GO_PROVIDER_ID)?
-                            .filter(|(_, value)| is_api_key_credential_value(value));
+                            .filter(|(_, val)| {
+                                extract_api_key_from_credential_value(val).as_deref()
+                                    == Some(api_key)
+                            });
                         let id = upsert_sqlite_key_credential(
                             &tx,
                             OPENCODE_GO_PROVIDER_ID,

@@ -2304,6 +2304,9 @@ function ProviderFormFull({
       opencodeCredentialId: keepsOpencodeProviderId
         ? baseMeta?.opencodeCredentialId
         : undefined,
+      opencodeCredentialRemoved: keepsOpencodeProviderId
+        ? baseMeta?.opencodeCredentialRemoved
+        : undefined,
       // Claude Code、Codex、Gemini CLI 的通用配置片段已冻结：沿用行里原有的标记，新增时
       // 由后端写 true（兼容旧版）。
       commonConfigEnabled:

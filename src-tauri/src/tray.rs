@@ -2178,7 +2178,7 @@ fn added_provider_ids(
                     _ => providers.contains_key(id)
                         || (id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
                             && provider
-                                .opencode_credential_integration()
+                                .active_opencode_credential_integration()
                                 .map(|hint| {
                                     crate::opencode_config::read_opencode_go_credential_with_hint(
                                         Some(hint),

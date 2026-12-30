@@ -190,6 +190,22 @@ impl Provider {
             .filter(|s| !s.is_empty())
     }
 
+    /// True when the user explicitly removed a credential-bound OpenCode Go card from live config.
+    pub fn is_opencode_credential_removed(&self) -> bool {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.opencode_credential_removed)
+            .unwrap_or(false)
+    }
+
+    /// Active native credential-store integration binding (`None` when explicitly removed from live).
+    pub fn active_opencode_credential_integration(&self) -> Option<&str> {
+        if self.is_opencode_credential_removed() {
+            return None;
+        }
+        self.opencode_credential_integration()
+    }
+
     fn claude_base_url_contains(&self, needle: &str) -> bool {
         self.settings_config
             .pointer("/env/ANTHROPIC_BASE_URL")
@@ -381,6 +397,7 @@ impl Provider {
                     base_url = crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string();
                 }
                 if api_key.is_empty()
+                    && !self.is_opencode_credential_removed()
                     && crate::services::coding_plan::detect_provider_id(&base_url)
                         == Some("opencode_go")
                 {
@@ -840,6 +857,13 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub opencode_credential_id: Option<String>,
+    /// Set when the user explicitly removes a credential-bound OpenCode Go card from live config ("移除"),
+    /// preventing sibling keys in OpenCode's credential store from immediately re-attaching or overwriting it.
+    #[serde(
+        rename = "opencodeCredentialRemoved",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opencode_credential_removed: Option<bool>,
     /// 供应商类型标识（用于特殊供应商检测）
     /// - "github_copilot": GitHub Copilot 供应商
     #[serde(rename = "providerType", skip_serializing_if = "Option::is_none")]

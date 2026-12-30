@@ -1429,3 +1429,214 @@ fn opencode_go_custom_relay_base_url_skips_official_usage_script_and_native_key(
         ("https://relay.example.com/v1".to_string(), String::new())
     );
 }
+
+#[test]
+#[serial]
+fn opencode_go_remove_with_two_keys_keeps_card_removed_with_original_key_until_readded() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_a', 'opencode-go', 'key A',
+            '{\"type\":\"key\",\"key\":\"key-A\"}', 1, 2);
+         INSERT INTO credential VALUES ('go_b', 'opencode-go', 'key B',
+            '{\"type\":\"key\",\"key\":\"key-B\"}', 0, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let imported = fixture.imported();
+    assert_eq!(imported.opencode_credential_id(), Some("go_a"));
+    assert_eq!(imported.settings_config["options"]["apiKey"], "key-A");
+
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+
+    // Only go_a should be removed; go_b remains active in opencode.db.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let remaining: Vec<(String, i64)> = db
+        .prepare("SELECT id, active FROM credential ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(remaining, vec![("go_b".to_string(), 1)]);
+
+    // Card must stay removed with key-A intact across live ID query, list(), and full import.
+    assert!(!super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let card = listed.get("opencode-go").unwrap();
+    assert_eq!(card.settings_config["options"]["apiKey"], "key-A");
+    assert_eq!(
+        card.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(card.is_opencode_credential_removed());
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+    assert_eq!(
+        fixture.imported().settings_config["options"]["apiKey"],
+        "key-A"
+    );
+
+    // Editing the removed card keeps it removed and does not touch go_b in opencode.db.
+    let mut edited = fixture.imported();
+    edited.settings_config["options"]["apiKey"] = json!("key-A-edited");
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap();
+    let after_edit = fixture.imported();
+    assert_eq!(
+        after_edit.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(after_edit.is_opencode_credential_removed());
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let go_b_key: String = db
+        .query_row("SELECT value FROM credential WHERE id = 'go_b'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    drop(db);
+    assert!(go_b_key.contains("key-B"));
+
+    // Re-adding via switch() inserts key-A-edited as a new active row without overwriting go_b.
+    ProviderService::switch(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+    let readded = fixture.imported();
+    assert_eq!(
+        readded.meta.as_ref().and_then(|m| m.live_config_managed),
+        Some(true)
+    );
+    assert!(!readded.is_opencode_credential_removed());
+    assert!(super::live::get_opencode_live_provider_ids(&fixture.state)
+        .unwrap()
+        .contains(&"opencode-go".to_string()));
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let rows: Vec<(String, String, i64)> = db
+        .prepare("SELECT id, value, active FROM credential ORDER BY active DESC, id ASC")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(db);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].1.contains("key-A-edited") && rows[0].2 == 1);
+    assert_eq!(rows[1].0, "go_b");
+    assert!(rows[1].1.contains("key-B") && rows[1].2 == 0);
+}
+
+#[test]
+#[serial]
+fn opencode_go_editing_bound_card_to_relay_base_url_unbinds_and_preserves_relay_and_official_keys()
+{
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let db_path = opencode_config::get_opencode_db_path();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+         CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
+            value TEXT, active INTEGER, time_created INTEGER);
+         INSERT INTO credential VALUES ('go_official', 'opencode-go', 'official',
+            '{\"type\":\"key\",\"key\":\"oc_sk_official\"}', 1, 1);",
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    let mut card = fixture.imported();
+    assert_eq!(card.opencode_credential_integration(), Some("opencode-go"));
+
+    // Edit bound Go card to point to a third-party relay with its own API key.
+    card.settings_config = json!({
+        "options": {
+            "baseURL": "https://relay.example.com/v1",
+            "apiKey": "rk-relay-secret"
+        }
+    });
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, card).unwrap();
+
+    let live_providers = opencode_config::get_providers().unwrap();
+    assert_eq!(
+        live_providers["opencode-go"]["options"]["baseURL"],
+        "https://relay.example.com/v1"
+    );
+    assert_eq!(
+        live_providers["opencode-go"]["options"]["apiKey"],
+        "rk-relay-secret"
+    );
+
+    // Official key in opencode.db must stay untouched.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let official_val: String = db
+        .query_row(
+            "SELECT value FROM credential WHERE id = 'go_official'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    assert!(official_val.contains("oc_sk_official"));
+
+    // Card in state.db must be unbound and carry no official usage script.
+    let saved = fixture.imported();
+    assert_eq!(saved.opencode_credential_integration(), None);
+    assert_eq!(saved.opencode_credential_id(), None);
+    assert!(saved
+        .meta
+        .as_ref()
+        .and_then(|m| m.usage_script.as_ref())
+        .is_none());
+    assert_eq!(
+        saved.settings_config["options"]["apiKey"],
+        "rk-relay-secret"
+    );
+
+    // Simulated restart (full import + list) must keep the relay key and URL intact.
+    let _ = import_opencode_providers_from_live(&fixture.state).unwrap();
+    let listed = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let after_restart = listed.get("opencode-go").unwrap();
+    assert_eq!(
+        after_restart.settings_config["options"]["baseURL"],
+        "https://relay.example.com/v1"
+    );
+    assert_eq!(
+        after_restart.settings_config["options"]["apiKey"],
+        "rk-relay-secret"
+    );
+
+    // Removing and deleting the relay card leaves the official key intact for re-discovery.
+    ProviderService::remove_from_live_config(&fixture.state, AppType::OpenCode, "opencode-go")
+        .unwrap();
+    ProviderService::delete(&fixture.state, AppType::OpenCode, "opencode-go").unwrap();
+    let rediscovered = ProviderService::list(&fixture.state, AppType::OpenCode).unwrap();
+    let official = rediscovered.get("opencode-go").unwrap();
+    assert_eq!(
+        official.settings_config["options"]["apiKey"],
+        "oc_sk_official"
+    );
+    assert_eq!(
+        official.opencode_credential_integration(),
+        Some("opencode-go")
+    );
+}

@@ -7492,8 +7492,8 @@ impl ProviderService {
                 .then(|| {
                     existing_provider
                         .as_ref()
-                        .and_then(|p| p.opencode_credential_integration())
-                        .or_else(|| provider.opencode_credential_integration())
+                        .and_then(Provider::active_opencode_credential_integration)
+                        .or_else(|| provider.active_opencode_credential_integration())
                 })
                 .flatten();
             let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
@@ -7723,13 +7723,28 @@ impl ProviderService {
         live_config_managed: bool,
     ) -> Result<bool, AppError> {
         let app_type = AppType::OpenCode;
-        state.db.save_provider(&app_type, provider)?;
+        let mut provider = provider.clone();
+        if !live_config_managed {
+            if provider.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID
+                && !live::is_official_or_default_opencode_go_config(&provider.settings_config)
+            {
+                live::detach_opencode_go_credential_meta(&mut provider);
+            } else if existing.is_some_and(Provider::is_opencode_credential_removed)
+                && provider.opencode_credential_integration().is_some()
+            {
+                provider
+                    .meta
+                    .get_or_insert_with(Default::default)
+                    .opencode_credential_removed = Some(true);
+            }
+        }
+        state.db.save_provider(&app_type, &provider)?;
         // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。
         let written = state.db.get_provider_by_id(&provider.id, &app_type)?;
         if !live_config_managed {
             return Ok(true);
         }
-        if let Err(error) = write_live_for_state(state, &app_type, provider) {
+        if let Err(error) = write_live_for_state(state, &app_type, &provider) {
             match Self::rollback_failed_update_row(state, written.as_ref(), existing, &provider.id)
             {
                 Ok(true) => {}
@@ -7963,7 +7978,7 @@ impl ProviderService {
                 .then(|| {
                     existing
                         .as_ref()
-                        .and_then(|p| p.opencode_credential_integration())
+                        .and_then(Provider::active_opencode_credential_integration)
                 })
                 .flatten();
             let exists_in_live = if app_type == AppType::OpenCode {
@@ -8209,6 +8224,12 @@ impl ProviderService {
 
         if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
             Self::set_provider_live_config_managed(&mut provider, false);
+            if app_type == AppType::OpenCode && provider.opencode_credential_integration().is_some()
+            {
+                let meta = provider.meta.get_or_insert_with(Default::default);
+                meta.opencode_credential_removed = Some(true);
+                meta.opencode_credential_id = None;
+            }
             state.db.save_provider(&app_type, &provider)?;
         }
 
@@ -8547,6 +8568,11 @@ impl ProviderService {
                 .get_provider_by_id(&provider.id, &app_type)?
                 .unwrap_or_else(|| provider.clone());
             Self::set_provider_live_config_managed(&mut updated, true);
+            if app_type == AppType::OpenCode {
+                if let Some(meta) = updated.meta.as_mut() {
+                    meta.opencode_credential_removed = None;
+                }
+            }
             if let Err(e) = state.db.save_provider(&app_type, &updated) {
                 let rollback_result = if app_type == AppType::OpenCode {
                     live::remove_opencode_provider_from_live_for_provider(
