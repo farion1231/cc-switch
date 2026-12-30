@@ -4206,6 +4206,8 @@
     "routeSettingsTitle": "Configurações de Roteamento",
     "moreRouteSettings": "Mais configurações de roteamento",
     "stackSettings": {
+      "modelIds": "IDs dos modelos",
+      "modelIdCopied": "ID do modelo copiado",
       "title": "Configurações de Agregação",
       "subagentDescription": "Não é necessário reiniciar o Codex: novas conversas adotam a alteração.",
       "subagentModel": "Modelo do subagente",
