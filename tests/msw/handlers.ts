@@ -840,6 +840,7 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/refresh_tool_probe_env`, () => success(null)),
   // Step Code 官方账号（Step Plan）
   http.post(`${TAURI_ENDPOINT}/stepcode_account_live`, () =>
     success({

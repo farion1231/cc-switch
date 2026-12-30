@@ -8,6 +8,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const api = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
+  refreshToolProbeEnv: vi.fn(),
   listToolInstallations: vi.fn(),
   probeToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -87,6 +88,7 @@ describe("tool detection recovery", () => {
     toolCount = TOOL_NAMES.length;
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-16T12:00:00Z"));
+    api.refreshToolProbeEnv.mockReset().mockResolvedValue(undefined);
     api.getToolVersions
       .mockReset()
       .mockImplementation(async (names: string[]) =>

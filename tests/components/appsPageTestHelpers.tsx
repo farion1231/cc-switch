@@ -20,6 +20,7 @@ export type ToolVersions = Awaited<
 
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
+  refreshToolProbeEnv: vi.fn().mockResolvedValue(undefined),
   getAgyDesktopStatus: vi.fn(),
   getGrokBuildDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
@@ -374,6 +375,7 @@ beforeEach(() => {
         disabled_paths: enabled === false && path ? [path] : [],
       }),
     );
+  mocks.refreshToolProbeEnv.mockReset().mockResolvedValue(undefined);
   mocks.getToolVersions
     .mockReset()
     .mockImplementation(async (tools: string[]) =>

@@ -1301,7 +1301,7 @@ export function useToolManagement(
 
   const checkForUpdates = useCallback(async () => {
     await settingsApi
-      .refreshToolProbeEnv?.()
+      .refreshToolProbeEnv()
       .catch((error) =>
         console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
       );
@@ -1354,7 +1354,7 @@ export function useToolManagement(
     const requestId = ++toolInstallationRequestSequence;
     try {
       await settingsApi
-        .refreshToolProbeEnv?.()
+        .refreshToolProbeEnv()
         .catch((error) =>
           console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
         );
@@ -2371,7 +2371,7 @@ export function useToolManagement(
     checkForUpdates,
     retryToolDetection: async (toolName: ToolName) => {
       await settingsApi
-        .refreshToolProbeEnv?.()
+        .refreshToolProbeEnv()
         .catch((error) =>
           console.warn("[useToolManagement] refreshToolProbeEnv failed", error),
         );
