@@ -67,7 +67,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{hash_map::Entry, HashMap},
     ffi::OsStr,
     fs,
     io::{Read, Seek, SeekFrom},
@@ -224,6 +224,13 @@ fn is_session_log(path: &Path) -> bool {
     name.starts_with("session.") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zstd"))
 }
 
+/// 同步开始时的数据源信息。JSONL 按字节计，SQLite 会话按事件计。
+struct SyncSource<'a> {
+    key: &'a str,
+    modified: i64,
+    size: i64,
+}
+
 const DSH_SQLITE_APPLICATION_ID: i64 = 0x4453_5043;
 const DSH_SQLITE_COLD_CODEC: i64 = 254;
 const DSH_SQLITE_MAX_COLD_ARCHIVE_BYTES: i64 = 257 * 1024 * 1024;
@@ -286,16 +293,12 @@ fn sync_dsh_sqlite_usage(
             continue;
         }
         let key = dsh_sqlite_cursor_key(&path, &session_id);
-        match sync_dsh_sqlite_session(
-            db,
-            &conn,
-            &cold_root,
+        let source = SyncSource {
+            key: &key,
             modified,
-            &session_id,
-            event_count,
-            &key,
-            cursors,
-        ) {
+            size: event_count,
+        };
+        match sync_dsh_sqlite_session(db, &conn, &cold_root, &session_id, source, cursors) {
             Ok(part) => result.merge(part),
             Err(error) => result.errors.push(format!(
                 "DeepSeek Harness SQLite 会话 {session_id} 同步失败: {error}"
@@ -344,13 +347,12 @@ fn sync_dsh_sqlite_session(
     db: &Database,
     conn: &rusqlite::Connection,
     cold_root: &Path,
-    modified: i64,
     session_id: &str,
-    event_count: i64,
-    key: &str,
+    source: SyncSource<'_>,
     cursors: &HashMap<String, SyncCursor>,
 ) -> Result<SessionSyncResult, AppError> {
-    let cursor = cursors.get(key);
+    let event_count = source.size;
+    let cursor = cursors.get(source.key);
     let stored_offset = cursor
         .and_then(|cursor| cursor.last_byte_offset.or(Some(cursor.last_line_offset)))
         .filter(|offset| (0..=event_count).contains(offset))
@@ -387,18 +389,14 @@ fn sync_dsh_sqlite_session(
         Vec::new()
     };
     let parser_state = context.encode()?;
-    let mut result = persist_requests(
+    persist_requests(
         db,
-        key,
-        modified,
-        event_count,
+        source,
         event_count,
         &parser_state,
         &already_synced,
         pending,
-    )?;
-    result.files_scanned = 0;
-    Ok(result)
+    )
 }
 
 fn collect_sqlite_requests(
@@ -442,18 +440,15 @@ fn collect_sqlite_requests(
             AppError::Database(format!("读取 DSH SQLite 事件分段失败: {error}"))
         })?;
         let event = if codec == DSH_SQLITE_COLD_CODEC {
-            if !cold_archives.contains_key(&segment_id) {
-                let archive =
-                    load_dsh_sqlite_cold_archive(conn, cold_root, segment_id, session_id)?;
-                cold_archives.insert(segment_id, archive);
-            }
-            let event = cold_archives
-                .get(&segment_id)
-                .and_then(|events| events.get(&seq))
-                .cloned()
-                .ok_or_else(|| {
-                    AppError::Message(format!("DSH SQLite 冷归档缺少会话 {session_id} 事件 {seq}"))
-                })?;
+            let archive = match cold_archives.entry(segment_id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(load_dsh_sqlite_cold_archive(
+                    conn, cold_root, segment_id, session_id,
+                )?),
+            };
+            let event = archive.get(&seq).cloned().ok_or_else(|| {
+                AppError::Message(format!("DSH SQLite 冷归档缺少会话 {session_id} 事件 {seq}"))
+            })?;
             let archived_type = event.get("type").and_then(Value::as_str);
             let archived_time = event.get("time").and_then(Value::as_i64);
             if archived_type != Some(event_type.as_str()) || archived_time != Some(time) {
@@ -695,9 +690,11 @@ fn sync_file(
 
     let mut result = persist_requests(
         db,
-        key,
-        modified,
-        size,
+        SyncSource {
+            key,
+            modified,
+            size,
+        },
         next_offset,
         &parser_state,
         &already_synced,
@@ -712,9 +709,7 @@ fn sync_file(
 /// JSONL 和 SQLite 两种存储后端都走这里，确保去重、补录思考强度和计价口径一致。
 fn persist_requests(
     db: &Database,
-    key: &str,
-    modified: i64,
-    file_size: i64,
+    source: SyncSource<'_>,
     next_offset: i64,
     parser_state: &str,
     already_synced: &[PendingRequest],
@@ -790,7 +785,7 @@ fn persist_requests(
         Database::apply_session_peak_pricing(&tx, &request.request_id, priced_as, None, None)?;
         result.imported += 1;
     }
-    update_dsh_sync_state(&tx, key, modified, file_size, next_offset, parser_state)?;
+    update_dsh_sync_state(&tx, source, next_offset, parser_state)?;
     tx.commit()?;
     if effort_updated > 0 {
         crate::usage_events::notify_log_recorded();
@@ -810,13 +805,11 @@ fn fill_reasoning_effort(
     )
 }
 
-/// 游标同时记下文件大小（判断“这一轮没新内容”）和已处理到的字节位置（下一轮从这里续读）。
+/// 记录数据源大小和实际处理到的位置。JSONL 末尾的未完成帧留给下一轮。
 fn update_dsh_sync_state(
     conn: &rusqlite::Connection,
-    file_path: &str,
-    last_modified: i64,
-    file_size: i64,
-    byte_offset: i64,
+    source: SyncSource<'_>,
+    next_offset: i64,
     parser_state: &str,
 ) -> Result<(), AppError> {
     let now = std::time::SystemTime::now()
@@ -831,11 +824,11 @@ fn update_dsh_sync_state(
     )
     .and_then(|mut stmt| {
         stmt.execute(rusqlite::params![
-            file_path,
-            last_modified,
-            file_size,
+            source.key,
+            source.modified,
+            source.size,
             now,
-            byte_offset,
+            next_offset,
             parser_state
         ])
     })
