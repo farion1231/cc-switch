@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
     "enableApp": "{{name}} を有効にする",
+    "sidebarHidden": "サイドバーで非表示",
     "hiddenInSidebar": "サイドバーから隠されています。クリックで再表示",
     "appEnabled": "{{name}} を有効にしました",
     "appDisabled": "{{name}} を無効にしました",

@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "Mostrar {{name}} na barra lateral",
     "enableApp": "Ativar {{name}}",
+    "sidebarHidden": "Oculto na barra lateral",
     "hiddenInSidebar": "Oculto na barra lateral. Clique para mostrar novamente",
     "appEnabled": "{{name}} ativado",
     "appDisabled": "{{name}} desativado",

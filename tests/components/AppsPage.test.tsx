@@ -1350,6 +1350,7 @@ describe("AppsPage visibility column", () => {
       await renderApps();
       const row = card("CodeBuddy CLI");
       // 只是从侧栏隐藏：仍然启用着，配置照常同步
+      expect(row.getByText("appsPage.sidebarHidden")).toBeVisible();
       expect(
         row.getByRole("switch", { name: /appsPage\.enableApp/ }),
       ).toBeChecked();

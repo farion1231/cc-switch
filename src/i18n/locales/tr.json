@@ -4006,6 +4006,7 @@
   "appsPage": {
     "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
     "enableApp": "{{name}} uygulamasını etkinleştir",
+    "sidebarHidden": "Kenar çubuğunda gizli",
     "hiddenInSidebar": "Kenar çubuğundan gizlendi. Yeniden göstermek için tıklayın",
     "appEnabled": "{{name}} etkinleştirildi",
     "appDisabled": "{{name}} devre dışı bırakıldı",

@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "사이드바에 {{name}} 표시",
     "enableApp": "{{name}} 사용",
+    "sidebarHidden": "사이드바에서 숨김",
     "hiddenInSidebar": "사이드바에서 숨겨져 있습니다. 클릭하면 다시 표시됩니다",
     "appEnabled": "{{name}} 사용함",
     "appDisabled": "{{name}} 사용 안 함",

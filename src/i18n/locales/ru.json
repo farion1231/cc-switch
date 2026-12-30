@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "Показывать {{name}} в боковой панели",
     "enableApp": "Включить {{name}}",
+    "sidebarHidden": "Скрыто на боковой панели",
     "hiddenInSidebar": "Скрыто из боковой панели. Нажмите, чтобы показать снова",
     "appEnabled": "{{name}}: включено",
     "appDisabled": "{{name}}: отключено",

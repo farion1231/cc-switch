@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
     "enableApp": "啟用 {{name}}",
+    "sidebarHidden": "側欄已隱藏",
     "hiddenInSidebar": "已從側欄隱藏，點擊重新顯示",
     "appEnabled": "已啟用 {{name}}",
     "appDisabled": "已停用 {{name}}",

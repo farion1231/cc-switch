@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "{{name}} in der Seitenleiste anzeigen",
     "enableApp": "{{name}} aktivieren",
+    "sidebarHidden": "In der Seitenleiste ausgeblendet",
     "hiddenInSidebar": "In der Seitenleiste ausgeblendet. Klicken, um sie wieder anzuzeigen",
     "appEnabled": "{{name}} aktiviert",
     "appDisabled": "{{name}} deaktiviert",

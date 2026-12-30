@@ -552,23 +552,23 @@ export function AppsPage() {
     );
   };
 
-  const visibilitySwitch = (app: AppId) => {
+  const visibilityControls = (app: AppId) => {
     const managed = isAppManaged(settings, app);
     const name = APP_DISPLAY_NAME[app];
-    return (
-      <span className="flex items-center gap-1">
-        {managed && !sidebarVisible[app] && (
-          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
-          <button
-            type="button"
-            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            title={t("appsPage.hiddenInSidebar")}
-            aria-label={t("appsPage.showInSidebar", { name })}
-            onClick={() => showInSidebar(app)}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-          </button>
-        )}
+    return {
+      sidebar: managed && !sidebarVisible[app] && (
+        <button
+          type="button"
+          className="inline-flex max-w-full items-center gap-1 text-caption text-fg-2 hover:text-fg-1 hover:underline"
+          title={t("appsPage.hiddenInSidebar")}
+          aria-label={t("appsPage.showInSidebar", { name })}
+          onClick={() => showInSidebar(app)}
+        >
+          <EyeOff className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{t("appsPage.sidebarHidden")}</span>
+        </button>
+      ),
+      toggle: (
         <Switch
           size="sm"
           checked={managed}
@@ -580,8 +580,8 @@ export function AppsPage() {
           onCheckedChange={(checked) => void setManaged(app, checked)}
           aria-label={t("appsPage.enableApp", { name })}
         />
-      </span>
-    );
+      ),
+    };
   };
 
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
@@ -691,7 +691,7 @@ export function AppsPage() {
             </HelpTip>
           </span>
         }
-        visibility={visibilitySwitch("zcode")}
+        visibility={visibilityControls("zcode")}
         action={
           !isZcodeStatusPending &&
           !zcodeStatus?.installed &&
@@ -724,7 +724,7 @@ export function AppsPage() {
           activeWorkbuddyStatus?.appFound === false &&
           desktopInstallButton("workbuddy")
         }
-        visibility={visibilitySwitch("workbuddy")}
+        visibility={visibilityControls("workbuddy")}
         subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
@@ -765,7 +765,7 @@ export function AppsPage() {
           !desktopStatus?.installed &&
           desktopInstallButton("claude-desktop")
         }
-        visibility={visibilitySwitch("claude-desktop")}
+        visibility={visibilityControls("claude-desktop")}
       />
     ) : (
       <ToolRow
@@ -786,7 +786,7 @@ export function AppsPage() {
             }),
           }))
         }
-        visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        visibility={visibilityControls(TOOL_APP_IDS[row.tool])}
         companion={companions[row.tool]}
         subRow={row.tool === qoderTool ? qoderEditionSubRow : undefined}
       />
@@ -1122,7 +1122,7 @@ function AppRow({
   meta?: React.ReactNode;
   version?: React.ReactNode;
   action?: React.ReactNode;
-  visibility: React.ReactNode;
+  visibility: { sidebar: React.ReactNode; toggle: React.ReactNode };
   menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
@@ -1162,6 +1162,7 @@ function AppRow({
             <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
               {name}
             </div>
+            {visibility.sidebar}
             {meta && (
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
                 {meta}
@@ -1176,7 +1177,7 @@ function AppRow({
         >
           {action}
         </div>
-        <div className="flex justify-end">{visibility}</div>
+        <div className="flex justify-end">{visibility.toggle}</div>
         <div className="flex justify-end">{menu}</div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
@@ -1217,7 +1218,7 @@ function ToolRow({
   onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
-  visibility: React.ReactNode;
+  visibility: { sidebar: React.ReactNode; toggle: React.ReactNode };
   subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();

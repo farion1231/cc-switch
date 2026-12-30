@@ -4073,6 +4073,7 @@
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
     "enableApp": "Enable {{name}}",
+    "sidebarHidden": "Hidden from sidebar",
     "hiddenInSidebar": "Hidden from the sidebar. Click to show it again",
     "appEnabled": "{{name}} enabled",
     "appDisabled": "{{name}} disabled",
