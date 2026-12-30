@@ -28,7 +28,8 @@ export interface CodingPlanProviderEntry {
     | "command_code"
     | "ollama_cloud"
     | "mimo"
-    | "openkodo";
+    | "openkodo"
+    | "stepfun";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -79,11 +80,9 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
   },
   {
     // OpenCode Go（$10/月订阅，三时间窗口美元额度）。用量端点
-    // GET /zen/go/v1/usage 是官方第一方但未文档化的路由，只认
-    // Authorization: Bearer（与推理侧 /messages 只认 x-api-key 相反）；
-    // /inference/go/v1/usage 返回同一份数据，两个入口共用该端点。
+    // GET /inference/go/v1/usage 只认 Authorization: Bearer，两个入口共用。
     // base 分两档：Anthropic 端 /inference/go/anthropic 与旧入口 /zen/go，
-    // OpenAI Chat 端分别是 /inference/go/v1 与 /zen/go/v1；
+    // OpenAI Chat 端分别是 /inference/go/openai/v1 与 /zen/go/v1；
     // Zen 按量版（/zen/v1）没有用量 API，刻意不命中。
     id: "opencode_go",
     label: "OpenCode Go",
@@ -119,6 +118,12 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     id: "openkodo",
     label: "OpenKodo",
     pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
+  },
+  {
+    // 阶跃星辰 Step Plan（国内 api.stepfun.com/step_plan，海外 api.stepfun.ai/step_plan）。
+    id: "stepfun",
+    label: "StepFun Step Plan",
+    pattern: urlHostPattern(String.raw`api\.stepfun\.(?:com|ai)`, "/step_plan"),
   },
 ] as const;
 
@@ -185,6 +190,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

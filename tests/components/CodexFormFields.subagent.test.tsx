@@ -154,7 +154,7 @@ describe("CodexFormFields sub-agent concurrency limit", () => {
 
 const rowModels = () =>
   screen
-    .getAllByPlaceholderText("例如: deepseek-v4-flash")
+    .getAllByPlaceholderText("例如: deepseek-flash")
     .map((input) => (input as HTMLInputElement).value);
 
 describe("CodexFormFields direct layout", () => {
@@ -325,9 +325,7 @@ describe("CodexFormFields Auto Review model", () => {
     expect(trigger).toBeDisabled();
     expect(trigger.textContent).toBe("Codex 默认（codex-auto-review）");
     expect(
-      screen.getByText(
-        /这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批/,
-      ),
+      screen.getByText(/没有模型列表时用官方的 codex-auto-review 审批/),
     ).toBeTruthy();
   });
 

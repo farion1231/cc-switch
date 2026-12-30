@@ -1,11 +1,12 @@
 //! Import Kimi Code's committed request usage. Tokens are already normalized to fresh input.
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
-use crate::kimi_session::{timestamp_ms, RequestIndex, RequestInfo};
+use crate::kimi_session::{alias_model, timestamp_ms, RequestIndex, RequestInfo};
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::{
     session_usage::{
-        cost_columns, metadata_modified_nanos, update_sync_state_on_conn, SessionSyncResult,
+        backfill_reasoning_effort_on_conn, cost_columns, metadata_modified_nanos,
+        update_sync_state_on_conn, SessionSyncResult,
     },
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
     usage_stats::find_model_pricing,
@@ -21,7 +22,11 @@ use std::{
     path::Path,
 };
 
-const KIMI_USAGE_PARSER_STATE: &str = "step-usage-v2";
+const KIMI_USAGE_PARSER_STATE: &str = "step-usage-v3";
+/// v3 only fills in the thinking level and model name of rows v2 already imported. Details
+/// are pruned after 30 days, so wires idle for longer have nothing left to fill in.
+const KIMI_USAGE_PREVIOUS_PARSER_STATE: &str = "step-usage-v2";
+const KIMI_DETAIL_RETENTION_NANOS: i64 = 31 * 24 * 60 * 60 * 1_000_000_000;
 type UsageKey = (u64, u64, u64, u64);
 
 fn usage_key(usage: &Value) -> UsageKey {
@@ -63,6 +68,8 @@ fn sync_sessions_with_cursors(
     let Ok(workspaces) = fs::read_dir(root) else {
         return Ok(result);
     };
+    let oldest_detail =
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) - KIMI_DETAIL_RETENTION_NANOS;
     for workspace in workspaces.flatten() {
         let Ok(sessions) = fs::read_dir(workspace.path()) else {
             continue;
@@ -81,13 +88,19 @@ fn sync_sessions_with_cursors(
                     .map(|meta| metadata_modified_nanos(&meta))
                     .unwrap_or(0);
                 let key = format!("kimi:{}", path.to_string_lossy());
+                // Wires imported before thinking levels were recorded get one more read.
                 if cursors.get(&key).is_some_and(|cursor| {
-                    cursor.last_modified == modified
+                    cursor.reasoning_effort_synced
+                        && cursor.last_modified == modified
                         && cursor.last_line_offset
                             == fs::metadata(&path)
                                 .map(|meta| meta.len() as i64)
                                 .unwrap_or(-1)
-                        && cursor.parser_state.as_deref() == Some(KIMI_USAGE_PARSER_STATE)
+                        && match cursor.parser_state.as_deref() {
+                            Some(KIMI_USAGE_PARSER_STATE) => true,
+                            Some(KIMI_USAGE_PREVIOUS_PARSER_STATE) => modified < oldest_detail,
+                            _ => false,
+                        }
                 }) {
                     continue;
                 }
@@ -209,14 +222,18 @@ fn sync_file(
             let Some(usage) = event.get("usage").cloned() else {
                 continue;
             };
-            let model = step_models
+            let alias = step_models
                 .get_mut(&usage_key(&usage))
                 .and_then(VecDeque::pop_front)
                 .flatten();
             let provider = if main { "agent-loop" } else { "subagent" };
             let meta = serde_json::json!({
                 "messageId": event["messageId"],
-                "model": {"provider": provider, "model": model},
+                "model": {
+                    "provider": provider,
+                    "model": alias.as_deref().map(alias_model),
+                    "alias": alias,
+                },
             });
             (meta, usage)
         };
@@ -264,11 +281,25 @@ fn sync_file(
         let latency = info.map_or(0, |info| info.latency_ms);
         let first_token = info.and_then(|info| info.first_token_ms);
         let started = info.and_then(|info| info.request_ms);
+        let effort = info.and_then(|info| info.reasoning_effort.as_deref());
         // Permanent receipts prevent re-import after wire rewrites, forks, or log pruning.
         if tx.execute("INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id) VALUES ('kimi_session', ?1, ?1, 1)", [&request])? == 0 {
             // As with Claude imports, enrichment counts as changed data so the normal
             // usage-log-recorded notification refreshes open tables and detail panels.
-            if refresh_existing(&tx, &request, model, &usage, info, created)? {
+            let renamed = drop_provider_key(&tx, &request, model)?;
+            let refreshed = refresh_existing(&tx, &request, model, &usage, info, created)?;
+            if refreshed {
+                Database::apply_session_peak_pricing(
+                    &tx,
+                    &request,
+                    model,
+                    requests.provider(&meta),
+                    None,
+                )?;
+            }
+            let backfilled =
+                backfill_reasoning_effort_on_conn(&tx, &request, "kimi_session", effort)? > 0;
+            if renamed || refreshed || backfilled {
                 result.imported += 1;
             } else {
                 result.skipped += 1;
@@ -279,15 +310,16 @@ fn sync_file(
         tx.execute("INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
-            latency_ms, first_token_ms, status_code, session_id, provider_type, is_streaming, cost_multiplier, created_at, data_source, input_token_semantics
-        ) VALUES (?1, '_kimi_session', 'kimi', ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?15, ?16, 200, ?12, 'kimi_session', 1, '1', ?13, 'kimi_session', ?14)",
+            latency_ms, first_token_ms, status_code, session_id, provider_type, is_streaming, cost_multiplier, created_at, data_source, input_token_semantics, reasoning_effort
+        ) VALUES (?1, '_kimi_session', 'kimi', ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?15, ?16, 200, ?12, 'kimi_session', 1, '1', ?13, 'kimi_session', ?14, ?17)",
             rusqlite::params![request, model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_creation_tokens,
-                amounts[0], amounts[1], amounts[2], amounts[3], amounts[4], session, started.map_or(created, |start| completed_ms(start, latency, created))/1000, INPUT_TOKEN_SEMANTICS_FRESH, latency, first_token])?;
+                amounts[0], amounts[1], amounts[2], amounts[3], amounts[4], session, started.map_or(created, |start| completed_ms(start, latency, created))/1000, INPUT_TOKEN_SEMANTICS_FRESH, latency, first_token, effort])?;
+        Database::apply_session_peak_pricing(&tx, &request, model, requests.provider(&meta), None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
     tx.execute(
-        "UPDATE session_log_sync SET parser_state = ?2 WHERE file_path = ?1",
+        "UPDATE session_log_sync SET parser_state = ?2, reasoning_effort_synced = 1 WHERE file_path = ?1",
         rusqlite::params![key, KIMI_USAGE_PARSER_STATE],
     )?;
     tx.commit()?;
@@ -313,6 +345,22 @@ fn costs(
         find_model_pricing(conn, model).as_ref(),
         multiplier,
     )
+}
+
+/// Rows imported from wires without request events used to keep the whole `<provider>/<model>`
+/// alias. The price is the same either way, so rename them without touching the recorded cost.
+fn drop_provider_key(
+    conn: &rusqlite::Connection,
+    request: &str,
+    model: &str,
+) -> Result<bool, AppError> {
+    let renamed = conn.execute(
+        "UPDATE proxy_request_logs SET model = ?2, request_model = ?2
+         WHERE request_id = ?1 AND app_type = 'kimi' AND data_source = 'kimi_session'
+           AND model <> ?2 AND substr(model, instr(model, '/') + 1) = ?2",
+        [request, model],
+    )?;
+    Ok(renamed > 0)
 }
 
 /// Enrich retained details only. A receipt without a detail row belongs to pruned history;
@@ -426,6 +474,43 @@ mod tests {
                 .collect::<String>(),
         )
         .unwrap();
+    }
+
+    /// Kimi's `provider` is the wire protocol; the provider key is the `modelAlias` prefix.
+    #[test]
+    fn kimi_model_alias_picks_the_peak_pricing_setting() {
+        let db = Database::memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES
+                ('official','kimi','a','{"u":"https://api.deepseek.com","m":"deepseek-flash"}','{}'),
+                ('relay','kimi','b','{"u":"https://relay.example","m":"deepseek-flash"}','{}');"#,
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let mut records = Vec::new();
+        for (index, provider) in ["official", "relay"].iter().enumerate() {
+            // Monday 2026-12-21, 10:00 Beijing time
+            let start = 1_797_818_400_000 + index as i64 * 60_000;
+            let mut step = request(provider, "deepseek-flash", start, 100, 200, 5);
+            step[1]["modelAlias"] = json!(format!("{provider}/deepseek-flash"));
+            records.extend(step);
+        }
+        write_records(&path, &records);
+        sync_file(&db, &path, "main", "session", "file", 1).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        let tiers: Vec<Option<String>> = conn
+            .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(tiers, [Some("peak".to_string()), None]);
     }
 
     #[test]
@@ -979,6 +1064,180 @@ mod tests {
             json!({"type":"usage.record","time":start+900,"agentId":agent,"model":format!("kimi-code/{model}"),"usage":usage,"usageScope":"turn"}),
             json!({"type":"context.append_loop_event","time":start+1_000,"event":{"type":"step.end","uuid":id,"turnId":"0","step":1,"usage":usage,"messageId":id,"llmFirstTokenLatencyMs":200,"llmStreamDurationMs":800}}),
         ]
+    }
+
+    #[test]
+    fn kimi_usage_records_reasoning_effort_and_backfills_unchanged_wires_once() {
+        let db = Database::memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut records = request("step", "model", 1_700_000_000_000, 1_000, 1_000, 50);
+        records[1]["thinkingEffort"] = json!("max");
+        write_records(
+            &root
+                .path()
+                .join("wd_project/session_one/agents/main/wire.jsonl"),
+            &records,
+        );
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().imported, 1);
+        let effort = |db: &Database| -> Option<String> {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT reasoning_effort FROM proxy_request_logs",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(effort(&db).as_deref(), Some("max"));
+
+        // Rows imported before the column existed: the unchanged wire is read once more.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+                 UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+            )
+            .unwrap();
+        let result = sync_sessions(&db, root.path()).unwrap();
+        assert_eq!((result.imported, result.skipped), (1, 0));
+        assert_eq!(effort(&db).as_deref(), Some("max"));
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+    }
+
+    /// Newer wires have no `llm.request`: the thinking level comes from the session settings
+    /// and the model from the alias in `usage.record`.
+    #[test]
+    fn kimi_usage_reads_wires_without_request_events_and_backfills_recent_ones() {
+        let db = Database::memory().unwrap();
+        // Peak pricing still needs the provider key that the model name no longer carries.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                r#"INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES
+                ('My DeepSeek','kimi','a','{"u":"https://api.deepseek.com","m":"deepseek-flash"}','{}')"#,
+                [],
+            )
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root
+            .path()
+            .join("wd_project")
+            .join("session_one")
+            .join("agents")
+            .join("main")
+            .join("wire.jsonl");
+        // Monday 2026-12-21, 10:00 Beijing time
+        let start = 1_797_818_400_000;
+        let mut records = vec![
+            json!({"type":"profile.bind","agentId":"main","modelAlias":"My DeepSeek/deepseek-flash","thinkingEffort":"high","time":start-100}),
+            json!({"type":"config.update","agentId":"main","thinkingEffort":"max","time":start-50}),
+        ];
+        records.extend(protocol_step(
+            "main",
+            "step",
+            "My DeepSeek/deepseek-flash",
+            start,
+            50,
+        ));
+        write_records(&path, &records);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().imported, 1);
+        type Row = (String, String, Option<String>, Option<String>, String);
+        let row = |db: &Database| -> Row {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, pricing_tier, total_cost_usd
+                     FROM proxy_request_logs",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        let imported = row(&db);
+        assert_eq!(imported.0, "deepseek-flash");
+        assert_eq!(imported.1, "deepseek-flash");
+        assert_eq!(imported.2.as_deref(), Some("max"));
+        assert_eq!(imported.3.as_deref(), Some("peak"));
+
+        // What the previous parser left behind.
+        let downgrade = |db: &Database| {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE proxy_request_logs SET model = 'My DeepSeek/deepseek-flash',
+                        request_model = 'My DeepSeek/deepseek-flash', reasoning_effort = NULL;
+                     UPDATE session_log_sync SET parser_state = 'step-usage-v2';",
+                )
+                .unwrap();
+        };
+        downgrade(&db);
+        let result = sync_sessions(&db, root.path()).unwrap();
+        assert_eq!((result.files_scanned, result.imported), (1, 1));
+        assert_eq!(row(&db), imported);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+
+        // Wires idle past the detail retention are not read again.
+        let idle = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(idle)
+            .unwrap();
+        sync_sessions(&db, root.path()).unwrap();
+        downgrade(&db);
+        assert_eq!(sync_sessions(&db, root.path()).unwrap().files_scanned, 0);
+    }
+
+    #[test]
+    fn kimi_usage_keeps_recorded_cost_when_only_the_provider_key_is_dropped() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let records = protocol_step(
+            "main",
+            "one",
+            "deepseek/deepseek-flash",
+            1_700_000_000_000,
+            50,
+        );
+        write_records(&path, &records);
+        sync_file(&db, &path, "main", "session", "file", 1).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE proxy_request_logs SET model = 'deepseek/deepseek-flash', total_cost_usd = '1.5',
+                 pricing_tier = 'peak'",
+                [],
+            )
+            .unwrap();
+        sync_file(&db, &path, "main", "session", "file", 2).unwrap();
+        let row: (String, String) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT model, total_cost_usd FROM proxy_request_logs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("deepseek-flash".into(), "1.5".into()));
     }
 
     #[test]

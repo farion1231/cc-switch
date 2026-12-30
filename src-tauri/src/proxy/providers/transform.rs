@@ -1,6 +1,6 @@
 //! 格式转换模块
 //!
-//! 实现 Anthropic ↔ OpenAI 格式转换，用于 OpenRouter 支持
+//! 实现通用的 Anthropic ↔ OpenAI Chat Completions 格式转换，供 `openai_chat` 供应商使用
 //! 参考: anthropic-proxy-rs
 
 use super::codex_chat_common::chat_thinking_part_text;
@@ -753,11 +753,14 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let mut content = Vec::new();
     let mut has_tool_use = false;
 
-    // DeepSeek provider 会把思考内容放在 message.reasoning_content。
-    if let Some(reasoning_content) = message.get("reasoning_content").and_then(|r| r.as_str()) {
-        if !reasoning_content.is_empty() {
-            content.push(json!({"type": "thinking", "thinking": reasoning_content}));
-        }
+    // DeepSeek provider 会把思考内容放在 message.reasoning_content，GitHub Copilot 放在
+    // message.reasoning_text（#11071）。
+    if let Some(reasoning) = ["reasoning_content", "reasoning_text"]
+        .into_iter()
+        .filter_map(|key| message.get(key)?.as_str())
+        .find(|text| !text.is_empty())
+    {
+        content.push(json!({"type": "thinking", "thinking": reasoning}));
     }
 
     // 文本/拒绝内容。正文开头内联的 <think>/<thinking> 块（DeepSeek 系、MiniMax M3 等
@@ -1910,6 +1913,49 @@ mod tests {
     }
 
     #[test]
+    fn test_copilot_reasoning_text_becomes_thinking_and_is_not_replayed() {
+        // #11071：Copilot 的思考在 message.reasoning_text；下一轮带回来时不能多发字段。
+        let response = openai_to_anthropic(json!({
+            "id": "chatcmpl_copilot",
+            "model": "gemini-4-neon",
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning_text": "Check the config first.",
+                    "reasoning_opaque": "opaque-signature",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"}
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            response["content"][0],
+            json!({"type": "thinking", "thinking": "Check the config first."})
+        );
+        assert_eq!(response["content"][1]["type"], "tool_use");
+
+        let replayed = anthropic_to_openai_with_reasoning_content(
+            json!({
+                "model": "gemini-4-neon",
+                "max_tokens": 1024,
+                "messages": [{"role": "assistant", "content": response["content"]}]
+            }),
+            false,
+        )
+        .unwrap();
+        let message = replayed["messages"][0].as_object().unwrap();
+        assert!(message.contains_key("tool_calls"));
+        assert!(message.keys().all(|key| !key.starts_with("reasoning")));
+        assert!(!replayed.to_string().contains("Check the config first."));
+    }
+
+    #[test]
     fn test_deepseek_reasoning_content_round_trips_for_tool_calls() {
         let upstream_response = json!({
             "id": "chatcmpl-deepseek",
@@ -2369,6 +2415,8 @@ mod tests {
             // #9122: GPT-6.1 Sol / Terra accept max (OpenAI model pages, Codex catalog).
             "gpt-6.1-sol",
             "GPT-6.1-Terra",
+            // 2026-12-11：gpt-6.3-astra 的 effort 含 max。
+            "gpt-6.3-astra",
         ] {
             let body = json!({
                 "model": model,

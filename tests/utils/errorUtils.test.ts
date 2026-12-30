@@ -60,6 +60,17 @@ describe("error utilities", () => {
     ).toBe('mcp.error.piNameConflict{"id":"dev_tools","other":"dev-tools"}');
   });
 
+  it("localizes the SSE error from Antigravity", () => {
+    const t = vi.fn((key: string) => key);
+
+    expect(
+      translateMcpBackendError(
+        "配置错误: Antigravity supports stdio and streamable HTTP, not SSE",
+        t,
+      ),
+    ).toBe("mcp.error.agySseUnsupported");
+  });
+
   it("explains Kimi removals refused because Kimi Code still uses the model", () => {
     const t = vi.fn((key: string) => key);
 

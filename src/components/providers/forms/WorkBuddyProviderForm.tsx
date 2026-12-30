@@ -460,14 +460,7 @@ export function WorkBuddyProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESET_ENTRIES}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        aggregator: t("providerForm.categoryAggregation"),
-        third_party: t("providerForm.categoryThirdParty"),
-      }}
       onPresetChange={choosePreset}
-      category={category}
     />
   );
 
@@ -602,7 +595,10 @@ export function WorkBuddyProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                hint={t("workbuddy.form.apiKeyHint")}
+                placeholder={{
+                  official: t("codebuddy.apiKeyPlaceholder"),
+                  thirdParty: t("codebuddy.apiKeyPlaceholder"),
+                }}
               />
 
               <EndpointField
@@ -611,7 +607,7 @@ export function WorkBuddyProviderForm({
                 value={config.url}
                 onChange={(url) => update({ ...config, url })}
                 placeholder="https://api.example.com/v1/chat/completions"
-                hint={t("workbuddy.form.urlHint")}
+                help={t("workbuddy.form.urlHint")}
                 error={errorFor("workbuddy-url")}
                 showManageButton={false}
               />

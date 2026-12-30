@@ -76,6 +76,7 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -194,6 +195,9 @@ interface ClaudeFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -289,6 +293,8 @@ export function ClaudeFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -320,6 +326,7 @@ export function ClaudeFormFields({
     isFullUrl ||
     customUserAgent ||
     billingMultiplier ||
+    peakPricing !== undefined ||
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
@@ -340,6 +347,7 @@ export function ClaudeFormFields({
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
       hasRequestOverrides,
   );
 
@@ -950,12 +958,6 @@ export function ClaudeFormFields({
     </>
   );
 
-  const copilotRoutingNotice = isCopilotPreset && (
-    <p className="text-xs leading-relaxed text-fg-2">
-      {t("copilot.automaticFormatHint")}
-    </p>
-  );
-
   // 上游格式、认证字段：经典布局放在高级选项里，Stack 布局放在连接区。
   const apiFormatLabel = t("providerForm.apiFormat", {
     defaultValue: "上游格式",
@@ -1089,9 +1091,17 @@ export function ClaudeFormFields({
       />
     );
 
-  // 这一组都只在路由、聚合模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由、聚合模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   const userAgentAndOverrides = (
     <>
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="claude-peak-pricing"
+          value={peakPricing}
+          baseUrl={baseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
       <p className="text-xs leading-relaxed text-fg-2">
         {t("codexConfig.routeOnlySettingsHint", {
           defaultValue: "以下设置只在路由、聚合模式下生效。",
@@ -1153,7 +1163,6 @@ export function ClaudeFormFields({
     return (
       <>
         {oauthSections}
-        {copilotRoutingNotice}
         {apiFormatField}
         {apiKeySection}
         {showAuthField && authFieldSelect}
@@ -1211,7 +1220,6 @@ export function ClaudeFormFields({
   return (
     <>
       {oauthSections}
-      {copilotRoutingNotice}
       {apiKeySection}
       {templateSection}
       {endpointSection}
@@ -1371,7 +1379,7 @@ export function ClaudeFormFields({
                         placeholder={
                           modelBase ||
                           t("providerForm.modelDisplayNamePlaceholder", {
-                            defaultValue: "例如 DeepSeek V4 Pro",
+                            defaultValue: "例如 DeepSeek V4.1 Flash",
                           })
                         }
                         autoComplete="off"

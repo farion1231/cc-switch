@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import type { CodebuddyQuota, WorkBuddyQuota } from "@/lib/api/auth";
-import {
-  hasPendingCreditExpiry,
-  workbuddyCardLines,
-} from "@/components/providers/workbuddyQuota";
+import { workbuddyCardLines } from "@/components/providers/workbuddyQuota";
+import { hasPendingCreditExpiries } from "@/components/quota/quotaRules";
 import {
   codebuddyQuotaState,
   workbuddyQuotaState,
@@ -339,28 +337,28 @@ describe("workbuddyExpiryLine", () => {
   });
 
   it("detects pending timed credit expiries accurately", () => {
-    expect(hasPendingCreditExpiry(undefined, now)).toBe(false);
-    expect(hasPendingCreditExpiry(null, now)).toBe(false);
-    expect(hasPendingCreditExpiry([], now)).toBe(false);
+    expect(hasPendingCreditExpiries(undefined, now)).toBe(false);
+    expect(hasPendingCreditExpiries(null, now)).toBe(false);
+    expect(hasPendingCreditExpiries([], now)).toBe(false);
     expect(
-      hasPendingCreditExpiry([{ credits: 120, expiresAt: null }], now),
+      hasPendingCreditExpiries([{ credits: 120, expiresAt: null }], now),
     ).toBe(false);
     expect(
-      hasPendingCreditExpiry([{ credits: 120, expiresAt: Number.NaN }], now),
+      hasPendingCreditExpiries([{ credits: 120, expiresAt: Number.NaN }], now),
     ).toBe(false);
-    expect(hasPendingCreditExpiry([{ credits: 50, expiresAt: now }], now)).toBe(
-      false,
-    );
     expect(
-      hasPendingCreditExpiry([{ credits: 50, expiresAt: now - DAY }], now),
+      hasPendingCreditExpiries([{ credits: 50, expiresAt: now }], now),
     ).toBe(false);
-    expect(hasPendingCreditExpiry(expiries, now)).toBe(true);
-    expect(hasPendingCreditExpiry(expiries, now + 30 * DAY)).toBe(false);
+    expect(
+      hasPendingCreditExpiries([{ credits: 50, expiresAt: now - DAY }], now),
+    ).toBe(false);
+    expect(hasPendingCreditExpiries(expiries, now)).toBe(true);
+    expect(hasPendingCreditExpiries(expiries, now + 30 * DAY)).toBe(false);
   });
 
   it("ignores non-finite and out-of-range expiry timestamps instead of throwing", () => {
     expect(
-      hasPendingCreditExpiry([{ credits: 50, expiresAt: 1e16 }], now),
+      hasPendingCreditExpiries([{ credits: 50, expiresAt: 1e16 }], now),
     ).toBe(false);
     const lines = workbuddyCardLines(
       t,

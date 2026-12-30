@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import type { ExternalToast } from "sonner";
 import { toast } from "@/lib/toast";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { CodexHistorySplitHint } from "@/lib/api/providers";
 
 /** 后端 `codex-unify-migration-finished` 事件：开启统一后的后台迁入跑完了（或失败）。 */
@@ -32,13 +33,16 @@ export function showCodexUnifyMigrationFinished(
   // state DB 读不到时只剩 jsonl 的计数
   const count = payload.migratedStateRows || payload.migratedJsonlFiles;
   if (count <= 0) return;
-  toast.success(
-    t("notifications.codexHistorySplit.migrationFinished", {
+  showDesktopRestartableToast({
+    app: "codex",
+    message: t("notifications.codexHistorySplit.migrationFinished", {
       defaultValue: "已迁入 {{count}} 个旧会话，重启 Codex 后即可继续",
       count,
     }),
-    { duration: 10000, closeButton: true },
-  );
+    t,
+    options: { duration: 10000, closeButton: true },
+    requireRunning: false,
+  });
 }
 
 /**

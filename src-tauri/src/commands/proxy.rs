@@ -34,6 +34,9 @@ fn require_mode_app(app_type: &str) -> Result<crate::app_config::AppType, String
 pub async fn start_proxy_server(
     state: tauri::State<'_, AppState>,
 ) -> Result<ProxyServerInfo, String> {
+    crate::scope::Feature::Routing
+        .require()
+        .map_err(|error| error.to_string())?;
     state.proxy_service.start().await
 }
 
@@ -73,6 +76,7 @@ pub async fn get_proxy_takeover_status(
 /// 两者都不看。
 #[tauri::command]
 pub async fn set_proxy_takeover_for_app(
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     app_type: String,
     enabled: bool,
@@ -87,10 +91,12 @@ pub async fn set_proxy_takeover_for_app(
             stack.unwrap_or(false),
             route.as_deref(),
         )
-        .await
+        .await?;
     } else {
-        crate::mode::controller::exit(state.inner(), &app).await
+        crate::mode::controller::exit(state.inner(), &app).await?;
     }
+    crate::commands::sync_grok_desktop_after_mode_change(&app_handle, &app).await;
+    Ok(())
 }
 
 /// 应用页模式行用：生效的模式、路由目标（直连时是上次路由的那家）、直连那家。
@@ -121,6 +127,10 @@ pub async fn set_proxy_route(
     let result = crate::mode::controller::set_route(state.inner(), &app, &provider_id).await;
     // 已经在路由 / 聚合模式时换的是正在用的那家，托盘跟着变
     crate::tray::refresh_tray_menu(&app_handle);
+    // 直连模式下只是记下来，正在用的那家没变
+    if result.is_ok() && crate::mode::current::is_proxy(&app) {
+        crate::commands::sync_grok_desktop_after_mode_change(&app_handle, &app).await;
+    }
     result
 }
 
@@ -131,7 +141,7 @@ pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAtt
 }
 
 /// 设置里在路由和 Stack 之间换的时候：处于另一种模式（`stack` 为真是 Stack 模式）的
-/// Claude Code、Codex 先退回直连。返回退回直连的应用。
+/// Stack 支持应用（`Claude`、`Codex`、`Agy`、`ClaudeDesktop`）先退回直连。返回退回直连的应用。
 #[tauri::command]
 pub async fn exit_proxy_apps_in_mode(
     state: tauri::State<'_, AppState>,
@@ -195,6 +205,18 @@ pub async fn set_proxy_stack_member(
     result
 }
 
+/// Claude Code 聚合模式：一次保存四档绑定，跟客户端契约同一次操作落定。
+#[tauri::command]
+pub async fn set_proxy_stack_role_bindings(
+    state: tauri::State<'_, AppState>,
+    app_type: String,
+    bindings: crate::mode::state::StackRoleBindings,
+) -> Result<(), crate::mode::controller::StackWriteError> {
+    let app = require_proxy_app(&app_type)
+        .map_err(crate::mode::controller::StackWriteError::unchanged)?;
+    crate::mode::controller::set_stack_role_bindings(state.inner(), &app, bindings).await
+}
+
 /// Codex 聚合的模型被别的模型目录挡住时，改用 CC Switch 生成的目录（去掉指向别的文件的
 /// `model_catalog_json`）。返回之后还剩的提示。
 #[tauri::command]
@@ -224,9 +246,9 @@ pub async fn get_global_proxy_config(
 
 /// 更新全局代理配置
 ///
-/// 更新统一的全局配置字段，四行镜像写，各应用自己的重试和超时不碰。设置页的按钮写着
+/// 更新统一的全局配置字段，五行镜像写，各应用自己的重试和超时不碰。设置页的按钮写着
 /// 「保存并重启服务」：服务在跑时地址或端口变了就重启、再按新地址重写接上路由的客户端
-/// （含 Claude Desktop 的模型映射卡），日志开关实时生效；只写库的话服务还在旧端口上听、
+/// （含 Claude Desktop 的路由模式），日志开关实时生效；只写库的话服务还在旧端口上听、
 /// 客户端也还指着旧端口。
 #[tauri::command]
 pub async fn update_global_proxy_config(
@@ -316,7 +338,7 @@ async fn get_pricing_model_source_internal(
     db.get_pricing_model_source(app_type).await
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub async fn get_pricing_model_source_test_hook(
     state: &AppState,
     app_type: &AppType,
@@ -341,7 +363,7 @@ async fn set_pricing_model_source_internal(
     db.set_pricing_model_source(app_type, value).await
 }
 
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
+#[doc(hidden)]
 pub async fn set_pricing_model_source_test_hook(
     state: &AppState,
     app_type: &AppType,

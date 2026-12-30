@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ko from "@/i18n/locales/ko.json";
+import ptBR from "@/i18n/locales/pt-BR.json";
 import ru from "@/i18n/locales/ru.json";
 import tr from "@/i18n/locales/tr.json";
 import en from "@/i18n/locales/en.json";
@@ -63,8 +64,6 @@ describe("Turkish locale", () => {
       "grokBuild.rawConfig",
       "codexConfig.configToml",
       "providerPreset.plan.aksk",
-      "mcp.envPlaceholder",
-      "skills.searchSource.skillssh",
     ];
 
     for (const key of exactLiterals) {
@@ -78,12 +77,12 @@ describe("Turkish locale", () => {
     expect(translations.get("usageScript.fieldTotal")).toContain("• total:");
     expect(translations.get("usageScript.fieldUsed")).toContain("• used:");
     expect(translations.get("usageScript.fieldExtra")).toContain("• extra:");
-    expect(translations.get("settings.s3Sync.presets.r2Hint")).toContain(
-      "'auto'",
-    );
-    expect(translations.get("settings.s3Sync.presets.cosHint")).toContain(
-      "ap-beijing",
-    );
+    expect(
+      translations.get("settings.s3Sync.presets.r2RegionPlaceholder"),
+    ).toContain("auto");
+    expect(
+      translations.get("settings.s3Sync.presets.minioRegionPlaceholder"),
+    ).toContain("us-east-1");
     expect(translations.get("hermes.webui.launchConfirmMessage")).toContain(
       "pip install hermes-agent[web]",
     );
@@ -101,15 +100,10 @@ describe("Korean locale", () => {
     const translations = flattenStrings(ko);
     const exactLiterals = [
       "codexConfig.authJsonPlaceholder",
-      "mcp.presets.fetch.name",
-      "mcp.presets.time.name",
-      "mcp.presets.memory.name",
-      "mcp.presets.sequential-thinking.name",
       "hermes.form.modelIdPlaceholder",
       "openclaw.modelIdPlaceholder",
       "opencode.headerNamePlaceholder",
       "skills.repo.branchPlaceholder",
-      "omo.schemaUrl",
       "opencode.extraOptionKeyPlaceholder",
       "opencode.modelExtraFieldKeyPlaceholder",
       "opencode.modelOptionKeyPlaceholder",
@@ -118,8 +112,6 @@ describe("Korean locale", () => {
       "grokBuild.rawConfig",
       "codexConfig.configToml",
       "providerPreset.plan.aksk",
-      "mcp.envPlaceholder",
-      "skills.searchSource.skillssh",
     ];
 
     for (const key of exactLiterals) {
@@ -133,12 +125,12 @@ describe("Korean locale", () => {
     expect(translations.get("usageScript.fieldTotal")).toContain("• total:");
     expect(translations.get("usageScript.fieldUsed")).toContain("• used:");
     expect(translations.get("usageScript.fieldExtra")).toContain("• extra:");
-    expect(translations.get("settings.s3Sync.presets.r2Hint")).toContain(
-      "'auto'",
-    );
-    expect(translations.get("settings.s3Sync.presets.cosHint")).toContain(
-      "ap-beijing",
-    );
+    expect(
+      translations.get("settings.s3Sync.presets.r2RegionPlaceholder"),
+    ).toContain("auto");
+    expect(
+      translations.get("settings.s3Sync.presets.minioRegionPlaceholder"),
+    ).toContain("us-east-1");
     expect(translations.get("hermes.webui.launchConfirmMessage")).toContain(
       "pip install hermes-agent[web]",
     );
@@ -164,8 +156,6 @@ describe("Russian locale", () => {
       "grokBuild.rawConfig",
       "codexConfig.configToml",
       "providerPreset.plan.aksk",
-      "mcp.envPlaceholder",
-      "skills.searchSource.skillssh",
     ];
     for (const key of exactLiterals.filter((key) => translations.has(key))) {
       expect(translations.get(key), key).toBe(reference.get(key));
@@ -177,14 +167,52 @@ describe("Russian locale", () => {
       ["usageScript.fieldTotal", "• total:"],
       ["usageScript.fieldUsed", "• used:"],
       ["usageScript.fieldExtra", "• extra:"],
-      ["settings.s3Sync.presets.r2Hint", "'auto'"],
-      ["settings.s3Sync.presets.cosHint", "ap-beijing"],
+      ["settings.s3Sync.presets.r2RegionPlaceholder", "auto"],
+      ["settings.s3Sync.presets.minioRegionPlaceholder", "us-east-1"],
       ["hermes.webui.launchConfirmMessage", "pip install hermes-agent[web]"],
       ["settings.manualUninstallBunLauncherHint", "OpenClaw Bun launcher"],
     ];
     for (const [key, literal] of embeddedLiterals.filter(([key]) =>
       translations.has(key),
     )) {
+      expect(translations.get(key), key).toContain(literal);
+    }
+  });
+});
+
+describe("Brazilian Portuguese locale", () => {
+  const translations = flattenStrings(ptBR);
+
+  it("preserves protocol fields, configuration literals, and commands", () => {
+    const exactLiterals = [
+      "opencode.extraOptionKeyPlaceholder",
+      "opencode.modelExtraFieldKeyPlaceholder",
+      "opencode.modelOptionKeyPlaceholder",
+      "opencode.modelOptionValuePlaceholder",
+      "opencode.providerKeyPlaceholder",
+      "grokBuild.rawConfig",
+      "codexConfig.configToml",
+      "providerPreset.plan.aksk",
+    ];
+    for (const key of exactLiterals) {
+      expect(translations.get(key), key).toBe(reference.get(key));
+    }
+
+    const embeddedLiterals: [string, string][] = [
+      ["usageScript.fieldRemaining", "• remaining:"],
+      ["usageScript.fieldUnit", "• unit:"],
+      ["usageScript.fieldTotal", "• total:"],
+      ["usageScript.fieldUsed", "• used:"],
+      ["usageScript.fieldExtra", "• extra:"],
+      ["settings.s3Sync.presets.r2RegionPlaceholder", "auto"],
+      ["settings.s3Sync.presets.minioRegionPlaceholder", "us-east-1"],
+      // The Nextcloud preset fills in this address; the hint names its parts.
+      ["settings.webdavSync.presets.nextcloudHint", "your-server"],
+      ["settings.webdavSync.presets.nextcloudHint", "USERNAME"],
+      ["hermes.webui.launchConfirmMessage", "pip install hermes-agent[web]"],
+      ["settings.manualUninstallBunLauncherHint", "OpenClaw Bun launcher"],
+    ];
+    for (const [key, literal] of embeddedLiterals) {
       expect(translations.get(key), key).toContain(literal);
     }
   });

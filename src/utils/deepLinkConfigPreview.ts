@@ -54,9 +54,12 @@ export function parseDeepLinkConfigPreview(
     const decoded = decodeBase64Utf8(request.config);
     const format = request.configFormat?.trim().toLowerCase();
 
-    if (request.app === "grokbuild" && format === "toml") {
+    if (
+      (request.app === "grokbuild" || request.app === "codex") &&
+      format === "toml"
+    ) {
       return {
-        type: "grokbuild",
+        type: request.app,
         tomlConfig: sanitizeTomlForPreview(decoded),
       };
     }
@@ -70,9 +73,13 @@ export function parseDeepLinkConfigPreview(
     }
     if (request.app === "codex") {
       const config = typeof parsed.config === "string" ? parsed.config : "";
+      const auth = isRecord(parsed.auth)
+        ? (parsed.auth as Record<string, string>)
+        : {};
+      if (!config && Object.keys(auth).length === 0) return null;
       return {
         type: "codex",
-        auth: (parsed.auth as Record<string, string>) || {},
+        auth,
         tomlConfig: config ? sanitizeTomlForPreview(config) : "",
       };
     }
@@ -146,6 +153,106 @@ export function parseDeepLinkConfigPreview(
     console.error("Failed to parse deep link config preview:", error);
     return null;
   }
+}
+
+export interface CodexLinkModel {
+  id: string;
+  displayName?: string;
+  contextWindow?: number;
+  levels: string[];
+}
+
+const CODEX_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+] as const;
+
+/**
+ * Codex 链接通过 `config.modelCatalog.models` 导入的模型列表，默认模型排最前。
+ * 规则同后端 `deeplink/codex_link.rs` 的 `model_catalog`；未带 `modelCatalog` 时返回空数组，
+ * 由确认框按单个 `model` 展示。
+ */
+export function codexLinkModels(
+  request: Pick<DeepLinkImportRequest, "config" | "configFormat" | "model">,
+): CodexLinkModel[] {
+  if (
+    !request.config ||
+    request.configFormat?.trim().toLowerCase() === "toml"
+  ) {
+    return [];
+  }
+  let rawModels: unknown[] = [];
+  try {
+    const parsed: unknown = JSON.parse(decodeBase64Utf8(request.config));
+    if (
+      isRecord(parsed) &&
+      isRecord(parsed.modelCatalog) &&
+      Array.isArray(parsed.modelCatalog.models)
+    ) {
+      rawModels = parsed.modelCatalog.models;
+    }
+  } catch {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const entries: CodexLinkModel[] = [];
+  for (const item of rawModels) {
+    if (!isRecord(item) || typeof item.model !== "string") continue;
+    const id = item.model.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const rawDisplay = item.displayName ?? item.display_name;
+    const displayName =
+      typeof rawDisplay === "string" &&
+      rawDisplay.trim() &&
+      rawDisplay.trim() !== id
+        ? rawDisplay.trim()
+        : undefined;
+    const rawWindow = item.contextWindow ?? item.context_window;
+    const contextWindow =
+      typeof rawWindow === "number" &&
+      Number.isInteger(rawWindow) &&
+      rawWindow > 0
+        ? rawWindow
+        : undefined;
+    const rawLevels = item.reasoningLevels ?? item.reasoning_levels;
+    const declared = Array.isArray(rawLevels)
+      ? rawLevels
+          .filter((level): level is string => typeof level === "string")
+          .map((level) => level.trim())
+      : [];
+    const levels = CODEX_REASONING_EFFORTS.filter((effort) =>
+      declared.includes(effort),
+    );
+    entries.push({
+      id,
+      ...(displayName ? { displayName } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
+      levels,
+    });
+  }
+
+  if (entries.length === 0) return [];
+
+  const defaultId = request.model?.trim();
+  if (defaultId) {
+    const index = entries.findIndex((entry) => entry.id === defaultId);
+    if (index > 0) {
+      const [first] = entries.splice(index, 1);
+      entries.unshift(first);
+    } else if (index === -1) {
+      entries.unshift({ id: defaultId, levels: [] });
+    }
+  }
+  return entries;
 }
 
 export interface AgyLinkModel {

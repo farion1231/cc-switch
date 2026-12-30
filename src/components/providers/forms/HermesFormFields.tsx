@@ -322,7 +322,7 @@ export function HermesFormFields({
         {models.length === 0 ? (
           <p className="text-sm text-fg-2 py-2">
             {t("hermes.form.noModels", {
-              defaultValue: "暂无模型配置。切换到此供应商时将无默认模型。",
+              defaultValue: "暂无模型配置。设为默认时不会更新默认模型。",
             })}
           </p>
         ) : (
@@ -490,8 +490,7 @@ export function HermesFormFields({
 
         <p className="text-xs text-fg-2">
           {t("hermes.form.modelsHint", {
-            defaultValue:
-              "启用为当前供应商时，第一个模型会设为 Hermes 默认模型。",
+            defaultValue: "设为默认后，第一个模型就是 Hermes 的默认模型。",
           })}
         </p>
       </div>
@@ -519,13 +518,10 @@ export function HermesFormFields({
               Number.isFinite(n) && n >= 0 ? n : undefined,
             );
           }}
-          placeholder="0.5"
-        />
-        <p className="text-xs text-fg-2">
-          {t("hermes.form.rateLimitDelayHint", {
-            defaultValue: "连续请求间的最小间隔秒数（可选）。留空表示无限制。",
+          placeholder={t("hermes.form.rateLimitDelayPlaceholder", {
+            defaultValue: "留空不限制",
           })}
-        </p>
+        />
       </div>
     </>
   );

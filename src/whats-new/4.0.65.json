@@ -1,0 +1,61 @@
+{
+  "version": "4.0.65",
+  "items": [
+    {
+      "type": "new",
+      "zh": "支持 Grok Build Desktop（原 Cursor）账号和 MCP",
+      "zh-TW": "支援 Grok Build Desktop（原 Cursor）帳號和 MCP",
+      "en": "Manage Grok Build Desktop (formerly Cursor) accounts and MCP",
+      "ja": "Grok Build Desktop（旧 Cursor）のアカウントと MCP に対応"
+    },
+    {
+      "type": "new",
+      "zh": "自动统计 Grok Build Desktop 的用量，可在用量设置里关闭",
+      "zh-TW": "自動統計 Grok Build Desktop 的用量，可在用量設定裡關閉",
+      "en": "Grok Build Desktop usage is tracked; you can turn it off in Usage settings",
+      "ja": "Grok Build Desktop の使用量を自動で集計、使用量の設定でオフにできます"
+    },
+    {
+      "type": "new",
+      "zh": "用量统计可以导出成 Excel 或 CSV",
+      "zh-TW": "用量統計可以匯出成 Excel 或 CSV",
+      "en": "Usage can be exported to Excel or CSV",
+      "ja": "使用量を Excel や CSV に書き出せるように"
+    },
+    {
+      "type": "fix",
+      "zh": "修复添加 Claude 账号时没有走系统代理",
+      "zh-TW": "修復新增 Claude 帳號時沒有走系統代理",
+      "en": "Fixed adding a Claude account without using the system proxy",
+      "ja": "Claude アカウントの追加時にシステムプロキシが使われない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 使用路由或聚合后，生图工具消失",
+      "zh-TW": "修復 Codex 使用路由或聚合後，生圖工具消失",
+      "en": "Fixed Codex's image tool disappearing with Routing or Aggregation",
+      "ja": "Codex でルーティングや集約を使うと画像生成ツールが消える問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 llama.cpp 上的 Qwen 模型在 Claude Code 里报错",
+      "zh-TW": "修復 llama.cpp 上的 Qwen 模型在 Claude Code 裡報錯",
+      "en": "Fixed errors from Qwen models on llama.cpp in Claude Code",
+      "ja": "llama.cpp 上の Qwen モデルが Claude Code でエラーになる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复火山方舟的部分模型没有计算费用",
+      "zh-TW": "修復火山方舟的部分模型沒有計算費用",
+      "en": "Fixed missing costs for some Volcengine Ark models",
+      "ja": "Volcengine Ark の一部モデルで費用が計算されない問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "Antigravity 的第三方供应商可以关闭上游流式",
+      "zh-TW": "Antigravity 的第三方供應商可以關閉上游串流",
+      "en": "Upstream streaming can be turned off for third-party Antigravity providers",
+      "ja": "Antigravity のサードパーティプロバイダーで上流のストリーミングをオフに可能"
+    }
+  ]
+}

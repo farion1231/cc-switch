@@ -590,16 +590,6 @@ export function CopilotProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESETS}
-      presetCategoryLabels={{
-        official: t("providerForm.categoryOfficial"),
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        third_party: t("providerPreset.group.thirdparty"),
-        aggregator: t("providerPreset.group.thirdparty"),
-        cloud_provider: t("providerPreset.group.cloud"),
-        local: t("providerPreset.group.local"),
-      }}
-      category={category}
       onPresetChange={(id) => {
         setPresetId(id);
         const next =
@@ -732,7 +722,7 @@ export function CopilotProviderForm({
       hint={
         isEdit
           ? t("opencode.providerKeyLockedHint")
-          : t("copilot.form.providerIdHint", { id: cardId || "my-provider" })
+          : t("copilot.form.providerIdHint")
       }
       error={errorFor("copilot-provider-id")}
     />
@@ -969,9 +959,7 @@ export function CopilotProviderForm({
               : t("copilot.form.byokTitle")
           }
         >
-          {isOfficial
-            ? t("copilot.form.officialHint")
-            : t("copilot.form.byokHint")}
+          {isOfficial ? t("copilot.form.officialHint") : null}
         </Notice>
         <fieldset
           disabled={busy || (!isOfficial && Boolean(textError))}

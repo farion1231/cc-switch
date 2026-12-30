@@ -162,7 +162,7 @@ export function useProxyStatus() {
     },
   });
 
-  // 设置里在路由和 Stack 之间换时：处于另一种模式的 Claude Code、Codex 先退回直连
+  // 设置里在路由和 Stack 之间换时：处于另一种模式且支持 Stack 的应用（claude、claude-desktop、codex、agy）先退回直连
   const exitAppsInModeMutation = useMutation({
     mutationFn: (stack: boolean) => proxyApi.exitProxyAppsInMode(stack),
     onSuccess: (apps) => {

@@ -15,6 +15,7 @@ const LOCALE_LOADERS: Record<
   en: () => import("./locales/en.json"),
   ja: () => import("./locales/ja.json"),
   ko: () => import("./locales/ko.json"),
+  "pt-BR": () => import("./locales/pt-BR.json"),
   ru: () => import("./locales/ru.json"),
   tr: () => import("./locales/tr.json"),
   zh: () => import("./locales/zh.json"),

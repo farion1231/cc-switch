@@ -304,15 +304,7 @@ export function CodebuddyProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESET_ENTRIES}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        official: t("providerForm.categoryOfficial"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        aggregator: t("providerForm.categoryAggregation"),
-        third_party: t("providerForm.categoryThirdParty"),
-      }}
       onPresetChange={choosePreset}
-      category={category}
     />
   );
 
@@ -443,7 +435,7 @@ export function CodebuddyProviderForm({
                 value={url}
                 onChange={(value) => setField("url", value)}
                 placeholder="https://api.example.com/v1/chat/completions"
-                hint={t("codebuddy.urlHint")}
+                help={t("codebuddy.urlHint")}
                 error={errorFor("codebuddy-url")}
               />
               <div className="space-y-2">
@@ -518,7 +510,7 @@ export function CodebuddyProviderForm({
                           value={modelId}
                           onChange={(event) => setModelId(event.target.value)}
                           disabled={isEdit}
-                          placeholder="deepseek-chat"
+                          placeholder="deepseek-flash"
                           aria-label={t("opencode.modelId")}
                           aria-required
                           {...fieldErrorProps(
@@ -615,9 +607,14 @@ export function CodebuddyProviderForm({
               </div>
             </fieldset>
             <div className="space-y-2">
-              <Label htmlFor="codebuddy-settings-config">
-                {t("provider.configJson")}
-              </Label>
+              <div className="flex items-center gap-1">
+                <Label htmlFor="codebuddy-settings-config">
+                  {t("provider.configJson")}
+                </Label>
+                <HelpTip title={t("provider.configJson")}>
+                  {t("codebuddy.jsonHint")}
+                </HelpTip>
+              </div>
               <JsonEditor
                 id="codebuddy-settings-config"
                 ariaLabel={t("provider.configJson")}
@@ -643,7 +640,6 @@ export function CodebuddyProviderForm({
                 field="codebuddy-settings-config"
                 message={errorFor("codebuddy-settings-config")}
               />
-              <p className="text-xs text-fg-2">{t("codebuddy.jsonHint")}</p>
             </div>
           </>
         )}

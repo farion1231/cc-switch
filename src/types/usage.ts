@@ -7,6 +7,10 @@ export interface RequestLog {
   appType: string;
   model: string;
   requestModel?: string;
+  /** 请求或会话日志记录的思考强度；未提供时不推断默认档位。 */
+  reasoningEffort?: string | null;
+  /** Codex 加价档位：`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔；没有加价时为空 */
+  pricingTier?: string | null;
   /** 写入时实际用于计价的模型名；路由接管 + request 计价模式下可能与 model 不同 */
   pricingModel?: string;
   costMultiplier: string;
@@ -38,6 +42,15 @@ export interface SessionSyncResult {
   suspectedDuplicates: number;
   deferredFiles: number;
   errors: string[];
+}
+
+/** 用量设置里「Grok Build Desktop 用量」一行的状态 */
+export interface GrokDesktopUsageStatus {
+  /** 本机有桌面端，且 Grok Build 和用量统计都没有停用；为 false 时整行不显示 */
+  available: boolean;
+  enabled: boolean;
+  /** ~/.cursor/hooks.json 读不懂，装不上 */
+  blocked: boolean;
 }
 
 export interface PaginatedLogs {
@@ -136,7 +149,7 @@ export interface ProviderStats {
   speedGenerationMs?: number;
   /** 估算速度分子：会话日志导入、有估算耗时、输出 ≥ 200 token 的请求的输出之和 */
   estSpeedOutputTokens?: number;
-  /** 估算速度分母：同一批请求的估算耗时（含首字等待）之和，毫秒 */
+  /** 估算速度分母，毫秒：同一批请求的估算耗时之和；Claude Code / Codex 有推得出首字的请求时，分子分母都只算这些请求、耗时减首字 */
   estSpeedDurationMs?: number;
   /** 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有时为 null */
   firstTokenMedianMs?: number | null;
@@ -173,6 +186,17 @@ export interface LogFilters {
   statusCode?: number;
   startDate?: number;
   endDate?: number;
+}
+
+export type UsageExportFormat = "xlsx" | "csv";
+
+export type UsageExportScope = "filtered" | "all";
+
+export interface UsageExportResult {
+  filePath: string;
+  format: UsageExportFormat;
+  /** 实际写入文件的请求日志条数（不受页面分页限制） */
+  recordCount: number;
 }
 
 /**
@@ -219,9 +243,10 @@ export interface UsageRangeSelection {
  * only ever show a partial number and mislead users into reading it as the
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
- * `opencode`, `pi` and `omp` have no proxy handler; their usage reaches this
- * dashboard through session importers. `openclaw` / `hermes` appear only as
- * managed apps elsewhere.
+ * `opencode`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`, `workbuddy`,
+ * `codebuddy`, `zcode` and `qoder` have no proxy handler; their usage reaches
+ * this dashboard through session importers. `openclaw` / `hermes` appear only
+ * as managed apps elsewhere.
  */
 export type AppType =
   | "claude"
@@ -239,7 +264,8 @@ export type AppType =
   | "workbuddy"
   | "codebuddy"
   | "zcode"
-  | "qoder";
+  | "qoder"
+  | "stepcode";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -260,6 +286,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "codebuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
@@ -272,11 +299,12 @@ export function omitsCacheWrites(appType: string): boolean {
   return NO_CACHE_WRITE_APP_TYPES.has(appType);
 }
 
-// Pi and Oh My Pi sessions can mix Anthropic and OpenAI APIs, but the dashboard
-// aggregates only by app type. Treat cache-write coverage as partial.
+// These apps can mix providers that report cache writes inconsistently.
+// The dashboard groups sessions by app, so coverage is partial.
 const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "pi",
   "omp",
+  "stepcode",
   "mcode",
   "kimi",
   "workbuddy",
@@ -325,6 +353,86 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
     log.cacheReadTokens > 0 ||
     log.cacheCreationTokens > 0
   );
+}
+
+/** agy 的 Gemini 流可能在收到用量前中断。会话补齐计数前不把占位值显示成免费。 */
+export function isAgyUsagePending(log: RequestLog): boolean {
+  return (
+    log.appType === "agy" &&
+    log.isStreaming &&
+    log.requestId.startsWith("agy:") &&
+    !hasUsageTokens(log)
+  );
+}
+
+/**
+ * 请求按哪一档计价。Codex 的两种加价：速度档把整笔费用乘上 `rate`（Fast ×2，
+ * Ultrafast ×3 / ×6，看型号和日期；已并进 costMultiplier），长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
+ * 高峰是空闲的 2 倍；`period` 没有值 = 不分时段。
+ */
+export function pricingTiers(log: Pick<RequestLog, "pricingTier">) {
+  const tiers = (log.pricingTier ?? "").split(",");
+  const ultrafast = tiers.find((tier) => tier.startsWith("ultrafast_x"));
+  return {
+    speed: ultrafast
+      ? {
+          kind: "ultrafast" as const,
+          rate: Number(ultrafast.slice("ultrafast_x".length)),
+        }
+      : tiers.includes("fast")
+        ? { kind: "fast" as const, rate: 2 }
+        : undefined,
+    longContext: tiers.includes("long_context"),
+    period: tiers.includes("peak")
+      ? ("peak" as const)
+      : tiers.includes("off_peak")
+        ? ("offPeak" as const)
+        : undefined,
+  };
+}
+
+/** 去掉速度档加价之后剩下的供应商计费倍率 */
+export function providerMultiplier(
+  multiplier: number | null,
+  speedRate = 1,
+): number | null {
+  // 2.4 / 3 这类除法有浮点尾差，收掉再显示
+  return multiplier != null
+    ? Number((multiplier / speedRate).toPrecision(12))
+    : multiplier;
+}
+
+const PLACEHOLDER_PRICING_MODELS: ReadonlySet<string> = new Set([
+  "unknown",
+  "null",
+  "none",
+]);
+
+function isPlaceholderPricingModel(modelId?: string | null): boolean {
+  if (!modelId) return true;
+  const normalized = modelId.trim().toLowerCase();
+  return !normalized || PLACEHOLDER_PRICING_MODELS.has(normalized);
+}
+
+/**
+ * 解析未定价记录实际用于计价的模型 ID（与后端 `get_log_model_pricing_cached` 保持一致）：
+ * 1. 非占位符 `pricingModel` 优先（路由接管 + 按请求计价模式）
+ * 2. 否则非占位符 `model`
+ * 3. 仅当 `model` 是占位符时才回退到非占位符 `requestModel`
+ */
+export function resolveUnpricedModelId(
+  log: Pick<RequestLog, "model" | "requestModel" | "pricingModel">,
+): string | null {
+  if (!isPlaceholderPricingModel(log.pricingModel)) {
+    return log.pricingModel!.trim();
+  }
+  if (!isPlaceholderPricingModel(log.model)) {
+    return log.model.trim();
+  }
+  if (!isPlaceholderPricingModel(log.requestModel)) {
+    return log.requestModel!.trim();
+  }
+  return null;
 }
 
 export function isUnpricedUsage(log: UsageCostLog): boolean {

@@ -353,10 +353,23 @@ const kimiModels = (): OpenCodeProviderConfig["models"] => ({
   // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
   // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
   "kimi-k3.1-pro": { name: "Kimi K3.1 Pro", reasoning: true },
+  "kimi-k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
   "kimi-k3": { name: "Kimi K3", reasoning: true },
 });
 
 const kimiForCodingModels = (): OpenCodeProviderConfig["models"] => ({
+  // 套餐里的 ID 没有 kimi- 前缀；不标 video：Anthropic 接口能否收视频未核实
+  "k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "kimi-for-coding": { name: "Kimi For Coding", reasoning: true },
 });
 
@@ -462,27 +475,6 @@ const grooRouteProModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
-const claudeDashIdModels = (): OpenCodeProviderConfig["models"] => ({
-  "claude-fable-5-1": {
-    name: "Claude Fable 5.1",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-opus-5-5": {
-    name: "Claude Opus 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "claude-sonnet-5-5": {
-    name: "Claude Sonnet 5.5",
-    reasoning: true,
-    limit: { context: 1000000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-});
-
 const api88Models = (): OpenCodeProviderConfig["models"] => ({
   "claude-opus-5-5": {
     name: "Claude Opus 5.5",
@@ -549,6 +541,27 @@ const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
+const laysoModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6.3-astra": {
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 384000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
 const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
   "gpt-6.2-sol": {
     name: "GPT-6.2 Sol",
@@ -565,6 +578,12 @@ const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const zhipuGlmModels = (): OpenCodeProviderConfig["models"] => ({
+  "glm-5.4": {
+    name: "GLM-5.4",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "glm-5.3": { name: "GLM-5.3", reasoning: true },
   "glm-5.3-flash": {
     name: "GLM-5.3-Flash",
@@ -578,6 +597,15 @@ const tencentTokenPlanEnterpriseLiteModels =
   (): OpenCodeProviderConfig["models"] => ({
     auto: { name: "Auto" },
   });
+
+const qwen4MaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen4-max": {
+    name: "Qwen4 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+});
 
 const qwenAiPlatformModels = (): OpenCodeProviderConfig["models"] => ({
   "qwen3.8-max": {
@@ -611,18 +639,18 @@ const qwenCloudModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const stepFunModels = (): OpenCodeProviderConfig["models"] => ({
+  "step-5": {
+    name: "Step 5",
+    reasoning: true,
+    limit: { context: 1000000, output: 64000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
   "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
   "step-3.7-flash": {
     name: "Step 3.7 Flash",
     reasoning: true,
     limit: { context: 256000, output: 256000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "step-5-preview": {
-    name: "Step 5 Preview",
-    reasoning: true,
-    limit: { context: 1000000, output: 64000 },
     modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
@@ -708,7 +736,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -745,7 +772,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -780,7 +806,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -815,7 +840,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -1048,6 +1072,34 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "LAYSO AI",
+      options: {
+        baseURL: "https://api.layso.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -1076,6 +1128,35 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "WahoAI",
+      options: {
+        baseURL: "https://www.wahoai.com/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -1132,8 +1213,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1493,32 +1572,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "OspreyAI",
-      options: {
-        baseURL: "https://open.ospreyai.cn/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: claudeDashIdModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -1598,7 +1651,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "APIKEY.FUN",
       options: {
-        baseURL: "https://api.apikey.fan/v1",
+        baseURL: "https://ai.api.tm/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -1998,7 +2051,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -2115,7 +2167,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        // 2026-12-11：第一个 key 是默认。日常用 Sol，Astra 留给最难的任务。
+        // API 窗口 1,050,000；这里不写 limit，交给 models.dev 元数据。
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+        "gpt-6.3-astra": { name: "GPT-6.3 Astra", reasoning: true },
         "gpt-6-luna": { name: "GPT-6 Luna", reasoning: true },
       },
     },
@@ -2400,6 +2455,32 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      npm: "@ai-sdk/anthropic",
+      name: "DeepRouter",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -3002,7 +3083,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenAiPlatformModels(),
+      models: { ...qwen4MaxModels(), ...qwenAiPlatformModels() },
     },
     category: "cn_official",
     icon: "qianwenai",
@@ -3117,7 +3198,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenCloudModels(),
+      models: { ...qwen4MaxModels(), ...qwenCloudModels() },
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -3156,7 +3237,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3188,7 +3268,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3216,6 +3295,12 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
+        "step-5": {
+          name: "Step 5",
+          reasoning: true,
+          limit: { context: 1000000, output: 64000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
         "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
         "step-3.7-flash": {
           name: "Step 3.7 Flash",
@@ -3223,17 +3308,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           limit: { context: 256000, output: 256000 },
           modalities: { input: ["text", "image"], output: ["text"] },
         },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
       },
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -3341,8 +3419,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "LongCat-2.0": {
-          name: "LongCat 2.0",
+        "LongCat-2.5": {
+          name: "LongCat 2.5",
           options: { thinking: { type: "disabled" } },
         },
       },
@@ -3652,7 +3730,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "OpenCode Go",
       options: {
-        baseURL: "https://opencode.ai/zen/go/v1",
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -3735,6 +3813,57 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       apiKey: {
         label: "API Key",
         placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenDesign",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 393216 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          reasoning: true,
+          limit: { context: 1000000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
         editorValue: "",
       },
     },
