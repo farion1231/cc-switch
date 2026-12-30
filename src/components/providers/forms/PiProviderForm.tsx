@@ -642,6 +642,7 @@ export function PiProviderForm({
   }, [initialConfig.models]);
   const [models, setModelsState] = useState<PiModelDraft[]>(initialModels);
   const modelsRef = useRef(initialModels);
+  const editedModelKey = useRef<string | null>(null);
   const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1119,13 +1120,18 @@ export function PiProviderForm({
   // 读最新的模型行，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) => {
     const row = modelsRef.current.find((model) => model.key === key);
+    if (!row || row.id !== id || !id.trim()) return;
     // 模型单独指向别的地址时，按它实际请求的地址查参数。
-    const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
+    const rowBaseUrl = piModelProtocol(row, protocolRef.current).baseUrl;
     fillModelMetadata(
       id,
       (metadata) => {
         const current = modelsRef.current.find((model) => model.key === key);
         if (current?.id !== id) return false;
+        if (
+          piModelProtocol(current, protocolRef.current).baseUrl !== rowBaseUrl
+        )
+          return false;
         const filled = fillPiModelDraft(
           current,
           metadata,
@@ -1891,9 +1897,19 @@ export function PiProviderForm({
                               <ImeSafeInput
                                 id={idField}
                                 value={model.id}
-                                onValueChange={(next) =>
-                                  changeModelId(model.key, next)
-                                }
+                                onValueChange={(next) => {
+                                  editedModelKey.current = model.key;
+                                  changeModelId(model.key, next);
+                                }}
+                                onBlur={(event) => {
+                                  if (editedModelKey.current === model.key) {
+                                    fillModelMetadataFor(
+                                      model.key,
+                                      event.currentTarget.value,
+                                    );
+                                  }
+                                  editedModelKey.current = null;
+                                }}
                                 placeholder="model-id"
                                 aria-label={t("pi.form.modelId")}
                                 required
