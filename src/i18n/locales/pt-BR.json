@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Gerenciar aplicativos e barra lateral",
-      "body": "Detecte, instale e atualize ferramentas de CLI suportadas aqui. O menu Estado à direita ativa ou desativa aplicativos: um aplicativo desativado sai da barra lateral e da bandeja, e o CC Switch para de ler e gravar sua configuração. Arraste as linhas instaladas para reordená-las.",
+      "body": "Detecte, instale e atualize ferramentas de CLI suportadas aqui. O controle Estado à direita ativa ou desativa aplicativos: um aplicativo desativado sai da barra lateral e da bandeja, e o CC Switch para de ler e gravar sua configuração. Arraste as linhas instaladas para reordená-las.",
       "callout": "Use as ações no canto superior direito para verificar atualizações das ferramentas, diagnosticar conflitos de instalação ou copiar comandos manuais de instalação e desinstalação."
     },
     "usage": {
@@ -4167,8 +4167,8 @@
     "otherInstalls": "Mais {{count}} instalação(ões)",
     "otherInstallsUpdatable": "Mais {{count}} instalação(ões), {{updatable}} podem ser atualizadas",
     "installsFound": "{{count}} instalações encontradas",
-    "grokBuildDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui; o menu Estado na linha do Grok Build acima controla se a entrada dele aparece na barra lateral. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar a URL e a chave de API. \"Não detectado\" não afeta a configuração.",
-    "companionDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui. Ele compartilha a configuração e a entrada na barra lateral com a CLI, e o menu Estado na linha acima controla se ele aparece. \"Não detectado\" não afeta a configuração.",
+    "grokBuildDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui; o controle Estado na linha do Grok Build acima controla se a entrada dele aparece na barra lateral. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar a URL e a chave de API. \"Não detectado\" não afeta a configuração.",
+    "companionDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui. Ele compartilha a configuração e a entrada na barra lateral com a CLI, e o controle Estado na linha acima controla se ele aparece. \"Não detectado\" não afeta a configuração.",
     "bundledCli": "CLI incluída"
   },
   "appPage": {

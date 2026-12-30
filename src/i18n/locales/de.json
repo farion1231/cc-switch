@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Apps & Seitenleiste verwalten",
-      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Über das Menü „Status“ rechts aktivieren oder deaktivieren Sie Apps: Eine deaktivierte App verschwindet aus Seitenleiste und Tray, und CC Switch liest und schreibt ihre Konfiguration nicht mehr. Installierte Zeilen lassen sich per Ziehen neu anordnen.",
+      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Über das Bedienelement „Status“ rechts aktivieren oder deaktivieren Sie Apps: Eine deaktivierte App verschwindet aus Seitenleiste und Tray, und CC Switch liest und schreibt ihre Konfiguration nicht mehr. Installierte Zeilen lassen sich per Ziehen neu anordnen.",
       "callout": "Oben rechts prüfen Sie auf Tool-Updates, diagnostizieren Installationskonflikte oder kopieren manuelle Installations- und Deinstallationsbefehle."
     },
     "usage": {
@@ -4124,8 +4124,8 @@
     "visibleHelp": "Aktiviert: erscheint in der Seitenleiste und wird synchronisiert. Ausgeblendet: erscheint nicht in der Seitenleiste, im Tray und auf den Funktionsseiten, wird aber weiter synchronisiert. Deaktiviert: erscheint dort ebenfalls nicht, und CC Switch liest und schreibt ihre Konfiguration nicht mehr und importiert ihre Nutzung nicht mehr. Vorhandene Daten und Konfigurationsdateien bleiben erhalten; nach dem erneuten Aktivieren wird die Synchronisierung fortgesetzt. Eine App im Routing-Modus wird zuerst auf Direkt zurückgestellt.",
     "desktopHelp": "Unter „Installieren“ finden Sie die verfügbaren Installationsmethoden für Claude Desktop. CC Switch verbindet sich über die Konfigurationsdatei mit der App.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
-    "grokBuildDesktopHelp": "Die Desktop-App aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden; das Menü „Status“ in der Zeile „Grok Build“ darüber blendet ihren Seitenleisten-Eintrag ein oder aus. Das Konto wechseln Sie im Auth-Center; URL und API-Schlüssel werden übertragen, wenn bei einem Anbieter die Synchronisierung aktiviert ist. „Nicht erkannt“ hat keinen Einfluss auf die Konfiguration.",
-    "companionDesktopHelp": "Die Desktop-App aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Sie teilt Konfiguration und Seitenleisten-Eintrag mit der CLI; das Menü „Status“ in der Zeile darüber blendet ihn ein oder aus. „Nicht erkannt“ hat keinen Einfluss auf die Konfiguration.",
+    "grokBuildDesktopHelp": "Die Desktop-App aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden; das Bedienelement „Status“ in der Zeile „Grok Build“ darüber blendet ihren Seitenleisten-Eintrag ein oder aus. Das Konto wechseln Sie im Auth-Center; URL und API-Schlüssel werden übertragen, wenn bei einem Anbieter die Synchronisierung aktiviert ist. „Nicht erkannt“ hat keinen Einfluss auf die Konfiguration.",
+    "companionDesktopHelp": "Die Desktop-App aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Sie teilt Konfiguration und Seitenleisten-Eintrag mit der CLI; das Bedienelement „Status“ in der Zeile darüber blendet ihn ein oder aus. „Nicht erkannt“ hat keinen Einfluss auf die Konfiguration.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",

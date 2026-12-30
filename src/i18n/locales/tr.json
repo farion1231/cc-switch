@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Uygulamalar ve kenar çubuğu",
-      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki Durum menüsünden uygulamaları etkinleştirip devre dışı bırakabilirsiniz: devre dışı bırakılan uygulama kenar çubuğundan ve tepsiden kalkar, CC Switch de yapılandırmasını artık okumaz ve yazmaz. Kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki Durum seçicisinden uygulamaları etkinleştirip devre dışı bırakabilirsiniz: devre dışı bırakılan uygulama kenar çubuğundan ve tepsiden kalkar, CC Switch de yapılandırmasını artık okumaz ve yazmaz. Kurulu satırları sürükleyerek sıralayabilirsiniz.",
       "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
     },
     "usage": {
@@ -4097,8 +4097,8 @@
     "toolElapsed": "{{time}} geçti",
     "wslFlag": "Bayrak",
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
-    "grokBuildDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğu girişini yukarıdaki Grok Build satırındaki Durum menüsü gösterir veya gizler. Hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını yazdırabilirsiniz. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
-    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini CLI ile paylaşır; girişi üstteki satırdaki Durum menüsü gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
+    "grokBuildDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğu girişini yukarıdaki Grok Build satırındaki Durum seçicisi gösterir veya gizler. Hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını yazdırabilirsiniz. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
+    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini CLI ile paylaşır; girişi üstteki satırdaki Durum seçicisi gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",

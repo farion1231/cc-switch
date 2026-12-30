@@ -188,7 +188,7 @@ const DragHandleContext = createContext<DragHandle | null>(null);
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_120px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_clamp(192px,28vw,300px)] items-center gap-x-4";
 
 const APP_STATES = ["enabled", "hidden", "disabled"] as const;
 type AppState = (typeof APP_STATES)[number];
@@ -581,29 +581,31 @@ export function AppsPage() {
     };
 
     return (
-      <Select
+      <SegmentedControl
+        size="sm"
+        aria-label={t("appsPage.appState", { name: APP_DISPLAY_NAME[app] })}
+        className="w-full [&>span[aria-hidden]]:hidden"
         value={state}
-        disabled={!settings || changingApp}
         onValueChange={changeState}
-      >
-        <SelectTrigger
-          aria-label={t("appsPage.appState", { name: APP_DISPLAY_NAME[app] })}
-          className="h-7 w-full gap-1.5 px-2 text-caption [&>svg]:size-3 [&>svg]:shrink-0"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent align="end" position="popper">
-          {APP_STATES.map((option) => (
-            <SelectItem
-              key={option}
-              value={option}
-              disabled={keepVisible && option !== "enabled"}
-            >
+        items={APP_STATES.map((option) => ({
+          value: option,
+          label: (
+            <span className="truncate" title={t(APP_STATE_LABEL[option])}>
               {t(APP_STATE_LABEL[option])}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+            </span>
+          ),
+          disabled:
+            !settings || changingApp || (keepVisible && option !== "enabled"),
+          className: cn(
+            "min-w-0 flex-1 px-1",
+            option === "enabled" &&
+              "aria-pressed:bg-teal-500/20 aria-pressed:text-teal-800 dark:aria-pressed:text-teal-200",
+            option === "hidden" &&
+              "aria-pressed:bg-amber-500/20 aria-pressed:text-warning-text",
+            option === "disabled" && "aria-pressed:bg-zinc-500/20",
+          ),
+        }))}
+      />
     );
   };
 
@@ -988,7 +990,7 @@ export function AppsPage() {
                 {t("appsPage.manualUpdateGuide")}
               </Button>
             </div>
-            <span className="flex items-center justify-end gap-0.5">
+            <span className="flex items-center justify-center gap-0.5">
               {t("appsPage.columnVisible")}
               <HelpTip title={t("appsPage.columnVisible")} align="end">
                 {t("appsPage.visibleHelp")}
