@@ -45,7 +45,6 @@ function extractClientConfigChanged(
   );
 }
 
-
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
   const { t } = useTranslation();

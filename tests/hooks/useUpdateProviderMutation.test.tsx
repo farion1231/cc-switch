@@ -72,9 +72,7 @@ function createProvider(overrides: Partial<Provider> = {}): Provider {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMocks.update
-    .mockReset()
-    .mockResolvedValue({ clientConfigChanged: false });
+  apiMocks.update.mockReset().mockResolvedValue({ clientConfigChanged: false });
 });
 
 describe("useUpdateProviderMutation", () => {
