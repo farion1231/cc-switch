@@ -425,11 +425,7 @@ export function UsageSettingsSheet({
                     {t("usage.rebuildCodex.actionEllipsis")}
                   </Button>
                 }
-              >
-                <p className="m-0 text-caption text-fg-2">
-                  {t("usage.rebuildCodex.warning")}
-                </p>
-              </SettingsRow>
+              />
             </div>
           </SettingsGroup>
 

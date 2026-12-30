@@ -722,7 +722,7 @@ export function CopilotProviderForm({
       hint={
         isEdit
           ? t("opencode.providerKeyLockedHint")
-          : t("copilot.form.providerIdHint", { id: cardId || "my-provider" })
+          : t("copilot.form.providerIdHint")
       }
       error={errorFor("copilot-provider-id")}
     />
@@ -959,9 +959,7 @@ export function CopilotProviderForm({
               : t("copilot.form.byokTitle")
           }
         >
-          {isOfficial
-            ? t("copilot.form.officialHint")
-            : t("copilot.form.byokHint")}
+          {isOfficial ? t("copilot.form.officialHint") : null}
         </Notice>
         <fieldset
           disabled={busy || (!isOfficial && Boolean(textError))}

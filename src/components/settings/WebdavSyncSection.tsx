@@ -18,6 +18,7 @@ import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { DisabledReason, HelpTip } from "@/components/ui/help-tip";
 import {
   Select,
   SelectContent,
@@ -111,52 +112,56 @@ function detectS3Preset(endpoint?: string | null): string {
 interface S3Preset {
   id: string;
   label: string;
-  hint: string;
-  defaultEndpoint?: string;
+  /** 权限要求这类说明，放进「服务商」旁的「?」。 */
+  help?: string;
+  /** Endpoint 输入框里的灰字：这家的地址长什么样。 */
+  endpointPlaceholder?: string;
+  /** 区域输入框里的灰字：一个示例值。 */
   regionPlaceholder?: string;
+  /** 区域只能填固定值的服务商，灰字写明要填什么（会翻译），优先于示例值。 */
+  regionPlaceholderKey?: string;
 }
 
 const S3_PRESETS: S3Preset[] = [
   {
     id: "aws-s3",
     label: "settings.s3Sync.presets.awsS3",
-    hint: "settings.s3Sync.presets.awsS3Hint",
+    help: "settings.s3Sync.presets.awsS3Hint",
     regionPlaceholder: "us-east-1",
   },
   {
     id: "s3-minio",
     label: "settings.s3Sync.presets.minio",
-    hint: "settings.s3Sync.presets.minioHint",
-    regionPlaceholder: "us-east-1",
+    endpointPlaceholder: "http://minio.local:9000",
+    regionPlaceholderKey: "settings.s3Sync.presets.minioRegionPlaceholder",
   },
   {
     id: "s3-r2",
     label: "settings.s3Sync.presets.r2",
-    hint: "settings.s3Sync.presets.r2Hint",
-    regionPlaceholder: "auto",
+    endpointPlaceholder: "https://<account_id>.r2.cloudflarestorage.com",
+    regionPlaceholderKey: "settings.s3Sync.presets.r2RegionPlaceholder",
   },
   {
     id: "s3-oss",
     label: "settings.s3Sync.presets.oss",
-    hint: "settings.s3Sync.presets.ossHint",
+    endpointPlaceholder: "https://oss-<region>.aliyuncs.com",
     regionPlaceholder: "cn-hangzhou",
   },
   {
     id: "s3-cos",
     label: "settings.s3Sync.presets.cos",
-    hint: "settings.s3Sync.presets.cosHint",
+    endpointPlaceholder: "https://cos.<region>.myqcloud.com",
     regionPlaceholder: "ap-guangzhou",
   },
   {
     id: "s3-obs",
     label: "settings.s3Sync.presets.obs",
-    hint: "settings.s3Sync.presets.obsHint",
+    endpointPlaceholder: "https://obs.<region>.myhuaweicloud.com",
     regionPlaceholder: "cn-north-4",
   },
   {
     id: "s3-custom",
     label: "settings.s3Sync.presets.custom",
-    hint: "settings.s3Sync.presets.customHint",
     regionPlaceholder: "us-east-1",
   },
 ];
@@ -1342,9 +1347,6 @@ export function WebdavSyncSection({
             <div className="flex items-center gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
                 {t("settings.webdavSync.encryptionKey")}
-                <span className="block text-badge font-normal text-fg-2">
-                  {t("settings.webdavSync.encryptionKeyHint")}
-                </span>
               </label>
               <Input
                 type="password"
@@ -1387,7 +1389,7 @@ export function WebdavSyncSection({
                 {t("settings.webdavSync.autoSyncLastErrorTitle")}
               </p>
               <p className="mt-1 break-all whitespace-pre-wrap">{lastError}</p>
-              <p className="mt-1 text-[11px] text-danger-text">
+              <p className="mt-1">
                 {t("settings.webdavSync.autoSyncLastErrorHint")}
               </p>
             </div>
@@ -1448,45 +1450,56 @@ export function WebdavSyncSection({
 
           {/* Sync buttons */}
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-            <ActionButton
-              type="button"
-              size="sm"
-              onClick={handleUploadClick}
-              disabled={!hasSavedConfig}
-              actionState={actionState}
-              targetState="uploading"
-              alsoActiveFor={["fetching_remote"]}
-              icon={UploadCloud}
-              activeLabel={
-                actionState === "fetching_remote"
-                  ? t("settings.webdavSync.fetchingRemote")
-                  : t("settings.webdavSync.uploading")
+            <DisabledReason
+              reason={
+                !hasSavedConfig
+                  ? t("settings.webdavSync.unsavedChanges")
+                  : undefined
               }
-              idleLabel={t("settings.webdavSync.upload")}
-            />
-            <ActionButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleDownloadClick}
-              disabled={!hasSavedConfig}
-              actionState={actionState}
-              targetState="downloading"
-              alsoActiveFor={["fetching_remote"]}
-              icon={DownloadCloud}
-              activeLabel={
-                actionState === "fetching_remote"
-                  ? t("settings.webdavSync.fetchingRemote")
-                  : t("settings.webdavSync.downloading")
+            >
+              <ActionButton
+                type="button"
+                size="sm"
+                onClick={handleUploadClick}
+                disabled={!hasSavedConfig}
+                actionState={actionState}
+                targetState="uploading"
+                alsoActiveFor={["fetching_remote"]}
+                icon={UploadCloud}
+                activeLabel={
+                  actionState === "fetching_remote"
+                    ? t("settings.webdavSync.fetchingRemote")
+                    : t("settings.webdavSync.uploading")
+                }
+                idleLabel={t("settings.webdavSync.upload")}
+              />
+            </DisabledReason>
+            <DisabledReason
+              reason={
+                !hasSavedConfig
+                  ? t("settings.webdavSync.unsavedChanges")
+                  : undefined
               }
-              idleLabel={t("settings.webdavSync.download")}
-            />
+            >
+              <ActionButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleDownloadClick}
+                disabled={!hasSavedConfig}
+                actionState={actionState}
+                targetState="downloading"
+                alsoActiveFor={["fetching_remote"]}
+                icon={DownloadCloud}
+                activeLabel={
+                  actionState === "fetching_remote"
+                    ? t("settings.webdavSync.fetchingRemote")
+                    : t("settings.webdavSync.downloading")
+                }
+                idleLabel={t("settings.webdavSync.download")}
+              />
+            </DisabledReason>
           </div>
-          {!hasSavedConfig && (
-            <p className="text-xs text-fg-2">
-              {t("settings.webdavSync.saveBeforeSync")}
-            </p>
-          )}
         </div>
       )}
 
@@ -1496,11 +1509,18 @@ export function WebdavSyncSection({
           <div className="space-y-3">
             {/* S3 preset selector */}
             <div className="flex items-center gap-4">
-              <span
-                id={s3PresetLabelId}
-                className="w-40 text-xs font-medium text-fg-1 shrink-0"
-              >
-                {t("settings.s3Sync.presets.label")}
+              <span className="flex w-40 shrink-0 items-center gap-1">
+                <span
+                  id={s3PresetLabelId}
+                  className="text-xs font-medium text-fg-1"
+                >
+                  {t("settings.s3Sync.presets.label")}
+                </span>
+                {activeS3Preset?.help && (
+                  <HelpTip title={t(activeS3Preset.label)}>
+                    {t(activeS3Preset.help)}
+                  </HelpTip>
+                )}
               </span>
               <Select
                 value={s3Preset}
@@ -1523,14 +1543,6 @@ export function WebdavSyncSection({
               </Select>
             </div>
 
-            {/* Preset hint */}
-            {activeS3Preset?.hint && (
-              <div className="flex items-start gap-2 pl-44 text-xs text-fg-2">
-                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span>{t(activeS3Preset.hint)}</span>
-              </div>
-            )}
-
             {/* Region */}
             <div className="flex items-center gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
@@ -1542,7 +1554,11 @@ export function WebdavSyncSection({
                   setS3Region(e.target.value);
                   markS3Dirty();
                 }}
-                placeholder={activeS3Preset?.regionPlaceholder ?? "us-east-1"}
+                placeholder={
+                  activeS3Preset?.regionPlaceholderKey
+                    ? t(activeS3Preset.regionPlaceholderKey)
+                    : (activeS3Preset?.regionPlaceholder ?? "us-east-1")
+                }
                 className="text-xs flex-1"
                 disabled={isS3Loading}
               />
@@ -1606,9 +1622,6 @@ export function WebdavSyncSection({
             <div className="flex items-center gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
                 {t("settings.s3Sync.endpoint")}
-                <span className="block text-badge font-normal text-fg-2">
-                  {t("settings.s3Sync.endpointHint")}
-                </span>
               </label>
               <Input
                 value={s3Endpoint}
@@ -1616,7 +1629,10 @@ export function WebdavSyncSection({
                   setS3Endpoint(e.target.value);
                   markS3Dirty();
                 }}
-                placeholder={t("settings.s3Sync.endpointPlaceholder")}
+                placeholder={
+                  activeS3Preset?.endpointPlaceholder ??
+                  t("settings.s3Sync.endpointPlaceholder")
+                }
                 className="text-xs flex-1"
                 disabled={isS3Loading}
               />
@@ -1660,9 +1676,6 @@ export function WebdavSyncSection({
             <div className="flex items-center gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
                 {t("settings.webdavSync.encryptionKey")}
-                <span className="block text-badge font-normal text-fg-2">
-                  {t("settings.webdavSync.encryptionKeyHint")}
-                </span>
               </label>
               <Input
                 type="password"
@@ -1703,9 +1716,6 @@ export function WebdavSyncSection({
             <div className="flex items-start gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
                 {t("settings.s3Sync.enabled")}
-                <span className="block text-badge font-normal text-fg-2">
-                  {t("settings.s3Sync.enabledHint")}
-                </span>
               </label>
               <div className="pt-1">
                 <Switch
@@ -1735,7 +1745,7 @@ export function WebdavSyncSection({
               <p className="mt-1 break-all whitespace-pre-wrap">
                 {s3LastError}
               </p>
-              <p className="mt-1 text-[11px] text-danger-text">
+              <p className="mt-1">
                 {t("settings.s3Sync.autoSyncLastErrorHint")}
               </p>
             </div>
@@ -1796,45 +1806,56 @@ export function WebdavSyncSection({
 
           {/* Sync buttons */}
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-            <ActionButton
-              type="button"
-              size="sm"
-              onClick={handleS3UploadClick}
-              disabled={!hasS3SavedConfig}
-              actionState={s3ActionState}
-              targetState="uploading"
-              alsoActiveFor={["fetching_remote"]}
-              icon={UploadCloud}
-              activeLabel={
-                s3ActionState === "fetching_remote"
-                  ? t("settings.s3Sync.fetchingRemote")
-                  : t("settings.s3Sync.uploading")
+            <DisabledReason
+              reason={
+                !hasS3SavedConfig
+                  ? t("settings.s3Sync.unsavedChanges")
+                  : undefined
               }
-              idleLabel={t("settings.s3Sync.upload")}
-            />
-            <ActionButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleS3DownloadClick}
-              disabled={!hasS3SavedConfig}
-              actionState={s3ActionState}
-              targetState="downloading"
-              alsoActiveFor={["fetching_remote"]}
-              icon={DownloadCloud}
-              activeLabel={
-                s3ActionState === "fetching_remote"
-                  ? t("settings.s3Sync.fetchingRemote")
-                  : t("settings.s3Sync.downloading")
+            >
+              <ActionButton
+                type="button"
+                size="sm"
+                onClick={handleS3UploadClick}
+                disabled={!hasS3SavedConfig}
+                actionState={s3ActionState}
+                targetState="uploading"
+                alsoActiveFor={["fetching_remote"]}
+                icon={UploadCloud}
+                activeLabel={
+                  s3ActionState === "fetching_remote"
+                    ? t("settings.s3Sync.fetchingRemote")
+                    : t("settings.s3Sync.uploading")
+                }
+                idleLabel={t("settings.s3Sync.upload")}
+              />
+            </DisabledReason>
+            <DisabledReason
+              reason={
+                !hasS3SavedConfig
+                  ? t("settings.s3Sync.unsavedChanges")
+                  : undefined
               }
-              idleLabel={t("settings.s3Sync.download")}
-            />
+            >
+              <ActionButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleS3DownloadClick}
+                disabled={!hasS3SavedConfig}
+                actionState={s3ActionState}
+                targetState="downloading"
+                alsoActiveFor={["fetching_remote"]}
+                icon={DownloadCloud}
+                activeLabel={
+                  s3ActionState === "fetching_remote"
+                    ? t("settings.s3Sync.fetchingRemote")
+                    : t("settings.s3Sync.downloading")
+                }
+                idleLabel={t("settings.s3Sync.download")}
+              />
+            </DisabledReason>
           </div>
-          {!hasS3SavedConfig && (
-            <p className="text-xs text-fg-2">
-              {t("settings.s3Sync.saveBeforeSync")}
-            </p>
-          )}
         </div>
       )}
 

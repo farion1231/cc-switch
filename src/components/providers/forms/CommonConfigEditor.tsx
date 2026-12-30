@@ -179,7 +179,7 @@ export function CommonConfigEditor({
       <p className="text-xs text-fg-2">
         {t("claudeConfig.keyFieldsHint", {
           defaultValue:
-            "地址、Key、模型、上下文窗口和兼容开关随供应商切换；其余字段是 Claude Code 全局设置，保存后对所有供应商生效。",
+            "地址、Key、模型等随供应商切换；其余是全局设置，保存后对所有供应商生效。",
         })}
       </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

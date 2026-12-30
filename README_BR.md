@@ -33,9 +33,9 @@
 <details open>
 <summary>Clique para recolher</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-O Kimi K3.1 Pro é o modelo aberto de classe 3T mais capaz da Moonshot AI até hoje, com uma janela de contexto de 1 milhão de tokens. Construído sobre o Kimi K3 com um volume de pós-treinamento substancialmente maior, oferece ganhos consistentes em codificação, fluxos de trabalho com agentes, criação 3D e raciocínio. O CC Switch facilita a configuração e a alternância para o Kimi K3.1 Pro em diversas ferramentas de agentes.
+O Kimi K3.2 Flash foi criado para o trabalho do dia a dia com rapidez e eficiência de custo, com uma janela de contexto de 1 milhão de tokens e suporte nativo a entradas de imagem e vídeo. Apresenta ótimo desempenho em codificação, raciocínio e tarefas com agentes, e é adequado para fluxos de trabalho de alto volume e para a execução de agentes em paralelo. O CC Switch facilita a configuração e a alternância para o Kimi em diversas ferramentas de agentes.
 
 Experimente um **plano Kimi Code** ([site chinês](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)), ou use a **API** pela Kimi Open Platform ([site chinês](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,8 +100,8 @@ A plataforma também oferece simultaneidade de nível empresarial, console admin
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.wahoai.com/s/2/en"><img src="assets/partners/logos/wahoai-banner.png" alt="WahoAI" width="150"></a></td>
-<td>Agradecemos à WahoAI por patrocinar este projeto! Troque de provedor sem trocar sua chave de API. Compare preços, taxas de sucesso e tempo até o primeiro token entre provedores para o mesmo modelo. Importe sua configuração do Claude Code, Codex ou Gemini CLI para o CC Switch com um clique. Cadastre-se pelo <a href="https://www.wahoai.com/s/2/en">link do CC Switch</a> e ganhe 10% de desconto na primeira recarga do seu saldo pessoal. O código é aplicado automaticamente no checkout. Oferta termina em 27 de janeiro de 2027 às 17:29 (UTC+8).</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Agradecemos à WahoAI por patrocinar este projeto! <strong>Quanto você pode economizar por milhão de tokens?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Cadastre-se e ganhe 10% de desconto na primeira recarga</a></strong><br>Busque seu modelo na WahoAI. Compare os preços de entrada, saída e cache com os preços oficiais e confira o tempo até o primeiro token e as taxas de sucesso antes de escolher um provedor.<br><strong>Troque de provedor sem trocar sua chave de API.</strong> Importe suas configurações do Claude Code, Codex ou Gemini CLI para o CC Switch com um clique. Priorize velocidade ao depurar e custo ao adicionar testes em todo o repositório. Confira o valor de cada requisição no histórico de uso.<br>Válido apenas para novas contas pessoais. Cadastre-se pelo link acima e seu código será preenchido automaticamente no checkout. Um uso por pessoa. Termina em 27 de janeiro de 2027 às 17:29 (UTC+8).</td>
 </tr>
 
 <tr>

@@ -40,9 +40,7 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
-  EyeOff,
   RefreshCw,
-  Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { APP_IDS } from "@/config/appSpecs";
@@ -81,7 +79,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
@@ -188,10 +185,18 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
+// 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_120px] items-center gap-x-4";
+
+const APP_STATES = ["enabled", "hidden", "disabled"] as const;
+type AppState = (typeof APP_STATES)[number];
+const APP_STATE_LABEL = {
+  enabled: "appsPage.stateEnabled",
+  hidden: "appsPage.stateHidden",
+  disabled: "appsPage.stateDisabled",
+} as const;
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -496,14 +501,11 @@ export function AppsPage() {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
+  const [changingApp, setChangingApp] = useState(false);
 
   const setManaged = async (app: AppId, managed: boolean) => {
-    if (!settings || togglingApp) return;
-    // 至少留一个应用在侧栏
-    if (!managed && shownApps[app] && shownCount <= 1) return;
     const name = APP_DISPLAY_NAME[app];
-    const previous = settings.managedApps;
+    const previous = settings?.managedApps;
     const current = previous ?? [...APP_IDS];
     // 先改界面，失败再改回去；名单以后端返回为准（刷新设置查询）
     updateSettings({
@@ -511,7 +513,6 @@ export function AppsPage() {
         ? [...current, app]
         : current.filter((id) => id !== app),
     });
-    setTogglingApp(app);
     try {
       const result = await settingsApi.setAppManaged(app, managed);
       // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
@@ -537,50 +538,72 @@ export function AppsPage() {
       toast.error(t("settings.saveFailedGeneric"), {
         description: extractErrorMessage(error) || undefined,
       });
-    } finally {
-      setTogglingApp(null);
     }
   };
 
-  const showInSidebar = (app: AppId) => {
-    if (!settings) return;
-    const next = { ...sidebarVisible, [app]: true };
-    const previous = settings.visibleApps;
-    updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
-    );
-  };
-
-  const visibilitySwitch = (app: AppId) => {
+  const visibilityControls = (app: AppId) => {
     const managed = isAppManaged(settings, app);
-    const name = APP_DISPLAY_NAME[app];
-    return (
-      <span className="flex items-center gap-1">
-        {managed && !sidebarVisible[app] && (
-          // 启用着、但用应用页头的菜单从侧栏隐藏了：配置照常同步，点一下放回侧栏
-          <button
-            type="button"
-            className="flex h-5 w-5 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            title={t("appsPage.hiddenInSidebar")}
-            aria-label={t("appsPage.showInSidebar", { name })}
-            onClick={() => showInSidebar(app)}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-          </button>
-        )}
-        <Switch
-          size="sm"
-          checked={managed}
-          disabled={
-            !settings ||
-            togglingApp !== null ||
-            (managed && shownApps[app] && shownCount <= 1)
+    const state = managed
+      ? sidebarVisible[app]
+        ? "enabled"
+        : "hidden"
+      : "disabled";
+    const keepVisible = shownApps[app] && shownCount <= 1;
+
+    const changeState = async (next: AppState) => {
+      if (
+        !settings ||
+        changingApp ||
+        next === state ||
+        (keepVisible && next !== "enabled")
+      )
+        return;
+      setChangingApp(true);
+      try {
+        const visible = next === "enabled";
+        // Save visibility before enabling a disabled app so it opens in the chosen state.
+        if (next !== "disabled" && visible !== sidebarVisible[app]) {
+          const visibleApps = { ...sidebarVisible, [app]: visible };
+          updateSettings({ visibleApps });
+          try {
+            await autoSaveSettings({ visibleApps });
+          } catch {
+            updateSettings({ visibleApps: settings.visibleApps });
+            return;
           }
-          onCheckedChange={(checked) => void setManaged(app, checked)}
-          aria-label={t("appsPage.enableApp", { name })}
-        />
-      </span>
+        }
+        if (managed !== (next !== "disabled")) {
+          await setManaged(app, next !== "disabled");
+        }
+      } finally {
+        setChangingApp(false);
+      }
+    };
+
+    return (
+      <Select
+        value={state}
+        disabled={!settings || changingApp}
+        onValueChange={changeState}
+      >
+        <SelectTrigger
+          aria-label={t("appsPage.appState", { name: APP_DISPLAY_NAME[app] })}
+          className="h-7 w-full gap-1.5 px-2 text-caption [&>svg]:size-3 [&>svg]:shrink-0"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end" position="popper">
+          {APP_STATES.map((option) => (
+            <SelectItem
+              key={option}
+              value={option}
+              disabled={keepVisible && option !== "enabled"}
+            >
+              {t(APP_STATE_LABEL[option])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   };
 
@@ -643,11 +666,12 @@ export function AppsPage() {
     </Button>
   );
 
+  // 和 CLI 共用配置的三个桌面版说的是同一件事，共用一段说明
   const companions: Partial<Record<ToolName, CompanionDesktop>> = {
     agy: {
       status: agyDesktopStatus,
       pending: isAgyDesktopStatusPending,
-      help: "appsPage.agyDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
     grok: {
       status: grokBuildDesktopStatus,
@@ -657,12 +681,12 @@ export function AppsPage() {
     dsh: {
       status: dshDesktopStatus,
       pending: isDshDesktopStatusPending,
-      help: "appsPage.dshDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
     opencode: {
       status: opencodeDesktopStatus,
       pending: isOpencodeDesktopStatusPending,
-      help: "appsPage.opencodeDesktopHelp",
+      help: "appsPage.companionDesktopHelp",
     },
   };
 
@@ -690,7 +714,7 @@ export function AppsPage() {
             </HelpTip>
           </span>
         }
-        visibility={visibilitySwitch("zcode")}
+        visibility={visibilityControls("zcode")}
         action={
           !isZcodeStatusPending &&
           !zcodeStatus?.installed &&
@@ -723,7 +747,7 @@ export function AppsPage() {
           activeWorkbuddyStatus?.appFound === false &&
           desktopInstallButton("workbuddy")
         }
-        visibility={visibilitySwitch("workbuddy")}
+        visibility={visibilityControls("workbuddy")}
         subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
@@ -764,7 +788,7 @@ export function AppsPage() {
           !desktopStatus?.installed &&
           desktopInstallButton("claude-desktop")
         }
-        visibility={visibilitySwitch("claude-desktop")}
+        visibility={visibilityControls("claude-desktop")}
       />
     ) : (
       <ToolRow
@@ -785,7 +809,7 @@ export function AppsPage() {
             }),
           }))
         }
-        visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        visibility={visibilityControls(TOOL_APP_IDS[row.tool])}
         companion={companions[row.tool]}
         subRow={row.tool === qoderTool ? qoderEditionSubRow : undefined}
       />
@@ -970,7 +994,6 @@ export function AppsPage() {
                 {t("appsPage.visibleHelp")}
               </HelpTip>
             </span>
-            <span />
           </div>
 
           {sections.map((section, index) => (
@@ -1111,7 +1134,6 @@ function AppRow({
   version,
   action,
   visibility,
-  menu,
   footer,
   subRow,
 }: {
@@ -1122,7 +1144,6 @@ function AppRow({
   version?: React.ReactNode;
   action?: React.ReactNode;
   visibility: React.ReactNode;
-  menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
 }) {
@@ -1175,8 +1196,7 @@ function AppRow({
         >
           {action}
         </div>
-        <div className="flex justify-end">{visibility}</div>
-        <div className="flex justify-end">{menu}</div>
+        {visibility}
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
       {subRow}
@@ -1337,9 +1357,9 @@ function ToolRow({
       : install.source === "desktop"
         ? desktopSourceLabel
         : getToolInstallSourceLabel(install.source);
-  const cliCopies = rows.filter(
-    (install) => install.source !== "official" && install.source !== "desktop",
-  );
+  const isDesktopCopy = (install: ToolInstallation) =>
+    install.source === "official" || install.source === "desktop";
+  const cliCopies = rows.filter((install) => !isDesktopCopy(install));
   const isCliDisabled = (install: ToolInstallation) =>
     Boolean(
       policy?.disabled_paths.includes(install.path) ||
@@ -1381,8 +1401,6 @@ function ToolRow({
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, nativeReport);
-  const canUninstall =
-    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1820,7 +1838,9 @@ function ToolRow({
       <ToolErrorMessage message={probeError} />
     ) : null;
 
-  const loadingDetails = expanded && installationUpdates.isFetching;
+  const uninstalling = busyAction === "uninstall";
+  const disclosureBusy =
+    uninstalling || (expanded && installationUpdates.isFetching);
   const shownPath = usesWsl
     ? undefined
     : usingBundled && desktop
@@ -1868,23 +1888,6 @@ function ToolRow({
       <span role="status" className="truncate text-warning-text">
         {selectionIssue}
       </span>
-      {canInspect && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
-          {t("appsPage.manageInstallations")}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
     </>
   ) : shownPath ? (
     <>
@@ -1905,12 +1908,6 @@ function ToolRow({
                 updatable: otherUpdatable,
               })
             : t("appsPage.otherInstalls", { count: otherInstalls })}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
         </button>
       )}
       {selectionStatus}
@@ -1968,13 +1965,8 @@ function ToolRow({
     canInspect &&
     (!bundled || visibleRows.length || showInstallationHeader) ? (
       <section
-        id={installationPanelId}
         aria-label={t("appsPage.inspectInstallations")}
-        className={
-          grouped
-            ? "-mx-3"
-            : "overflow-hidden rounded-control border border-border"
-        }
+        className="-mx-3"
       >
         {showInstallationHeader && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
@@ -2044,9 +2036,7 @@ function ToolRow({
                     (usingBundled
                       ? install.source === "official"
                       : selectedCopy?.path === install.path);
-                  const managedDesktop =
-                    install.source === "official" ||
-                    install.source === "desktop";
+                  const managedDesktop = isDesktopCopy(install);
                   return (
                     <li
                       key={install.path}
@@ -2054,24 +2044,19 @@ function ToolRow({
                     >
                       <div className="min-w-0 flex-1 basis-52">
                         <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
-                          {grouped && (
-                            <span className="text-caption">
-                              {install.source === "official"
-                                ? "Desktop"
-                                : install.source === "desktop"
-                                  ? t("appsPage.bundledCli")
-                                  : "CLI"}
-                            </span>
-                          )}
+                          <span className="text-caption">
+                            {install.source === "official"
+                              ? "Desktop"
+                              : install.source === "desktop"
+                                ? t("appsPage.bundledCli")
+                                : "CLI"}
+                          </span>
                           <ToolInstallRow
                             inst={install}
                             badgeClassName={
-                              grouped &&
-                              (managedDesktop ||
-                                !getToolInstallSourceLabel(install.source))
-                                ? "sr-only"
-                                : undefined
+                              managedDesktop ? "sr-only" : undefined
                             }
+                            unknownSourceLabel={t("common.unknown")}
                             packageVersion={detail?.package_version}
                             hidePath
                           />
@@ -2205,16 +2190,21 @@ function ToolRow({
     cliCopies.length > 0 ||
     (!desktopManaged && (desktop ? !!info?.version : installed));
   const cliScanFailed = desktop && tools.overviews?.[tool]?.error;
-  const showManageItem = canInspect && !grouped;
+  // WSL 和部分异常安装只有工具状态，仍需保留按工具卸载的入口。
+  const fallbackUninstall =
+    cliCopies.length === 0 &&
+    !desktopManaged &&
+    installed &&
+    (!detectionError || installs.length > 0);
+  const expandable = grouped || canInspect || fallbackUninstall || uninstalling;
   const name = companion ? APP_DISPLAY_NAME[app] : toolDisplayName(tool);
   const showDesktopSummary =
     status?.installed &&
     (usesWsl || (!broken && !isBusy && (!installed || (bundled && !hasCli))));
-  const componentsId = useId();
   const details =
-    grouped && expanded ? (
+    expandable && expanded ? (
       <div
-        id={componentsId}
+        id={installationPanelId}
         className="divide-y divide-border overflow-hidden rounded-control border border-border px-3"
       >
         {companion && (
@@ -2271,12 +2261,24 @@ function ToolRow({
           </div>
         )}
         {installationList && <div>{installationList}</div>}
-        {companion && !installationList && !bundled && (
+        {((companion && !installationList && !bundled) ||
+          fallbackUninstall) && (
           <div className="flex items-center gap-2 py-2 text-caption">
             <span>CLI</span>
             {showDesktopSummary && envBadge && <Pill>{envBadge}</Pill>}
-            <div className="ms-auto">{version}</div>
+            {grouped && <div className="ms-auto">{version}</div>}
             {showDesktopSummary && actionButton}
+            {fallbackUninstall && (
+              <Button
+                size="compact"
+                variant="quiet"
+                className={cn("text-danger-text", !grouped && "ms-auto")}
+                disabled={isVersionLoading || isBusy}
+                onClick={() => onUninstall(tool)}
+              >
+                {t("settings.toolUninstall")}
+              </Button>
+            )}
           </div>
         )}
         {(desktop || bundled) &&
@@ -2310,9 +2312,7 @@ function ToolRow({
             </div>
           )}
       </div>
-    ) : (
-      installationList
-    );
+    ) : null;
   const footer =
     desktopLine || wslControls || errorLine || nodeLine || details ? (
       <div className="space-y-2">
@@ -2329,21 +2329,27 @@ function ToolRow({
       app={app}
       name={
         <>
-          {grouped ? (
+          {expandable ? (
             <button
               type="button"
               className="flex min-w-0 items-center gap-1"
               onClick={onToggleExpanded}
+              disabled={uninstalling}
+              aria-busy={disclosureBusy || undefined}
               aria-expanded={expanded}
-              aria-controls={expanded ? componentsId : undefined}
+              aria-controls={expanded ? installationPanelId : undefined}
             >
               <span className="truncate">{name}</span>
-              <ChevronDown
-                className={cn(
-                  "h-4 w-4 shrink-0 transition-transform",
-                  !expanded && "-rotate-90",
-                )}
-              />
+              {disclosureBusy ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <ChevronDown
+                  className={cn(
+                    "h-4 w-4 shrink-0 transition-transform",
+                    !expanded && "-rotate-90",
+                  )}
+                />
+              )}
             </button>
           ) : (
             <span className="truncate">{name}</span>
@@ -2402,49 +2408,6 @@ function ToolRow({
         )
       }
       visibility={visibility}
-      menu={
-        (showManageItem || canUninstall || busyAction === "uninstall") && (
-          <DropdownMenu>
-            <HoverTip content={t("common.more")}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="quiet"
-                  size="icon-compact"
-                  aria-label={t("appPage.moreActions", {
-                    name: toolDisplayName(tool),
-                  })}
-                  disabled={isVersionLoading || isBusy}
-                  aria-busy={
-                    busyAction === "uninstall" || loadingDetails || undefined
-                  }
-                >
-                  {busyAction === "uninstall" || loadingDetails ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-            </HoverTip>
-            <DropdownMenuContent align="end" className="min-w-[160px]">
-              {showManageItem && (
-                <DropdownMenuItem onSelect={onToggleExpanded}>
-                  {t("appsPage.manageInstallations")}
-                </DropdownMenuItem>
-              )}
-              {(canUninstall || busyAction === "uninstall") && (
-                <DropdownMenuItem
-                  onSelect={() => onUninstall(tool)}
-                  className="text-danger-text focus:text-danger-text"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("settings.toolUninstall")}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      }
       footer={footer}
       subRow={subRow}
     />

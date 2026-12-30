@@ -216,7 +216,6 @@ describe("ClaudeDesktopProviderForm", () => {
           .getByText("copilot.automaticFormat")
           .closest("button");
         expect(formatControl).toBeDisabled();
-        expect(screen.getByText(/copilot.automaticFormatHint/)).toBeVisible();
       }
     },
   );
@@ -238,9 +237,6 @@ describe("ClaudeDesktopProviderForm", () => {
 
       expect(
         screen.queryByText("copilot.automaticFormat"),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("copilot.automaticFormatHint"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByTestId("copilot-auth-section"),
@@ -286,7 +282,6 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(
       screen.getByText("copilot.automaticFormat").closest("button"),
     ).toBeDisabled();
-    expect(screen.getByText("copilot.automaticFormatHint")).toBeVisible();
     expect(screen.getByLabelText("API Key")).toBeVisible();
     expect(
       screen.queryByTestId("copilot-auth-section"),
@@ -327,9 +322,14 @@ describe("ClaudeDesktopProviderForm", () => {
         },
       });
 
-      fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-        target: { value: finalUrl },
-      });
+      fireEvent.change(
+        screen.getByLabelText("providerForm.apiEndpoint", {
+          selector: "input",
+        }),
+        {
+          target: { value: finalUrl },
+        },
+      );
       if (finalUrl.includes("githubcopilot.com")) {
         expect(
           screen.getByText("copilot.automaticFormat").closest("button"),
@@ -364,11 +364,10 @@ describe("ClaudeDesktopProviderForm", () => {
         control.textContent?.includes("OpenAI Chat Completions (需开启路由)"),
       );
     expect(formatControl).toBeEnabled();
-    expect(
-      screen.queryByText("copilot.automaticFormatHint"),
-    ).not.toBeInTheDocument();
 
-    const endpoint = screen.getByLabelText("providerForm.apiEndpoint");
+    const endpoint = screen.getByLabelText("providerForm.apiEndpoint", {
+      selector: "input",
+    });
     fireEvent.change(endpoint, {
       target: { value: "https://api.business.githubcopilot.com" },
     });
@@ -376,7 +375,6 @@ describe("ClaudeDesktopProviderForm", () => {
     await waitFor(() =>
       expect(formatControl).toHaveTextContent("copilot.automaticFormat"),
     );
-    expect(screen.getByText("copilot.automaticFormatHint")).toBeVisible();
 
     fireEvent.change(endpoint, {
       target: { value: "https://api.example.com" },
@@ -385,9 +383,6 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(formatControl).toHaveTextContent(
       "OpenAI Chat Completions (需开启路由)",
     );
-    expect(
-      screen.queryByText("copilot.automaticFormatHint"),
-    ).not.toBeInTheDocument();
   });
 
   it("新建自定义供应商默认使用直连并显示模型列表", () => {

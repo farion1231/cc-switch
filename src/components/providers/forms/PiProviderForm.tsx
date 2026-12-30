@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/form";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
+import { HelpTip } from "@/components/ui/help-tip";
 import {
   Collapsible,
   CollapsibleContent,
@@ -2326,6 +2327,7 @@ export function PiProviderForm({
                   <Field
                     label={t("omp.form.discoveryType")}
                     htmlFor="omp-discovery-type"
+                    help={t("omp.form.discoveryHint")}
                   >
                     <Select
                       value={ompDiscoveryType || OMP_DISCOVERY_OFF}
@@ -2353,9 +2355,6 @@ export function PiProviderForm({
                           )}
                       </SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">
-                      {t("omp.form.discoveryHint")}
-                    </p>
                   </Field>
                 )}
 
@@ -2434,21 +2433,31 @@ function Field({
   label,
   htmlFor,
   required,
+  help,
   children,
 }: {
-  label: React.ReactNode;
+  label: string;
   htmlFor: string;
   required?: boolean;
+  /** 填写说明放进字段名后的「?」，不占页面。 */
+  help?: string;
   children: React.ReactNode;
 }) {
+  const labelNode = (
+    <Label htmlFor={htmlFor} className={required ? REQUIRED_LABEL : undefined}>
+      {label}
+    </Label>
+  );
   return (
     <div className="space-y-2">
-      <Label
-        htmlFor={htmlFor}
-        className={required ? REQUIRED_LABEL : undefined}
-      >
-        {label}
-      </Label>
+      {help ? (
+        <div className="flex items-center gap-1">
+          {labelNode}
+          <HelpTip title={label}>{help}</HelpTip>
+        </div>
+      ) : (
+        labelNode
+      )}
       {children}
     </div>
   );

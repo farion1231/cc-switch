@@ -114,6 +114,13 @@ const kimiModels = (): PiPresetModel[] => [
     compat: { ...KIMI_K3_COMPAT },
   },
   {
+    ...piModel("moonshotai/kimi-k3.2-flash", {
+      id: "kimi-k3.2-flash",
+      thinkingProfile: "kimiK32Flash",
+    }),
+    compat: { ...KIMI_K3_COMPAT },
+  },
+  {
     ...piModel("moonshotai/kimi-k3", {
       id: "kimi-k3",
       thinkingProfile: "kimi3",
@@ -123,6 +130,17 @@ const kimiModels = (): PiPresetModel[] => [
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [
+  // 首项 = 默认，kimi-for-coding 2027-01-12 下线。套餐里的 ID 没有 kimi- 前缀；
+  // Plus / Andante 及以上可用，都是 1M（2026-12-29 核对）。
+  // 关思考会报 400；强度只有 low / high / max。Anthropic 接口不理会 budget_tokens（一律
+  // 接近 max），只认 output_config.effort，所以要 forceAdaptiveThinking（同日真 Key 实测）
+  {
+    ...piModel("moonshotai/kimi-k3.2-flash", {
+      id: "k3.2-flash",
+      thinkingProfile: "kimi3",
+    }),
+    compat: { forceAdaptiveThinking: true },
+  },
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
@@ -383,7 +401,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     primePartner: true,
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
   {
@@ -405,7 +422,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -425,7 +441,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "cn_official",
     primePartner: true,
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
   {
@@ -445,7 +460,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",
@@ -625,7 +639,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     name: "WahoAI",
     providerKey: "cc-switch-wahoai",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
     // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
     // 未用真 Key 验证。窗口按中转口径封顶 272K

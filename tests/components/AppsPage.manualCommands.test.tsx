@@ -1254,7 +1254,7 @@ describe("AppsPage install commands", () => {
       // Antigravity CLI has no Windows package-manager uninstall command, only guidance.
       await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
       expect(
-        dialog.getByText("settings.manualUninstallOtherMethods"),
+        dialog.getByText("settings.manualUninstallNoCommands"),
       ).toBeInTheDocument();
       expect(
         dialog.queryByRole("button", {

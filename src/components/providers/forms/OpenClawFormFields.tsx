@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useCallback } from "react";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
@@ -267,12 +268,6 @@ export function OpenClawFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-fg-2">
-          {t("openclaw.apiProtocolHint", {
-            defaultValue:
-              "选择与供应商 API 兼容的协议类型。大多数供应商使用 OpenAI Completions 格式。",
-          })}
-        </p>
       </div>
 
       {/* Base URL */}
@@ -304,15 +299,18 @@ export function OpenClawFormFields({
 
       {/* User-Agent */}
       <div className="flex items-center justify-between border-l border-border pl-3">
-        <div className="space-y-0.5">
+        <div className="flex items-center gap-1">
           <FormLabel>
             {t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
           </FormLabel>
-          <p className="text-xs text-fg-2">
+          <HelpTip
+            title={t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
+          >
             {t("openclaw.userAgentHint", {
-              defaultValue: "部分供应商需要浏览器 User-Agent 才能正常访问。",
+              defaultValue:
+                "部分供应商会拒绝没有浏览器 User-Agent 的请求，访问被拒时再打开。",
             })}
-          </p>
+          </HelpTip>
         </div>
         <Switch checked={userAgent} onCheckedChange={onUserAgentChange} />
       </div>

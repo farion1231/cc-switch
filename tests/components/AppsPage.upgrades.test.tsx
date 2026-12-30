@@ -654,10 +654,16 @@ describe("AppsPage concurrent CLI upgrades", () => {
     try {
       const user = userEvent.setup();
       const view = await renderApps();
-      await user.click(card("Claude Code").getAllByRole("combobox")[0]);
+      await user.click(
+        card("Claude Code").getByRole("combobox", {
+          name: "settings.wslShell",
+        }),
+      );
       await user.click(screen.getByRole("option", { name: "bash" }));
       await waitFor(() => expect(updateButton("Claude Code")).toBeEnabled());
-      await user.click(card("Claude Code").getAllByRole("combobox")[1]);
+      await user.click(
+        card("Claude Code").getByRole("combobox", { name: "appsPage.wslFlag" }),
+      );
       await user.click(screen.getByRole("option", { name: "-lic" }));
       await waitFor(() => expect(updateButton("Claude Code")).toBeEnabled());
       fireEvent.click(updateAllButton());
@@ -1238,7 +1244,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: withDesktop ? "Codex" : "appPage.moreActions",
+            name: "Codex",
           }),
         ).toBeInTheDocument();
         expect(

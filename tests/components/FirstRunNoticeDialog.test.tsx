@@ -1264,12 +1264,11 @@ describe("FirstRunNoticeDialog initial setup", () => {
     await goToFeatureChoices();
     screen.getByText("tutorial.setup.providersOnlyLeaves");
     goToModeChoices();
-    // 路由、聚合两行都写着，勾不勾都不变：卡片高度不能跟着点击变
-    const notes = () =>
-      screen.queryAllByText("settings.features.willLeaveRoute");
-    expect(notes()).toHaveLength(2);
+    // 路由、聚合共用面板下面的一句，勾不勾都不变：卡片高度不能跟着点击变
+    const notes = () => screen.queryAllByText("tutorial.setup.modesLeaveRoute");
+    expect(notes()).toHaveLength(1);
     fireEvent.click(routing());
-    expect(notes()).toHaveLength(2);
+    expect(notes()).toHaveLength(1);
   });
 
   it("requires at least one app", async () => {
