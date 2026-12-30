@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
+import * as copilot from "@/lib/api/copilot";
 import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -704,6 +705,82 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
       getQuota.mockRestore();
     }
   });
+});
+
+describe("UsageScriptModal Copilot quota", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["bound", "default", "cli"] as const)(
+    "caches the tested quota for the %s account",
+    async (account) => {
+      const appId = account === "cli" ? "copilot" : "claude";
+      const premium = {
+        entitlement: 100,
+        remaining: 75,
+        percent_remaining: 75,
+        unlimited: false,
+      };
+      const unlimited = { ...premium, unlimited: true };
+      const usage = {
+        copilot_plan: "individual_pro",
+        quota_reset_date: "2026-12-01",
+        quota_snapshots: {
+          premium_interactions: premium,
+          completions: unlimited,
+          chat: unlimited,
+        },
+      };
+      vi.spyOn(copilot, "copilotCliSignedInAccount").mockResolvedValue({
+        login: "octocat",
+        githubDomain: "github.com",
+        accountId: "cli",
+      });
+      vi.spyOn(copilot, "copilotGetUsage").mockResolvedValue(usage);
+      vi.spyOn(copilot, "copilotGetUsageForAccount").mockResolvedValue(usage);
+
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={{
+              ...provider,
+              settingsConfig: {
+                env: { ANTHROPIC_BASE_URL: "https://api.githubcopilot.com" },
+              },
+              meta: {
+                ...provider.meta,
+                providerType: "github_copilot",
+                githubAccountId: account === "bound" ? account : undefined,
+              },
+            }}
+            appId={appId}
+            isOpen
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+
+      if (account === "default") {
+        expect(copilot.copilotGetUsage).toHaveBeenCalledOnce();
+      } else {
+        expect(copilot.copilotGetUsageForAccount).toHaveBeenCalledWith(account);
+      }
+      expect(client.getQueryData(["copilot", "quota", account])).toMatchObject({
+        plan: "Pro+",
+        resetDate: usage.quota_reset_date,
+        tiers: [{ name: "premium", utilization: 25, remaining: 75 }],
+      });
+      expect(
+        client.getQueryData(providerUsageKeys.script(provider.id, appId)),
+      ).toBeUndefined();
+    },
+  );
 });
 
 /**

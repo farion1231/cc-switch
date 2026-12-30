@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/copilot";
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
+import { copilotQuotaQueryKey, toCopilotQuota } from "@/lib/query/copilot";
 import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
@@ -823,25 +824,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           ? await copilotGetUsageForAccount(accountId)
           : await copilotGetUsage();
         const premium = usage.quota_snapshots.premium_interactions;
-        const used = premium.entitlement - premium.remaining;
         const summary = `[${usage.copilot_plan}] ${t("usage.remaining")} ${premium.remaining}/${premium.entitlement} (${t("usageScript.resetDate")}: ${usage.quota_reset_date})`;
         toast.success(`${t("usageScript.testSuccess")}${summary}`, {
           duration: 3000,
           closeButton: true,
         });
-        // 更新缓存
-        queryClient.setQueryData(scriptKey, {
-          success: true,
-          data: [
-            {
-              planName: usage.copilot_plan,
-              remaining: premium.remaining,
-              total: premium.entitlement,
-              used: used,
-              unit: t("usageScript.premiumRequests"),
-            },
-          ],
-        });
+        queryClient.setQueryData(
+          copilotQuotaQueryKey(accountId),
+          toCopilotQuota(usage),
+        );
         return;
       }
 
