@@ -430,7 +430,7 @@ export function OpenCodeFormFields({
     });
   };
 
-  // 选中拉取到的模型时补上它已知的 limit 和模态（只补空着的）。
+  // 选中拉取到的模型、或手打完模型 ID 时，补上它已知的 limit 和模态（只补空着的）。
   // 补全可能晚到，要用最新的列表和回调提交。
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
@@ -499,6 +499,7 @@ export function OpenCodeFormFields({
       }
     }
     commitModels(newModels);
+    fillModelMetadataFor(newKey);
     // Update expanded set if this model was expanded
     if (expandedModels.has(oldKey)) {
       setExpandedModels((prev) => {
@@ -982,7 +983,6 @@ export function OpenCodeFormFields({
                         onSelect={(id) => {
                           if (isModelIdTaken(id)) return;
                           handleModelIdChange(key, id);
-                          fillModelMetadataFor(id);
                         }}
                       />
                     )}

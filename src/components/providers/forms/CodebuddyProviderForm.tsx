@@ -12,6 +12,7 @@ import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
@@ -280,14 +281,13 @@ export function CodebuddyProviderForm({
       });
   }, [url, apiKey, t]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: url,
     presets: codebuddyPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  const selectFetchedModel = (id: string) => {
-    setModelId(id);
-    modelIdRef.current = id;
+  const fillModelMetadataFor = (id: string) =>
     // 补全可能晚到：确认模型 ID 仍是这个再补。
     fillModelMetadata(id, (metadata) => {
       if (modelIdRef.current !== id) return false;
@@ -297,6 +297,10 @@ export function CodebuddyProviderForm({
       update(filled);
       return true;
     });
+  const selectFetchedModel = (id: string) => {
+    setModelId(id);
+    modelIdRef.current = id;
+    fillModelMetadataFor(id);
   };
   const [expanded, setExpanded] = useState(false);
 
@@ -509,6 +513,9 @@ export function CodebuddyProviderForm({
                           id="codebuddy-model-id"
                           value={modelId}
                           onChange={(event) => setModelId(event.target.value)}
+                          {...typedModelId((id) =>
+                            fillModelMetadataFor(id.trim()),
+                          )}
                           disabled={isEdit}
                           placeholder="deepseek-flash"
                           aria-label={t("opencode.modelId")}

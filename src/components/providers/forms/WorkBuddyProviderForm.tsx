@@ -17,6 +17,7 @@ import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -388,6 +389,7 @@ export function WorkBuddyProviderForm({
       });
   }, [apiKey, baseUrl, t]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
@@ -720,6 +722,9 @@ export function WorkBuddyProviderForm({
                                 onChange={(event) =>
                                   updateModel(index, { id: event.target.value })
                                 }
+                                {...typedModelId((id) =>
+                                  fillModelMetadataFor(id),
+                                )}
                                 placeholder="model-id"
                                 aria-label={t("opencode.modelId")}
                                 aria-required
