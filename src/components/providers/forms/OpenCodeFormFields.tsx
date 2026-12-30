@@ -259,6 +259,7 @@ function ReasoningEffortsField({
 
 interface OpenCodeFormFieldsProps {
   allowBuiltinDefaults?: boolean;
+  defaultBaseUrl?: string;
   /** 模型字段方言：DeepSeek Harness 多出思考档位和接口兼容性。 */
   modelDialect?: OpenCodeModelDialect;
   /** 选中拉取到的模型时补参数所查的预设（MiniMax Code 传自己的）。 */
@@ -314,6 +315,7 @@ export const OPENCODE_FIELD_IDS = {
 
 export function OpenCodeFormFields({
   allowBuiltinDefaults = false,
+  defaultBaseUrl,
   modelDialect = "opencode",
   presetModelSources = opencodePresetModelSources,
   apiFormats = opencodeNpmPackages,
@@ -361,10 +363,11 @@ export function OpenCodeFormFields({
     const requestHeaders = normalizeRequestHeaders(headers);
     const hasCredentials =
       Boolean(apiKey) || Object.keys(requestHeaders).length > 0;
-    if (!baseUrl || !hasCredentials) {
+    const effectiveBaseUrl = baseUrl || defaultBaseUrl || "";
+    if (!effectiveBaseUrl || !hasCredentials) {
       showFetchModelsError(null, t, {
         hasApiKey: hasCredentials,
-        hasBaseUrl: Boolean(baseUrl),
+        hasBaseUrl: Boolean(effectiveBaseUrl),
       });
       return;
     }
@@ -378,7 +381,7 @@ export function OpenCodeFormFields({
     setFetchedModels([]);
     setIsFetchingModels(true);
     fetchModelsForConfig(
-      baseUrl,
+      effectiveBaseUrl,
       apiKey,
       undefined,
       undefined,
@@ -406,7 +409,7 @@ export function OpenCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, headers, npm, t]);
+  }, [baseUrl, defaultBaseUrl, apiKey, headers, npm, t]);
 
   // Track which models have expanded options panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());

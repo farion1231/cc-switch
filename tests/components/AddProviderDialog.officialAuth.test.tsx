@@ -83,6 +83,11 @@ describe("AddProviderDialog official presets route directly to Auth Center", () 
       expectedTarget: "codebuddy_oauth",
     },
     {
+      appId: "opencode",
+      presetButton: /opencode\.oauth\.presetName/,
+      expectedTarget: "opencode_oauth",
+    },
+    {
       appId: "kimi",
       presetButton: /kimi\.oauth\.title/,
       expectedTarget: "kimi_oauth",

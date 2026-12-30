@@ -465,13 +465,17 @@ impl StreamCheckService {
             _ => None,
         };
 
-        fallback.map(|s| s.to_string()).ok_or_else(|| {
-            AppError::localized(
-                "opencode_base_url_missing",
-                "OpenCode 供应商缺少 baseURL（V1 为 options.baseURL，V2 为 settings.baseURL），且当前 SDK 包没有默认端点",
-                "OpenCode provider is missing a base URL (`options.baseURL` in V1, `settings.baseURL` in V2) and the SDK package has no default endpoint",
-            )
-        })
+        if let Some(url) = fallback {
+            return Ok(url.to_string());
+        }
+        if provider.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID {
+            return Ok(crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string());
+        }
+        Err(AppError::localized(
+            "opencode_base_url_missing",
+            "OpenCode 供应商缺少 baseURL（V1 为 options.baseURL，V2 为 settings.baseURL），且当前 SDK 包没有默认端点",
+            "OpenCode provider is missing a base URL (`options.baseURL` in V1, `settings.baseURL` in V2) and the SDK package has no default endpoint",
+        ))
     }
 }
 

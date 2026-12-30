@@ -49,6 +49,12 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
     apps: ["grokbuild"],
   },
   {
+    target: "opencode_oauth",
+    name: "OpenCode",
+    iconName: "opencode",
+    apps: ["opencode"],
+  },
+  {
     target: "kimi_oauth",
     name: "Kimi Code",
     iconName: "kimi",

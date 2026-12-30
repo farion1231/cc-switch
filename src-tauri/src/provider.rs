@@ -172,6 +172,24 @@ impl Provider {
         self.meta.as_ref().and_then(|m| m.opencode_config_format)
     }
 
+    /// OpenCode native credential-store integration ID (`"opencode-go"` or `"opencode"`).
+    pub fn opencode_credential_integration(&self) -> Option<&str> {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.opencode_credential_integration.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// OpenCode v2 SQLite `credential.id` bound to this provider card when credential-managed.
+    pub fn opencode_credential_id(&self) -> Option<&str> {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.opencode_credential_id.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     fn claude_base_url_contains(&self, needle: &str) -> bool {
         self.settings_config
             .pointer("/env/ANTHROPIC_BASE_URL")
@@ -338,8 +356,46 @@ impl Provider {
                     .unwrap_or(url);
                 (base_url, pick("apiKey"))
             }
-            // OpenCode (OMO) nests credentials under `options` (the SDK options object).
-            AppType::OpenCode | AppType::Mcode => {
+            // OpenCode nests credentials under `options` (V1) or `settings` (V2).
+            // For `opencode-go`, fall back to OpenCode's default Go baseURL and native
+            // credential store when the card only carries partial/key-less overrides.
+            AppType::OpenCode => {
+                let first_non_empty_pointer = |pointers: [&str; 2]| {
+                    pointers.into_iter().find_map(|pointer| {
+                        settings
+                            .pointer(pointer)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+                };
+                let mut base_url =
+                    first_non_empty_pointer(["/options/baseURL", "/settings/baseURL"])
+                        .unwrap_or_default();
+                let raw_api_key = first_non_empty_pointer(["/options/apiKey", "/settings/apiKey"])
+                    .unwrap_or_default();
+                let mut api_key = crate::opencode_config::resolve_usage_api_key(&raw_api_key);
+                let is_opencode_go = self.id == crate::opencode_config::OPENCODE_GO_PROVIDER_ID;
+                if is_opencode_go && base_url.is_empty() {
+                    base_url = crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string();
+                }
+                if api_key.is_empty()
+                    && (is_opencode_go
+                        || crate::services::coding_plan::detect_provider_id(&base_url)
+                            == Some("opencode_go"))
+                {
+                    api_key = crate::opencode_config::read_opencode_go_credential_with_hint(
+                        self.opencode_credential_integration(),
+                    )
+                    .ok()
+                    .flatten()
+                    .map(|cred| cred.api_key)
+                    .unwrap_or_default();
+                }
+                (base_url, api_key)
+            }
+            AppType::Mcode => {
                 let options = settings.get("options");
                 (
                     str_at(options.and_then(|o| o.get("baseURL"))),
@@ -771,6 +827,20 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub opencode_config_format: Option<OpenCodeConfigFormat>,
+    /// OpenCode native credential-store integration ID (`"opencode-go"` or `"opencode"`).
+    /// When set, the provider's API key lives in OpenCode's credential store (`opencode.db` / `auth.json`)
+    /// rather than `opencode.json`.
+    #[serde(
+        rename = "opencodeCredentialIntegration",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opencode_credential_integration: Option<String>,
+    /// OpenCode v2 SQLite `credential.id` bound to this card so deletes/edits only touch that row.
+    #[serde(
+        rename = "opencodeCredentialId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opencode_credential_id: Option<String>,
     /// 供应商类型标识（用于特殊供应商检测）
     /// - "github_copilot": GitHub Copilot 供应商
     #[serde(rename = "providerType", skip_serializing_if = "Option::is_none")]
@@ -2146,6 +2216,76 @@ mod tests {
                 "sk-opencode".to_string()
             )
         );
+
+        let go = Provider::with_id(
+            "opencode-go".to_string(),
+            "OpenCode Go".to_string(),
+            json!({
+                "options": {
+                    "apiKey": "oc_sk_go_test"
+                }
+            }),
+            None,
+        );
+        assert_eq!(
+            go.resolve_usage_credentials(&AppType::OpenCode),
+            (
+                crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string(),
+                "oc_sk_go_test".to_string()
+            )
+        );
+
+        let v2_go = Provider::with_id(
+            "opencode-go".to_string(),
+            "OpenCode Go".to_string(),
+            json!({
+                "settings": {
+                    "apiKey": "oc_sk_v2_go"
+                }
+            }),
+            None,
+        );
+        assert_eq!(
+            v2_go.resolve_usage_credentials(&AppType::OpenCode),
+            (
+                crate::opencode_config::OPENCODE_GO_DEFAULT_BASE_URL.to_string(),
+                "oc_sk_v2_go".to_string()
+            )
+        );
+
+        let env_var = "CC_SWITCH_TEST_OPENCODE_GO_KEY";
+        std::env::set_var(env_var, "oc_sk_from_env");
+        let env_go = Provider::with_id(
+            "opencode-go".to_string(),
+            "OpenCode Go".to_string(),
+            json!({
+                "options": {
+                    "apiKey": "{env:CC_SWITCH_TEST_OPENCODE_GO_KEY}"
+                }
+            }),
+            None,
+        );
+        let (_, resolved_env_key) = env_go.resolve_usage_credentials(&AppType::OpenCode);
+        std::env::remove_var(env_var);
+        assert_eq!(resolved_env_key, "oc_sk_from_env");
+
+        let file_go = Provider::with_id(
+            "opencode-go-file-test".to_string(),
+            "OpenCode Go File".to_string(),
+            json!({
+                "options": {
+                    "baseURL": "https://opencode.ai/inference/go/openai/v1",
+                    "apiKey": "{file:~/.secrets/key}"
+                }
+            }),
+            None,
+        );
+        assert_eq!(
+            crate::opencode_config::resolve_usage_api_key("{file:~/.secrets/key}"),
+            ""
+        );
+        let (file_base, _) = file_go.resolve_usage_credentials(&AppType::OpenCode);
+        assert_eq!(file_base, "https://opencode.ai/inference/go/openai/v1");
     }
 
     #[test]

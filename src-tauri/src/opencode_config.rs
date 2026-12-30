@@ -10,11 +10,14 @@ use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
+pub const OPENCODE_GO_PROVIDER_ID: &str = "opencode-go";
+pub const OPENCODE_GO_DEFAULT_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+pub(crate) const OPENCODE_INTEGRATION_ID: &str = "opencode";
 #[cfg(windows)]
 const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
 #[cfg(any(windows, test))]
 pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
-fn opencode_config_lock() -> &'static Mutex<()> {
+pub(crate) fn opencode_config_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }
@@ -106,6 +109,792 @@ fn get_opencode_data_dir() -> PathBuf {
         .join(".local")
         .join("share")
         .join("opencode")
+}
+
+/// 获取 OpenCode v1 凭据文件路径 (`~/.local/share/opencode/auth.json`)
+pub fn get_opencode_auth_path() -> PathBuf {
+    get_opencode_data_dir().join("auth.json")
+}
+
+/// 获取 OpenCode 状态目录 (`$XDG_STATE_HOME/opencode` 或 `~/.local/state/opencode`)
+pub fn get_opencode_state_dir() -> PathBuf {
+    if let Ok(xdg_state) = std::env::var("XDG_STATE_HOME") {
+        if !xdg_state.is_empty() {
+            return PathBuf::from(xdg_state).join("opencode");
+        }
+    }
+
+    crate::config::get_home_dir()
+        .join(".local")
+        .join("state")
+        .join("opencode")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCodeGoCredential {
+    pub api_key: String,
+    pub integration_id: &'static str,
+    pub credential_id: Option<String>,
+}
+
+/// 解析 OpenCode 配置中的 `{env:VAR_NAME}` 环境变量引用，供用量/额度查询使用。
+///
+/// - `{env:NAME}` → 读取当前进程环境变量 `NAME`（未设置或为空时返回空串，以便回退原生凭据库）。
+/// - `{file:...}` → 安全边界：绝不按任意供应商配置路径读取本地文件外发到 HTTP 请求头，返回空串。
+/// - 其余字面量原样返回。
+pub fn resolve_usage_api_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(var_name) = trimmed
+        .strip_prefix("{env:")
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        let var_name = var_name.trim();
+        if var_name.is_empty() {
+            return String::new();
+        }
+        return std::env::var(var_name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+    }
+    if trimmed.starts_with("{file:") && trimmed.ends_with('}') {
+        return String::new();
+    }
+    trimmed.to_string()
+}
+
+pub(crate) fn open_opencode_db_readonly(
+    path: &Path,
+) -> Result<Option<rusqlite::Connection>, AppError> {
+    if !path.try_exists().map_err(|e| AppError::io(path, e))? {
+        return Ok(None);
+    }
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = rusqlite::Connection::open_with_flags(path, flags)
+        .map_err(|e| AppError::Database(format!("打开 OpenCode 数据库失败: {e}")))?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
+        .map_err(|e| AppError::Database(format!("设置 OpenCode 数据库超时失败: {e}")))?;
+    Ok(Some(conn))
+}
+
+pub(crate) fn open_opencode_db_readwrite(
+    path: &Path,
+) -> Result<Option<rusqlite::Connection>, AppError> {
+    if !path.try_exists().map_err(|e| AppError::io(path, e))? {
+        return Ok(None);
+    }
+    let conn = rusqlite::Connection::open(path)
+        .map_err(|e| AppError::Database(format!("打开 OpenCode 数据库失败: {e}")))?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
+        .map_err(|e| AppError::Database(format!("设置 OpenCode 数据库超时失败: {e}")))?;
+    Ok(Some(conn))
+}
+
+pub(crate) fn sqlite_table_exists(
+    conn: &rusqlite::Connection,
+    table: &str,
+) -> Result<bool, AppError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )
+    .map_err(|e| AppError::Database(format!("查询 OpenCode 表 {table} 失败: {e}")))
+}
+
+pub(crate) fn sqlite_column_exists(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+) -> Result<bool, AppError> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| AppError::Database(format!("检查 OpenCode 表 {table} 结构失败: {e}")))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 表 {table} 结构失败: {e}")))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| AppError::Database(format!("遍历 OpenCode 表 {table} 结构失败: {e}")))?
+    {
+        let name: String = row
+            .get(1)
+            .map_err(|e| AppError::Database(format!("读取 OpenCode 列名失败: {e}")))?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn is_api_key_credential_value(value: &Value) -> bool {
+    value
+        .as_object()
+        .and_then(|obj| obj.get("type"))
+        .and_then(Value::as_str)
+        .is_some_and(|t| matches!(t, "key" | "api"))
+}
+
+fn extract_api_key_from_credential_value(value: &Value) -> Option<String> {
+    if !is_api_key_credential_value(value) {
+        return None;
+    }
+    value
+        .get("key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn is_opencode_go_model_ref(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| s.starts_with("opencode-go/"))
+}
+
+fn config_has_opencode_go_trace(config: &Value) -> bool {
+    if is_opencode_go_model_ref(config.get("model"))
+        || is_opencode_go_model_ref(config.get("small_model"))
+    {
+        return true;
+    }
+    for section in ["agent", "command"] {
+        if let Some(map) = config.get(section).and_then(Value::as_object) {
+            if map
+                .values()
+                .any(|entry| is_opencode_go_model_ref(entry.get("model")))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn model_pref_has_opencode_go_trace(pref: &Value) -> bool {
+    for section in ["recent", "favorite"] {
+        if let Some(items) = pref.get(section).and_then(Value::as_array) {
+            if items.iter().any(|item| {
+                item.get("providerID").and_then(Value::as_str) == Some(OPENCODE_GO_PROVIDER_ID)
+            }) {
+                return true;
+            }
+        }
+    }
+    if let Some(variants) = pref.get("variant").and_then(Value::as_object) {
+        if variants.keys().any(|key| key.starts_with("opencode-go/")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_local_opencode_go_trace(conn: &rusqlite::Connection) -> bool {
+    // 1. opencode.json / opencode.jsonc 中的默认/agent/command 模型引用
+    if let Ok(config_path) = get_opencode_config_path() {
+        if config_path.try_exists().unwrap_or(false) {
+            if let Ok(config) = read_opencode_config_from_path(&config_path) {
+                if config_has_opencode_go_trace(&config) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // 2. <state>/model.json 中的 recent / favorite / variant 痕迹
+    let model_pref_path = get_opencode_state_dir().join("model.json");
+    if let Ok(contents) = std::fs::read_to_string(&model_pref_path) {
+        let trimmed = contents.trim_start_matches('\u{feff}');
+        if let Ok(pref) = serde_json::from_str::<Value>(trimmed) {
+            if model_pref_has_opencode_go_trace(&pref) {
+                return true;
+            }
+        }
+    }
+
+    // 3. opencode.db 历史会话消息中的 providerID 痕迹
+    for table in ["session_message", "message"] {
+        if !sqlite_table_exists(conn, table).unwrap_or(false) {
+            continue;
+        }
+        let sql = format!(
+            "SELECT EXISTS(
+                SELECT 1 FROM {table}
+                WHERE data LIKE '%opencode-go%'
+                  AND json_valid(data)
+                  AND (
+                      json_extract(data, '$.model.providerID') = 'opencode-go'
+                      OR json_extract(data, '$.providerID') = 'opencode-go'
+                  )
+                LIMIT 1
+            )"
+        );
+        if conn
+            .query_row(&sql, [], |row| row.get::<_, bool>(0))
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn active_credential_row(
+    conn: &rusqlite::Connection,
+    integration_id: &str,
+) -> Result<Option<(String, Value)>, AppError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, value FROM credential \
+             WHERE integration_id = ?1 \
+             ORDER BY active DESC, time_created DESC, id DESC \
+             LIMIT 1",
+        )
+        .map_err(|e| AppError::Database(format!("查询 OpenCode 凭据失败: {e}")))?;
+    let mut rows = stmt
+        .query([integration_id])
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 凭据失败: {e}")))?;
+    let Some(row) = rows
+        .next()
+        .map_err(|e| AppError::Database(format!("遍历 OpenCode 凭据失败: {e}")))?
+    else {
+        return Ok(None);
+    };
+    let id: String = row
+        .get(0)
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 凭据 ID 失败: {e}")))?;
+    let raw_value: String = row
+        .get(1)
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 凭据内容失败: {e}")))?;
+    let parsed = match serde_json::from_str::<Value>(&raw_value) {
+        Ok(val) => val,
+        Err(e) => {
+            log::warn!("Invalid JSON in OpenCode credential '{id}': {e}");
+            return Ok(None);
+        }
+    };
+    Ok(Some((id, parsed)))
+}
+
+fn active_key_for_integration(
+    conn: &rusqlite::Connection,
+    integration_id: &'static str,
+) -> Result<Option<OpenCodeGoCredential>, AppError> {
+    let Some((row_id, value)) = active_credential_row(conn, integration_id)? else {
+        return Ok(None);
+    };
+    Ok(
+        extract_api_key_from_credential_value(&value).map(|api_key| OpenCodeGoCredential {
+            api_key,
+            integration_id,
+            credential_id: Some(row_id),
+        }),
+    )
+}
+
+pub(crate) fn read_opencode_auth_json(path: &Path) -> Result<Option<Map<String, Value>>, AppError> {
+    let Some(contents) = read_config_contents(path)? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&contents).map_err(|e| {
+        AppError::Config(format!(
+            "Invalid UTF-8 in OpenCode auth file {}: {e}",
+            path.display()
+        ))
+    })?;
+    let value: Value = serde_json::from_str(text).map_err(|e| {
+        AppError::Config(format!(
+            "Invalid JSON in OpenCode auth file {}: {e}",
+            path.display()
+        ))
+    })?;
+    match value {
+        Value::Object(map) => Ok(Some(map)),
+        _ => Err(AppError::Config(format!(
+            "OpenCode auth file {} root must be a JSON object",
+            path.display()
+        ))),
+    }
+}
+
+/// 只读读取 OpenCode 原生凭据库中的 OpenCode Go API Key。
+///
+/// - V2 (`opencode.db` 含 `credential` 表) 为权威源，不会回退到遗留 `auth.json`。
+/// - 仅返回当前生效且类型为 `key` / `api` 的凭据，跳过 `oauth` / `external`。
+/// - `integration_id = "opencode"` 的 API Key 仅在已绑定 (`integration_hint == Some("opencode")`)
+///   或本机存在 `opencode-go` 模型使用痕迹时才识别为 OpenCode Go。
+pub fn read_opencode_go_credential_with_hint(
+    integration_hint: Option<&str>,
+) -> Result<Option<OpenCodeGoCredential>, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    let db_path = get_opencode_db_path();
+    if let Some(conn) = open_opencode_db_readonly(&db_path)? {
+        if sqlite_table_exists(&conn, "credential")? {
+            if integration_hint == Some(OPENCODE_INTEGRATION_ID) {
+                if let Some(cred) = active_key_for_integration(&conn, OPENCODE_INTEGRATION_ID)? {
+                    return Ok(Some(cred));
+                }
+                return active_key_for_integration(&conn, OPENCODE_GO_PROVIDER_ID);
+            }
+            if let Some(cred) = active_key_for_integration(&conn, OPENCODE_GO_PROVIDER_ID)? {
+                return Ok(Some(cred));
+            }
+            if let Some(cred) = active_key_for_integration(&conn, OPENCODE_INTEGRATION_ID)? {
+                if has_local_opencode_go_trace(&conn) {
+                    return Ok(Some(cred));
+                }
+            }
+            return Ok(None);
+        }
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let map = match read_opencode_auth_json(&auth_path) {
+        Ok(Some(map)) => map,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            log::warn!("Ignoring unreadable OpenCode auth.json during discovery: {e}");
+            return Ok(None);
+        }
+    };
+    for (key, value) in &map {
+        if key.trim_end_matches('/') == OPENCODE_GO_PROVIDER_ID {
+            if let Some(api_key) = extract_api_key_from_credential_value(value) {
+                return Ok(Some(OpenCodeGoCredential {
+                    api_key,
+                    integration_id: OPENCODE_GO_PROVIDER_ID,
+                    credential_id: None,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn credential_key_row_by_id(
+    conn: &rusqlite::Connection,
+    integration_id: &str,
+    credential_id: &str,
+) -> Result<Option<(String, Value)>, AppError> {
+    let mut stmt = conn
+        .prepare("SELECT id, value FROM credential WHERE id = ?1 AND integration_id = ?2 LIMIT 1")
+        .map_err(|e| AppError::Database(format!("查询指定 OpenCode 凭据失败: {e}")))?;
+    let mut rows = stmt
+        .query([credential_id, integration_id])
+        .map_err(|e| AppError::Database(format!("读取指定 OpenCode 凭据失败: {e}")))?;
+    let Some(row) = rows
+        .next()
+        .map_err(|e| AppError::Database(format!("遍历指定 OpenCode 凭据失败: {e}")))?
+    else {
+        return Ok(None);
+    };
+    let id: String = row
+        .get(0)
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 凭据 ID 失败: {e}")))?;
+    let raw_value: String = row
+        .get(1)
+        .map_err(|e| AppError::Database(format!("读取 OpenCode 凭据内容失败: {e}")))?;
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw_value) else {
+        return Ok(None);
+    };
+    Ok(is_api_key_credential_value(&parsed).then_some((id, parsed)))
+}
+
+fn upsert_sqlite_key_credential(
+    tx: &rusqlite::Transaction<'_>,
+    integration_id: &'static str,
+    api_key: &str,
+    has_time_updated: bool,
+    now_ms: i64,
+    active_row: Option<(String, Value)>,
+) -> Result<String, AppError> {
+    tx.execute(
+        "UPDATE credential SET active = 0 WHERE integration_id = ?1",
+        [integration_id],
+    )
+    .map_err(|e| AppError::Database(format!("更新 OpenCode 凭据激活状态失败: {e}")))?;
+
+    if let Some((row_id, mut existing_value)) = active_row {
+        if let Some(obj) = existing_value.as_object_mut() {
+            obj.insert("type".to_string(), Value::String("key".to_string()));
+            obj.insert("key".to_string(), Value::String(api_key.to_string()));
+        } else {
+            existing_value = json!({ "type": "key", "key": api_key });
+        }
+        let encoded = serde_json::to_string(&existing_value)
+            .map_err(|e| AppError::JsonSerialize { source: e })?;
+        if has_time_updated {
+            tx.execute(
+                "UPDATE credential SET value = ?1, active = 1, time_updated = ?2 WHERE id = ?3",
+                rusqlite::params![encoded, now_ms, row_id],
+            )
+            .map_err(|e| AppError::Database(format!("更新 OpenCode 凭据失败: {e}")))?;
+        } else {
+            tx.execute(
+                "UPDATE credential SET value = ?1, active = 1 WHERE id = ?2",
+                rusqlite::params![encoded, row_id],
+            )
+            .map_err(|e| AppError::Database(format!("更新 OpenCode 凭据失败: {e}")))?;
+        }
+        Ok(row_id)
+    } else {
+        let id = format!("cred_ccswitch_{}", uuid::Uuid::new_v4().simple());
+        let encoded = serde_json::to_string(&json!({ "type": "key", "key": api_key }))
+            .map_err(|e| AppError::JsonSerialize { source: e })?;
+        if has_time_updated {
+            tx.execute(
+                "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) \
+                 VALUES (?1, ?2, 'API key', ?3, 1, ?4, ?4)",
+                rusqlite::params![id, integration_id, encoded, now_ms],
+            )
+            .map_err(|e| AppError::Database(format!("写入 OpenCode 凭据失败: {e}")))?;
+        } else {
+            tx.execute(
+                "INSERT INTO credential (id, integration_id, label, value, active, time_created) \
+                 VALUES (?1, ?2, 'API key', ?3, 1, ?4)",
+                rusqlite::params![id, integration_id, encoded, now_ms],
+            )
+            .map_err(|e| AppError::Database(format!("写入 OpenCode 凭据失败: {e}")))?;
+        }
+        Ok(id)
+    }
+}
+
+/// 将 OpenCode Go API Key 写回 OpenCode 原生凭据库（V2 `opencode.db` 或 V1 `auth.json`）。
+/// 返回实际写入的 `integration_id` 与 `credential_id`（不会覆盖已激活的 `oauth` 凭据）。
+pub fn set_opencode_go_credential(
+    integration_hint: Option<&str>,
+    credential_id_hint: Option<&str>,
+    api_key: &str,
+) -> Result<OpenCodeGoCredential, AppError> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(AppError::localized(
+            "provider.opencode.api_key_required",
+            "OpenCode Go 需要填写 API Key",
+            "OpenCode Go requires an API key",
+        ));
+    }
+
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    let db_path = get_opencode_db_path();
+    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
+        if sqlite_table_exists(&conn, "credential")? {
+            let preferred = if integration_hint == Some(OPENCODE_INTEGRATION_ID) {
+                OPENCODE_INTEGRATION_ID
+            } else {
+                OPENCODE_GO_PROVIDER_ID
+            };
+            let has_time_updated = sqlite_column_exists(&conn, "credential", "time_updated")?;
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
+
+            let target_row_by_id = if let Some(cid) = credential_id_hint.filter(|s| !s.is_empty()) {
+                credential_key_row_by_id(&tx, preferred, cid)?
+            } else {
+                None
+            };
+
+            let (target, written_id) = if let Some(exact_row) = target_row_by_id {
+                let id = upsert_sqlite_key_credential(
+                    &tx,
+                    preferred,
+                    api_key,
+                    has_time_updated,
+                    now_ms,
+                    Some(exact_row),
+                )?;
+                (preferred, id)
+            } else {
+                match active_credential_row(&tx, preferred)? {
+                    Some((row_id, value)) if is_api_key_credential_value(&value) => {
+                        let id = upsert_sqlite_key_credential(
+                            &tx,
+                            preferred,
+                            api_key,
+                            has_time_updated,
+                            now_ms,
+                            Some((row_id, value)),
+                        )?;
+                        (preferred, id)
+                    }
+                    Some(_) if preferred == OPENCODE_INTEGRATION_ID => {
+                        let fallback_row = active_credential_row(&tx, OPENCODE_GO_PROVIDER_ID)?
+                            .filter(|(_, value)| is_api_key_credential_value(value));
+                        let id = upsert_sqlite_key_credential(
+                            &tx,
+                            OPENCODE_GO_PROVIDER_ID,
+                            api_key,
+                            has_time_updated,
+                            now_ms,
+                            fallback_row,
+                        )?;
+                        (OPENCODE_GO_PROVIDER_ID, id)
+                    }
+                    _ => {
+                        let id = upsert_sqlite_key_credential(
+                            &tx,
+                            preferred,
+                            api_key,
+                            has_time_updated,
+                            now_ms,
+                            None,
+                        )?;
+                        (preferred, id)
+                    }
+                }
+            };
+
+            tx.commit()
+                .map_err(|e| AppError::Database(format!("提交 OpenCode 凭据写入失败: {e}")))?;
+            return Ok(OpenCodeGoCredential {
+                api_key: api_key.to_string(),
+                integration_id: target,
+                credential_id: Some(written_id),
+            });
+        }
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let mut map = read_opencode_auth_json(&auth_path)?.unwrap_or_default();
+    let mut preserved_metadata: Option<Value> = None;
+    let stale_keys: Vec<String> = map
+        .keys()
+        .filter(|k| k.trim_end_matches('/') == OPENCODE_GO_PROVIDER_ID)
+        .cloned()
+        .collect();
+    for key in stale_keys {
+        if let Some(entry) = map.remove(&key) {
+            if key == OPENCODE_GO_PROVIDER_ID || preserved_metadata.is_none() {
+                if let Some(meta) = entry.get("metadata").filter(|v| v.is_object()) {
+                    preserved_metadata = Some(meta.clone());
+                }
+            }
+        }
+    }
+    let mut entry = json!({
+        "type": "api",
+        "key": api_key,
+    });
+    if let Some(meta) = preserved_metadata {
+        entry["metadata"] = meta;
+    }
+    map.insert(OPENCODE_GO_PROVIDER_ID.to_string(), entry);
+    crate::config::write_json_file_private(&auth_path, &Value::Object(map))?;
+    Ok(OpenCodeGoCredential {
+        api_key: api_key.to_string(),
+        integration_id: OPENCODE_GO_PROVIDER_ID,
+        credential_id: None,
+    })
+}
+
+fn delete_sqlite_key_credentials(
+    tx: &rusqlite::Transaction<'_>,
+    integration_id: &str,
+    credential_id_hint: Option<&str>,
+    literal_key: Option<&str>,
+) -> Result<bool, AppError> {
+    let key_rows: Vec<(String, Value, bool)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, value, COALESCE(active, 0) FROM credential WHERE integration_id = ?1",
+            )
+            .map_err(|e| AppError::Database(format!("查询待删除 OpenCode 凭据失败: {e}")))?;
+        let mut rows = stmt
+            .query([integration_id])
+            .map_err(|e| AppError::Database(format!("读取待删除 OpenCode 凭据失败: {e}")))?;
+        let mut items = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| AppError::Database(format!("遍历待删除 OpenCode 凭据失败: {e}")))?
+        {
+            let id: String = row
+                .get(0)
+                .map_err(|e| AppError::Database(format!("读取凭据 ID 失败: {e}")))?;
+            let raw_value: String = row
+                .get(1)
+                .map_err(|e| AppError::Database(format!("读取凭据值失败: {e}")))?;
+            let active = row.get::<_, i64>(2).unwrap_or(0) != 0;
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_value) {
+                if is_api_key_credential_value(&parsed) {
+                    items.push((id, parsed, active));
+                }
+            }
+        }
+        items
+    };
+
+    let ids_to_delete: Vec<String> = if let Some(cid) = credential_id_hint.filter(|s| !s.is_empty())
+    {
+        if key_rows.iter().any(|(id, _, _)| id == cid) {
+            vec![cid.to_string()]
+        } else if let Some(key) = literal_key {
+            key_rows
+                .iter()
+                .filter(|(_, val, active)| {
+                    *active && extract_api_key_from_credential_value(val).as_deref() == Some(key)
+                })
+                .map(|(id, _, _)| id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        }
+    } else if let Some(key) = literal_key {
+        let exact_matches: Vec<String> = key_rows
+            .iter()
+            .filter(|(_, val, _)| {
+                extract_api_key_from_credential_value(val).as_deref() == Some(key)
+            })
+            .map(|(id, _, _)| id.clone())
+            .collect();
+        if exact_matches.len() > 1 {
+            let active_matches: Vec<String> = key_rows
+                .iter()
+                .filter(|(_, val, active)| {
+                    *active && extract_api_key_from_credential_value(val).as_deref() == Some(key)
+                })
+                .map(|(id, _, _)| id.clone())
+                .collect();
+            if !active_matches.is_empty() {
+                active_matches
+            } else {
+                Vec::new()
+            }
+        } else {
+            exact_matches
+        }
+    } else if key_rows.len() == 1 {
+        vec![key_rows[0].0.clone()]
+    } else {
+        Vec::new()
+    };
+
+    let mut deleted_any = false;
+    for id in ids_to_delete {
+        tx.execute("DELETE FROM credential WHERE id = ?1", [id])
+            .map_err(|e| AppError::Database(format!("删除 OpenCode 凭据失败: {e}")))?;
+        deleted_any = true;
+    }
+
+    if deleted_any {
+        let has_active: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM credential WHERE integration_id = ?1 AND COALESCE(active, 0) = 1)",
+                [integration_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| AppError::Database(format!("检查 OpenCode 激活凭据失败: {e}")))?;
+        if !has_active {
+            let next_id: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM credential WHERE integration_id = ?1 \
+                     ORDER BY time_created DESC, id DESC LIMIT 1",
+                    [integration_id],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(next_id) = next_id {
+                tx.execute("UPDATE credential SET active = 1 WHERE id = ?1", [next_id])
+                    .map_err(|e| {
+                        AppError::Database(format!("恢复 OpenCode 凭据激活状态失败: {e}"))
+                    })?;
+            }
+        }
+    }
+
+    Ok(deleted_any)
+}
+
+/// 从 OpenCode 原生凭据库精确移除 OpenCode Go 的 API Key 凭据（不会触碰备用 Key 或 `oauth` / `external` 行）。
+pub fn remove_opencode_go_credential(
+    integration_hint: Option<&str>,
+    credential_id_hint: Option<&str>,
+    api_key_hint: Option<&str>,
+) -> Result<bool, AppError> {
+    let literal_key = api_key_hint.map(str::trim).filter(|s| {
+        !s.is_empty() && !s.starts_with("{env:") && !s.starts_with("{file:") && !s.starts_with('$')
+    });
+    let _guard = crate::sync_utils::lock_file_operation(opencode_config_lock());
+
+    let db_path = get_opencode_db_path();
+    if let Some(conn) = open_opencode_db_readwrite(&db_path)? {
+        if sqlite_table_exists(&conn, "credential")? {
+            let has_trace = has_local_opencode_go_trace(&conn);
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| AppError::Database(format!("开启 OpenCode 数据库事务失败: {e}")))?;
+            let deleted = match integration_hint {
+                Some(OPENCODE_INTEGRATION_ID) => delete_sqlite_key_credentials(
+                    &tx,
+                    OPENCODE_INTEGRATION_ID,
+                    credential_id_hint,
+                    literal_key,
+                )?,
+                Some(OPENCODE_GO_PROVIDER_ID) => delete_sqlite_key_credentials(
+                    &tx,
+                    OPENCODE_GO_PROVIDER_ID,
+                    credential_id_hint,
+                    literal_key,
+                )?,
+                _ => {
+                    let mut d = delete_sqlite_key_credentials(
+                        &tx,
+                        OPENCODE_GO_PROVIDER_ID,
+                        credential_id_hint,
+                        literal_key,
+                    )?;
+                    if !d && has_trace {
+                        d = delete_sqlite_key_credentials(
+                            &tx,
+                            OPENCODE_INTEGRATION_ID,
+                            credential_id_hint,
+                            literal_key,
+                        )?;
+                    }
+                    d
+                }
+            };
+            tx.commit()
+                .map_err(|e| AppError::Database(format!("提交 OpenCode 凭据删除失败: {e}")))?;
+            return Ok(deleted);
+        }
+    }
+
+    let auth_path = get_opencode_auth_path();
+    let Some(mut map) = read_opencode_auth_json(&auth_path)? else {
+        return Ok(false);
+    };
+    let to_remove: Vec<String> = map
+        .iter()
+        .filter(|(k, v)| {
+            if k.trim_end_matches('/') != OPENCODE_GO_PROVIDER_ID || !is_api_key_credential_value(v)
+            {
+                return false;
+            }
+            match literal_key {
+                Some(key) => extract_api_key_from_credential_value(v).as_deref() == Some(key),
+                None => true,
+            }
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    if to_remove.is_empty() {
+        return Ok(false);
+    }
+    for key in to_remove {
+        map.remove(&key);
+    }
+    crate::config::write_json_file_private(&auth_path, &Value::Object(map))?;
+    Ok(true)
 }
 
 struct OpenCodeDocument {

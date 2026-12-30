@@ -2407,7 +2407,28 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK オプション",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "OpenCode 公式ログイン",
+      "help": "デバイスコードで OpenCode Console アカウントにサインインします（Zen と Go に対応）。認証情報は OpenCode のネイティブストア（v2 は opencode.db、v1 は auth.json）に保存され、複数ワークスペースの管理と Go 使用量の確認ができます。",
+      "statusFailed": "OpenCode アカウントのサインイン状態を読み取れませんでした",
+      "empty": "OpenCode アカウントにサインインしていません",
+      "expired": "サインインの有効期限が切れました。再度サインインしてください",
+      "expiredChip": "期限切れ",
+      "noGoSubscription": "OpenCode Go 未契約",
+      "apiKeyActiveNotice": "OpenCode は現在 API キー認証を使用しています。アカウントメニューから切り替えると OAuth に変更できます。",
+      "signedIn": "OpenCode アカウントにサインインしました",
+      "signInFailed": "OpenCode アカウントのサインインに失敗しました",
+      "switched": "OpenCode アカウントを切り替えました",
+      "switchFailed": "OpenCode アカウントの切り替えに失敗しました",
+      "removeAccount": "アカウントを削除",
+      "removeConfirm": "OpenCode アカウント「{{name}}」を削除しますか？OpenCode 内の OAuth ログインも削除されます。",
+      "removeFailed": "OpenCode アカウントの削除に失敗しました",
+      "cardSubtitle": "公式アカウント · 認証センターで管理",
+      "manageAccounts": "アカウントを管理",
+      "editDisabled": "認証センターで管理されているため編集不要です。",
+      "managedHint": "このアカウントは認証センターで管理されています。削除するとこのカードは自動で消えます。"
+    }
   },
   "providerPreset": {
     "custom": "カスタム設定",
@@ -2455,7 +2476,8 @@
       "xai": "xAI アカウントでログイン",
       "google": "Google アカウントでログイン",
       "qoder": "Qoder アカウントでログイン",
-      "stepcode": "StepFun Step Plan アカウントでサインイン"
+      "stepcode": "StepFun Step Plan アカウントでサインイン",
+      "opencode": "OpenCode アカウントでサインイン"
     },
     "versionCount": "{{domain}} · {{n}} バージョン",
     "matchedVersion": "一致：{{name}}",

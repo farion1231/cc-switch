@@ -787,6 +787,61 @@ export const handlers = [
       error: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_status`, () =>
+    success({
+      accounts: [],
+      currentAccountId: null,
+      activeIsApiKey: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_start`, () =>
+    success({
+      flowId: "mock-flow",
+      userCode: "MOCK-CODE",
+      verificationUri:
+        "https://opencode.ai/console/device?user_code=MOCK-CODE&client_id=opencode-cli",
+      expiresIn: 600,
+      interval: 5,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_poll`, () =>
+    success({
+      authenticated: false,
+      interval: 5,
+      ended: null,
+      accountId: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_cancel`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_use_account`, () =>
+    success({
+      accounts: [],
+      currentAccountId: null,
+      activeIsApiKey: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_remove`, () =>
+    success({
+      accounts: [],
+      currentAccountId: null,
+      activeIsApiKey: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/opencode_oauth_quota`, () =>
+    success({
+      tool: "opencode_oauth",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      resetCredits: null,
+      creditsBalance: null,
+      planName: null,
+      error: null,
+      queriedAt: Date.now(),
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
       edition: "cn",

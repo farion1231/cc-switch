@@ -4888,3 +4888,22 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     icon: "aicoming",
   },
 ];
+
+export const OPENCODE_ACCOUNT_PRESET_ID = "opencode-official-account";
+
+// Official OpenCode account login action (kept outside opencodeProviderPresets
+// so existing API-key preset index assertions remain untouched, matching dshAccountPreset).
+export const opencodeAccountPreset: OpenCodeProviderPreset = {
+  name: "OpenCode",
+  nameKey: "opencode.oauth.presetName",
+  websiteUrl: "https://opencode.ai/console",
+  icon: "opencode",
+  iconColor: "#211E1E",
+  category: "official",
+  settingsConfig: {
+    npm: "@ai-sdk/openai-compatible",
+    name: "OpenCode",
+    options: { baseURL: "", apiKey: "" },
+    models: {},
+  },
+};

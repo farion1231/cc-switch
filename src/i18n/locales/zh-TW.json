@@ -2407,7 +2407,28 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK 選項",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "OpenCode 官方登入",
+      "help": "透過裝置碼登入 OpenCode Console 帳號（相容 Zen 與 Go 訂閱），憑證會寫入 OpenCode 原生憑證庫（v2 為 opencode.db，v1 為 auth.json），可管理多個工作區並檢視 Go 訂閱額度。",
+      "statusFailed": "無法讀取 OpenCode 帳號的登入狀態",
+      "empty": "尚未登入 OpenCode 帳號",
+      "expired": "登入已失效，請重新登入",
+      "expiredChip": "登入已失效",
+      "noGoSubscription": "未訂閱 OpenCode Go",
+      "apiKeyActiveNotice": "OpenCode 目前正在使用 API Key 憑證，點選帳號選單中的「切換 OpenCode 到這個帳號」可改用 OAuth 登入。",
+      "signedIn": "OpenCode 帳號已登入",
+      "signInFailed": "OpenCode 帳號登入失敗",
+      "switched": "已切換 OpenCode 帳號",
+      "switchFailed": "切換 OpenCode 帳號失敗",
+      "removeAccount": "移除帳號",
+      "removeConfirm": "確認移除 OpenCode 帳號「{{name}}」？OpenCode 中對應的 OAuth 登入也會一併刪除。",
+      "removeFailed": "移除 OpenCode 帳號失敗",
+      "cardSubtitle": "官方帳號 · 於授權中心管理",
+      "manageAccounts": "管理帳號",
+      "editDisabled": "官方帳號由授權中心管理，無需在此編輯。",
+      "managedHint": "帳號於授權中心管理：移除帳號後這張卡片會自動消失。"
+    }
   },
   "providerPreset": {
     "custom": "自訂設定",
@@ -2455,7 +2476,8 @@
       "xai": "用 xAI 帳號登入",
       "google": "用 Google 帳號登入",
       "qoder": "用 Qoder 帳號登入",
-      "stepcode": "使用階躍星辰 Step Plan 帳號登入"
+      "stepcode": "使用階躍星辰 Step Plan 帳號登入",
+      "opencode": "使用 OpenCode 帳號登入"
     },
     "versionCount": "{{domain}} · {{n}} 個版本",
     "matchedVersion": "符合：{{name}}",

@@ -2407,7 +2407,28 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "Opções de SDK",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "Login oficial OpenCode",
+      "help": "Entre na sua conta do OpenCode Console com código de dispositivo (compatível com Zen e Go). As credenciais são salvas no armazenamento nativo do OpenCode (opencode.db na v2, auth.json na v1).",
+      "statusFailed": "Não foi possível ler o status de login do OpenCode",
+      "empty": "Não conectado a uma conta OpenCode",
+      "expired": "Login expirado. Entre novamente",
+      "expiredChip": "Expirado",
+      "noGoSubscription": "Sem assinatura OpenCode Go",
+      "apiKeyActiveNotice": "O OpenCode está usando uma chave de API no momento. Selecione a conta no menu para usar OAuth.",
+      "signedIn": "Conectado à conta OpenCode",
+      "signInFailed": "Falha ao entrar na conta OpenCode",
+      "switched": "Conta OpenCode alternada",
+      "switchFailed": "Não foi possível alternar a conta OpenCode",
+      "removeAccount": "Remover conta",
+      "removeConfirm": "Remover a conta OpenCode \"{{name}}\"? O login OAuth correspondente no OpenCode também será removido.",
+      "removeFailed": "Não foi possível remover a conta OpenCode",
+      "cardSubtitle": "Conta oficial · gerenciada na Central de Autenticação",
+      "manageAccounts": "Gerenciar contas",
+      "editDisabled": "Gerenciada na Central de Autenticação; não precisa editar aqui.",
+      "managedHint": "Esta conta é gerenciada na Central de Autenticação e desaparece após ser removida."
+    }
   },
   "providerPreset": {
     "custom": "Configuração Personalizada",
@@ -2455,7 +2476,8 @@
       "xai": "Entrar com uma conta xAI",
       "google": "Entrar com uma conta Google",
       "qoder": "Entrar com uma conta Qoder",
-      "stepcode": "Entrar com uma conta StepFun Step Plan"
+      "stepcode": "Entrar com uma conta StepFun Step Plan",
+      "opencode": "Entrar com uma conta OpenCode"
     },
     "versionCount": "{{domain}} · {{n}} versões",
     "matchedVersion": "Corresponde a {{name}}",

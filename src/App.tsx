@@ -1368,6 +1368,9 @@ function App() {
       icon: provider.icon,
       iconColor: provider.iconColor,
     };
+    if (duplicatedProvider.meta) {
+      delete duplicatedProvider.meta.opencodeCredentialIntegration;
+    }
 
     if (
       activeApp === "opencode" ||
@@ -1824,6 +1827,7 @@ function App() {
             currentProviderId={currentProviderId}
             appId={activeApp}
             isLoading={isLoading}
+            onOpenAuthCenter={handleOpenAuthCenter}
             onSwitch={(provider) =>
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)

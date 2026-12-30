@@ -2407,7 +2407,28 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK 옵션",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "OpenCode 공식 로그인",
+      "help": "기기 코드로 OpenCode Console 계정에 로그인합니다(Zen 및 Go 지원). 자격 증명은 OpenCode 기본 저장소(v2는 opencode.db, v1은 auth.json)에 저장되며 여러 워크스페이스 관리 및 Go 사용량 확인이 가능합니다.",
+      "statusFailed": "OpenCode 계정 로그인 상태를 읽을 수 없습니다",
+      "empty": "로그인된 OpenCode 계정이 없습니다",
+      "expired": "로그인이 만료되었습니다. 다시 로그인하세요",
+      "expiredChip": "로그인 만료",
+      "noGoSubscription": "OpenCode Go 구독 없음",
+      "apiKeyActiveNotice": "OpenCode가 현재 API 키를 사용 중입니다. 계정 메뉴에서 전환하여 OAuth를 사용할 수 있습니다.",
+      "signedIn": "OpenCode 계정에 로그인했습니다",
+      "signInFailed": "OpenCode 계정 로그인에 실패했습니다",
+      "switched": "OpenCode 계정을 전환했습니다",
+      "switchFailed": "OpenCode 계정 전환에 실패했습니다",
+      "removeAccount": "계정 제거",
+      "removeConfirm": "OpenCode 계정 \"{{name}}\"을(를) 제거할까요? OpenCode의 해당 OAuth 로그인도 함께 제거됩니다.",
+      "removeFailed": "OpenCode 계정 제거에 실패했습니다",
+      "cardSubtitle": "공식 계정 · 인증 센터에서 관리",
+      "manageAccounts": "계정 관리",
+      "editDisabled": "인증 센터에서 관리되므로 여기서 편집할 필요가 없습니다.",
+      "managedHint": "이 계정은 인증 센터에서 관리되며 제거하면 이 카드도 자동으로 사라집니다."
+    }
   },
   "providerPreset": {
     "custom": "사용자 지정 설정",
@@ -2455,7 +2476,8 @@
       "xai": "xAI 계정으로 로그인",
       "google": "Google 계정으로 로그인",
       "qoder": "Qoder 계정으로 로그인",
-      "stepcode": "StepFun Step Plan 계정으로 로그인"
+      "stepcode": "StepFun Step Plan 계정으로 로그인",
+      "opencode": "OpenCode 계정으로 로그인"
     },
     "versionCount": "{{domain}} · {{n}}개 버전",
     "matchedVersion": "일치 항목: {{name}}",

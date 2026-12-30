@@ -33,6 +33,7 @@ const QUOTA_SERVICES = new Set([
   "copilot",
   "codex_oauth",
   "xai_oauth",
+  "opencode_oauth",
   "kimi_oauth",
   "agy_oauth",
   "codebuddy_oauth",

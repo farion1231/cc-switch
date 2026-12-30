@@ -485,6 +485,8 @@ export function loginAccountKey(
       return "xai";
     case "kimi":
       return "kimi";
+    case "opencode":
+      return "opencode";
     case "copilot":
       return "github";
     case "dsh":

@@ -1318,8 +1318,13 @@ pub async fn import_opencode_providers_from_live(
 }
 
 #[tauri::command]
-pub fn get_opencode_live_provider_ids() -> Result<Vec<String>, AppError> {
-    crate::opencode_config::get_providers().map(|providers| providers.keys().cloned().collect())
+pub async fn get_opencode_live_provider_ids(
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    run_db_task(&state, |state| {
+        crate::services::provider::get_opencode_live_provider_ids(state)
+    })
+    .await
 }
 
 /// OpenCode 顶层 `model`（`<provider>/<model>`）

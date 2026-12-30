@@ -358,4 +358,80 @@ describe("OpenCode built-in provider editing", () => {
       );
     },
   );
+
+  it("edits a credential-managed opencode-go card even when removed from live IDs", async () => {
+    server.use(
+      http.post("http://tauri.local/get_opencode_live_provider_ids", () =>
+        HttpResponse.json([]),
+      ),
+    );
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ProviderForm
+          appId="opencode"
+          providerId="opencode-go"
+          initialData={{
+            name: "OpenCode Go",
+            settingsConfig: { options: { apiKey: "cred-key" } },
+            meta: { opencodeCredentialIntegration: "opencode-go" },
+          }}
+          submitLabel="save-provider"
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("opencode-go")).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByDisplayValue("cred-key"), {
+      target: { value: "cred-key-edited" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual({
+      options: { apiKey: "cred-key-edited" },
+    });
+    expect(onSubmit.mock.calls[0][0].meta?.opencodeCredentialIntegration).toBe(
+      "opencode-go",
+    );
+  });
+
+  it("clears opencodeCredentialIntegration when renaming a credential-managed card", async () => {
+    server.use(
+      http.post("http://tauri.local/get_opencode_live_provider_ids", () =>
+        HttpResponse.json([]),
+      ),
+    );
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ProviderForm
+          appId="opencode"
+          providerId="opencode-go"
+          initialData={{
+            name: "OpenCode Go",
+            settingsConfig: {
+              npm: "@ai-sdk/openai-compatible",
+              options: { apiKey: "cred-key" },
+              models: { "glm-5.3": { name: "GLM 5.3" } },
+            },
+            meta: { opencodeCredentialIntegration: "opencode-go" },
+          }}
+          submitLabel="save-provider"
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const keyInput = await screen.findByDisplayValue("opencode-go");
+    await waitFor(() => expect(keyInput).toBeEnabled());
+    fireEvent.change(keyInput, { target: { value: "opencode-go-copy" } });
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(
+      onSubmit.mock.calls[0][0].meta?.opencodeCredentialIntegration,
+    ).toBeUndefined();
+  });
 });

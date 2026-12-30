@@ -381,10 +381,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           appId === "zcode"
         ) {
           // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
+          // OpenCode V2 原生配置使用 settings.{baseURL, apiKey}，opencode-go 可省略 baseURL。
           const options = (config as any).options || {};
+          const settings =
+            appId === "opencode" ? (config as any).settings || {} : {};
+          const fallbackBaseUrl =
+            appId === "opencode" && provider.id === "opencode-go"
+              ? "https://opencode.ai/inference/go/openai/v1"
+              : undefined;
           return {
-            apiKey: options.apiKey,
-            baseUrl: options.baseURL,
+            apiKey: options.apiKey || settings.apiKey,
+            baseUrl: options.baseURL || settings.baseURL || fallbackBaseUrl,
           };
         }
         return { apiKey: undefined, baseUrl: undefined };
@@ -782,9 +789,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey,
           isVolcengine ? script.accessKeyId : undefined,
           isVolcengine ? script.secretAccessKey : undefined,
-          isZhipuTeam ? script.codingPlanProvider : undefined,
+          script.codingPlanProvider,
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
+          !isZenMux ? appId : undefined,
+          !isZenMux ? provider.id : undefined,
         );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers

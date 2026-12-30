@@ -260,6 +260,10 @@ export interface ProviderMeta {
   liveConfigManaged?: boolean;
   // Source format is needed for package-less OpenCode built-in overrides.
   opencodeConfigFormat?: "v1" | "v2";
+  // OpenCode native credential-store integration ID ("opencode-go" | "opencode").
+  opencodeCredentialIntegration?: string;
+  // OpenCode v2 SQLite credential row ID bound to this provider card.
+  opencodeCredentialId?: string;
   // 供应商类型（用于识别 Copilot 等特殊供应商）
   providerType?: string;
   // GitHub Copilot 关联账号 ID（旧字段，保留兼容读取）

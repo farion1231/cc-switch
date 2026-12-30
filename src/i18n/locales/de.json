@@ -2407,7 +2407,28 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK-Optionen",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "oauth": {
+      "presetName": "Offizielle OpenCode-Anmeldung",
+      "help": "Melde dich per Gerätecode bei deinem OpenCode-Console-Konto an (Zen und Go). Zugangsdaten werden im nativen OpenCode-Speicher abgelegt (opencode.db in v2, auth.json in v1). Verwalte mehrere Workspaces und prüfe dein Go-Kontingent.",
+      "statusFailed": "OpenCode-Anmeldestatus konnte nicht gelesen werden",
+      "empty": "Nicht bei einem OpenCode-Konto angemeldet",
+      "expired": "Anmeldung abgelaufen. Bitte erneut anmelden",
+      "expiredChip": "Abgelaufen",
+      "noGoSubscription": "Kein OpenCode-Go-Abo",
+      "apiKeyActiveNotice": "OpenCode nutzt derzeit einen API-Schlüssel. Wähle im Kontomenü das Konto aus, um zu OAuth zu wechseln.",
+      "signedIn": "Bei OpenCode-Konto angemeldet",
+      "signInFailed": "OpenCode-Anmeldung fehlgeschlagen",
+      "switched": "OpenCode-Konto gewechselt",
+      "switchFailed": "OpenCode-Konto konnte nicht gewechselt werden",
+      "removeAccount": "Konto entfernen",
+      "removeConfirm": "OpenCode-Konto „{{name}}“ entfernen? Die zugehörige OAuth-Anmeldung in OpenCode wird ebenfalls entfernt.",
+      "removeFailed": "OpenCode-Konto konnte nicht entfernt werden",
+      "cardSubtitle": "Offizielles Konto · im Auth Center verwaltet",
+      "manageAccounts": "Konten verwalten",
+      "editDisabled": "Wird im Auth Center verwaltet; hier keine Bearbeitung nötig.",
+      "managedHint": "Dieses Konto wird im Auth Center verwaltet und verschwindet nach dem Entfernen automatisch."
+    }
   },
   "providerPreset": {
     "custom": "Eigene Konfiguration",
@@ -2455,7 +2476,8 @@
       "xai": "Mit einem xAI-Konto anmelden",
       "google": "Mit einem Google-Konto anmelden",
       "qoder": "Mit einem Qoder-Konto anmelden",
-      "stepcode": "Mit einem StepFun Step Plan-Konto anmelden"
+      "stepcode": "Mit einem StepFun Step Plan-Konto anmelden",
+      "opencode": "Mit OpenCode-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",

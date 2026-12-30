@@ -22,6 +22,7 @@ import { generateUUID } from "@/utils/uuid";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import { proxyKeys } from "@/lib/query/proxy";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { usageKeys } from "@/lib/query/usage";
@@ -147,14 +148,9 @@ export const useAddProviderMutation = (appId: AppId) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
-        await queryClient.invalidateQueries({
-          queryKey: ["omo", "current-provider-id"],
-        });
+        await refreshAdditiveLiveState(queryClient, "opencode");
         await queryClient.invalidateQueries({
           queryKey: ["omo", "provider-count"],
-        });
-        await queryClient.invalidateQueries({
-          queryKey: ["omo-slim", "current-provider-id"],
         });
         await queryClient.invalidateQueries({
           queryKey: ["omo-slim", "provider-count"],
@@ -297,6 +293,9 @@ export const useUpdateProviderMutation = (appId: AppId) => {
           queryKey: usageKeys.script(variables.originalId, appId),
         });
       }
+      if (appId === "opencode") {
+        await refreshAdditiveLiveState(queryClient, "opencode");
+      }
       if (appId === "openclaw") {
         await queryClient.invalidateQueries({
           queryKey: openclawKeys.health,
@@ -388,14 +387,9 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
-        await queryClient.invalidateQueries({
-          queryKey: ["omo", "current-provider-id"],
-        });
+        await refreshAdditiveLiveState(queryClient, "opencode");
         await queryClient.invalidateQueries({
           queryKey: ["omo", "provider-count"],
-        });
-        await queryClient.invalidateQueries({
-          queryKey: ["omo-slim", "current-provider-id"],
         });
         await queryClient.invalidateQueries({
           queryKey: ["omo-slim", "provider-count"],

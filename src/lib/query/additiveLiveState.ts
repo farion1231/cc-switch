@@ -23,6 +23,9 @@ export async function refreshAdditiveLiveState(
       }),
       queryClient.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
       queryClient.invalidateQueries({
+        queryKey: ["opencode-oauth-status"],
+      }),
+      queryClient.invalidateQueries({
         queryKey: ["omo", "current-provider-id"],
       }),
       queryClient.invalidateQueries({

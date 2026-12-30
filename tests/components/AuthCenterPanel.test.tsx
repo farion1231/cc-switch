@@ -51,6 +51,11 @@ vi.mock("@/components/providers/KimiAccountLogin", () => ({
     <div data-testid="kimi" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/OpencodeAccount", () => ({
+  OpencodeAccountLogin: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="opencode" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
   WorkBuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="workbuddy" data-help-side={helpSide} />
@@ -193,7 +198,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|grokbuild-desktop|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
+  /^(claude|copilot|codex|xai|grokbuild-desktop|opencode|kimi|dsh|agy|workbuddy|codebuddy|qoder|stepcode)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -225,6 +230,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "codex",
       "xai",
       "grokbuild-desktop",
+      "opencode",
       "kimi",
       "dsh",
       "agy",
@@ -255,6 +261,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "codex",
       "xai",
       "grokbuild-desktop",
+      "opencode",
       "kimi",
       "dsh",
       "codebuddy",
@@ -278,6 +285,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     // Copilot CLI 还显示着：Copilot 卡留下，排到 Copilot CLI 的位置；
     // ChatGPT、xAI（含 Grok Build）、Claude 官方、Kimi 的应用全藏了
     expect(cardOrder()).toEqual([
+      "opencode",
       "dsh",
       "agy",
       "copilot",
@@ -300,6 +308,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     expect(cardOrder()).toEqual([
       "xai",
       "grokbuild-desktop",
+      "opencode",
       "kimi",
       "dsh",
       "agy",
@@ -337,6 +346,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["codex", "bottom"],
       ["xai", "bottom"],
       ["grokbuild-desktop", "bottom"],
+      ["opencode", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],

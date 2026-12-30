@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { subscriptionApi } from "@/lib/api/subscription";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
+import { opencodeOAuthApi } from "@/lib/api/opencodeOAuth";
 import { authApi } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
 import type { ProviderMeta } from "@/types";
@@ -733,6 +734,52 @@ export function useKimiAccountQuota(
   });
 
   return useQuotaKeepLastGood(query, accountId, policy);
+}
+
+/**
+ * OpenCode 官方账号的 Go 额度（按授权中心账号 ID）。
+ * 令牌快过期时后端会刷新；授权中心行和 OpenCode 供应商页卡片共用同一份缓存。
+ */
+export function useOpencodeAccountQuota(
+  accountId: string | null | undefined,
+  options: UseCodexOauthQuotaOptions = {},
+) {
+  const {
+    enabled = true,
+    autoQuery = false,
+    autoQueryIntervalMinutes = 5,
+  } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
+  const queryClient = useQueryClient();
+  const normalizedId = accountId ?? "";
+  const query = useQuery({
+    queryKey: ["opencode_oauth", "quota", normalizedId],
+    queryFn: async () => {
+      const quota = await opencodeOAuthApi.quota(normalizedId);
+      if (quota.credentialStatus === "expired") {
+        const cached = queryClient.getQueryData<{
+          accounts?: Array<{ id: string; authenticated: boolean }>;
+        }>(["opencode-oauth-status"]);
+        if (
+          cached?.accounts?.some(
+            (item) => item.id === normalizedId && item.authenticated,
+          )
+        ) {
+          void queryClient.invalidateQueries({
+            queryKey: ["opencode-oauth-status"],
+          });
+        }
+      }
+      return quota;
+    },
+    enabled: autoAllowed && enabled && Boolean(normalizedId),
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    staleTime: REFETCH_INTERVAL,
+    retry: 1,
+  });
+
+  return useQuotaKeepLastGood(query, normalizedId, policy);
 }
 
 let codebuddyForceRefreshEpoch = 0;

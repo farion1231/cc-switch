@@ -55,6 +55,7 @@ import {
   useCodebuddyAccountQuota,
   useClaudeAccountQuota,
   useKimiAccountQuota,
+  useOpencodeAccountQuota,
   useXaiOauthQuotaByAccountId,
 } from "@/lib/query/subscription";
 import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
@@ -511,6 +512,46 @@ export function KimiAccountQuota({
       state={
         !state && quota?.success
           ? { kind: "note", text: t("kimi.oauth.noSubscription") }
+          : state
+      }
+      queriedAt={quota?.queriedAt ?? null}
+      loading={loading}
+      onRefresh={() => void refetch()}
+      idle={manualIdle}
+    />
+  );
+}
+
+/** OpenCode 官方账号的 Go 额度（opencode_oauth_quota(accountId)） */
+export function OpencodeAccountQuota({
+  accountId,
+  login,
+}: {
+  accountId: string;
+  login: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const display = useQuotaDisplay();
+  const {
+    data: quota,
+    isFetching: loading,
+    refetch,
+    manualIdle,
+  } = useOpencodeAccountQuota(accountId, { enabled: true, autoQuery: false });
+  const state = subscriptionQuotaState(
+    t,
+    quota,
+    loading,
+    i18n.language,
+    display,
+  );
+  return (
+    <AccountQuotaColumn
+      login={login}
+      // 没订阅 OpenCode Go 的工作区（纯 Zen 按量）返回 success:true, tiers:[]
+      state={
+        !state && quota?.success
+          ? { kind: "note", text: t("opencode.oauth.noGoSubscription") }
           : state
       }
       queriedAt={quota?.queriedAt ?? null}
