@@ -190,7 +190,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     if provider_id == "zcode" {
         return zcode::load_messages(source_path);
     }
-    // Grok Build 2.0 的会话源形如 `grokbuild-sqlite:<db>#<sessionId>`，读会话目录下的 session.sqlite
+    // Grok Build 2.x 的会话源形如 `grokbuild-sqlite:<db>#<sessionId>`，读会话目录下的 session.sqlite
     if provider_id == "grokbuild" && grokbuild_host::is_host_source(source_path) {
         return grokbuild_host::load_messages(source_path);
     }

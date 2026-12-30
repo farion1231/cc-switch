@@ -124,7 +124,7 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
             }
             SourceLocation::Sqlite { db, session_id }
         }
-        // Grok Build 2.0（agent-host）会话：每个会话目录一个 session.sqlite
+        // Grok Build 2.x（agent-host）会话：每个会话目录一个 session.sqlite
         "grokbuild" if grokbuild_host::is_host_source(source_path) => {
             let (db, session_id, _) = grokbuild_host::validate_host_source(source_path)?;
             SourceLocation::Sqlite { db, session_id }
@@ -482,7 +482,7 @@ fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
         "zcode" => (&["part", "message"], &["data"]),
         // id 是 seq；event_json 为空时正文在 event_zstd 里
         "openclaw" => (&["transcript_events"], &["event_json"]),
-        // Grok Build 2.0：消息 blob 表，id 为 `agentKv:blob:<sha256>`，整列 JSON
+        // Grok Build 2.x：消息 blob 表，id 为 `agentKv:blob:<sha256>`，整列 JSON
         "grokbuild" => (&["cursorDiskKV"], &["value"]),
         _ => (&[], &[]),
     };
@@ -515,7 +515,7 @@ fn read_sqlite_cell(
             .ok_or_else(|| NOT_TEXT.to_string());
     }
     let conn = if provider_id == "grokbuild" {
-        // 2.0 会话库是 WAL 模式，非活跃会话没有 `-shm`，需与正文解析同一套只读回退
+        // 2.x 会话库是 WAL 模式，非活跃会话没有 `-shm`，需与正文解析同一套只读回退
         grokbuild_host::open_host_db(db)?
     } else {
         Connection::open_with_flags(
@@ -531,7 +531,7 @@ fn read_sqlite_cell(
     let select = format!("SELECT length(CAST({column} AS BLOB)), {column} FROM {table}");
     let read_row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
     let (size, cell): (Option<i64>, rusqlite::types::Value) = if provider_id == "grokbuild" {
-        // 2.0 每个会话一个库，库本身即限定本会话；只允许 blob key 且没有 session_id 列
+        // 2.x 每个会话一个库，库本身即限定本会话；只允许 blob key 且没有 session_id 列
         if !grokbuild_host::valid_blob_key(id) {
             return Err(STALE.to_string());
         }
@@ -1019,7 +1019,7 @@ mod tests {
         }
     }
 
-    /// Grok Build 2.0：source 校验走 `grokbuild-sqlite:`，大输出按 blob key 回取全文，
+    /// Grok Build 2.x：source 校验走 `grokbuild-sqlite:`，大输出按 blob key 回取全文，
     /// 非法 key / 列被拒；旧版 summary.json 路径源仍按文件源校验
     #[test]
     #[serial_test::serial]

@@ -1163,7 +1163,7 @@ export function SessionManagerPage({
             ? undefined
             : t("sessionManager.emptyAppHint", {
                 defaultValue: "CC Switch 读取 {{path}} 下的会话数据",
-                path: SESSION_SOURCE_PATHS[appFilter][0],
+                path: SESSION_SOURCE_PATHS[appFilter].join(" / "),
               })
         }
         action={t("common.refresh", { defaultValue: "刷新" })}

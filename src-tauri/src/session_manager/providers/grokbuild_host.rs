@@ -1,4 +1,4 @@
-//! Grok Build 2.0（agent-host）会话存储：`~/.grok/agent-host{,-daemon}/sessions/<id>/`。
+//! Grok Build 2.x（agent-host）会话存储：`~/.grok/agent-host{,-daemon}/sessions/<id>/`。
 //!
 //! 与 1.x 的 `sessions/<enc-cwd>/<id>/{summary.json,chat_history.jsonl}` 并存：
 //! - 元数据来自 `<会话目录>/meta.json`（空会话以空 blob hash 标记，归档会话按 Kimi 等来源的
@@ -14,7 +14,7 @@
 //!     hash，区间内每一行是 `cursorDiskKV` 的 `agentHost:prompt:<12 位补零 seq>`，
 //!     值为 32 字节原始 hash；`archives` 行指向的压缩历史同样排在活跃窗口之前
 //! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
-//! - 删除：仅 2.0 CLI（`agent-host`）可在 CC Switch 中删除，删除前检查 `active_sessions.json`
+//! - 删除：仅 2.x CLI（`agent-host`）可在 CC Switch 中删除，删除前检查 `active_sessions.json`
 //!   与 `session-writers/<id>.lock`，并级联删除子代理会话目录；桌面版（`agent-host-daemon`）
 //!   仍拒绝第三方删除，提示在 Grok Build 中删除
 //! - 工具结果失败判定优先看消息级 `providerOptions.cursor.highLevelToolCallResult.isError`，
@@ -48,7 +48,7 @@ use super::utils::{
 
 const HOST_SOURCE_PREFIX: &str = "grokbuild-sqlite:";
 
-/// 2.0 存储根目录类型：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
+/// 2.x 存储根目录类型：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HostRootKind {
     Cli,
@@ -100,7 +100,7 @@ const SYNTHETIC_USER_PREFIXES: [&str; 3] = [
     "<system_notification>",
     "<conversation_summary>",
 ];
-/// 2.0 用户消息里的注入包装前缀：不含 `<user_query>` 时整条按注入内容保留、默认隐藏。
+/// 2.x 用户消息里的注入包装前缀：不含 `<user_query>` 时整条按注入内容保留、默认隐藏。
 const INJECTED_USER_PREFIXES: [&str; 8] = [
     "<user_info>",
     "<system_reminder>",
@@ -167,8 +167,8 @@ struct HostMeta {
     latest_root_blob_id_hex: Option<String>,
 }
 
-/// 2.0 会话根目录（`<grok config>/agent-host{,-daemon}/sessions`）。
-/// 与 1.x 的 `session_roots()` 分开，避免 1.x 用量收集器扫到 2.0 目录。
+/// 2.x 会话根目录（`<grok config>/agent-host{,-daemon}/sessions`）。
+/// 与 1.x 的 `session_roots()` 分开，避免 1.x 用量收集器扫到 2.x 目录。
 fn host_session_roots() -> Vec<(PathBuf, HostRootKind)> {
     let config_dir = crate::grok_config::get_grok_config_dir();
     HOST_STORAGE_ROOTS
@@ -193,16 +193,16 @@ pub(crate) fn host_source(db: &Path, session_id: &str) -> String {
     format!("{HOST_SOURCE_PREFIX}{}#{session_id}", db.display())
 }
 
-/// 校验 2.0 会话源：必须是 `session.sqlite`，目录名等于会话 ID，`sessions` 目录位于
-/// 某个 2.0 存储根内（规范化后比较，解析符号链接）。
+/// 校验 2.x 会话源：必须是 `session.sqlite`，目录名等于会话 ID，`sessions` 目录位于
+/// 某个 2.x 存储根内（规范化后比较，解析符号链接）。
 pub(crate) fn validate_host_source(
     source: &str,
 ) -> Result<(PathBuf, String, HostRootKind), String> {
     let (db, session_id) = parse_host_source(source)
-        .ok_or_else(|| format!("Invalid Grok Build 2.0 session source: {source}"))?;
+        .ok_or_else(|| format!("Invalid Grok Build 2.x session source: {source}"))?;
     let db = crate::session_manager::canonicalize_existing_path(&db, "session database")?;
     let invalid = |what: &str, path: &Path| -> String {
-        format!("Unexpected Grok Build 2.0 {what}: {}", path.display())
+        format!("Unexpected Grok Build 2.x {what}: {}", path.display())
     };
     if db.file_name().and_then(|name| name.to_str()) != Some("session.sqlite") {
         return Err(invalid("session database", &db));
@@ -212,7 +212,7 @@ pub(crate) fn validate_host_source(
         .ok_or_else(|| invalid("session database", &db))?;
     if session_dir.file_name().and_then(|name| name.to_str()) != Some(session_id.as_str()) {
         return Err(format!(
-            "Grok Build 2.0 session directory does not match session ID: {}",
+            "Grok Build 2.x session directory does not match session ID: {}",
             session_dir.display()
         ));
     }
@@ -233,10 +233,10 @@ pub(crate) fn validate_host_source(
         }
     }
     if !saw_existing_root {
-        return Err("Grok Build 2.0 session root not found".to_string());
+        return Err("Grok Build 2.x session root not found".to_string());
     }
     Err(format!(
-        "Grok Build 2.0 session source is outside the session roots: {}",
+        "Grok Build 2.x session source is outside the session roots: {}",
         db.display()
     ))
 }
@@ -269,7 +269,7 @@ fn probe_host_db(conn: Connection) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// 只读打开 2.0 会话数据库；无 `-shm` 的 WAL 库在只读打开失败且不存在非空 `-wal`
+/// 只读打开 2.x 会话数据库；无 `-shm` 的 WAL 库在只读打开失败且不存在非空 `-wal`
 /// 时回退 `immutable=1`（模仿 `providers/agy.rs` 的 `open_db`）。
 pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -282,10 +282,10 @@ pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
                 err.code,
                 rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::ReadOnly
             ) => {}
-        Err(error) => return Err(format!("无法打开 Grok Build 2.0 会话数据库: {error}")),
+        Err(error) => return Err(format!("无法打开 Grok Build 2.x 会话数据库: {error}")),
     }
     if has_nonempty_wal(path) {
-        return Err("Grok Build 2.0 会话正在写入，请稍后重试".to_string());
+        return Err("Grok Build 2.x 会话正在写入，请稍后重试".to_string());
     }
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -298,7 +298,7 @@ pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
     uri.set_query(Some("immutable=1"));
     Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
         .and_then(probe_host_db)
-        .map_err(|error| format!("无法打开 Grok Build 2.0 会话数据库: {error}"))
+        .map_err(|error| format!("无法打开 Grok Build 2.x 会话数据库: {error}"))
 }
 
 // ─── 列表扫描 ─────────────────────────────────────────────────────────────
@@ -350,7 +350,7 @@ fn parse_session_dir(
         Err(error) => {
             status.incomplete = true;
             log::debug!(
-                "Grok Build 2.0 会话元数据解析失败 {}: {error}",
+                "Grok Build 2.x 会话元数据解析失败 {}: {error}",
                 meta_path.display()
             );
             return None;
@@ -364,7 +364,7 @@ fn parse_session_dir(
         .unwrap_or(dir_name);
     if session_id != dir_name {
         log::debug!(
-            "Grok Build 2.0 会话目录名与元数据不一致，跳过: {} != {}",
+            "Grok Build 2.x 会话目录名与元数据不一致，跳过: {} != {}",
             dir_name,
             session_id
         );
@@ -465,7 +465,7 @@ fn hidden_subagent_ids(sessions_root: &Path) -> HashSet<String> {
                 }));
             }
             Err(error) => {
-                log::debug!("读取 Grok Build 2.0 子代理注册表失败，改用 transcript 兜底: {error}");
+                log::debug!("读取 Grok Build 2.x 子代理注册表失败，改用 transcript 兜底: {error}");
             }
         }
     }
@@ -504,7 +504,7 @@ fn collect_subagent_transcripts(dir: &Path, ids: &mut HashSet<String>, depth: us
 
 // ─── 删除 ─────────────────────────────────────────────────────────────────
 
-/// 删除 2.0 CLI（`agent-host`）会话目录，并级联删除关联子代理会话目录。
+/// 删除 2.x CLI（`agent-host`）会话目录，并级联删除关联子代理会话目录。
 /// 桌面版（`agent-host-daemon`）仍拒绝第三方删除，提示在 Grok Build 中删除。
 ///
 /// 删除任何文件前完成全部预检：meta 会话 ID、`active_sessions.json`、
@@ -513,7 +513,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
     let (db, ref_session_id, kind) = validate_host_source(source)?;
     if ref_session_id != session_id {
         return Err(format!(
-            "Grok Build 2.0 session ID mismatch: expected {session_id}, found {ref_session_id}"
+            "Grok Build 2.x session ID mismatch: expected {session_id}, found {ref_session_id}"
         ));
     }
     if !kind.deletable() {
@@ -524,13 +524,13 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
     }
     let session_dir = db
         .parent()
-        .ok_or_else(|| format!("Invalid Grok Build 2.0 session database: {}", db.display()))?;
+        .ok_or_else(|| format!("Invalid Grok Build 2.x session database: {}", db.display()))?;
     let sessions_dir = session_dir
         .parent()
-        .ok_or_else(|| format!("Invalid Grok Build 2.0 session location: {}", db.display()))?;
+        .ok_or_else(|| format!("Invalid Grok Build 2.x session location: {}", db.display()))?;
     let storage = sessions_dir
         .parent()
-        .ok_or_else(|| format!("Invalid Grok Build 2.0 session storage: {}", db.display()))?;
+        .ok_or_else(|| format!("Invalid Grok Build 2.x session storage: {}", db.display()))?;
 
     validate_host_meta_session_id(session_dir, session_id)?;
 
@@ -546,7 +546,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
             let children = subagent_entry_ids(storage, &parent_id)?;
             if !children.is_empty() {
                 return Err(
-                    "Grok Build 2.0 subagent session chain is too deep to delete safely".into(),
+                    "Grok Build 2.x subagent session chain is too deep to delete safely".into(),
                 );
             }
             continue;
@@ -555,7 +555,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
         for child_id in children {
             if !is_safe_session_id(&child_id) {
                 return Err(format!(
-                    "Refusing to delete Grok Build 2.0 subagent session with invalid ID: {child_id}"
+                    "Refusing to delete Grok Build 2.x subagent session with invalid ID: {child_id}"
                 ));
             }
             if !seen.insert(child_id.clone()) {
@@ -567,7 +567,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     return Err(format!(
-                        "Cannot inspect Grok Build 2.0 subagent session {}: {error}",
+                        "Cannot inspect Grok Build 2.x subagent session {}: {error}",
                         child_dir.display()
                     ));
                 }
@@ -575,7 +575,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
             // 符号链接不跟随、不删除；它不是本模块管理的会话目录。
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 log::warn!(
-                    "Skipping Grok Build 2.0 subagent session path that is not a regular directory: {}",
+                    "Skipping Grok Build 2.x subagent session path that is not a regular directory: {}",
                     child_dir.display()
                 );
                 continue;
@@ -587,7 +587,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
     // 活跃会话与 writer 锁必须在删除前全部检查；锁句柄保留到目录删除完成。
     let mut writer_locks = Vec::new();
     for (id, dir, _) in &targets {
-        if active_sessions_contains(dir, id) {
+        if active_sessions_contains(dir, id)? {
             return Err(
                 "This session is open in Grok Build. Close it there before deleting".into(),
             );
@@ -600,12 +600,12 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
     for (id, dir, _) in targets.iter().rev() {
         fs::remove_dir_all(dir).map_err(|error| {
             format!(
-                "Failed to delete Grok Build 2.0 session directory {}: {error}",
+                "Failed to delete Grok Build 2.x session directory {}: {error}",
                 dir.display()
             )
         })?;
         log::debug!(
-            "Deleted Grok Build 2.0 session directory {id}: {}",
+            "Deleted Grok Build 2.x session directory {id}: {}",
             dir.display()
         );
     }
@@ -619,7 +619,7 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 log::debug!(
-                    "Failed to remove Grok Build 2.0 session writer lock {}: {error}",
+                    "Failed to remove Grok Build 2.x session writer lock {}: {error}",
                     lock_path.display()
                 );
             }
@@ -635,13 +635,13 @@ fn validate_host_meta_session_id(session_dir: &Path, session_id: &str) -> Result
     }
     let raw = fs::read_to_string(&meta_path).map_err(|error| {
         format!(
-            "Failed to read Grok Build 2.0 session metadata {}: {error}",
+            "Failed to read Grok Build 2.x session metadata {}: {error}",
             meta_path.display()
         )
     })?;
     let meta: HostMeta = serde_json::from_str(&raw).map_err(|error| {
         format!(
-            "Failed to parse Grok Build 2.0 session metadata {}: {error}",
+            "Failed to parse Grok Build 2.x session metadata {}: {error}",
             meta_path.display()
         )
     })?;
@@ -653,7 +653,7 @@ fn validate_host_meta_session_id(session_dir: &Path, session_id: &str) -> Result
     {
         if recorded != session_id {
             return Err(format!(
-                "Grok Build 2.0 session ID mismatch: expected {session_id}, found {recorded}"
+                "Grok Build 2.x session ID mismatch: expected {session_id}, found {recorded}"
             ));
         }
     }
@@ -677,7 +677,7 @@ fn subagent_entry_ids(storage: &Path, parent_id: &str) -> Result<Vec<String>, St
     if data.is_file() {
         let conn = open_host_db(&data).map_err(|error| {
             format!(
-                "Cannot verify Grok Build 2.0 subagent sessions via {}: {error}",
+                "Cannot verify Grok Build 2.x subagent sessions via {}: {error}",
                 data.display()
             )
         })?;
@@ -692,7 +692,7 @@ fn subagent_entry_ids(storage: &Path, parent_id: &str) -> Result<Vec<String>, St
             })
             .map_err(|error| {
                 format!(
-                    "Cannot read Grok Build 2.0 subagent registry {}: {error}",
+                    "Cannot read Grok Build 2.x subagent registry {}: {error}",
                     data.display()
                 )
             })?;
@@ -701,13 +701,13 @@ fn subagent_entry_ids(storage: &Path, parent_id: &str) -> Result<Vec<String>, St
                 continue;
             }
             let text = sql_value_text(value).ok_or_else(|| {
-                format!("Invalid Grok Build 2.0 subagent registry value for {key}")
+                format!("Invalid Grok Build 2.x subagent registry value for {key}")
             })?;
             let value: Value = serde_json::from_str(text.trim()).map_err(|error| {
-                format!("Invalid Grok Build 2.0 subagent registry JSON for {key}: {error}")
+                format!("Invalid Grok Build 2.x subagent registry JSON for {key}: {error}")
             })?;
             let child = value.as_str().ok_or_else(|| {
-                format!("Invalid Grok Build 2.0 subagent registry entry for {key}")
+                format!("Invalid Grok Build 2.x subagent registry entry for {key}")
             })?;
             if !child.is_empty() && !ids.iter().any(|id| id == child) {
                 ids.push(child.to_string());
@@ -793,26 +793,44 @@ fn lock_session_writer(storage: &Path, session_id: &str) -> Result<Option<fs::Fi
     }
 }
 
-fn active_sessions_contains(session_dir: &Path, session_id: &str) -> bool {
+fn active_sessions_contains(session_dir: &Path, session_id: &str) -> Result<bool, String> {
     let config_path = crate::grok_config::get_grok_config_dir().join("active_sessions.json");
     let storage_path = session_dir
         .parent()
         .and_then(Path::parent)
         .map(|storage| storage.join("active_sessions.json"));
-    storage_path
-        .into_iter()
-        .chain(std::iter::once(config_path))
-        .any(|path| path.is_file() && active_sessions_file_contains(&path, session_id))
+    for path in storage_path.into_iter().chain(std::iter::once(config_path)) {
+        if active_sessions_file_contains(&path, session_id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn active_sessions_file_contains(path: &Path, session_id: &str) -> bool {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return false;
+fn active_sessions_file_contains(path: &Path, session_id: &str) -> Result<bool, String> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Cannot check whether Grok Build is using this session ({}): {error}",
+                path.display()
+            ));
+        }
     };
-    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
-        return false;
+    let value: Value = serde_json::from_str(&raw).map_err(|error| {
+        format!(
+            "Cannot check whether Grok Build is using this session ({}): {error}",
+            path.display()
+        )
+    })?;
+    let Value::Array(entries) = value else {
+        return Err(format!(
+            "Cannot check whether Grok Build is using this session ({}): expected a JSON array",
+            path.display()
+        ));
     };
-    entries.iter().any(|entry| match entry {
+    Ok(entries.iter().any(|entry| match entry {
         Value::String(id) => id == session_id,
         Value::Object(map) => map
             .get("session_id")
@@ -820,7 +838,7 @@ fn active_sessions_file_contains(path: &Path, session_id: &str) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|id| id == session_id),
         _ => false,
-    })
+    }))
 }
 
 // ─── 正文解析 ─────────────────────────────────────────────────────────────
@@ -839,7 +857,7 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
         None | Some(Value::Null) => 1,
         Some(value) => value
             .as_u64()
-            .ok_or_else(|| format!("Invalid Grok Build 2.0 session manifest version: {value}"))?,
+            .ok_or_else(|| format!("Invalid Grok Build 2.x session manifest version: {value}"))?,
     };
     let Some(root_hex) = manifest_root_hex(&manifest) else {
         return Ok(Vec::new());
@@ -848,16 +866,16 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
         return Ok(Vec::new());
     }
     if !is_valid_blob_hex(&root_hex) {
-        return Err(format!("Invalid Grok Build 2.0 root blob id: {root_hex}"));
+        return Err(format!("Invalid Grok Build 2.x root blob id: {root_hex}"));
     }
     let root_bytes = read_blob(conn, &root_hex)?
-        .ok_or_else(|| "Grok Build 2.0 会话根 blob 不存在".to_string())?;
+        .ok_or_else(|| "Grok Build 2.x 会话根 blob 不存在".to_string())?;
 
     let mut messages = Vec::new();
     let message_hexes = match manifest_version {
         1 => {
             let root = ConversationRoot::decode(root_bytes.as_slice()).map_err(|error| {
-                format!("Failed to parse Grok Build 2.0 session root blob: {error}")
+                format!("Failed to parse Grok Build 2.x session root blob: {error}")
             })?;
             let ConversationRoot {
                 message_blobs,
@@ -890,7 +908,7 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
                         let hex = hex.trim().to_ascii_lowercase();
                         if !is_valid_blob_hex(&hex) {
                             return Err(format!(
-                                "Invalid Grok Build 2.0 linear root prompt blob id: {hex}"
+                                "Invalid Grok Build 2.x linear root prompt blob id: {hex}"
                             ));
                         }
                         hexes.push(hex);
@@ -908,18 +926,18 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
         }
         other => {
             return Err(format!(
-                "Unsupported Grok Build 2.0 session manifest version: {other}"
+                "Unsupported Grok Build 2.x session manifest version: {other}"
             ));
         }
     };
 
     for hex in &message_hexes {
         let Some(bytes) = read_blob(conn, hex)? else {
-            log::debug!("Grok Build 2.0 会话缺少消息 blob: {hex}");
+            log::debug!("Grok Build 2.x 会话缺少消息 blob: {hex}");
             continue;
         };
         let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-            log::debug!("Grok Build 2.0 消息 blob 不是有效 JSON: {hex}");
+            log::debug!("Grok Build 2.x 消息 blob 不是有效 JSON: {hex}");
             continue;
         };
         messages.extend(message_from_blob(&value, hex));
@@ -932,31 +950,31 @@ fn load_messages_from_conn(conn: &Connection) -> Result<Vec<SessionMessage>, Str
 /// 只解析 JSON 头，头部之后的 scalars 不参与消息顺序。
 fn parse_linear_root(bytes: &[u8]) -> Result<LinearRootHeader, String> {
     if bytes.len() < ROOT_HEADER_LENGTH_BYTES {
-        return Err("Grok Build 2.0 session root blob is too short to hold a header".to_string());
+        return Err("Grok Build 2.x session root blob is too short to hold a header".to_string());
     }
     let header_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
     let header_end = ROOT_HEADER_LENGTH_BYTES
         .checked_add(header_len)
         .filter(|end| *end <= bytes.len())
-        .ok_or_else(|| "Grok Build 2.0 session root header overruns the blob".to_string())?;
+        .ok_or_else(|| "Grok Build 2.x session root header overruns the blob".to_string())?;
     let header: LinearRootHeader =
         serde_json::from_slice(&bytes[ROOT_HEADER_LENGTH_BYTES..header_end])
-            .map_err(|error| format!("Grok Build 2.0 session root header is invalid: {error}"))?;
+            .map_err(|error| format!("Grok Build 2.x session root header is invalid: {error}"))?;
     if header.version != LINEAR_ROOT_VERSION {
         return Err(format!(
-            "Unsupported Grok Build 2.0 session root version: {}",
+            "Unsupported Grok Build 2.x session root version: {}",
             header.version
         ));
     }
     if header.body[0] > header.body[1] {
         return Err(format!(
-            "Invalid Grok Build 2.0 session root body range: [{}, {})",
+            "Invalid Grok Build 2.x session root body range: [{}, {})",
             header.body[0], header.body[1]
         ));
     }
     if header.archives[0] > header.archives[1] {
         return Err(format!(
-            "Invalid Grok Build 2.0 session root archives range: [{}, {})",
+            "Invalid Grok Build 2.x session root archives range: [{}, {})",
             header.archives[0], header.archives[1]
         ));
     }
@@ -966,7 +984,7 @@ fn parse_linear_root(bytes: &[u8]) -> Result<LinearRootHeader, String> {
 fn linear_range_within_limit(range: [u32; 2], label: &str) -> Result<(), String> {
     if range[1].saturating_sub(range[0]) > MAX_LINEAR_LIST_ROWS {
         return Err(format!(
-            "Invalid Grok Build 2.0 session root {label} range: [{}, {})",
+            "Invalid Grok Build 2.x session root {label} range: [{}, {})",
             range[0], range[1]
         ));
     }
@@ -981,12 +999,12 @@ fn linear_body_hexes(conn: &Connection, body: [u32; 2]) -> Result<Vec<String>, S
     for seq in body[0]..body[1] {
         let key = format!("{PROMPT_ROW_PREFIX}{seq:012}");
         let Some(value) = query_cell(conn, "cursorDiskKV", &key)? else {
-            log::debug!("Grok Build 2.0 线性会话缺少消息行: {key}");
+            log::debug!("Grok Build 2.x 线性会话缺少消息行: {key}");
             continue;
         };
         match blob_id_hex(value) {
             Some(hex) => hexes.push(hex),
-            None => log::debug!("Grok Build 2.0 线性会话消息行不是 32 字节 blob id: {key}"),
+            None => log::debug!("Grok Build 2.x 线性会话消息行不是 32 字节 blob id: {key}"),
         }
     }
     Ok(hexes)
@@ -1000,12 +1018,12 @@ fn linear_archive_ids(conn: &Connection, archives: [u32; 2]) -> Result<Vec<Vec<u
     for seq in archives[0]..archives[1] {
         let key = format!("{ARCHIVES_ROW_PREFIX}{seq:012}");
         let Some(value) = query_cell(conn, "cursorDiskKV", &key)? else {
-            log::debug!("Grok Build 2.0 线性会话缺少归档行: {key}");
+            log::debug!("Grok Build 2.x 线性会话缺少归档行: {key}");
             continue;
         };
         match archive_id_from_row(value) {
             Some(id) => ids.push(id),
-            None => log::debug!("Grok Build 2.0 线性会话归档行格式无效: {key}"),
+            None => log::debug!("Grok Build 2.x 线性会话归档行格式无效: {key}"),
         }
     }
     Ok(ids)
@@ -1049,18 +1067,18 @@ fn push_summary_archive_hexes(
 ) -> Result<(), String> {
     if archive_ref.len() != BLOB_ID_BYTES {
         log::debug!(
-            "Grok Build 2.0 会话归档引用不是 32 字节 blob id: {} bytes",
+            "Grok Build 2.x 会话归档引用不是 32 字节 blob id: {} bytes",
             archive_ref.len()
         );
         return Ok(());
     }
     let archive_hex = hex_encode(archive_ref);
     let Some(bytes) = read_blob(conn, &archive_hex)? else {
-        log::debug!("Grok Build 2.0 会话缺少归档 blob: {archive_hex}");
+        log::debug!("Grok Build 2.x 会话缺少归档 blob: {archive_hex}");
         return Ok(());
     };
     let Ok(archive) = ConversationSummaryArchive::decode(bytes.as_slice()) else {
-        log::debug!("Grok Build 2.0 会话归档 blob 解码失败: {archive_hex}");
+        log::debug!("Grok Build 2.x 会话归档 blob 解码失败: {archive_hex}");
         return Ok(());
     };
     out.extend(
@@ -1109,7 +1127,7 @@ fn query_cell(conn: &Connection, table: &str, key: &str) -> Result<Option<SqlVal
             |row| row.get(0),
         )
         .optional()
-        .map_err(|error| format!("Failed to read Grok Build 2.0 session database: {error}"))?;
+        .map_err(|error| format!("Failed to read Grok Build 2.x session database: {error}"))?;
     Ok(value)
 }
 
@@ -1119,7 +1137,7 @@ fn read_manifest(conn: &Connection) -> Result<Option<Value>, String> {
     };
     serde_json::from_str(&text)
         .map(Some)
-        .map_err(|error| format!("Failed to parse Grok Build 2.0 session manifest: {error}"))
+        .map_err(|error| format!("Failed to parse Grok Build 2.x session manifest: {error}"))
 }
 
 fn read_blob(conn: &Connection, hex: &str) -> Result<Option<Vec<u8>>, String> {
@@ -1192,7 +1210,7 @@ fn message_from_blob(value: &Value, blob_hex: &str) -> Option<SessionMessage> {
         }
         "assistant" => assistant_message(content, id, blob_hex),
         "tool" => {
-            // 真实 Grok Build 2.0 把失败标记放在消息级 highLevelToolCallResult.isError；
+            // 真实 Grok Build 2.x 把失败标记放在消息级 highLevelToolCallResult.isError；
             // tool-result part 级 isError 作为兼容路径一并读取。
             let message_error = tool_message_is_error(value);
             tool_message(content, id, blob_hex, message_error)
@@ -1437,7 +1455,7 @@ pub(crate) mod test_support {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    /// 写入一个 2.0 会话目录：meta.json + session.sqlite（manifest、消息 blob、protobuf root）。
+    /// 写入一个 2.x 会话目录：meta.json + session.sqlite（manifest、消息 blob、protobuf root）。
     /// `storage` 例如 `<home>/.grok/agent-host`。返回 `session.sqlite` 的路径。
     pub(crate) fn write_host_session(
         storage: &Path,
@@ -2576,7 +2594,7 @@ mod tests {
                         { "type": "tool-result", "toolCallId": "c3", "toolName": "Read", "result": "ok", "isError": false }
                     ]
                 }),
-                // 真实 Grok Build 2.0 形状：失败标记在消息级 providerOptions，tool-result part 无 isError
+                // 真实 Grok Build 2.x 形状：失败标记在消息级 providerOptions，tool-result part 无 isError
                 json!({
                     "role": "tool",
                     "id": "msg-hl-error",
@@ -2738,7 +2756,7 @@ mod tests {
         .unwrap();
         let err = load_messages(&source).unwrap_err();
         assert!(
-            err.contains("Unsupported Grok Build 2.0 session manifest version: 3"),
+            err.contains("Unsupported Grok Build 2.x session manifest version: 3"),
             "{err}"
         );
     }
@@ -2823,7 +2841,7 @@ mod tests {
 
         assert!(
             crate::session_manager::delete_session("grokbuild", "s-del", &source)
-                .expect("CLI 2.0 session deletion should succeed")
+                .expect("CLI 2.x session deletion should succeed")
         );
         assert!(!session_dir.exists());
         assert!(!child_dir.exists());
@@ -2850,7 +2868,7 @@ mod tests {
         let daemon_dir = daemon_db.parent().unwrap().to_path_buf();
         let error =
             crate::session_manager::delete_session("grokbuild", "s-daemon-del", &daemon_source)
-                .expect_err("Grok Build 2.0 desktop session deletion must be refused");
+                .expect_err("Grok Build 2.x desktop session deletion must be refused");
         assert!(
             error.contains("Delete this session in Grok Build"),
             "{error}"
@@ -2902,6 +2920,25 @@ mod tests {
         )
         .unwrap();
         assert!(crate::session_manager::delete_session("grokbuild", "s-del", &source).is_err());
+        assert!(session_dir.exists());
+
+        // active_sessions.json 存在但无法解析时保守拒绝删除，避免误删正在使用的会话
+        fs::write(storage.join("active_sessions.json"), "{not json").unwrap();
+        let error = crate::session_manager::delete_session("grokbuild", "s-del", &source)
+            .expect_err("malformed active_sessions.json must refuse deletion");
+        assert!(
+            error.contains("Cannot check whether Grok Build is using this session"),
+            "{error}"
+        );
+        assert!(session_dir.exists());
+
+        fs::write(storage.join("active_sessions.json"), "{}").unwrap();
+        let error = crate::session_manager::delete_session("grokbuild", "s-del", &source)
+            .expect_err("non-array active_sessions.json must refuse deletion");
+        assert!(
+            error.contains("Cannot check whether Grok Build is using this session"),
+            "{error}"
+        );
         assert!(session_dir.exists());
     }
 
@@ -3046,7 +3083,7 @@ mod tests {
         let error = crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source)
             .expect_err("unreadable registry must refuse deletion");
         assert!(
-            error.contains("Cannot verify Grok Build 2.0 subagent sessions"),
+            error.contains("Cannot verify Grok Build 2.x subagent sessions"),
             "{error}"
         );
         assert!(parent_dir.exists());

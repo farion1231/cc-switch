@@ -107,7 +107,7 @@ export const nativeDeleteHintKey = (
       ? "sessionManager.openclawDeleteHint"
       : undefined;
   }
-  // Grok Build 2.0：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
+  // Grok Build 2.x：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
   // 桌面版（agent-host-daemon）的 SQLite 会话由桌面应用维护，只能在 Grok Build 里删。
   if (session.providerId === "grokbuild") {
     const sourcePath = session.sourcePath;

@@ -33,7 +33,7 @@ pub enum ToolSource {
     OpenCode,
     /// Pi 与 OpenClaw（同构）
     Pi,
-    /// Grok Build 2.0（agent-host）的固定工具表
+    /// Grok Build 2.x（agent-host）的固定工具表
     GrokHost,
     /// Hermes / Grok Build 等：按名称关键字推断
     Generic,

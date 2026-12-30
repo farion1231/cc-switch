@@ -1197,7 +1197,7 @@ fn index_source(
     let Ok(source) = content::validate_source(provider_id, source_path) else {
         return false;
     };
-    // Grok Build 2.0 每个会话是独立 sqlite（无 session_id 列可散列），直接用 db + -wal 指纹
+    // Grok Build 2.x 每个会话是独立 sqlite（无 session_id 列可散列），直接用 db + -wal 指纹
     let fingerprint = match &source.location {
         content::SourceLocation::Sqlite { .. }
             if super::providers::grokbuild_host::is_host_source(source_path) =>

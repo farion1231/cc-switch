@@ -55,7 +55,7 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
         .into_iter()
         .filter_map(|path| parse_summary_with_status(&path, status))
         .collect();
-    // Grok Build 2.0（agent-host SQLite）与 1.x 目录并存，合并到同一个 grokbuild 来源
+    // Grok Build 2.x（agent-host SQLite）与 1.x 目录并存，合并到同一个 grokbuild 来源
     sessions.extend(super::grokbuild_host::scan_sessions_with_status(status));
     sessions
 }
@@ -365,7 +365,7 @@ mod tests {
             ),
         )
         .unwrap();
-        // 2.0：agent-host/sessions/<id>/
+        // 2.x：agent-host/sessions/<id>/
         let host_db = super::super::grokbuild_host::test_support::write_host_session(
             &config.join("agent-host"),
             "host-1",

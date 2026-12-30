@@ -92,8 +92,8 @@ describe("session utils", () => {
         openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
       ),
     ).toBe(true);
-    // Grok Build 2.0：CLI（agent-host）可删，桌面版（agent-host-daemon）只能在 Grok Build 删；
-    // 1.x 的 summary.json 会话仍可删；未知 2.0 路径按桌面版口径保守禁用
+    // Grok Build 2.x：CLI（agent-host）可删，桌面版（agent-host-daemon）只能在 Grok Build 删；
+    // 1.x 的 summary.json 会话仍可删；未知 2.x 路径按桌面版口径保守禁用
     const grokbuild = (sourcePath: string) => ({
       providerId: "grokbuild",
       sessionId: "s",
