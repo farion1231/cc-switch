@@ -1,4 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
+import { OFFICIAL_AUTH_TARGET_BY_APP } from "@/lib/authBinding";
+import { providerPresets as claudeProviderPresets } from "@/config/claudeProviderPresets";
+import { codexProviderPresets } from "@/config/codexProviderPresets";
+import { geminiProviderPresets } from "@/config/geminiProviderPresets";
+import { grokBuildProviderPresets } from "@/config/grokBuildProviderPresets";
+import { kimiProviderPresets } from "@/config/kimiProviderPresets";
+import { dshProviderPresets } from "@/config/dshProviderPresets";
+import { opencodeProviderPresets } from "@/config/opencodeProviderPresets";
+import { mcodeProviderPresets } from "@/config/mcodeProviderPresets";
+import { zcodeProviderPresets } from "@/config/zcodeProviderPresets";
+import { stepcodeProviderPresets } from "@/config/stepcodeProviderPresets";
+import { extractCodexBaseUrl } from "@/utils/codexConfigUtils";
+import {
+  buildGrokBuildConfig,
+  parseGrokBuildConfig,
+} from "@/utils/grokBuildConfig";
 import claudeFields from "../config/claudeKeyFields.json";
 import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
@@ -95,14 +111,60 @@ describe("buildSwitchSections — direct", () => {
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_CUSTOM_HEADERS",
   ])("does not assume a local Claude login with %s", (key) => {
-    const card = { ...official, settingsConfig: { env: { [key]: "1" } } };
+    const card = {
+      ...official,
+      settingsConfig: { env: { [key]: "1" } },
+    };
     const { sections } = build({
       active: "direct",
       view: "direct",
       providers: [card],
     });
     expect(item(sections, card.id).chips[0].label).toBe(
-      "providerCard.chip.official",
+      key === "ANTHROPIC_API_KEY"
+        ? "providerCard.chip.official · API Key"
+        : "providerCard.chip.official",
+    );
+  });
+
+  const anthropic = claudeProviderPresets.find(
+    (p) => p.name === "Anthropic API",
+  )!.settingsConfig;
+  const google = geminiProviderPresets.find(
+    (p) => p.name === "Gemini API",
+  )!.settingsConfig;
+  const openai = codexProviderPresets.find((p) => p.name === "OpenAI API")!;
+  const xai = grokBuildProviderPresets.find((p) => p.name === "xAI (Grok)")!;
+  const grok = buildGrokBuildConfig({
+    ...parseGrokBuildConfig(""),
+    apiKey: "fixture",
+    baseUrl: extractCodexBaseUrl(xai.config)!,
+  });
+  it.each([
+    ["claude", anthropic],
+    ["claude-desktop", anthropic],
+    ["gemini", google],
+    ["agy", google],
+    ["agy", { env: {} }],
+    ["codex", { auth: openai.auth, config: openai.config }],
+    ["grokbuild", { config: grok }],
+  ] as const)("labels %s first-party API presets", (app, preset) => {
+    const settingsConfig: Provider["settingsConfig"] = structuredClone(preset);
+    if (settingsConfig.env)
+      settingsConfig.env[
+        app === "gemini" || app === "agy"
+          ? "GEMINI_API_KEY"
+          : "ANTHROPIC_API_KEY"
+      ] = "fixture";
+    if (app === "codex") settingsConfig.auth.OPENAI_API_KEY = "fixture";
+    const { sections } = build({
+      app,
+      active: "direct",
+      view: "direct",
+      providers: [provider("key", { settingsConfig })],
+    });
+    expect(item(sections, "key").chips[0].label).toBe(
+      "providerCard.chip.official · API Key",
     );
   });
 
@@ -134,6 +196,41 @@ describe("buildSwitchSections — direct", () => {
   });
 
   it.each([
+    'openai_base_url = "https://relay.example/v1"',
+    ...[
+      'env_key = "OTHER_KEY"',
+      "auth = {}",
+      "aws = {}",
+      'http_headers = { Authorization = "fixture" }',
+      'env_http_headers = { authorization = "OTHER_KEY" }',
+    ].map((field) =>
+      openai.config.replace("requires_openai_auth = true", field),
+    ),
+  ])(
+    "does not infer Codex credentials from overridden routes (%#)",
+    (config) => {
+      const card = provider("codex-official", {
+        category: "official",
+        settingsConfig: { auth: { OPENAI_API_KEY: "fixture" }, config },
+      });
+      const { sections } = build({
+        app: "codex",
+        active: "direct",
+        view: "direct",
+        providers: [card],
+      });
+      expect(item(sections, card.id).chips[0].label).toBe(
+        "providerCard.chip.official",
+      );
+    },
+  );
+
+  it.each([
+    [
+      { OPENAI_API_KEY: "test" },
+      "providerCard.chip.official",
+      'base_url = "https://api.openai.com.example/v1"',
+    ],
     [{ OPENAI_API_KEY: "test" }, "providerCard.chip.official · API Key"],
     [
       { auth_mode: "apikey", OPENAI_API_KEY: "test" },
@@ -154,10 +251,10 @@ describe("buildSwitchSections — direct", () => {
     ],
   ])(
     "does not label a stored Codex credential as local login (%#)",
-    (auth, label) => {
+    (auth, label, config?: string) => {
       const card = provider("codex-official", {
         category: "official",
-        settingsConfig: { auth },
+        settingsConfig: { auth, config },
       });
       const { sections } = build({
         app: "codex",
@@ -376,7 +473,10 @@ describe("buildSwitchSections — route", () => {
 
   it("keeps Antigravity's queue to the route's protocol", () => {
     // 后端 same_wire_protocol：agy 一个网关一种协议，代理不转格式
-    const key = { GEMINI_API_KEY: "k" };
+    const key = {
+      GEMINI_API_KEY: "k",
+      GOOGLE_GEMINI_BASE_URL: "https://relay.test",
+    };
     const packy = provider("packy", { settingsConfig: { env: key } });
     const rc = provider("rc", { settingsConfig: { env: key } });
     const deepseek = provider("deepseek", {
@@ -593,7 +693,10 @@ describe("buildSwitchSections — stack", () => {
 describe("buildSwitchSections — Antigravity stack", () => {
   it("only takes members that speak the default's protocol", () => {
     // 后端 stack::agy_unpublished_reason / check_stack_member：一个网关一种协议
-    const key = { GEMINI_API_KEY: "k" };
+    const key = {
+      GEMINI_API_KEY: "k",
+      GOOGLE_GEMINI_BASE_URL: "https://relay.test",
+    };
     const packy = provider("packy", { settingsConfig: { env: key } });
     const rc = provider("rc", { settingsConfig: { env: key } });
     const deepseek = provider("deepseek", {
@@ -637,13 +740,53 @@ describe("buildSwitchSections — Antigravity stack", () => {
   });
 });
 
+const additiveActions = () => ({
+  add: vi.fn(),
+  remove: vi.fn(),
+  disableOmo: vi.fn(),
+  setDefault: vi.fn(),
+});
+
 describe("buildAdditiveSections", () => {
-  const additiveActions = () => ({
-    add: vi.fn(),
-    remove: vi.fn(),
-    disableOmo: vi.fn(),
-    setDefault: vi.fn(),
-  });
+  it.each([
+    ["kimi", kimiProviderPresets, "Kimi"],
+    ["kimi", kimiProviderPresets, "Kimi Global"],
+    ["kimi", kimiProviderPresets, "Kimi For Coding"],
+    ["kimi", kimiProviderPresets, "Kimi For Coding Global"],
+    ["mcode", mcodeProviderPresets, "MiniMax en"],
+    ["mcode", mcodeProviderPresets, "MiniMax"],
+    ["dsh", dshProviderPresets, "DeepSeek"],
+    ["opencode", opencodeProviderPresets, "OpenCode Go"],
+    ["zcode", zcodeProviderPresets, "BigModel API Key"],
+    ["zcode", zcodeProviderPresets, "Z.ai API Key"],
+    ["stepcode", stepcodeProviderPresets, "StepFun"],
+    ["stepcode", stepcodeProviderPresets, "StepFun en"],
+  ] as const)(
+    "only labels %s keys for its own platform (%#)",
+    (app, presets, name) => {
+      const preset = presets.find((p) => p.name === name)!;
+      const settingsConfig: Provider["settingsConfig"] = structuredClone(
+        preset.settingsConfig,
+      );
+      if (app === "kimi") settingsConfig.provider.api_key = "fixture";
+      else (settingsConfig.options ?? settingsConfig).apiKey = "fixture";
+      const sections = buildAdditiveSections({
+        app,
+        t,
+        providers: [
+          provider("key", { settingsConfig }),
+          provider("empty", { settingsConfig: preset.settingsConfig }),
+        ],
+        isInConfig: () => false,
+        actions: additiveActions(),
+      });
+      expect(item(sections, "key").chips[0].label).toBe(
+        "providerCard.chip.official · API Key",
+      );
+      expect(item(sections, "empty").chips).toEqual([]);
+      expect(item(sections, "key").deleteDisabledReason).toBeUndefined();
+    },
+  );
 
   it("lists CodeBuddy official sign-in cards under added / available, one added at a time", () => {
     const bound = (id: string, accountId?: string) =>
@@ -823,6 +966,9 @@ describe("buildAdditiveSections", () => {
 
     // 默认是某个模型卡：它不能移除、不能删；Qoder 登着的官方卡在「已添加」
     let sections = build("relay");
+    expect(item(sections, alice.id).chips[0].label).toBe(
+      "providerCard.chip.official · nav.auth",
+    );
     expect(ids(sections, "added")).toEqual([
       "relay",
       "single",
@@ -1620,37 +1766,42 @@ describe("Antigravity switch cards", () => {
 });
 
 describe("official account card management", () => {
+  const boundCard = (app: SwitchModeInput["app"]) =>
+    provider("bound", {
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: OFFICIAL_AUTH_TARGET_BY_APP[app]!,
+          accountId: "account",
+        },
+      },
+    });
+
   it.each(["claude", "codex", "grokbuild", "agy"] as const)(
     "protects bound %s cards in every mode while retaining native-login cards",
     (app) => {
-      const targets = {
-        claude: "claude_official",
-        codex: "codex_oauth",
-        grokbuild: "xai_oauth",
-        agy: "agy_oauth",
-      };
       const settingsConfig =
         app === "codex"
           ? { auth: {} }
           : app === "claude"
             ? { env: { ANTHROPIC_MODEL: "test" } }
             : {};
-      const card = provider("bound", {
-        category: "official",
-        meta: {
-          authBinding: {
-            source: "managed_account",
-            authProvider: targets[app],
-            accountId: "account",
-          },
-        },
-      });
+      const card = boundCard(app);
       for (const view of ["direct", "route", "stack"] as AppMode[]) {
         const { sections } = build({
           app,
           active: "direct",
           view,
-          providers: [card, { ...official, settingsConfig }, relay],
+          providers: [
+            card,
+            { ...official, settingsConfig },
+            relay,
+            provider("desktop", {
+              category: "official",
+              meta: { grokDesktopAccountId: "fixture" },
+            }),
+          ],
         });
         expect(item(sections, "bound").chips[0].label).toBe(
           "providerCard.chip.official · nav.auth",
@@ -1661,44 +1812,31 @@ describe("official account card management", () => {
         expect(item(sections, "bound").deleteDisabledReason).toBe(
           "provider.form.officialManaged.deleteHint",
         );
+        if (app === "grokbuild") {
+          expect(item(sections, "desktop").chips[0].label).toBe(
+            "providerCard.chip.official · providerCard.chip.nativeLogin",
+          );
+          expect(
+            item(sections, "desktop").deleteDisabledReason,
+          ).toBeUndefined();
+        }
         expect(item(sections, "official").deleteDisabledReason).toBeUndefined();
       }
     },
   );
-  it.each(["copilot", "workbuddy", "codebuddy"] as const)(
+  it.each(["copilot", "workbuddy", "codebuddy", "stepcode"] as const)(
     "protects %s account cards in additive lists",
     (app) => {
-      const targets = {
-        copilot: "github_copilot",
-        workbuddy: "workbuddy_account",
-        codebuddy: "codebuddy_oauth",
-      };
-      const card = provider("bound", {
-        category: "official",
-        meta: {
-          authBinding: {
-            source: "managed_account",
-            authProvider: targets[app],
-            accountId: "account",
-          },
-        },
-      });
+      const card = boundCard(app);
       const sections = buildAdditiveSections({
         app,
         t,
         providers: [card],
         isInConfig: () => false,
-        actions: {
-          add: vi.fn(),
-          remove: vi.fn(),
-          disableOmo: vi.fn(),
-          setDefault: vi.fn(),
-        },
+        actions: additiveActions(),
       });
       expect(item(sections, "bound").chips[0].label).toBe(
-        app === "copilot"
-          ? "providerCard.chip.official · nav.auth"
-          : "providerCard.chip.official",
+        "providerCard.chip.official · nav.auth",
       );
       expect(item(sections, "bound").deleteDisabledReason).toBe(
         "provider.form.officialManaged.deleteHint",

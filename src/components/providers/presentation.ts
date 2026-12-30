@@ -18,6 +18,10 @@ import {
   supportsFailover,
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
+import { parse as parseToml } from "smol-toml";
+import { isPlainObject } from "@/lib/requestOverrides";
+import { hasExplicitNonOpenAiCodexModelProvider } from "@/utils/codexConfigUtils";
+import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -242,6 +246,14 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   return buildSwitchSectionsByView(input).map((section) => ({
     ...section,
     items: section.items.map((item) => {
+      // 官方 API 预设仍按普通供应商切换、路由和删除，只补充展示信息。
+      const { chips } = item.presentation;
+      if (
+        !chips.some((chip) => chip.key === "official") &&
+        isOfficialApiKey(input.app, item.provider)
+      ) {
+        chips.unshift(sourceChip(t, "api_key"));
+      }
       const reason = isManagedOfficialAccountCard(input.app, item.provider)
         ? t("provider.form.officialManaged.deleteHint")
         : deleteBlockedReason(item.provider.id);
@@ -267,50 +279,171 @@ const loginClients: Partial<Record<AppId, string>> = {
   copilot: "GitHub Copilot CLI",
 };
 
-// 路由身份不等于切换时使用的凭据。旧卡可能恢复已保存的登录，此时只标「官方」。
-function codexLoginSource(p: Provider) {
-  const identity = resolveCodexOfficialIdentity("codex", p);
-  if (!identity) return null;
+const nonBlank = (key: unknown) => typeof key === "string" && !!key.trim();
 
-  const auth = p.settingsConfig?.auth ?? {};
-  // 只识别空配置和单一 API Key，不在前端复制 Codex 的多凭据优先级。
+// 路由身份不等于切换时使用的凭据。旧卡可能恢复已保存的登录，此时只标「官方」。
+function codexAuthSource(p: Provider) {
+  const { auth, config, baseUrl, baseURL, base_url } = p.settingsConfig ?? {};
+  if ([baseUrl, baseURL, base_url].some(nonBlank)) return null;
+  let doc;
+  try {
+    doc = parseToml(config ?? "");
+  } catch {
+    return null;
+  }
+  // 只看选中的路由。独立认证或旧版改道配置不能按默认登录推断。
+  const id =
+    typeof doc.model_provider === "string"
+      ? doc.model_provider.trim()
+      : doc.model_provider;
+  if (id != null && typeof id !== "string") return null;
+  const route =
+    id && isPlainObject(doc.model_providers)
+      ? doc.model_providers[id]
+      : undefined;
+  if (route != null && !isPlainObject(route)) return null;
   if (
-    Object.keys(auth).some(
-      (key) =>
-        auth[key] != null &&
-        !["OPENAI_API_KEY", "auth_mode", "last_refresh"].includes(key),
+    nonBlank(doc.experimental_bearer_token) ||
+    nonBlank(route?.experimental_bearer_token) ||
+    route?.env_key != null ||
+    route?.auth != null ||
+    route?.aws != null ||
+    [route?.http_headers, route?.env_http_headers].some((headers) =>
+      Object.keys(headers ?? {}).some(
+        (key) => key.toLowerCase() === "authorization",
+      ),
     )
   )
     return null;
-
-  const key = auth.OPENAI_API_KEY;
-  if (key == null && auth.auth_mode == null) return identity;
-  return (auth.auth_mode == null || auth.auth_mode === "apikey") &&
-    typeof key === "string" &&
-    key.trim()
+  const endpoint =
+    route?.base_url ??
+    (id == null || id === "openai"
+      ? (doc.openai_base_url ?? doc.base_url)
+      : undefined);
+  if (endpoint != null) {
+    if (!matchesApi("codex", endpoint)) return null;
+  } else if (
+    !resolveCodexOfficialIdentity("codex", p) ||
+    hasExplicitNonOpenAiCodexModelProvider(config)
+  )
+    return null;
+  // 不猜测多个凭据的优先级。
+  const { OPENAI_API_KEY: key, auth_mode: mode, ...other } = auth ?? {};
+  if (
+    Object.entries(other).some(
+      ([field, value]) => field !== "last_refresh" && value != null,
+    )
+  )
+    return null;
+  if (key == null && mode == null && !endpoint) return "native_login";
+  return nonBlank(key) && (mode == null || mode === "apikey")
     ? "api_key"
     : null;
 }
 
+// 预设目录按需加载。这里只保留第一方地址，测试用真实预设校验。
+const officialApiUrls: Partial<Record<AppId, string[]>> = {
+  claude: ["https://api.anthropic.com"],
+  codex: ["https://api.openai.com/v1"],
+  gemini: ["https://generativelanguage.googleapis.com"],
+  grokbuild: ["https://api.x.ai/v1"],
+  kimi: [
+    "https://api.moonshot.cn/v1",
+    "https://api.moonshot.ai/v1",
+    "https://api.kimi.com/coding/v1",
+    "https://api.kimi.ai/coding/v1",
+  ],
+  stepcode: [
+    "https://api.stepfun.com/step_plan/v1",
+    "https://api.stepfun.ai/step_plan/v1",
+  ],
+  dsh: ["https://api.deepseek.com/v1", "https://api.deepseek.com"],
+  mcode: ["https://api.minimax.cn/v1", "https://api.minimax.io/v1"],
+  zcode: [
+    "https://api.z.ai/api/anthropic",
+    "https://open.bigmodel.cn/api/anthropic",
+  ],
+  opencode: ["https://opencode.ai/inference/go/openai/v1"],
+};
+
+function matchesApi(app: AppId, url: unknown) {
+  return (
+    typeof url === "string" &&
+    !!officialApiUrls[app]?.includes(url.trim().replace(/\/+$/, ""))
+  );
+}
+
+function isOfficialApiKey(app: AppId, p: Provider): boolean {
+  if (p.meta?.authBinding?.source === "managed_account") return false;
+  const { env, config, provider, options } = p.settingsConfig ?? {};
+  const keyMatches = (url: unknown, key: unknown) =>
+    nonBlank(key) && matchesApi(app, url);
+  switch (app) {
+    case "claude-desktop":
+    case "claude":
+      return (
+        p.id !== "claude-desktop-official" &&
+        nonBlank(env?.ANTHROPIC_API_KEY) &&
+        (matchesApi("claude", env.ANTHROPIC_BASE_URL) ||
+          (app === "claude" &&
+            p.category === "official" &&
+            !env.ANTHROPIC_BASE_URL)) &&
+        !p.settingsConfig.apiKeyHelper &&
+        !p.settingsConfig.apiBaseUrl &&
+        !env.ANTHROPIC_AUTH_TOKEN &&
+        !env.ANTHROPIC_CUSTOM_HEADERS &&
+        !env.CLAUDE_CODE_OAUTH_TOKEN &&
+        !Object.keys(env).some(
+          (key) => key.startsWith("CLAUDE_CODE_USE_") && env[key],
+        )
+      );
+    case "codex":
+      return codexAuthSource(p) === "api_key";
+    case "agy":
+    case "gemini":
+      return (
+        nonBlank(env?.GEMINI_API_KEY) &&
+        !env.GOOGLE_GENAI_USE_VERTEXAI &&
+        (matchesApi("gemini", env.GOOGLE_GEMINI_BASE_URL) ||
+          (app === "agy" && !nonBlank(env.GOOGLE_GEMINI_BASE_URL)))
+      );
+    case "grokbuild": {
+      if (typeof config !== "string") return false;
+      const model = parseGrokBuildConfig(config);
+      return !model.envKey && keyMatches(model.baseUrl, model.apiKey);
+    }
+    case "kimi":
+      return (
+        !provider?.oauth &&
+        !provider?.api_key_env &&
+        keyMatches(provider?.base_url, provider?.api_key)
+      );
+    case "stepcode":
+      return keyMatches(p.settingsConfig?.baseUrl, p.settingsConfig?.apiKey);
+    default:
+      return keyMatches(options?.baseURL, options?.apiKey);
+  }
+}
+
+const claudeModelFields = new Set([
+  "model",
+  "primaryModel",
+  "smallFastModel",
+  "fallbackModel",
+  "modelOverrides",
+  "modelPicker",
+  "advisorModel",
+]);
+
 function loginSource(app: AppId, p: Provider) {
   if (isManagedOfficialAccountCard(app, p)) return "managed_account";
-  if (app === "codex") return codexLoginSource(p);
+  if (app === "codex") return codexAuthSource(p);
   if (app === "claude") {
-    // 只给默认配置和模型偏好标本机登录，避免把自定义认证或网关误标为本机。
+    if (isOfficialApiKey(app, p)) return "api_key";
+    // 只给默认配置和模型偏好标本机登录。
     const { env, ...settings } = p.settingsConfig ?? {};
     if (
-      Object.keys(settings).some(
-        (key) =>
-          ![
-            "model",
-            "primaryModel",
-            "smallFastModel",
-            "fallbackModel",
-            "modelOverrides",
-            "modelPicker",
-            "advisorModel",
-          ].includes(key),
-      ) ||
+      Object.keys(settings).some((key) => !claudeModelFields.has(key)) ||
       Object.entries(env ?? {}).some(
         ([key, value]) => value && !key.endsWith("_MODEL"),
       )
@@ -321,25 +454,30 @@ function loginSource(app: AppId, p: Provider) {
 }
 
 function officialChip(app: AppId, p: Provider, t: TFunction): CardChip {
-  const badge: CardChip = {
-    key: "official",
-    label: t("providerCard.chip.official"),
-    tone: "outline",
-  };
   const client = loginClients[app];
-  if (!client) return badge;
+  return sourceChip(t, client ? loginSource(app, p) : null, client);
+}
 
-  const source = loginSource(app, p);
-  if (!source) return badge;
+export function accountChip(t: TFunction, bound: boolean): CardChip {
+  return sourceChip(t, bound ? "managed_account" : null);
+}
 
-  const label = {
+function sourceChip(
+  t: TFunction,
+  source: ReturnType<typeof loginSource>,
+  client?: string,
+): CardChip {
+  const label = t("providerCard.chip.official");
+  if (!source) return { key: "official", label, tone: "outline" };
+  const suffix = {
     native_login: t("providerCard.chip.nativeLogin"),
     managed_account: t("nav.auth"),
     api_key: "API Key",
   }[source];
   return {
-    ...badge,
-    label: `${badge.label} · ${label}`,
+    key: "official",
+    tone: "outline",
+    label: `${label} · ${suffix}`,
     title: t(`providerCard.chip.loginHint.${source}`, { client }),
   };
 }
@@ -940,14 +1078,8 @@ function stepcodeOfficialItem(
   defaultModel: AdditiveInput["defaultModel"],
   switchAccount: ((provider: Provider) => void) | undefined,
 ): { added: boolean; item: ProviderSection["items"][number] } {
-  const chips: CardChip[] = [
-    {
-      key: "official",
-      label: t("providerCard.chip.official"),
-      tone: "outline",
-    },
-  ];
   const accountId = resolveManagedAccountId(p.meta, "stepcode_oauth");
+  const chips = [accountChip(t, Boolean(accountId?.trim()))];
   const account = state?.accounts.find((item) => item.id === accountId);
   const isCurrentAccount = Boolean(
     account &&
@@ -1080,14 +1212,8 @@ function codebuddyOfficialItem(
   state: CodebuddyAccountsState | undefined,
   switchAccount: ((provider: Provider) => void) | undefined,
 ): { added: boolean; item: ProviderSection["items"][number] } {
-  const chips: CardChip[] = [
-    {
-      key: "official",
-      label: t("providerCard.chip.official"),
-      tone: "outline",
-    },
-  ];
   const accountId = resolveManagedAccountId(p.meta, "codebuddy_oauth");
+  const chips = [accountChip(t, Boolean(accountId?.trim()))];
   const account = state?.accounts.find((item) => item.id === accountId);
   const inUse = Boolean(
     account &&
@@ -1225,15 +1351,9 @@ function qoderItem(
     : undefined;
   const tone = isDefault ? ("direct" as const) : undefined;
   if (p.category === "official") {
-    const chips: CardChip[] = [
-      {
-        key: "official",
-        label: t("providerCard.chip.official"),
-        tone: "outline",
-      },
-    ];
     const state = input.qoderAccounts;
     const accountId = resolveManagedAccountId(p.meta, "qoder_oauth");
+    const chips = [accountChip(t, Boolean(accountId?.trim()))];
     const ready = state?.status === "ready";
     const known = Boolean(accountId && state?.accountIds.includes(accountId));
     const deleteDisabledReason = t("qoder.accountManagedByQoder");
@@ -1369,13 +1489,7 @@ function workbuddyOfficialCard(
     !missing &&
     Boolean(bound) &&
     bound === state?.currentAccountId;
-  const chips: CardChip[] = [
-    {
-      key: "official",
-      label: t("providerCard.chip.official"),
-      tone: "outline",
-    },
-  ];
+  const chips = [accountChip(t, Boolean(bound))];
   if (otherEdition && boundEdition) {
     chips.push({
       key: "otherEdition",
@@ -1457,7 +1571,9 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       : undefined;
 
   for (const p of providers) {
-    const chips: CardChip[] = [];
+    const chips: CardChip[] = isOfficialApiKey(app, p)
+      ? [sourceChip(t, "api_key")]
+      : [];
     if (app === "codebuddy" && p.category === "official") {
       const { added: isAdded, item } = codebuddyOfficialItem(
         t,
@@ -1556,13 +1672,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       // 官方卡不能直接删，删号在授权中心（连登录一起删）
       const deleteProtectedReason =
         official && live ? t("kimi.oauth.managedHint") : undefined;
-      if (official) {
-        chips.push({
-          key: "official",
-          label: t("providerCard.chip.official"),
-          tone: "outline",
-        });
-      }
+      if (official) chips.push(accountChip(t, true));
       const current = live && p.id === input.kimiCurrentId;
       // 「添加」只写进 config.toml（模型出现在 Kimi 的 /model 列表），「移除」从 config.toml
       // 拿掉、卡片留着；改 default_model 的「设为默认」和 OpenCode 一样收在「更多」菜单里

@@ -34,7 +34,9 @@ describe("DshAccountCard", () => {
       document.querySelector('[data-tour="provider-card"]'),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Jason" })).toBeInTheDocument();
-    expect(screen.getByText("providerCard.chip.official")).toBeInTheDocument();
+    expect(
+      screen.getByText("providerCard.chip.official · nav.auth"),
+    ).toBeInTheDocument();
     expect(screen.getByText("dsh.account.balance")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", {

@@ -679,7 +679,7 @@ describe("ProviderList Component", () => {
     ).toEqual(["setDefault"]);
   });
 
-  it("marks the native Kimi OAuth card as official without marking API-key presets", () => {
+  it("distinguishes Kimi OAuth and Kimi platform API keys", () => {
     const official = createProvider({
       id: "managed:kimi-code",
       name: "Kimi Official",
@@ -694,6 +694,13 @@ describe("ProviderList Component", () => {
       id: "kimi-coding",
       name: "Kimi For Coding",
       category: "cn_official",
+      settingsConfig: {
+        provider: {
+          type: "kimi",
+          base_url: "https://api.kimi.com/coding/v1",
+          api_key: "fixture",
+        },
+      },
       meta: { liveConfigManaged: true },
     });
     useDragSortMock.mockReturnValue({
@@ -711,13 +718,16 @@ describe("ProviderList Component", () => {
     );
     expect(lastProps(official.id)?.presentation.chips).toContainEqual({
       key: "official",
-      label: "providerCard.chip.official",
+      label: "providerCard.chip.official · nav.auth",
+      title: "providerCard.chip.loginHint.managed_account",
       tone: "outline",
     });
     expect(lastProps(official.id)?.presentation.status.label).toBe(
       "providerCard.status.default",
     );
-    expect(lastProps(apiKey.id)?.presentation.chips).toEqual([]);
+    expect(lastProps(apiKey.id)?.presentation.chips[0].label).toBe(
+      "providerCard.chip.official · API Key",
+    );
   });
 
   it.each([{ ctrlKey: true }, { metaKey: true }])(

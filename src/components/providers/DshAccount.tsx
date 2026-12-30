@@ -21,7 +21,7 @@ import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { CardChipBadge } from "./ProviderCard";
 import { ProviderCardActions } from "./ProviderCardActions";
-import type { CardChip } from "./presentation";
+import { accountChip } from "./presentation";
 
 /** 授权中心和两个 DeepSeek Harness 供应商页共用一份查询：登录本来就是 Web / Desktop 共用的 */
 export const DSH_ACCOUNT_STATUS_KEY = ["dsh-account-status"] as const;
@@ -348,13 +348,7 @@ export function DshAccountLogin({ helpSide }: DshAccountLoginProps) {
 export function DshAccountCard({ status }: { status: DshAccountStatus }) {
   const { t } = useTranslation();
   const name = accountName(status, t("dsh.account.unnamed"));
-  const chips: CardChip[] = [
-    {
-      key: "official",
-      label: t("providerCard.chip.official"),
-      tone: "outline",
-    },
-  ];
+  const chips = [accountChip(t, true)];
   if (status.expired) {
     chips.push({
       key: "expired",
