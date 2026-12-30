@@ -627,7 +627,7 @@ fn quota_reports_business_errors() {
     );
     assert_eq!(
         quota::parse_personal(br#"{"code":0}"#),
-        quota::ParseOutcome::Rejected("CodeBuddy 没有返回额度".into())
+        quota::ParseOutcome::Rejected("WorkBuddy Code 没有返回额度".into())
     );
     assert!(matches!(
         quota::parse_personal(b"<html>"),
@@ -959,7 +959,7 @@ async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers(
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("CodeBuddy") && env_cache.exists(),
+        err.to_string().contains("WorkBuddy Code") && env_cache.exists(),
         "expected cleanup failure error while cache remains, got: {err}"
     );
     // Credentials were updated on disk despite cache cleanup failure

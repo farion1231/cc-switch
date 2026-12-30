@@ -176,6 +176,7 @@ export function InstallCommandsDialog({
     (name) =>
       (!(name === "qoder" || name === "qodercn") || name === qoderTool) &&
       (displayAppName(name).toLowerCase().includes(query) ||
+        (name === "codebuddy" && "codebuddy cli".includes(query)) ||
         (!isDesktopInstallApp(name) &&
           toolDisplayName(name).toLowerCase().includes(query))),
   );

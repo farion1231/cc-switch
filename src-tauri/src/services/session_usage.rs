@@ -221,12 +221,12 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             crate::services::session_usage_codebuddy::sync_codebuddy_usage,
         ),
         (
             AppType::Codebuddy,
-            "CodeBuddy IDE",
+            "WorkBuddy Code IDE",
             crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
         ),
         (
