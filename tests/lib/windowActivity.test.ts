@@ -176,6 +176,7 @@ describe("window activity", () => {
       initialize();
       await vi.advanceTimersByTimeAsync(0);
       expect(focusManager.isFocused()).toBe(false);
+      expect(document.documentElement.dataset.windowVisible).toBe("false");
       expect(vi.getTimerCount()).toBe(0);
 
       native.isVisible.mockResolvedValue(true);
@@ -183,6 +184,7 @@ describe("window activity", () => {
       native.resizeListener?.();
       await vi.advanceTimersByTimeAsync(0);
       expect(focusManager.isFocused()).toBe(true);
+      expect(document.documentElement.dataset.windowVisible).toBe("true");
       expect(document.documentElement.dataset.windowActive).toBe("false");
     },
   );

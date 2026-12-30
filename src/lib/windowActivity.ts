@@ -50,6 +50,10 @@ export function initializeWindowActivity() {
     const unlisteners: (() => void)[] = [];
     const update = () => {
       const visible = nativeVisible && document.visibilityState !== "hidden";
+      const root = document.documentElement;
+      if (root.dataset.windowVisible !== String(visible)) {
+        root.dataset.windowVisible = String(visible);
+      }
       setWindowActive(focused && visible);
       handleFocus(visible);
     };
@@ -140,6 +144,7 @@ export function initializeWindowActivity() {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unlisteners.forEach((off) => off());
+      delete document.documentElement.dataset.windowVisible;
       delete document.documentElement.dataset.windowActive;
     };
   });

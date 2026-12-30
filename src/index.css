@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Only pause decorative loops. Finite exit animations must still complete. */
+:root[data-window-visible="false"]
+  :is(
+    .animate-spin,
+    .motion-safe\:animate-spin,
+    .animate-pulse,
+    .motion-safe\:animate-pulse,
+    .animate-\[spin_6s_linear_infinite\]
+  ) {
+  animation-play-state: paused;
+}
+
 @layer base {
   /* shadcn 组件用的 HSL token（可以带 /50 这类透明度），取值对齐 v7 设计稿的 tokens.css */
   :root {
