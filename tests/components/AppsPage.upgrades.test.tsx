@@ -1238,7 +1238,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: withDesktop ? "Codex" : "appPage.moreActions",
+            name: "Codex",
           }),
         ).toBeInTheDocument();
         expect(

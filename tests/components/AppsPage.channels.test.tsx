@@ -8,7 +8,6 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { settingsApi } from "@/lib/api/settings";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
@@ -24,7 +23,7 @@ import {
   card,
   updateButton,
   renderApps,
-  rowMenu,
+  rowDisclosure,
   mountApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -1123,7 +1122,9 @@ describe("AppsPage installation channels", () => {
     expect(await codex.findByText("1.0.0")).toBeInTheDocument();
     expect(codex.queryByText(npm.path)).toBeNull();
     const user = userEvent.setup();
-    const nameAndBadge = within(codex.getByText("Codex").parentElement!);
+    const nameAndBadge = within(
+      codex.getByRole("button", { name: "Codex" }).parentElement!,
+    );
     expect(nameAndBadge.getByText("Homebrew")).toBeInTheDocument();
     expect(nameAndBadge.queryByText("npm")).toBeNull();
     expect(
@@ -1257,9 +1258,10 @@ describe("AppsPage installation channels", () => {
         name: "appsPage.inspectInstallations",
       }),
     );
-    expect(
-      opencode.getByRole("button", { name: "appPage.moreActions" }),
-    ).toHaveAttribute("aria-busy", "true");
+    expect(opencode.getByRole("button", { name: "OpenCode" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     expect(details.queryByText("common.loading")).toBeNull();
     await act(async () => metadata.resolve([]));
     expect(
@@ -1581,7 +1583,7 @@ describe("AppsPage installation channels", () => {
   );
 
   it("checks every app without repeating the automatic choice for single-channel installs", async () => {
-    const { TOOL_NAMES, TOOL_APP_IDS } = await import(
+    const { TOOL_NAMES, TOOL_APP_IDS, toolDisplayName } = await import(
       "@/components/apps/useToolManagement"
     );
     const platforms = Object.fromEntries(
@@ -1682,22 +1684,15 @@ describe("AppsPage installation channels", () => {
       if (tool !== "claude") {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
-      const disclosure = app.queryByRole("button", {
-        name: APP_DISPLAY_NAME[TOOL_APP_IDS[tool]],
-        expanded: false,
-      });
-      if (disclosure) {
-        await user.click(disclosure);
-      } else {
-        await user.click(
-          app.getByRole("button", { name: "appPage.moreActions" }),
-        );
-        await user.click(
-          await screen.findByRole("menuitem", {
-            name: "appsPage.manageInstallations",
-          }),
-        );
-      }
+      expect(
+        app.queryByRole("button", { name: "appPage.moreActions" }),
+      ).toBeNull();
+      await user.click(
+        app.getByRole("button", {
+          expanded: false,
+          name: tool === "agy" ? "Antigravity" : toolDisplayName(tool),
+        }),
+      );
       const management = within(
         await app.findByRole("region", {
           name: "appsPage.inspectInstallations",
@@ -2172,12 +2167,7 @@ describe("AppsPage installation channels", () => {
       openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
     ).toBeNull();
 
-    await user.click(rowMenu("OpenClaw"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(rowDisclosure("OpenClaw"));
     await openclaw.findByRole("region", {
       name: "appsPage.inspectInstallations",
     });
