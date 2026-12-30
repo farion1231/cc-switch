@@ -620,7 +620,7 @@
           "addRule": "Kural ekle",
           "addFirstRule": "İlk kuralı ekle",
           "resetAllBuiltin": "Tümünü sıfırla",
-          "customHint": "Eşleşmeler çakıştığında özel kurallar yerleşik kurallardan önceliklidir. Varsayılan yer tutucu için boş bırakın. Proje veya klasör adını anahtar kelime olarak eklemek sistem istemlerindeki çalışma dizini yollarını da (örn. /Users/me/[GİZLENDİ]/src) değiştirir ve dosya aramalarını etkileyebilir.",
+          "customHint": "Eşleşmeler çakıştığında özel kurallar yerleşik kurallardan önceliklidir. Varsayılan yer tutucu için boş bırakın; özel yer tutucuları [NAME] gibi köşeli parantez içinde yazmanız önerilir. Proje veya klasör adını anahtar kelime olarak eklemek sistem istemlerindeki çalışma dizini yollarını da (örn. /Users/me/[GİZLENDİ]/src) değiştirir ve dosya aramalarını etkileyebilir.",
           "emptyTitle": "Henüz özel kural yok",
           "emptyDescription": "Hassas proje adları için anahtar kelimeler veya özel belirteç biçimleri için düzenli ifadeler ekleyin.",
           "toggleCustomRule": "{{name}} özel kuralını etkinleştir",

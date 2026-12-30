@@ -620,7 +620,7 @@
           "addRule": "Add rule",
           "addFirstRule": "Add first rule",
           "resetAllBuiltin": "Reset all defaults",
-          "customHint": "Custom rules take priority over built-in rules when matches overlap. Leave the placeholder empty to use the default localized placeholder. Adding a project or folder name as a keyword also redacts working directory paths in system prompts (e.g. /Users/me/[REDACTED]/src), which may affect file lookups.",
+          "customHint": "Custom rules take priority over built-in rules when matches overlap. Leave the placeholder empty to use the default localized placeholder, or wrap custom placeholders in brackets such as [NAME]. Adding a project or folder name as a keyword also redacts working directory paths in system prompts (e.g. /Users/me/[REDACTED]/src), which may affect file lookups.",
           "emptyTitle": "No custom rules yet",
           "emptyDescription": "Add literal keywords for sensitive project names or regular expressions for internal token formats.",
           "toggleCustomRule": "Enable custom rule {{name}}",

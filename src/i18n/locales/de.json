@@ -620,7 +620,7 @@
           "addRule": "Regel hinzufügen",
           "addFirstRule": "Erste Regel hinzufügen",
           "resetAllBuiltin": "Alle zurücksetzen",
-          "customHint": "Bei überlappenden Treffern haben eigene Regeln Vorrang vor integrierten Regeln. Leer lassen für den Standard-Platzhalter. Wenn ein Projekt- oder Ordnername als Schlüsselwort hinzugefügt wird, werden auch Arbeitsverzeichnispfade in System-Prompts (z. B. /Users/me/[REDACTED]/src) ersetzt, was die Dateisuche beeinträchtigen kann.",
+          "customHint": "Bei überlappenden Treffern haben eigene Regeln Vorrang vor integrierten Regeln. Leer lassen für den Standard-Platzhalter; eigene Platzhalter sollten in Klammern stehen (z. B. [NAME]). Wenn ein Projekt- oder Ordnername als Schlüsselwort hinzugefügt wird, werden auch Arbeitsverzeichnispfade in System-Prompts (z. B. /Users/me/[REDACTED]/src) ersetzt, was die Dateisuche beeinträchtigen kann.",
           "emptyTitle": "Noch keine eigenen Regeln",
           "emptyDescription": "Fügen Sie Schlüsselwörter für vertrauliche Projektnamen oder reguläre Ausdrücke für interne Token-Formate hinzu.",
           "toggleCustomRule": "Eigene Regel {{name}} aktivieren",
