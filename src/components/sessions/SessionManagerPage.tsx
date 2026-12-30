@@ -370,7 +370,17 @@ export function SessionManagerPage({
       const updates = { sessionContentSearchEnabled: enabled };
       updateSettings(updates);
       const saved = await autoSaveSettings(updates);
-      if (saved && !enabled) await sessionsApi.clearContentIndex();
+      if (saved && !enabled) {
+        const cleared = await sessionsApi.clearContentIndex();
+        if (!cleared) {
+          toast.warning(
+            t("sessionManager.contentIndexNewerNotCleared", {
+              defaultValue:
+                "已关闭正文搜索；当前索引由更新版本的 CC Switch 创建，未清空其中的旧数据",
+            }),
+          );
+        }
+      }
     },
     onError: (error) =>
       toast.error(
@@ -699,6 +709,7 @@ export function SessionManagerPage({
         return next;
       });
 
+      await queryClient.cancelQueries({ queryKey: ["sessions"] });
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({ queryKey: sessionContentKeys.all });
 

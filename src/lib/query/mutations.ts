@@ -614,6 +614,7 @@ export const useDeleteSessionMutation = () => {
         queryKey: sessionKeys.transcript(input.providerId, input.sourcePath),
       });
 
+      await queryClient.cancelQueries({ queryKey: ["sessions"] });
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({ queryKey: sessionContentKeys.all });
 

@@ -1183,6 +1183,13 @@ impl IndexError {
     pub fn is_corruption(&self) -> bool {
         matches!(self, Self::Sqlite { source, .. } if is_corruption(source))
     }
+
+    /// 占用/忙等待超时（写租约未取得，或只读连接返回 `SQLITE_BUSY`）
+    #[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Busy)
+            || matches!(self, Self::Sqlite { source, .. } if index_lock::is_busy(source))
+    }
 }
 
 impl From<rusqlite::Error> for IndexError {
@@ -2456,7 +2463,11 @@ fn aggregate_sql(
     let mut conditions = Vec::new();
     if let Some(dir) = &filter.project_dir {
         let base = bind(&mut values, Value::Text(meta::project_dir_base(dir)));
-        conditions.push(meta::project_dir_matches("meta.project_dir", &base));
+        conditions.push(meta::project_dir_matches(
+            "meta.project_dir",
+            &base,
+            meta::is_windows_project_dir(dir),
+        ));
     }
     if let Some(since) = filter.since {
         let mark = bind(&mut values, Value::Integer(since));
@@ -3505,6 +3516,9 @@ fn clear_leftover_content_in(
 /// 只读地看库里有没有正文。各个格式版本的正文来源与正文都在这两张普通表里；
 /// 格式版本更高时不读，报 [`IndexError::Newer`]。
 fn has_content(path: &Path) -> Result<bool, IndexError> {
+    let _lifetime = INDEX_LIFETIME
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let conn = SessionIndex::open_reader(path)?.conn;
     refuse_newer(format_version(&conn)?)?;
     for table in ["indexed_sources", "message_body", "tool_body", "agent_body"] {
@@ -3714,9 +3728,17 @@ fn search_access(
     } else {
         // Initialize or rebuild before opening a reader, but never wait for a
         // running writer just to check whether the index is already open.
+        let slot_needs_open = |guard: &Option<SessionIndex>| {
+            guard.as_ref().is_none_or(|existing| {
+                existing
+                    .path
+                    .as_deref()
+                    .is_some_and(|opened| opened != path)
+            })
+        };
         let needs_open = match slot.try_lock() {
-            Ok(guard) => guard.is_none(),
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner().is_none(),
+            Ok(guard) => slot_needs_open(&guard),
+            Err(std::sync::TryLockError::Poisoned(error)) => slot_needs_open(&error.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => false,
         };
         if needs_open || !path.exists() {
@@ -4128,9 +4150,15 @@ fn sync_round_in<'p>(
     interrupt: &mut dyn FnMut() -> bool,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
-    // 扫描不完整的来源：全部来源减去本轮完整的；`scan` 下面会被部分消耗，先算好
+    // 扫描不完整的来源：主扫描未完成，或子代理发现失败的来源都要上报；`scan` 下面会被部分消耗，先算好
     let mut incomplete_providers: Vec<&'static str> = super::scanned_providers()
-        .filter(|provider| !scan.complete_providers.contains(*provider))
+        .filter(|provider| {
+            !scan.complete_providers.contains(*provider)
+                || children
+                    .incomplete_parents
+                    .iter()
+                    .any(|(parent_provider, _)| parent_provider == provider)
+        })
         .collect();
     incomplete_providers.sort_unstable();
     incomplete_providers.dedup();
@@ -6080,11 +6108,46 @@ mod tests {
             None,
             None,
         );
-        let windows = filter(&|f| f.project_dir = Some(r"C:\w".into()));
-        assert_eq!(
-            hit_paths(&search_by(&index, "needle", &windows, 10)),
-            ["/orphan.jsonl"]
+        put_meta(
+            &index.conn,
+            "codex",
+            "windows-slash",
+            "/p5.jsonl",
+            Some("C:/W/App/sub"),
+            None,
+            None,
         );
+        index
+            .replace_source("codex", "/p5.jsonl", fp(5), &rows(&["needle"]))
+            .unwrap();
+        put_meta(
+            &index.conn,
+            "codex",
+            "windows-sibling",
+            "/p6.jsonl",
+            Some(r"C:\w\apple"),
+            None,
+            None,
+        );
+        index
+            .replace_source("codex", "/p6.jsonl", fp(6), &rows(&["needle"]))
+            .unwrap();
+        for dir in [r"C:\w", r"C:\w\app", r"c:\W\APP\", r"\\?\C:\w\app"] {
+            let windows = filter(&|f| f.project_dir = Some(dir.into()));
+            let result = search_by(&index, "needle", &windows, 10);
+            let mut got = hit_paths(&result);
+            got.sort_unstable();
+            if dir == r"C:\w" {
+                assert_eq!(got, ["/orphan.jsonl", "/p5.jsonl", "/p6.jsonl"], "{dir}");
+            } else {
+                assert_eq!(got, ["/orphan.jsonl", "/p5.jsonl"], "{dir}");
+            }
+        }
+        let drive_root = filter(&|f| f.project_dir = Some(r"C:\".into()));
+        let drive_result = search_by(&index, "needle", &drive_root, 10);
+        let mut got = hit_paths(&drive_result);
+        got.sort_unstable();
+        assert_eq!(got, ["/orphan.jsonl", "/p5.jsonl", "/p6.jsonl"]);
     }
 
     #[test]
@@ -8960,6 +9023,75 @@ mod tests {
         assert!(incomplete_keys_of(&path).is_empty());
         assert!(search(APP_ACCESS).incomplete_providers.is_empty());
         assert_eq!(strangers(&path), (Some(5), Some(7)));
+
+        // 主扫描完整但子代理发现失败：也必须上报 incomplete_providers，下一轮恢复后清除
+        let child_incomplete = super::super::children::ChildDiscovery {
+            incomplete_parents: HashSet::from([("claude".to_string(), "/p1.jsonl".to_string())]),
+            ..Default::default()
+        };
+        let report = leased_round_children(
+            &slot,
+            &path,
+            &|| true,
+            scan_incomplete(&ids, &[]),
+            child_incomplete,
+            &mut |_, _, _, _| Checked::Unchanged,
+            write,
+            &mut || false,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            incomplete_keys_of(&path),
+            ["content_incomplete_provider:claude"]
+        );
+        assert_eq!(search(Access::ReadOnly).incomplete_providers, ["claude"]);
+        leased_round_scan(
+            &slot,
+            &path,
+            &|| true,
+            scan_incomplete(&ids, &[]),
+            unchanged,
+            write,
+            &mut || false,
+        );
+        assert!(incomplete_keys_of(&path).is_empty());
+        assert!(search(Access::ReadOnly).incomplete_providers.is_empty());
+    }
+
+    #[test]
+    fn search_access_reopens_and_upgrades_when_index_path_switches() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let path_a = dir_a.path().join(INDEX_FILE);
+        let path_b = dir_b.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        // 打开目录 A，使 slot 非空
+        let _ = with_index_access(&slot, &path_a, || true, APP_ACCESS, |_| Ok(())).unwrap();
+        // 在目录 B 放一个旧格式索引（v4）
+        {
+            let conn = Connection::open(&path_b).unwrap();
+            conn.pragma_update(None, "user_version", 4i64).unwrap();
+        }
+        let found = search_filtered_in(
+            &slot,
+            &path_b,
+            || true,
+            APP_ACCESS,
+            "needle",
+            &SearchFilter::default(),
+            10,
+            &SearchTask::default(),
+        )
+        .unwrap();
+        assert!(found.hits.is_empty());
+        let upgraded: i64 = Connection::open(&path_b)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(upgraded, INDEX_VERSION);
     }
 
     #[test]

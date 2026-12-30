@@ -853,9 +853,12 @@ describe("SessionManagerPage", () => {
           ]);
         const sync = vi.spyOn(sessionsApi, "syncContentIndex");
         const scan = holdRealScan();
+        const staleSettle = scan.settle;
         try {
           renderPage("codex");
           expect(await screen.findByText("Saved Session")).toBeInTheDocument();
+          const firstSettle = staleSettle();
+          scan.list.mockResolvedValueOnce([saved("Kept Saved")]);
 
           // 一个走删除 mutation，多个走批量删除
           await userEvent.click(
@@ -888,11 +891,23 @@ describe("SessionManagerPage", () => {
             );
           }
 
-          // 真实扫描仍未返回：其余占位行还在，不能变成空列表或被当成读取成功
+          // 旧的首次扫描返回时不能把已删除的会话带回列表；新扫描返回后刷新结束
+          firstSettle.resolve([
+            savedSession,
+            saved("Other Saved"),
+            saved("Kept Saved"),
+          ]);
+          await waitFor(() =>
+            expect(
+              screen.queryByText(refreshingNotice),
+            ).not.toBeInTheDocument(),
+          );
+          for (const title of titles) {
+            expect(screen.queryByText(title)).not.toBeInTheDocument();
+          }
           expect(screen.getByText("Kept Saved")).toBeInTheDocument();
-          expect(screen.getByText(refreshingNotice)).toBeInTheDocument();
-          await flush();
-          expect(sync).not.toHaveBeenCalled();
+          expect(scan.list).toHaveBeenCalledTimes(2);
+          await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
         } finally {
           scan.list.mockRestore();
           persisted.mockRestore();

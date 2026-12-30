@@ -1614,6 +1614,7 @@
     "contentIndexing": "Indexing message text ({{processed}}/{{total}}). Text matches may be incomplete",
     "contentSearchFailed": "Text search failed, so only titles, folders and first/last messages can be searched right now",
     "contentIndexNewer": "The text index was created by a newer version of CC Switch and can't be used by this version. Upgrade to search message text; title and folder search still works",
+    "contentIndexNewerNotCleared": "Message text search turned off; the current index was created by a newer version of CC Switch and was not cleared",
     "contentHitPrefix": "Text: ",
     "contentHitMore": " ({{count}} messages match)",
     "moreContentHits": "More text matches",

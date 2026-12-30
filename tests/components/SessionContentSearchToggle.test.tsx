@@ -15,8 +15,9 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const toastError = vi.hoisted(() => vi.fn());
+const toastWarning = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/toast", () => ({
-  toast: { error: toastError, success: vi.fn() },
+  toast: { error: toastError, warning: toastWarning, success: vi.fn() },
 }));
 
 const deferred = <T,>() => {
@@ -270,5 +271,18 @@ describe("session content search toggle ordering", () => {
     );
     expect(persistedEnabled(client)).toBe(false);
     expect(indexExists).toBe(false);
+  });
+
+  it("warns when disabling content search cannot clear a newer-format index", async () => {
+    vi.mocked(sessionsApi.clearContentIndex).mockResolvedValueOnce(false);
+    const { client } = await setup();
+    await userEvent.click(await openToggle());
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        expect.stringContaining("未清空"),
+      ),
+    );
+    expect(persistedEnabled(client)).toBe(false);
+    expect(indexExists).toBe(true);
   });
 });

@@ -301,12 +301,10 @@ static AUTH_HEADER: LazyLock<Regex> = LazyLock::new(|| {
     .expect("auth header pattern")
 });
 
-/// HTTP `Cookie:` / `Set-Cookie:` 请求头中的 cookie 值（保留 cookie 名）
-static COOKIE_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)(?P<before>\b(?:set-)?cookie[ \t]*:[ \t]*[A-Za-z0-9_.\-]+[ \t]*=[ \t]*["']?)(?P<value>[^\s;"'`]{8,})"#,
-    )
-    .expect("cookie header pattern")
+/// HTTP `Cookie:` / `Set-Cookie:` 请求头前缀（随后逐项扫描分号分隔的 cookie 值）
+static COOKIE_HEADER_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(?:^|[^A-Za-z0-9_\-])(?:set-)?cookie[ \t]*:[ \t]*\\?["']?"#)
+        .expect("cookie header prefix pattern")
 });
 
 /// 赋值：名字（忽略大小写）含 `key`、`token`、`secret`、`password`、`passwd`、`pwd`、
@@ -382,7 +380,7 @@ pub fn redact(text: &str) -> Cow<'_, str> {
             || (caps.name("basic_value").is_some() && v.bytes().all(|b| b.is_ascii_lowercase()))
     });
     if out.contains(':') {
-        apply_redaction(&mut out, &COOKIE_HEADER, |_, v| is_reference(v));
+        redact_cookie_headers(&mut out);
     }
     if out.contains(':') || out.contains('=') {
         apply_redaction(&mut out, &ASSIGNMENT, |caps, v| {
@@ -438,6 +436,167 @@ fn apply_redaction<'a>(
         buf.push_str(&src[last..]);
         *out = Cow::Owned(buf);
     }
+}
+
+/// 逐项遮盖 `Cookie:` / `Set-Cookie:` 请求头中的所有 cookie 值，跳过短值、变量引用及
+/// `Set-Cookie` 的元属性（`Path`、`Domain`、`Expires`、`Max-Age`、`SameSite`）。
+fn redact_cookie_headers<'a>(out: &mut Cow<'a, str>) {
+    let src: &str = out.as_ref();
+    let bytes = src.as_bytes();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut min_next = 0usize;
+
+    for m in COOKIE_HEADER_PREFIX.find_iter(src) {
+        if m.start() < min_next {
+            continue;
+        }
+        let mut pos = m.end();
+        while pos < bytes.len() {
+            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                pos += 1;
+            }
+            if pos >= bytes.len() || matches!(bytes[pos], b'\r' | b'\n' | b'"' | b'\'' | b'`') {
+                break;
+            }
+            let name_start = pos;
+            while pos < bytes.len()
+                && (bytes[pos].is_ascii_alphanumeric() || matches!(bytes[pos], b'_' | b'.' | b'-'))
+            {
+                pos += 1;
+            }
+            if pos == name_start {
+                break;
+            }
+            let name = &src[name_start..pos];
+            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                pos += 1;
+            }
+            if pos < bytes.len() && bytes[pos] == b';' {
+                pos += 1;
+                continue;
+            }
+            if pos >= bytes.len() || bytes[pos] != b'=' {
+                break;
+            }
+            pos += 1;
+            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                pos += 1;
+            }
+            if is_cookie_metadata_attr(name) {
+                while pos < bytes.len()
+                    && !matches!(bytes[pos], b';' | b'\r' | b'\n' | b'"' | b'\'')
+                {
+                    pos += 1;
+                }
+                if pos < bytes.len() && bytes[pos] == b';' {
+                    pos += 1;
+                    continue;
+                }
+                break;
+            }
+            let (inner_start, inner_end) = if pos < bytes.len() && bytes[pos] == b'\\' {
+                if pos + 1 < bytes.len() && matches!(bytes[pos + 1], b'"' | b'\'') {
+                    let quote = bytes[pos + 1];
+                    let vstart = pos + 2;
+                    let mut p = vstart;
+                    while p < bytes.len() && !matches!(bytes[p], b'\r' | b'\n' | b';') {
+                        if bytes[p] == b'\\' && p + 1 < bytes.len() && bytes[p + 1] == quote {
+                            break;
+                        }
+                        p += 1;
+                    }
+                    let vend = p;
+                    if p + 1 < bytes.len() && bytes[p] == b'\\' && bytes[p + 1] == quote {
+                        pos = p + 2;
+                    } else {
+                        pos = p;
+                    }
+                    (vstart, vend)
+                } else {
+                    break;
+                }
+            } else if pos < bytes.len() && matches!(bytes[pos], b'"' | b'\'') {
+                let quote = bytes[pos];
+                let vstart = pos + 1;
+                let mut p = vstart;
+                while p < bytes.len() && bytes[p] != quote && !matches!(bytes[p], b'\r' | b'\n') {
+                    p += 1;
+                }
+                let vend = p;
+                pos = if p < bytes.len() && bytes[p] == quote {
+                    p + 1
+                } else {
+                    p
+                };
+                (vstart, vend)
+            } else {
+                let vstart = pos;
+                while pos < bytes.len()
+                    && !bytes[pos].is_ascii_whitespace()
+                    && !matches!(bytes[pos], b';' | b'"' | b'\'' | b'`' | b'\\')
+                {
+                    pos += 1;
+                }
+                (vstart, pos)
+            };
+            let value = &src[inner_start..inner_end];
+            if value.len() >= 8 && !is_reference(value) {
+                spans.push((inner_start, inner_end));
+            }
+            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+                pos += 1;
+            }
+            if pos < bytes.len() && bytes[pos] == b';' {
+                pos += 1;
+                continue;
+            }
+            break;
+        }
+        min_next = pos;
+    }
+
+    if spans.is_empty() {
+        return;
+    }
+    let mut buf = String::with_capacity(src.len());
+    let mut last = 0usize;
+    for (start, end) in spans {
+        buf.push_str(&src[last..start]);
+        buf.push_str(REDACTED);
+        last = end;
+    }
+    buf.push_str(&src[last..]);
+    *out = Cow::Owned(buf);
+}
+
+fn is_cookie_metadata_attr(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "path" | "domain" | "expires" | "max-age" | "samesite"
+    )
+}
+
+/// 判断参数键名是否可能承载敏感凭据（供结构化工具参数摘要提取前过滤，避免丢掉键名后无法脱敏）。
+pub(crate) fn is_sensitive_key_name(name: &str) -> bool {
+    if is_benign_key_name(name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    [
+        "key",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "credential",
+        "authorization",
+        "passphrase",
+        "signature",
+        "cookie",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 /// 明显非凭据的代码/配置键名（只在宽泛的 `ASSIGNMENT` 规则下放过，不影响前缀令牌/JWT 等硬规则）
@@ -833,6 +992,14 @@ mod tests {
             (
                 "Cookie: session_id=FakeSessionCookie987654; Path=/",
                 "Cookie: session_id=[REDACTED]; Path=/",
+            ),
+            (
+                r#"curl -H "Cookie: theme=dark; sessionid=ExampleSession123; csrftoken=\"QuotedSecret456\"" https://api.example.com"#,
+                r#"curl -H "Cookie: theme=dark; sessionid=[REDACTED]; csrftoken=\"[REDACTED]\"" https://api.example.com"#,
+            ),
+            (
+                "Set-Cookie: sid=ExampleSession123; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/app/settings; HttpOnly; auth_cookie=SecondSecret9876",
+                "Set-Cookie: sid=[REDACTED]; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/app/settings; HttpOnly; auth_cookie=[REDACTED]",
             ),
             (
                 "psql postgres://admin:supersecret@db.internal:5432/app",

@@ -1614,6 +1614,7 @@
     "contentIndexing": "Indexando o texto das mensagens ({{processed}}/{{total}}). As correspondências de texto podem estar incompletas",
     "contentSearchFailed": "A pesquisa de texto falhou, então no momento só é possível pesquisar títulos, pastas e primeiras/últimas mensagens",
     "contentIndexNewer": "O índice de texto foi criado por uma versão mais recente do CC Switch. Atualize o aplicativo para pesquisar no texto das mensagens. Ainda é possível pesquisar por título e pasta",
+    "contentIndexNewerNotCleared": "Pesquisa no texto das mensagens desativada; o índice atual foi criado por uma versão mais recente do CC Switch e não foi limpo",
     "contentHitPrefix": "Texto: ",
     "contentHitMore": " ({{count}} mensagens correspondem)",
     "moreContentHits": "Mais correspondências de texto",

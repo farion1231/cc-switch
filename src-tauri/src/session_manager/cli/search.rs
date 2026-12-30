@@ -80,7 +80,8 @@ pub(super) fn search(
     now: i64,
     refs: &mut Vec<Excerpt>,
 ) -> Result<SearchPage, CliError> {
-    if query.trim().is_empty() {
+    let query = query.trim();
+    if query.is_empty() {
         return Err(CliError::usage("search needs non-empty text"));
     }
     let (mut filter, limit) = opts.search(now)?;
@@ -91,15 +92,15 @@ pub(super) fn search(
     if count > 0 && filter.match_words && query.split_whitespace().nth(1).is_some() {
         filter.snippets_per_session += 1;
     }
-    let scopes = filter.searched_scopes(&query);
+    let scopes = filter.searched_scopes(query);
     if scopes.is_empty() {
         return Err(CliError::usage(
             "tool search requires at least three ASCII characters or a non-ASCII character",
         ));
     }
-    let found = search::search_filtered(&query, filter, limit)?;
+    let found = search::search_filtered(query, filter, limit)?;
     let synced_at = found.synced_at.ok_or(IndexError::NotBuilt)?;
-    let query: Rc<str> = query.into();
+    let query: Rc<str> = Rc::from(query);
     let mut truncated = found.truncated;
     let hits = found
         .hits

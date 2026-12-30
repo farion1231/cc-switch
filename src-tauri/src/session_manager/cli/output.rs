@@ -64,7 +64,7 @@ impl From<IndexError> for CliError {
                 message: "open Sessions in CC Switch and let indexing finish",
                 exit: 3,
             },
-            IndexError::Busy => Self {
+            error if error.is_busy() => Self {
                 code: "index_busy",
                 message: "the index is busy, retry shortly",
                 exit: 5,

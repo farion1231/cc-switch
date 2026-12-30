@@ -148,18 +148,20 @@ impl Excerpt {
         };
         for (index, text, tool) in rows {
             let mut push = |role, scope, text: &str| {
-                let start = offset.unwrap_or_else(|| {
-                    if index == anchor_message_index
-                        && scope == self.scope
-                        && text.chars().nth(PAGE_CHARS).is_some()
-                    {
-                        first_match_char_offset(text, &source.query)
-                            .unwrap_or(0)
-                            .saturating_sub(PAGE_CHARS / 4)
-                    } else {
-                        0
-                    }
-                });
+                let is_anchor = index == anchor_message_index && scope == self.scope;
+                let start = if is_anchor {
+                    offset.unwrap_or_else(|| {
+                        if text.chars().nth(PAGE_CHARS).is_some() {
+                            first_match_char_offset(text, &source.query)
+                                .unwrap_or(0)
+                                .saturating_sub(PAGE_CHARS / 4)
+                        } else {
+                            0
+                        }
+                    })
+                } else {
+                    0
+                };
                 let mut chars = text.chars().skip(start);
                 let text = chars.by_ref().take(PAGE_CHARS).collect();
                 let next_offset = chars.next().map(|_| start + PAGE_CHARS);

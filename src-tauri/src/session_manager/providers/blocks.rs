@@ -334,12 +334,14 @@ pub fn title_other(raw_name: &str) -> String {
     one_line_title(raw_name)
 }
 
-/// 参数里第一个非空字符串字段（mcp / other 的 `detail`）。
+/// 参数里第一个非空、非敏感键名的字符串字段（mcp / other 的 `detail`）。
+/// 跳过敏感键名，防止脱敏前丢失键名导致明文凭据进入工具索引。
 pub fn first_string_field(input: &Value) -> Option<String> {
     input
         .as_object()?
-        .values()
-        .find_map(|v| v.as_str().filter(|s| !s.trim().is_empty()))
+        .iter()
+        .filter(|(key, _)| !crate::session_manager::tool_rows::is_sensitive_key_name(key))
+        .find_map(|(_, v)| v.as_str().filter(|s| !s.trim().is_empty()))
         .map(one_line_title)
 }
 
@@ -980,6 +982,14 @@ mod tests {
         assert_eq!(
             first_string_field(&json!({"n": 1, "q": "", "url": "https://x"})),
             Some("https://x".to_string())
+        );
+        assert_eq!(
+            first_string_field(&json!({"password": "ExamplePass123"})),
+            None
+        );
+        assert_eq!(
+            first_string_field(&json!({"apiKey": "SecretToken98765", "query": "status"})),
+            Some("status".to_string())
         );
         assert_eq!(estimate_base64_size(8), 6);
     }

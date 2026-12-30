@@ -30,16 +30,68 @@ use crate::sync_utils::MutexExt;
 /// 正文搜索按活跃时间过滤和排序，缺少 `last_active_at` 时用 `created_at`。
 pub(super) const ACTIVE_AT: &str = "COALESCE(last_active_at, created_at)";
 
-/// 项目目录条件里用来比较的值：去掉结尾的路径分隔符，`/a/b/` 与 `/a/b` 等价。
+/// 去掉 Windows 扩展路径前缀（`\\?\UNC\` / `\\?\`），方便与普通路径统一比较。
+fn strip_windows_verbatim(dir: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = dir
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| dir.strip_prefix(r"\\?\unc\"))
+    {
+        return std::borrow::Cow::Owned(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = dir.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(dir)
+}
+
+/// 判断路径是否是 Windows 盘符或 UNC 路径（比较时需统一分隔符与大小写）。
+pub(super) fn is_windows_project_dir(dir: &str) -> bool {
+    let stripped = strip_windows_verbatim(dir);
+    let bytes = stripped.as_bytes();
+    (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || stripped.starts_with(r"\\")
+        || (cfg!(windows) && stripped.starts_with("//"))
+}
+
+/// 项目目录条件里用来比较的值：去掉结尾的路径分隔符，`/a/b/` 与 `/a/b` 等价；
+/// Windows 路径额外去掉 `\\?\` 前缀、统一为 `/` 并转为 ASCII 小写。
 /// 与 [`project_dir_matches`] 配对使用。
 pub(super) fn project_dir_base(dir: &str) -> String {
+    if is_windows_project_dir(dir) {
+        return strip_windows_verbatim(dir)
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .trim_end_matches('/')
+            .to_string();
+    }
     dir.trim_end_matches(['/', '\\']).to_string()
 }
 
 /// 「`column` 等于该目录或在其下」的 SQL 条件；`base` 是绑定了 [`project_dir_base`] 结果的
 /// 参数占位符（如 `?3`，会被引用多次，不要用匿名的 `?`）。`/a/b` 匹配 `/a/b`、`/a/b/`、
 /// `/a/b/c`，不匹配 `/a/bc`；`/` 与 `\` 都算分隔符；`column` 为 NULL 时不匹配。
-pub(super) fn project_dir_matches(column: &str, base: &str) -> String {
+/// `windows` 为 true 时在 SQL 侧同步去掉 `\\?\` 前缀、统一 `/` 并做 ASCII 大小写不敏感比较。
+pub(super) fn project_dir_matches(column: &str, base: &str, windows: bool) -> String {
+    if windows {
+        let normalized = format!(
+            "lower(replace(\
+                CASE \
+                    WHEN substr({column}, 1, 8) IN ('\\\\?\\UNC\\', '\\\\?\\unc\\') \
+                        THEN '\\\\' || substr({column}, 9) \
+                    WHEN substr({column}, 1, 4) = '\\\\?\\' \
+                        THEN substr({column}, 5) \
+                    ELSE {column} \
+                END, \
+                '\\', '/'))"
+        );
+        return format!(
+            "(rtrim({normalized}, '/') = {base} \
+             OR substr({normalized}, 1, length({base}) + 1) = {base} || '/')"
+        );
+    }
     format!(
         "(rtrim({column}, '/\\') = {base} \
          OR substr({column}, 1, length({base}) + 1) IN ({base} || '/', {base} || '\\'))"

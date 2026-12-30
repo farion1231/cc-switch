@@ -2127,9 +2127,8 @@ fn parse_session_lines(
                         Some("user" | "assistant")
                     )
                 {
-                    let text = payload.get("content").map(extract_text).unwrap_or_default();
-                    if is_summary_text(&text) {
-                        summary = Some(text);
+                    if let Some(content) = payload.get("content") {
+                        summary = summary_candidate(content);
                     }
                 }
             }
@@ -2216,7 +2215,13 @@ fn user_message_title(value: &Value) -> Option<String> {
     {
         return None;
     }
-    let text = match payload.get("content")? {
+    let text = visible_message_content(payload.get("content")?);
+    title_candidate_from_user_message(&text)
+}
+
+/// 逐段去掉整段是注入块或图片包装标签的内容，保留可见文本供标题与摘要共用。
+fn visible_message_content(content: &Value) -> String {
+    match content {
         // 逐段去掉整段是注入块或图片包装标签的内容（同 load_messages 的判断），
         // 例如 `<recommended_plugins>…` | 提问 | `<environment_context>…` 只留提问
         Value::Array(items) => items
@@ -2233,22 +2238,28 @@ fn user_message_title(value: &Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\n"),
         content => extract_text(content),
-    };
-    title_candidate_from_user_message(&text)
+    }
 }
 
 /// 能当摘要的正文：跳过注入标签块（`<turn_aborted>`、`<subagent_notification>` 等）与
-/// 只有工具调用的消息（`extract_text` 给出的整段都是 `[Tool: X]`）。以 `[` 开头的普通正文照常取。
-fn is_summary_text(text: &str) -> bool {
-    let trimmed = strip_leading_injected_blocks(text).trim();
+/// 只有工具调用的消息（`extract_text` 给出的整段都是 `[Tool: X]`），并返回剥离注入块后的正文。
+/// 以 `[` 开头的普通正文照常取。
+fn summary_candidate(content: &Value) -> Option<String> {
+    let text = visible_message_content(content);
+    let stripped = strip_leading_injected_blocks(&text);
+    let trimmed = stripped.trim();
     if trimmed.is_empty() || trimmed.starts_with("<turn_aborted>") {
-        return false;
+        return None;
     }
-    !trimmed
+    if trimmed
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .all(|line| line.starts_with("[Tool: ") && line.ends_with(']'))
+    {
+        return None;
+    }
+    Some(stripped.trim_end().to_string())
 }
 
 fn is_subagent_source(source: Option<&Value>) -> bool {
@@ -3669,6 +3680,14 @@ mod tests {
                     ),
                 ],
                 Some("Fix the login bug"),
+            ),
+            (
+                "leading injected XML is stripped from saved summary",
+                vec![message_line(
+                    "user",
+                    json!("<environment_context>cwd=/repo</environment_context>\nreal summary"),
+                )],
+                Some("real summary"),
             ),
             (
                 "no body in the tail gives no summary",

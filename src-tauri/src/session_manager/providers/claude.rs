@@ -285,7 +285,7 @@ fn scan_transcript(
             }
             if let Some(message) = value.get("message") {
                 let content = message.get("content");
-                let text = content.map(extract_text).unwrap_or_default();
+                let text = content.map(extract_conversation_text).unwrap_or_default();
                 let trimmed = text.trim();
                 // A local command run last, such as `/model`, ends the file with its command and output.
                 // Interrupt markers and tool-only messages are not conversation text; keep looking back.
@@ -1595,6 +1595,35 @@ enum TitleCandidate {
     SlashCommand(String),
 }
 
+/// 提取标题与摘要可见的对话正文，跳过混排在用户/助手消息里的工具调用、工具结果与思考块。
+fn extract_conversation_text(content: &Value) -> String {
+    match content {
+        Value::Array(items) => items
+            .iter()
+            .filter(|item| {
+                !matches!(
+                    item.get("type").and_then(Value::as_str),
+                    Some(
+                        "tool_use" | "toolCall" | "tool_result" | "thinking" | "redacted_thinking"
+                    )
+                )
+            })
+            .map(extract_text)
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(obj)
+            if matches!(
+                obj.get("type").and_then(Value::as_str),
+                Some("tool_use" | "toolCall" | "tool_result" | "thinking" | "redacted_thinking")
+            ) =>
+        {
+            String::new()
+        }
+        other => extract_text(other),
+    }
+}
+
 /// 用户记录的标题候选；不是用户亲手输入的（元信息、压缩摘要、注入内容、中断标记、
 /// 只有工具结果的）返回 `None`。参照正文索引对可见消息的判断。
 fn title_candidate(value: &Value) -> Option<TitleCandidate> {
@@ -1606,7 +1635,7 @@ fn title_candidate(value: &Value) -> Option<TitleCandidate> {
     if is_tool_only(content) {
         return None;
     }
-    let text = extract_text(content);
+    let text = extract_conversation_text(content);
     let trimmed = text.trim();
     if trimmed.is_empty() || is_injected_text(trimmed) || is_interrupt_marker(trimmed) {
         return None;
@@ -2647,14 +2676,24 @@ mod tests {
         write_records(
             &path,
             &[
-                question,
-                tool_call,
-                tool_result,
+                question.clone(),
+                tool_call.clone(),
+                tool_result.clone(),
                 assistant_record(json!([{ "type": "text", "text": link }])),
             ],
         );
         let meta = parse_session(&path).unwrap();
         assert_eq!(meta.summary.as_deref(), Some(link));
+
+        // A mixed user message with tool_result + text must not leak tool output into summary/title.
+        let mixed = user_record(json!([
+            { "type": "tool_result", "tool_use_id": "t1", "content": [{ "type": "text", "text": "private tool stdout" }] },
+            { "type": "text", "text": "real follow-up question" },
+        ]));
+        write_records(&path, &[mixed.clone()]);
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("real follow-up question"));
+        assert_eq!(meta.summary.as_deref(), Some("real follow-up question"));
     }
 
     #[test]

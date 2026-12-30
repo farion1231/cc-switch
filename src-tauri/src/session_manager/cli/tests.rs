@@ -304,7 +304,7 @@ fn long_visible_text_is_searchable_at_the_end_and_round_trips_in_unicode_pages()
     fx.index();
     let doc = fx.run(
         r#"
-        const s=search("needle-at-end").hits[0].snippets[0];
+        const s=search("  needle-at-end  ").hits[0].snippets[0];
         if (!s.read().messages[0].text.includes("needle-at-end")) throw Error();
         let text="", start=0;
         do {
@@ -318,6 +318,41 @@ fn long_visible_text_is_searchable_at_the_end_and_round_trips_in_unicode_pages()
     );
     assert_eq!(doc["result"], original);
     assert_eq!(doc["truncated"], true);
+}
+
+#[test]
+#[serial]
+fn read_offset_only_pages_the_anchor_message_and_busy_reader_exits_5() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let mut fx = Fixture::new();
+    fx.add(
+        "ctx",
+        &[
+            user("ctx", "short neighbor before"),
+            answer("ctx", &"a".repeat(4200)),
+            user("ctx", "short neighbor after"),
+        ],
+    );
+    fx.index();
+    let msgs = fx.result("return search('aaaa').hits[0].snippets[0].read(1, 4096).messages");
+    assert_eq!(msgs[0]["text"], "short neighbor before");
+    assert_eq!(msgs[0]["offset"], 0);
+    assert_eq!(msgs[1]["offset"], 4096);
+    assert_eq!(msgs[1]["text"].as_str().unwrap().len(), 104);
+    assert_eq!(msgs[2]["text"], "short neighbor after");
+    assert_eq!(msgs[2]["offset"], 0);
+
+    // 只读连接遇到 SQLITE_BUSY（回滚日志模式下另一连接持有 EXCLUSIVE 事务）时返回 exit 5 / index_busy
+    let blocker = Connection::open(index::index_path()).unwrap();
+    blocker
+        .pragma_update(None, "journal_mode", "DELETE")
+        .unwrap();
+    blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let err = fx.run("return search('aaaa')", 5);
+    assert_eq!(err["error"]["code"], "index_busy");
+    drop(blocker);
 }
 
 #[test]
