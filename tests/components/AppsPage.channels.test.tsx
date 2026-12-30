@@ -136,7 +136,9 @@ describe("AppsPage installation channels", () => {
     await waitFor(() => expect(app.getByText("CLI")).toBeInTheDocument());
     const user = userEvent.setup();
     await user.click(app.getByRole("button", { name: "OpenCode" }));
-    const selector = await app.findByRole("combobox");
+    const selector = await app.findByRole("combobox", {
+      name: "appsPage.cliVersionChoice",
+    });
     expect(selector).toHaveTextContent("appsPage.cliDefaultUnavailable");
     expect(app.getByText("appsPage.cliUsingAutomatic")).toBeInTheDocument();
     await user.click(selector);
@@ -148,7 +150,11 @@ describe("AppsPage installation channels", () => {
       null,
       undefined,
     );
-    await waitFor(() => expect(app.queryByRole("combobox")).toBeNull());
+    await waitFor(() =>
+      expect(
+        app.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
+      ).toBeNull(),
+    );
   });
 
   it("confirms and upgrades each independent Codex CLI without touching Official", async () => {
@@ -1717,7 +1723,9 @@ describe("AppsPage installation channels", () => {
       expect(
         management.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
       ).toBeNull();
-      expect(app.queryByRole("combobox")).toBeNull();
+      expect(
+        app.queryByRole("combobox", { name: "appsPage.cliVersionChoice" }),
+      ).toBeNull();
       if (tool === "claude") {
         const enableBtn = await management.findByRole("button", {
           name: "appsPage.cliEnable",

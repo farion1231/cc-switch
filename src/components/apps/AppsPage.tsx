@@ -40,7 +40,6 @@ import {
   LayoutGrid,
   Loader2,
   MoreHorizontal,
-  EyeOff,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -81,7 +80,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
@@ -191,7 +189,15 @@ const DragHandleContext = createContext<DragHandle | null>(null);
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
 // 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_120px_28px] items-center gap-x-4";
+
+const APP_STATES = ["enabled", "hidden", "disabled"] as const;
+type AppState = (typeof APP_STATES)[number];
+const APP_STATE_LABEL = {
+  enabled: "appsPage.stateEnabled",
+  hidden: "appsPage.stateHidden",
+  disabled: "appsPage.stateDisabled",
+} as const;
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -496,14 +502,11 @@ export function AppsPage() {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const [togglingApp, setTogglingApp] = useState<AppId | null>(null);
+  const [changingApp, setChangingApp] = useState(false);
 
   const setManaged = async (app: AppId, managed: boolean) => {
-    if (!settings || togglingApp) return;
-    // 至少留一个应用在侧栏
-    if (!managed && shownApps[app] && shownCount <= 1) return;
     const name = APP_DISPLAY_NAME[app];
-    const previous = settings.managedApps;
+    const previous = settings?.managedApps;
     const current = previous ?? [...APP_IDS];
     // 先改界面，失败再改回去；名单以后端返回为准（刷新设置查询）
     updateSettings({
@@ -511,7 +514,6 @@ export function AppsPage() {
         ? [...current, app]
         : current.filter((id) => id !== app),
     });
-    setTogglingApp(app);
     try {
       const result = await settingsApi.setAppManaged(app, managed);
       // 设置里的名单变了；启用时后端还会导入客户端里已有的供应商、给同名的 MCP 勾上这个应用；
@@ -537,51 +539,73 @@ export function AppsPage() {
       toast.error(t("settings.saveFailedGeneric"), {
         description: extractErrorMessage(error) || undefined,
       });
-    } finally {
-      setTogglingApp(null);
     }
-  };
-
-  const showInSidebar = (app: AppId) => {
-    if (!settings) return;
-    const next = { ...sidebarVisible, [app]: true };
-    const previous = settings.visibleApps;
-    updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
-    );
   };
 
   const visibilityControls = (app: AppId) => {
     const managed = isAppManaged(settings, app);
-    const name = APP_DISPLAY_NAME[app];
-    return {
-      sidebar: managed && !sidebarVisible[app] && (
-        <button
-          type="button"
-          className="inline-flex max-w-full items-center gap-1 text-caption text-fg-2 hover:text-fg-1 hover:underline"
-          title={t("appsPage.hiddenInSidebar")}
-          aria-label={t("appsPage.showInSidebar", { name })}
-          onClick={() => showInSidebar(app)}
-        >
-          <EyeOff className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t("appsPage.sidebarHidden")}</span>
-        </button>
-      ),
-      toggle: (
-        <Switch
-          size="sm"
-          checked={managed}
-          disabled={
-            !settings ||
-            togglingApp !== null ||
-            (managed && shownApps[app] && shownCount <= 1)
+    const state = managed
+      ? sidebarVisible[app]
+        ? "enabled"
+        : "hidden"
+      : "disabled";
+    const keepVisible = shownApps[app] && shownCount <= 1;
+
+    const changeState = async (next: AppState) => {
+      if (
+        !settings ||
+        changingApp ||
+        next === state ||
+        (keepVisible && next !== "enabled")
+      )
+        return;
+      setChangingApp(true);
+      try {
+        const visible = next === "enabled";
+        // Save visibility before enabling a disabled app so it opens in the chosen state.
+        if (next !== "disabled" && visible !== sidebarVisible[app]) {
+          const visibleApps = { ...sidebarVisible, [app]: visible };
+          updateSettings({ visibleApps });
+          try {
+            await autoSaveSettings({ visibleApps });
+          } catch {
+            updateSettings({ visibleApps: settings.visibleApps });
+            return;
           }
-          onCheckedChange={(checked) => void setManaged(app, checked)}
-          aria-label={t("appsPage.enableApp", { name })}
-        />
-      ),
+        }
+        if (managed !== (next !== "disabled")) {
+          await setManaged(app, next !== "disabled");
+        }
+      } finally {
+        setChangingApp(false);
+      }
     };
+
+    return (
+      <Select
+        value={state}
+        disabled={!settings || changingApp}
+        onValueChange={changeState}
+      >
+        <SelectTrigger
+          aria-label={t("appsPage.appState", { name: APP_DISPLAY_NAME[app] })}
+          className="h-7 w-full gap-1.5 px-2 text-caption [&>svg]:size-3 [&>svg]:shrink-0"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end" position="popper">
+          {APP_STATES.map((option) => (
+            <SelectItem
+              key={option}
+              value={option}
+              disabled={keepVisible && option !== "enabled"}
+            >
+              {t(APP_STATE_LABEL[option])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
   };
 
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
@@ -1122,7 +1146,7 @@ function AppRow({
   meta?: React.ReactNode;
   version?: React.ReactNode;
   action?: React.ReactNode;
-  visibility: { sidebar: React.ReactNode; toggle: React.ReactNode };
+  visibility: React.ReactNode;
   menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
@@ -1162,7 +1186,6 @@ function AppRow({
             <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
               {name}
             </div>
-            {visibility.sidebar}
             {meta && (
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
                 {meta}
@@ -1177,7 +1200,7 @@ function AppRow({
         >
           {action}
         </div>
-        <div className="flex justify-end">{visibility.toggle}</div>
+        {visibility}
         <div className="flex justify-end">{menu}</div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
@@ -1218,7 +1241,7 @@ function ToolRow({
   onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
-  visibility: { sidebar: React.ReactNode; toggle: React.ReactNode };
+  visibility: React.ReactNode;
   subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();
