@@ -4564,6 +4564,57 @@ mod codex_stack {
         assert_eq!(input.last().unwrap()["content"][0]["text"], COMPACT_PROMPT);
     }
 
+    /// 同一压缩回合先被拒绝 tool_choice，再被拒绝历史里的压缩密文。
+    /// 第二次重试要保留第一次的改写，否则又会发出 tool_choice: "none"。
+    #[tokio::test]
+    async fn compaction_opaque_retry_preserves_tool_choice_removal() {
+        use crate::proxy::providers::codex_compaction::{COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE};
+
+        let upstream = scripted_upstream(vec![
+            (400, json!({ "error": { "message": "Invalid request Error" } })),
+            (
+                400,
+                json!({ "error": { "message": "input.0: item type \"compaction\" is not supported" } }),
+            ),
+            response_ok(),
+        ])
+        .await;
+        let mut request = body("listed", json!([{ "type": "function", "name": "shell" }]));
+        request["input"] = json!([
+            { "type": "compaction", "encrypted_content": "gAAAA-openai" },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "compaction_trigger" }
+        ]);
+        forwarder(true)
+            .forward_with_retry(
+                &AppType::Codex,
+                http::Method::POST,
+                "/responses",
+                wire_body(request),
+                chatgpt_headers(),
+                Extensions::new(),
+                &[provider(&upstream, "openai_responses")],
+            )
+            .await
+            .map_err(|error| error.error)
+            .expect("retried");
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].body["tool_choice"], "none");
+        assert!(seen[1].body.get("tool_choice").is_none());
+        assert_eq!(seen[1].body["input"][0]["type"], "compaction");
+        let last = &seen[2].body;
+        assert!(last.get("tool_choice").is_none());
+        assert_eq!(last["tools"], seen[0].body["tools"]);
+        assert_eq!(
+            last["input"][0]["content"][0]["text"],
+            OPAQUE_COMPACTION_NOTE
+        );
+        assert_eq!(last["input"][1], seen[0].body["input"][1]);
+        assert_eq!(last["input"][2]["content"][0]["text"], COMPACT_PROMPT);
+    }
+
     /// 去掉 `tool_choice` 的重试只给 Codex 原生 Responses 第三方的压缩回合、且只在 400 时。
     #[test]
     fn compaction_tool_choice_retry_is_limited_to_rejected_third_party_compactions() {
