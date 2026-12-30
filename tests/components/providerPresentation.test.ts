@@ -196,6 +196,9 @@ describe("buildSwitchSections — direct", () => {
   });
 
   it.each([
+    ...["keyring", "auto", "ephemeral", "unknown"].map(
+      (store) => `cli_auth_credentials_store = "${store}"`,
+    ),
     'openai_base_url = "https://relay.example/v1"',
     ...[
       'env_key = "OTHER_KEY"',
@@ -207,7 +210,7 @@ describe("buildSwitchSections — direct", () => {
       openai.config.replace("requires_openai_auth = true", field),
     ),
   ])(
-    "does not infer Codex credentials from overridden routes (%#)",
+    "does not infer Codex credentials from overridden routes or credential stores (%#)",
     (config) => {
       const card = provider("codex-official", {
         category: "official",
@@ -235,6 +238,7 @@ describe("buildSwitchSections — direct", () => {
     [
       { auth_mode: "apikey", OPENAI_API_KEY: "test" },
       "providerCard.chip.official · API Key",
+      'cli_auth_credentials_store = "file"',
     ],
     [
       { auth_mode: "chatgpt", OPENAI_API_KEY: "old" },

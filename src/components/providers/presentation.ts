@@ -336,6 +336,8 @@ function codexAuthSource(p: Provider) {
   )
     return null;
   if (key == null && mode == null && !endpoint) return "native_login";
+  // auto 可能优先使用钥匙串，只有 file（默认）能从 auth.json 确认密钥来源。
+  if ((doc.cli_auth_credentials_store ?? "file") !== "file") return null;
   return nonBlank(key) && (mode == null || mode === "apikey")
     ? "api_key"
     : null;
