@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
@@ -91,3 +91,70 @@ describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", (
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ["opencode.ai", "cc-switch-open-code-go", "custom"],
+  [
+    "providerPreset.group.dshCatalog · opencode-go",
+    "opencode-go",
+    "dsh-catalog",
+  ],
+])(
+  "saves the correct OpenCode Go route and icon for %s",
+  async (detail, providerKey, kind) => {
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AddProviderDialog
+          open
+          appId="dsh"
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+        />
+      </QueryClientProvider>,
+    );
+    const rows = await screen.findAllByRole("button", { name: "OpenCode Go" });
+    expect(rows.map((r) => r.getAttribute("aria-description"))).toEqual(
+      expect.arrayContaining([
+        "opencode.ai",
+        "providerPreset.group.dshCatalog · opencode-go",
+      ]),
+    );
+    if (kind === "dsh-catalog") {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "providerPreset.group.dshCatalog 42",
+        }),
+      );
+      expect(screen.queryByText("opencode.ai")).not.toBeInTheDocument();
+      expect(
+        screen.getAllByRole("button", { name: "OpenCode Go" }),
+      ).toHaveLength(1);
+    }
+    fireEvent.click(screen.getByText(detail));
+    if (kind === "dsh-catalog") {
+      expect(
+        screen.getByDisplayValue("https://opencode.ai/go"),
+      ).toBeInTheDocument();
+      expect(screen.getByDisplayValue("glm-5.3")).toBeInTheDocument();
+    }
+    if (kind === "custom")
+      fireEvent.change(await screen.findByLabelText("API Key"), {
+        target: { value: "test-only" },
+      });
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "OpenCode Go",
+          icon: "opencode",
+          providerKey,
+          settingsConfig: expect.objectContaining({
+            kind,
+            ...(kind === "dsh-catalog" ? { profile: {} } : {}),
+          }),
+        }),
+      ),
+    );
+  },
+);
