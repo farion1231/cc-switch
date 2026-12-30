@@ -218,6 +218,8 @@ fn thinking_config_omitted_for_unknown_models_or_missing_signal() {
         "gemini-exp-1206",
         "gemini-3-pro-high",
         "gemini-4-argon-medium",
+        "gemini-4-neon-xhigh",
+        "gemini-4-hydrogen-xhigh",
         "gemini-2.5-flash-image",
         "gemini-3.1-flash-lite-image",
         "gemini-3-pro-image",

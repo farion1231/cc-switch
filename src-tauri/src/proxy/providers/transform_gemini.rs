@@ -521,7 +521,7 @@ pub(crate) fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingContr
     if name.split('-').any(|segment| NON_CHAT.contains(&segment))
         || matches!(
             name.rsplit('-').next(),
-            Some("minimal" | "low" | "medium" | "high")
+            Some("minimal" | "low" | "medium" | "high" | "xhigh")
         )
     {
         return None;
@@ -536,7 +536,7 @@ pub(crate) fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingContr
         let minimal = family.starts_with("flash-lite")
             || (family.starts_with("flash") && matches!((major, minor), (3, 0) | (3, 6)));
         let medium = !((major, minor) == (3, 0) && family.starts_with("pro"));
-        let xhigh = name == "gemini-4-neon";
+        let xhigh = matches!(name.as_str(), "gemini-4-neon" | "gemini-4-hydrogen");
         return Some(GeminiThinkingControl::Level {
             minimal,
             medium,
