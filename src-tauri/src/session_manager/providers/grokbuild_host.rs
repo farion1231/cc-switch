@@ -15,7 +15,8 @@
 //!     值为 32 字节原始 hash；`archives` 行指向的压缩历史同样排在活跃窗口之前
 //! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
 //! - 删除：仅 2.x CLI（`agent-host`）可在 CC Switch 中删除，删除前检查 `active_sessions.json`
-//!   与 `session-writers/<id>.lock`，并级联删除子代理会话目录；桌面版（`agent-host-daemon`）
+//!   与 `session-writers/<id>.lock`，并级联删除子代理会话目录；会话目录全部删除后再清理
+//!   transcript、`session-leases` 与 `data.sqlite` 中的会话级记录；桌面版（`agent-host-daemon`）
 //!   仍拒绝第三方删除，提示在 Grok Build 中删除
 //! - 工具结果失败判定优先看消息级 `providerOptions.cursor.highLevelToolCallResult.isError`，
 //!   同时兼容 tool-result part 上的 `isError`；压缩摘要 carrier（`isSummary`）与
@@ -24,14 +25,14 @@
 //! 只读访问：WAL 数据库无 `-shm` 时只读打开会 `SQLITE_CANTOPEN` / `SQLITE_READONLY`，
 //! 此时按 agy 的方式回退 `immutable=1`；存在非空 `-wal` 时拒绝回退，避免读到未 checkpoint 的旧状态。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use prost::Message as _;
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -79,6 +80,39 @@ const MANIFEST_KEY: &str = "agentHost:sessionManifest";
 const BLOB_KEY_PREFIX: &str = "agentKv:blob:";
 const BLOB_ID_BYTES: usize = 32;
 const SUBAGENT_CHILD_PREFIX: &str = "agentHostDaemon:subagentChild:";
+const EXEC_CONFIG_KEY_PREFIX: &str = "agentHostDaemon:execConfig:";
+const REQUEST_CONTEXT_CACHE_OPT_IN_KEY_PREFIX: &str = "agentHostDaemon:requestContextCacheOptIn:";
+const ANNOUNCED_SKILLS_KEY_PREFIX: &str = "agentHostDaemon:announcedSkills:";
+const REQUESTED_MODEL_KEY_PREFIX: &str = "agentHostDaemon:requestedModel:";
+const BLOB_ENCRYPTION_KEY_KEY_PREFIX: &str = "agentHostDaemon:blobEncryptionKey:";
+const INHERITED_READ_ONLY_KEY_PREFIX: &str = "agentHostDaemon:inheritedReadOnly:";
+const PENDING_READ_ONLY_KEY_PREFIX: &str = "agentHostDaemon:pendingReadOnly:";
+const MEMORY_ENABLED_KEY_PREFIX: &str = "agentHostDaemon:memoryEnabled:";
+const MEMORY_PRESENTED_KEY_PREFIX: &str = "agentHostDaemon:memoryPresented:";
+const SEEDED_HISTORY_KEY_PREFIX: &str = "agentHostDaemon:seededHistory:";
+const SESSION_DELETE_PENDING_KEY_PREFIX: &str = "agentHostDaemon:sessionDeletePending:";
+const SESSION_CREATE_OWNER_KEY_PREFIX: &str = "agentHostDaemon:sessionCreateOwner:";
+const SESSION_HOST_KEY_PREFIX: &str = "agentHostDaemon:sessionHost:";
+const ANSWERED_QUESTION_KEY_PREFIX: &str = "agentHostDaemon:answeredQuestion:";
+const SUBAGENT_INVOCATION_KEY_PREFIX: &str = "agentHostDaemon:subagentInvocation:";
+const DATA_SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
+const SESSION_ITEM_EXACT_KEY_PREFIXES: [&str; 10] = [
+    EXEC_CONFIG_KEY_PREFIX,
+    REQUEST_CONTEXT_CACHE_OPT_IN_KEY_PREFIX,
+    BLOB_ENCRYPTION_KEY_KEY_PREFIX,
+    INHERITED_READ_ONLY_KEY_PREFIX,
+    PENDING_READ_ONLY_KEY_PREFIX,
+    MEMORY_ENABLED_KEY_PREFIX,
+    MEMORY_PRESENTED_KEY_PREFIX,
+    ANNOUNCED_SKILLS_KEY_PREFIX,
+    SEEDED_HISTORY_KEY_PREFIX,
+    SESSION_DELETE_PENDING_KEY_PREFIX,
+];
+const SESSION_ITEM_TREE_KEY_PREFIXES: [&str; 3] = [
+    SUBAGENT_CHILD_PREFIX,
+    SESSION_CREATE_OWNER_KEY_PREFIX,
+    SESSION_HOST_KEY_PREFIX,
+];
 /// 线性布局（桌面版）的 manifest 版本号。
 const LINEAR_MANIFEST_VERSION: u64 = 2;
 /// 线性布局根 blob：4 字节小端 JSON 头长度 + JSON 头 + scalars。
@@ -597,35 +631,551 @@ pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, Str
         }
     }
 
-    for (id, dir, _) in targets.iter().rev() {
-        fs::remove_dir_all(dir).map_err(|error| {
-            format!(
-                "Failed to delete Grok Build 2.x session directory {}: {error}",
-                dir.display()
-            )
-        })?;
-        log::debug!(
-            "Deleted Grok Build 2.x session directory {id}: {}",
-            dir.display()
-        );
-    }
+    // 目录删除后仍需用 execConfig 定位 transcript；先读取并容忍单条记录损坏。
+    let target_ids: Vec<String> = targets.iter().map(|(id, _, _)| id.clone()).collect();
+    let exec_configs = read_session_exec_configs(storage, &target_ids);
 
-    drop(writer_locks);
-    // 与 agy 一致：删除完成后尽力清理对应的 writer 锁文件，失败不影响删除结果。
-    for (id, _, _) in &targets {
-        let lock_path = session_writer_lock_path(storage, id);
-        match fs::remove_file(&lock_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
+    for (id, dir, _) in targets.iter().rev() {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => log::debug!(
+                "Deleted Grok Build 2.x session directory {id}: {}",
+                dir.display()
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 log::debug!(
-                    "Failed to remove Grok Build 2.x session writer lock {}: {error}",
-                    lock_path.display()
+                    "Grok Build 2.x session directory {id} was already removed: {}",
+                    dir.display()
                 );
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Failed to delete Grok Build 2.x session directory {}: {error}",
+                    dir.display()
+                ));
             }
         }
     }
+
+    let mut files_clean = true;
+    for id in &target_ids {
+        let lease_path = session_lease_path(storage, id);
+        if let Err(error) = remove_file_if_exists(&lease_path) {
+            files_clean = false;
+            log::warn!(
+                "Failed to remove Grok Build 2.x session lease {}: {error}",
+                lease_path.display()
+            );
+        }
+    }
+    if !cleanup_session_transcripts(storage, &target_ids, &exec_configs) {
+        files_clean = false;
+    }
+
+    // writer 锁句柄一直保留到 lease 与 transcript 清理完成，避免 Grok 在清理中途重新打开会话。
+    drop(writer_locks);
+    for (id, _, _) in &targets {
+        let lock_path = session_writer_lock_path(storage, id);
+        if let Err(error) = remove_file_if_exists(&lock_path) {
+            files_clean = false;
+            log::warn!(
+                "Failed to remove Grok Build 2.x session writer lock {}: {error}",
+                lock_path.display()
+            );
+        }
+    }
+
+    // data.sqlite 记录最后清理：会话目录、锁、lease、transcript 都处理完后再删除，
+    // 避免元数据先消失导致残留文件失去定位信息。
+    let data_db = storage.join("data.sqlite");
+    if files_clean && data_db.is_file() {
+        if let Err(error) = cleanup_data_sqlite_records(&data_db, &target_ids) {
+            log::warn!(
+                "Failed to clean Grok Build 2.x session records in {}: {error}",
+                data_db.display()
+            );
+        }
+    } else if !files_clean {
+        log::warn!(
+            "Skipping Grok Build 2.x data.sqlite record cleanup because session file cleanup was incomplete"
+        );
+    }
     Ok(true)
+}
+
+#[derive(Clone, Debug)]
+struct SessionExecLocation {
+    project_dir: PathBuf,
+    root_session_id: Option<String>,
+}
+
+/// 删除前读取各目标的 execConfig，用于定位 transcript；记录缺失或损坏时返回空并继续。
+fn read_session_exec_configs(
+    storage: &Path,
+    target_ids: &[String],
+) -> HashMap<String, SessionExecLocation> {
+    let mut locations = HashMap::new();
+    let data_db = storage.join("data.sqlite");
+    if !data_db.is_file() {
+        return locations;
+    }
+    let conn = match open_host_db(&data_db) {
+        Ok(conn) => conn,
+        Err(error) => {
+            log::debug!(
+                "Cannot read Grok Build 2.x execConfig from {}: {error}",
+                data_db.display()
+            );
+            return locations;
+        }
+    };
+    for id in target_ids {
+        let key = format!("{EXEC_CONFIG_KEY_PREFIX}{id}");
+        match query_cell(&conn, "ItemTable", &key) {
+            Ok(Some(value)) => {
+                let Some(text) = sql_value_text(value) else {
+                    log::debug!("Invalid Grok Build 2.x execConfig value for {id}");
+                    continue;
+                };
+                match parse_session_exec_location(&text) {
+                    Some(location) => {
+                        locations.insert(id.clone(), location);
+                    }
+                    None => log::debug!("Invalid Grok Build 2.x execConfig JSON for {id}"),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::debug!("Cannot read Grok Build 2.x execConfig for {id}: {error}");
+                return locations;
+            }
+        }
+    }
+    locations
+}
+
+fn parse_session_exec_location(raw: &str) -> Option<SessionExecLocation> {
+    let value: Value = serde_json::from_str(raw.trim()).ok()?;
+    let project_dir = value
+        .get("projectDir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())?;
+    let root_session_id = value.get("parent").and_then(|parent| {
+        ["rootSessionId", "parentSessionId"].iter().find_map(|key| {
+            parent
+                .get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
+    });
+    Some(SessionExecLocation {
+        project_dir: PathBuf::from(project_dir),
+        root_session_id,
+    })
+}
+
+fn session_lease_path(storage: &Path, session_id: &str) -> PathBuf {
+    storage
+        .join("session-leases")
+        .join(format!("{session_id}.lock"))
+}
+
+fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// transcript 必须位于 `<storage>/projects/<单级项目目录>` 下，解析符号链接后仍满足。
+fn canonical_transcript_project_dir(storage: &Path, project_dir: &Path) -> Option<PathBuf> {
+    let projects = storage.join("projects");
+    let canonical_projects = projects.canonicalize().ok()?;
+    let canonical = project_dir.canonicalize().ok()?;
+    if canonical.parent() != Some(canonical_projects.as_path()) {
+        log::warn!(
+            "Skipping Grok Build 2.x transcript project outside {}: {}",
+            canonical_projects.display(),
+            project_dir.display()
+        );
+        return None;
+    }
+    Some(canonical)
+}
+
+fn remove_transcript_path(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            log::warn!(
+                "Cannot inspect Grok Build 2.x transcript path {}: {error}",
+                path.display()
+            );
+            false
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            log::warn!(
+                "Skipping Grok Build 2.x transcript path that is a symlink: {}",
+                path.display()
+            );
+            true
+        }
+        Ok(metadata) if metadata.is_dir() => match fs::remove_dir_all(path) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!(
+                    "Failed to remove Grok Build 2.x transcript directory {}: {error}",
+                    path.display()
+                );
+                false
+            }
+        },
+        Ok(_) => match fs::remove_file(path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => {
+                log::warn!(
+                    "Failed to remove Grok Build 2.x transcript file {}: {error}",
+                    path.display()
+                );
+                false
+            }
+        },
+    }
+}
+
+fn cleanup_primary_transcript(transcripts: &Path, session_id: &str, clean: &mut bool) {
+    if !remove_transcript_path(&transcripts.join(session_id)) {
+        *clean = false;
+    }
+    for ext in ["jsonl", "txt"] {
+        if !remove_transcript_path(&transcripts.join(format!("{session_id}.{ext}"))) {
+            *clean = false;
+        }
+    }
+}
+
+fn cleanup_subagent_transcript(
+    transcripts: &Path,
+    root_id: &str,
+    child_id: &str,
+    clean: &mut bool,
+) {
+    let root_dir = transcripts.join(root_id);
+    match fs::symlink_metadata(&root_dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            log::warn!(
+                "Cannot inspect Grok Build 2.x transcript directory {}: {error}",
+                root_dir.display()
+            );
+            *clean = false;
+            return;
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            log::warn!(
+                "Skipping Grok Build 2.x transcript directory that is not a regular directory: {}",
+                root_dir.display()
+            );
+            return;
+        }
+        Ok(_) => {}
+    }
+    let subagents = root_dir.join("subagents");
+    match fs::symlink_metadata(&subagents) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            log::warn!(
+                "Cannot inspect Grok Build 2.x subagent transcript directory {}: {error}",
+                subagents.display()
+            );
+            *clean = false;
+            return;
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            log::warn!(
+                "Skipping Grok Build 2.x subagent transcript directory that is not a regular directory: {}",
+                subagents.display()
+            );
+            return;
+        }
+        Ok(_) => {}
+    }
+    if !remove_transcript_path(&subagents.join(child_id)) {
+        *clean = false;
+    }
+    for ext in ["jsonl", "txt"] {
+        if !remove_transcript_path(&subagents.join(format!("{child_id}.{ext}"))) {
+            *clean = false;
+        }
+    }
+}
+
+/// execConfig 缺失时按会话 ID 在所有项目的 transcript 目录中做精确匹配；
+/// 所有遍历都不跟随符号链接。
+fn scan_project_transcripts_for_target(storage: &Path, target_id: &str, clean: &mut bool) {
+    let Ok(entries) = fs::read_dir(storage.join("projects")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let transcripts_dir = entry.path().join("agent-transcripts");
+        match fs::symlink_metadata(&transcripts_dir) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            _ => continue,
+        }
+        cleanup_primary_transcript(&transcripts_dir, target_id, clean);
+        let Ok(roots) = fs::read_dir(&transcripts_dir) else {
+            continue;
+        };
+        for root in roots.flatten() {
+            let Ok(root_type) = root.file_type() else {
+                continue;
+            };
+            if !root_type.is_dir() {
+                continue;
+            }
+            cleanup_subagent_transcript(
+                &transcripts_dir,
+                &root.file_name().to_string_lossy(),
+                target_id,
+                clean,
+            );
+        }
+    }
+}
+
+fn cleanup_session_transcripts(
+    storage: &Path,
+    target_ids: &[String],
+    exec_configs: &HashMap<String, SessionExecLocation>,
+) -> bool {
+    let mut clean = true;
+    for id in target_ids {
+        if !is_safe_session_id(id) {
+            log::warn!("Skipping Grok Build 2.x transcript cleanup for unsafe session ID: {id}");
+            continue;
+        }
+        let Some(location) = exec_configs.get(id) else {
+            scan_project_transcripts_for_target(storage, id, &mut clean);
+            continue;
+        };
+        let Some(project_dir) = canonical_transcript_project_dir(storage, &location.project_dir)
+        else {
+            continue;
+        };
+        let transcripts = project_dir.join("agent-transcripts");
+        match fs::symlink_metadata(&transcripts) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => {
+                log::warn!(
+                    "Skipping Grok Build 2.x transcript root that is not a regular directory: {}",
+                    transcripts.display()
+                );
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                log::warn!(
+                    "Cannot inspect Grok Build 2.x transcript root {}: {error}",
+                    transcripts.display()
+                );
+                clean = false;
+                continue;
+            }
+        }
+        let root = location.root_session_id.as_deref();
+        let is_subagent = root.is_some_and(|root| root != id);
+        if is_subagent {
+            let Some(root) = root.filter(|root| is_safe_session_id(root)) else {
+                log::warn!(
+                    "Skipping Grok Build 2.x subagent transcript cleanup for {id}: invalid root session ID"
+                );
+                continue;
+            };
+            cleanup_subagent_transcript(&transcripts, root, id, &mut clean);
+        } else {
+            cleanup_primary_transcript(&transcripts, id, &mut clean);
+        }
+    }
+    clean
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct DurableSubagentInvocationRecord {
+    #[prost(string, tag = "1")]
+    parent_session_id: String,
+    #[prost(string, tag = "2")]
+    root_session_id: String,
+    #[prost(string, tag = "3")]
+    parent_tool_call_id: String,
+    #[prost(string, tag = "4")]
+    child_session_id: String,
+}
+
+fn sql_value_bytes(value: SqlValue) -> Option<Vec<u8>> {
+    match value {
+        SqlValue::Blob(bytes) => Some(bytes),
+        SqlValue::Text(text) => Some(text.into_bytes()),
+        _ => None,
+    }
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1",
+        [table],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|row| row.is_some())
+    .map_err(|error| format!("Cannot inspect Grok Build 2.x data.sqlite: {error}"))
+}
+
+fn delete_exact_data_key(conn: &Connection, table: &str, key: &str) -> rusqlite::Result<()> {
+    conn.execute(&format!("DELETE FROM {table} WHERE key = ?1"), [key])?;
+    Ok(())
+}
+
+/// 候选 key 的查询范围上界：前缀都以 ASCII `:` 结尾，递增末字节即可得到开区间上界。
+fn prefix_upper_bound(prefix: &str) -> String {
+    let mut bytes = prefix.as_bytes().to_vec();
+    if let Some(last) = bytes.last_mut() {
+        if *last < u8::MAX {
+            *last += 1;
+            if let Ok(bound) = String::from_utf8(bytes) {
+                return bound;
+            }
+        }
+    }
+    format!("{prefix}\u{10ffff}")
+}
+
+/// 先按前缀查出候选 key，再逐个用 `key = ?` 等值删除，避免用范围条件直接删除。
+fn delete_data_keys_with_prefix(
+    conn: &Connection,
+    table: &str,
+    prefix: &str,
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT key FROM {table} WHERE key >= ?1 AND key < ?2"
+    ))?;
+    let keys = stmt
+        .query_map(
+            rusqlite::params![prefix, prefix_upper_bound(prefix)],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for key in keys {
+        delete_exact_data_key(conn, table, &key)?;
+    }
+    Ok(())
+}
+
+fn cleanup_subagent_invocation_rows(
+    conn: &Connection,
+    target_ids: &HashSet<&str>,
+) -> rusqlite::Result<()> {
+    let mut stmt =
+        conn.prepare("SELECT key, value FROM cursorDiskKV WHERE substr(key, 1, length(?1)) = ?1")?;
+    let rows = stmt
+        .query_map([SUBAGENT_INVOCATION_KEY_PREFIX], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, SqlValue>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for (key, value) in rows {
+        let rest = key
+            .strip_prefix(SUBAGENT_INVOCATION_KEY_PREFIX)
+            .unwrap_or_default();
+        let mut parts = rest.splitn(3, ':');
+        let parent = parts.next().unwrap_or_default();
+        let root = parts.next().unwrap_or_default();
+        let tool = parts.next().unwrap_or_default();
+        let key_matches = !parent.is_empty()
+            && !root.is_empty()
+            && !tool.is_empty()
+            && (target_ids.contains(parent) || target_ids.contains(root));
+        let value_matches = sql_value_bytes(value)
+            .and_then(|bytes| DurableSubagentInvocationRecord::decode(bytes.as_slice()).ok())
+            .is_some_and(|record| target_ids.contains(record.child_session_id.as_str()));
+        if key_matches || value_matches {
+            delete_exact_data_key(conn, "cursorDiskKV", &key)?;
+        }
+    }
+    Ok(())
+}
+
+/// 仅在会话目录、writer 锁、lease、transcript 均处理完成后清理 `data.sqlite`。
+/// 使用短 `BEGIN IMMEDIATE` 事务 + busy_timeout；所有删除均为 `key = ?` 等值删除，
+/// 与 Grok 自身 `finishSessionDeleteRecords` 清理的会话级键保持一致；不修改 journal mode、
+/// 不 checkpoint 也不触碰 `-wal/-shm`；失败时回滚并保留记录，不影响已完成文件删除。
+fn cleanup_data_sqlite_records(data_db: &Path, target_ids: &[String]) -> Result<(), String> {
+    if target_ids.is_empty() {
+        return Ok(());
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let mut conn = Connection::open_with_flags(data_db, flags)
+        .map_err(|error| format!("Cannot open {}: {error}", data_db.display()))?;
+    conn.busy_timeout(Duration::from_millis(DATA_SQLITE_BUSY_TIMEOUT_MS))
+        .map_err(|error| format!("Cannot set busy timeout for {}: {error}", data_db.display()))?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| {
+            format!(
+                "Cannot start cleanup transaction in {}: {error}",
+                data_db.display()
+            )
+        })?;
+    let has_items = table_exists(&tx, "ItemTable")?;
+    let has_kv = table_exists(&tx, "cursorDiskKV")?;
+
+    if has_items {
+        for id in target_ids {
+            for prefix in SESSION_ITEM_EXACT_KEY_PREFIXES {
+                delete_exact_data_key(&tx, "ItemTable", &format!("{prefix}{id}"))
+                    .map_err(|error| format!("Cannot clean ItemTable for {id}: {error}"))?;
+            }
+            for prefix in SESSION_ITEM_TREE_KEY_PREFIXES {
+                delete_data_keys_with_prefix(&tx, "ItemTable", &format!("{prefix}{id}:"))
+                    .map_err(|error| format!("Cannot clean ItemTable for {id}: {error}"))?;
+            }
+        }
+    }
+    if has_kv {
+        let target_set: HashSet<&str> = target_ids.iter().map(String::as_str).collect();
+        for id in target_ids {
+            delete_exact_data_key(
+                &tx,
+                "cursorDiskKV",
+                &format!("{REQUESTED_MODEL_KEY_PREFIX}{id}"),
+            )
+            .map_err(|error| format!("Cannot clean cursorDiskKV for {id}: {error}"))?;
+            delete_data_keys_with_prefix(
+                &tx,
+                "cursorDiskKV",
+                &format!("{ANSWERED_QUESTION_KEY_PREFIX}{id}:"),
+            )
+            .map_err(|error| format!("Cannot clean cursorDiskKV for {id}: {error}"))?;
+        }
+        cleanup_subagent_invocation_rows(&tx, &target_set)
+            .map_err(|error| format!("Cannot clean subagent invocation records: {error}"))?;
+    }
+    tx.commit().map_err(|error| {
+        format!(
+            "Cannot commit cleanup transaction in {}: {error}",
+            data_db.display()
+        )
+    })
 }
 
 fn validate_host_meta_session_id(session_dir: &Path, session_id: &str) -> Result<(), String> {
@@ -2017,6 +2567,109 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn scans_and_cascades_three_real_shape_subagents() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let sibling = default_session(&storage, "s-keep");
+        let children = ["s-child-1", "s-child-2", "s-child-3"];
+        let child_dirs: Vec<PathBuf> = children
+            .iter()
+            .map(|child| {
+                default_session(&storage, child)
+                    .parent()
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        write_subagent_registry(
+            &storage,
+            &[
+                (
+                    "agentHostDaemon:subagentChild:s-parent:call_00_2gkOo7z6IvZcvIzJo5Ru9170",
+                    "\"s-child-1\"",
+                ),
+                (
+                    "agentHostDaemon:subagentChild:s-parent:call_01_3YjNdc6lu9nkstP0iPrX8351",
+                    "\"s-child-2\"",
+                ),
+                (
+                    "agentHostDaemon:subagentChild:s-parent:call_02_VUNwXdfYJbo9UNs2depu0818",
+                    "\"s-child-3\"",
+                ),
+            ],
+        );
+
+        let mut status = ScanStatus::default();
+        let scanned = scan_sessions_with_status(&mut status);
+        let ids: Vec<_> = scanned.iter().map(|s| s.session_id.as_str()).collect();
+        assert!(ids.contains(&"s-parent"));
+        assert!(ids.contains(&"s-keep"));
+        for child in children {
+            assert!(!ids.contains(&child), "{child} must stay hidden");
+        }
+
+        assert!(crate::session_manager::delete_session(
+            "grokbuild",
+            "s-parent",
+            &host_source(&parent, "s-parent")
+        )
+        .expect("deleting a parent with sibling subagents should succeed"));
+        assert!(!parent.parent().unwrap().exists());
+        for child_dir in child_dirs {
+            assert!(!child_dir.exists());
+        }
+        assert!(sibling.parent().unwrap().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn scans_and_cascades_subagents_from_nested_transcript_fallback_without_registry() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let children = ["s-child-1", "s-child-2"];
+        let child_dirs: Vec<PathBuf> = children
+            .iter()
+            .map(|child| {
+                default_session(&storage, child)
+                    .parent()
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        assert!(!storage.join("data.sqlite").exists());
+        let transcripts =
+            storage.join("projects/D-PY-WORK-cc-switch/agent-transcripts/s-parent/subagents");
+        fs::create_dir_all(&transcripts).unwrap();
+        for child in children {
+            fs::write(transcripts.join(format!("{child}.jsonl")), "{}\n").unwrap();
+        }
+
+        let mut status = ScanStatus::default();
+        let scanned = scan_sessions_with_status(&mut status);
+        let ids: Vec<_> = scanned.iter().map(|s| s.session_id.as_str()).collect();
+        assert!(ids.contains(&"s-parent"));
+        for child in children {
+            assert!(!ids.contains(&child), "{child} must stay hidden");
+        }
+
+        assert!(crate::session_manager::delete_session(
+            "grokbuild",
+            "s-parent",
+            &host_source(&parent, "s-parent")
+        )
+        .expect("deleting from the transcript fallback should succeed"));
+        assert!(!parent.parent().unwrap().exists());
+        for child_dir in child_dirs {
+            assert!(!child_dir.exists());
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn meta_parse_failure_marks_scan_incomplete_but_missing_meta_is_skipped_quietly() {
         let _home = crate::test_support::TestHome::new();
         let root = crate::grok_config::get_grok_config_dir()
@@ -2814,6 +3467,404 @@ mod tests {
         }
     }
 
+    fn write_data_sqlite_rows(storage: &Path, items: &[(&str, &str)], blobs: &[(&str, Vec<u8>)]) {
+        fs::create_dir_all(storage).expect("create storage dir");
+        let conn = Connection::open(storage.join("data.sqlite")).expect("open data db");
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+             CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .expect("create data tables");
+        for (key, value) in items {
+            conn.execute(
+                "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, value],
+            )
+            .expect("insert item row");
+        }
+        for (key, value) in blobs {
+            conn.execute(
+                "INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, value],
+            )
+            .expect("insert blob row");
+        }
+    }
+
+    fn data_sqlite_keys(data_db: &Path) -> (Vec<String>, Vec<String>) {
+        let conn = Connection::open(data_db).expect("open data db");
+        let items = conn
+            .prepare("SELECT key FROM ItemTable ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let blobs = conn
+            .prepare("SELECT key FROM cursorDiskKV ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        (items, blobs)
+    }
+
+    fn invocation_record(
+        parent_id: &str,
+        root_id: &str,
+        tool_call_id: &str,
+        child_id: &str,
+    ) -> Vec<u8> {
+        DurableSubagentInvocationRecord {
+            parent_session_id: parent_id.into(),
+            root_session_id: root_id.into(),
+            parent_tool_call_id: tool_call_id.into(),
+            child_session_id: child_id.into(),
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_cleans_transcripts_leases_and_data_records() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let child = default_session(&storage, "s-child");
+        let sibling = default_session(&storage, "s-keep");
+        let parent_source = host_source(&parent, "s-parent");
+        let project_rel = "projects/p";
+        let project_dir = storage.join(project_rel);
+        let transcripts = project_dir.join("agent-transcripts");
+        fs::create_dir_all(transcripts.join("s-parent/subagents")).unwrap();
+        fs::write(transcripts.join("s-parent/s-parent.jsonl"), "{}\n").unwrap();
+        fs::write(transcripts.join("s-parent/subagents/s-child.jsonl"), "{}\n").unwrap();
+        fs::write(transcripts.join("s-parent/subagents/s-keep.jsonl"), "{}\n").unwrap();
+        fs::write(transcripts.join("s-keep.jsonl"), "{}\n").unwrap();
+
+        let leases = storage.join("session-leases");
+        fs::create_dir_all(&leases).unwrap();
+        for id in ["s-parent", "s-child", "s-keep"] {
+            fs::write(leases.join(format!("{id}.lock")), format!("{id}\n")).unwrap();
+        }
+        let writers = storage.join("session-writers");
+        fs::create_dir_all(&writers).unwrap();
+        for id in ["s-parent", "s-child", "s-keep"] {
+            fs::write(writers.join(format!("{id}.lock")), b"").unwrap();
+        }
+
+        let exec = |parent_json: String| {
+            format!(
+                "{{\"projectDir\":\"{}\",\"workspacePaths\":[\"C:\\\\work\"]{parent_json}}}",
+                project_dir.display().to_string().replace('\\', "\\\\")
+            )
+        };
+        let parent_key = format!("{EXEC_CONFIG_KEY_PREFIX}s-parent");
+        let child_key = format!("{EXEC_CONFIG_KEY_PREFIX}s-child");
+        let keep_key = format!("{EXEC_CONFIG_KEY_PREFIX}s-keep");
+        let keep_child_row = format!("{SUBAGENT_CHILD_PREFIX}s-keep:call_keep");
+        let parent_child_row = format!("{SUBAGENT_CHILD_PREFIX}s-parent:call_1");
+        let other_child_row = format!("{SUBAGENT_CHILD_PREFIX}s-parent-other:call_1");
+        let invocation_parent_key =
+            format!("{SUBAGENT_INVOCATION_KEY_PREFIX}s-parent:s-parent:call_1");
+        let invocation_child_key =
+            format!("{SUBAGENT_INVOCATION_KEY_PREFIX}s-child:s-parent:call_2");
+        let invocation_keep_key =
+            format!("{SUBAGENT_INVOCATION_KEY_PREFIX}s-keep:s-keep:call_keep");
+        let keep_model = format!("{REQUESTED_MODEL_KEY_PREFIX}s-keep");
+        let parent_model = format!("{REQUESTED_MODEL_KEY_PREFIX}s-parent");
+        let exact_suffixes = [
+            format!("{SUBAGENT_CHILD_PREFIX}s-keep:call_keep"),
+            format!("{ANNOUNCED_SKILLS_KEY_PREFIX}s-keep"),
+            format!("{ANNOUNCED_SKILLS_KEY_PREFIX}s-parent"),
+            format!("{MEMORY_PRESENTED_KEY_PREFIX}s-keep"),
+            format!("{SESSION_HOST_KEY_PREFIX}s-keep:1:abc:writer"),
+            format!("{SESSION_HOST_KEY_PREFIX}s-parent:2:def:writer"),
+        ];
+        let answered_keep_key = format!("{ANSWERED_QUESTION_KEY_PREFIX}s-keep:call:question");
+        let answered_parent_key = format!("{ANSWERED_QUESTION_KEY_PREFIX}s-parent:call:answer");
+        let mut item_rows: Vec<(String, String)> = vec![
+            (parent_key.clone(), exec(String::new())),
+            (
+                child_key.clone(),
+                exec(
+                    ",\"parent\":{\"parentSessionId\":\"s-parent\",\"rootSessionId\":\"s-parent\"}"
+                        .into(),
+                ),
+            ),
+            (keep_key.clone(), exec(String::new())),
+            (other_child_row.clone(), "\"s-keep-2\"".into()),
+            (parent_child_row.clone(), "\"s-child\"".into()),
+            (keep_child_row.clone(), "\"s-keep-child\"".into()),
+            (
+                format!("{MEMORY_ENABLED_KEY_PREFIX}s-parent"),
+                "true".into(),
+            ),
+            (format!("{MEMORY_ENABLED_KEY_PREFIX}s-keep"), "true".into()),
+        ];
+        for key in &exact_suffixes {
+            item_rows.push((key.clone(), "value".into()));
+        }
+        let item_refs: Vec<(&str, &str)> = item_rows
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        let blobs: Vec<(&str, Vec<u8>)> = vec![
+            (&parent_model, b"parent-model".to_vec()),
+            (&keep_model, b"keep-model".to_vec()),
+            (
+                &invocation_parent_key,
+                invocation_record("s-parent", "s-parent", "call_1", "s-child"),
+            ),
+            (
+                &invocation_child_key,
+                invocation_record("s-child", "s-parent", "call_2", "s-child"),
+            ),
+            (
+                &invocation_keep_key,
+                invocation_record("s-keep", "s-keep", "call_keep", "s-keep-child"),
+            ),
+            (&answered_keep_key, b"question".to_vec()),
+            (&answered_parent_key, b"answer".to_vec()),
+        ];
+        write_data_sqlite_rows(&storage, &item_refs, &blobs);
+
+        assert!(
+            crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source)
+                .expect("delete with cleanup should succeed")
+        );
+
+        assert!(!parent.parent().unwrap().exists());
+        assert!(!child.parent().unwrap().exists());
+        assert!(sibling.parent().unwrap().exists());
+        assert!(!transcripts.join("s-parent").exists());
+        assert!(!leases.join("s-parent.lock").exists());
+        assert!(!leases.join("s-child.lock").exists());
+        assert!(leases.join("s-keep.lock").exists());
+        assert!(!writers.join("s-parent.lock").exists());
+        assert!(!writers.join("s-child.lock").exists());
+        assert!(writers.join("s-keep.lock").exists());
+        assert!(transcripts.join("s-keep.jsonl").exists());
+
+        let (items, blobs) = data_sqlite_keys(&storage.join("data.sqlite"));
+        let all_items = items.join("\n");
+        let all_blobs = blobs.join("\n");
+        for id in ["s-parent", "s-child"] {
+            assert!(
+                !items
+                    .iter()
+                    .any(|key| key.ends_with(&format!(":{id}")) || key.contains(&format!(":{id}:"))),
+                "leftover item row for {id}: {all_items}"
+            );
+            assert!(
+                !blobs
+                    .iter()
+                    .any(|key| key.ends_with(&format!(":{id}")) || key.contains(&format!(":{id}:"))),
+                "leftover blob row for {id}: {all_blobs}"
+            );
+        }
+        assert!(items.contains(&keep_key), "{all_items}");
+        assert!(items.contains(&keep_child_row), "{all_items}");
+        assert!(items.contains(&other_child_row), "{all_items}");
+        assert!(!transcripts
+            .join("s-parent/subagents/s-child.jsonl")
+            .exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_cleans_transcripts_by_scan_without_valid_exec_config() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let child = default_session(&storage, "s-child");
+        let sibling = default_session(&storage, "s-keep");
+        let source = host_source(&parent, "s-parent");
+        let transcripts = storage.join("projects/p/agent-transcripts");
+        fs::create_dir_all(transcripts.join("s-parent/subagents")).unwrap();
+        fs::create_dir_all(transcripts.join("s-child")).unwrap();
+        fs::create_dir_all(transcripts.join("s-keep/subagents")).unwrap();
+        fs::write(transcripts.join("s-parent.jsonl"), "{}\n").unwrap();
+        fs::write(transcripts.join("s-child").join("s-child.jsonl"), "{}\n").unwrap();
+        fs::write(transcripts.join("s-parent/subagents/s-child.jsonl"), "{}\n").unwrap();
+        fs::write(
+            transcripts.join("s-keep/subagents/s-keep-child.jsonl"),
+            "{}\n",
+        )
+        .unwrap();
+
+        // execConfig 损坏时回退到按 ID 扫描，且损坏记录本身也在最后被清理。
+        let broken = format!("{EXEC_CONFIG_KEY_PREFIX}s-parent");
+        let child_row = format!("{SUBAGENT_CHILD_PREFIX}s-parent:call_1");
+        write_data_sqlite_rows(
+            &storage,
+            &[(&broken, "{not json"), (&child_row, "\"s-child\"")],
+            &[],
+        );
+
+        assert!(crate::session_manager::delete_session("grokbuild", "s-parent", &source).unwrap());
+        assert!(!parent.parent().unwrap().exists());
+        assert!(!child.parent().unwrap().exists());
+        assert!(sibling.parent().unwrap().exists());
+        assert!(!transcripts.join("s-parent.jsonl").exists());
+        assert!(!transcripts.join("s-parent").exists());
+        assert!(!transcripts.join("s-child").exists());
+        assert!(transcripts
+            .join("s-keep/subagents/s-keep-child.jsonl")
+            .exists());
+        let (items, _) = data_sqlite_keys(&storage.join("data.sqlite"));
+        assert!(!items.contains(&broken));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_skips_transcripts_outside_storage_projects() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let source = host_source(&parent, "s-parent");
+        let outside = tempdir().unwrap();
+        let outside_transcript = outside.path().join("agent-transcripts/s-parent");
+        fs::create_dir_all(&outside_transcript).unwrap();
+        fs::write(outside_transcript.join("s-parent.jsonl"), "{}\n").unwrap();
+        let exec_key = format!("{EXEC_CONFIG_KEY_PREFIX}s-parent");
+        let exec = json!({ "projectDir": outside.path() }).to_string();
+        write_data_sqlite_rows(&storage, &[(&exec_key, &exec)], &[]);
+        fs::create_dir_all(storage.join("projects/p")).unwrap();
+
+        assert!(crate::session_manager::delete_session("grokbuild", "s-parent", &source).unwrap());
+        assert!(!parent.parent().unwrap().exists());
+        assert!(outside_transcript.exists());
+        let (items, _) = data_sqlite_keys(&storage.join("data.sqlite"));
+        assert!(
+            !items.contains(&exec_key),
+            "outside transcript is intentionally skipped and the session row is still cleaned"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_tolerates_missing_cleanup_targets() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let source = host_source(&parent, "s-parent");
+        // 未创建 session-leases、projects/transcript、data.sqlite，且 execConfig 缺失
+        assert!(crate::session_manager::delete_session("grokbuild", "s-parent", &source).unwrap());
+        assert!(!parent.parent().unwrap().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_defers_data_cleanup_until_files_are_removed() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let source = host_source(&parent, "s-parent");
+        let exec_key = format!("{EXEC_CONFIG_KEY_PREFIX}s-parent");
+        write_data_sqlite_rows(&storage, &[(&exec_key, "{}")], &[]);
+        // 用目录占据 session-leases/<id>.lock：remove_file 在所有平台都会失败
+        let lease_dir = storage.join("session-leases/s-parent.lock");
+        fs::create_dir_all(&lease_dir).unwrap();
+
+        assert!(crate::session_manager::delete_session("grokbuild", "s-parent", &source).unwrap());
+        assert!(!parent.parent().unwrap().exists());
+        assert!(lease_dir.exists());
+        let (items, _) = data_sqlite_keys(&storage.join("data.sqlite"));
+        assert!(
+            items.contains(&exec_key),
+            "data.sqlite must be kept until files are removed"
+        );
+
+        fs::remove_dir_all(&lease_dir).unwrap();
+        cleanup_data_sqlite_records(&storage.join("data.sqlite"), &["s-parent".to_string()])
+            .unwrap();
+        let (items, _) = data_sqlite_keys(&storage.join("data.sqlite"));
+        assert!(!items.contains(&exec_key));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn cleanup_data_sqlite_removes_only_exact_session_keys_not_range_neighbors() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let data_db = storage.join("data.sqlite");
+        let owned_prefix = format!("{SUBAGENT_CHILD_PREFIX}s-parent:call_1");
+        let neighbor_prefix = format!("{SUBAGENT_CHILD_PREFIX}s-parent-other:call_1");
+        // 同会话前缀下的其他子键（例如同一 sessionHost 的第二个 writer）属于同一会话，
+        // 应与 Grok 自身清理一致；这里验证相邻会话 `s-parent-other` 不受影响。
+        let owned_host = format!("{SESSION_HOST_KEY_PREFIX}s-parent:2:def:writer");
+        let neighbor_host = format!("{SESSION_HOST_KEY_PREFIX}s-parent-other:2:def:writer");
+        let exact = format!("{EXEC_CONFIG_KEY_PREFIX}s-parent");
+        let other = format!("{EXEC_CONFIG_KEY_PREFIX}s-keep");
+        let answered = format!("{ANSWERED_QUESTION_KEY_PREFIX}s-parent:call:answer");
+        let answered_other = format!("{ANSWERED_QUESTION_KEY_PREFIX}s-parent-other:call:answer");
+        let items = [
+            (owned_prefix.as_str(), "owned"),
+            (neighbor_prefix.as_str(), "neighbor"),
+            (owned_host.as_str(), "owned"),
+            (neighbor_host.as_str(), "neighbor"),
+            (exact.as_str(), "{}"),
+            (other.as_str(), "{}"),
+        ];
+        let blobs: Vec<(&str, Vec<u8>)> = vec![
+            (answered.as_str(), b"answer".to_vec()),
+            (answered_other.as_str(), b"answer".to_vec()),
+        ];
+        write_data_sqlite_rows(&storage, &items, &blobs);
+
+        cleanup_data_sqlite_records(&data_db, &["s-parent".to_string()]).unwrap();
+        let (items, blobs) = data_sqlite_keys(&data_db);
+        assert!(!items.contains(&owned_prefix), "{items:?}");
+        assert!(!items.contains(&owned_host), "{items:?}");
+        assert!(!items.contains(&exact), "{items:?}");
+        assert!(items.contains(&neighbor_prefix), "{items:?}");
+        assert!(items.contains(&neighbor_host), "{items:?}");
+        assert!(items.contains(&other), "{items:?}");
+        assert!(!blobs.contains(&answered), "{blobs:?}");
+        assert!(blobs.contains(&answered_other), "{blobs:?}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn cleanup_data_sqlite_tolerates_locked_database_and_unrelated_schema() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let data_db = storage.join("data.sqlite");
+        write_data_sqlite_rows(
+            &storage,
+            &[(&format!("{EXEC_CONFIG_KEY_PREFIX}s-parent"), "{}")],
+            &[],
+        );
+        let holder = Connection::open(&data_db).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let start = std::time::Instant::now();
+        let error = cleanup_data_sqlite_records(&data_db, &["s-parent".to_string()])
+            .expect_err("busy database should return an error after busy timeout");
+        assert!(
+            start.elapsed() >= Duration::from_millis(3_000),
+            "busy timeout too short"
+        );
+        assert!(
+            error.contains("cleanup transaction") || error.contains("Cannot start"),
+            "{error}"
+        );
+        let _ = holder.execute_batch("ROLLBACK;");
+        cleanup_data_sqlite_records(&data_db, &["s-parent".to_string()])
+            .expect("cleanup succeeds once lock is released");
+        let (items, _) = data_sqlite_keys(&data_db);
+        assert!(items.is_empty());
+    }
+
     #[test]
     #[serial_test::serial]
     fn delete_cli_host_session_removes_directory_and_cascades_subagents() {
@@ -3087,6 +4138,66 @@ mod tests {
             "{error}"
         );
         assert!(parent_dir.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn loads_uncheckpointed_wal_messages_while_writer_is_open() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = test_support::write_host_session(
+            &storage,
+            "s-live-wal",
+            &test_support::simple_meta("s-live-wal"),
+            &[user_text(
+                "user",
+                "<user_query>before wal write</user_query>",
+            )],
+        );
+        let conn = Connection::open(&db).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        conn.execute_batch("PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        let manifest_text: String = conn
+            .query_row(
+                "SELECT value FROM ItemTable WHERE key = ?1",
+                [MANIFEST_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let manifest: Value = serde_json::from_str(&manifest_text).unwrap();
+        let root_key = format!(
+            "{BLOB_KEY_PREFIX}{}",
+            manifest["latestRootBlobIdHex"].as_str().unwrap()
+        );
+        let message_key: String = conn
+            .query_row(
+                "SELECT key FROM cursorDiskKV WHERE key <> ?1 LIMIT 1",
+                [&root_key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let updated = serde_json::to_vec(&json!({
+            "role": "user",
+            "content": "<user_query>after wal write</user_query>",
+        }))
+        .unwrap();
+        conn.execute(
+            "UPDATE cursorDiskKV SET value = ?1 WHERE key = ?2",
+            rusqlite::params![updated, message_key],
+        )
+        .unwrap();
+        let wal = wal_sibling_path(&db);
+        assert!(fs::metadata(&wal).unwrap().len() > 0);
+
+        let messages = load_messages(&host_source(&db, "s-live-wal")).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "after wal write");
+        drop(conn);
     }
 
     #[test]
