@@ -2009,6 +2009,13 @@
     "configJsonError": "Config JSON format error, please check syntax",
     "configTomlError": "config.toml format error, please check syntax",
     "apiFormat": "Upstream Format",
+    "outboundProxy": "Outbound proxy",
+    "outboundProxyInherit": "Inherit global proxy",
+    "outboundProxyDirect": "Direct connection",
+    "outboundProxyCustom": "Custom proxy",
+    "outboundProxyUrl": "Proxy URL",
+    "outboundProxyUrlRequired": "Enter the custom proxy URL.",
+    "outboundProxyHint": "Applies to model requests forwarded by CC Switch.",
     "customUserAgent": "Custom User-Agent",
     "customUserAgentInvalid": "User-Agent must not contain control characters (e.g. line breaks); otherwise it will be ignored.",
     "customUserAgentPresets": "Presets",
@@ -3816,7 +3823,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "Couldn't check for CC Switch updates",
-      "description": "At startup CC Switch contacts dl.ccswitch.io (with github.com as a fallback) to look for a new version, and this time it failed: {{detail}}. Nothing else is affected; if your network or firewall blocks it, you can ignore this."
+      "description": "At startup CC Switch contacts github.com to look for a new version, and this time it failed: {{detail}}. Nothing else is affected; if your network or firewall blocks it, you can ignore this."
     },
     "modelsDevSyncFailed": {
       "title": "Couldn't sync model pricing",

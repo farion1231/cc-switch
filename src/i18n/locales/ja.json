@@ -2009,6 +2009,13 @@
     "configJsonError": "Config JSON の形式が正しくありません。構文を確認してください",
     "configTomlError": "config.toml の形式が正しくありません。構文を確認してください",
     "apiFormat": "上流フォーマット",
+    "outboundProxy": "送信プロキシ",
+    "outboundProxyInherit": "グローバルプロキシを引き継ぐ",
+    "outboundProxyDirect": "直接接続を強制",
+    "outboundProxyCustom": "カスタムプロキシ",
+    "outboundProxyUrl": "プロキシ URL",
+    "outboundProxyUrlRequired": "カスタムプロキシの URL を入力してください。",
+    "outboundProxyHint": "CC Switch が転送するモデルリクエストに適用されます。",
     "customUserAgent": "カスタム User-Agent",
     "customUserAgentInvalid": "User-Agent に制御文字（改行など）を含めることはできません。含まれている場合は無視されます。",
     "customUserAgentPresets": "プリセット",
@@ -3816,7 +3823,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "CC Switch の更新を確認できませんでした",
-      "description": "CC Switch は起動時に dl.ccswitch.io（予備として github.com）に新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
+      "description": "CC Switch は起動時に github.comに新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
     },
     "modelsDevSyncFailed": {
       "title": "モデル料金を同期できませんでした",

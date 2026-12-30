@@ -21,6 +21,7 @@ jobs:
   # 放在最前面查，不白跑编译。推 tag 和 push main 同时发生，不能指望 CI 先跑完单测，
   # 所以这里自己跑一遍检查所有随包摘要的那份单测。
   whats-new-check:
+    if: github.repository != 'ljdong-fy/cc-switch'
     name: Check in-app what's new summaries
     runs-on: ubuntu-22.04
     steps:

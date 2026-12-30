@@ -12,6 +12,7 @@ impl RequestForwarder {
         &self,
         url: &str,
         target_for_log: &str,
+        outbound_proxy: Option<&crate::provider::OutboundProxy>,
         method: &http::Method,
         headers: http::HeaderMap,
         extensions: &Extensions,
@@ -53,8 +54,9 @@ impl RequestForwarder {
             .map(|at| at.saturating_duration_since(started))
             .unwrap_or(timeout);
 
-        // 获取全局代理 URL（上游是本机地址时直连，不送进代理）
-        let (upstream_proxy_url, client) = crate::proxy::http_client::upstream_for_url(url);
+        let (upstream_proxy_url, client) =
+            crate::proxy::http_client::upstream_for_provider(url, outbound_proxy)
+                .map_err(ProxyError::ForwardFailed)?;
 
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
@@ -114,7 +116,8 @@ impl RequestForwarder {
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
                             effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
-                        let candidate = if candidate_generation.is_none()
+                        let candidate = if outbound_proxy.is_none()
+                            && candidate_generation.is_none()
                             && !deadline_passed
                             && is_stale_system_proxy_refusal(&error, url)
                         {

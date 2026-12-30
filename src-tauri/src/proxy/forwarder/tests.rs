@@ -566,6 +566,7 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
         forwarder.send_upstream(
             &format!("http://{addr}/v1/messages"),
             "stalled upstream",
+            None,
             &http::Method::POST,
             http::HeaderMap::new(),
             &http::Extensions::new(),
@@ -6810,6 +6811,7 @@ mod system_proxy_quit {
             .send_upstream(
                 url,
                 "upstream",
+                None,
                 &http::Method::POST,
                 http::HeaderMap::new(),
                 &http::Extensions::new(),
@@ -7008,6 +7010,7 @@ mod request_compression {
                 compress,
                 &upstream.url,
                 "upstream",
+                None,
                 &http::Method::POST,
                 headers,
                 &Extensions::new(),
@@ -7184,6 +7187,7 @@ mod request_compression {
             .send_upstream(
                 &upstream.url,
                 "upstream",
+                None,
                 &http::Method::POST,
                 HeaderMap::new(),
                 &Extensions::new(),

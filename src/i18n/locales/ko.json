@@ -2009,6 +2009,13 @@
     "configJsonError": "설정 JSON 형식 오류입니다. 구문을 확인하세요.",
     "configTomlError": "config.toml 형식 오류입니다. 구문을 확인하세요.",
     "apiFormat": "업스트림 형식",
+    "outboundProxy": "아웃바운드 프록시",
+    "outboundProxyInherit": "전역 프록시 설정 따르기",
+    "outboundProxyDirect": "직접 연결 강제",
+    "outboundProxyCustom": "사용자 지정 프록시",
+    "outboundProxyUrl": "프록시 URL",
+    "outboundProxyUrlRequired": "사용자 지정 프록시 URL을 입력하세요.",
+    "outboundProxyHint": "CC Switch가 전달하는 모델 요청에 적용됩니다.",
     "customUserAgent": "사용자 지정 User-Agent",
     "customUserAgentInvalid": "User-Agent에 줄 바꿈 등의 제어 문자가 있으면 무시됩니다.",
     "customUserAgentPresets": "프리셋",
@@ -3816,7 +3823,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "CC Switch 업데이트를 확인하지 못했습니다",
-      "description": "CC Switch는 시작할 때 dl.ccswitch.io(예비로 github.com)에 새 버전이 있는지 확인하는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다. 네트워크나 방화벽에서 막은 경우라면 무시해도 됩니다."
+      "description": "CC Switch는 시작할 때 github.com에 새 버전이 있는지 확인하는데, 이번에는 실패했습니다: {{detail}}. 다른 기능에는 영향이 없습니다. 네트워크나 방화벽에서 막은 경우라면 무시해도 됩니다."
     },
     "modelsDevSyncFailed": {
       "title": "모델 요금을 동기화하지 못했습니다",

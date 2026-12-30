@@ -2009,6 +2009,13 @@
     "configJsonError": "Ошибка формата JSON конфигурации, проверьте синтаксис",
     "configTomlError": "Ошибка формата config.toml, проверьте синтаксис",
     "apiFormat": "Формат API",
+    "outboundProxy": "Исходящий прокси",
+    "outboundProxyInherit": "Использовать глобальный прокси",
+    "outboundProxyDirect": "Принудительное прямое подключение",
+    "outboundProxyCustom": "Пользовательский прокси",
+    "outboundProxyUrl": "URL прокси",
+    "outboundProxyUrlRequired": "Введите URL пользовательского прокси.",
+    "outboundProxyHint": "Применяется к запросам к моделям, которые перенаправляет CC Switch.",
     "customUserAgent": "Пользовательский User-Agent",
     "customUserAgentInvalid": "User-Agent не должен содержать управляющие символы (например, переносы строк), иначе он будет проигнорирован.",
     "customUserAgentPresets": "Пресеты",
@@ -3816,7 +3823,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "Не удалось проверить обновления CC Switch",
-      "description": "При запуске CC Switch запрашивает dl.ccswitch.io (запасной вариант — github.com), есть ли новая версия; на этот раз не получилось: {{detail}}. На остальные функции это не влияет; если запрос блокирует сеть или брандмауэр, это можно игнорировать."
+      "description": "При запуске CC Switch запрашивает github.com, есть ли новая версия; на этот раз не получилось: {{detail}}. На остальные функции это не влияет; если запрос блокирует сеть или брандмауэр, это можно игнорировать."
     },
     "modelsDevSyncFailed": {
       "title": "Не удалось синхронизировать цены моделей",

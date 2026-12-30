@@ -2009,6 +2009,13 @@
     "configJsonError": "設定 JSON 格式錯誤，請檢查語法",
     "configTomlError": "config.toml 格式錯誤，請檢查語法",
     "apiFormat": "上游格式",
+    "outboundProxy": "出站代理",
+    "outboundProxyInherit": "繼承全域代理",
+    "outboundProxyDirect": "強制直接連線",
+    "outboundProxyCustom": "自訂代理",
+    "outboundProxyUrl": "代理網址",
+    "outboundProxyUrlRequired": "請輸入自訂代理網址。",
+    "outboundProxyHint": "適用於由 CC Switch 轉送的模型請求。",
     "customUserAgent": "自訂 User-Agent",
     "customUserAgentInvalid": "User-Agent 不能包含控制字元（如換行字元），否則將被忽略。",
     "customUserAgentPresets": "預設",
@@ -3816,7 +3823,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "檢查 CC Switch 更新失敗",
-      "description": "CC Switch 啟動時會存取 dl.ccswitch.io（備用 github.com）查詢有沒有新版本，這次沒有成功：{{detail}}。不影響其他功能；如果是網路或防火牆攔截了，可以忽略。"
+      "description": "CC Switch 啟動時會存取 github.com查詢有沒有新版本，這次沒有成功：{{detail}}。不影響其他功能；如果是網路或防火牆攔截了，可以忽略。"
     },
     "modelsDevSyncFailed": {
       "title": "同步模型定價失敗",

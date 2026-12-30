@@ -1942,6 +1942,13 @@
     "configJsonError": "Yapılandırma JSON biçim hatası, lütfen sözdizimini kontrol edin",
     "configTomlError": "config.toml biçim hatası, lütfen sözdizimini kontrol edin",
     "apiFormat": "Yukarı Akış Formatı",
+    "outboundProxy": "Giden bağlantı proxy'si",
+    "outboundProxyInherit": "Genel proxy ayarını devral",
+    "outboundProxyDirect": "Doğrudan bağlantıyı zorla",
+    "outboundProxyCustom": "Özel proxy",
+    "outboundProxyUrl": "Proxy URL'si",
+    "outboundProxyUrlRequired": "Özel proxy URL'sini girin.",
+    "outboundProxyHint": "CC Switch'in ilettiği model istekleri için geçerlidir.",
     "customUserAgent": "Özel Kullanıcı Aracısı",
     "customUserAgentInvalid": "Kullanıcı Aracısı kontrol karakterleri (ör. satır sonları) içermemelidir; aksi takdirde göz ardı edilecektir.",
     "customUserAgentPresets": "Ön ayarlar",
@@ -3749,7 +3756,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "CC Switch güncellemeleri denetlenemedi",
-      "description": "CC Switch başlangıçta yeni sürüm olup olmadığını dl.ccswitch.io'ya (yedek olarak github.com'a) sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
+      "description": "CC Switch başlangıçta yeni sürüm olup olmadığını github.com'a sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
     },
     "modelsDevSyncFailed": {
       "title": "Model fiyatları eşitlenemedi",
