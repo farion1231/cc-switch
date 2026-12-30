@@ -322,6 +322,15 @@ describe("CI backend scope", () => {
     expect(scopeFor(["README.md"], [], "push").backend).toBe(false);
   });
 
+  it("triggers backend checks when embedded session skill docs change", () => {
+    expect(
+      scopeFor(["docs/agent-skills/cc-switch-sessions/SKILL.md"]).backend,
+    ).toBe(true);
+    expect(
+      scopeFor(["docs/agent-skills/cc-switch-sessions/reference.md"]).backend,
+    ).toBe(true);
+  });
+
   it("uses the resolved scope for the backend job, macOS split tests, and every WSL step", () => {
     for (const area of Object.keys(fullScope)) {
       expect(workflow.jobs.changes.outputs[area]).toBe(

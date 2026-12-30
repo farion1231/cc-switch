@@ -21,12 +21,32 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
     Ok(sessions)
 }
 
+/// 读上次完整扫描保存的会话列表（spec「设计 3」），只供会话页冷启动时占位显示，
+/// 真实列表仍以 [`list_sessions`] 为准。不扫描、不写入、不看正文开关；库文件或元数据表
+/// 不存在时返回空列表，格式版本更高等读取失败时报错（前端按「没有占位列表」处理）。
+/// 停用的应用不返回，和真实列表一致。
+#[tauri::command]
+pub async fn list_persisted_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::meta::read_sessions)
+        .await
+        .map_err(|e| format!("Failed to read persisted sessions: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
 /// 在后台把会话正文索引同步到当前会话列表；进度通过 `session-index-status` 事件推送。
-/// 已在同步时只排一次重跑，立即返回当前进度。
+/// 已在同步时只排一次重跑，立即返回当前进度。索引格式版本更高时直接返回带 `index_newer:`
+/// 前缀的错误，让前端立即感知降级而不再反复触发同步。
 #[tauri::command]
 pub async fn sync_session_index<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<session_manager::search::IndexStatus, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::search::check_index_format)
+        .await
+        .map_err(|e| format!("Failed to check session index format: {e}"))?
+        .map_err(|error| match error {
+            session_manager::search::IndexError::Newer { .. } => format!("index_newer: {error}"),
+            other => other.to_string(),
+        })?;
     Ok(session_manager::search::start_sync(move |status| {
         let _ = app.emit("session-index-status", status);
     }))
@@ -49,24 +69,39 @@ pub async fn search_session_content(
         requestId.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
     );
     tauri::async_runtime::spawn_blocking(move || {
-        session_manager::search::search(
+        session_manager::search::try_search(
             &query,
             providerIds,
             limit.unwrap_or(session_manager::search::DEFAULT_LIMIT),
             request,
         )
+        .map_err(|error| match error {
+            // 带稳定前缀，前端据此提示升级而不是提供重试（见 useSessionContentSearch）
+            session_manager::search::IndexError::Newer { .. } => {
+                format!("index_newer: {error}")
+            }
+            other => other.to_string(),
+        })
     })
     .await
     .map_err(|e| format!("Failed to search session content: {e}"))?
 }
 
-/// 删除会话正文索引文件（关闭「搜索消息正文」时调用）
+/// 清空会话正文索引表，保留索引文件与会话列表元数据（关闭「搜索消息正文」时调用）。
+/// 索引格式版本更高时不改动库，记日志后返回 `Ok(false)`，不阻塞用户关闭功能开关。
 #[tauri::command]
 pub async fn clear_session_index() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(session_manager::search::clear)
+    match tauri::async_runtime::spawn_blocking(session_manager::search::clear)
         .await
-        .map_err(|e| format!("Failed to clear session index: {e}"))??;
-    Ok(true)
+        .map_err(|e| format!("Failed to clear session index: {e}"))?
+    {
+        Ok(()) => Ok(true),
+        Err(error @ session_manager::search::IndexError::Newer { .. }) => {
+            log::warn!("关闭「搜索消息正文」时跳过清空高版本索引: {error}");
+            Ok(false)
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// 一次性返回全部消息（兼容旧前端；「复制整段」等一次性场景也用它）。走解析缓存。

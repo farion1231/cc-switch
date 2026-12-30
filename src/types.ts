@@ -475,8 +475,9 @@ export interface Settings {
   usageDisplay?: UsageDisplaySettings;
   // 会话用量自动扫描开关（默认开启=自动模式；关闭后仅手动同步时扫描会话日志，代理记账不受影响）
   sessionAutoSyncEnabled?: boolean;
-  // 会话页搜索消息正文（默认关闭；开启后在本地建 session-index.db 索引，关闭时删除索引）
+  // 会话页搜索消息正文（默认关闭；开启后在本地建 session-index.db 索引，关闭时清空正文）
   sessionContentSearchEnabled?: boolean;
+  sessionIndexToolsAndAgents?: boolean;
   // Whether to show the failover toggle independently on the main page
   enableFailoverToggle?: boolean;
   // Whether to show the project profile switcher on the main page header
@@ -664,6 +665,8 @@ export interface SessionTextRange {
 export interface SessionContentSnippet {
   /** 摘录所在消息在会话里的序号 */
   messageIndex: number;
+  /** 这条消息是谁说的 */
+  role?: "user" | "assistant";
   /** 命中词附近的纯文本，空白已压缩 */
   text: string;
   /** 按完整消息匹配后映射到最终 text 的位置，避免截断改变上下文小写规则。 */
@@ -689,6 +692,12 @@ export interface SessionIndexStatus {
 export interface SessionContentSearchResult {
   hits: SessionContentHit[];
   status: SessionIndexStatus;
+  /** 符合条件的会话总数（按 limit 截断前） */
+  totalSessions?: number;
+  /** 符合条件的会话里命中的消息总数 */
+  totalMatches?: number;
+  /** 会话数超过 limit、hits 只是其中一部分时为 true */
+  truncated?: boolean;
 }
 
 export interface SessionMeta {

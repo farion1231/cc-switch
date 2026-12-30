@@ -93,7 +93,7 @@ fn cancellation_is_checked_before_snippet_generation_without_a_progress_handler(
         if matches!(
             context.action,
             AuthAction::Read {
-                table_name: "message_text",
+                table_name: "message_body",
                 column_name: "text"
             }
         ) {
@@ -101,7 +101,9 @@ fn cancellation_is_checked_before_snippet_generation_without_a_progress_handler(
         }
         Authorization::Allow
     }));
-    let error = index.search_cancellable("的", None, 10, &task).unwrap_err();
+    let error = index
+        .search_cancellable("的", &SearchFilter::default(), 10, &task)
+        .unwrap_err();
     assert!(task.is_cancelled());
     assert_eq!(
         error.sqlite_error_code(),
@@ -231,9 +233,17 @@ impl BenchTask {
         }
         let result = match mode {
             BenchMode::Baseline => index.search(query, None, DEFAULT_LIMIT).map(Some),
-            _ => self.search.run(&index.conn, || {
-                index.search_cancellable(query, None, DEFAULT_LIMIT, &self.search)
-            }),
+            _ => self
+                .search
+                .run(&index.conn, || {
+                    index.search_cancellable(
+                        query,
+                        &SearchFilter::default(),
+                        DEFAULT_LIMIT,
+                        &self.search,
+                    )
+                })
+                .map(|found| found.map(|found| found.hits)),
         };
         self.interrupt.lock_recover().take();
         result.unwrap()
@@ -285,7 +295,7 @@ fn benchmark_search_cancellation() {
         &"a cancellation benchmark 的会话搜索正文 repeated dense matches. ".repeat(40),
         1024,
     );
-    let fixture: Vec<_> = (0..ROWS_PER_SOURCE).map(|i| (i, text.clone())).collect();
+    let fixture: Vec<_> = (0..ROWS_PER_SOURCE).map(|i| row(i, text.clone())).collect();
     let build = Instant::now();
     for source in 0..SOURCES {
         index
@@ -293,7 +303,7 @@ fn benchmark_search_cancellation() {
             .unwrap();
     }
     index.compact().unwrap();
-    println!("fixture: {SOURCES} sessions x {ROWS_PER_SOURCE} rows x {} chars; {} dense matching rows; cap={MAX_HIT_ROWS}; limit={DEFAULT_LIMIT}; progress_ops={SEARCH_PROGRESS_OPS}; samples={SAMPLES}; build={:.3}s; debug_assertions={}",
+    println!("fixture: {SOURCES} sessions x {ROWS_PER_SOURCE} rows x {} chars; {} dense matching rows; limit={DEFAULT_LIMIT}; progress_ops={SEARCH_PROGRESS_OPS}; samples={SAMPLES}; build={:.3}s; debug_assertions={}",
         text.chars().count(), SOURCES * ROWS_PER_SOURCE, build.elapsed().as_secs_f64(), cfg!(debug_assertions));
     drop(index);
     let mut index = SessionIndex::open_reader(&path).unwrap();
@@ -342,7 +352,7 @@ fn benchmark_search_cancellation() {
                                     if matches!(
                                         context.action,
                                         AuthAction::Read {
-                                            table_name: "message_text",
+                                            table_name: "message_body",
                                             column_name: "text"
                                         }
                                     ) {

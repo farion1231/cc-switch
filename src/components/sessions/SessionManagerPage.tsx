@@ -24,17 +24,19 @@ import {
 import { useSessionSearch } from "@/hooks/useSessionSearch";
 import {
   getContentHitKey,
+  sessionContentKeys,
   useSessionContentSearch,
 } from "@/hooks/useSessionContentSearch";
 import { useSettings } from "@/hooks/useSettings";
 import {
   piKeys,
+  removeCachedSessions,
   useDeleteSessionMutation,
   useSessionsQuery,
   useSettingsQuery,
 } from "@/lib/query";
 import { piApi, sessionsApi, type AppId } from "@/lib/api";
-import type { SessionMeta } from "@/types";
+import type { SessionMeta, Settings } from "@/types";
 import { isAppManaged, resolveVisibleApps } from "@/config/appConfig";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -86,6 +88,10 @@ import {
   type SessionTimeBucket,
 } from "./utils";
 
+type ContentSearchUpdate = Pick<
+  Settings,
+  "sessionContentSearchEnabled" | "sessionIndexToolsAndAgents"
+>;
 const CONTENT_SEARCH_TOGGLE_KEY = ["sessionContentSearchToggle"] as const;
 
 const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
@@ -172,8 +178,19 @@ export function SessionManagerPage({
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data, dataUpdatedAt, isSuccess, isLoading, refetch } =
-    useSessionsQuery();
+  const {
+    data,
+    dataUpdatedAt,
+    isSuccess,
+    isLoading,
+    isError: listFailed,
+    error: listError,
+    isFetching: listFetching,
+    isPlaceholderData: showingSavedList,
+    refetch,
+  } = useSessionsQuery();
+  // 真实扫描还没返回、也没有上次保存的列表可以先显示
+  const listPending = isLoading && !showingSavedList;
   const sessions = useMemo(() => data ?? [], [data]);
   const { data: settings } = useSettingsQuery();
   const { updateSettings, autoSaveSettings } = useSettings({
@@ -181,6 +198,7 @@ export function SessionManagerPage({
     loadMetadata: false,
   });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
+  const indexToolsAndAgents = settings?.sessionIndexToolsAndAgents ?? false;
 
   const [appFilter, setAppFilter] = useState<AppFilter>(() =>
     toAppFilter(appId),
@@ -304,6 +322,7 @@ export function SessionManagerPage({
     status: indexStatus,
     isSearching: isSearchingContent,
     error: contentSearchError,
+    indexNewer: contentIndexNewer,
     retry: retryContentSearch,
   } = useSessionContentSearch({
     query,
@@ -352,11 +371,23 @@ export function SessionManagerPage({
     useIsMutating({ mutationKey: CONTENT_SEARCH_TOGGLE_KEY }) > 0;
   const contentSearchToggle = useMutation({
     mutationKey: CONTENT_SEARCH_TOGGLE_KEY,
-    mutationFn: async (enabled: boolean) => {
-      const updates = { sessionContentSearchEnabled: enabled };
+    mutationFn: async (updates: ContentSearchUpdate) => {
       updateSettings(updates);
       const saved = await autoSaveSettings(updates);
-      if (saved && !enabled) await sessionsApi.clearContentIndex();
+      if (!saved) return;
+      if (updates.sessionIndexToolsAndAgents !== undefined) {
+        await sessionsApi.syncContentIndex();
+      } else if (updates.sessionContentSearchEnabled === false) {
+        const cleared = await sessionsApi.clearContentIndex();
+        if (!cleared) {
+          toast.warning(
+            t("sessionManager.contentIndexNewerNotCleared", {
+              defaultValue:
+                "已关闭正文搜索；当前索引由更新版本的 CC Switch 创建，未清空其中的旧数据",
+            }),
+          );
+        }
+      }
     },
     onError: (error) =>
       toast.error(
@@ -366,11 +397,11 @@ export function SessionManagerPage({
         }),
       ),
   });
-  const toggleContentSearch = (enabled: boolean) => {
+  const toggleContentSearch = (updates: ContentSearchUpdate) => {
     // The mutation cache changes synchronously, before React disables the item.
     if (queryClient.isMutating({ mutationKey: CONTENT_SEARCH_TOGGLE_KEY }))
       return;
-    contentSearchToggle.mutate(enabled);
+    contentSearchToggle.mutate(updates);
   };
 
   const unknownLabel = t("sessionManager.unknownDirectory", {
@@ -413,7 +444,7 @@ export function SessionManagerPage({
       )
     : -1;
 
-  // 阅读中的会话被删掉（或刷新后消失）就回到列表
+  // 阅读中的会话被删掉（或刷新后消失）就回到列表；占位列表期间等真实扫描结果再判断
   useEffect(() => {
     if (readerKey && !isLoading && !readerSession) {
       setReaderKey(null);
@@ -658,10 +689,8 @@ export function SessionManagerPage({
 
       if (deletedKeys.length > 0) {
         const deletedKeySet = new Set(deletedKeys);
-        queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
-          (current ?? []).filter(
-            (session) => !deletedKeySet.has(getSessionKey(session)),
-          ),
+        removeCachedSessions(queryClient, (session) =>
+          deletedKeySet.has(getSessionKey(session)),
         );
       }
       results
@@ -687,7 +716,9 @@ export function SessionManagerPage({
         return next;
       });
 
+      await queryClient.cancelQueries({ queryKey: ["sessions"] });
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      void queryClient.invalidateQueries({ queryKey: sessionContentKeys.all });
 
       if (deletedKeys.length > 0) {
         toast.success(
@@ -731,10 +762,12 @@ export function SessionManagerPage({
   };
 
   const refreshList = async () => {
-    await refetch();
-    toast.success(
-      t("sessionManager.listRefreshed", { defaultValue: "已刷新会话列表" }),
-    );
+    const result = await refetch();
+    if (!result.isError) {
+      toast.success(
+        t("sessionManager.listRefreshed", { defaultValue: "已刷新会话列表" }),
+      );
+    }
   };
 
   const reloadMessages = async () => {
@@ -1064,14 +1097,26 @@ export function SessionManagerPage({
       if (contentSearchEnabled && contentSearchError) {
         return (
           <EmptyState
-            title={t("sessionManager.contentSearchFailed", {
-              defaultValue: "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-            })}
-            hint={contentSearchError}
-            primaryAction={{
-              label: t("common.retry", { defaultValue: "重试" }),
-              onClick: retryContentSearch,
-            }}
+            title={
+              contentIndexNewer
+                ? t("sessionManager.contentIndexNewer", {
+                    defaultValue:
+                      "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                  })
+                : t("sessionManager.contentSearchFailed", {
+                    defaultValue:
+                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                  })
+            }
+            hint={contentIndexNewer ? undefined : contentSearchError}
+            primaryAction={
+              contentIndexNewer
+                ? undefined
+                : {
+                    label: t("common.retry", { defaultValue: "重试" }),
+                    onClick: retryContentSearch,
+                  }
+            }
             action={t("sessionManager.clearSearchAction", {
               defaultValue: "清除搜索",
             })}
@@ -1110,7 +1155,8 @@ export function SessionManagerPage({
                     defaultValue: "搜索消息正文",
                   }),
                   disabled: isTogglingContentSearch,
-                  onClick: () => toggleContentSearch(true),
+                  onClick: () =>
+                    toggleContentSearch({ sessionContentSearchEnabled: true }),
                 }
           }
           action={t("sessionManager.clearSearchAction", {
@@ -1131,6 +1177,18 @@ export function SessionManagerPage({
           })}
           action={archiveLabels.all}
           onAction={() => setArchiveFilter("all")}
+        />
+      );
+    }
+    if (!showingSavedList && listFailed && !listFetching) {
+      return (
+        <EmptyState
+          title={t("sessionManager.listLoadFailed", {
+            defaultValue: "加载会话列表失败",
+          })}
+          hint={extractErrorMessage(listError) || undefined}
+          action={t("common.retry", { defaultValue: "重试" })}
+          onAction={() => void refetch()}
         />
       );
     }
@@ -1203,7 +1261,7 @@ export function SessionManagerPage({
               </HoverTip>
               <DropdownMenuContent
                 align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
+                className="w-[280px] max-w-[calc(100vw-24px)] rounded-panel p-1 shadow-v7-md"
               >
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
@@ -1240,7 +1298,11 @@ export function SessionManagerPage({
                   aria-checked={contentSearchEnabled}
                   disabled={isTogglingContentSearch || !settings}
                   className={sessionMenuItemClass}
-                  onSelect={() => toggleContentSearch(!contentSearchEnabled)}
+                  onSelect={() =>
+                    toggleContentSearch({
+                      sessionContentSearchEnabled: !contentSearchEnabled,
+                    })
+                  }
                 >
                   <span className="min-w-0 flex-1 truncate">
                     {t("sessionManager.contentSearchToggle", {
@@ -1253,6 +1315,41 @@ export function SessionManagerPage({
                     className={cn(
                       "h-3.5 w-3.5 shrink-0",
                       !contentSearchEnabled && "invisible",
+                    )}
+                  />
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  role="menuitemcheckbox"
+                  aria-checked={contentSearchEnabled && indexToolsAndAgents}
+                  disabled={
+                    !contentSearchEnabled ||
+                    isTogglingContentSearch ||
+                    contentIndexNewer
+                  }
+                  className={cn(sessionMenuItemClass, "h-auto py-1.5 pl-5")}
+                  onSelect={() =>
+                    toggleContentSearch({
+                      sessionIndexToolsAndAgents: !indexToolsAndAgents,
+                    })
+                  }
+                >
+                  <span className="min-w-0 flex-1 whitespace-normal">
+                    {t("sessionManager.indexToolsAndAgents", {
+                      defaultValue: "同时索引工具摘要和子代理对话",
+                    })}
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {t("sessionManager.indexToolsAndAgentsHint", {
+                        defaultValue: "供命令行搜索，切换后会重建索引",
+                      })}
+                    </span>
+                  </span>
+                  <Check
+                    aria-hidden="true"
+                    strokeWidth={1.5}
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      !(contentSearchEnabled && indexToolsAndAgents) &&
+                        "invisible",
                     )}
                   />
                 </DropdownMenuItem>
@@ -1342,7 +1439,7 @@ export function SessionManagerPage({
                       : appName(appFilter)}
                   </span>
                   <span className="text-caption font-normal tabular-nums text-fg-2">
-                    {isLoading
+                    {listPending
                       ? countSpinner
                       : currentCount || appFilter === "all"
                         ? currentCount
@@ -1373,13 +1470,13 @@ export function SessionManagerPage({
                   label={t("sessionManager.allApps", {
                     defaultValue: "全部应用",
                   })}
-                  count={isLoading ? countSpinner : String(totalCount)}
+                  count={listPending ? countSpinner : String(totalCount)}
                   onSelect={() => setAppFilter("all")}
                 />
                 <DropdownMenuSeparator />
                 {menuApps.map((app) => {
                   const count = counts.get(app) ?? 0;
-                  const empty = !isLoading && count === 0;
+                  const empty = !listPending && count === 0;
                   return (
                     <AppMenuItem
                       key={app}
@@ -1395,7 +1492,7 @@ export function SessionManagerPage({
                       }
                       label={APP_DISPLAY_NAME[app]}
                       count={
-                        isLoading
+                        listPending
                           ? countSpinner
                           : count
                             ? String(count)
@@ -1502,21 +1599,30 @@ export function SessionManagerPage({
               <div role="status" className="mx-6 mt-2 shrink-0">
                 <Notice
                   tone="warning"
-                  title={t("sessionManager.contentSearchFailed", {
-                    defaultValue:
-                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-                  })}
+                  title={
+                    contentIndexNewer
+                      ? t("sessionManager.contentIndexNewer", {
+                          defaultValue:
+                            "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                        })
+                      : t("sessionManager.contentSearchFailed", {
+                          defaultValue:
+                            "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                        })
+                  }
                   actions={
-                    <Button
-                      variant="neutral"
-                      size="compact"
-                      onClick={retryContentSearch}
-                    >
-                      {t("common.retry", { defaultValue: "重试" })}
-                    </Button>
+                    contentIndexNewer ? undefined : (
+                      <Button
+                        variant="neutral"
+                        size="compact"
+                        onClick={retryContentSearch}
+                      >
+                        {t("common.retry", { defaultValue: "重试" })}
+                      </Button>
+                    )
                   }
                 >
-                  {contentSearchError}
+                  {contentIndexNewer ? null : contentSearchError}
                 </Notice>
               </div>
             )}
@@ -1586,6 +1692,38 @@ export function SessionManagerPage({
               </div>
             )}
 
+          {/* 先显示的是上次保存的列表：说明还在刷新，刷新失败时说明并给重试 */}
+          {showingSavedList &&
+            (listFailed && !listFetching ? (
+              <div role="alert" className="mx-6 mt-3 shrink-0">
+                <Notice
+                  tone="warning"
+                  title={t("sessionManager.savedListRefreshFailed", {
+                    defaultValue: "刷新会话列表失败，显示的是上次保存的列表",
+                  })}
+                  actions={
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      onClick={() => void refetch()}
+                    >
+                      {t("common.retry", { defaultValue: "重试" })}
+                    </Button>
+                  }
+                >
+                  {extractErrorMessage(listError) || null}
+                </Notice>
+              </div>
+            ) : (
+              <div role="status" className="mx-6 mt-3 shrink-0">
+                <Notice
+                  title={t("sessionManager.savedListRefreshing", {
+                    defaultValue: "正在刷新会话列表，先显示上次保存的列表",
+                  })}
+                />
+              </div>
+            ))}
+
           {selectionMode && (
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-6 pt-2 text-caption text-fg-2">
               <span className="tabular-nums">
@@ -1643,7 +1781,7 @@ export function SessionManagerPage({
             </div>
           )}
 
-          {isLoading ? (
+          {listPending ? (
             <div
               role="status"
               className="flex flex-1 items-center justify-center gap-2 text-body text-fg-2"

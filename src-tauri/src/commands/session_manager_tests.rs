@@ -113,3 +113,107 @@ fn resume_command_carries_the_global_proxy() {
         "codex resume x"
     );
 }
+
+#[test]
+#[serial_test::serial]
+fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let _home = crate::commands::startup_tests::TestHome::new();
+    let index = session_manager::search::index_path();
+
+    // 从未扫描过：返回空列表，也不建库
+    let empty = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    assert!(empty.is_empty());
+    assert!(!index.exists());
+
+    let root = crate::config::get_claude_settings_path()
+        .parent()
+        .unwrap()
+        .join("projects/persisted");
+    std::fs::create_dir_all(&root).unwrap();
+    let record = json!({"type":"user", "uuid":"u1", "sessionId":"persisted",
+        "cwd":"/work/persisted", "timestamp":"2026-06-15T04:00:00Z",
+        "message":{"role":"user", "content":"上次的会话"}});
+    std::fs::write(root.join("persisted.jsonl"), format!("{record}\n")).unwrap();
+
+    // 真实扫描后快照在后台写，等它写完，读到的是同一份列表
+    let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
+    assert!(scanned
+        .iter()
+        .any(|s| s.provider_id == "claude" && s.session_id == "persisted"));
+    session_manager::meta::wait_for_app_snapshots();
+    let persisted = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    let by_key = |sessions: &[session_manager::SessionMeta]| {
+        let mut values: Vec<Value> = sessions
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap())
+            .collect();
+        values.sort_by_key(|v| format!("{}\u{0}{}", v["providerId"], v["sourcePath"]));
+        values
+    };
+    assert_eq!(by_key(&persisted), by_key(&scanned));
+
+    // 格式版本更高的库：报错（前端不显示占位），且读取不改动库文件
+    let newer = session_manager::search::INDEX_VERSION + 1;
+    rusqlite::Connection::open(&index)
+        .unwrap()
+        .pragma_update(None, "user_version", newer)
+        .unwrap();
+    let before = std::fs::read(&index).unwrap();
+    let error = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap_err();
+    assert!(error.contains(&newer.to_string()), "{error}");
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+
+    // 高版本库上调用 check_index_format 返回 Newer，clear_session_index 友好返回 Ok(false) 不报错
+    assert!(matches!(
+        session_manager::search::check_index_format(),
+        Err(session_manager::search::IndexError::Newer { found, .. }) if found == newer
+    ));
+    let cleared = tauri::async_runtime::block_on(clear_session_index()).unwrap();
+    assert!(!cleared);
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+}
+
+#[test]
+#[serial_test::serial]
+fn delete_session_removes_its_row_from_persisted_session_meta() {
+    if crate::config::sqlite_unsupported_in_temp_dir() {
+        return;
+    }
+    let _home = crate::commands::startup_tests::TestHome::new();
+    let root = crate::config::get_claude_settings_path()
+        .parent()
+        .unwrap()
+        .join("projects/del-meta");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("del-meta.jsonl");
+    let record = json!({"type":"user", "uuid":"u1", "sessionId":"del-meta",
+        "cwd":"/work/del", "timestamp":"2026-06-15T04:00:00Z",
+        "message":{"role":"user", "content":"即将删除的会话"}});
+    std::fs::write(&file, format!("{record}\n")).unwrap();
+
+    let scanned = tauri::async_runtime::block_on(list_sessions()).unwrap();
+    // 界面原样传回扫描得到的路径；自己拼的在 Windows 上会混用分隔符，和存下的不是同一个字符串
+    let source_path = scanned
+        .into_iter()
+        .find(|s| s.session_id == "del-meta")
+        .and_then(|s| s.source_path)
+        .unwrap();
+    session_manager::meta::wait_for_app_snapshots();
+
+    let deleted = tauri::async_runtime::block_on(delete_session(
+        "claude".into(),
+        "del-meta".into(),
+        source_path,
+    ))
+    .unwrap();
+    assert!(deleted);
+
+    let persisted = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap();
+    assert!(
+        !persisted.iter().any(|s| s.session_id == "del-meta"),
+        "deleted session must not linger in session_meta"
+    );
+}

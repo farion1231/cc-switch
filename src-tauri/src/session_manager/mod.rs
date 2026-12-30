@@ -1,17 +1,27 @@
+pub(crate) mod background;
 pub mod cache;
+mod children;
+#[cfg(any(test, feature = "sessions-cli"))]
+pub mod cli;
 pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
+pub(crate) mod index_lock;
+pub mod meta;
 pub mod model;
 pub mod providers;
+mod schema;
 pub mod search;
 mod search_revision;
 pub mod terminal;
+mod tool_rows;
 
 use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,7 +32,7 @@ use providers::{
     openclaw, opencode, pi, qoder, stepcode, workbuddy, zcode,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub provider_id: String,
@@ -62,10 +72,26 @@ pub struct DeleteSessionOutcome {
     pub error: Option<String>,
 }
 
+/// GUI 的列表读取：完整扫描后立即返回，快照交给后台线程写（spec「设计 3」，D31）
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let scan = scan_sessions_with_status();
+    scan_sessions_in(
+        scan_sessions_with_status,
+        &RECENT_SCAN,
+        &meta::APP_SNAPSHOTS,
+    )
+}
+
+/// [`scan_sessions`] 的实现，扫描、复用槽、快照写入者可替换（测试用）。扫描结果照常登记给
+/// 紧接着的正文同步复用；快照只交给写入者，不等它写完。
+fn scan_sessions_in(
+    scan: impl FnOnce() -> SessionScan,
+    recent: &Mutex<Option<(Instant, SessionScan)>>,
+    snapshots: &Arc<meta::SnapshotWriter>,
+) -> Vec<SessionMeta> {
+    let scan = scan();
+    snapshots.submit(scan.clone());
     let sessions = scan.sessions.clone();
-    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+    *recent.lock_recover() = Some((Instant::now(), scan));
     sessions
 }
 
@@ -76,22 +102,64 @@ static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
 const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn scan_for_index() -> SessionScan {
-    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_sessions_with_status)
+    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_and_record)
+}
+
+/// 完整扫描，结束后同步写一次元数据快照（spec「设计 3」），写完才返回。正文同步没有可复用的
+/// 扫描时用它（同步本来就在后台线程里）；GUI 的列表读取不走这里，见 [`scan_sessions`]。
+/// 快照以 GUI 的写入权写，不受正文开关约束；写入失败只记日志，扫描结果照常返回。
+fn scan_and_record() -> SessionScan {
+    let scan = scan_sessions_with_status();
+    meta::record_app_snapshot(&scan);
+    scan
 }
 
 fn take_recent_scan(
     slot: &Mutex<Option<(Instant, SessionScan)>>,
     now: Instant,
 ) -> Option<SessionScan> {
-    slot.lock_recover()
-        .take()
-        .filter(|(created, _)| now.saturating_duration_since(*created) <= SCAN_REUSE_WINDOW)
-        .map(|(_, scan)| scan)
+    let (created, scan) = slot.lock_recover().take()?;
+    (now.saturating_duration_since(created) <= SCAN_REUSE_WINDOW
+        && scan.revision.is_current()
+        && scan.providers_still_enabled())
+    .then_some(scan)
 }
 
+// 删除会使之前开始的扫描过期，包括仍在排队的快照、可复用的列表和正在解析的正文。
+// 在写连接锁内复查，保证旧写入要么先于删除完成，要么不再落库。
+static DELETIONS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct ScanRevision(usize);
+
+impl Default for ScanRevision {
+    fn default() -> Self {
+        Self(DELETIONS.load(Ordering::Acquire))
+    }
+}
+
+impl ScanRevision {
+    fn is_current(self) -> bool {
+        self.0 == DELETIONS.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct SessionScan {
     pub sessions: Vec<SessionMeta>,
     pub complete_providers: HashSet<String>,
+    revision: ScanRevision,
+}
+
+impl SessionScan {
+    // 列表返回后用户可能停用应用。复用前同时检查有会话的来源和本轮允许清理的来源。
+    fn providers_still_enabled(&self) -> bool {
+        let enabled: HashSet<_> = scanned_providers().collect();
+        self.complete_providers
+            .iter()
+            .chain(self.sessions.iter().map(|session| &session.provider_id))
+            .all(|id| enabled.contains(id.as_str()))
+    }
 }
 
 type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
@@ -125,19 +193,32 @@ fn scanners() -> [(&'static str, Scanner); 19] {
 
 /// 停用的应用不扫、会话功能关着时全都不扫：不读它的会话文件。它也不进 `complete_providers`，正文索引里已有的条目
 /// 原样留着，重新启用后的下一次扫描再对账。
-fn provider_enabled(provider: &str) -> bool {
+pub(crate) fn provider_enabled(provider: &str) -> bool {
     provider
         .parse::<crate::app_config::AppType>()
-        .map(|app| crate::scope::Feature::Sessions.enabled_for(&app))
-        .unwrap_or(true)
+        .is_ok_and(|app| crate::scope::Feature::Sessions.enabled_for(&app))
+}
+
+/// 会参与完整扫描的来源 id（与 [`scan_sessions_with_status`] 同一张表、同样跳过停用的应用）。
+/// 停用的应用是有意不扫，不能算成「扫描不完整」。
+pub(crate) fn scanned_providers() -> impl Iterator<Item = &'static str> {
+    scanners()
+        .into_iter()
+        .map(|(provider, _)| provider)
+        .filter(|provider| provider_enabled(provider))
+}
+
+/// 停用的会话仍保存在库中。先取请求范围与启用来源的交集，再计数、排序和分页。
+fn visible_providers(requested: Option<&[String]>) -> Vec<String> {
+    scanned_providers()
+        .filter(|id| requested.is_none_or(|ids| ids.iter().any(|item| item == id)))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
-    let mut scan = SessionScan {
-        sessions: Vec::new(),
-        complete_providers: HashSet::new(),
-    };
+    let mut scan = SessionScan::default();
     std::thread::scope(|scope| {
         // 启用名单在当前线程上先筛好，再开扫描线程
         let handles: Vec<_> = scanners()
@@ -226,16 +307,22 @@ pub struct LoadedTranscript {
 pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTranscript, String> {
     let started = Instant::now();
     let source = content::validate_source(provider_id, source_path)?;
-    let fingerprint = cache::source_fingerprint(&source)
-        .map_err(|e| format!("Failed to read session source: {e}"))?;
-    let key = (source.provider_id.clone(), source.raw.clone());
-    let (transcript, cached) = cache::global().get_or_load(key, fingerprint, || {
-        load_messages(&source.provider_id, &source.load_path()).map(cache::Transcript::new)
-    })?;
+    let (transcript, cached) = load_validated(&source)?;
     Ok(LoadedTranscript {
         transcript,
         cached,
         parse_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+fn load_validated(
+    source: &content::ValidatedSource,
+) -> Result<(Arc<cache::Transcript>, bool), String> {
+    let fingerprint = cache::source_fingerprint(source)
+        .map_err(|e| format!("Failed to read session source: {e}"))?;
+    let key = (source.provider_id.clone(), source.raw.clone());
+    cache::global().get_or_load(key, fingerprint, || {
+        load_messages(&source.provider_id, &source.load_path()).map(cache::Transcript::new)
     })
 }
 
@@ -245,15 +332,45 @@ pub fn delete_session(
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    delete_one(provider_id, session_id, source_path, &OnceCell::new())
+}
+
+pub fn delete_sessions(requests: &[DeleteSessionRequest]) -> Vec<DeleteSessionOutcome> {
+    // 同一批只等一次写入权。超时后逐条报错，避免每个文件都再等五秒。
+    let lease = OnceCell::new();
+    collect_delete_session_outcomes(requests, |request| {
+        delete_one(
+            &request.provider_id,
+            &request.session_id,
+            &request.source_path,
+            &lease,
+        )
+    })
+}
+
+fn delete_one(
+    provider_id: &str,
+    session_id: &str,
+    source_path: &str,
+    lease: &OnceCell<Result<search::ProcessLease, search::IndexError>>,
+) -> Result<bool, String> {
     if let Ok(app) = provider_id.parse::<crate::app_config::AppType>() {
         crate::scope::Feature::Sessions
             .require_for(&app)
             .map_err(|e| e.to_string())?;
     }
+    // CLI 从开始扫描到快照、正文落库一直持有同一份租约。先等它让出，取不到就保留原文件。
+    // 本进程的后台同步会共享租约，仍由扫描代次挡住旧写入。
+    lease
+        .get_or_init(|| search::lease_for(&search::index_path(), search::APP_ACCESS))
+        .as_ref()
+        .map_err(ToString::to_string)?;
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
+        DELETIONS.fetch_add(1, Ordering::Release);
         cache::global().remove(provider_id, source_path);
         search::forget_source(provider_id, source_path);
+        meta::forget_session(provider_id, session_id, source_path);
     }
     Ok(deleted)
 }
@@ -319,16 +436,6 @@ fn delete_session_source(
 
     let roots = provider_roots(provider_id)?;
     delete_session_with_roots(provider_id, session_id, Path::new(source_path), &roots)
-}
-
-pub fn delete_sessions(requests: &[DeleteSessionRequest]) -> Vec<DeleteSessionOutcome> {
-    collect_delete_session_outcomes(requests, |request| {
-        delete_session(
-            &request.provider_id,
-            &request.session_id,
-            &request.source_path,
-        )
-    })
 }
 
 fn delete_session_with_roots(
@@ -441,12 +548,14 @@ mod tests {
         }
 
         let _scope = crate::scope::enable_only_for_test(&[AppType::Codex]);
-        let scanned: Vec<_> = scanners()
-            .into_iter()
-            .map(|(provider, _)| provider)
-            .filter(|provider| provider_enabled(provider))
-            .collect();
-        assert_eq!(scanned, ["codex"]);
+        assert_eq!(scanned_providers().collect::<Vec<_>>(), ["codex"]);
+        assert_eq!(visible_providers(None), ["codex"]);
+        assert!(visible_providers(Some(&[])).is_empty());
+        assert!(visible_providers(Some(&["claude".into()])).is_empty());
+        assert_eq!(
+            visible_providers(Some(&["claude".into(), "codex".into()])),
+            ["codex"]
+        );
 
         // 停用的应用在动任何文件之前就拒绝：这个路径并不存在，放行的话报的是别的错
         let error = delete_session("claude", "s1", "/nonexistent/session.jsonl").unwrap_err();
@@ -474,6 +583,7 @@ mod tests {
                 // Claude failed; Codex really has no sessions. These flags must
                 // survive reuse so only Codex's old index is eligible for pruning.
                 complete_providers: HashSet::from(["codex".into()]),
+                ..SessionScan::default()
             },
         )));
         let scan = take_recent_scan(&slot, now).unwrap();
@@ -481,11 +591,127 @@ mod tests {
         assert_eq!(scan.complete_providers, HashSet::from(["codex".into()]));
         assert!(take_recent_scan(&slot, now).is_none());
 
+        *slot.lock().unwrap() = Some((now, scan.clone()));
+        {
+            let _apps = crate::scope::enable_only_for_test(&[AppType::Claude]);
+            assert!(take_recent_scan(&slot, now).is_none());
+        }
         *slot.lock().unwrap() = Some((now, scan));
         assert!(
             take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()
         );
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn late_scan_cannot_restore_a_deleted_session_or_overwrite_its_replacement() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = crate::test_support::TestHome::new();
+        let _apps = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        let dir = home.path().join(".claude/projects/delayed");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("delayed.jsonl");
+        let write = |text: &str| {
+            let record = serde_json::json!({"type":"user","uuid":"u1","sessionId":"delayed",
+                "timestamp":"2026-06-15T04:00:00Z","message":{"role":"user","content":text}});
+            std::fs::write(&file, format!("{record}\n")).unwrap();
+        };
+        let persisted = || meta::read_sessions().unwrap();
+
+        write("old session");
+        let old = scan_and_record();
+        let row = &old.sessions[0];
+        assert_eq!(persisted(), old.sessions);
+        let path = row.source_path.as_deref().unwrap();
+        // 另一个进程仍在写时不能先删文件，否则稍后提交的快照会重新带回它。
+        let writer = index_lock::WriterLease::acquire(
+            &index_lock::lock_path(&search::index_path()),
+            Duration::ZERO,
+        )
+        .unwrap()
+        .unwrap();
+        let batch = OnceCell::new();
+        let delete = || delete_one("claude", &row.session_id, path, &batch);
+        assert_eq!(delete().unwrap_err(), search::IndexError::Busy.to_string());
+        drop(writer);
+        // 仍在同一批内，即使对方刚释放锁也不重试。下一次独立请求可以成功。
+        assert_eq!(delete().unwrap_err(), search::IndexError::Busy.to_string());
+        assert!(file.is_file());
+        assert!(delete_session("claude", &row.session_id, path).unwrap());
+
+        // 模拟扫描已返回、后台快照在删除之后才拿到写锁。正文同步也不能复用这份扫描。
+        meta::record_app_snapshot(&old);
+        assert!(persisted().is_empty());
+        let now = Instant::now();
+        assert!(take_recent_scan(&Mutex::new(Some((now, old.clone()))), now).is_none());
+
+        write("replacement with a different title");
+        let fresh = scan_and_record();
+        assert_eq!(fresh.sessions.len(), 1);
+        assert_ne!(old.sessions, fresh.sessions);
+        meta::record_app_snapshot(&old);
+        assert_eq!(persisted(), fresh.sessions);
+    }
+
+    #[test]
+    fn list_sessions_returns_before_the_snapshot_is_written() {
+        use std::sync::mpsc;
+
+        let scanned = SessionScan {
+            sessions: vec![SessionMeta {
+                provider_id: "codex".into(),
+                session_id: "listed".into(),
+                title: None,
+                summary: None,
+                project_dir: None,
+                created_at: None,
+                last_active_at: Some(1),
+                source_path: None,
+                resume_command: None,
+            }],
+            complete_providers: HashSet::from(["codex".into()]),
+            ..SessionScan::default()
+        };
+        // 写入者开始写后卡住，直到测试放行
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let finish_rx = Mutex::new(finish_rx);
+        let written = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let writer = {
+            let written = Arc::clone(&written);
+            Arc::new(meta::SnapshotWriter::new(
+                move |scan: &SessionScan| {
+                    started_tx.send(()).unwrap();
+                    finish_rx.lock_recover().recv().unwrap();
+                    written
+                        .lock_recover()
+                        .push(scan.sessions.iter().map(|s| s.session_id.clone()).collect());
+                    Ok(())
+                },
+                || true,
+                || {},
+            ))
+        };
+        let recent = Mutex::new(None);
+
+        let sessions = scan_sessions_in(|| scanned.clone(), &recent, &writer);
+        assert_eq!(sessions, scanned.sessions);
+        // 列表已返回，而快照还卡在写入中
+        started_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("snapshot write started");
+        assert!(written.lock_recover().is_empty());
+        // 扫描结果照常登记给正文同步复用
+        let reused = take_recent_scan(&recent, Instant::now()).expect("scan offered to index");
+        assert_eq!(reused.sessions, scanned.sessions);
+        assert_eq!(reused.complete_providers, scanned.complete_providers);
+
+        finish_tx.send(()).unwrap();
+        writer.wait_idle();
+        assert_eq!(*written.lock_recover(), [vec!["listed".to_string()]]);
     }
 
     fn write_codex_session(path: &Path, session_id: &str) {
@@ -533,6 +759,26 @@ mod tests {
                 .expect_err("expected outside-root path to be rejected");
 
         assert!(err.contains("outside provider roots"));
+    }
+
+    /// 读取接受经目录链接接入的会话（spec「设计 10」规则 2），删除不放宽，仍只认规则 1。
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_sources_reached_through_a_symlink() {
+        let root = tempdir().expect("root");
+        let outside = tempdir().expect("outside");
+        let target = outside.path().join("claude-ext");
+        std::fs::create_dir_all(&target).expect("target");
+        let real = target.join("c.jsonl");
+        std::fs::write(&real, "{}\n").expect("write source");
+        std::os::unix::fs::symlink(&target, root.path().join("-ext")).expect("symlink");
+        let linked = root.path().join("-ext").join("c.jsonl");
+
+        let err = delete_session_with_roots("claude", "c", &linked, &[root.path().to_path_buf()])
+            .expect_err("expected linked source to be rejected");
+
+        assert!(err.contains("outside provider roots"), "{err}");
+        assert!(real.exists());
     }
 
     #[test]

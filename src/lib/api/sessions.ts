@@ -42,6 +42,11 @@ export const sessionsApi = {
     return await invoke("list_sessions");
   },
 
+  /** 上次完整扫描保存的列表，只用于冷启动时占位显示；从未扫描过时为空 */
+  async listPersisted(): Promise<SessionMeta[]> {
+    return await invoke("list_persisted_sessions");
+  },
+
   /** 后台同步正文索引；立即返回当前进度，之后的进度走 session-index-status 事件 */
   async syncContentIndex(): Promise<SessionIndexStatus> {
     return await invoke("sync_session_index");
@@ -75,7 +80,7 @@ export const sessionsApi = {
     }
   },
 
-  /** 删除正文索引文件（关闭「搜索消息正文」时） */
+  /** 清空正文索引内容，保留索引文件与会话列表元数据（关闭「搜索消息正文」时） */
   async clearContentIndex(): Promise<boolean> {
     return await invoke("clear_session_index");
   },

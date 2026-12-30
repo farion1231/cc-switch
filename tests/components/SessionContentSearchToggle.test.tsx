@@ -15,8 +15,9 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const toastError = vi.hoisted(() => vi.fn());
+const toastWarning = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/toast", () => ({
-  toast: { error: toastError, success: vi.fn() },
+  toast: { error: toastError, warning: toastWarning, success: vi.fn() },
 }));
 
 const deferred = <T,>() => {
@@ -85,6 +86,32 @@ describe("session content search toggle ordering", () => {
     vi.spyOn(settingsApi, "save");
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it("rebuilds for each scope change without turning off message search", async () => {
+    const { client } = await setup();
+    const sync = vi.mocked(sessionsApi.syncContentIndex);
+    const scopeItem = () =>
+      screen.getByRole("menuitemcheckbox", {
+        name: /同时索引工具摘要和子代理对话/,
+      });
+    for (const extended of [true, false]) {
+      const master = await openToggle();
+      expect(master).toHaveAttribute("aria-checked", "true");
+      expect(scopeItem()).toHaveAttribute("aria-checked", String(!extended));
+      sync.mockClear();
+      await userEvent.click(scopeItem());
+      await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+      expect(client.getQueryData<Settings>(["settings"])).toMatchObject({
+        sessionContentSearchEnabled: true,
+        sessionIndexToolsAndAgents: extended,
+      });
+      expect(sessionsApi.clearContentIndex).not.toHaveBeenCalled();
+    }
+    await userEvent.click(await openToggle());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    await openToggle();
+    expect(scopeItem()).toHaveAttribute("aria-disabled", "true");
+  });
 
   it("finishes disabling and clearing before accepting another enable", async () => {
     const tray = deferred<boolean>();
@@ -270,5 +297,18 @@ describe("session content search toggle ordering", () => {
     );
     expect(persistedEnabled(client)).toBe(false);
     expect(indexExists).toBe(false);
+  });
+
+  it("warns when disabling content search cannot clear a newer-format index", async () => {
+    vi.mocked(sessionsApi.clearContentIndex).mockResolvedValueOnce(false);
+    const { client } = await setup();
+    await userEvent.click(await openToggle());
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        expect.stringContaining("未清空"),
+      ),
+    );
+    expect(persistedEnabled(client)).toBe(false);
+    expect(indexExists).toBe(true);
   });
 });
