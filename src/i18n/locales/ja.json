@@ -569,6 +569,8 @@
         "enabled": "プライバシーフィルターを有効化",
         "filterToolResults": "ツールの実行結果もフィルタする",
         "filterToolResultsDescription": "ファイル内容やコマンド出力などのツール実行結果も置き換えます。モデルにはプレースホルダーしか見えないため、Edit / apply_patch が元のテキストと一致せず失敗したり、ファイル全体の書き直しでプレースホルダーが実際のファイルに書き込まれたりすることがあります。これを許容できる場合のみオンにしてください。",
+        "replaceWithSpaces": "すべての一致をスペースに置換",
+        "replaceWithSpacesDescription": "[SECRET] や [EMAIL] などのプレースホルダーを出力しません。一致部分はスペースに置換されます（改行は保持）。プレースホルダー自体が上流ルールをトリガーする可能性があるため、有効にすると安全です。「ツール結果もフィルタ」も有効にすることをおすすめします。",
         "rulesLabel": "フィルタールール",
         "rulesSummaryDefault": "組み込みルールを使用中（カスタムルールなし）",
         "rulesSummaryCustom": "有効なカスタムルール {{customCount}} 件・変更済み組み込みルール {{builtinCount}} 件",

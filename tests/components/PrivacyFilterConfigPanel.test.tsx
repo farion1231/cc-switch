@@ -85,6 +85,7 @@ describe("PrivacyFilterConfigPanel", () => {
         HttpResponse.json({
           enabled: false,
           filterToolResults: false,
+          replaceWithSpaces: false,
           customRules: [],
           builtinOverrides: {},
         }),
@@ -334,5 +335,23 @@ describe("PrivacyFilterConfigPanel", () => {
         screen.queryByRole("heading", { name: /privacy filter rules/i }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("replaces all matches with spaces", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(
+      await screen.findByRole("switch", { name: /enable privacy filter/i }),
+    );
+    const spacesSwitch = await screen.findByRole("switch", {
+      name: /replace all matches with spaces/i,
+    });
+    expect(spacesSwitch).not.toBeChecked();
+    await user.click(spacesSwitch);
+    await waitFor(() => {
+      expect(savedConfig?.replaceWithSpaces).toBe(true);
+    });
+    expect(savedConfig?.enabled).toBe(true);
   });
 });

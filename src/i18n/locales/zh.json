@@ -569,6 +569,8 @@
         "enabled": "启用隐私过滤",
         "filterToolResults": "同时过滤工具结果",
         "filterToolResultsDescription": "文件内容、命令输出等工具结果也会被替换。模型只能看到占位符：Edit / apply_patch 可能因对不上原文而失败，整文件重写时占位符可能被写回你的真实文件。请确认能接受后再开启。",
+        "replaceWithSpaces": "用空格替换全部命中",
+        "replaceWithSpacesDescription": "不输出 [密钥]、[邮箱] 等占位符文字，命中内容直接替换为空格（保留换行）。占位符文字本身也可能触发上游规则，开启更保险；建议同时开启“同时过滤工具结果”。",
         "rulesLabel": "过滤规则",
         "rulesSummaryDefault": "使用内置规则（暂无自定义规则）",
         "rulesSummaryCustom": "{{customCount}} 条已启用自定义规则 · {{builtinCount}} 条已修改内置规则",

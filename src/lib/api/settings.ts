@@ -736,6 +736,7 @@ export interface PrivacyFilterPreviewResult {
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+  replaceWithSpaces: boolean;
   customRules?: PrivacyCustomRule[];
   builtinOverrides?: Record<string, PrivacyBuiltinOverride>;
 }

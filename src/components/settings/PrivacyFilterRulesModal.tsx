@@ -232,12 +232,14 @@ export function PrivacyFilterRulesModal({
     () => ({
       enabled: config.enabled,
       filterToolResults: config.filterToolResults,
+      replaceWithSpaces: config.replaceWithSpaces,
       customRules: draftCustomRules,
       builtinOverrides: normalizedOverrides,
     }),
     [
       config.enabled,
       config.filterToolResults,
+      config.replaceWithSpaces,
       draftCustomRules,
       normalizedOverrides,
     ],

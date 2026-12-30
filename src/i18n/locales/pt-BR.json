@@ -569,6 +569,8 @@
         "enabled": "Ativar filtro de privacidade",
         "filterToolResults": "Filtrar também os resultados das ferramentas",
         "filterToolResultsDescription": "Os resultados de ferramentas, como conteúdos de arquivos e saídas de comandos, também são substituídos. O modelo passa a ver apenas marcadores: Edit / apply_patch podem falhar porque não correspondem mais ao texto original, e uma reescrita completa de arquivo pode gravar marcadores nos seus arquivos reais. Ative isto apenas se você aceitar isso.",
+        "replaceWithSpaces": "Substituir todas as correspondências por espaços",
+        "replaceWithSpacesDescription": "Não emitir textos de marcadores como [SECRET] ou [EMAIL]. O conteúdo correspondente é substituído por espaços (quebras de linha preservadas). O próprio texto do marcador ainda pode acionar regras upstream; ative para maior segurança e considere também ativar a filtragem de resultados de ferramentas.",
         "rulesLabel": "Regras de filtragem",
         "rulesSummaryDefault": "Usando regras integradas (nenhuma regra personalizada ainda)",
         "rulesSummaryCustom": "{{customCount}} regra(s) personalizada(s) ativa(s) · {{builtinCount}} regra(s) integrada(s) modificada(s)",

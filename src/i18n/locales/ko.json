@@ -569,6 +569,8 @@
         "enabled": "개인정보 필터 사용",
         "filterToolResults": "도구 결과도 필터링",
         "filterToolResultsDescription": "파일 내용이나 명령 출력 등 도구 실행 결과에 포함된 민감한 정보도 대체 텍스트로 바꿉니다. 모델은 원래 정보 대신 대체 텍스트를 보게 되므로, Edit / apply_patch 실행 시 원문과 일치하지 않아 편집에 실패할 수 있습니다. 또한 파일 전체를 다시 작성하면 대체 텍스트가 실제 파일에 저장될 수 있습니다. 이러한 위험을 이해하고 동의하는 경우에만 켜세요.",
+        "replaceWithSpaces": "모든 일치 항목을 공백으로 바꾸기",
+        "replaceWithSpacesDescription": "[SECRET], [EMAIL] 같은 자리표시자 텍스트를 출력하지 않습니다. 일치 항목은 공백으로 바뀌며 줄바꿈은 유지됩니다. 자리표시자 텍스트 자체가 업스트림 규칙을 트리거할 수 있으므로 켜는 것이 안전합니다. \"도구 결과도 필터\"도 함께 켜는 것을 권장합니다.",
         "rulesLabel": "필터 규칙",
         "rulesSummaryDefault": "내장 규칙 사용 중(사용자 지정 규칙 없음)",
         "rulesSummaryCustom": "활성 사용자 지정 규칙 {{customCount}}개 · 수정된 내장 규칙 {{builtinCount}}개",

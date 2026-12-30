@@ -569,6 +569,8 @@
         "enabled": "Enable privacy filter",
         "filterToolResults": "Also filter tool results",
         "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that.",
+        "replaceWithSpaces": "Replace all matches with spaces",
+        "replaceWithSpacesDescription": "Do not output placeholder text such as [SECRET] or [EMAIL]. Matched content is replaced with spaces (line breaks preserved). Placeholder text itself can still trigger upstream rules, so enabling this is safer; we recommend also enabling \"Also filter tool results\".",
         "rulesLabel": "Filter rules",
         "rulesSummaryDefault": "Using built-in rules (no custom rules yet)",
         "rulesSummaryCustom": "{{customCount}} active custom rule(s) · {{builtinCount}} modified built-in rule(s)",

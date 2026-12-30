@@ -1029,6 +1029,7 @@ fn custom_keyword_and_regex_rules_work_with_placeholders() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             // 含正则元字符，字面匹配不应被当成正则解释
             custom_rule(
@@ -1096,6 +1097,7 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             // 与内置邮箱规则起点相同，自定义占位符优先
             custom_rule(
@@ -1187,6 +1189,7 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
     let builtin_ph_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![custom_rule(
             "email-word",
             PrivacyRuleMatchType::Keyword,
@@ -1248,6 +1251,7 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: overrides,
     };
@@ -1276,6 +1280,7 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
     let ctx_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: disable_ctx,
     });
@@ -1332,6 +1337,7 @@ fn builtin_catalog_normalization_and_validation() {
     let mut config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: noop_overrides,
     };
@@ -1351,6 +1357,7 @@ fn builtin_catalog_normalization_and_validation() {
     let bad_config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             custom_rule("empty", PrivacyRuleMatchType::Keyword, "  ", false, ""),
             custom_rule(
@@ -1384,6 +1391,7 @@ fn builtin_catalog_normalization_and_validation() {
     let regex_ci_cfg = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![custom_rule(
             "re-flag-ignored",
             PrivacyRuleMatchType::Regex,
@@ -1396,4 +1404,67 @@ fn builtin_catalog_normalization_and_validation() {
     let regex_ci_preview = preview(&regex_ci_cfg, "projectfoo ProjectFoo", ZH);
     assert_eq!(regex_ci_preview.redacted, "projectfoo [已脱敏]");
     assert_eq!(regex_ci_preview.count, 1);
+}
+
+#[test]
+fn replace_with_spaces_masks_hits_without_placeholder_text() {
+    use crate::proxy::types::PrivacyFilterConfig;
+
+    let config = PrivacyFilterConfig {
+        enabled: true,
+        replace_with_spaces: true,
+        ..Default::default()
+    };
+
+    // 单个命中：替换为等长空格，不输出占位符
+    let filter = Filter::from_config(&config);
+    let (out, count) = filter.redact_cow_mode("我的密码是 Hunter2xyz", ZH, true);
+    assert_eq!(out, format!("我的密码是{}", " ".repeat(11)));
+    assert_eq!(count, 1);
+    // 占位符模式保持不变
+    let (placeholder_out, _) = filter.redact_cow_mode("我的密码是 Hunter2xyz", ZH, false);
+    assert_eq!(placeholder_out, "我的密码是 [密钥]");
+
+    // 请求体：用户输入 + 系统提示 + 工具结果都替换为空格，保留换行，不残留占位符文字
+    let mut body = json!({
+        "system": "邮箱 alice@example.com\n密码是 Hunter2xyz",
+        "messages": [
+            { "role": "user", "content": "邮箱 bob@example.com" },
+            { "role": "tool", "content": "命令输出：密码是 Hunter2xyz" }
+        ]
+    });
+    let mut config_with_tools = config.clone();
+    config_with_tools.filter_tool_results = true;
+    let n = redact_request_body_with_config(&mut body, ZH, &config_with_tools);
+    assert!(n >= 4, "n={n}");
+    let out = body.to_string();
+    assert!(!out.contains("alice@example.com"));
+    assert!(!out.contains("bob@example.com"));
+    assert!(!out.contains("Hunter2xyz"));
+    assert!(!out.contains("[邮箱]"));
+    assert!(!out.contains("[密钥]"));
+    assert!(body["system"].as_str().unwrap().contains('\n'));
+
+    // 工具结果关闭时保持原样
+    let mut tool_body = json!({
+        "messages": [
+            { "role": "user", "content": "邮箱 bob@example.com" },
+            { "role": "tool", "content": "密码是 Hunter2xyz" }
+        ]
+    });
+    redact_request_body_with_config(&mut tool_body, ZH, &config);
+    assert_eq!(tool_body["messages"][1]["content"], "密码是 Hunter2xyz");
+
+    // 预览遵循开关
+    let preview_spaces = preview(&config, "邮箱 alice@example.com", ZH);
+    assert_eq!(preview_spaces.redacted, format!("邮箱{}", " ".repeat(18)));
+    assert_eq!(preview_spaces.count, 1);
+    assert!(!preview_spaces.redacted.contains("[邮箱]"));
+
+    // 反序列化默认关闭；开启时正确读入
+    let parsed: PrivacyFilterConfig = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+    assert!(!parsed.replace_with_spaces);
+    let parsed: PrivacyFilterConfig =
+        serde_json::from_str(r#"{"enabled":true,"replaceWithSpaces":true}"#).unwrap();
+    assert!(parsed.replace_with_spaces);
 }

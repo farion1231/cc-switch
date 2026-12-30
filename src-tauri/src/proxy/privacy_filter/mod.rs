@@ -364,7 +364,7 @@ impl Filter {
     /// 检测并脱敏文本，命中处替换为 `placeholders` 里对应的占位符
     #[cfg(test)]
     pub fn redact(&self, text: &str, placeholders: &Placeholders) -> RedactResult {
-        let (redacted, count) = self.redact_cow(text, placeholders);
+        let (redacted, count) = self.redact_cow_mode(text, placeholders, false);
         RedactResult {
             redacted: redacted.into_owned(),
             count,
@@ -372,10 +372,14 @@ impl Filter {
     }
 
     /// 检测并脱敏文本，没有命中时不复制原文
-    fn redact_cow<'t>(
+    ///
+    /// `replace_with_spaces` 为 true 时，命中区间替换为等长空格（保留 `\n` / `\r`），
+    /// 不输出任何占位符文字：占位符文字本身也可能被上游审计规则命中。
+    fn redact_cow_mode<'t>(
         &self,
         text: &'t str,
         placeholders: &Placeholders,
+        replace_with_spaces: bool,
     ) -> (std::borrow::Cow<'t, str>, usize) {
         let merged = self.detect(text, placeholders);
 
@@ -386,6 +390,20 @@ impl Filter {
         let mut prev = 0;
         let mut count = 0;
         for s in &merged {
+            if replace_with_spaces {
+                let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                out.push_str(&text[prev..s.start]);
+                out.extend(text[s.start..s.end].chars().map(|c| {
+                    if c == '\n' || c == '\r' {
+                        c
+                    } else {
+                        ' '
+                    }
+                }));
+                prev = s.end;
+                count += 1;
+                continue;
+            }
             let label = s.replacement.resolve(placeholders);
             if is_already_replaced(text, s.start, s.end, label)
                 || self.is_cross_placeholder_span(text, s, placeholders)
@@ -609,7 +627,8 @@ pub fn preview(
 
     let filter = filter_for_config(&normalized);
     let active_filter = filter.as_deref().unwrap_or_else(|| global());
-    let (redacted, count) = active_filter.redact_cow(sample_text, placeholders);
+    let (redacted, count) =
+        active_filter.redact_cow_mode(sample_text, placeholders, normalized.replace_with_spaces);
     PrivacyFilterPreviewResult {
         redacted: redacted.into_owned(),
         count,
@@ -626,6 +645,8 @@ struct Redactor<'a> {
     placeholders: &'a Placeholders,
     /// 是否同时脱敏工具结果
     tool_results: bool,
+    /// 用空格替换命中内容（不输出占位符文字）
+    replace_with_spaces: bool,
 }
 
 /// 使用默认规则脱敏请求体里的文本内容，返回命中数。
@@ -639,6 +660,7 @@ pub fn redact_request_body(
         filter: global(),
         placeholders,
         tool_results,
+        replace_with_spaces: false,
     };
     redact_body(&r, body)
 }
@@ -659,6 +681,7 @@ pub fn redact_request_body_with_config(
         filter: custom_filter.as_deref().unwrap_or_else(|| global()),
         placeholders,
         tool_results: config.filter_tool_results,
+        replace_with_spaces: config.replace_with_spaces,
     };
     redact_body(&r, body)
 }
@@ -727,7 +750,9 @@ fn redact_string(r: &Redactor, v: &mut Value) -> usize {
     let Value::String(s) = v else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(s, r.placeholders);
+    let (redacted, count) = r
+        .filter
+        .redact_cow_mode(s, r.placeholders, r.replace_with_spaces);
     if let std::borrow::Cow::Owned(redacted) = redacted {
         *s = redacted;
     }
@@ -828,7 +853,9 @@ fn redact_own_compaction_summary(r: &Redactor, item: &mut serde_json::Map<String
     let Some(summary) = decode_compaction_summary(encrypted) else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(&summary, r.placeholders);
+    let (redacted, count) =
+        r.filter
+            .redact_cow_mode(&summary, r.placeholders, r.replace_with_spaces);
     if count > 0 {
         *encrypted = encode_compaction_summary(&redacted);
     }
