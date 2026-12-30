@@ -188,6 +188,8 @@ export interface LocalProxyRequestOverrides {
 
 // 供应商元数据（多数采用 camelCase，与后端 #[serde(rename = "...")] 对齐；仅历史字段 custom_endpoints、usage_script 保持 snake_case）
 export interface ProviderMeta {
+  /** Opt-in protection against accidental credential changes, not a security boundary. */
+  credentialEditProtected?: boolean;
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
   /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
