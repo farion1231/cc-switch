@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { usePresetStep } from "../presetStep";
 import type { ProviderFormData } from "@/lib/schemas/provider";
+import { managedAccountName } from "@/lib/managedAccountName";
 
 /**
  * Claude 配置目录在 WSL 里时授权中心不能登录 Claude 账号：官方预设不能跳过去，
@@ -178,6 +179,7 @@ export function OfficialAccountManagedInfo({
     ? data?.accounts.find((item) => item.id === normalizedId)
     : undefined;
   const isMissing = Boolean(normalizedId && isSuccess && !account);
+  const accountName = account ? managedAccountName(account) : normalizedId;
 
   return (
     <div className="space-y-2.5">
@@ -203,9 +205,9 @@ export function OfficialAccountManagedInfo({
                 <>
                   <span
                     className="min-w-0 truncate text-sm font-medium text-fg-1"
-                    title={account?.login ?? normalizedId}
+                    title={accountName ?? undefined}
                   >
-                    {account?.login ?? normalizedId}
+                    {accountName}
                   </span>
                   {account?.requires_reauth && (
                     <span className="inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
@@ -258,7 +260,7 @@ export function OfficialAccountManagedInfo({
                   value={item.id}
                   disabled={item.requires_reauth}
                 >
-                  {item.login}
+                  {managedAccountName(item)}
                 </SelectItem>
               ))}
             </SelectContent>
