@@ -314,6 +314,9 @@ export function ClaudeDesktopProviderForm({
     ? "proxy"
     : (initialData?.meta?.claudeDesktopMode ?? "direct");
   const [mode, setMode] = useState<"direct" | "proxy">(initialMode);
+  const [disableAutoModeServer, setDisableAutoModeServer] = useState(
+    initialData?.meta?.claudeDesktopDisableAutoModeServer === true,
+  );
   const [apiFormat, setApiFormat] = useState<ClaudeApiFormat>(
     initialData?.meta?.apiFormat ?? "anthropic",
   );
@@ -645,6 +648,7 @@ export function ClaudeDesktopProviderForm({
     setCustomUserAgent("");
     setHeadersOverride("");
     setBodyOverride("");
+    setDisableAutoModeServer(false);
 
     if (value === "custom") {
       setActivePreset(null);
@@ -907,6 +911,7 @@ export function ClaudeDesktopProviderForm({
       const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
       delete meta.claudeDesktopMode;
       delete meta.claudeDesktopModelRoutes;
+      delete meta.claudeDesktopDisableAutoModeServer;
       delete meta.apiFormat;
       delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
@@ -1085,6 +1090,13 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    // 未托管的选项恢复到初始状态时，不覆盖用户在 Desktop 中的手动设置。
+    if (
+      disableAutoModeServer !==
+      (meta.claudeDesktopDisableAutoModeServer === true)
+    ) {
+      meta.claudeDesktopDisableAutoModeServer = disableAutoModeServer;
+    }
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
       meta.billingMultiplier = billingMultiplier.trim() || undefined;
@@ -1277,6 +1289,32 @@ export function ClaudeDesktopProviderForm({
                 geminiNative={apiFormat === "gemini_native"}
               />
             )}
+
+            <div className="flex items-start gap-3 rounded-lg border border-border bg-subtle p-3">
+              <Checkbox
+                id="claude-desktop-disable-auto-mode-server"
+                checked={disableAutoModeServer}
+                onCheckedChange={(checked) => {
+                  setDisableAutoModeServer(checked === true);
+                }}
+              />
+              <div className="space-y-1">
+                <Label
+                  htmlFor="claude-desktop-disable-auto-mode-server"
+                  className="cursor-pointer"
+                >
+                  {t("claudeDesktop.disableAutoModeServer", {
+                    defaultValue: "Disable Auto Mode Server Checks",
+                  })}
+                </Label>
+                <p className="text-xs leading-relaxed text-fg-2">
+                  {t("claudeDesktop.disableAutoModeServerHelp", {
+                    defaultValue:
+                      "Writes inferenceGatewayAutoModeServerChecks=false to the Claude Desktop profile so it uses the built-in check instead of waiting for the server-side check. Leave this off on official endpoints.",
+                  })}
+                </p>
+              </div>
+            </div>
 
             <div className="space-y-4 border-l border-border pl-3">
               <div className="flex items-center justify-between gap-4">
