@@ -1253,6 +1253,16 @@ fn ac21_source_cost_is_preserved() -> Result<(), AppError> {
     );
     fallback["message"]["usage"]["cost"] = json!({"total": 0});
     insert_plain(&conn, "s", 1, &fallback);
+    let mut billed_peak = assistant_event(
+        "billed-peak",
+        "real",
+        "deepseek-v4.1-flash",
+        usage(1000, 100, 200, 50, 1350),
+        "stop",
+        None,
+    );
+    billed_peak["message"]["usage"]["cost"] = json!({"total": "0.42"});
+    insert_plain(&conn, "s", 2, &billed_peak);
     drop(conn);
 
     let db = Database::memory()?;
@@ -1266,9 +1276,16 @@ fn ac21_source_cost_is_preserved() -> Result<(), AppError> {
             [],
         )
         .unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config, meta)
+             VALUES ('openclaw-peak', 'openclaw', 'openclaw-peak',
+                     '{\"url\":\"https://api.deepseek.com\",\"m\":\"deepseek-v4.1-flash\"}', '{}')",
+            [],
+        )
+        .unwrap();
     }
     let result = sync(root.path(), &db, &empty_cursors())?;
-    assert_eq!(result.imported, 2);
+    assert_eq!(result.imported, 3);
 
     let billed = request_row(&db, "openclaw:billed").unwrap();
     assert_eq!(decimal(&billed.input_cost_usd), decimal("0.2"));
@@ -1281,6 +1298,20 @@ fn ac21_source_cost_is_preserved() -> Result<(), AppError> {
     assert_eq!(decimal(&fallback.input_cost_usd), decimal("0.001"));
     assert_eq!(decimal(&fallback.output_cost_usd), decimal("0.0002"));
     assert_eq!(decimal(&fallback.total_cost_usd), decimal("0.00135"));
+
+    let billed_peak = request_row(&db, "openclaw:billed-peak").unwrap();
+    assert_eq!(decimal(&billed_peak.total_cost_usd), decimal("0.42"));
+    let pricing_tier: Option<String> = db
+        .conn
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT pricing_tier FROM proxy_request_logs WHERE request_id = 'openclaw:billed-peak'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(pricing_tier, None);
     Ok(())
 }
 
