@@ -1355,11 +1355,16 @@ fn build_responses_thinking_config(body: &Value, model: &str) -> Option<Value> {
             };
             Some(json!({ "thinkingBudget": budget }))
         }
-        GeminiThinkingControl::Level { minimal, medium } => {
+        GeminiThinkingControl::Level {
+            minimal,
+            medium,
+            xhigh,
+        } => {
             let level = match effort.as_str() {
                 "none" | "off" | "disabled" | "minimal" if minimal => "minimal",
                 "none" | "off" | "disabled" | "minimal" | "low" => "low",
                 "medium" if medium => "medium",
+                "xhigh" if xhigh => "XHIGH",
                 "medium" | "high" | "xhigh" | "max" | "ultra" => "high",
                 _ => return None,
             };
@@ -1647,6 +1652,24 @@ mod tests {
             gemini["contents"][1]["parts"][0]["thoughtSignature"],
             GEMINI_SKIP_THOUGHT_SIGNATURE
         );
+    }
+
+    #[test]
+    fn preserves_xhigh_for_gemini_4_neon() {
+        for (model, effort, expected) in [
+            ("gemini-4-neon", "xhigh", "XHIGH"),
+            ("publishers/google/models/gemini-4-neon", "XHigh", "XHIGH"),
+            ("gemini-4-neon", "high", "high"),
+            ("gemini-4-neon", "max", "high"),
+            ("gemini-3-pro", "xhigh", "high"),
+        ] {
+            let body = json!({ "reasoning": { "effort": effort } });
+            let config = build_responses_generation_config(&body, model).unwrap();
+            assert_eq!(
+                config["thinkingConfig"]["thinkingLevel"], expected,
+                "{model} with effort {effort}"
+            );
+        }
     }
 
     #[test]
