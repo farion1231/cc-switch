@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Manage apps & sidebar",
-      "body": "Detect, install, and update supported CLI tools here. The switches on the right turn apps on or off: an app that is off leaves the sidebar and tray, and CC Switch stops reading and writing its config. Drag installed rows to reorder them.",
+      "body": "Detect, install, and update supported CLI tools here. The Status menu on the right enables or disables an app: a disabled app leaves the sidebar and tray, and CC Switch stops reading and writing its config. Drag installed rows to reorder them.",
       "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
     },
     "usage": {
@@ -4071,9 +4071,10 @@
     "plugins": "Plugins"
   },
   "appsPage": {
-    "showInSidebar": "Show {{name}} in the sidebar",
-    "enableApp": "Enable {{name}}",
-    "hiddenInSidebar": "Hidden from the sidebar. Click to show it again",
+    "appState": "State for {{name}}",
+    "stateEnabled": "Enabled",
+    "stateHidden": "Hide only",
+    "stateDisabled": "Disabled",
     "appEnabled": "{{name}} enabled",
     "appDisabled": "{{name}} disabled",
     "appDisabledDesc": "CC Switch no longer reads or writes its config. Existing data and config files are kept as they are.",
@@ -4119,12 +4120,12 @@
     "sectionNotInstalled": "Not installed · {{count}}",
     "dragHandle": "Drag to reorder {{name}}",
     "columnVersion": "Version",
-    "columnVisible": "Enabled",
-    "visibleHelp": "When off, the app no longer appears in the sidebar, the tray, or the feature pages, and CC Switch stops reading and writing its config and importing its usage. Existing data and config files stay; turn it back on to resume syncing. An app in Routing mode is switched back to Direct first.",
+    "columnVisible": "Status",
+    "visibleHelp": "Enabled: shown in the sidebar and kept in sync. Hide only: removed from the sidebar, the tray, and the feature pages, but still kept in sync. Disabled: removed from the same places, and CC Switch stops reading and writing its config and importing its usage. Existing data and config files stay; enable it again to resume syncing. An app in Routing mode is switched back to Direct first.",
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
-    "grokBuildDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here; the switch on the Grok Build row above shows or hides its sidebar entry. Switch its account in the Auth Center, or turn on syncing in a provider to write its URL and API key. \"Not detected\" doesn't affect configuration.",
-    "companionDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here. It shares its configuration and sidebar entry with the CLI, and the switch on the row above shows or hides it. \"Not detected\" doesn't affect configuration.",
+    "grokBuildDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here; the Status menu on the Grok Build row above shows or hides its sidebar entry. Switch its account in the Auth Center, or turn on syncing in a provider to write its URL and API key. \"Not detected\" doesn't affect configuration.",
+    "companionDesktopHelp": "The desktop app updates itself and can't be installed or uninstalled here. It shares its configuration and sidebar entry with the CLI, and the Status menu on the row above shows or hides it. \"Not detected\" doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",

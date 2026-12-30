@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "Uygulamalar ve kenar çubuğu",
-      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla uygulamaları etkinleştirip devre dışı bırakabilirsiniz: devre dışı bırakılan uygulama kenar çubuğundan ve tepsiden kalkar, CC Switch de yapılandırmasını artık okumaz ve yazmaz. Kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki Durum menüsünden uygulamaları etkinleştirip devre dışı bırakabilirsiniz: devre dışı bırakılan uygulama kenar çubuğundan ve tepsiden kalkar, CC Switch de yapılandırmasını artık okumaz ve yazmaz. Kurulu satırları sürükleyerek sıralayabilirsiniz.",
       "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
     },
     "usage": {
@@ -4004,9 +4004,10 @@
     "plugins": "Eklentiler"
   },
   "appsPage": {
-    "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
-    "enableApp": "{{name}} uygulamasını etkinleştir",
-    "hiddenInSidebar": "Kenar çubuğundan gizlendi. Yeniden göstermek için tıklayın",
+    "appState": "{{name}} durumu",
+    "stateEnabled": "Etkin",
+    "stateHidden": "Yalnızca gizle",
+    "stateDisabled": "Devre dışı",
     "appEnabled": "{{name}} etkinleştirildi",
     "appDisabled": "{{name}} devre dışı bırakıldı",
     "appDisabledDesc": "CC Switch yapılandırmasını artık okumaz ve yazmaz. Mevcut veriler ve yapılandırma dosyaları olduğu gibi kalır.",
@@ -4052,8 +4053,8 @@
     "sectionNotInstalled": "Yüklü değil · {{count}}",
     "dragHandle": "{{name}} öğesini yeniden sıralamak için sürükleyin",
     "columnVersion": "Sürüm",
-    "columnVisible": "Etkin",
-    "visibleHelp": "Kapalıyken uygulama kenar çubuğunda, tepside ve özellik sayfalarında görünmez; CC Switch de yapılandırmasını okumaz ve yazmaz, kullanımını içe aktarmaz. Mevcut veriler ve yapılandırma dosyaları yerinde kalır; yeniden açtığınızda eşitleme sürer. Yönlendirme modundaki uygulama önce Doğrudan moda geri alınır.",
+    "columnVisible": "Durum",
+    "visibleHelp": "Etkin: kenar çubuğunda görünür ve eşitlenir. Yalnızca gizle: kenar çubuğunda, tepside ve özellik sayfalarında görünmez, ancak eşitlenmeye devam eder. Devre dışı: aynı yerlerde görünmez; CC Switch de yapılandırmasını okumaz ve yazmaz, kullanımını içe aktarmaz. Mevcut veriler ve yapılandırma dosyaları yerinde kalır; yeniden etkinleştirdiğinizde eşitleme sürer. Yönlendirme modundaki uygulama önce Doğrudan moda geri alınır.",
     "desktopHelp": "Claude Desktop için kullanılabilir yöntemleri görmek üzere Kur seçeneğini kullanın. CC Switch, uygulamaya yapılandırma dosyası üzerinden bağlanır.",
     "desktopUnsupported": "Bu sistemde desteklenmiyor",
     "desktopConnected": "Bağlı",
@@ -4096,8 +4097,8 @@
     "toolElapsed": "{{time}} geçti",
     "wslFlag": "Bayrak",
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
-    "grokBuildDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğu girişini yukarıdaki Grok Build satırındaki anahtar gösterir veya gizler. Hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını yazdırabilirsiniz. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
-    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini CLI ile paylaşır; girişi üstteki satırdaki anahtar gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
+    "grokBuildDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Kenar çubuğu girişini yukarıdaki Grok Build satırındaki Durum menüsü gösterir veya gizler. Hesabı Auth Center'dan değiştirebilir, bir sağlayıcıda eşitlemeyi açarak URL ve API anahtarını yazdırabilirsiniz. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
+    "companionDesktopHelp": "Masaüstü uygulaması kendini günceller; buradan kurulamaz veya kaldırılamaz. Yapılandırmayı ve kenar çubuğu girişini CLI ile paylaşır; girişi üstteki satırdaki Durum menüsü gösterir veya gizler. \"Algılanamadı\" görünmesi yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",

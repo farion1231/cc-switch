@@ -86,7 +86,7 @@
     },
     "appsPage": {
       "title": "管理应用与侧栏",
-      "body": "这里集中管理各 CLI 工具的检测、安装与升级；右侧开关决定是否启用这个应用：停用后它不再出现在侧栏和托盘里，CC Switch 也不再读写它的配置。已安装的应用还能拖动行首调整顺序。",
+      "body": "这里集中管理各 CLI 工具的检测、安装与升级；右侧的「状态」决定是否启用这个应用：停用后它不再出现在侧栏和托盘里，CC Switch 也不再读写它的配置。已安装的应用还能拖动行首调整顺序。",
       "callout": "右上角可一键检查工具更新，或在「⋯」菜单里诊断安装冲突、查看手动安装与卸载命令。"
     },
     "usage": {
@@ -4071,9 +4071,10 @@
     "plugins": "插件"
   },
   "appsPage": {
-    "showInSidebar": "在侧栏显示 {{name}}",
-    "enableApp": "启用 {{name}}",
-    "hiddenInSidebar": "已从侧栏隐藏，点击重新显示",
+    "appState": "{{name}} 的状态",
+    "stateEnabled": "启用",
+    "stateHidden": "仅隐藏",
+    "stateDisabled": "停用",
     "appEnabled": "已启用 {{name}}",
     "appDisabled": "已停用 {{name}}",
     "appDisabledDesc": "CC Switch 不再读写它的配置；已有的数据和配置文件都原样保留。",
@@ -4119,12 +4120,12 @@
     "sectionNotInstalled": "未安装 · {{count}}",
     "dragHandle": "拖动调整 {{name}} 的顺序",
     "columnVersion": "版本",
-    "columnVisible": "启用",
-    "visibleHelp": "关掉后，这个应用不再出现在侧栏、托盘和各功能页里，CC Switch 也不再读写它的配置、导入它的用量。已有数据和配置文件都保留，重新打开后恢复同步。在路由模式的应用会先切回直连。",
+    "columnVisible": "状态",
+    "visibleHelp": "启用：显示在侧栏，配置照常同步。仅隐藏：不出现在侧栏、托盘和各功能页里，配置照常同步。停用：同样不出现，CC Switch 也不再读写它的配置、导入它的用量；已有数据和配置文件都保留，重新启用后恢复同步。在路由模式的应用停用时会先切回直连。",
     "desktopHelp": "点击“安装”查看 Claude Desktop 的可用安装方式。CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
     "grokBuildDesktopHelp": "桌面应用会自行更新，不能在这里安装或卸载；侧栏入口由上方 Grok Build 那行控制。账号在授权中心切换，地址和 API Key 在供应商里打开同步。显示「未检测到」不影响配置。",
-    "companionDesktopHelp": "桌面应用会自行更新，不能在这里安装或卸载。它和 CLI 共用配置和侧栏入口，是否显示由上方那行的开关控制。显示「未检测到」不影响配置。",
+    "companionDesktopHelp": "桌面应用会自行更新，不能在这里安装或卸载。它和 CLI 共用配置和侧栏入口，是否显示由上方那行的「状态」控制。显示「未检测到」不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "desktopUnsupported": "当前系统不支持",
     "desktopConnected": "已接入",
