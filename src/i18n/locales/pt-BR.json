@@ -4612,6 +4612,7 @@
       "sameName": "Para servidores que já estavam na lista, apenas as chaves correspondentes dos aplicativos foram ativadas; a configuração no CC Switch continua prevalecendo.",
       "failedTitle": "Não foi possível ler alguns aplicativos",
       "filesTitle": "Quais arquivos foram lidos",
+      "extraSourceLabel": "Outras fontes",
       "claudeNote": " (mcpServers no nível superior)",
       "codebuddyNote": " (o primeiro existente entre .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (gravado em todo perfil inicializado: web, desktop, headless, acp. O ~/.dsh/cordis.patch.yml no nível do usuário inicial não é lido nem gravado; gerencie os servidores MCP dele por lá)",

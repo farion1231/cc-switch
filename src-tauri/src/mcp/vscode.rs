@@ -13,7 +13,7 @@ use crate::store::AppState;
 
 /// 用户级 mcp.json 路径（VS Code 把它放在 settings.json 旁的用户数据目录）。
 /// Windows 缺 `APPDATA` 时返回 None = 源不可用，统一导入继续读其余来源。
-fn user_config_path() -> Option<std::path::PathBuf> {
+pub(crate) fn user_config_path() -> Option<std::path::PathBuf> {
     let user_dir = user_data_dir()?;
     Some(user_dir.join("Code").join("User").join("mcp.json"))
 }
