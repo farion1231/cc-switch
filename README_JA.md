@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI、Step Code のオールインワン管理ツール
+### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI、Step Code のオールインワン管理ツール
 
 **ワンクリックで API プロバイダを切り替え、MCP・Skills・プロンプトを一元管理。JSON / TOML / YAML の設定ファイルを手作業で編集する必要はもうありません。**
 
@@ -241,7 +241,7 @@ Claude Code、Codex、Gemini CLI などの AI コーディングツールは、�
 
 **CC Switch** は、こうした作業を 1 つのデスクトップアプリに集約します。プリセットを選んでキーを入力すれば、ワンクリックで切り替えられます。切り替え時に置き換えるのはアドレス、キー、モデルといった接続情報だけで、自分で追加したプラグイン、フック、MCP、コメントはそのまま残ります。
 
-- **1 つのアプリで 20 のツール** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode、Qoder CLI、Step Code
+- **1 つのアプリで 20 のツール** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI、Step Code
 - **手動編集は不要** — AWS Bedrock、NVIDIA NIM、コミュニティリレーなど 90 以上のプロバイダプリセットを内蔵
 - **直接接続・ルーティング・集約を用途に応じて選択** — 直接接続はツールがプロバイダへ直接つなぎます。ルーティングはローカルで転送し、API 形式の変換と自動フェイルオーバーにより、Claude Code で GPT を、Codex で Claude を使えるようにします。集約は複数のプロバイダのモデルを Claude Code、Claude Desktop、Codex、Antigravity の 1 つのモデル一覧にまとめ、選んだモデルに応じてそのプロバイダへリクエストを送ります
 - **MCP・Skills・プロンプトを一元管理** — MCP と Skills は一度追加すれば、ツールごとにチェックを入れて同期。プロンプトはツールごとに個別に管理
@@ -336,7 +336,7 @@ paru -S cc-switch-bin
 - **Skills**: サイドバーの「Skills」をクリック → 「スキルを発見」 → skills.sh を検索、または GitHub リポジトリを閲覧 → 対応ツールへワンクリックでインストール
 - **プロジェクト**: まず「設定 → 一般」で「プロジェクト切り替えを表示」をオンにします。そのうえで Claude Code、Claude Desktop、Codex のページで、上部のプロジェクトスイッチャーを開く → 「新規プロジェクト」で現在の設定を保存。以降はスイッチャーから選ぶだけで設定一式を切り替え
 - **セッション**: サイドバーの「セッション」をクリック → 会話履歴を閲覧・検索し、閲覧ページを開いたり、各ツールのセッションを再開したり
-- **アカウント**: サイドバーの「アカウント」をクリックし、Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder のアカウントログインを管理し、サブスクリプションをプロバイダとして使えます。Kimi Code は複数の公式アカウントを保存でき、それぞれ独立した認証情報とネイティブプロバイダを使用します。最初のログインには Kimi 標準の認証情報スロットを使用します。追加、再ログイン、ログアウトはここで管理します。ネイティブ設定に存在する Kimi 公式 OAuth ノードはプロバイダ画面で保護されます。ネイティブノードが削除された後は、保存済みプロファイルを削除できます。
+- **アカウント**: サイドバーの「アカウント」をクリックし、Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、WorkBuddy Code、Qoder のアカウントログインを管理し、サブスクリプションをプロバイダとして使えます。Kimi Code は複数の公式アカウントを保存でき、それぞれ独立した認証情報とネイティブプロバイダを使用します。最初のログインには Kimi 標準の認証情報スロットを使用します。追加、再ログイン、ログアウトはここで管理します。ネイティブ設定に存在する Kimi 公式 OAuth ノードはプロバイダ画面で保護されます。ネイティブノードが削除された後は、保存済みプロファイルを削除できます。
 
 > **補足**: 初回起動時、CC Switch は Claude Code、Codex、Gemini CLI、Grok Build、Antigravity の既存設定を `default` という名前のプロバイダとして自動でインポートし、これらのツールと Claude Desktop に公式プロバイダを追加します。既存の設定が失われることはありません。
 
@@ -366,7 +366,7 @@ paru -S cc-switch-bin
 | Oh My Pi | 共存 | – | – | 追加 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | GitHub Copilot CLI | 共存 / ターミナルを開く | – | – | 追加 | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
 | WorkBuddy | 共存 | – | – | 追加 | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | 共存 | – | – | 追加 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| WorkBuddy Code | 共存 | – | – | 追加 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | 共存 | – | – | 追加 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | 共存 | – | – | 追加 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Step Code | 共存 | – | – | 追加 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
@@ -384,7 +384,7 @@ paru -S cc-switch-bin
 - **90 以上のプロバイダプリセット** — プリセットを選んでキーを入力するだけで追加。カスタム設定の作成も可能。追加パネルでは中国語名やドメインでも検索でき、同じプロバイダのプランや地域の違いは 1 行にまとめて表示
 - **主要フィールドだけを変更** — 切り替え時に置き換えるのはリクエスト先アドレス、キー、モデルなどの接続情報だけ。プラグイン、フック、MCP、自分で追加した設定やコメントはそのまま残ります。エディタの下部には切り替え後の設定ファイルの内容が表示され、CC Switch が設定ファイルを初めて書き換える前には元のファイルを自動でバックアップします
 - **プロジェクト** — Claude Code または Codex の現在のプロバイダ、MCP、Skills、プロンプトファイルを 1 つのプロジェクトとして保存（Claude Desktop はプロバイダのみ保存）。以降はページ上部のプロジェクトスイッチャーやトレイから設定一式をワンクリックで切り替え。別のプロジェクトに切り替えると、現在の状態は自動的に元のプロジェクトへ保存。プロジェクトスイッチャーはデフォルトで非表示のため、「設定 → 一般」で「プロジェクト切り替えを表示」をオンにしてください
-- **アカウント（Beta）** — サイドバーの「アカウント」で Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder の複数アカウント、および DeepSeek Harness の公式ログイン（単一アカウント）にログインし、サブスクリプションをプロバイダとして利用（Claude Code、Claude Desktop、Codex でクライアントをまたいで使う Copilot、Codex OAuth、xAI OAuth などのカードはルーティングモードでの利用が必要）。公式クライアント以外でサブスクリプションを使用すると、ベンダーの利用規約に違反する可能性があります。リスクはご自身で判断してください
+- **アカウント（Beta）** — サイドバーの「アカウント」で Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、WorkBuddy Code、Qoder の複数アカウント、および DeepSeek Harness の公式ログイン（単一アカウント）にログインし、サブスクリプションをプロバイダとして利用（Claude Code、Claude Desktop、Codex でクライアントをまたいで使う Copilot、Codex OAuth、xAI OAuth などのカードはルーティングモードでの利用が必要）。公式クライアント以外でサブスクリプションを使用すると、ベンダーの利用規約に違反する可能性があります。リスクはご自身で判断してください
 - **Claude Desktop でサードパーティを利用** — Anthropic 互換エンドポイントに直接接続可能。Claude 以外のモデルは「モデルマッピング」を選び、ローカルルーティング経由で Sonnet、Opus、Haiku などのティアをプロバイダの実際のモデルにマッピング
 - **ユニバーサルプロバイダ** — 1 つの設定を Claude Code、Codex、Gemini CLI に同期
 - ワンクリック切り替え、システムトレイからのクイック切り替え（切り替え型のツールはプロバイダを切り替え、共存型のツールはプロバイダを追加）、ドラッグ＆ドロップ並び替え、インポート/エクスポート
@@ -440,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch はどの AI ツールに対応していますか？</strong></summary>
 
-CC Switch は **Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**、**Step Code** の 20 のツールに対応しています。各ツールに専用のプロバイダプリセットと設定管理が用意されています。ツールごとに対応している機能は[ツール別の対応機能](#ツール別の対応機能)をご覧ください。
+CC Switch は **Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**WorkBuddy Code**、**ZCode**、**Qoder CLI**、**Step Code** の 20 のツールに対応しています。各ツールに専用のプロバイダプリセットと設定管理が用意されています。ツールごとに対応している機能は[ツール別の対応機能](#ツール別の対応機能)をご覧ください。
 
 </details>
 
