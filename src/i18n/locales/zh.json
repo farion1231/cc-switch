@@ -3614,6 +3614,8 @@
     "parseError": "深链接解析失败",
     "importSuccess": "导入成功",
     "importSuccessDescription": "供应商 \"{{name}}\" 已成功导入",
+    "importedNotSwitched": "供应商已导入，但没能切换过去",
+    "promptImportedNotEnabled": "提示词已导入，但没能启用",
     "importError": "导入失败",
     "configSource": "配置来源",
     "codexConfigScopeHint": "只导入其中属于这个供应商的设置（地址、鉴权、模型、推理强度等）；[features]、MCP、权限这类全局设置不会导入。",

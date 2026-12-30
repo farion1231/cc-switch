@@ -265,12 +265,19 @@ export function DeepLinkImportDialog() {
           });
         }
         await refreshTrayMenu();
-        toast.success(t("deeplink.importSuccess"), {
-          description: t("deeplink.importSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.importedNotSwitched"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.importSuccess"), {
+            description: t("deeplink.importSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "prompt") {
         // Prompts don't use React Query, trigger a custom event for refresh
         window.dispatchEvent(
@@ -278,12 +285,19 @@ export function DeepLinkImportDialog() {
             detail: { app: request.app },
           }),
         );
-        toast.success(t("deeplink.promptImportSuccess"), {
-          description: t("deeplink.promptImportSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.promptImportedNotEnabled"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.promptImportSuccess"), {
+            description: t("deeplink.promptImportSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "mcp") {
         // 强制刷新 MCP 相关缓存，确保管理页重新从数据库加载
         await queryClient.invalidateQueries({

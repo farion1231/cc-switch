@@ -3614,6 +3614,8 @@
     "parseError": "Deep Link konnte nicht geparst werden",
     "importSuccess": "Import erfolgreich",
     "importSuccessDescription": "Anbieter „{{name}}“ wurde erfolgreich importiert",
+    "importedNotSwitched": "Anbieter importiert, aber der Wechsel ist fehlgeschlagen",
+    "promptImportedNotEnabled": "Prompt importiert, aber die Aktivierung ist fehlgeschlagen",
     "importError": "Import fehlgeschlagen",
     "configSource": "Konfigurationsquelle",
     "codexConfigScopeHint": "Es werden nur die Einstellungen importiert, die zu diesem Anbieter gehören (Endpunkt, Authentifizierung, Modell, Reasoning-Aufwand usw.); globale Einstellungen wie [features], MCP und Berechtigungen werden übersprungen.",

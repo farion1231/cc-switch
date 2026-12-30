@@ -3614,6 +3614,8 @@
     "parseError": "딥링크를 파싱하지 못했습니다.",
     "importSuccess": "가져오기 성공",
     "importSuccessDescription": "공급자 \"{{name}}\"을(를) 성공적으로 가져왔습니다.",
+    "importedNotSwitched": "공급자를 가져왔지만 전환하지 못했습니다",
+    "promptImportedNotEnabled": "프롬프트를 가져왔지만 활성화하지 못했습니다",
     "importError": "가져오지 못했습니다.",
     "configSource": "설정 소스",
     "codexConfigScopeHint": "이 공급자에 속한 설정(엔드포인트, 인증, 모델, 추론 수준 등)만 가져옵니다. [features], MCP, 권한 같은 전역 설정은 가져오지 않습니다.",

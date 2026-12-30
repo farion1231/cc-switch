@@ -3614,6 +3614,8 @@
     "parseError": "Failed to parse deep link",
     "importSuccess": "Import successful",
     "importSuccessDescription": "Provider \"{{name}}\" has been successfully imported",
+    "importedNotSwitched": "Provider imported, but switching to it failed",
+    "promptImportedNotEnabled": "Prompt imported, but enabling it failed",
     "importError": "Failed to import",
     "configSource": "Config Source",
     "codexConfigScopeHint": "Only the settings that belong to this provider (endpoint, auth, model, reasoning effort, etc.) are imported; global settings such as [features], MCP and permissions are skipped.",

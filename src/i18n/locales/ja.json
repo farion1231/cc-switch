@@ -3614,6 +3614,8 @@
     "parseError": "ディープリンクの解析に失敗しました",
     "importSuccess": "インポート成功",
     "importSuccessDescription": "プロバイダー「{{name}}」をインポートしました",
+    "importedNotSwitched": "プロバイダーはインポートしましたが、切り替えに失敗しました",
+    "promptImportedNotEnabled": "プロンプトはインポートしましたが、有効化に失敗しました",
     "importError": "インポートに失敗しました",
     "configSource": "設定ソース",
     "codexConfigScopeHint": "このプロバイダーに属する設定（エンドポイント、認証、モデル、推論レベルなど）のみをインポートします。[features]、MCP、権限などのグローバル設定はインポートされません。",

@@ -6543,7 +6543,21 @@ impl ProviderService {
         // 和切换互斥：等着的切换不能看到只存了一半的行
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         state.db.save_provider(&app_type, &provider)?;
+        Self::keep_agy_login_reachable(state, &app_type, &provider);
         Ok(true)
+    }
+
+    /// Antigravity 第三方卡（深链接等）：先备好回官方的本机登录卡（#10539）。这里拿不到账号
+    /// 列表，绑号卡一律当作看得见；别的设备同步来的号由启动时的同步再补。
+    fn keep_agy_login_reachable(state: &AppState, app_type: &AppType, provider: &Provider) {
+        if *app_type != AppType::Agy || agy_direct::is_official(provider) {
+            return;
+        }
+        if let Err(error) =
+            official_account_cards::ensure_agy_native_login_card(&state.db, |_| true)
+        {
+            log::warn!("[ProviderService] 补 Antigravity 本机登录官方卡失败: {error}");
+        }
     }
 
     /// Add a new provider
@@ -6667,15 +6681,7 @@ impl ProviderService {
         // Save to database
         state.db.save_provider(&app_type, &provider)?;
 
-        // Antigravity 第三方卡（深链接等）：先备好回官方的本机登录卡（#10539）。这里拿不到账号
-        // 列表，绑号卡一律当作看得见；别的设备同步来的号由启动时的同步再补。
-        if app_type == AppType::Agy && !agy_direct::is_official(&provider) {
-            if let Err(error) =
-                official_account_cards::ensure_agy_native_login_card(&state.db, |_| true)
-            {
-                log::warn!("[ProviderService] 补 Antigravity 本机登录官方卡失败: {error}");
-            }
-        }
+        Self::keep_agy_login_reachable(state, &app_type, &provider);
 
         // Additive mode apps (OpenCode, OpenClaw, Hermes): optionally write to live config.
         if app_type.spec().additive {

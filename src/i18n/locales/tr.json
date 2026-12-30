@@ -3547,6 +3547,8 @@
     "parseError": "Derin bağlantı ayrıştırılamadı",
     "importSuccess": "İçe aktarma başarılı",
     "importSuccessDescription": "Sağlayıcı \"{{name}}\" başarıyla içe aktarıldı",
+    "importedNotSwitched": "Sağlayıcı içe aktarıldı ancak geçiş yapılamadı",
+    "promptImportedNotEnabled": "İstem içe aktarıldı ancak etkinleştirilemedi",
     "importError": "İçe aktarma başarısız oldu",
     "configSource": "Yapılandırma Kaynağı",
     "codexConfigScopeHint": "Yalnızca bu sağlayıcıya ait ayarlar (uç nokta, kimlik doğrulama, model, akıl yürütme düzeyi vb.) içe aktarılır; [features], MCP ve izinler gibi genel ayarlar atlanır.",

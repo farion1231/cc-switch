@@ -3614,6 +3614,8 @@
     "parseError": "Falha ao analisar o link direto",
     "importSuccess": "Importação bem-sucedida",
     "importSuccessDescription": "O provedor \"{{name}}\" foi importado com sucesso",
+    "importedNotSwitched": "Provedor importado, mas não foi possível alternar para ele",
+    "promptImportedNotEnabled": "Prompt importado, mas não foi possível ativá-lo",
     "importError": "Falha ao importar",
     "configSource": "Origem da Configuração",
     "codexConfigScopeHint": "Apenas as configurações pertencentes a este provedor (endpoint, autenticação, modelo, esforço de raciocínio etc.) são importadas; configurações globais como [features], MCP e permissões são ignoradas.",
