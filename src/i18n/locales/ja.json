@@ -2277,6 +2277,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（Authorization）",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY（x-api-key）",
     "anthropicAuthFieldHint": "ゲートウェイが API キーを読むヘッダーを選びます。送るのはどちらか一方だけです。",
+    "opusToolSearchLabel": "Opus 5.6 のツール検索",
+    "opusToolSearchHint": "必要なツールだけを読み込み、初回の入力を減らします。ゲートウェイが defer_loading と tool_reference に対応している場合のみ有効にしてください。変更後は Codex を再起動し、新しいセッションを開始してください。",
     "impersonateClaudeCodeLabel": "Claude Code クライアントを模倣",
     "impersonateClaudeCodeHint": "ゲートウェイが Claude Code しか受け付けないときにオンにします。Claude Code のリクエストヘッダーを送り、システムプロンプトの先頭行にその身元を挿入します。",
     "maxOutputTokensPlaceholder": "空欄の場合はデフォルトの 32000 を使用",

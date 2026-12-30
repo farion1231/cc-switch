@@ -1454,7 +1454,10 @@ async fn handle_responses_for_app(
             &state,
             is_stream,
             connection_guard,
-            codex_tool_context,
+            result
+                .codex_tools
+                .map(|tools| *tools)
+                .unwrap_or(codex_tool_context),
         )
         .await;
     }

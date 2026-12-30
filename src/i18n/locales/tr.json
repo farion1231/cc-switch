@@ -2210,6 +2210,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Yetkilendirme)",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY (x-api-key)",
     "anthropicAuthFieldHint": "Ağ geçidinin API anahtarını okuduğu başlığı seçin. Sadece bir tane gönderilir.",
+    "opusToolSearchLabel": "Opus 5.6 araç araması",
+    "opusToolSearchHint": "Araçları gerektiğinde yükleyerek ilk isteğin boyutunu azaltır. Yalnızca ağ geçidi defer_loading ve tool_reference destekliyorsa etkinleştirin. Değişiklikten sonra Codex’i yeniden başlatıp yeni bir oturum açın.",
     "impersonateClaudeCodeLabel": "Claude Code istemcisini taklit edin",
     "impersonateClaudeCodeHint": "Ağ geçidi yalnızca Claude Code'yi kabul ettiğinde açılır: Claude Code'nin istek başlıklarını gönderir ve kimliğini sistem isteminin ilk satırına koyar.",
     "maxOutputTokensPlaceholder": "Varsayılan 32000'i kullanmak için boş bırakın",

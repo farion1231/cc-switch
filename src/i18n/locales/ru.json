@@ -2277,6 +2277,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Authorization)",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY (x-api-key)",
     "anthropicAuthFieldHint": "Выберите заголовок, из которого шлюз читает API-ключ. Отправляется только один.",
+    "opusToolSearchLabel": "Поиск инструментов Opus 5.6",
+    "opusToolSearchHint": "Загружает инструменты по мере необходимости и уменьшает первый запрос. Включайте, только если шлюз поддерживает defer_loading и tool_reference. После изменения перезапустите Codex и начните новый сеанс.",
     "impersonateClaudeCodeLabel": "Имитировать клиент Claude Code",
     "impersonateClaudeCodeHint": "Включите, если шлюз принимает только Claude Code: отправляются заголовки запросов Claude Code, а его идентичность указывается в первой строке системного промпта.",
     "maxOutputTokensPlaceholder": "Оставьте пустым, чтобы использовать значение по умолчанию 32000",

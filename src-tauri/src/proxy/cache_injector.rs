@@ -30,10 +30,10 @@ pub fn inject(body: &mut Value, config: &OptimizerConfig) {
 
     let mut injected = Vec::new();
 
-    // (a) tools 末尾
+    // (a) 最后一个立即加载的工具。Anthropic 拒绝同时带 defer_loading 和 cache_control 的工具。
     if budget > 0 {
         if let Some(tools) = body.get_mut("tools").and_then(|t| t.as_array_mut()) {
-            if let Some(last) = tools.last_mut() {
+            if let Some(last) = tools.iter_mut().rfind(|t| t["defer_loading"] != true) {
                 if last.get("cache_control").is_none() {
                     if let Some(o) = last.as_object_mut() {
                         o.insert("cache_control".to_string(), make_cache_control());

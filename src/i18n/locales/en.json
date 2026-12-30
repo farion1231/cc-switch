@@ -2277,6 +2277,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Authorization)",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY (x-api-key)",
     "anthropicAuthFieldHint": "Pick the header the gateway reads the API key from. Only one is sent.",
+    "opusToolSearchLabel": "Opus 5.6 tool search",
+    "opusToolSearchHint": "Load tools on demand to reduce first-turn input. Enable only if the gateway supports defer_loading and tool_reference. Restart Codex and start a new session after changing this setting.",
     "impersonateClaudeCodeLabel": "Emulate Claude Code client",
     "impersonateClaudeCodeHint": "Turn on when the gateway only accepts Claude Code: sends Claude Code's request headers and puts its identity on the first line of the system prompt.",
     "maxOutputTokensPlaceholder": "Leave empty to use the default 32000",

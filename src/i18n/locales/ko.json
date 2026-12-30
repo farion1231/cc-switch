@@ -2277,6 +2277,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Authorization)",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY (x-api-key)",
     "anthropicAuthFieldHint": "게이트웨이가 API 키를 읽는 헤더에 맞춰 선택하세요. 둘 중 하나만 전송됩니다.",
+    "opusToolSearchLabel": "Opus 5.6 도구 검색",
+    "opusToolSearchHint": "필요할 때 도구를 불러와 첫 요청의 입력량을 줄입니다. 게이트웨이가 defer_loading 및 tool_reference를 지원하는 경우에만 켜세요. 변경 후 Codex를 다시 시작하고 새 세션을 여세요.",
     "impersonateClaudeCodeLabel": "Claude Code 클라이언트 에뮬레이션",
     "impersonateClaudeCodeHint": "게이트웨이가 Claude Code만 수락할 때 켜기: Claude Code의 요청 헤더를 보내고 해당 ID를 시스템 프롬프트의 첫 번째 줄에 넣습니다.",
     "maxOutputTokensPlaceholder": "기본값 32000을 사용하려면 비워 두세요.",

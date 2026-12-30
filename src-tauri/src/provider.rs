@@ -127,6 +127,10 @@ impl Provider {
         }
     }
 
+    pub(crate) fn codex_opus_tool_search(&self) -> bool {
+        self.meta.as_ref().and_then(|m| m.codex_opus_tool_search) == Some(true)
+    }
+
     pub fn is_codex_oauth(&self) -> bool {
         ProviderKind::declared(self) == Some(ProviderKind::CodexOAuth)
     }
@@ -734,6 +738,12 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub impersonate_claude_code: Option<bool>,
+    /// Opt in only for Messages gateways accepting defer_loading and tool_reference.
+    #[serde(
+        rename = "codexOpusToolSearch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub codex_opus_tool_search: Option<bool>,
     /// Codex → Anthropic path: override the Anthropic `max_tokens` (output ceiling).
     ///
     /// Codex does not forward its `model_max_output_tokens` in the Responses

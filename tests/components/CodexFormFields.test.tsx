@@ -155,6 +155,31 @@ function changeHeadersOverride(value: string) {
   });
 }
 
+it("only offers opt-in Opus tool search on a Codex Messages card", () => {
+  const toggle = vi.fn();
+  const form = (apiFormat: "anthropic" | "openai_chat") => (
+    <FormShell>
+      <CodexFormFields
+        {...baseCodexProps()}
+        apiFormat={apiFormat}
+        localProxyHeadersOverride={INITIAL_HEADERS_OVERRIDE}
+        onOpusToolSearchChange={toggle}
+      />
+    </FormShell>
+  );
+  const view = render(form("anthropic"));
+  const button = screen.getByRole("switch", {
+    name: "codexConfig.opusToolSearchLabel",
+  });
+  expect(button).not.toBeChecked();
+  fireEvent.click(button);
+  expect(toggle).toHaveBeenCalledWith(true);
+  view.rerender(form("openai_chat"));
+  expect(
+    screen.queryByRole("switch", { name: "codexConfig.opusToolSearchLabel" }),
+  ).toBeNull();
+});
+
 describe("CodexFormFields model fetch identity", () => {
   beforeEach(() => {
     modelFetchApiMock.fetchModelsForConfig.mockReset();

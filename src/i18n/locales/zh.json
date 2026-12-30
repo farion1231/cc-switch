@@ -2277,6 +2277,8 @@
     "anthropicAuthFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（Authorization）",
     "anthropicAuthFieldApiKey": "ANTHROPIC_API_KEY（x-api-key）",
     "anthropicAuthFieldHint": "按网关读取 API Key 的请求头选择，两者只发其一。",
+    "opusToolSearchLabel": "Opus 5.6 工具搜索",
+    "opusToolSearchHint": "按需加载工具，减少首轮输入。仅在网关支持 defer_loading 和 tool_reference 时开启。更改后重启 Codex 并新建会话。",
     "impersonateClaudeCodeLabel": "模拟 Claude Code 客户端",
     "impersonateClaudeCodeHint": "网关只允许 Claude Code 使用时打开：伪装 Claude Code 的请求头，并在系统提示首行注入它的身份。",
     "maxOutputTokensPlaceholder": "留空则使用默认 32000",

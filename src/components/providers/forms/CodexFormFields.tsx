@@ -219,6 +219,8 @@ interface CodexFormFieldsProps {
   anthropicAuthField: ClaudeApiKeyField;
   onAnthropicAuthFieldChange: (value: ClaudeApiKeyField) => void;
   // Anthropic path: whether to emulate the Claude Code client
+  opusToolSearch?: boolean;
+  onOpusToolSearchChange?: (value: boolean) => void;
   impersonateClaudeCode: boolean;
   onImpersonateClaudeCodeChange: (value: boolean) => void;
   // Anthropic path: output ceiling override (empty string = use default). Digits only.
@@ -494,6 +496,8 @@ export function CodexFormFields({
   onCopilotApiFormatChange,
   anthropicAuthField,
   onAnthropicAuthFieldChange,
+  opusToolSearch = false,
+  onOpusToolSearchChange,
   impersonateClaudeCode,
   onImpersonateClaudeCodeChange,
   maxOutputTokens,
@@ -1427,6 +1431,22 @@ export function CodexFormFields({
     </div>
   );
 
+  const opusToolSearchToggle = onOpusToolSearchChange &&
+    !isCopilotPreset &&
+    !isGrokBuild && (
+      <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
+        {labelWithHelp(
+          t("codexConfig.opusToolSearchLabel"),
+          t("codexConfig.opusToolSearchHint"),
+        )}
+        <Switch
+          checked={opusToolSearch}
+          onCheckedChange={onOpusToolSearchChange}
+          aria-label={t("codexConfig.opusToolSearchLabel")}
+        />
+      </div>
+    );
+
   const impersonateClaudeCodeToggle = (
     <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
       {labelWithHelp(
@@ -2265,6 +2285,7 @@ export function CodexFormFields({
               {showFormatFields &&
                 isAnthropicFormat &&
                 impersonateClaudeCodeToggle}
+              {showFormatFields && isAnthropicFormat && opusToolSearchToggle}
               {showFormatFields && isAnthropicFormat && maxOutputTokensField}
               {showReasoning && (
                 <div
@@ -2545,6 +2566,7 @@ export function CodexFormFields({
                 {upstreamFormatSelect}
                 {isAnthropicFormat && anthropicAuthFieldSelect}
                 {isAnthropicFormat && impersonateClaudeCodeToggle}
+                {isAnthropicFormat && opusToolSearchToggle}
                 {isAnthropicFormat && maxOutputTokensField}
                 {showFullUrlToggle && fullUrlToggle}
               </div>

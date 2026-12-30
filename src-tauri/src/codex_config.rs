@@ -278,6 +278,8 @@ pub enum CodexCatalogToolProfile {
     /// (the transform drops it), so it is always disabled — see
     /// `codex_disables_web_search`.
     Anthropic,
+    /// Same Messages profile, with client tool search on compatible Opus rows.
+    AnthropicWithToolSearch,
     /// Codex talks (through cc-switch's proxy) to a Gemini Native
     /// `generateContent` gateway. Same tool surface constraints as `Anthropic`:
     /// suppress freeform custom tools and disable Codex's hosted `web_search`.
@@ -1620,6 +1622,14 @@ fn codex_catalog_model_entry(
     entry_obj.insert("service_tiers".to_string(), json!([]));
     entry_obj.insert("availability_nux".to_string(), Value::Null);
     entry_obj.insert("upgrade".to_string(), Value::Null);
+
+    // Only advertise client search when the Messages converter can replay
+    // newly discovered tools without invalidating signed thinking history.
+    if profile == CodexCatalogToolProfile::AnthropicWithToolSearch
+        && crate::proxy::providers::transform_codex_anthropic::supports_deferred_search(&spec.model)
+    {
+        entry_obj.insert("supports_search_tool".into(), json!(true));
+    }
 
     // Image support is a model capability, not a tool-profile capability.
     // Trust hidden preset metadata first, then the confirmed text-only registry;
@@ -3418,6 +3428,7 @@ fn codex_catalog_from_specs_for_row(
     let template = match profile {
         CodexCatalogToolProfile::NativeResponses
         | CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::AnthropicWithToolSearch
         | CodexCatalogToolProfile::GeminiNative => load_codex_native_responses_template(),
         CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot => {
             load_codex_classic_tool_template()
@@ -3429,6 +3440,7 @@ fn codex_catalog_from_specs_for_row(
     // 保留账号模型的上下文窗口和并行工具能力，而不是套用官方 GPT 的能力。
     let official = match profile {
         CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::AnthropicWithToolSearch
         | CodexCatalogToolProfile::GeminiNative
         | CodexCatalogToolProfile::Copilot => Vec::new(),
         CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::ProxyChat => {
@@ -3522,6 +3534,7 @@ pub(crate) fn codex_disables_web_search(
 ) -> bool {
     match profile {
         CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::AnthropicWithToolSearch
         | CodexCatalogToolProfile::GeminiNative
         | CodexCatalogToolProfile::Copilot => true,
         CodexCatalogToolProfile::NativeResponses => {
