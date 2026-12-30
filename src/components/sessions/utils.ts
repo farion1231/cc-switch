@@ -107,11 +107,17 @@ export const nativeDeleteHintKey = (
       ? "sessionManager.openclawDeleteHint"
       : undefined;
   }
-  // Grok Build 2.0 的 SQLite 会话由 Grok Build 维护数据库和子代理记录，只能在原软件里删
+  // Grok Build 2.0：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
+  // 桌面版（agent-host-daemon）的 SQLite 会话由桌面应用维护，只能在 Grok Build 里删。
   if (session.providerId === "grokbuild") {
-    return session.sourcePath?.startsWith("grokbuild-sqlite:")
-      ? "sessionManager.grokBuildHostDeleteHint"
-      : undefined;
+    const sourcePath = session.sourcePath;
+    if (!sourcePath?.startsWith("grokbuild-sqlite:")) {
+      return undefined;
+    }
+    const isCliHost =
+      /[\\/]agent-host[\\/]sessions[\\/]/.test(sourcePath) &&
+      !/[\\/]agent-host-daemon[\\/]sessions[\\/]/.test(sourcePath);
+    return isCliHost ? undefined : "sessionManager.grokBuildHostDeleteHint";
   }
   return NATIVE_DELETE_HINT_KEYS[session.providerId];
 };

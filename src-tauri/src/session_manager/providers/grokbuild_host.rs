@@ -14,6 +14,9 @@
 //!     hash，区间内每一行是 `cursorDiskKV` 的 `agentHost:prompt:<12 位补零 seq>`，
 //!     值为 32 字节原始 hash；`archives` 行指向的压缩历史同样排在活跃窗口之前
 //! - `sourcePath` 形如 `grokbuild-sqlite:<db 路径>#<session_id>`，与 1.x 的文件路径区分开
+//! - 删除：仅 2.0 CLI（`agent-host`）可在 CC Switch 中删除，删除前检查 `active_sessions.json`
+//!   与 `session-writers/<id>.lock`，并级联删除子代理会话目录；桌面版（`agent-host-daemon`）
+//!   仍拒绝第三方删除，提示在 Grok Build 中删除
 //! - 工具结果失败判定优先看消息级 `providerOptions.cursor.highLevelToolCallResult.isError`，
 //!   同时兼容 tool-result part 上的 `isError`；压缩摘要 carrier（`isSummary`）与
 //!   `<system_notification>` 等合成消息整条按注入内容保留，不从中提取 `<user_query>`
@@ -44,9 +47,32 @@ use super::utils::{
 };
 
 const HOST_SOURCE_PREFIX: &str = "grokbuild-sqlite:";
-/// 2.0 存储根目录名：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
-/// 第二项表示该根下的会话是否可以由 `grok --resume <id>` 恢复。
-const HOST_STORAGE_ROOTS: [(&str, bool); 2] = [("agent-host", true), ("agent-host-daemon", false)];
+
+/// 2.0 存储根目录类型：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostRootKind {
+    Cli,
+    Desktop,
+}
+
+impl HostRootKind {
+    /// 该根下的会话是否可以由 `grok --resume <id>` 恢复。
+    fn resumable(self) -> bool {
+        matches!(self, Self::Cli)
+    }
+
+    /// 该根下的会话是否允许在 CC Switch 中第三方删除。
+    fn deletable(self) -> bool {
+        matches!(self, Self::Cli)
+    }
+}
+
+const HOST_STORAGE_ROOTS: [(&str, HostRootKind); 2] = [
+    ("agent-host", HostRootKind::Cli),
+    ("agent-host-daemon", HostRootKind::Desktop),
+];
+/// 删除父会话时递归收集子代理会话的最大深度，防止异常注册表形成环。
+const MAX_SUBAGENT_DEPTH: usize = 32;
 /// 空 blob 的 SHA-256：空会话的 `latestRootBlobIdHex`，Grok 自己的列表同样不显示。
 const EMPTY_BLOB_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const MANIFEST_KEY: &str = "agentHost:sessionManifest";
@@ -143,19 +169,11 @@ struct HostMeta {
 
 /// 2.0 会话根目录（`<grok config>/agent-host{,-daemon}/sessions`）。
 /// 与 1.x 的 `session_roots()` 分开，避免 1.x 用量收集器扫到 2.0 目录。
-fn host_session_roots() -> Vec<PathBuf> {
+fn host_session_roots() -> Vec<(PathBuf, HostRootKind)> {
     let config_dir = crate::grok_config::get_grok_config_dir();
     HOST_STORAGE_ROOTS
         .iter()
-        .map(|(name, _)| config_dir.join(name).join("sessions"))
-        .collect()
-}
-
-fn host_scan_roots() -> Vec<(PathBuf, bool)> {
-    let config_dir = crate::grok_config::get_grok_config_dir();
-    HOST_STORAGE_ROOTS
-        .iter()
-        .map(|(name, resumable)| (config_dir.join(name).join("sessions"), *resumable))
+        .map(|(name, kind)| (config_dir.join(name).join("sessions"), *kind))
         .collect()
 }
 
@@ -177,7 +195,9 @@ pub(crate) fn host_source(db: &Path, session_id: &str) -> String {
 
 /// 校验 2.0 会话源：必须是 `session.sqlite`，目录名等于会话 ID，`sessions` 目录位于
 /// 某个 2.0 存储根内（规范化后比较，解析符号链接）。
-pub(crate) fn validate_host_source(source: &str) -> Result<(PathBuf, String), String> {
+pub(crate) fn validate_host_source(
+    source: &str,
+) -> Result<(PathBuf, String, HostRootKind), String> {
     let (db, session_id) = parse_host_source(source)
         .ok_or_else(|| format!("Invalid Grok Build 2.0 session source: {source}"))?;
     let db = crate::session_manager::canonicalize_existing_path(&db, "session database")?;
@@ -203,13 +223,13 @@ pub(crate) fn validate_host_source(source: &str) -> Result<(PathBuf, String), St
         return Err(invalid("session location", sessions_dir));
     }
     let mut saw_existing_root = false;
-    for root in host_session_roots() {
+    for (root, kind) in host_session_roots() {
         if !root.exists() {
             continue;
         }
         saw_existing_root = true;
         if root.canonicalize().ok().as_deref() == Some(sessions_dir) {
-            return Ok((db, session_id));
+            return Ok((db, session_id, kind));
         }
     }
     if !saw_existing_root {
@@ -285,9 +305,9 @@ pub(crate) fn open_host_db(path: &Path) -> Result<Connection, String> {
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let mut sessions = Vec::new();
-    for (root, resumable) in host_scan_roots() {
+    for (root, kind) in host_session_roots() {
         let hidden = hidden_subagent_ids(&root);
-        scan_root(&root, &hidden, resumable, &mut sessions, status);
+        scan_root(&root, &hidden, kind, &mut sessions, status);
     }
     sessions
 }
@@ -295,7 +315,7 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
 fn scan_root(
     root: &Path,
     hidden: &HashSet<String>,
-    resumable: bool,
+    kind: HostRootKind,
     sessions: &mut Vec<SessionMeta>,
     status: &mut ScanStatus,
 ) {
@@ -309,7 +329,7 @@ fn scan_root(
             continue;
         };
         if !hidden.contains(dir_name) {
-            if let Some(meta) = parse_session_dir(&path, dir_name, resumable, status) {
+            if let Some(meta) = parse_session_dir(&path, dir_name, kind, status) {
                 sessions.push(meta);
             }
         }
@@ -319,7 +339,7 @@ fn scan_root(
 fn parse_session_dir(
     dir: &Path,
     dir_name: &str,
-    resumable: bool,
+    kind: HostRootKind,
     status: &mut ScanStatus,
 ) -> Option<SessionMeta> {
     let meta_path = dir.join("meta.json");
@@ -408,7 +428,9 @@ fn parse_session_dir(
         created_at,
         last_active_at,
         source_path: Some(host_source(&db_path, session_id)),
-        resume_command: resumable.then(|| format!("grok --resume {session_id}")),
+        resume_command: kind
+            .resumable()
+            .then(|| format!("grok --resume {session_id}")),
     })
 }
 
@@ -480,10 +502,331 @@ fn collect_subagent_transcripts(dir: &Path, ids: &mut HashSet<String>, depth: us
     }
 }
 
+// ─── 删除 ─────────────────────────────────────────────────────────────────
+
+/// 删除 2.0 CLI（`agent-host`）会话目录，并级联删除关联子代理会话目录。
+/// 桌面版（`agent-host-daemon`）仍拒绝第三方删除，提示在 Grok Build 中删除。
+///
+/// 删除任何文件前完成全部预检：meta 会话 ID、`active_sessions.json`、
+/// `session-writers/<id>.lock` 非阻塞锁探活、子代理注册表与路径安全校验。
+pub(crate) fn delete_session(session_id: &str, source: &str) -> Result<bool, String> {
+    let (db, ref_session_id, kind) = validate_host_source(source)?;
+    if ref_session_id != session_id {
+        return Err(format!(
+            "Grok Build 2.0 session ID mismatch: expected {session_id}, found {ref_session_id}"
+        ));
+    }
+    if !kind.deletable() {
+        return Err(
+            "Delete this session in Grok Build so its database and subagent records stay consistent"
+                .into(),
+        );
+    }
+    let session_dir = db
+        .parent()
+        .ok_or_else(|| format!("Invalid Grok Build 2.0 session database: {}", db.display()))?;
+    let sessions_dir = session_dir
+        .parent()
+        .ok_or_else(|| format!("Invalid Grok Build 2.0 session location: {}", db.display()))?;
+    let storage = sessions_dir
+        .parent()
+        .ok_or_else(|| format!("Invalid Grok Build 2.0 session storage: {}", db.display()))?;
+
+    validate_host_meta_session_id(session_dir, session_id)?;
+
+    // 收集父会话及所有后代子代理会话目录（BFS 按层展开，删除时逆序先删后代）。
+    let mut targets: Vec<(String, PathBuf, usize)> =
+        vec![(session_id.to_string(), session_dir.to_path_buf(), 0)];
+    let mut seen: HashSet<String> = HashSet::from([session_id.to_string()]);
+    let mut cursor = 0;
+    while cursor < targets.len() {
+        let (parent_id, _, depth) = targets[cursor].clone();
+        cursor += 1;
+        if depth >= MAX_SUBAGENT_DEPTH {
+            let children = subagent_entry_ids(storage, &parent_id)?;
+            if !children.is_empty() {
+                return Err(
+                    "Grok Build 2.0 subagent session chain is too deep to delete safely".into(),
+                );
+            }
+            continue;
+        }
+        let children = subagent_entry_ids(storage, &parent_id)?;
+        for child_id in children {
+            if !is_safe_session_id(&child_id) {
+                return Err(format!(
+                    "Refusing to delete Grok Build 2.0 subagent session with invalid ID: {child_id}"
+                ));
+            }
+            if !seen.insert(child_id.clone()) {
+                continue;
+            }
+            let child_dir = sessions_dir.join(&child_id);
+            let metadata = match fs::symlink_metadata(&child_dir) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "Cannot inspect Grok Build 2.0 subagent session {}: {error}",
+                        child_dir.display()
+                    ));
+                }
+            };
+            // 符号链接不跟随、不删除；它不是本模块管理的会话目录。
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                log::warn!(
+                    "Skipping Grok Build 2.0 subagent session path that is not a regular directory: {}",
+                    child_dir.display()
+                );
+                continue;
+            }
+            targets.push((child_id, child_dir, depth + 1));
+        }
+    }
+
+    // 活跃会话与 writer 锁必须在删除前全部检查；锁句柄保留到目录删除完成。
+    let mut writer_locks = Vec::new();
+    for (id, dir, _) in &targets {
+        if active_sessions_contains(dir, id) {
+            return Err(
+                "This session is open in Grok Build. Close it there before deleting".into(),
+            );
+        }
+        if let Some(lock) = lock_session_writer(storage, id)? {
+            writer_locks.push(lock);
+        }
+    }
+
+    for (id, dir, _) in targets.iter().rev() {
+        fs::remove_dir_all(dir).map_err(|error| {
+            format!(
+                "Failed to delete Grok Build 2.0 session directory {}: {error}",
+                dir.display()
+            )
+        })?;
+        log::debug!(
+            "Deleted Grok Build 2.0 session directory {id}: {}",
+            dir.display()
+        );
+    }
+
+    drop(writer_locks);
+    // 与 agy 一致：删除完成后尽力清理对应的 writer 锁文件，失败不影响删除结果。
+    for (id, _, _) in &targets {
+        let lock_path = session_writer_lock_path(storage, id);
+        match fs::remove_file(&lock_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::debug!(
+                    "Failed to remove Grok Build 2.0 session writer lock {}: {error}",
+                    lock_path.display()
+                );
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn validate_host_meta_session_id(session_dir: &Path, session_id: &str) -> Result<(), String> {
+    let meta_path = session_dir.join("meta.json");
+    if !meta_path.is_file() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(&meta_path).map_err(|error| {
+        format!(
+            "Failed to read Grok Build 2.0 session metadata {}: {error}",
+            meta_path.display()
+        )
+    })?;
+    let meta: HostMeta = serde_json::from_str(&raw).map_err(|error| {
+        format!(
+            "Failed to parse Grok Build 2.0 session metadata {}: {error}",
+            meta_path.display()
+        )
+    })?;
+    if let Some(recorded) = meta
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if recorded != session_id {
+            return Err(format!(
+                "Grok Build 2.0 session ID mismatch: expected {session_id}, found {recorded}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_safe_session_id(session_id: &str) -> bool {
+    if session_id.is_empty() || session_id.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let mut components = Path::new(session_id).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+/// 读取 `<storage>/data.sqlite` 中指向自子代理会话的 ID；数据库不存在时回退
+/// `projects/*/agent-transcripts/<parent>/subagents/*.jsonl` 文件名。
+fn subagent_entry_ids(storage: &Path, parent_id: &str) -> Result<Vec<String>, String> {
+    let data = storage.join("data.sqlite");
+    let mut ids = Vec::new();
+    if data.is_file() {
+        let conn = open_host_db(&data).map_err(|error| {
+            format!(
+                "Cannot verify Grok Build 2.0 subagent sessions via {}: {error}",
+                data.display()
+            )
+        })?;
+        let prefix = format!("{SUBAGENT_CHILD_PREFIX}{parent_id}:");
+        let rows = conn
+            .prepare("SELECT key, value FROM ItemTable WHERE key LIKE ?1")
+            .and_then(|mut stmt| {
+                stmt.query_map([format!("{SUBAGENT_CHILD_PREFIX}%")], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, SqlValue>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|error| {
+                format!(
+                    "Cannot read Grok Build 2.0 subagent registry {}: {error}",
+                    data.display()
+                )
+            })?;
+        for (key, value) in rows {
+            if !key.starts_with(&prefix) {
+                continue;
+            }
+            let text = sql_value_text(value).ok_or_else(|| {
+                format!("Invalid Grok Build 2.0 subagent registry value for {key}")
+            })?;
+            let value: Value = serde_json::from_str(text.trim()).map_err(|error| {
+                format!("Invalid Grok Build 2.0 subagent registry JSON for {key}: {error}")
+            })?;
+            let child = value.as_str().ok_or_else(|| {
+                format!("Invalid Grok Build 2.0 subagent registry entry for {key}")
+            })?;
+            if !child.is_empty() && !ids.iter().any(|id| id == child) {
+                ids.push(child.to_string());
+            }
+        }
+        return Ok(ids);
+    }
+    collect_subagent_transcript_ids(&storage.join("projects"), parent_id, &mut ids, 0);
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+fn collect_subagent_transcript_ids(
+    dir: &Path,
+    parent_id: &str,
+    ids: &mut Vec<String>,
+    depth: usize,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().map(|ty| ty.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let is_parent_subagents = path.file_name().and_then(|name| name.to_str())
+            == Some("subagents")
+            && path
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .and_then(|name| name.to_str())
+                == Some(parent_id);
+        if is_parent_subagents {
+            if let Ok(files) = fs::read_dir(&path) {
+                ids.extend(files.flatten().filter_map(|file| {
+                    let path = file.path();
+                    (path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
+                        .then(|| path.file_stem().and_then(|stem| stem.to_str()))
+                        .flatten()
+                        .filter(|stem| !stem.is_empty())
+                        .map(str::to_string)
+                }));
+            }
+        } else {
+            collect_subagent_transcript_ids(&path, parent_id, ids, depth + 1);
+        }
+    }
+}
+
+fn session_writer_lock_path(storage: &Path, session_id: &str) -> PathBuf {
+    storage
+        .join("session-writers")
+        .join(format!("{session_id}.lock"))
+}
+
+/// 非阻塞探活 `session-writers/<session_id>.lock`：锁文件不存在时视为未占用；
+/// 文件锁被 Grok Build 持有时返回错误；成功锁住时返回句柄，调用方需保留到删除完成。
+#[allow(clippy::incompatible_msrv)]
+fn lock_session_writer(storage: &Path, session_id: &str) -> Result<Option<fs::File>, String> {
+    let path = session_writer_lock_path(storage, session_id);
+    let file = match fs::OpenOptions::new().read(true).write(true).open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Cannot check whether Grok Build is using this session: {error}"
+            ));
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => {
+            Err("This session is open in Grok Build. Close it there before deleting".into())
+        }
+        Err(fs::TryLockError::Error(error)) => Err(format!(
+            "Cannot check whether Grok Build is using this session: {error}"
+        )),
+    }
+}
+
+fn active_sessions_contains(session_dir: &Path, session_id: &str) -> bool {
+    let config_path = crate::grok_config::get_grok_config_dir().join("active_sessions.json");
+    let storage_path = session_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|storage| storage.join("active_sessions.json"));
+    storage_path
+        .into_iter()
+        .chain(std::iter::once(config_path))
+        .any(|path| path.is_file() && active_sessions_file_contains(&path, session_id))
+}
+
+fn active_sessions_file_contains(path: &Path, session_id: &str) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    entries.iter().any(|entry| match entry {
+        Value::String(id) => id == session_id,
+        Value::Object(map) => map
+            .get("session_id")
+            .or_else(|| map.get("sessionId"))
+            .and_then(Value::as_str)
+            .is_some_and(|id| id == session_id),
+        _ => false,
+    })
+}
+
 // ─── 正文解析 ─────────────────────────────────────────────────────────────
 
 pub(crate) fn load_messages(source: &str) -> Result<Vec<SessionMessage>, String> {
-    let (db, _) = validate_host_source(source)?;
+    let (db, _, _) = validate_host_source(source)?;
     let conn = open_host_db(&db)?;
     load_messages_from_conn(&conn)
 }
@@ -2438,24 +2781,62 @@ mod tests {
         }
     }
 
+    fn write_subagent_registry(storage: &Path, rows: &[(&str, &str)]) {
+        let conn = Connection::open(storage.join("data.sqlite")).expect("open registry db");
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .expect("create registry table");
+        for (key, value) in rows {
+            conn.execute(
+                "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, value],
+            )
+            .expect("insert registry row");
+        }
+    }
+
     #[test]
     #[serial_test::serial]
-    fn delete_is_refused_for_host_sessions_so_grok_keeps_its_state_consistent() {
+    fn delete_cli_host_session_removes_directory_and_cascades_subagents() {
         let Some((_home, storage)) = host_storage() else {
             return;
         };
         let db = default_session(&storage, "s-del");
+        let sibling = default_session(&storage, "s-keep");
+        let child_db = default_session(&storage, "s-child");
+        let grandchild_db = default_session(&storage, "s-grandchild");
         let source = host_source(&db, "s-del");
         let session_dir = db.parent().unwrap().to_path_buf();
-
-        let error = crate::session_manager::delete_session("grokbuild", "s-del", &source)
-            .expect_err("Grok Build 2.0 CLI session deletion must be refused");
-        assert!(
-            error.contains("Delete this session in Grok Build"),
-            "{error}"
+        let child_dir = child_db.parent().unwrap().to_path_buf();
+        let grandchild_dir = grandchild_db.parent().unwrap().to_path_buf();
+        write_subagent_registry(
+            &storage,
+            &[
+                ("agentHostDaemon:subagentChild:s-del:call_1", "\"s-child\""),
+                (
+                    "agentHostDaemon:subagentChild:s-child:call_2",
+                    "\"s-grandchild\"",
+                ),
+            ],
         );
-        assert!(session_dir.exists());
 
+        assert!(
+            crate::session_manager::delete_session("grokbuild", "s-del", &source)
+                .expect("CLI 2.0 session deletion should succeed")
+        );
+        assert!(!session_dir.exists());
+        assert!(!child_dir.exists());
+        assert!(!grandchild_dir.exists());
+        assert!(sibling.parent().unwrap().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_desktop_host_session_is_still_refused() {
+        let Some((_home, _storage)) = host_storage() else {
+            return;
+        };
         let daemon_storage = crate::grok_config::get_grok_config_dir().join("agent-host-daemon");
         let daemon_db = test_support::write_linear_host_session(
             &daemon_storage,
@@ -2475,6 +2856,200 @@ mod tests {
             "{error}"
         );
         assert!(daemon_dir.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_rejects_mismatched_meta_and_active_sessions() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = default_session(&storage, "s-del");
+        let source = host_source(&db, "s-del");
+        let session_dir = db.parent().unwrap().to_path_buf();
+
+        assert!(crate::session_manager::delete_session("grokbuild", "wrong-id", &source).is_err());
+        assert!(session_dir.exists());
+
+        let mut meta = test_support::simple_meta("s-del");
+        meta["sessionId"] = Value::String("other-id".into());
+        fs::write(
+            session_dir.join("meta.json"),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        assert!(crate::session_manager::delete_session("grokbuild", "s-del", &source).is_err());
+        assert!(session_dir.exists());
+        fs::write(
+            session_dir.join("meta.json"),
+            serde_json::to_string(&test_support::simple_meta("s-del")).unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            storage.join("active_sessions.json"),
+            json!([{ "session_id": "s-del", "pid": 1 }]).to_string(),
+        )
+        .unwrap();
+        assert!(crate::session_manager::delete_session("grokbuild", "s-del", &source).is_err());
+        assert!(session_dir.exists());
+
+        fs::write(storage.join("active_sessions.json"), "[]").unwrap();
+        let config_active = crate::grok_config::get_grok_config_dir().join("active_sessions.json");
+        fs::write(
+            config_active,
+            json!([{ "session_id": "s-del", "pid": 1 }]).to_string(),
+        )
+        .unwrap();
+        assert!(crate::session_manager::delete_session("grokbuild", "s-del", &source).is_err());
+        assert!(session_dir.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    #[allow(clippy::incompatible_msrv)]
+    fn delete_cli_host_session_refuses_held_writer_lock_and_keeps_lock_until_deleted() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let db = default_session(&storage, "s-locked");
+        let source = host_source(&db, "s-locked");
+        let session_dir = db.parent().unwrap().to_path_buf();
+        let lock_dir = storage.join("session-writers");
+        fs::create_dir_all(&lock_dir).unwrap();
+        let lock_path = lock_dir.join("s-locked.lock");
+        fs::write(&lock_path, b"").unwrap();
+
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        held.lock().unwrap();
+        let error = crate::session_manager::delete_session("grokbuild", "s-locked", &source)
+            .expect_err("held writer lock must refuse deletion");
+        assert!(error.contains("open in Grok Build"), "{error}");
+        assert!(session_dir.exists());
+        drop(held);
+
+        assert!(crate::session_manager::delete_session("grokbuild", "s-locked", &source).unwrap());
+        assert!(!session_dir.exists());
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    #[allow(clippy::incompatible_msrv)]
+    fn delete_cli_host_session_refuses_when_any_child_is_locked_and_deletes_nothing() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let child = default_session(&storage, "s-child");
+        let parent_source = host_source(&parent, "s-parent");
+        let parent_dir = parent.parent().unwrap().to_path_buf();
+        let child_dir = child.parent().unwrap().to_path_buf();
+        write_subagent_registry(
+            &storage,
+            &[(
+                "agentHostDaemon:subagentChild:s-parent:call_1",
+                "\"s-child\"",
+            )],
+        );
+        let lock_dir = storage.join("session-writers");
+        fs::create_dir_all(&lock_dir).unwrap();
+        let child_lock = lock_dir.join("s-child.lock");
+        fs::write(&child_lock, b"").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&child_lock)
+            .unwrap();
+        held.lock().unwrap();
+
+        let error = crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source)
+            .expect_err("locked child must refuse parent deletion");
+        assert!(error.contains("open in Grok Build"), "{error}");
+        assert!(parent_dir.exists());
+        assert!(child_dir.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_rejects_malicious_child_id() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let parent_source = host_source(&parent, "s-parent");
+        let parent_dir = parent.parent().unwrap().to_path_buf();
+        let outside = tempdir().unwrap();
+        let outside_dir = outside.path().join("victim");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
+        write_subagent_registry(
+            &storage,
+            &[(
+                "agentHostDaemon:subagentChild:s-parent:call_1",
+                "\"../victim\"",
+            )],
+        );
+        assert!(
+            crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source)
+                .is_err()
+        );
+        assert!(parent_dir.exists());
+        assert!(outside_dir.join("keep.txt").exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    #[cfg(unix)]
+    fn delete_cli_host_session_skips_symlinked_child_without_touching_target() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let parent_source = host_source(&parent, "s-parent");
+        let parent_dir = parent.parent().unwrap().to_path_buf();
+        let outside = tempdir().unwrap();
+        let outside_dir = outside.path().join("victim");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
+        let linked_dir = storage.join("sessions").join("s-linked-child");
+        std::os::unix::fs::symlink(&outside_dir, &linked_dir).unwrap();
+        write_subagent_registry(
+            &storage,
+            &[(
+                "agentHostDaemon:subagentChild:s-parent:call_1",
+                "\"s-linked-child\"",
+            )],
+        );
+        assert!(
+            crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source).is_ok()
+        );
+        assert!(!parent_dir.exists());
+        assert!(linked_dir.exists());
+        assert!(outside_dir.join("keep.txt").exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn delete_cli_host_session_refuses_when_subagent_registry_is_unreadable() {
+        let Some((_home, storage)) = host_storage() else {
+            return;
+        };
+        let parent = default_session(&storage, "s-parent");
+        let parent_source = host_source(&parent, "s-parent");
+        let parent_dir = parent.parent().unwrap().to_path_buf();
+        fs::write(storage.join("data.sqlite"), b"not a sqlite db").unwrap();
+        let error = crate::session_manager::delete_session("grokbuild", "s-parent", &parent_source)
+            .expect_err("unreadable registry must refuse deletion");
+        assert!(
+            error.contains("Cannot verify Grok Build 2.0 subagent sessions"),
+            "{error}"
+        );
+        assert!(parent_dir.exists());
     }
 
     #[test]

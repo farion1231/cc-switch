@@ -92,19 +92,45 @@ describe("session utils", () => {
         openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
       ),
     ).toBe(true);
-    // Grok Build 2.0 的 SQLite 会话只能在 Grok Build 删；1.x 的 summary.json 会话仍可删
+    // Grok Build 2.0：CLI（agent-host）可删，桌面版（agent-host-daemon）只能在 Grok Build 删；
+    // 1.x 的 summary.json 会话仍可删；未知 2.0 路径按桌面版口径保守禁用
     const grokbuild = (sourcePath: string) => ({
       providerId: "grokbuild",
       sessionId: "s",
       sourcePath,
     });
-    const grokHost = grokbuild(
+    const grokDesktopHost = grokbuild(
       "grokbuild-sqlite:/home/u/.grok/agent-host-daemon/sessions/s/session.sqlite#s",
     );
-    expect(canDeleteSession(grokHost)).toBe(false);
-    expect(nativeDeleteHintKey(grokHost)).toBe(
+    expect(canDeleteSession(grokDesktopHost)).toBe(false);
+    expect(nativeDeleteHintKey(grokDesktopHost)).toBe(
       "sessionManager.grokBuildHostDeleteHint",
     );
+    const grokCliHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokCliHost)).toBe(true);
+    expect(nativeDeleteHintKey(grokCliHost)).toBeUndefined();
+    // Windows 盘符路径同样区分 CLI 与桌面版
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host-daemon\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        grokbuild("grokbuild-sqlite:/unknown/path/sessions/s/session.sqlite#s"),
+      ),
+    ).toBe(false);
     expect(
       canDeleteSession(
         grokbuild("/home/u/.grok/sessions/encoded/s/summary.json"),

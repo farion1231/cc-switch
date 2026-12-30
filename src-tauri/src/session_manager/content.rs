@@ -126,7 +126,7 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         }
         // Grok Build 2.0（agent-host）会话：每个会话目录一个 session.sqlite
         "grokbuild" if grokbuild_host::is_host_source(source_path) => {
-            let (db, session_id) = grokbuild_host::validate_host_source(source_path)?;
+            let (db, session_id, _) = grokbuild_host::validate_host_source(source_path)?;
             SourceLocation::Sqlite { db, session_id }
         }
         _ => {
