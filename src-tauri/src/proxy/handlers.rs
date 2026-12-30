@@ -3975,7 +3975,7 @@ fn body_diagnostics_suffix(headers: &axum::http::HeaderMap, body: &str) -> Strin
 /// 从 SSE chunk 的 error 字段提取可报告的错误消息。占位形状（空对象、空消息、
 /// false、空字符串等，常见于 OpenAI 兼容网关每 chunk 附带的 error 字段）返回
 /// None——不应据此判定整条流失败（否则会把成功流误杀成 422，C12/C2234 目标人群）。
-fn error_event_message(error: &Value) -> Option<String> {
+pub(super) fn error_event_message(error: &Value) -> Option<String> {
     if let Some(msg) = error.get("message").and_then(|m| m.as_str()) {
         return (!msg.is_empty()).then(|| msg.to_string());
     }

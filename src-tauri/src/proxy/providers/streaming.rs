@@ -4,6 +4,7 @@
 
 use super::codex_chat_common::{chat_content_segments, ChatContentSegment};
 use super::inline_think::InlineThinkSplitter;
+use crate::proxy::handlers::error_event_message;
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
@@ -361,6 +362,57 @@ pub(crate) fn hold_block_stops_until_next_event(
     }
 }
 
+/// 上游在 HTTP 200 的流里报的错，转成 Anthropic 的 `error` 事件；没有错误消息的占位值不算
+/// （部分网关每个 chunk 都带 `"error": null` 或空消息）。客户端收到它会丢掉半截回答重试，
+/// 收到 `message_stop` 则会把半截当成完整回答（#10666）。
+pub(super) fn upstream_error_event(error: Option<&Value>) -> Option<Bytes> {
+    Some(encode_upstream_error(&error_event_message(error?)?))
+}
+
+/// 用事件名 `event: error` 标出的错误，data 可能是错误对象，也可能是纯文本，一律算失败。
+pub(super) fn named_error_event(block: &str, data: &str) -> Option<Bytes> {
+    let named = block
+        .lines()
+        .any(|line| strip_sse_field(line, "event").is_some_and(|name| name.trim() == "error"));
+    if !named {
+        return None;
+    }
+    let message = serde_json::from_str::<Value>(data).ok().and_then(|body| {
+        body.get("error")
+            .and_then(error_event_message)
+            .or_else(|| error_event_message(&body))
+    });
+    Some(encode_upstream_error(message.as_deref().unwrap_or(data)))
+}
+
+fn encode_upstream_error(message: &str) -> Bytes {
+    log::warn!("[Claude] 上游在流中途报错: {message}");
+    let event = json!({
+        "type": "error",
+        "error": { "type": "stream_error", "message": message }
+    });
+    Bytes::from(format!("event: error\ndata: {event}\n\n"))
+}
+
+/// Chat 流里的错误：`event: error`、顶层或第一个 choice 上的 `error`，或只有
+/// `finish_reason: "error"`。
+fn chat_chunk_error_event(block: &str, data: &str) -> Option<Bytes> {
+    if let Some(event) = named_error_event(block, data) {
+        return Some(event);
+    }
+    if !data.contains("\"error\"") {
+        return None;
+    }
+    let chunk: Value = serde_json::from_str(data).ok()?;
+    let choice = chunk.pointer("/choices/0");
+    upstream_error_event(chunk.get("error"))
+        .or_else(|| upstream_error_event(choice?.get("error")))
+        .or_else(|| {
+            (choice?.get("finish_reason")? == "error")
+                .then(|| encode_upstream_error("Upstream ended the stream with an error"))
+        })
+}
+
 /// 创建 Anthropic SSE 流
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
@@ -462,6 +514,31 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                     yield Ok(Bytes::from(sse_data));
                                     // [DONE] is terminal; do not read or emit anything after message_stop.
                                     return;
+                                }
+
+                                // 已经收到正常的 finish_reason 时回答是完整的，之后的报错不再算失败。
+                                if !has_emitted_message_delta {
+                                    if let Some(error_event) = chat_chunk_error_event(line, data) {
+                                        // 同下面的读取错误：先下发缓冲里的正文，再以 error 收尾。
+                                        let (thinking, text) = inline_think.flush();
+                                        for (block_type, delta) in
+                                            [("thinking", thinking), ("text", text)]
+                                        {
+                                            if let Some(delta) = &delta {
+                                                for sse_data in non_tool_block_events(
+                                                    block_type,
+                                                    delta,
+                                                    &mut next_content_index,
+                                                    &mut current_non_tool_block_type,
+                                                    &mut current_non_tool_block_index,
+                                                ) {
+                                                    yield Ok(Bytes::from(sse_data));
+                                                }
+                                            }
+                                        }
+                                        yield Ok(error_event);
+                                        return;
+                                    }
                                 }
 
                                 if let Ok(chunk) = serde_json::from_str::<OpenAIStreamChunk>(data) {
@@ -1827,6 +1904,61 @@ mod tests {
         assert!(!events
             .iter()
             .any(|event| event_type(event) == Some("message_stop")));
+    }
+
+    /// 上游在 200 的流里报错时以 error 收尾，不能伪装成 end_turn（#10666）。
+    #[tokio::test]
+    async fn upstream_error_chunk_ends_with_error_event() {
+        for (chunk, message) in [
+            (
+                r#"{"error":{"code":502,"message":"Provider disconnected"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}"#,
+                "Provider disconnected",
+            ),
+            (r#"{"error":{"message":"overloaded"}}"#, "overloaded"),
+            (r#"{"error":"quota exceeded"}"#, "quota exceeded"),
+            (
+                r#"{"choices":[{"error":{"message":"bad gateway"},"finish_reason":"error"}]}"#,
+                "bad gateway",
+            ),
+            (
+                r#"{"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+                "Upstream ended the stream with an error",
+            ),
+            // 错误只由事件名标出，data 直接是错误对象
+            (
+                "{\"message\":\"insufficient_user_quota\",\"code\":429}\nevent: error",
+                "insufficient_user_quota",
+            ),
+            ("upstream timeout\nevent: error", "upstream timeout"),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"half\"}}}}]}}\n\ndata: {chunk}\n\ndata: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            let last = events.last().unwrap();
+            assert_eq!(event_type(last), Some("error"), "{chunk}");
+            assert_eq!(last["error"]["message"], message, "{chunk}");
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event_type(event), Some("message_delta" | "message_stop"))));
+        }
+    }
+
+    /// 空的 error 字段、正文里出现的 "error"，以及正常结束之后的报错都不算失败。
+    #[tokio::test]
+    async fn empty_or_late_error_field_keeps_the_normal_ending() {
+        let input = concat!(
+            "data: {\"id\":\"c\",\"model\":\"m\",\"error\":null,\"choices\":[{\"delta\":{\"content\":\"say \\\"error\\\"\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"error\":{\"message\":\"\",\"code\":0},\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n",
+            "data: {\"error\":{},\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"error\":{\"message\":\"late\"}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_anthropic_events(input).await;
+        assert_eq!(event_type(events.last().unwrap()), Some("message_stop"));
+        assert!(!events
+            .iter()
+            .any(|event| event_type(event) == Some("error")));
     }
 
     #[tokio::test]
