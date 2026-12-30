@@ -74,7 +74,18 @@ use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::RwLock;
 
-const PROXY_AUTH_PLACEHOLDER: &str = "PROXY_MANAGED";
+pub(super) const PROXY_AUTH_PLACEHOLDER: &str = "PROXY_MANAGED";
+
+pub(super) fn has_codex_login(headers: &http::HeaderMap) -> bool {
+    codex_bearer_access_token(headers).is_some_and(|token| !token.contains(PROXY_AUTH_PLACEHOLDER))
+}
+
+pub(super) fn is_codex_image_endpoint(endpoint: &str) -> bool {
+    matches!(
+        CodexStandaloneEndpoint::from_effective_endpoint(endpoint),
+        Some(CodexStandaloneEndpoint::ImagesGenerations | CodexStandaloneEndpoint::ImagesEdits)
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexUpstreamFormat {
@@ -444,9 +455,9 @@ impl RequestForwarder {
     /// 内容派生的标识（OpenCode 会话指纹、Copilot 确定性请求 ID）仍是对已过滤正文算 SHA-256。
     /// 替换结果与原文相同的命中不改写、不计数。占位符跟随界面语言（没设过语言时按系统区域，
     /// 与托盘一致）。
-    fn apply_privacy_filter(&self, app_type: &AppType, body: &mut Value, stage: &str) {
+    fn apply_privacy_filter(&self, app_type: &AppType, body: &mut Value, stage: &str) -> bool {
         if !self.privacy_filter.enabled {
-            return;
+            return false;
         }
         let language = crate::tray::tray_language();
         let placeholders = super::privacy_filter::Placeholders::for_language(&language);
@@ -464,6 +475,7 @@ impl RequestForwarder {
                 self.session_id
             );
         }
+        count > 0
     }
 
     /// Copilot 优化的第 2、3 步：清洗孤立 tool_result（降级成文本）、合并 tool_result 与文本，
@@ -855,6 +867,7 @@ impl RequestForwarder {
 
         // 单 Provider 场景下跳过熔断器检查（故障转移关闭时）；Stack 模型的请求不碰熔断器。
         let bypass_circuit_breaker = providers.len() == 1 || !self.routing_state_enabled();
+        let image = matches!(app_type, AppType::Codex) && is_codex_image_endpoint(endpoint);
 
         // 依次尝试每个供应商
         for provider in providers.iter() {
@@ -907,7 +920,9 @@ impl RequestForwarder {
                 provider: Some(provider.clone()),
                 outbound_model: None,
             })?;
-            self.prepare_provider_body(&mut provider_body, provider);
+            if !image {
+                self.prepare_provider_body(&mut provider_body, provider);
+            }
 
             attempted_providers += 1;
 
@@ -949,6 +964,9 @@ impl RequestForwarder {
                         )
                         .await);
                 }
+                // An image operation may already have been billed. Never replay a
+                // form as JSON, rectify image content or try a second provider.
+                Err(e) if image => return Err(self.finish_neutral_failure(e, provider).await),
                 Err(mut e) => {
                     // Reconstruct at most once, and only after an error-only rectifier
                     // check matches. Ordinary failures replay on the next provider only.
@@ -1532,6 +1550,7 @@ impl RequestForwarder {
         } = *attempt;
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
+        let image = matches!(app_type, AppType::Codex) && is_codex_image_endpoint(endpoint);
 
         // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
         // （Gemini 原生改端点），成功响应在下方还原成客户端要的形态。
@@ -1681,7 +1700,14 @@ impl RequestForwarder {
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
         // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前
-        self.apply_privacy_filter(app_type, &mut mapped_body, "client");
+        if self.apply_privacy_filter(app_type, &mut mapped_body, "client")
+            && extensions.get::<super::image_route::Multipart>().is_some()
+        {
+            // The form must stay byte-for-byte intact, including its binary parts.
+            return Err(ProxyError::InvalidRequest(
+                "The image prompt requires redaction. Remove sensitive text or send JSON".into(),
+            ));
+        }
         let mut privacy_dirty = false;
         let is_copilot_codex_responses = matches!(app_type, AppType::Codex)
             && is_copilot
@@ -1757,7 +1783,7 @@ impl RequestForwarder {
         };
 
         // Preserve the exact model authorized by /auto through protocol selection.
-        if auto_route.is_none() {
+        if auto_route.is_none() && !image {
             if is_copilot_claude_body {
                 mapped_body =
                     super::providers::copilot_model_map::apply_copilot_model_normalization(
@@ -2083,6 +2109,26 @@ impl RequestForwarder {
             .filter(|m| !m.is_empty())
             .map(str::to_string);
         self.set_last_outbound_model(outbound_model.clone());
+
+        // Reuse Codex login, quota admission, URL resolution and the loopback
+        // guard above. Images have no Responses history or text body overrides.
+        if image {
+            let response =
+                Self::send_image(attempt, &url, mapped_body, codex_official_auth_passthrough)
+                    .await?;
+            if let Some((token, model)) = quota_request {
+                super::codex_quota_protection::observe_response(
+                    token,
+                    headers,
+                    model.as_deref(),
+                    response.headers(),
+                );
+            }
+            if !response.status().is_success() {
+                return Err(upstream_error(response, None).await?);
+            }
+            return Ok((response, None, outbound_model));
+        }
 
         // Codex→Anthropic: when the model name carries the [1m] marker, strip the
         // suffix and add the context-1m beta header.
@@ -2961,6 +3007,63 @@ impl RequestForwarder {
         } else {
             Err(upstream_error(response, auto_deadline).await?)
         }
+    }
+
+    async fn send_image(
+        attempt: &Attempt<'_>,
+        url: &str,
+        body: Value,
+        official: bool,
+    ) -> Result<ProxyResponse, ProxyError> {
+        let provider = attempt.provider;
+        let auth_headers = if official {
+            Vec::new()
+        } else {
+            let auth = attempt
+                .adapter
+                .extract_auth(provider)
+                .ok_or(ProxyError::NoAvailableProvider)?;
+            attempt.adapter.get_auth_headers(&auth)?
+        };
+        let mut headers = OutboundHeaderPlan {
+            auth_headers: &auth_headers,
+            codex_official_auth_passthrough: official,
+            codex_unmanaged_upstream: !official,
+            force_identity_encoding: is_streaming_request(attempt.endpoint, &body, attempt.headers),
+            custom_user_agent: provider
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.custom_user_agent_header().ok().flatten()),
+            ..Default::default()
+        }
+        .build(attempt.headers);
+        isolate_image_headers(&mut headers, official);
+        apply_codex_provider_header_overrides(&mut headers, provider, official, false);
+        if !official {
+            apply_local_proxy_header_overrides(
+                &mut headers,
+                provider
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.local_proxy_request_overrides.as_ref()),
+                false,
+            );
+        }
+        reject_proxy_placeholder_for_managed_account_upstream(url, &headers)?;
+
+        // 307/308 redirects would replay the upload, potentially to another host.
+        let client =
+            super::http_client::no_redirect_for_url(url).map_err(ProxyError::ConfigError)?;
+        let request = client.request(attempt.method.clone(), url).headers(headers);
+        let request = match attempt.extensions.get::<super::image_route::Multipart>() {
+            Some(form) => request.body(form.0.clone()),
+            None => request.json(&prepare_upstream_request_body(body)),
+        };
+        request
+            .send()
+            .await
+            .map(ProxyResponse::Reqwest)
+            .map_err(map_reqwest_send_error)
     }
 
     fn categorize_proxy_error(&self, error: &ProxyError, provider: &Provider) -> ErrorCategory {

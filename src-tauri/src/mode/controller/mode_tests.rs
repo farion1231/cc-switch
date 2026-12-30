@@ -1918,6 +1918,7 @@ async fn codex_third_party_route_keeps_the_custom_table_when_openai_cannot_carry
         assert!(doc.get("openai_base_url").is_none(), "{}", codex_text());
         let table = &doc["model_providers"]["custom"];
         assert_eq!(table["requires_openai_auth"].as_bool(), Some(true));
+        assert!(table.get("experimental_bearer_token").is_none());
         if route == "slow" {
             assert_eq!(table["stream_idle_timeout_ms"].as_integer(), Some(900000));
         }

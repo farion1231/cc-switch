@@ -1788,8 +1788,7 @@ pub async fn handle_images_generations(
 ///
 /// Codex switches from `/images/generations` to `/images/edits` whenever the
 /// ImageGen tool references existing images (explicit file paths or the last N
-/// generated images). The body is plain JSON with data-URL images, so it takes
-/// the same standalone passthrough as generations; only the upstream path differs.
+/// generated images). Edits can carry JSON data URLs or a multipart upload.
 pub async fn handle_images_edits(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -1806,13 +1805,22 @@ async fn handle_codex_standalone_passthrough(
     let method = parts.method.clone();
     let uri = parts.uri;
     let mut headers = parts.headers;
-    let extensions = parts.extensions;
+    let mut extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
-    let mut body: Value = serde_json::from_slice(&body_bytes)
-        .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
+    let image = super::forwarder::is_codex_image_endpoint(canonical_endpoint);
+    let mut body = if image && super::image_route::is_multipart(&headers) {
+        let fields = super::image_route::form_fields(&headers, &body_bytes).await?;
+        extensions.insert(super::image_route::Multipart(body_bytes.clone()));
+        fields
+    } else {
+        serde_json::from_slice::<Value>(&body_bytes)
+            .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?
+    };
 
-    let stack = if canonical_endpoint == "/alpha/search" {
+    let stack = if image {
+        Some(super::image_route::target(&state, &headers, &body).await?)
+    } else if canonical_endpoint == "/alpha/search" {
         match resolve_stack_target(&state, &AppType::Codex, &mut body) {
             Ok(stack) => stack,
             Err(rejected) => return Ok(*rejected),

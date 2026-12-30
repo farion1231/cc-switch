@@ -21,6 +21,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Uri};
 use axum::response::Response;
 
+use super::forwarder::has_codex_login;
 use super::hyper_client::ProxyResponse;
 use super::response_processor::strip_hop_by_hop_response_headers;
 
@@ -28,11 +29,9 @@ use super::response_processor::strip_hop_by_hop_response_headers;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(10);
 /// 官方列表几百 KB，留足余量。
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-/// 占位凭据：路由暂停使用官方登录、或进程还没重载配置时 Codex 带的是它。
-const PROXY_AUTH_PLACEHOLDER: &str = "PROXY_MANAGED";
-
 /// 不转给上游的请求头：逐跳头、`Host`、`Content-Length`。
 const SKIPPED_REQUEST_HEADERS: &[&str] = &[
+    crate::live::project::codex::ACTOR_AUTHORIZATION_HEADER,
     "host",
     "content-length",
     "connection",
@@ -66,20 +65,6 @@ pub(crate) async fn forward_if_official_route(
         headers,
     )
     .await
-}
-
-/// 带着 Bearer 登录，而且不是占位凭据。
-fn has_codex_login(headers: &HeaderMap) -> bool {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            let mut parts = value.split_whitespace();
-            let scheme = parts.next()?;
-            let token = parts.next()?;
-            (scheme.eq_ignore_ascii_case("bearer") && parts.next().is_none()).then_some(token)
-        })
-        .is_some_and(|token| !token.contains(PROXY_AUTH_PLACEHOLDER))
 }
 
 /// `Connection` 里点名的头也是逐跳的。
@@ -275,6 +260,10 @@ mod tests {
         headers.insert("host", "127.0.0.1:15721".parse().unwrap());
         headers.insert("connection", "keep-alive, x-hop".parse().unwrap());
         headers.insert("x-hop", "1".parse().unwrap());
+        headers.insert(
+            "x-openai-actor-authorization",
+            "route-marker".parse().unwrap(),
+        );
         headers
     }
 
@@ -302,6 +291,7 @@ mod tests {
         assert_eq!(seen["authorization"], "Bearer chatgpt-token");
         assert_eq!(seen["chatgpt-account-id"], "acct-1");
         assert_eq!(seen["originator"], "codex_desktop");
+        assert!(seen.get("x-openai-actor-authorization").is_none());
         // 逐跳头和本地地址不往上游带。
         assert_ne!(seen["host"], "127.0.0.1:15721");
         assert!(seen.get("x-hop").is_none());
