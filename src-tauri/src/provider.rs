@@ -200,8 +200,7 @@ impl Provider {
     /// from the stored provider config.
     ///
     /// Each app persists credentials in a different shape, so callers must pass
-    /// the owning app type. This mirrors the frontend `getProviderCredentials`
-    /// in `UsageScriptModal.tsx`.
+    /// the owning app type. DSH catalog keys are resolved only in Rust.
     pub fn resolve_usage_credentials(
         &self,
         app_type: &crate::app_config::AppType,
@@ -282,6 +281,11 @@ impl Provider {
                     first_non_empty(provider, &["apiKey", "bearerToken"]),
                 )
             }
+            AppType::Dsh if settings["kind"] == "dsh-catalog" => (
+                str_at(settings.pointer("/profile/baseURL")),
+                crate::dsh_config::catalog_usage_key(&self.id, &settings["profile"])
+                    .unwrap_or_default(),
+            ),
             AppType::Dsh => (
                 str_at(settings.pointer("/options/baseURL")),
                 str_at(settings.pointer("/options/apiKey")),
