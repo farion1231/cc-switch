@@ -103,7 +103,7 @@ describe("useSettingsForm Hook", () => {
     });
   });
 
-  it.each(["tr", "ko", "ru", "de"])(
+  it.each(["tr", "ko", "ru", "de", "pt-BR"])(
     "preserves %s from server settings",
     async (language) => {
       useSettingsQueryMock.mockReturnValue({
@@ -177,6 +177,34 @@ describe("useSettingsForm Hook", () => {
     const lang = result.current.readPersistedLanguage();
     expect(lang).toBe("en");
     expect(changeLanguageSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the pt-BR casing when reading the cached language", () => {
+    useSettingsQueryMock.mockReturnValue({
+      data: null,
+      isLoading: false,
+    });
+    window.localStorage.setItem("language", "pt-BR");
+
+    const { result } = renderHook(() => useSettingsForm());
+
+    expect(result.current.readPersistedLanguage()).toBe("pt-BR");
+  });
+
+  it("keeps pt-BR when selected in updateSettings", () => {
+    useSettingsQueryMock.mockReturnValue({
+      data: null,
+      isLoading: false,
+    });
+
+    const { result } = renderHook(() => useSettingsForm());
+
+    act(() => {
+      result.current.updateSettings({ language: "pt-BR" });
+    });
+
+    expect(result.current.settings?.language).toBe("pt-BR");
+    expect(changeLanguageSpy).toHaveBeenCalledWith("pt-BR");
   });
 
   it("should update fields and sync language when language changes in updateSettings", () => {

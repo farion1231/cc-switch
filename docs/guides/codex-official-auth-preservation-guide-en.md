@@ -43,7 +43,7 @@ Do not manually copy or share the contents of `~/.codex/auth.json`. It stores of
 
 ## Step 1: Switch back to OpenAI Official and complete official login
 
-Open CC Switch and switch to the top-level `Codex` tab. First select the `OpenAI Official` provider, or add it from the preset providers if it is missing, and make it the current provider.
+Open CC Switch and select `Codex` in the left sidebar. First select the `OpenAI Official` provider, or add it from the preset providers if it is missing, and make it the current provider.
 
 ![OpenAI Official and third-party providers in the Codex provider list](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 
@@ -81,7 +81,7 @@ Return to the Codex panel and click the plus button in the upper-right corner to
 After saving, check the badge on the provider card:
 
 - **No badge**: the upstream natively supports the OpenAI Responses API and can connect directly, without local routing. The DeepSeek, Kimi, MiniMax, Zhipu GLM, and 千问AI平台 presets, as well as aggregators that offer GPT models, all fall into this group.
-- **Has the `Needs Routing` badge**: the upstream format is `Chat Completions (routing required)`, for example SiliconFlow or ModelScope. Local routing must be enabled for these providers so CC Switch can convert Codex Responses requests into Chat Completions requests.
+- **Has the `Needs Routing` badge**: the upstream format is `Chat Completions (conversion required)`, for example SiliconFlow or ModelScope. Local routing must be enabled for these providers so CC Switch can convert Codex Responses requests into Chat Completions requests.
 
 For a custom provider, choose the upstream format under `Advanced Options -> Upstream Format` at the bottom of the form.
 
@@ -168,9 +168,9 @@ That does not mean model requests are still going to official OpenAI. Actual tra
 
 If you switch to DeepSeek, Codex can still display the official account, while model requests go to the DeepSeek API. Billing, quota, error codes, and data policy should all be understood according to the third-party provider. You can inspect specific request details in the usage panel.
 
-### Restart Codex after changing model mappings
+### Restart Codex after changing the model list
 
-Codex reads the model catalog at startup. Even if CC Switch has generated a new model catalog, a running Codex process may not hot-load it, so restart Codex after editing model mappings.
+Codex reads the model catalog at startup. Even if CC Switch has generated a new model catalog, a running Codex process may not hot-load it, so restart Codex after editing the model list.
 
 ### With the switch off, direct switches delete the official login
 
@@ -194,7 +194,7 @@ Switch back to `OpenAI Official`, restart Codex, and complete official login onc
 
 **What if third-party requests return 404, the model list is wrong, or streaming responses are broken?**
 
-If the provider uses Chat Completions, confirm that `Upstream Format` under `Advanced Options` in the provider form is set to `Chat Completions (routing required)`, and that the `Routing` tab at the top of the Codex page shows as active.
+If the provider uses Chat Completions, confirm that `Upstream Format` under `Advanced Options` in the provider form is set to `Chat Completions (conversion required)`, and that the `Routing` tab at the top of the Codex page shows as active.
 
 **Can I switch back to OpenAI Official in routing mode?**
 

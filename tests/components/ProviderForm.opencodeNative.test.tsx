@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
 import { setLiveProviderIds, setSettings } from "../msw/state";
@@ -12,13 +13,16 @@ vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
+    id,
     value,
     onChange,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
   }) => (
     <textarea
+      id={id}
       aria-label="raw-config"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -104,11 +108,12 @@ describe("native OpenCode provider form", () => {
     fireEvent.change(document.getElementById("opencode-key")!, {
       target: { value: "another--invalid-id" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith("opencode.providerKeyInvalid"),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "opencode-key",
+      "opencode.providerKeyInvalid",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   beforeEach(() => {
@@ -218,13 +223,12 @@ describe("native OpenCode provider form", () => {
       fireEvent.change(document.getElementById("opencode-key")!, {
         target: { value: "anthropic-copy" },
       });
-      fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-      await waitFor(() =>
-        expect(toastError).toHaveBeenCalledWith(
-          "opencode.nativeCustomProviderRequired",
-        ),
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "save-provider" }),
+        onSubmit,
+        "settingsConfig",
+        "opencode.nativeCustomProviderRequired",
       );
-      expect(onSubmit).not.toHaveBeenCalled();
     },
   );
 
@@ -237,13 +241,12 @@ describe("native OpenCode provider form", () => {
       [],
     );
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "opencode.nativeCustomProviderRequired",
-      ),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "settingsConfig",
+      "opencode.nativeCustomProviderRequired",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -283,20 +286,21 @@ describe("native OpenCode provider form", () => {
         target: { value: "Custom" },
       });
       await waitFor(() => expect(client.isFetching()).toBe(0));
-      fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+      const save = screen.getByRole("button", { name: "save-provider" });
       if (accepted) {
+        fireEvent.click(save);
         await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
         expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual(
           full,
         );
         expect(toastError).not.toHaveBeenCalled();
       } else {
-        await waitFor(() =>
-          expect(toastError).toHaveBeenCalledWith(
-            "opencode.nativeCustomProviderRequired",
-          ),
+        await expectSaveBlocked(
+          save,
+          onSubmit,
+          "settingsConfig",
+          "opencode.nativeCustomProviderRequired",
         );
-        expect(onSubmit).not.toHaveBeenCalled();
       }
     },
   );

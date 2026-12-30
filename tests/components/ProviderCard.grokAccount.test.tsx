@@ -295,4 +295,34 @@ describe("ProviderCard Grok Build quota and subscription tier", () => {
     expect(screen.queryByText("grok-cli-quota")).not.toBeInTheDocument();
     expect(subscriptionQuotaFooterProps).not.toHaveBeenCalled();
   });
+
+  it("keeps a linked desktop account out of the main account's place", async () => {
+    authGetStatus.mockResolvedValue({
+      ...xaiStatus([xaiAccount("desktop-1", "work@example.com")]),
+      provider: "grokbuild_desktop_account",
+    });
+    renderGrokCard(
+      unboundGrokOfficial(false, {
+        meta: { grokDesktopAccountId: "desktop-1" },
+      }),
+    );
+
+    expect(await screen.findByText(/桌面端/)).toHaveTextContent("·");
+    expect(screen.getByText("未绑定官方账号")).toBeInTheDocument();
+    expect(screen.queryByText("work@example.com")).toBeNull();
+  });
+
+  it("marks only the cards that also sync to the desktop app", () => {
+    const relay = (meta: Provider["meta"]): Provider => ({
+      id: "relay",
+      name: "Relay",
+      settingsConfig: { config: "" },
+      meta,
+    });
+    const { unmount } = renderGrokCard(relay({ grokDesktopSync: true }));
+    expect(screen.getByText("同步桌面端")).toBeInTheDocument();
+    unmount();
+    renderGrokCard(relay({}));
+    expect(screen.queryByText("同步桌面端")).toBeNull();
+  });
 });

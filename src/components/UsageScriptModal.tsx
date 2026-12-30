@@ -1,5 +1,14 @@
 import React, { useState } from "react";
-import { Play, Wand2, Eye, EyeOff, Save, ExternalLink } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Play,
+  Wand2,
+  Eye,
+  EyeOff,
+  Save,
+  ExternalLink,
+} from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -26,6 +35,11 @@ import * as prettier from "prettier/standalone";
 import * as parserBabel from "prettier/parser-babel";
 import * as pluginEstree from "prettier/plugins/estree";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -423,6 +437,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     Boolean(grokBoundAccountId) ||
     (appId === "agy" && isOfficialSubscription);
 
+  // Antigravity 官方额度查询需冷启 agy（~7–10s），默认 0 禁用定时轮询，
+  // 与 ProviderCard 默认值对齐，避免打开弹窗直接保存后开启 5 分钟后台轮询
+  const isInitialAgyOfficialSubscription =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      provider.meta?.usage_script?.templateType ===
+        TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION);
+  const initialDefaultAutoQueryInterval = isInitialAgyOfficialSubscription
+    ? 0
+    : 5;
+
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
     if (isCopilotCliOfficial) {
@@ -433,13 +458,24 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       });
     }
     if (savedScript) {
-      const normalizedScript = createUsageScript(savedScript);
+      const explicitInterval =
+        savedScript.autoQueryInterval ?? savedScript.autoIntervalMinutes;
+      const normalizedScript = createUsageScript({
+        ...savedScript,
+        ...(isInitialAgyOfficialSubscription
+          ? {
+              autoQueryInterval:
+                explicitInterval ?? initialDefaultAutoQueryInterval,
+            }
+          : {}),
+      });
       if (
         isOfficialSubscription &&
         normalizedScript.templateType !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
       ) {
         return createUsageScript({
           enabled: defaultsToEnabled ? normalizedScript.enabled : false,
+          autoQueryInterval: initialDefaultAutoQueryInterval,
         });
       }
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
@@ -466,7 +502,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     }
 
     if (isOfficialSubscription) {
-      return createUsageScript({ enabled: defaultsToEnabled });
+      return createUsageScript({
+        enabled: defaultsToEnabled,
+        autoQueryInterval: initialDefaultAutoQueryInterval,
+      });
     }
 
     return createUsageScript({
@@ -575,6 +614,19 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  const defaultAutoQueryInterval =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION)
+      ? 0
+      : 5;
+
+  // 脚本说明默认收起，只有「自定义」模板（要自己从头写）默认展开；手动点过之后以手动为准
+  const [scriptHelpToggled, setScriptHelpToggled] = useState<boolean | null>(
+    null,
+  );
+  const scriptHelpOpen =
+    scriptHelpToggled ?? selectedTemplate === TEMPLATE_TYPES.CUSTOM;
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -612,9 +664,20 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
+    // 点击保存按钮时（如 macOS WKWebView 未先触发 input onBlur），同样做一次数值归整，
+    // 防止空字符串/小数/负数/超上限值透传给后端 Option<u64> 导致反序列化失败。
+    const rawInterval = script.autoQueryInterval ?? script.autoIntervalMinutes;
+    const normalizedInterval =
+      rawInterval == null
+        ? defaultAutoQueryInterval
+        : validateAndClampInterval(String(rawInterval));
+    const normalizedTimeout =
+      script.timeout == null ? 10 : validateTimeout(String(script.timeout));
     // 保存时记录当前选择的模板类型
     const scriptWithTemplate = {
       ...script,
+      timeout: normalizedTimeout,
+      autoQueryInterval: normalizedInterval,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
     onSave(scriptWithTemplate);
@@ -1228,9 +1291,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   <h4 className="text-sm font-medium text-fg-1">
                     {t("usageScript.credentialsConfig")}
                   </h4>
-                  <p className="text-xs text-fg-2">
-                    {t("usageScript.credentialsHint")}
-                  </p>
+                  {/* 通用 / Sub2API 的输入框占位符已经写了「留空则使用供应商的…」 */}
+                  {selectedTemplate !== TEMPLATE_TYPES.GENERAL &&
+                    selectedTemplate !== TEMPLATE_TYPES.SUB2API && (
+                      <p className="text-xs text-fg-2">
+                        {t("usageScript.credentialsHint")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
@@ -1649,7 +1716,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   min={0}
                   max={1440}
                   value={
-                    script.autoQueryInterval ?? script.autoIntervalMinutes ?? 5
+                    script.autoQueryInterval ??
+                    script.autoIntervalMinutes ??
+                    defaultAutoQueryInterval
                   }
                   onChange={(e) =>
                     setScript({
@@ -1701,11 +1770,27 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
           {/* 帮助信息 - 专用模板不需要 */}
           {!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "") && (
-            <div className="glass rounded-xl border border-white/10 p-6 text-sm text-fg-1">
-              <h4 className="font-medium mb-2">
-                {t("usageScript.scriptHelp")}
-              </h4>
-              <div className="space-y-3 text-xs">
+            <Collapsible
+              open={scriptHelpOpen}
+              onOpenChange={setScriptHelpToggled}
+              className="glass rounded-xl border border-white/10 px-6 py-3 text-sm text-fg-1"
+            >
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  variant={null}
+                  size="sm"
+                  className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                >
+                  {scriptHelpOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  {t("usageScript.scriptHelp")}
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-3 pb-3 pt-2 text-xs">
                 <div>
                   <strong>{t("usageScript.configFormat")}</strong>
                   <pre className="mt-1 p-2 bg-black/20 text-fg-1 rounded border border-white/10 text-badge overflow-x-auto">
@@ -1756,8 +1841,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                     <li>{t("usageScript.tip3")}</li>
                   </ul>
                 </div>
-              </div>
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </div>
       )}

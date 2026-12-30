@@ -47,7 +47,7 @@ export interface PanelQuotaLine {
   resetsAt: string | null;
   /** 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位缺省 */
   windowSeconds?: number | null;
-  /** `text` 里要上绿色的那段数值（还有余额时的金额） */
+  /** `text` 里要突出的数值（余额金额，含 0 / 欠费；以及未预警时的 Key 限额金额） */
   emphasis: string | null;
 }
 
@@ -58,6 +58,8 @@ export interface PanelQuota {
   resetCredits: number | null;
   /** 百分比是否按「已用」展示 */
   showsUsed?: boolean;
+  /** 是否隐藏时间进度基准线和悬停提示（设置里关闭了「显示额度消耗节奏」时为 true） */
+  hidePace?: boolean;
   /** 本份额度数据的查询时间戳（Unix 毫秒），用于把时间进度锚定到查询时刻 */
   queriedAt?: number | null;
 }
@@ -104,6 +106,8 @@ export interface TrayPanelState {
   apps: PanelApp[];
   lightweight: boolean;
   quitHint: string | null;
+  /** 用量统计功能开着；关着时不显示「用量」页。旧数据里没有这个字段时当成开着 */
+  usageEnabled?: boolean;
 }
 
 /** 这次弹出的方位和文案（后端 `tray_panel::PanelPlacement`），坐标为逻辑像素。 */

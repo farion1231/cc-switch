@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { providersApi, settingsApi } from "@/lib/api";
@@ -356,11 +357,12 @@ export function OpenTerminalDialog({
         <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6 py-3">
           {provider && terminalIsIsolated(provider, appId) && (
             <Notice title={t("provider.openTerminalDialog.isolationTitle")}>
-              {/* Antigravity 的 Key 卡在私有目录里有自己的 config.json，和 Claude Code 一样固定用这张卡 */}
               {t(
                 appId === "copilot"
                   ? "provider.openTerminalDialog.isolationBodyCopilot"
-                  : "provider.openTerminalDialog.isolationBody",
+                  : appId === "agy"
+                    ? "provider.openTerminalDialog.isolationBodyAgy"
+                    : "provider.openTerminalDialog.isolationBody",
                 { name: provider.name },
               )}
             </Notice>
@@ -488,12 +490,17 @@ export function OpenTerminalDialog({
           </label>
 
           <div className="space-y-1">
-            <label
-              htmlFor="open-terminal-extra-args"
-              className="text-caption text-fg-3"
-            >
-              {t("provider.openTerminalDialog.extraArgs")}
-            </label>
+            <div className="flex items-center gap-1">
+              <label
+                htmlFor="open-terminal-extra-args"
+                className="text-caption text-fg-3"
+              >
+                {t("provider.openTerminalDialog.extraArgs")}
+              </label>
+              <HelpTip title={t("provider.openTerminalDialog.extraArgs")}>
+                {t("provider.openTerminalDialog.extraArgsHint")}
+              </HelpTip>
+            </div>
             <Input
               id="open-terminal-extra-args"
               value={extraArgs}
@@ -518,9 +525,6 @@ export function OpenTerminalDialog({
               autoCorrect="off"
               className="font-mono"
             />
-            <p className="text-caption text-fg-3">
-              {t("provider.openTerminalDialog.extraArgsHint")}
-            </p>
           </div>
         </div>
 

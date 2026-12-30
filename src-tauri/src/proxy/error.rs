@@ -313,10 +313,10 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
 
-        let error = reqwest::Client::new()
-            .get(format!(
-                "http://127.0.0.1:{port}/v1/responses?key=secret-token"
-            ))
+        // A proxy may turn a refused loopback connection into a normal HTTP response.
+        let target = format!("http://127.0.0.1:{port}/v1/responses?key=secret-token");
+        let error = crate::proxy::http_client::get_for_url(&target)
+            .get(target)
             .send()
             .await
             .expect_err("connection should be refused");

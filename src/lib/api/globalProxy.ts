@@ -43,8 +43,8 @@ export async function setGlobalProxyUrl(url: string): Promise<void> {
   try {
     return await invoke("set_global_proxy_url", { url });
   } catch (error) {
-    // Tauri invoke 错误可能是字符串
-    throw new Error(typeof error === "string" ? error : String(error));
+    // Tauri invoke 可能抛出字符串，统一转成 Error 供提示框读取 message。
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 
@@ -55,7 +55,12 @@ export async function setGlobalProxyUrl(url: string): Promise<void> {
  * @returns 测试结果，包含是否成功、延迟和错误信息
  */
 export async function testProxyUrl(url: string): Promise<ProxyTestResult> {
-  return invoke<ProxyTestResult>("test_proxy_url", { url });
+  try {
+    return await invoke<ProxyTestResult>("test_proxy_url", { url });
+  } catch (error) {
+    // Tauri invoke 可能抛出字符串，统一转成 Error 供提示框读取 message。
+    throw error instanceof Error ? error : new Error(String(error));
+  }
 }
 
 /**

@@ -266,7 +266,9 @@ describe("OpenTerminalDialog", () => {
     const onClose = renderDialog();
 
     fireEvent.change(
-      screen.getByLabelText("provider.openTerminalDialog.extraArgs"),
+      screen.getByRole("textbox", {
+        name: "provider.openTerminalDialog.extraArgs",
+      }),
       { target: { value: '  --debug --append-system-prompt "be brief"  ' } },
     );
     fireEvent.click(
@@ -293,9 +295,9 @@ describe("OpenTerminalDialog", () => {
   it("opens on Enter in the extra-arguments field, but not while composing", async () => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/alpha"]));
     const onClose = renderDialog();
-    const input = screen.getByLabelText(
-      "provider.openTerminalDialog.extraArgs",
-    );
+    const input = screen.getByRole("textbox", {
+      name: "provider.openTerminalDialog.extraArgs",
+    });
 
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
     expect(openTerminalMock).not.toHaveBeenCalled();
@@ -315,7 +317,9 @@ describe("OpenTerminalDialog", () => {
     );
     renderDialog();
     expect(
-      screen.getByLabelText("provider.openTerminalDialog.extraArgs"),
+      screen.getByRole("textbox", {
+        name: "provider.openTerminalDialog.extraArgs",
+      }),
     ).toHaveValue("--debug");
   });
 
@@ -390,6 +394,12 @@ describe("OpenTerminalDialog", () => {
     expect(
       screen.getByText("provider.openTerminalDialog.isolationTitle"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText("provider.openTerminalDialog.isolationBodyAgy"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("provider.openTerminalDialog.isolationBody"),
+    ).not.toBeInTheDocument();
   });
 
   it("hides the isolation notice for the Antigravity login card", () => {

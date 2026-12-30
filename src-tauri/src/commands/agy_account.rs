@@ -33,6 +33,7 @@ pub(crate) enum LoginSurface {
     Desktop(Option<PathBuf>),
     /// 既没有 agy 也没有桌面端
     Missing,
+    Unavailable(String),
 }
 
 /// 探测「添加账号」的登录入口（文件系统探测，放阻塞线程里跑）。
@@ -41,7 +42,11 @@ pub(crate) enum LoginSurface {
 pub(crate) async fn resolve_login_surface() -> LoginSurface {
     tokio::task::spawn_blocking(|| {
         resolve_login_surface_with(
-            crate::agy_config::real_agy_bin_reprobe_miss,
+            || {
+                crate::agy_config::agy_bin_for_cc_switch_with(
+                    crate::agy_config::real_agy_bin_reprobe_miss,
+                )
+            },
             || crate::agy_config::desktop_status().installed,
             crate::agy_config::desktop_launch_target,
         )
@@ -56,15 +61,19 @@ fn resolve_login_surface_with<F, D, L>(
     desktop_target: L,
 ) -> LoginSurface
 where
-    F: FnOnce() -> Option<PathBuf>,
+    F: FnOnce() -> Result<Option<PathBuf>, String>,
     D: FnOnce() -> bool,
     L: FnOnce() -> Option<PathBuf>,
 {
-    if let Some(bin) = find_bin() {
-        return LoginSurface::Terminal(bin);
-    }
+    let cli_error = match find_bin() {
+        Ok(Some(bin)) => return LoginSurface::Terminal(bin),
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
     if !desktop_installed() {
-        return LoginSurface::Missing;
+        return cli_error
+            .map(LoginSurface::Unavailable)
+            .unwrap_or(LoginSurface::Missing);
     }
     LoginSurface::Desktop(desktop_target())
 }
@@ -547,10 +556,15 @@ fn login_proxy_vars() -> Vec<(&'static str, String)> {
 /// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
 /// 「重新打开终端」也走这里：现场重新定位 agy（等待期间用户可能刚装好）。
 pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Result<(), String> {
-    let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin_fresh)
-        .await
-        .map_err(|e| format!("launch task join error: {e}"))?;
-    open_terminal_with_bin(bin, exit_file).await
+    let bin = tokio::task::spawn_blocking(|| {
+        crate::agy_config::agy_bin_for_cc_switch_with(crate::agy_config::real_agy_bin_fresh)
+    })
+    .await
+    .map_err(|e| format!("launch task join error: {e}"))??;
+    let bin = bin.ok_or_else(|| {
+        "Antigravity CLI is unavailable or disabled; check Apps settings".to_string()
+    })?;
+    open_terminal_with_bin(Some(bin), exit_file).await
 }
 
 /// 用已知路径打开终端运行 `agy`（`start_login` 已先收好原登录并暂时清掉钥匙串，新开的
@@ -1542,6 +1556,19 @@ mod tests {
     }
 
     #[test]
+    fn disabled_cli_preserves_desktop_login_fallback() {
+        let error = "CLI disabled".to_string();
+        assert_eq!(
+            resolve_login_surface_with(|| Err(error.clone()), || false, || None),
+            LoginSurface::Unavailable(error.clone())
+        );
+        assert_eq!(
+            resolve_login_surface_with(|| Err(error), || true, || None),
+            LoginSurface::Desktop(None)
+        );
+    }
+
+    #[test]
     fn resolve_login_surface_bypasses_cached_miss_while_reusing_valid_hit() {
         use std::sync::Mutex as StdMutex;
 
@@ -1569,7 +1596,7 @@ mod tests {
 
         let desktop_fallback = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(5),
@@ -1578,7 +1605,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || true,
             || Some(desktop.clone()),
@@ -1588,7 +1615,7 @@ mod tests {
 
         let missing_fallback = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(6),
@@ -1597,7 +1624,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || false,
             || None,
@@ -1608,7 +1635,7 @@ mod tests {
         // 2. 用户随后安装好 agy 并点击「添加账号」：即使仍在 60s miss TTL 内，仍绕过 miss 缓存重探并命中
         let added = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(10),
@@ -1617,7 +1644,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         Some(agy.clone())
                     },
-                )
+                ))
             },
             || panic!("desktop status should not be checked once agy is found"),
             || panic!("desktop target should not be checked once agy is found"),
@@ -1628,7 +1655,7 @@ mod tests {
         // 3. 已缓存有效路径时，再次点击「添加账号」直接零成本复用，不再触发 shell 探测
         let reused = resolve_login_surface_with(
             || {
-                crate::agy_config::cached_login_shell_agy_with(
+                Ok(crate::agy_config::cached_login_shell_agy_with(
                     &cache,
                     "/bin/zsh",
                     t0 + Duration::from_secs(15),
@@ -1637,7 +1664,7 @@ mod tests {
                         probes.fetch_add(1, Ordering::SeqCst);
                         None
                     },
-                )
+                ))
             },
             || false,
             || None,
@@ -2009,5 +2036,343 @@ mod tests {
         assert_eq!(quota.tiers[0].utilization, 65.0);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
+    }
+
+    async fn wait_for_marker(path: &Path, timeout: Duration) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while !path.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for marker {}",
+                path.display()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn slow_usage_marker_command(
+        dir: &Path,
+        started: &Path,
+        clobbered: &Path,
+    ) -> tokio::process::Command {
+        #[cfg(windows)]
+        {
+            let _ = (started, clobbered);
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir).args([
+                "/C",
+                "echo started>started & ping -n 6 127.0.0.1 >nul & echo clobbered>clobbered",
+            ]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = dir;
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "printf 'started\\n' > \"$1\"; sleep 5; printf 'clobbered\\n' > \"$2\"",
+                "_",
+                &started.to_string_lossy(),
+                &clobbered.to_string_lossy(),
+            ]);
+            cmd
+        }
+    }
+
+    #[tokio::test]
+    async fn switch_to_cancels_inflight_usage_so_it_cannot_clobber_keychain_or_cache() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let marker_dir = tempfile::tempdir().unwrap();
+        let started = marker_dir.path().join("started");
+        let clobbered = marker_dir.path().join("clobbered");
+
+        let (manager, _login) = seed_manager(
+            store_dir.path(),
+            &[("alice", "rt-a"), ("bob", "rt-b")],
+            "alice",
+        )
+        .await;
+        manager.record_quota("alice", &ok_quota(25.0)).await;
+        manager.record_quota("bob", &ok_quota(15.0)).await;
+
+        let cache = Arc::new(Mutex::new(None));
+        let gate = manager.usage_gate();
+        let slow_cmd = slow_usage_marker_command(marker_dir.path(), &started, &clobbered);
+
+        let inflight_task = {
+            let cache = Arc::clone(&cache);
+            let manager = Arc::clone(&manager);
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                agy_quota_with_cache(
+                    &cache,
+                    &manager,
+                    Some("alice"),
+                    QUOTA_REUSE_INTERACTIVE,
+                    true,
+                    || async { false },
+                    move |_| async move {
+                        let epoch = gate.cancel_epoch();
+                        crate::services::subscription_agy::quota_from_command_with_gate(
+                            slow_cmd,
+                            Duration::from_secs(10),
+                            &gate,
+                            epoch,
+                        )
+                        .await
+                    },
+                )
+                .await
+            })
+        };
+
+        wait_for_marker(&started, Duration::from_secs(3)).await;
+
+        let switch_started = Instant::now();
+        manager.switch_to("bob").await.unwrap();
+        assert!(
+            switch_started.elapsed() < Duration::from_secs(2),
+            "switch_to should cancel and reap in-flight usage promptly, elapsed={:?}",
+            switch_started.elapsed()
+        );
+        assert!(
+            !clobbered.exists(),
+            "in-flight usage for alice must be terminated before bob is written"
+        );
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("bob"));
+
+        let inflight = tokio::time::timeout(Duration::from_secs(2), inflight_task)
+            .await
+            .expect("cancelled usage query should finish promptly")
+            .unwrap()
+            .unwrap();
+        // 中止的旧查询不报错、不污染缓存、保留 alice 既有快照
+        assert_eq!(inflight.quota.tiers[0].utilization, 25.0);
+        assert!(cache.lock().await.is_none());
+        assert_eq!(
+            manager.last_quota("alice").await.unwrap().tiers[0].utilization,
+            25.0
+        );
+        assert_eq!(
+            manager.last_quota("bob").await.unwrap().tiers[0].utilization,
+            15.0
+        );
+
+        // 切号完成后可立即查询新账号 bob
+        let bob_live = agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some("bob"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| async { Ok(ok_quota(40.0)) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(bob_live.quota.tiers[0].utilization, 40.0);
+        assert_eq!(
+            manager.last_quota("bob").await.unwrap().tiers[0].utilization,
+            40.0
+        );
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+    }
+
+    #[tokio::test]
+    async fn start_login_clear_keychain_cancels_inflight_usage() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let marker_dir = tempfile::tempdir().unwrap();
+        let started = marker_dir.path().join("started");
+        let clobbered = marker_dir.path().join("clobbered");
+
+        let (manager, login) = seed_manager(store_dir.path(), &[("alice", "rt-a")], "alice").await;
+        let gate = manager.usage_gate();
+        let epoch = gate.cancel_epoch();
+        let slow_cmd = slow_usage_marker_command(marker_dir.path(), &started, &clobbered);
+
+        let inflight_task = {
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                crate::services::subscription_agy::quota_from_command_with_gate(
+                    slow_cmd,
+                    Duration::from_secs(10),
+                    &gate,
+                    epoch,
+                )
+                .await
+            })
+        };
+
+        wait_for_marker(&started, Duration::from_secs(3)).await;
+
+        let start_at = Instant::now();
+        let flow = manager.start_login().await.unwrap();
+        assert!(
+            start_at.elapsed() < Duration::from_secs(2),
+            "start_login should cancel in-flight usage promptly, elapsed={:?}",
+            start_at.elapsed()
+        );
+        assert!(login.value.lock().unwrap().is_none());
+        assert!(!clobbered.exists());
+
+        let quota = tokio::time::timeout(Duration::from_secs(2), inflight_task)
+            .await
+            .expect("cancelled usage query should finish promptly")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(!quota.success);
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+
+        assert!(manager.cancel_login(&flow.flow_id).await);
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn unified_switch_with_outdated_agy_does_not_overwrite_last_quota_from_legacy_slot() {
+        use crate::services::agy_account::keychain::{
+            self, AgyLogin, STANDALONE_TOKEN_FILENAME, UNIFIED_SESSION_FLAG_FILENAME,
+        };
+        use crate::services::subscription_agy::query_usage_quota_checked;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_file = dir.path().join(STANDALONE_TOKEN_FILENAME);
+        let flag_file = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let legacy_kc = Arc::new(StubLogin::new(None));
+        let unified_kc = Arc::new(StubLogin::new(None));
+        let login = Arc::new(AgyLogin::with_keychains(
+            fallback_file,
+            Arc::clone(&legacy_kc) as Arc<dyn keychain::AgyLoginStore>,
+            Arc::clone(&unified_kc) as Arc<dyn keychain::AgyLoginStore>,
+        ));
+        let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+        // 收录传统槽位账号 legacy-alice 与 Unified 账号 unified-bob
+        let legacy_alice = serde_json::json!({
+            "token": {"access_token": "a1", "refresh_token": "rt-legacy-alice"},
+            "auth_method": "consumer",
+            "id_token_email": "legacy@example.com"
+        });
+        let unified_bob = serde_json::json!({
+            "token": {"access_token": "b1", "refresh_token": "rt-unified-bob"},
+            "auth_method": "consumer",
+            "unified": true,
+            "id_token_email": "unified@example.com"
+        });
+        *legacy_kc.value.lock().unwrap() = Some(keychain::encode(&legacy_alice).unwrap());
+        let alice = manager.import_current().await.unwrap();
+
+        std::fs::write(&flag_file, b"").unwrap();
+        *unified_kc.value.lock().unwrap() = Some(keychain::encode(&unified_bob).unwrap());
+        let bob = manager.import_current().await.unwrap();
+
+        // 给 unified-bob 记下原有额度，再从 legacy-alice 切回 unified-bob（模拟真实切号：旧槽位残留 legacy-alice）
+        manager.record_quota(&bob.id, &ok_quota(15.0)).await;
+        manager.switch_to(&alice.id).await.unwrap();
+        manager.switch_to(&bob.id).await.unwrap();
+        assert!(flag_file.exists());
+        assert!(legacy_kc.value.lock().unwrap().is_some());
+
+        // 构造旧版 mock agy：不支持 `login --no-browser`，若误调 `/usage` 会返回旧号 100% 已用完的额度
+        let exhausted_sample = dir.path().join("exhausted.json");
+        std::fs::write(
+            &exhausted_sample,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0,"reset_time":"2026-12-22T09:21:33Z"}]}]}}}"#,
+        )
+        .unwrap();
+        let usage_ran = dir.path().join("usage-ran.txt");
+        #[cfg(windows)]
+        let mock_agy = {
+            let path = dir.path().join("agy-legacy-1-5-26.cmd");
+            std::fs::write(
+                &path,
+                format!(
+                    "@echo off\r\nif \"%~1\"==\"login\" (\r\n  echo Usage of agy.exe\r\n  exit /b 0\r\n)\r\necho ran>\"{}\"\r\ntype \"{}\"\r\nexit /b 0\r\n",
+                    usage_ran.display(),
+                    exhausted_sample.display()
+                ),
+            )
+            .unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let mock_agy = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.path().join("agy-legacy-1-5-26");
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = \"login\" ]; then\n  printf 'Usage of agy\\n'\n  exit 0\nfi\nprintf 'ran\\n' > '{}'\n/bin/cat '{}'\n",
+                    usage_ran.display(),
+                    exhausted_sample.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+
+        let cache = Mutex::new(None);
+        let gate = manager.usage_gate();
+        let root_dir = dir.path().to_path_buf();
+        let result = agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some(&bob.id),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| {
+                let bin = mock_agy.clone();
+                let data_dir = root_dir.clone();
+                let unified_active = keychain::has_unified_session_flag_in(&root_dir);
+                let gate = Arc::clone(&gate);
+                async move {
+                    let epoch = gate.cancel_epoch();
+                    query_usage_quota_checked(
+                        &bin,
+                        &data_dir,
+                        Duration::from_secs(5),
+                        unified_active,
+                        &gate,
+                        epoch,
+                    )
+                    .await
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(!result.quota.success);
+        assert!(matches!(
+            result.quota.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert!(
+            result
+                .quota
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("agy update"),
+            "error should instruct user to update agy: {:?}",
+            result.quota.error
+        );
+        assert!(
+            !usage_ran.exists(),
+            "outdated agy must not run /usage and read legacy slot"
+        );
+        // unified-bob 原有的 last_quota 不得被旧槽位 100% 额度覆盖
+        let preserved = manager.last_quota(&bob.id).await.unwrap();
+        assert_eq!(preserved.tiers[0].utilization, 15.0);
     }
 }

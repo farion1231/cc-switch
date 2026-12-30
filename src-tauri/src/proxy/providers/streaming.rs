@@ -36,11 +36,31 @@ struct Delta {
     /// 字符串或分段数组（Mistral 开思考后两者在同一条流里交替，#9902）。
     #[serde(default)]
     content: Option<Value>,
-    // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
-    #[serde(default, alias = "reasoning_content")]
+    // 思考文本：DeepSeek 用 reasoning_content，OpenRouter/Kimi/其它用 reasoning，
+    // GitHub Copilot 用 reasoning_text（#11071）。分开声明而不用 serde alias：同一个
+    // delta 带了其中两个（哪怕是 null）时，alias 会报 duplicate field，整块连正文一起丢。
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
     reasoning: Option<String>,
     #[serde(default)]
+    reasoning_text: Option<Value>,
+    #[serde(default)]
     tool_calls: Option<Vec<DeltaToolCall>>,
+}
+
+impl Delta {
+    /// 第一个非空的思考字段，优先级与 `extract_reasoning_field_text` 一致。
+    fn thinking_text(&self) -> Option<&str> {
+        [
+            self.reasoning_content.as_deref(),
+            self.reasoning.as_deref(),
+            self.reasoning_text.as_ref().and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.is_empty())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -65,30 +85,93 @@ struct DeltaFunction {
 /// OpenAI 流式响应的 usage 信息（完整版）
 #[derive(Debug, Deserialize)]
 struct Usage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     prompt_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     completion_tokens: u32,
     #[serde(default)]
     prompt_tokens_details: Option<PromptTokensDetails>,
     /// Some compatible servers return Anthropic-style cache fields directly
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     cache_read_input_tokens: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     cache_creation_input_tokens: Option<u32>,
     /// DeepSeek 风格文档化缓存命中字段（部分中转把标准字段硬编码为桩 0、
     /// 真值只放这里，#8041）
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     prompt_cache_hit_tokens: Option<u32>,
 }
 
 /// Nested token details from OpenAI format
 #[derive(Debug, Deserialize)]
 struct PromptTokensDetails {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     cached_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     cache_write_tokens: u32,
+}
+
+impl Usage {
+    fn has_any_tokens(&self) -> bool {
+        self.prompt_tokens != 0
+            || self.completion_tokens != 0
+            || self
+                .cache_read_input_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self
+                .cache_creation_input_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self
+                .prompt_cache_hit_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self.prompt_tokens_details.as_ref().is_some_and(|details| {
+                details.cached_tokens != 0 || details.cache_write_tokens != 0
+            })
+    }
+}
+
+fn loose_u32_value(value: &Value) -> Option<u32> {
+    let number = match value {
+        Value::Number(number) => {
+            if let Some(tokens) = number.as_u64() {
+                return u32::try_from(tokens).ok();
+            }
+            number.as_f64()?
+        }
+        Value::String(text) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            if let Ok(tokens) = text.parse::<u64>() {
+                return u32::try_from(tokens).ok();
+            }
+            text.parse::<f64>().ok()?
+        }
+        _ => return None,
+    };
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    let truncated = number.trunc();
+    if truncated > u32::MAX as f64 {
+        return None;
+    }
+    Some(truncated as u32)
+}
+
+fn deserialize_loose_u32<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(loose_u32_value(&Value::deserialize(deserializer)?).unwrap_or(0))
+}
+
+fn deserialize_loose_optional_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(loose_u32_value(&Value::deserialize(deserializer)?))
 }
 
 #[derive(Debug, Clone)]
@@ -392,7 +475,13 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                     }
 
                                     let chunk_usage_json =
-                                        chunk.usage.as_ref().map(build_anthropic_usage_json);
+                                        chunk.usage.as_ref().and_then(|usage| {
+                                            if !usage.has_any_tokens() && latest_usage.is_some() {
+                                                None
+                                            } else {
+                                                Some(build_anthropic_usage_json(usage))
+                                            }
+                                        });
                                     if let Some(usage_json) = &chunk_usage_json {
                                         latest_usage = Some(usage_json.clone());
                                         if let Some((_, pending_usage)) = pending_message_delta.as_mut() {
@@ -448,12 +537,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 导致单个 chunk 内 text/thinking 块被反复关闭重开，正文碎片化。
                                         // 非流式路径 openai_to_anthropic 已对 reasoning_content 做同样的空值过滤，
                                         // 此处与之保持一致（也与下方 content 分支的 !content.is_empty() 对称）。
-                                        if let Some(reasoning) = choice
-                                            .delta
-                                            .reasoning
-                                            .as_ref()
-                                            .filter(|r| !r.is_empty())
-                                        {
+                                        if let Some(reasoning) = choice.delta.thinking_text() {
                                             for sse_data in non_tool_block_events(
                                                 "thinking",
                                                 reasoning,
@@ -1402,6 +1486,173 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_usage_chunk_accepts_strings_floats_nulls_and_extensions() {
+        // #8791: OpenAI-compatible relays may stringify numeric usage, send floats,
+        // include explicit nulls, or add vendor-specific extension objects.
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_flex\",\"model\":\"glm-5.3-flash\",\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":\" 1 \",\"completion_tokens\":0.9}}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":\" 13 \",\"completion_tokens\":10.0,\"total_tokens\":23,\"prompt_tokens_details\":{\"cached_tokens\":\"3\",\"cache_write_tokens\":null},\"completion_tokens_details\":{\"reasoning_tokens\":10},\"cost\":0,\"opencode\":{\"billing_source\":\"go\"}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        assert!(
+            events.iter().any(|event| {
+                event_type(event) == Some("content_block_delta")
+                    && event["delta"]["text"].as_str() == Some("hello")
+            }),
+            "a content chunk with non-standard usage must not be dropped"
+        );
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("non-standard usage chunk must not be dropped");
+
+        assert_eq!(
+            message_delta
+                .pointer("/delta/stop_reason")
+                .and_then(Value::as_str),
+            Some("end_turn")
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(3)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_usage_chunk_truncates_loose_float_tokens() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":16.9,\"completion_tokens\":\"10.8\",\"prompt_tokens_details\":{\"cached_tokens\":2.9,\"cache_write_tokens\":\"2.2\"}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("should emit message_delta with usage");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(12)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(2)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_creation_input_tokens")
+                .and_then(Value::as_u64),
+            Some(2)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_usage_chunk_ignores_negative_and_non_finite_tokens() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":-5,\"completion_tokens\":\"NaN\",\"prompt_tokens_details\":{\"cached_tokens\":\"Infinity\",\"cache_write_tokens\":-2}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("invalid token values must not drop the whole chunk");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(0)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn loose_u32_value_accepts_u32_boundary_and_rejects_invalid_values() {
+        assert_eq!(loose_u32_value(&json!(u32::MAX)), Some(u32::MAX));
+        assert_eq!(loose_u32_value(&json!(u64::from(u32::MAX) + 1)), None);
+        assert_eq!(loose_u32_value(&json!((u32::MAX as f64) + 1.0)), None);
+        assert_eq!(loose_u32_value(&json!("4294967296")), None);
+        assert_eq!(loose_u32_value(&json!(1.9)), Some(1));
+        assert_eq!(loose_u32_value(&json!(" 2.9 ")), Some(2));
+        assert_eq!(loose_u32_value(&json!(-1)), None);
+        assert_eq!(loose_u32_value(&json!("-1.5")), None);
+        assert_eq!(loose_u32_value(&json!("NaN")), None);
+        assert_eq!(loose_u32_value(&json!("Infinity")), None);
+        assert_eq!(loose_u32_value(&json!(null)), None);
+        assert_eq!(loose_u32_value(&json!(true)), None);
+    }
+
+    #[tokio::test]
+    async fn test_invalid_trailing_usage_does_not_clear_valid_usage() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":40,\"cache_write_tokens\":0}}}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":null,\"completion_tokens\":\"invalid\",\"prompt_tokens_details\":{\"cached_tokens\":null,\"cache_write_tokens\":-1}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("should emit message_delta with the last valid usage");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(60)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(20)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(40)
+        );
+    }
+
+    #[tokio::test]
     async fn test_usage_chunk_subtracts_cache_read_and_creation_from_input() {
         // prompt_tokens(1000) 含 cache_read(600) 与 cache_creation(300)；转 Anthropic 后
         // input 应为 fresh，守恒：input(100) + cache_read(600) + cache_creation(300) == prompt(1000)。
@@ -1696,6 +1947,67 @@ mod tests {
             collect_delta_text(&events, "text_delta", "/delta/text"),
             "某个历史？"
         );
+    }
+
+    #[tokio::test]
+    async fn test_copilot_reasoning_text_becomes_thinking_block() {
+        // #11071：GitHub Copilot 的思考流在 delta.reasoning_text，签名另走 reasoning_opaque。
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_text\":\"Check \"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning_text\":\"the config.\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"reasoning_opaque\":\"opaque-signature\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"Done\",\"reasoning_text\":null}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+
+        let block_types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.pointer("/content_block/type")?.as_str())
+            .collect();
+        assert_eq!(block_types, vec!["thinking", "text"]);
+        assert_eq!(
+            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+            "Check the config."
+        );
+        assert_eq!(
+            collect_delta_text(&events, "text_delta", "/delta/text"),
+            "Done"
+        );
+        assert!(!json!(events).to_string().contains("opaque-signature"));
+    }
+
+    #[tokio::test]
+    async fn test_multiple_reasoning_fields_in_one_delta_keep_the_chunk() {
+        // 同一个 delta 带多个思考字段时只取一个，且不能把同块的正文一起丢掉。
+        for (fields, expected) in [
+            (r#""reasoning":"a","reasoning_text":"b""#, "a"),
+            (r#""reasoning":null,"reasoning_text":"b""#, "b"),
+            (r#""reasoning":"","reasoning_text":"b""#, "b"),
+            (r#""reasoning":"a","reasoning_text":null"#, "a"),
+            (r#""reasoning_content":"c","reasoning":"a""#, "c"),
+            (r#""reasoning_content":null,"reasoning":null"#, ""),
+            (r#""reasoning_text":{"unexpected":true}"#, ""),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"hi\",{fields}}}}}]}}\n\n\
+                 data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
+                 data: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            assert_eq!(
+                collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+                expected,
+                "{fields}"
+            );
+            assert_eq!(
+                collect_delta_text(&events, "text_delta", "/delta/text"),
+                "hi",
+                "{fields}"
+            );
+        }
     }
 
     #[tokio::test]

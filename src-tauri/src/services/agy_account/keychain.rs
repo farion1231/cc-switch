@@ -1,11 +1,15 @@
-//! agy 官方登录在系统钥匙串里的那一条：service `gemini`、account `antigravity`。
+//! agy 官方登录凭据（非 WSL 使用以下系统钥匙串条目）：
+//! - 传统槽位：service `gemini`、account `antigravity`（Windows 目标名 `gemini:antigravity`）
+//! - Unified Google Session 槽位：service `gemini`、account `antigravity-unified`
+//!   （Windows 目标名 `gemini:antigravity-unified`）
 //!
-//! agy 用 zalando/go-keyring 读写它；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
+//! agy 用 zalando/go-keyring 读写它们；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
 //! 条目的访问控制里信任的也是这个程序，所以这里同样经它读写，不会弹授权框（10-21 真机实测）。
 //! macOS 上的值是 `go-keyring-base64:` 加 base64 的 JSON：
 //! `{token{access_token,token_type,refresh_token,expiry,expires_in},auth_method,id_token}`。
-//! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名 `gemini:antigravity`，
-//! 用户名 `antigravity`，值是裸 JSON 的 UTF-8 字节，最长 2560 字节（系统上限，go-keyring 也这么拦）。
+//! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名为 `gemini:antigravity` /
+//! `gemini:antigravity-unified`，用户名为对应 account，值是裸 JSON 的 UTF-8 字节，
+//! 最长 2560 字节（系统上限，go-keyring 也这么拦）。
 //! Linux 用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
 //! WSL 下 agy 直接读写 CLI 目录下的 `antigravity-oauth-token`（Unified 模式为
 //! `antigravity-oauth-token-unified`，由同目录 `antigravity-oauth-token-unified-session` 切换，
@@ -16,9 +20,10 @@
 //!
 //! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
 //! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
-//! 当前存储为空就是没登录，不读别处。
-//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
-//! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
+//! 当前槽位为空就是没登录，不读别处。
+//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`（传统）与
+//! `~/.gemini/jetski-standalone-oauth-token-unified`（Unified Google Session）
+//! 只在对应文件已存在且切号核验成功后同步，从不当成 agy 的当前登录。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -179,26 +184,32 @@ impl AgyLogin {
     }
 
     fn has_unified_flag(&self) -> Result<bool, AppError> {
-        let path = self.unified_flag_path();
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) => {
-                #[cfg(target_os = "linux")]
-                if matches!(self.unified_flag, UnifiedFlagSource::WslCli) && !meta.is_file() {
-                    return Err(AppError::io(&path, std::io::ErrorKind::InvalidInput.into()));
-                }
-                let _ = meta;
-                Ok(true)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(AppError::io(&path, error)),
+        match &self.unified_flag {
+            UnifiedFlagSource::File(path) => has_unified_flag_path(path),
+            #[cfg(target_os = "linux")]
+            UnifiedFlagSource::WslCli => linux::regular_file_exists(&self.unified_flag_path()),
         }
+    }
+
+    /// WSL 只认当前 CLI 目录的标记。系统钥匙串模式下，额度查询还需检查
+    /// 传给 `agy /usage` 的自定义根目录，避免旧版 CLI 读取旧账号的额度。
+    pub(crate) fn has_unified_session_for_quota(&self) -> Result<bool, AppError> {
+        if self.has_unified_flag()? {
+            return Ok(true);
+        }
+        if matches!(self.unified_flag, UnifiedFlagSource::File(_)) {
+            if let Some(dir) = crate::agy_config::override_root_dir() {
+                return has_unified_session_flag_in(&dir);
+            }
+        }
+        Ok(false)
     }
 
     fn remove_unified_flag(&self) -> Result<(), AppError> {
         let path = self.unified_flag_path();
         #[cfg(target_os = "linux")]
         if matches!(self.unified_flag, UnifiedFlagSource::WslCli) {
-            linux::validate_regular_file(&path)?;
+            linux::regular_file_exists(&path)?;
         }
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -211,7 +222,7 @@ impl AgyLogin {
         self.write_unified_raw_with(value, |flag| {
             #[cfg(target_os = "linux")]
             if matches!(self.unified_flag, UnifiedFlagSource::WslCli) {
-                linux::validate_regular_file(flag)?;
+                linux::regular_file_exists(flag)?;
             }
             crate::config::atomic_write_private(flag, b"")
         })
@@ -258,13 +269,35 @@ impl AgyLogin {
     }
 }
 
-/// 读取本机当前生效的 Antigravity 凭据条目（非 WSL 按 `~/.gemini/antigravity-unified-session`
-/// 在 `gemini:antigravity-unified` 与 `gemini:antigravity` 间切换；WSL 读 `<agy_dir>/antigravity-oauth-token(-unified)`）。
-pub(crate) fn read_active_keychain() -> Result<Option<String>, AppError> {
+fn has_unified_flag_path(flag: &Path) -> Result<bool, AppError> {
+    match std::fs::symlink_metadata(flag) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AppError::io(flag, error)),
+    }
+}
+
+/// 检查指定 Antigravity 根目录下是否存在 Unified Google Session 标记文件
+/// （`antigravity-unified-session`）。
+pub(crate) fn has_unified_session_flag_in(root: &Path) -> Result<bool, AppError> {
+    has_unified_flag_path(&root.join(UNIFIED_SESSION_FLAG_FILENAME))
+}
+
+fn active_login() -> AgyLogin {
     let fallback = crate::config::get_home_dir()
         .join(".gemini")
         .join(STANDALONE_TOKEN_FILENAME);
-    AgyLogin::new(fallback).read()
+    AgyLogin::new(fallback)
+}
+
+/// 按当前登录的存储方式检查额度查询是否需要 Unified Session 支持。
+pub(crate) fn has_active_unified_session() -> Result<bool, AppError> {
+    active_login().has_unified_session_for_quota()
+}
+
+/// 读取本机当前生效的 Antigravity 凭据（非 WSL 读系统钥匙串，WSL 读 CLI 令牌文件）。
+pub(crate) fn read_active_keychain() -> Result<Option<String>, AppError> {
+    active_login().read()
 }
 
 fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
@@ -389,15 +422,6 @@ pub fn clear_desktop_user_scope_in(dir: &Path) -> Result<(), AppError> {
                 format!("The sign-in was saved to the keychain, but Antigravity Desktop's credential cache could not be cleared. Fix file access and retry switching: {error}"),
             ));
         }
-    }
-    Ok(())
-}
-
-/// 清理本机 Antigravity Desktop 的 `credential-user-scope` 缓存文件。
-#[allow(dead_code)]
-pub fn clear_desktop_user_scope() -> Result<(), AppError> {
-    if let Some(dir) = default_desktop_user_data_dir() {
-        clear_desktop_user_scope_in(&dir)?;
     }
     Ok(())
 }

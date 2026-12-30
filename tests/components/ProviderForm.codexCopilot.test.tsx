@@ -337,7 +337,9 @@ describe("Codex Copilot provider form", () => {
       ),
     );
     expect(onEditorBaseChange).toHaveBeenLastCalledWith(base, draft);
-    expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("providerForm.softValidation.saveAnyway"),
+    ).not.toBeInTheDocument();
   });
 
   it("projects each preset with its own identity instead of stale Copilot metadata", async () => {
@@ -653,7 +655,7 @@ requires_openai_auth = true`;
     });
 
     // 虚拟模型不在列表里：默认模型输入框出现，用户随时能从这里改回具体模型。
-    expect(screen.getByPlaceholderText("例如: gpt-5.6")).toHaveDisplayValue(
+    expect(screen.getByPlaceholderText("例如: gpt-6.2-sol")).toHaveDisplayValue(
       "copilot-fusion-auto",
     );
     // 「不在列表」提示不出现：能力标记会让发布目录带上虚拟项。
@@ -679,7 +681,7 @@ requires_openai_auth = true`;
       target: { value: "copilot-fusion-auto" },
     });
 
-    const defaultModelInput = screen.getByPlaceholderText("例如: gpt-5.6");
+    const defaultModelInput = screen.getByPlaceholderText("例如: gpt-6.2-sol");
     fireEvent.change(defaultModelInput, { target: { value: "gpt-5.5" } });
 
     fireEvent.click(screen.getByRole("button", { name: "save" }));
@@ -719,7 +721,7 @@ requires_openai_auth = true`;
     );
 
     // 刷新列表不能把默认模型自动改写成具体 slug——那会静默换掉用户的选择。
-    expect(screen.getByPlaceholderText("例如: gpt-5.6")).toHaveDisplayValue(
+    expect(screen.getByPlaceholderText("例如: gpt-6.2-sol")).toHaveDisplayValue(
       "copilot-fusion-auto",
     );
   });
@@ -754,7 +756,7 @@ requires_openai_auth = true`;
     );
 
     // 带标记的写法与干净 id 算同一个虚拟模型，同样不能被改写。
-    expect(screen.getByPlaceholderText("例如: gpt-5.6")).toHaveDisplayValue(
+    expect(screen.getByPlaceholderText("例如: gpt-6.2-sol")).toHaveDisplayValue(
       "copilot-fusion-auto[1M]",
     );
   });
@@ -793,7 +795,7 @@ requires_openai_auth = true`;
 
     // 旧版策略选择器已不存在；虚拟默认模型还原样显示，改回具体模型的入口保留。
     expect(screen.queryByRole("combobox", { name: "模型选择策略" })).toBeNull();
-    expect(screen.getByPlaceholderText("例如: gpt-5.6")).toHaveDisplayValue(
+    expect(screen.getByPlaceholderText("例如: gpt-6.2-sol")).toHaveDisplayValue(
       "copilot-fusion-auto",
     );
 

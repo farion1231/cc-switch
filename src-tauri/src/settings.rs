@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub stepcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            stepcode: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::StepCode => self.stepcode,
         }
     }
 }
@@ -519,7 +523,7 @@ pub struct UsageDisplaySettings {
 
 /// 界面支持的语言，顺序同设置页下拉。前端 `src/i18n/languages.ts` 的 `LANGUAGES`
 /// 由 `tray::tests::languages_match_shared_fixture` 生成的 `tests/config/languages.json` 比对。
-pub(crate) const LANGUAGES: &[&str] = &["zh", "zh-TW", "en", "de", "ja", "ko", "ru", "tr"];
+pub(crate) const LANGUAGES: &[&str] = &["zh", "zh-TW", "en", "de", "ja", "ko", "ru", "tr", "pt-BR"];
 
 /// 应用设置结构
 ///
@@ -577,6 +581,10 @@ pub struct AppSettings {
     /// 代理接管记账与启动费用回填（不读会话文件）不受此开关影响。
     #[serde(default = "default_session_auto_sync_enabled")]
     pub session_auto_sync_enabled: bool,
+    /// 记录 Grok Build Desktop 每轮的 token（默认开启）：往 `~/.cursor/hooks.json` 加一条
+    /// hook，见 [`crate::grok_desktop_usage`]。只经 [`set_grok_desktop_usage`] 写，前端全量保存不透传。
+    #[serde(default = "default_grok_desktop_usage")]
+    pub grok_desktop_usage: bool,
     /// 会话页搜索消息正文（默认关闭，开启后在本地建 `session-index.db` 索引）；关闭时删除索引
     #[serde(default = "default_session_content_search_enabled")]
     pub session_content_search_enabled: bool,
@@ -656,6 +664,11 @@ pub struct AppSettings {
     /// dialog still get the tour once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboarding_tour_seen: Option<bool>,
+    /// User has finished or skipped the tour since it started letting them choose apps and
+    /// features. Separate from `onboarding_tour_seen` so users who saw the earlier tour get
+    /// this one once too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_tour_seen: Option<bool>,
     /// User has confirmed the one-time "new layout" dialog shown to upgrading users
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_layout_notice_confirmed: Option<bool>,
@@ -679,6 +692,10 @@ pub struct AppSettings {
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 额度消耗节奏显示范围（`"all"` / `"tray"` / `"main"` / `"off"`，缺省为 `"all"`）。
+    /// 分别控制主界面（卡片、明细弹窗、授权中心）与托盘面板是否展示时间进度提示（#10674）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_pace_display: Option<String>,
     /// 官方账号额度只在手动刷新时查询（授权中心开关，#8990）：开着时界面不自动查，托盘
     /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -690,6 +707,30 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preferred_cli_paths: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub disabled_cli_paths: std::collections::BTreeMap<String, Vec<String>>,
+    /// Auth Center service section IDs explicitly hidden by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_auth_sections: Option<Vec<String>>,
+    /// Custom display order for Auth Center service sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_section_order: Option<Vec<String>>,
+    /// CC Switch 管理哪些应用（应用 ID 的名单）。没有这个字段＝全部管理，老用户升级后不变。
+    /// 写过名单后，不在名单里的应用界面不显示，后端也不读写它的客户端文件；以后新增的应用
+    /// 默认不在名单里，不会去碰用户没选过的客户端。判断一律经 [`crate::scope`]。
+    ///
+    /// 只经 [`set_app_managed`] 改：整份保存带来的是前端缓存里的旧值（`merge_settings_for_save`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_apps: Option<Vec<String>>,
+    /// 关掉的功能（[`crate::scope::Feature`] 的 ID）。黑名单：没有这个字段＝全部开着，以后新增的
+    /// 功能默认可见。关掉的功能入口从界面消失，后端不为它读写任何应用的文件。判断一律经
+    /// [`crate::scope::Feature`]。
+    ///
+    /// 只经 [`set_feature_enabled`] 改，理由同 `managed_apps`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_features: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -716,6 +757,8 @@ pub struct AppSettings {
     pub kimi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepcode_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
@@ -768,7 +811,7 @@ pub struct AppSettings {
     /// 当前 Antigravity CLI 供应商 ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_agy: Option<String>,
-    /// 当前 GitHub Copilot CLI 供应商 ID（卡片只用于打开终端，保持结构一致）
+    /// 当前 GitHub Copilot CLI 供应商 ID（官方登录卡用于打开终端，BYOK 模型卡以累加模式管理在 `~/.copilot/providers.json`，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_copilot: Option<String>,
     /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）
@@ -838,6 +881,10 @@ fn default_session_auto_sync_enabled() -> bool {
     true
 }
 
+fn default_grok_desktop_usage() -> bool {
+    true
+}
+
 fn default_session_content_search_enabled() -> bool {
     false
 }
@@ -861,6 +908,7 @@ impl Default for AppSettings {
             usage_dashboard_refresh_interval_ms: None,
             usage_display: None,
             session_auto_sync_enabled: true,
+            grok_desktop_usage: true,
             session_content_search_enabled: false,
             enable_failover_toggle: false,
             show_profile_switcher: false,
@@ -880,6 +928,7 @@ impl Default for AppSettings {
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             onboarding_tour_seen: None,
+            setup_tour_seen: None,
             new_layout_notice_confirmed: None,
             whats_new_seen_version: None,
             common_config_confirmed: None,
@@ -887,9 +936,16 @@ impl Default for AppSettings {
             qoder_edition: None,
             workbuddy_edition: None,
             quota_display: None,
+            quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            preferred_cli_paths: Default::default(),
+            disabled_cli_paths: Default::default(),
+            hidden_auth_sections: None,
+            auth_section_order: None,
+            managed_apps: None,
+            disabled_features: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -902,6 +958,7 @@ impl Default for AppSettings {
             mcode_config_dir: None,
             kimi_config_dir: None,
             omp_config_dir: None,
+            stepcode_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
             copilot_config_dir: None,
@@ -937,10 +994,141 @@ impl Default for AppSettings {
     }
 }
 
+/// 首启写下的 `(managedApps, disabledFeatures)`，`None`＝不写这个字段。
+pub(crate) type InitialSetupLists = (Option<Vec<String>>, Option<Vec<String>>);
+
 impl AppSettings {
+    /// 这个应用归不归 CC Switch 管。没有名单时全部都管。
+    pub fn manages(&self, app: &AppType) -> bool {
+        self.managed_apps
+            .as_ref()
+            .is_none_or(|apps| apps.iter().any(|id| id == app.as_str()))
+    }
+
+    /// 这项功能是不是关着。不认识的 ID（新版本写的）不影响别的功能。
+    pub fn feature_disabled(&self, feature: crate::scope::Feature) -> bool {
+        self.disabled_features
+            .as_ref()
+            .is_some_and(|ids| ids.iter().any(|id| id == feature.as_str()))
+    }
+
+    /// 打开或关掉一项功能之后的黑名单；没变化返回 `None`。名单按固定顺序排，不认识的 ID
+    /// 原样留在后面（降级再升级不丢），空了就整个字段去掉。
+    pub(crate) fn disabled_features_after(
+        &self,
+        feature: crate::scope::Feature,
+        enabled: bool,
+    ) -> Option<Option<Vec<String>>> {
+        use crate::scope::Feature;
+        if self.feature_disabled(feature) != enabled {
+            return None;
+        }
+        let mut next: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|candidate| {
+                if *candidate == feature {
+                    !enabled
+                } else {
+                    self.feature_disabled(*candidate)
+                }
+            })
+            .map(|candidate| candidate.as_str().to_string())
+            .collect();
+        let unknown = self.disabled_features.iter().flatten().filter(|id| {
+            !Feature::ALL
+                .iter()
+                .any(|feature| feature.as_str() == id.as_str())
+        });
+        next.extend(unknown.cloned());
+        Some((!next.is_empty()).then_some(next))
+    }
+
+    /// 启用或停用一个应用之后的名单，按默认顺序排好；没变化返回 `None`。
+    ///
+    /// 停用后必须还剩一个既启用、又没从侧栏隐藏的应用，否则侧栏是空的，界面无处可去。
+    pub(crate) fn managed_apps_after(
+        &self,
+        app: &AppType,
+        managed: bool,
+    ) -> Result<Option<Vec<String>>, AppError> {
+        if self.manages(app) == managed {
+            return Ok(None);
+        }
+        // 不看启用：这里在算新的启用名单
+        let next: Vec<AppType> = AppType::all()
+            .filter(|candidate| {
+                if candidate == app {
+                    managed
+                } else {
+                    self.manages(candidate)
+                }
+            })
+            .collect();
+        let visible = self.visible_apps.clone().unwrap_or_default();
+        if !managed && !next.iter().any(|candidate| visible.is_visible(candidate)) {
+            return Err(AppError::localized(
+                "apps.keep_one_enabled",
+                "至少要保留一个显示在侧栏的应用",
+                "Keep at least one app that is shown in the sidebar",
+            ));
+        }
+        Ok(Some(
+            next.iter().map(|app| app.as_str().to_string()).collect(),
+        ))
+    }
+
+    /// 这台设备还没走过首启：没看过教程（也没关过旧版欢迎框），也没动过应用、功能名单。
+    /// 启动时再加上「供应商表是空的」，就判定为全新安装，等用户在教程里选好再导入
+    /// （[`crate::scope::begin_initial_setup`]）。
+    pub fn awaits_initial_setup(&self) -> bool {
+        self.onboarding_tour_seen != Some(true)
+            && self.first_run_notice_confirmed != Some(true)
+            && self.managed_apps.is_none()
+            && self.disabled_features.is_none()
+    }
+
+    /// 首启选好的应用和关掉的功能，换算成两个名单字段（`managedApps`、`disabledFeatures`）。应用全选＝不写名单（和老用户一样，
+    /// 以后新增的应用默认启用）；一个都没选报错。
+    pub(crate) fn initial_setup_lists(
+        apps: Option<&[AppType]>,
+        disabled: &[crate::scope::Feature],
+    ) -> Result<InitialSetupLists, AppError> {
+        use crate::scope::Feature;
+        let managed = match apps {
+            None => None,
+            Some([]) => {
+                return Err(AppError::localized(
+                    "apps.choose_one",
+                    "至少要选一个应用",
+                    "Choose at least one app",
+                ))
+            }
+            Some(apps) => {
+                // 不看启用：这里在算新的启用名单
+                let picked: Vec<String> = AppType::all()
+                    .filter(|candidate| apps.contains(candidate))
+                    .map(|app| app.as_str().to_string())
+                    .collect();
+                // 不看启用：全选时不写名单，要和全部应用比
+                (picked.len() < AppType::all().count()).then_some(picked)
+            }
+        };
+        let disabled: Vec<String> = Feature::ALL
+            .into_iter()
+            .filter(|feature| disabled.contains(feature))
+            .map(|feature| feature.as_str().to_string())
+            .collect();
+        Ok((managed, (!disabled.is_empty()).then_some(disabled)))
+    }
+
     /// 额度百分比按「已用」写（默认按剩余）
     pub fn quota_shows_used(&self) -> bool {
         self.quota_display.as_deref() == Some("used")
+    }
+
+    /// 托盘面板是否显示额度消耗节奏（`"all"` 或 `"tray"`；默认显示）
+    pub fn tray_shows_quota_pace(&self) -> bool {
+        !matches!(self.quota_pace_display.as_deref(), Some("main" | "off"))
     }
 
     fn settings_path() -> Option<PathBuf> {
@@ -962,6 +1150,7 @@ impl AppSettings {
             &mut self.mcode_config_dir,
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
+            &mut self.stepcode_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
@@ -991,6 +1180,13 @@ impl AppSettings {
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| matches!(*s, "left" | "used"))
+            .map(|s| s.to_string());
+
+        self.quota_pace_display = self
+            .quota_pace_display
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| matches!(*s, "all" | "tray" | "main" | "off"))
             .map(|s| s.to_string());
 
         if let Some(sync) = &mut self.webdav_sync {
@@ -1259,11 +1455,46 @@ pub fn get_settings_for_frontend() -> AppSettings {
     settings
 }
 
-pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
+pub fn update_settings(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, false)
+}
+
+/// 设置页的保存和它的回滚用：整份快照可能是切换供应商之前取的，各应用的当前供应商一律保留现值。
+pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, true)
+}
+
+fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
+    target.current_provider_claude = latest.current_provider_claude.clone();
+    target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
+    target.current_provider_codex = latest.current_provider_codex.clone();
+    target.current_provider_gemini = latest.current_provider_gemini.clone();
+    target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_opencode = latest.current_provider_opencode.clone();
+    target.current_provider_openclaw = latest.current_provider_openclaw.clone();
+    target.current_provider_hermes = latest.current_provider_hermes.clone();
+    target.current_provider_agy = latest.current_provider_agy.clone();
+    target.current_provider_copilot = latest.current_provider_copilot.clone();
+    target.current_provider_zcode = latest.current_provider_zcode.clone();
+}
+
+fn update_settings_inner(
+    mut new_settings: AppSettings,
+    from_frontend: bool,
+) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
+    if from_frontend {
+        keep_current_providers(&mut new_settings, &guard);
+        // 启用名单和功能名单同理：只经 [`set_app_managed`] / [`set_feature_enabled`] 改，这期间也可能变了。
+        new_settings.managed_apps = guard.managed_apps.clone();
+        new_settings.disabled_features = guard.disabled_features.clone();
+    }
+    new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
+    new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;
     *guard = new_settings;
     Ok(())
@@ -1280,6 +1511,88 @@ where
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
+}
+
+pub(crate) fn cli_installation_policy(tool: &str) -> (Option<String>, Vec<String>) {
+    let settings = read_settings();
+    (
+        settings.preferred_cli_paths.get(tool).cloned(),
+        settings
+            .disabled_cli_paths
+            .get(tool)
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+pub(crate) fn matches_cli_installation(
+    saved: &str,
+    launcher: &std::path::Path,
+    real: Option<&std::path::Path>,
+) -> bool {
+    let saved = std::path::Path::new(saved);
+    saved == launcher
+        || real.is_some_and(|real| {
+            saved.is_absolute()
+                && (saved == real || saved.canonicalize().is_ok_and(|path| path == real))
+        })
+}
+
+pub(crate) fn clear_cli_preference_if_unchanged(
+    tool: &str,
+    expected: &str,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if settings
+            .preferred_cli_paths
+            .get(tool)
+            .is_some_and(|saved| saved == expected)
+        {
+            settings.preferred_cli_paths.remove(tool);
+        }
+    })
+}
+
+pub(crate) fn set_cli_installation_policy(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if let Some(path) = path {
+            let launcher = std::path::Path::new(&path);
+            let real = launcher
+                .is_absolute()
+                .then(|| launcher.canonicalize().ok())
+                .flatten();
+            let matches = |saved: &str| matches_cli_installation(saved, launcher, real.as_deref());
+            if enabled == Some(false) {
+                if settings
+                    .preferred_cli_paths
+                    .get(&tool)
+                    .is_some_and(|saved| matches(saved))
+                {
+                    settings.preferred_cli_paths.remove(&tool);
+                }
+                let disabled = settings.disabled_cli_paths.entry(tool).or_default();
+                if !disabled.iter().any(|saved| matches(saved)) {
+                    disabled.push(path);
+                }
+            } else {
+                if let Some(disabled) = settings.disabled_cli_paths.get_mut(&tool) {
+                    disabled.retain(|entry| !matches(entry));
+                    if disabled.is_empty() {
+                        settings.disabled_cli_paths.remove(&tool);
+                    }
+                }
+                if enabled.is_none() {
+                    settings.preferred_cli_paths.insert(tool, path);
+                }
+            }
+        } else {
+            settings.preferred_cli_paths.remove(&tool);
+        }
+    })
 }
 
 pub fn is_codex_third_party_history_provider_bucket_migrated() -> bool {
@@ -1393,12 +1706,81 @@ pub fn clear_codex_unify_migrate_existing() -> Result<(), AppError> {
     })
 }
 
+/// 这个应用归不归 CC Switch 管。门控点一律调 [`crate::scope::app_enabled`]，不要直接调这里。
+pub(crate) fn manages_app(app: &AppType) -> bool {
+    read_settings().manages(app)
+}
+
+/// 当前的启用名单；`None`＝全部启用。
+pub(crate) fn managed_apps() -> Option<Vec<String>> {
+    read_settings().managed_apps.clone()
+}
+
+/// 启用或停用一个应用。返回名单有没有变。读名单和写名单在同一把写锁里，并发的两次开关
+/// 不会互相冲掉。
+pub fn set_app_managed(app: &AppType, managed: bool) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_apps) = guard.managed_apps_after(app, managed)? else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.managed_apps = Some(next_apps);
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
+}
+
+/// 首启选好之后一次写下应用名单和功能名单（见 [`AppSettings::initial_setup_lists`]）。
+pub fn apply_initial_setup(
+    apps: Option<&[AppType]>,
+    disabled: &[crate::scope::Feature],
+) -> Result<(), AppError> {
+    let (managed_apps, disabled_features) = AppSettings::initial_setup_lists(apps, disabled)?;
+    let mut guard = write_settings();
+    let mut next = guard.clone();
+    next.managed_apps = managed_apps;
+    next.disabled_features = disabled_features;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(())
+}
+
+/// 这项功能是不是关着。门控点一律经 [`crate::scope::Feature`]，不要直接调这里。
+pub(crate) fn feature_disabled(feature: crate::scope::Feature) -> bool {
+    read_settings().feature_disabled(feature)
+}
+
+/// 打开或关掉一项功能。返回名单有没有变。
+pub fn set_feature_enabled(
+    feature: crate::scope::Feature,
+    enabled: bool,
+) -> Result<bool, AppError> {
+    let mut guard = write_settings();
+    let Some(next_features) = guard.disabled_features_after(feature, enabled) else {
+        return Ok(false);
+    };
+    let mut next = guard.clone();
+    next.disabled_features = next_features;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(true)
+}
+
 /// 记下当前是否处于轻量模式（见 [`AppSettings::lightweight_mode`]），值没变就不写盘。
 pub fn set_lightweight_mode(enabled: bool) -> Result<(), AppError> {
     if get_settings().lightweight_mode == enabled {
         return Ok(());
     }
     mutate_settings(|settings| settings.lightweight_mode = enabled)
+}
+
+/// 记下是否记录 Grok Build Desktop 的用量（见 [`AppSettings::grok_desktop_usage`]），值没变就不写盘。
+/// 只改设置；hook 由 [`crate::grok_desktop_usage::set_enabled`] 一起改。
+pub(crate) fn set_grok_desktop_usage(enabled: bool) -> Result<(), AppError> {
+    if get_settings().grok_desktop_usage == enabled {
+        return Ok(());
+    }
+    mutate_settings(|settings| settings.grok_desktop_usage = enabled)
 }
 
 /// 客户端地址（见 [`AppSettings::proxy_client_host`]），去掉首尾空白；没设或为空时是 `None`。
@@ -1454,6 +1836,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::StepCode => &settings.stepcode_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1555,7 +1938,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => None,
+        | AppType::Qoder
+        | AppType::StepCode => None,
     }
 }
 
@@ -1584,7 +1968,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => {}
+        | AppType::Qoder
+        | AppType::StepCode => {}
     })
 }
 
@@ -1722,6 +2107,30 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn installation_matches_alias_and_real_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("opencode");
+        let alias = directory.path().join("alias");
+        std::fs::write(&binary, []).unwrap();
+        std::os::unix::fs::symlink(&binary, &alias).unwrap();
+        let real = binary.canonicalize().unwrap();
+
+        assert!(matches_cli_installation(
+            alias.to_str().unwrap(),
+            &binary,
+            Some(&real)
+        ));
+        assert!(matches_cli_installation(
+            binary.to_str().unwrap(),
+            &alias,
+            Some(&real)
+        ));
+        assert!(!matches_cli_installation("bundled", &alias, Some(&real)));
+    }
+
     use crate::app_config::AppType;
 
     #[test]
@@ -1745,6 +2154,7 @@ mod tests {
             mcode_config_dir: Some("/custom/mcode".into()),
             kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
+            stepcode_config_dir: Some("/custom/stepcode".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
@@ -1792,6 +2202,7 @@ mod tests {
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
+            (AppType::StepCode, "stepcode"),
         ] {
             poison();
             assert_eq!(
@@ -1885,6 +2296,7 @@ mod tests {
             "mcodeConfigDir",
             "kimiConfigDir",
             "ompConfigDir",
+            "stepcodeConfigDir",
             "dshConfigDir",
             "agyConfigDir",
             "copilotConfigDir",
@@ -2036,6 +2448,41 @@ mod tests {
     }
 
     #[test]
+    fn auth_section_preferences_round_trip_as_camel_case() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "hiddenAuthSections": ["github_copilot", "xai_oauth"],
+            "authSectionOrder": ["codex_oauth", "claude_official", "future_section"]
+        }))
+        .expect("parse settings");
+        assert_eq!(
+            settings.hidden_auth_sections.as_deref(),
+            Some(&["github_copilot".to_string(), "xai_oauth".to_string()][..])
+        );
+        assert_eq!(
+            settings.auth_section_order.as_deref(),
+            Some(
+                &[
+                    "codex_oauth".to_string(),
+                    "claude_official".to_string(),
+                    "future_section".to_string()
+                ][..]
+            )
+        );
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(
+            value["hiddenAuthSections"],
+            serde_json::json!(["github_copilot", "xai_oauth"])
+        );
+        assert_eq!(
+            value["authSectionOrder"],
+            serde_json::json!(["codex_oauth", "claude_official", "future_section"])
+        );
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("hiddenAuthSections").is_none());
+        assert!(default.get("authSectionOrder").is_none());
+    }
+
+    #[test]
     fn visible_apps_old_settings_default_claude_desktop_visible() {
         let visible: VisibleApps = serde_json::from_value(serde_json::json!({
             "claude": true,
@@ -2048,6 +2495,202 @@ mod tests {
         .expect("visible apps");
 
         assert!(visible.is_visible(&AppType::ClaudeDesktop));
+    }
+
+    #[test]
+    fn disabled_features_is_a_blocklist_that_disappears_when_empty() {
+        use crate::scope::Feature;
+
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(Feature::ALL
+            .into_iter()
+            .all(|feature| !settings.feature_disabled(feature)));
+        assert!(serde_json::to_value(&settings)
+            .expect("serialize")
+            .get("disabledFeatures")
+            .is_none());
+        // 本来就开着：没变化
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, true), None);
+
+        // 按固定顺序排，和点的先后无关
+        let mut settings = settings;
+        for feature in [Feature::Usage, Feature::Mcp] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, false)
+                .expect("changed");
+        }
+        assert_eq!(
+            settings.disabled_features,
+            Some(vec!["mcp".to_string(), "usage".to_string()])
+        );
+        assert!(settings.feature_disabled(Feature::Mcp));
+        assert!(!settings.feature_disabled(Feature::Skills));
+        assert_eq!(settings.disabled_features_after(Feature::Mcp, false), None);
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert_eq!(
+            saved["disabledFeatures"],
+            serde_json::json!(["mcp", "usage"])
+        );
+
+        // 全部打开后字段整个去掉，settings.json 回到没用过这个功能的样子
+        for feature in [Feature::Mcp, Feature::Usage] {
+            settings.disabled_features = settings
+                .disabled_features_after(feature, true)
+                .expect("changed");
+        }
+        assert_eq!(settings.disabled_features, None);
+    }
+
+    #[test]
+    fn disabled_features_keeps_ids_this_version_does_not_know() {
+        use crate::scope::Feature;
+
+        // 新版本写的 ID：不影响已知功能，改名单时原样留着
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"disabledFeatures":["someday","skills"]}"#).expect("parse");
+        assert!(settings.feature_disabled(Feature::Skills));
+        assert!(!settings.feature_disabled(Feature::Mcp));
+        assert_eq!(
+            settings.disabled_features_after(Feature::Skills, true),
+            Some(Some(vec!["someday".to_string()]))
+        );
+        assert_eq!(
+            settings.disabled_features_after(Feature::Mcp, false),
+            Some(Some(vec![
+                "mcp".to_string(),
+                "skills".to_string(),
+                "someday".to_string()
+            ]))
+        );
+    }
+
+    #[test]
+    fn managed_apps_missing_means_every_app_is_managed() {
+        let settings: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(settings.managed_apps.is_none());
+        // 不看启用：逐个应用断言缺省值
+        assert!(AppType::all().all(|app| settings.manages(&app)));
+        // 没写过名单就不落盘：老用户的 settings.json 不多出字段
+        let saved = serde_json::to_value(&settings).expect("serialize");
+        assert!(saved.get("managedApps").is_none());
+    }
+
+    #[test]
+    fn only_untouched_devices_await_initial_setup() {
+        let fresh: AppSettings = serde_json::from_str("{}").expect("empty settings");
+        assert!(fresh.awaits_initial_setup());
+        for marked in [
+            r#"{"onboardingTourSeen":true}"#,
+            r#"{"firstRunNoticeConfirmed":true}"#,
+            r#"{"managedApps":["claude"]}"#,
+            r#"{"disabledFeatures":["mcp"]}"#,
+        ] {
+            let settings: AppSettings = serde_json::from_str(marked).expect("settings");
+            assert!(!settings.awaits_initial_setup(), "{marked}");
+        }
+    }
+
+    #[test]
+    fn initial_setup_lists_drop_fields_that_mean_everything() {
+        use crate::scope::Feature;
+        // 不看启用：全选
+        let all: Vec<AppType> = AppType::all().collect();
+        assert_eq!(
+            AppSettings::initial_setup_lists(Some(&all), &[]).expect("all"),
+            (None, None)
+        );
+        assert_eq!(
+            AppSettings::initial_setup_lists(None, &[]).expect("skip"),
+            (None, None)
+        );
+        // 名单按默认顺序，不按传进来的顺序
+        let (managed, disabled) = AppSettings::initial_setup_lists(
+            Some(&[AppType::Codex, AppType::Claude]),
+            &[Feature::Usage, Feature::Mcp],
+        )
+        .expect("subset");
+        assert_eq!(managed, Some(vec!["claude".into(), "codex".into()]));
+        assert_eq!(disabled, Some(vec!["mcp".into(), "usage".into()]));
+        assert!(AppSettings::initial_setup_lists(Some(&[]), &[]).is_err());
+    }
+
+    #[test]
+    fn managed_apps_list_only_manages_listed_apps() {
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"managedApps":["claude","codex","not-an-app"]}"#)
+                .expect("settings with list");
+        assert!(settings.manages(&AppType::Claude));
+        assert!(settings.manages(&AppType::Codex));
+        // 名单里没有的应用（包括以后新增的）不管
+        assert!(!settings.manages(&AppType::Gemini));
+        assert!(!settings.manages(&AppType::Qoder));
+    }
+
+    #[test]
+    fn disabling_an_app_materializes_the_list_in_default_order() {
+        let settings = AppSettings::default();
+        let next = settings
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .expect("list changes");
+        // 不看启用：对照默认顺序
+        let expected: Vec<String> = AppType::all()
+            .filter(|app| *app != AppType::Codex)
+            .map(|app| app.as_str().to_string())
+            .collect();
+        assert_eq!(next, expected);
+
+        // 状态没变就不写
+        assert!(settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("no-op")
+            .is_none());
+    }
+
+    #[test]
+    fn enabling_an_app_adds_it_back_in_default_order() {
+        let settings = AppSettings {
+            managed_apps: Some(vec!["gemini".into(), "claude".into()]),
+            ..AppSettings::default()
+        };
+        let next = settings
+            .managed_apps_after(&AppType::Codex, true)
+            .expect("can enable")
+            .expect("list changes");
+        assert_eq!(next, vec!["claude", "codex", "gemini"]);
+    }
+
+    #[test]
+    fn the_last_app_shown_in_the_sidebar_cannot_be_disabled() {
+        let only_claude = AppSettings {
+            managed_apps: Some(vec!["claude".into()]),
+            ..AppSettings::default()
+        };
+        let error = only_claude
+            .managed_apps_after(&AppType::Claude, false)
+            .expect_err("last app stays");
+        assert!(
+            matches!(error, AppError::Localized { key, .. } if key == "apps.keep_one_enabled"),
+            "{error}"
+        );
+
+        // 剩下的那个启用着、但从侧栏隐藏了，也不行：侧栏会是空的
+        let hidden_rest = AppSettings {
+            managed_apps: Some(vec!["claude".into(), "codex".into()]),
+            visible_apps: Some(VisibleApps {
+                codex: false,
+                ..VisibleApps::default()
+            }),
+            ..AppSettings::default()
+        };
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Claude, false)
+            .is_err());
+        // 停用那个隐藏着的没问题
+        assert!(hidden_rest
+            .managed_apps_after(&AppType::Codex, false)
+            .expect("can disable")
+            .is_some());
     }
 
     #[test]
@@ -2285,5 +2928,28 @@ mod tests {
         );
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "no temp or backup files left behind");
+    }
+
+    #[test]
+    fn quota_pace_display_controls_tray_and_normalizes_invalid_values() {
+        let mut settings = AppSettings::default();
+        assert!(settings.tray_shows_quota_pace());
+
+        for (mode, expected_tray) in [
+            ("all", true),
+            ("tray", true),
+            ("main", false),
+            ("off", false),
+        ] {
+            settings.quota_pace_display = Some(format!(" {mode} "));
+            settings.normalize_paths();
+            assert_eq!(settings.quota_pace_display.as_deref(), Some(mode));
+            assert_eq!(settings.tray_shows_quota_pace(), expected_tray);
+        }
+
+        settings.quota_pace_display = Some("invalid".to_string());
+        settings.normalize_paths();
+        assert!(settings.quota_pace_display.is_none());
+        assert!(settings.tray_shows_quota_pace());
     }
 }

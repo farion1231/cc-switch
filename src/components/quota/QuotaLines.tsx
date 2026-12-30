@@ -25,8 +25,14 @@ import {
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
 import { QuotaMeter } from "./QuotaMeter";
-import { QuotaPaceBadge } from "./QuotaPaceBadge";
-import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
+import { QuotaPaceSlot } from "./QuotaPaceBadge";
+import {
+  formatQuotaPaceHint,
+  quotaLinePace,
+  type QuotaPace,
+  type QuotaPaceStatus,
+} from "./quotaPace";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
 
 /** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
 export const TONE_TEXT: Record<QuotaTone, string> = {
@@ -71,6 +77,94 @@ export function TonedText({
   );
 }
 
+/**
+ * 额度列的几行排成一张表（档名 | 数值 | 后缀 | 徽标 | 倒计时）：整块靠右，档名左对齐、数值右对齐，
+ * 「81%」和「100%」个位对齐；每行用 `contents` 把格子直接交给这张表，空格子也要渲染，列才不错位。
+ * 徽标列写成 1fr：没有徽标的合并行（「每周 75% · 每月 60%」）跨到这一列，比上一行宽出来的部分只加在
+ * 徽标后面；写成 auto 会平摊到前几列，把档名、数值、徽标互相撑开。
+ */
+const ROWS_GRID =
+  "relative grid max-w-full grid-cols-[minmax(0,max-content)_auto_auto_1fr_auto] items-center text-start";
+
+/**
+ * 一行的文字格和徽标格：单档的百分比行以上色的数值（emphasis）为界拆成「档名 | 数值 | 后缀」三格（后缀如英文的 left）；
+ * 合并行（「每周 75% · Fable 5%」）、没有数值的行（「已用完」）和余额、积分等其他行不拆，一格占满三列，
+ * 这一行没有徽标时连徽标列一起占。
+ * 窄了先截档名，数值留着。
+ */
+function RowCells({
+  row,
+  pace,
+  paceStatuses,
+  mergedText,
+  className,
+}: {
+  row: QuotaLine[];
+  pace: QuotaPace | null;
+  /** 这一列各行徽标的状态（见 QuotaPaceSlot） */
+  paceStatuses: readonly QuotaPaceStatus[];
+  /** 合并行里每段写的字 */
+  mergedText: (line: QuotaLine) => string;
+  className?: string;
+}) {
+  const line = row[0];
+  // 只拆按档的百分比行；余额、积分到期这类上色的是金额 / 日期，拆开和百分比对不齐
+  const at =
+    row.length === 1 && line.tierName && line.emphasis?.includes("%")
+      ? line.text.lastIndexOf(line.emphasis)
+      : -1;
+  const paceCell = (
+    <span className="flex">
+      <QuotaPaceSlot
+        pace={pace}
+        columnStatuses={paceStatuses}
+        className="ms-1"
+      />
+    </span>
+  );
+  if (at < 0) {
+    return (
+      <>
+        <span
+          className={cn(
+            pace ? "col-span-3" : "col-span-4",
+            "min-w-0 truncate",
+            className,
+          )}
+        >
+          {row.length === 1 ? (
+            <TonedText text={line.text} line={line} />
+          ) : (
+            row.map((part, index) => (
+              <span key={part.key}>
+                {index > 0 && " · "}
+                <TonedText text={mergedText(part)} line={part} />
+              </span>
+            ))
+          )}
+        </span>
+        {pace && paceCell}
+      </>
+    );
+  }
+  // 原句的空格留在格子里：格子首尾的空白排版时会折叠掉，间距由 ps-1 给；
+  // 整行的 textContent 仍是原句，复制、读屏不会变成「剩余88%」
+  const label = line.text.slice(0, at);
+  const suffix = line.text.slice(at + line.emphasis!.length);
+  return (
+    <>
+      <span className={cn("min-w-0 truncate", className)}>{label}</span>
+      <span
+        className={cn("justify-self-end", label.trim() && "ps-1", className)}
+      >
+        <TonedText text={line.emphasis!} line={line} />
+      </span>
+      <span className={cn(suffix.trim() && "ps-1", className)}>{suffix}</span>
+      {paceCell}
+    </>
+  );
+}
+
 /** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
 export function useNow(active: boolean) {
   const isActive = Boolean(active);
@@ -94,16 +188,36 @@ export function useNow(active: boolean) {
   return isActive ? now : Date.now();
 }
 
-/** 一行里最早到点的那次重置（合并行几档各有各的，写最近的那个）；都没有或都过了为 null */
+/**
+ * 一行的重置倒计时：单档行写这一档的重置时间；合并行仅在整行只有一档按周期重置的额度
+ * （如「每周 75% · 重置 2 次」）时写它的重置时间，多档合并时留空，避免把前段的倒计时误读成后段的
+ */
 function rowCountdown(row: QuotaLine[], now: number) {
-  let earliest: string | null = null;
-  for (const line of row) {
-    if (!countdownStr(line.resetsAt, now)) continue;
-    if (!earliest || Date.parse(line.resetsAt!) < Date.parse(earliest)) {
-      earliest = line.resetsAt!;
-    }
+  if (row.length === 1) return countdownStr(row[0].resetsAt, now);
+  const active = row
+    .map((line) => countdownStr(line.resetsAt, now))
+    .filter((value): value is string => Boolean(value));
+  const tierCount = row.filter((line) => Boolean(line.tierName)).length;
+  if (active.length !== 1 || tierCount > 1) return null;
+  return active[0];
+}
+
+/** 一列里各单档行徽标的状态（去重、按行序）；不显示节奏时为空 */
+function columnPaceStatuses(
+  rows: QuotaLine[][],
+  showQuotaPace: boolean,
+  now: number,
+  queriedAt: number | null | undefined,
+): QuotaPaceStatus[] {
+  if (!showQuotaPace) return [];
+  const statuses: QuotaPaceStatus[] = [];
+  for (const row of rows) {
+    // 带明细的段在拆分布局里不画徽标（和 showPace 同口径）
+    if (row.length !== 1 || row[0].breakdown) continue;
+    const status = quotaLinePace(row[0], { now, queriedAt })?.status;
+    if (status && !statuses.includes(status)) statuses.push(status);
   }
-  return countdownStr(earliest, now);
+  return statuses;
 }
 
 /**
@@ -223,7 +337,7 @@ interface QuotaLinesProps {
   loading?: boolean;
   /** 返回 refetch() 的 Promise 时，点击后的 ✓ / ✗ 也认请求本身的成败 */
   onRefresh?: () => unknown;
-  /** 卡片上放不下的各档：整列做成一个下拉（Antigravity 四档，见 tierBreakdown） */
+  /** 卡片上放不下的各档：整列做成一个下拉（超过两档时，见 tierBreakdown） */
   breakdown?: QuotaBreakdown;
 }
 
@@ -242,6 +356,7 @@ export function QuotaLines({
   breakdown,
 }: QuotaLinesProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     Boolean(queriedAt) || lines.some((line) => hasLiveQuotaLine(line));
@@ -284,15 +399,36 @@ export function QuotaLines({
   }, [layoutKind]);
   if (rows.length === 0) return null;
 
+  // 只在下拉里列出的档也写进悬停说明，不点开也能看到
+  const shownTiers = new Set(resolvedLines.map((line) => line.tierName));
+  const hiddenItems = (breakdown?.items ?? []).filter(
+    (item) => item.paceLine && !shownTiers.has(item.paceLine.tierName),
+  );
   const title = [
     ...resolvedLines.map((line) =>
       [
         lineHint(t, line, now),
-        formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt })),
+        showQuotaPace
+          ? formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt }))
+          : null,
       ]
         .filter(Boolean)
         .join(" · "),
     ),
+    ...hiddenItems.map((item) => {
+      const reset = resetText(t, item, now);
+      return [
+        reset ? `${item.label} · ${reset}` : `${item.label} ${item.value}`,
+        showQuotaPace && item.paceLine
+          ? formatQuotaPaceHint(
+              t,
+              quotaLinePace(item.paceLine, { now, queriedAt }),
+            )
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }),
     queriedAt
       ? t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })
       : null,
@@ -304,44 +440,42 @@ export function QuotaLines({
   // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
   const showReset = rows.some((row) => rowCountdown(row, now));
   // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
-  const showPace = rows.some(
-    (row) =>
-      row.length === 1 &&
-      !row[0].breakdown &&
-      quotaLinePace(row[0], { now, queriedAt }) !== null,
-  );
+  const showPace =
+    showQuotaPace &&
+    rows.some(
+      (row) =>
+        row.length === 1 &&
+        !row[0].breakdown &&
+        quotaLinePace(row[0], { now, queriedAt }) !== null,
+    );
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
+  // 这一列各行徽标的状态：徽标格按其中最宽的那个定宽，没有徽标的行也留同宽空位，百分比竖着对齐
+  const paceStatuses = columnPaceStatuses(rows, showQuotaPace, now, queriedAt);
 
   const rowNodes = rows.map((row) => {
     const singlePace =
-      row.length === 1 ? quotaLinePace(row[0], { now, queriedAt }) : null;
+      showQuotaPace && row.length === 1
+        ? quotaLinePace(row[0], { now, queriedAt })
+        : null;
     return (
       <span
         key={row.map((line) => line.key).join("+")}
-        className="flex max-w-full items-center justify-end"
+        data-quota-row
+        className="contents"
       >
-        {row.length === 1 ? (
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="min-w-0 truncate text-fg-2">
-              <TonedText text={row[0].text} line={row[0]} />
-            </span>
-            <QuotaPaceBadge pace={singlePace} />
-          </span>
-        ) : (
-          <span className="min-w-0 truncate text-fg-2">
-            {row.map((line, index) => (
-              <span key={line.key}>
-                {index > 0 && " · "}
-                <TonedText text={line.short ?? line.text} line={line} />
-              </span>
-            ))}
-          </span>
-        )}
-        {resetSlot(row)}
+        <RowCells
+          row={row}
+          pace={singlePace}
+          paceStatuses={paceStatuses}
+          mergedText={(line) => line.short ?? line.text}
+          className="text-fg-2"
+        />
+        <span className="flex">{resetSlot(row)}</span>
       </span>
     );
   });
+  // 几行排成一张表：整块靠右，块里文字左对齐（多一位数的「100%」不再往左伸出），徽标、倒计时各占一列
 
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
@@ -355,7 +489,7 @@ export function QuotaLines({
   if (!onRefresh) {
     return (
       <span className={className} title={title}>
-        {rowNodes}
+        <span className={ROWS_GRID}>{rowNodes}</span>
       </span>
     );
   }
@@ -421,6 +555,7 @@ export function QuotaLines({
         className={className}
         title={title}
         icon={icon}
+        paceStatuses={paceStatuses}
         resetSlot={resetSlot}
         refreshProps={refreshProps}
       />
@@ -437,6 +572,7 @@ export function QuotaLines({
         className={className}
         title={title}
         icon={icon}
+        paceStatuses={paceStatuses}
         showReset={showReset}
         resetSlot={resetSlot}
         refreshProps={refreshProps}
@@ -444,8 +580,7 @@ export function QuotaLines({
     );
   }
 
-  // ↻ 放在第一行左边：列是右对齐的，它出现 / 消失只占左侧空白，文字不挪位置
-  const [firstRow, ...restRows] = rowNodes;
+  // ↻ 贴在表格左边、不占宽度：列是右对齐的，它出现 / 消失只占左侧空白，文字不挪位置
   return (
     <button
       type="button"
@@ -456,11 +591,12 @@ export function QuotaLines({
       title={title}
       {...refreshProps}
     >
-      <span className="flex max-w-full items-center justify-end gap-1">
-        {icon}
-        <span className="flex min-w-0 flex-col items-end">{firstRow}</span>
+      <span className={ROWS_GRID}>
+        <span className="absolute end-full top-0 me-1 flex h-[18px] items-center">
+          {icon}
+        </span>
+        {rowNodes}
       </span>
-      {restRows}
     </button>
   );
 }
@@ -487,6 +623,7 @@ function DropdownQuotaColumn({
   className,
   title,
   icon,
+  paceStatuses,
   resetSlot,
   refreshProps,
 }: {
@@ -498,10 +635,12 @@ function DropdownQuotaColumn({
   className: string;
   title: string;
   icon: ReactNode;
+  paceStatuses: readonly QuotaPaceStatus[];
   resetSlot: (row: QuotaLine[]) => ReactNode;
   refreshProps: RefreshProps;
 }) {
   const { t } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   return (
     <div
       className={cn(className, "flex-row items-start justify-end")}
@@ -527,33 +666,27 @@ function DropdownQuotaColumn({
           queriedAt={queriedAt}
           liveNow={liveNow}
           align="end"
-          className="flex min-w-0 flex-col items-end text-fg-2"
+          // 和 ROWS_GRID 同一张表，多一列放 ⌄
+          className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto_auto_1fr_auto_auto] items-center text-fg-2"
         >
           {rows.map((row, rowIndex) => {
             const singlePace =
-              row.length === 1
+              showQuotaPace && row.length === 1
                 ? quotaLinePace(row[0], { now, queriedAt })
                 : null;
             return (
               <span
                 key={row.map((line) => line.key).join("+")}
-                className="flex max-w-full items-center justify-end"
+                data-quota-row
+                className="contents"
               >
-                <span className="flex min-w-0 items-center gap-1">
-                  <span className="min-w-0 truncate">
-                    {row.map((line, index) => (
-                      <span key={line.key}>
-                        {index > 0 && " · "}
-                        <TonedText
-                          text={(row.length > 1 && line.short) || line.text}
-                          line={line}
-                        />
-                      </span>
-                    ))}
-                  </span>
-                  <QuotaPaceBadge pace={singlePace} />
-                </span>
-                {resetSlot(row)}
+                <RowCells
+                  row={row}
+                  pace={singlePace}
+                  paceStatuses={paceStatuses}
+                  mergedText={(line) => line.short || line.text}
+                />
+                <span className="flex">{resetSlot(row)}</span>
                 <span className="ms-0.5 flex w-3 shrink-0">
                   {rowIndex === 0 && <QuotaBreakdownChevron />}
                 </span>
@@ -580,6 +713,7 @@ function SplitQuotaColumn({
   className,
   title,
   icon,
+  paceStatuses,
   showReset,
   resetSlot,
   refreshProps,
@@ -591,11 +725,13 @@ function SplitQuotaColumn({
   className: string;
   title: string;
   icon: ReactNode;
+  paceStatuses: readonly QuotaPaceStatus[];
   showReset: boolean;
   resetSlot: (row: QuotaLine[]) => ReactNode;
   refreshProps: RefreshProps;
 }) {
   const { t } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const refreshText = rows
     .flat()
     .filter((line) => !line.breakdown)
@@ -675,7 +811,7 @@ function SplitQuotaColumn({
               const key = part.lines.map((line) => line.key).join("+");
               const text = part.lines.map(segmentText);
               const singlePace =
-                !merged && part.lines.length === 1
+                showQuotaPace && !merged && part.lines.length === 1
                   ? quotaLinePace(part.lines[0], { now, queriedAt })
                   : null;
               if (!mainPlaced) {
@@ -691,7 +827,10 @@ function SplitQuotaColumn({
                   >
                     {rowIndex === 0 && icon}
                     <span className="min-w-0 truncate">{text}</span>
-                    <QuotaPaceBadge pace={singlePace} />
+                    <QuotaPaceSlot
+                      pace={singlePace}
+                      columnStatuses={paceStatuses}
+                    />
                   </button>
                 );
               }
@@ -706,7 +845,10 @@ function SplitQuotaColumn({
                   onMouseLeave={refreshProps.onMouseLeave}
                 >
                   <span className="min-w-0 truncate">{text}</span>
-                  <QuotaPaceBadge pace={singlePace} />
+                  <QuotaPaceSlot
+                    pace={singlePace}
+                    columnStatuses={paceStatuses}
+                  />
                 </span>
               );
             })}
@@ -742,6 +884,7 @@ export function QuotaBars({
   className,
 }: QuotaBarsProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     Boolean(queriedAt) || rows.some(({ line }) => hasLiveQuotaLine(line));
@@ -789,7 +932,9 @@ export function QuotaBars({
       <div className="flex flex-col gap-1">
         {resolvedRows.map(({ label, line, note }) => {
           const width = barPercent(line);
-          const pace = quotaLinePace(line, { now, queriedAt });
+          const pace = showQuotaPace
+            ? quotaLinePace(line, { now, queriedAt })
+            : null;
           const paceHint = formatQuotaPaceHint(t, pace);
           const rowTitle =
             [line.detail, paceHint].filter(Boolean).join(" · ") || undefined;

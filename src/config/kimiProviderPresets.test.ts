@@ -121,6 +121,24 @@ describe("kimiProviderPresets", () => {
     }
   });
 
+  it("offers K3.2 Flash with the effort levels each Kimi endpoint accepts", () => {
+    for (const preset of ["Kimi", "Kimi Global"]) {
+      expect(model(preset, "kimi-k3.2-flash")).toMatchObject({
+        max_context_size: 1048576,
+        support_efforts: ["low", "medium", "high", "xhigh", "max"],
+      });
+    }
+    for (const preset of ["Kimi For Coding", "Kimi For Coding Global"]) {
+      const flash = model(preset, "k3.2-flash");
+      expect(flash).toMatchObject({
+        max_context_size: 1048576,
+        support_efforts: ["low", "high", "max"],
+        default_effort: "high",
+      });
+      expect(flash.capabilities).toContain("always_thinking");
+    }
+  });
+
   it("uses cloud providers' real protocols and excludes Bedrock's unsupported signing protocol", () => {
     for (const name of [
       "Ollama Cloud",

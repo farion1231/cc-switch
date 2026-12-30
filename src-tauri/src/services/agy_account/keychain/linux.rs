@@ -20,11 +20,11 @@ pub(super) const WSL_UNIFIED_SESSION_FLAG_FILENAME: &str =
     "antigravity-oauth-token-unified-session";
 
 // 原子写会跟随软链接，删除却会移除链接本身，统一只接受普通文件。
-pub(super) fn validate_regular_file(path: &Path) -> Result<(), AppError> {
+pub(super) fn regular_file_exists(path: &Path) -> Result<bool, AppError> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(meta) if meta.is_file() => Ok(true),
         Ok(_) => Err(AppError::io(path, ErrorKind::InvalidInput.into())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(AppError::io(path, e)),
     }
 }
@@ -50,7 +50,9 @@ impl WslToken {
 impl AgyLoginStore for WslToken {
     fn read(&self) -> Result<Option<String>, AppError> {
         let path = self.path();
-        validate_regular_file(&path)?;
+        if !regular_file_exists(&path)? {
+            return Ok(None);
+        }
         match fs::read_to_string(&path) {
             Ok(raw) => Ok((!raw.trim().is_empty()).then_some(raw)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -60,13 +62,13 @@ impl AgyLoginStore for WslToken {
 
     fn write(&self, value: &str) -> Result<(), AppError> {
         let path = self.path();
-        validate_regular_file(&path)?;
+        regular_file_exists(&path)?;
         crate::config::write_text_file_private(&path, value)
     }
 
     fn delete(&self) -> Result<(), AppError> {
         let path = self.path();
-        validate_regular_file(&path)?;
+        regular_file_exists(&path)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -414,6 +416,7 @@ mod tests {
         )
         .unwrap();
         assert!(login.read().is_err());
+        assert!(login.has_unified_session_for_quota().is_err());
         assert!(login.write_credential(&unified_cred).is_err());
         assert!(login.delete().is_err());
     }

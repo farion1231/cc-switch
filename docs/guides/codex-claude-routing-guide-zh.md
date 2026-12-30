@@ -27,18 +27,18 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 - 已安装 Codex CLI，并至少运行过一次，让 `~/.codex/` 目录结构存在。
 - 一个能访问 Anthropic Messages 协议端点（`/v1/messages`）的 API Key——来自某个 Claude 系中转网关，或企业内部的 Claude 网关；端点地址和认证方式以网关文档为准。注意：部分供应商会限制其 Claude API 只能在 Claude Code 中使用，这类 Key 走 Codex 可能会报错，拿不准就先咨询供应商。
 
-Codex 页签目前没有 Anthropic 内置预设，下面走「自定义配置」路径，全程也就四五个字段。
+Codex 页面目前没有 Anthropic 内置预设，下面走「自定义配置」路径，全程也就四五个字段。
 
 ## 第一步：添加 Codex 供应商
 
-打开 CC Switch，切到顶部的 `Codex` 标签，点击右上角的加号添加供应商，保持默认的 `自定义配置`，然后填写：
+打开 CC Switch，在左侧栏选择 `Codex`，点击右上角的加号添加供应商，保持默认的 `自定义配置`，然后填写：
 
 - **供应商名称**：随意，例如 `Claude Gateway`。
 - **API Key**：你的网关 Key。真实 Key 只保存在 CC Switch 里，由本地路由转发时注入，不会进入 Codex 的 live 配置。
 - **API 请求地址**：填网关服务根地址即可，例如 `https://claude-gateway.example.com`。带不带 `/v1` 都能被正确处理，路由会自动把请求打到 `/v1/messages`；不要自己拼 `/v1/messages`（如果网关文档给的就是完整 messages URL，打开旁边的 `完整 URL` 开关原样粘贴也可以）。地址栏下方那句「兼容 OpenAI Response 格式」的黄色提示是为 Responses 直连场景写的通用文案，选 Anthropic 格式时按本文填写即可。
 - **默认模型**：填网关认识的 Claude 模型 id，例如 `claude-sonnet-5`，以网关文档给出的模型名为准。
 
-然后展开 `高级选项`，把 `上游格式` 从默认的 `Responses（原生）` 改成 **`Anthropic Messages（需开启路由）`**。
+然后展开 `高级选项`，把 `上游格式` 从默认的 `Responses（原生）` 改成 **`Anthropic Messages（需转换）`**。
 
 ![Claude 网关的 Codex 供应商表单](../images/codex-claude-routing/02-claude-codex-provider-form.png)
 
@@ -50,40 +50,37 @@ Codex 页签目前没有 Anthropic 内置预设，下面走「自定义配置」
   - `ANTHROPIC_AUTH_TOKEN（Authorization）`：发 `Authorization: Bearer <key>`，是默认值，多数 Claude 系中转网关用这种。
   - `ANTHROPIC_API_KEY（x-api-key）`：发 `x-api-key: <key>`，部分沿用 Anthropic 原生请求头约定的网关要求这种。选错通常表现为 401 / 403。
 - **模拟 Claude Code 客户端**：默认关闭。仅当网关或其上游限制「只能通过 Claude Code 使用」时才打开，开启后会伪装 User-Agent、`anthropic-beta`、`x-app` 请求头，并在系统提示首行注入 Claude Code 身份。普通网关不需要开；开启后仍被拒的处理见「常见问题」。
-- **最大输出 tokens**：Anthropic 协议的 `max_tokens` 是必填项，而 Codex 请求未携带输出上限时，路由按保守的 8192 兜底，长回答或深度思考可能被截断（表现为回复不完整、`stop_reason=max_tokens`）。遇到截断就在这里按模型真实上限调高，但不要超过——超了上游会直接 400。
+- **最大输出 Token**：Anthropic 协议的 `max_tokens` 是必填项，而 Codex 请求未携带输出上限时，路由默认按 32000 发出（思考也算在内），很长的回答仍可能被截断（表现为回复不完整、`stop_reason=max_tokens`）。遇到截断就在这里按模型真实上限调高，但不要超过——超了上游会直接 400。网关上限低于 32000 时也会报 400，同样在这里填它支持的值。
 
-同区的 `模型映射` 是可选项：把 `claude-opus-4-8`、`claude-sonnet-5`、`claude-haiku-4-5-20251001` 这类模型 id（以你上游认识的名字为准）逐行加进去，CC Switch 会生成模型目录让 Codex 的 `/model` 菜单能列出它们；不填也能用，Codex 会直接请求默认模型。
+表单里的「模型列表」是可选项：把 `claude-opus-4-8`、`claude-sonnet-5`、`claude-haiku-4-5-20251001` 这类模型 id（以你上游认识的名字为准）逐行加进去，CC Switch 会生成模型目录让 Codex 的 `/model` 菜单能列出它们；不填也能用，Codex 会直接请求默认模型。
 
 保存供应商后，卡片上会出现 `需要路由` 标记——这类供应商必须在本地路由运行时才能正常工作。
 
-## 第二步：开启本地路由并接管 Codex
+## 第二步：让 Codex 进入本地路由模式
 
-进入设置里的 `路由` 页面，展开 `本地路由`，完成两个开关：
-
-1. 打开 `路由总开关`，启动本地服务（首次开启会弹出一个说明确认框）。默认地址是 `127.0.0.1:15721`。
-2. 在 `路由启用` 中打开 `Codex`。如果只想让 Codex 走路由，可以保持 Claude、Gemini 关闭。
+在左侧栏的 `Codex` 应用页顶部切到 `路由` 标签（只是查看，不会改配置），点击 **`开始路由`** 并确认即可让 Codex 经由本地路由转发。本地路由服务尚未运行时会自动启动，默认监听地址是 `127.0.0.1:15721`；服务参数和启停可在 `设置 → 本地路由` 查看或调整。也可以在直连模式下直接切换到带 `需要路由` 标记的供应商，并在确认框里选择开启路由并使用它。
 
 ![本地路由页面中启用 Codex 接管](../images/codex-claude-routing/04-local-route-codex-takeover.png)
 
-接管后，CC Switch 会把 Codex 的 live 配置指向本机路由（`base_url = http://127.0.0.1:15721/v1`），`auth.json` 里只有占位符。真实 Claude Key 仍保存在 CC Switch 的供应商配置里，由本地路由在转发时按你选的认证字段注入。
+进入路由模式后，CC Switch 只会改写 `~/.codex/config.toml` 将请求指向本机路由（`http://127.0.0.1:15721/v1`），**不会用占位符覆盖 `~/.codex/auth.json`**，原 `auth.json` 中的官方登录（如有）会被完整保留。真实 Claude Key 仍保存在 CC Switch 的供应商配置里，由本地路由在转发时按你选的认证字段注入。
 
 ## 第三步：切换供应商并重启 Codex
 
-回到 Codex 供应商列表，点击 Claude 供应商的 `启用`。如果路由没有在运行，CC Switch 会提示「此供应商使用 Anthropic Messages 接口格式，需要路由服务才能正常使用，请先启动路由」——回到第二步打开即可。
+在 `Codex` 页面确认已处于 `路由` 模式后，点击 Claude 供应商卡片上的 **`路由到此`**（若服务未运行，页面会提示启动服务或回到直连）。
 
 切换后建议重启当前 Codex 终端会话：`config.toml` 和模型目录是 Codex 进程启动时读取的，运行中的进程不保证热加载。
 
 进入 Codex 后可以逐级验证：
 
-- 配置了模型映射的话，用 `/model` 查看 Claude 模型是否已出现在菜单里；没配映射时 Codex 直接用默认模型。
-- 发一个小问题，观察设置 → 路由页面的「当前 Provider」从「等待首次请求」变成你的 Claude 供应商、「总请求数」开始增长。
-- 用量看板里，这些请求的模型名会如实显示为 `claude-*`，可按供应商筛选核对 token 用量。
+- 配置了模型列表的话，用 `/model` 查看 Claude 模型是否已出现在菜单里；没配时 Codex 直接用默认模型。
+- 发一个小问题，观察 `设置 → 本地路由` 的服务状态中请求计数开始增长，或在左侧栏的 `用量统计` 页查看经过本地路由的请求记录。
+- 用量统计里，这些请求的模型名会如实显示为 `claude-*`，可按供应商筛选核对 token 用量。
 
 ## 能力边界与已知限制
 
 - **提示缓存自动生效**：转换桥会按 Anthropic 标准注入 5 分钟提示缓存标记（系统提示、工具定义与对话历史），长对话不会每轮全价重发，无需任何配置。
 - **推理与工具无损**：extended thinking 内容跨桥往返保留，多轮工具调用、图片与 PDF 输入都被完整转换。
-- **支持 `[1m]` 长上下文标记**：默认模型或模型映射里的模型 id 以 `[1m]` 结尾（如 `claude-sonnet-5[1m]`）时，路由会剥掉标记并自动补发对应的 1M 上下文 beta 头，前提是网关支持该能力。
+- **支持 `[1m]` 长上下文标记**：默认模型或模型列表里的模型 id 以 `[1m]` 结尾（如 `claude-sonnet-5[1m]`）时，路由会剥掉标记并自动补发对应的 1M 上下文 beta 头，前提是网关支持该能力。
 - **联网搜索不可用**：Anthropic 上游模式下 Codex 的内置 `web_search` 会被主动禁用——转换层无法把它翻译给 Anthropic 端点，禁用是为了不给模型呈现一个必然失败的工具。
 - **截断如实上报**：上游停在输出上限或流被掐断时，Codex 会看到「未完成」而不是被伪装的成功，方便你察觉并调高最大输出 tokens。
 
@@ -103,11 +100,11 @@ Codex 页签目前没有 Anthropic 内置预设，下面走「自定义配置」
 
 **回复经常中途截断**
 
-这是默认 8192 输出上限的表现。在供应商表单高级选项的 `最大输出 tokens` 里调高（不要超过模型/网关真实上限），保存后重试。
+这是默认 32000 输出上限的表现。在供应商表单高级选项的 `最大输出 Token` 里调高（不要超过模型/网关真实上限），保存后重试。
 
 **`/model` 看不到 Claude 模型**
 
-确认模型映射里已添加条目，保存供应商后重启 Codex——模型目录不会被运行中的进程热加载。默认模型不在映射里时菜单不会列出它，但直接请求仍然有效。
+确认模型列表里已添加条目，保存供应商后重启 Codex——模型目录不会被运行中的进程热加载。默认模型不在列表里时菜单不会列出它，但直接请求仍然有效。
 
 **联网搜索用不了**
 
@@ -123,7 +120,7 @@ Codex 页签目前没有 Anthropic 内置预设，下面走「自定义配置」
 
 ## 参考链接
 
-- [CC Switch 用户手册：代理服务](../user-manual/zh/4-proxy/4.1-service.md)
+- [CC Switch 用户手册：本地路由服务](../user-manual/zh/4-proxy/4.1-service.md)
 - [CC Switch 用户手册：应用路由](../user-manual/zh/4-proxy/4.2-routing.md)
 - [CC Switch v3.17.0 发布说明](../release-notes/v3.17.0-zh.md)
 - 功能来自社区贡献 [#5071](https://github.com/farion1231/cc-switch/pull/5071)，感谢 @yeeyzy

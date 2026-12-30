@@ -33,6 +33,11 @@ import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query";
 import {
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewListed,
+} from "@/config/features";
+import {
   fmtInt,
   formatHitRatePercent,
   formatTokensCompact,
@@ -57,6 +62,8 @@ interface SidebarProps {
   activeApp: AppId;
   view: View;
   visibleApps: VisibleApps;
+  /** 首次运行还在选功能：按还没保存的勾选显示；不传就按设置里的 */
+  previewDisabledFeatures?: string[];
   settingsSection: SettingsSection;
   onSelectApp: (app: AppId) => void;
   onSelectPage: (page: GlobalPage | "settings") => void;
@@ -69,7 +76,7 @@ interface SidebarProps {
 type DirectoryProps = SidebarProps & { collapsed: boolean };
 
 /**
- * 主导航（v7）：顶条 44 → 应用列表（唯一滚动的区域）→ 全局 6 项（贴底）→ 底栏「应用 · 设置」。
+ * 主导航（v7）：顶条 44 → 应用列表（唯一滚动的区域）→ 全局 7 项（贴底）→ 底栏「应用 · 设置」。
  * 进入设置后整条侧栏换成设置目录。收起时按界面密度收成紧凑 / 舒适图标轨（见 useSidebarCollapsed）；
  * 展开 / 收起时宽度一步到位，边缘的滑动由盖板的 transform 动画画出（见 useSidebarCollapsed），文字不换行、被裁掉而不是挤成两行。
  * 收起时各行只剩图标，名字由 HoverTip 从右侧报；展开时文字可见，不再挂提示。
@@ -214,6 +221,7 @@ function MainDirectory({
   activeApp,
   view,
   visibleApps,
+  previewDisabledFeatures,
   onSelectApp,
   onSelectPage,
   appsUpdateAvailable = false,
@@ -229,7 +237,7 @@ function MainDirectory({
     todayRequests,
     todayHitRate,
     authNeedsAttention,
-  } = useSidebarStatus();
+  } = useSidebarStatus({ usage: isFeatureEnabled(settings, "usage") });
   const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
   const apps = orderedApps.filter((app) => visibleApps[app]);
@@ -266,7 +274,7 @@ function MainDirectory({
       : undefined;
   const todayTrailing = todayValues.length > 1 ? todayValues : todayText;
 
-  const globals: {
+  const allGlobals: {
     page: GlobalPage;
     label: string;
     icon: IconComponent;
@@ -293,6 +301,18 @@ function MainDirectory({
       trailingLabel: todayText,
     },
   ];
+  // 关掉的功能（设置 → 通用）不出现在侧栏。授权中心关着时，有账号要重新登录、或者正从别处
+  // 跳到了这一页，入口仍然出现
+  const globals = allGlobals.filter(
+    (item) =>
+      isViewListed(
+        previewDisabledFeatures
+          ? { disabledFeatures: previewDisabledFeatures }
+          : settings,
+        item.page,
+      ) ||
+      (item.page === "auth" && (authNeedsAttention || view === "auth")),
+  );
 
   const isGlobalSelected = (page: GlobalPage) =>
     view === page || (page === "skills" && view === "skillsDiscovery");
@@ -722,6 +742,7 @@ function SettingsDirectory({
 }: DirectoryProps) {
   const { t } = useTranslation();
   const { hasUpdate } = useUpdate();
+  const { data: settings } = useSettingsQuery();
   const { data: version } = useQuery({
     queryKey: ["app-version"],
     queryFn: () => getVersion(),
@@ -758,7 +779,9 @@ function SettingsDirectory({
         aria-label={t("nav.settings")}
         className={cn("flex min-h-0 flex-1 flex-col", collapsed && "mt-2")}
       >
-        {SETTINGS_ITEMS.map(({ section, icon }) => (
+        {SETTINGS_ITEMS.filter(({ section }) =>
+          isSettingsSectionListed(settings, section),
+        ).map(({ section, icon }) => (
           <NavItem
             key={section}
             collapsed={collapsed}

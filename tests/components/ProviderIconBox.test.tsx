@@ -29,6 +29,31 @@ describe("ProviderIconBox", () => {
     expect(img.className).toContain("object-contain");
   });
 
+  it("renders the black StepFun mark in the text color, ignoring a saved brand color", () => {
+    const { container } = render(
+      <ProviderIconBox icon="stepfun" name="StepFun" color="#16D6D2" />,
+    );
+    const icon = container.querySelector('[title="StepFun"]') as HTMLElement;
+
+    expect(icon.style.color).toBe("");
+    expect(icon.querySelector("path")?.getAttribute("fill")).toBe(
+      "currentColor",
+    );
+  });
+
+  it("keeps the Kimi K in the text color and its dot blue, ignoring a saved brand color", () => {
+    const { container } = render(
+      <ProviderIconBox icon="kimi" name="Kimi" color="#6366F1" />,
+    );
+    const icon = container.querySelector('[title="Kimi"]') as HTMLElement;
+    const fills = [...icon.querySelectorAll("path")].map((path) =>
+      path.getAttribute("fill"),
+    );
+
+    expect(icon.style.color).toBe("");
+    expect(fills.sort()).toEqual(["#1783FF", "currentColor"]);
+  });
+
   it("only marks icons that exist in the icon index", () => {
     const tiles = Object.keys(iconMetadata).filter(isTileIcon);
 

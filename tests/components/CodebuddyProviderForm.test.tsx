@@ -18,6 +18,7 @@ import { fetchModelsForConfig } from "@/lib/api/model-fetch";
 import { server } from "../msw/server";
 import { setProviders } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
@@ -148,18 +149,32 @@ describe("CodebuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText("provider.name"), {
       target: { value: "New" },
     });
-    fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-      target: { value: "not a url" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+      {
+        target: { value: "not a url" },
+      },
+    );
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "new-model" },
     });
-    expect(save).toBeDisabled();
-    expect(screen.getByText("codebuddy.urlInvalid")).toBeInTheDocument();
+    // 地址格式不对，输入当下就提示
+    expect(
+      screen.getByText("providerForm.validation.urlInvalid"),
+    ).toBeInTheDocument();
+    await expectSaveBlocked(
+      save,
+      submit,
+      "codebuddy-url",
+      "providerForm.validation.urlInvalid",
+    );
 
-    fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-      target: { value: "https://api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+      {
+        target: { value: "https://api.example.com/v1/chat/completions" },
+      },
+    );
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "taken" },
     });
@@ -168,12 +183,11 @@ describe("CodebuddyProviderForm", () => {
         screen.getByText("codebuddy.modelIdDuplicate"),
       ).toBeInTheDocument(),
     );
-    expect(save).toBeDisabled();
+    await expectSaveBlocked(save, submit, "codebuddy-model-id");
 
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "new-model" },
     });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const values = submit.mock.calls[0][0];
@@ -197,9 +211,12 @@ describe("CodebuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-      target: { value: "https://api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+      {
+        target: { value: "https://api.example.com/v1/chat/completions" },
+      },
+    );
     fireEvent.change(screen.getByLabelText("API Key"), {
       target: { value: "local-test-key" },
     });
@@ -226,9 +243,12 @@ describe("CodebuddyProviderForm", () => {
         />,
       );
     const fillEndpoint = (url: string, key = "local-test-key") => {
-      fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-        target: { value: url },
-      });
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+        {
+          target: { value: url },
+        },
+      );
       fireEvent.change(screen.getByLabelText("API Key"), {
         target: { value: key },
       });
@@ -249,9 +269,12 @@ describe("CodebuddyProviderForm", () => {
       fetchModels();
       expect(await screen.findByRole("button", { name: "Select model" }));
 
-      fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-        target: { value: "https://other.example.com/v1/chat/completions" },
-      });
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+        {
+          target: { value: "https://other.example.com/v1/chat/completions" },
+        },
+      );
       await waitFor(() => expect(modelPicker()).not.toBeInTheDocument());
 
       fetchModels();
@@ -285,9 +308,12 @@ describe("CodebuddyProviderForm", () => {
       fetchModels();
       await waitFor(() => expect(fetchModelsForConfig).toHaveBeenCalled());
 
-      fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-        target: { value: "https://other.example.com/v1/chat/completions" },
-      });
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+        {
+          target: { value: "https://other.example.com/v1/chat/completions" },
+        },
+      );
       resolve([{ id: "stale-model", ownedBy: null }]);
       await new Promise((done) => setTimeout(done, 0));
       expect(modelPicker()).not.toBeInTheDocument();
@@ -328,9 +354,12 @@ describe("CodebuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    fireEvent.change(screen.getByLabelText("providerForm.apiEndpoint"), {
-      target: { value: "https://api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "providerForm.apiEndpoint" }),
+      {
+        target: { value: "https://api.example.com/v1/chat/completions" },
+      },
+    );
     fireEvent.change(screen.getByLabelText("API Key"), {
       target: { value: "local-test-key" },
     });
@@ -395,10 +424,15 @@ describe("CodebuddyProviderForm", () => {
       screen.queryByLabelText("opencode.npmPackage"),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByText("codebuddy.urlHint")).toBeInTheDocument();
     expect(
-      (screen.getByLabelText("provider.configJson") as HTMLTextAreaElement)
-        .value,
+      screen.getByRole("button", { name: "providerForm.apiEndpoint" }),
+    ).toHaveAccessibleDescription("codebuddy.urlHint");
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "provider.configJson",
+        }) as HTMLTextAreaElement
+      ).value,
     ).toContain('"api": "openai-responses"');
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
