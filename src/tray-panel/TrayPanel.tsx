@@ -228,7 +228,7 @@ function formatTrayPaceHint(
     .replace("{diff}", String(Math.abs(pace.deltaPercent)));
 }
 
-/** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
+/** 单行余额（含 0 / 欠费）收进标题行右侧纵向居中展示，省去一整行高度。 */
 function singleInlineBalance(quota: PanelQuota | null) {
   if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
   if (quota.lines.length !== 1) return null;
@@ -254,15 +254,17 @@ function ResetCreditsBadge({
   );
 }
 
-/** 只给数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
+/** 只给未预警时的数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
 function EmphasizedText({
   text,
   emphasis,
+  warn = false,
 }: {
   text: string;
   emphasis: string | null;
+  warn?: boolean;
 }) {
-  const at = emphasis ? text.lastIndexOf(emphasis) : -1;
+  const at = !warn && emphasis ? text.lastIndexOf(emphasis) : -1;
   if (!emphasis || at < 0) return <>{text}</>;
   return (
     <>
@@ -445,7 +447,11 @@ function QuotaBlock({
                 line.warn ? "text-amber-500" : "text-muted-foreground",
               )}
             >
-              <EmphasizedText text={line.text} emphasis={line.emphasis} />
+              <EmphasizedText
+                text={line.text}
+                emphasis={line.emphasis}
+                warn={line.warn}
+              />
             </span>
             {line.left == null ? (
               <span />
@@ -590,7 +596,12 @@ function AppRow({
         {balanceLine && (
           <span
             title={balanceLine.text}
-            className="whitespace-nowrap text-[12px] font-medium tabular-nums text-green-600 dark:text-green-400"
+            className={cn(
+              "whitespace-nowrap text-[12px] font-medium tabular-nums",
+              balanceLine.warn
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-green-600 dark:text-green-400",
+            )}
           >
             {balanceLine.emphasis}
           </span>
@@ -715,7 +726,12 @@ function SubRow({
           {balanceLine && (
             <span
               title={balanceLine.text}
-              className="whitespace-nowrap text-[11.5px] font-medium tabular-nums text-green-600 dark:text-green-400"
+              className={cn(
+                "whitespace-nowrap text-[11.5px] font-medium tabular-nums",
+                balanceLine.warn
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-green-600 dark:text-green-400",
+              )}
             >
               {balanceLine.emphasis}
             </span>
@@ -891,7 +907,10 @@ export function TrayPanel() {
     [nativePlacement, coordinateScale],
   );
   const [state, setState] = useState<TrayPanelState | null>(null);
-  const [tab, setTab] = useState<Tab>(readTab);
+  const [storedTab, setTab] = useState<Tab>(readTab);
+  // 用量统计功能关着（设置 → 通用）：没有「用量」页，标签条也不用显示
+  const usageTabOn = state?.usageEnabled !== false;
+  const tab: Tab = usageTabOn ? storedTab : "config";
   const [openApp, setOpenApp] = useState<string | null>(null);
   /** 子面板是从另一个应用换过来的（不是刚展开）：内容做一次很短的淡入 */
   const [swapped, setSwapped] = useState(false);
@@ -1430,7 +1449,10 @@ export function TrayPanel() {
           </button>
         </div>
 
-        <div data-other-item className="shrink-0 px-3 pb-2">
+        <div
+          data-other-item
+          className={cn("shrink-0 px-3 pb-2", !usageTabOn && "hidden")}
+        >
           <div
             role="tablist"
             className="flex rounded-lg bg-black/[0.06] p-0.5 dark:bg-white/[0.08]"

@@ -400,7 +400,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
               <p className="text-xs text-fg-2">
                 {t("codexOauth.fastModeDescription", {
                   defaultValue:
-                    'Send service_tier="priority" for lower latency. Turn it off if the ChatGPT Codex backend rejects the parameter.',
+                    "Lower latency, but it uses up your ChatGPT quota faster.",
                 })}
               </p>
             </div>

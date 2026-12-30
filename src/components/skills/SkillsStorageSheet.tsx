@@ -16,6 +16,7 @@ import { shortenHomePath } from "@/components/sessions/utils";
 import { skillsApi } from "@/lib/api/skills";
 import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { isWindows } from "@/lib/platform";
 import { useSkillsResync } from "./useSkillsResync";
 
 interface SkillsStorageSheetProps {
@@ -31,12 +32,15 @@ const SYNC_METHODS: {
   id: SkillSyncMethod;
   labelKey: string;
   descKey?: string;
+  /** 说明只跟 Windows 有关，别的系统不显示 */
+  windowsOnly?: boolean;
 }[] = [
   { id: "auto", labelKey: "skills.storageSheet.syncAuto" },
   {
     id: "symlink",
     labelKey: "skills.storageSheet.syncSymlink",
     descKey: "skills.storageSheet.syncSymlinkDesc",
+    windowsOnly: true,
   },
   {
     id: "copy",
@@ -229,20 +233,13 @@ export function SkillsStorageSheet({
                   {t("skills.storageSheet.unifiedWarning")}
                 </p>
               </div>
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <p
-                  id="skills-storage-move-hint"
-                  className="m-0 min-w-0 text-caption text-fg-2"
-                >
-                  {t("skills.storageSheet.moveHint", { count: installedCount })}
-                </p>
+              <div className="flex justify-end pt-0.5">
                 <Button
                   type="button"
                   variant="neutral"
                   size="regular"
                   className="shrink-0"
                   disabled={isMigrating || locationUnchanged}
-                  aria-describedby="skills-storage-move-hint"
                   onClick={handleMove}
                 >
                   {isMigrating && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -271,7 +268,7 @@ export function SkillsStorageSheet({
                   />
                   <span>
                     {t(option.labelKey)}
-                    {option.descKey && (
+                    {option.descKey && (!option.windowsOnly || isWindows()) && (
                       <span className="ml-2 text-caption text-fg-2">
                         {t(option.descKey)}
                       </span>

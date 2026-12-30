@@ -91,9 +91,7 @@ describe("AppsPage install commands", () => {
     await user.type(dialog.getByRole("searchbox"), "zCoDe");
     await user.click(dialog.getByRole("button", { name: "ZCode" }));
     expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
-    expect(
-      dialog.queryByText("appsPage.installedFromOfficialClient"),
-    ).toBeNull();
+    expect(dialog.queryByText("Desktop")).toBeNull();
     expect(
       dialog.getByRole("button", {
         name: "appsPage.installDownload Desktop downloads",
@@ -198,7 +196,7 @@ describe("AppsPage install commands", () => {
       await openInstallCommands(user);
       const dialog = within(screen.getByRole("dialog"));
 
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       await user.click(
         dialog.getByRole("button", {
           name: "appsPage.installDownloadPage Antigravity Desktop",
@@ -429,7 +427,7 @@ describe("AppsPage install commands", () => {
       "https://claude.com/product/claude-code",
     );
     await user.click(
-      installDialog.getByRole("button", { name: "Antigravity CLI" }),
+      installDialog.getByRole("button", { name: "Antigravity" }),
     );
     await user.click(
       installDialog.getByRole("button", {
@@ -485,9 +483,7 @@ describe("AppsPage install commands", () => {
     expect(
       await dialog.findByText("appsPage.installAlreadyInstalled"),
     ).toBeVisible();
-    expect(
-      dialog.queryByText("appsPage.installedFromOfficialClient"),
-    ).toBeNull();
+    expect(dialog.queryByText("Desktop")).toBeNull();
     expect(
       edition.getByRole("button", { name: "workbuddy.globalEdition" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -1258,7 +1254,7 @@ describe("AppsPage install commands", () => {
       // Antigravity CLI has no Windows package-manager uninstall command, only guidance.
       await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
       expect(
-        dialog.getByText("settings.manualUninstallOtherMethods"),
+        dialog.getByText("settings.manualUninstallNoCommands"),
       ).toBeInTheDocument();
       expect(
         dialog.queryByRole("button", {
@@ -1415,6 +1411,50 @@ describe("AppsPage install commands", () => {
     });
     afterEach(() => spies.forEach((spy) => spy.mockRestore()));
 
+    it.each([
+      ["dsh", "DeepSeek Harness", "npm"],
+      ["opencode", "OpenCode", "npm 11.16+"],
+    ] as const)(
+      "summarizes %s Desktop and allows a fresh CLI install",
+      async (tool, name, channel) => {
+        const installPath = "C:/Programs/" + name + ".exe";
+        mocks[`${tool}DesktopStatus`] = {
+          supported: true,
+          installed: true,
+          version: "2.6.4",
+          installPath,
+        };
+        mocks.getToolInstallationReports.mockResolvedValue([
+          report(tool, {
+            unmanaged: true,
+            installs: [candidate(null, { source: "desktop" })],
+          }),
+        ]);
+        await renderApps();
+        const row = card(name);
+        expect(row.getByText("2.6.4")).toBeVisible();
+        expect(row.getByText(installPath)).toBeVisible();
+        await userEvent.click(row.getByRole("button", { name }));
+        await userEvent.click(
+          row.getByRole("button", { name: "settings.toolInstall" }),
+        );
+        const dialog = within(screen.getByRole("dialog"));
+        await userEvent.click(
+          dialog.getByRole("button", {
+            name: "settings.toolInstall " + channel,
+          }),
+        );
+        expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+          [tool],
+          "install",
+          expect.anything(),
+          undefined,
+          undefined,
+          expect.stringMatching(/^npm/),
+        );
+      },
+    );
+
     const openDialog = async (preferredTerminal?: string) => {
       if (preferredTerminal) mocks.settings = { preferredTerminal };
       const user = userEvent.setup();
@@ -1483,7 +1523,7 @@ describe("AppsPage install commands", () => {
         undefined,
         "powershell",
       );
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();

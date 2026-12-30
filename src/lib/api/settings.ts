@@ -54,6 +54,14 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface GrokBuildDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -61,6 +69,41 @@ export const settingsApi = {
 
   async save(settings: Settings): Promise<boolean> {
     return await invoke("save_settings", { settings });
+  },
+
+  /**
+   * 启用或停用一个应用（应用页的开关）。停用后它从界面和托盘消失，CC Switch 不再读写它的
+   * 客户端文件；在路由模式的会先切回直连（`exitedRouteMode`）。名单没变时 `changed` 为 false。
+   */
+  async setAppManaged(
+    app: string,
+    managed: boolean,
+  ): Promise<{ changed: boolean; exitedRouteMode: boolean }> {
+    return await invoke("set_app_managed", { app, managed });
+  },
+
+  /**
+   * 打开或关掉一项功能（设置 → 通用的功能开关）。关掉后入口从界面消失，CC Switch 不再为它
+   * 读写各应用的文件；重新打开时后端补上关着那段时间错过的同步。返回名单有没有变。
+   */
+  async setFeatureEnabled(feature: string, enabled: boolean): Promise<boolean> {
+    return await invoke("set_feature_enabled", { feature, enabled });
+  },
+
+  /**
+   * 首启的初始设置：写下要管的应用（null＝全部）和关掉的功能，再按这个范围导入。
+   * 不是全新安装时什么都不做，返回 false；教程里保存统一走 `saveSetupChoices`。
+   */
+  async completeInitialSetup(
+    apps: string[] | null,
+    disabledFeatures: string[],
+  ): Promise<boolean> {
+    return await invoke("complete_initial_setup", { apps, disabledFeatures });
+  },
+
+  /** 正在用的应用（在路由模式、有当前供应商，或添加过供应商）；教程默认把它们也勾上 */
+  async getAppsInUse(): Promise<AppId[]> {
+    return await invoke("get_apps_in_use");
   },
 
   /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
@@ -154,6 +197,10 @@ export const settingsApi = {
 
   async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getGrokBuildDesktopStatus(): Promise<GrokBuildDesktopStatus> {
+    return await invoke("get_grokbuild_desktop_status");
   },
 
   async getDshDesktopStatus(): Promise<DesktopAppStatus> {
@@ -489,6 +536,22 @@ export const settingsApi = {
     return await invoke("set_privacy_filter_config", { config });
   },
 
+  async getPrivacyFilterBuiltinRules(): Promise<PrivacyBuiltinRuleInfo[]> {
+    return await invoke("get_privacy_filter_builtin_rules");
+  },
+
+  async previewPrivacyFilter(
+    config: PrivacyFilterConfig,
+    sampleText: string,
+    language?: string,
+  ): Promise<PrivacyFilterPreviewResult> {
+    return await invoke("preview_privacy_filter", {
+      config,
+      sampleText,
+      language,
+    });
+  },
+
   async getLogConfig(): Promise<LogConfig> {
     return await invoke("get_log_config");
   },
@@ -622,9 +685,59 @@ export interface OptimizerConfig {
   cacheInjection: boolean;
 }
 
+export type PrivacyRuleMatchType = "keyword" | "regex";
+
+export interface PrivacyCustomRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  matchType: PrivacyRuleMatchType;
+  pattern: string;
+  caseInsensitive: boolean;
+  replacement: string;
+}
+
+export interface PrivacyBuiltinOverride {
+  enabled?: boolean;
+  replacement?: string;
+}
+
+export type PrivacyBuiltinCategory = "pii" | "secret" | "gitleaks";
+
+export interface PrivacyBuiltinRuleInfo {
+  id: string;
+  category: PrivacyBuiltinCategory;
+  name: string;
+  description: string;
+  defaultPattern: string;
+  keywords: string[];
+  placeholderKind: string;
+}
+
+export type PrivacyRuleErrorCode =
+  | "emptyPattern"
+  | "regexMatchesEmpty"
+  | "invalidRegex"
+  | "unknownBuiltinRule";
+
+export interface PrivacyRuleValidationError {
+  ruleId: string;
+  isBuiltin: boolean;
+  code: PrivacyRuleErrorCode;
+  message: string;
+}
+
+export interface PrivacyFilterPreviewResult {
+  redacted: string;
+  count: number;
+  errors: PrivacyRuleValidationError[];
+}
+
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+  customRules?: PrivacyCustomRule[];
+  builtinOverrides?: Record<string, PrivacyBuiltinOverride>;
 }
 
 export interface LogConfig {

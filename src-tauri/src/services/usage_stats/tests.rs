@@ -5677,6 +5677,105 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
 }
 
 #[test]
+fn dashed_version_ids_resolve_to_dotted_pricing() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (dashed, base) in [
+            ("kimi-k3-2-flash", "kimi-k3.2-flash"),
+            ("kimi-k3-2-flash[1m]", "kimi-k3.2-flash"),
+            ("claude-kimi-k3-2-flash", "kimi-k3.2-flash"),
+            ("kimi-k3-1-pro-261024", "kimi-k3.1-pro"),
+            ("glm-5-2-260617", "glm-5.2"),
+            ("glm-5-3-flash-260828", "glm-5.3-flash"),
+            ("glm-5-4-261123", "glm-5.4"),
+            ("deepseek-v4-1-flash-261214", "deepseek-v4.1-flash"),
+            ("deepseek-v4-1-flash-1017", "deepseek-v4.1-flash-1017"),
+        ] {
+            let expected = find_model_pricing_row(&conn, base)?;
+            assert!(expected.is_some(), "{base} should be seeded");
+            assert_eq!(
+                find_model_pricing_row(&conn, dashed)?,
+                expected,
+                "{dashed} should price like {base}"
+            );
+            assert_eq!(
+                lookup_model_pricing(&PricingCatalog::load(&conn)?, dashed)?,
+                expected
+            );
+        }
+
+        // A missing dotted row never borrows a sibling's price, and rows stored under the
+        // dashed spelling still win, including by prefix.
+        conn.execute_batch(
+            "INSERT INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+            ) VALUES ('glm-9.1-flash-lite', 'ZZ', '1', '2', '0', '0'),
+                     ('glm-5-3', 'Custom', '7', '8', '0', '0'),
+                     ('kimi-k3-1-pro-261024', 'Imported', '9', '10', '0', '0');",
+        )?;
+        assert_eq!(find_model_pricing_row(&conn, "glm-9-1-flash")?, None);
+        assert_eq!(
+            find_model_pricing_row(&conn, "deepseek-v4-1-flash-economy-261214")?,
+            None
+        );
+        for (model, input) in [("glm-5-3", "7"), ("kimi-k3-1-pro", "9")] {
+            let expected = find_model_pricing_row(&conn, model)?;
+            assert_eq!(expected.as_ref().unwrap().0, input);
+            assert_eq!(
+                lookup_model_pricing(&PricingCatalog::load(&conn)?, model)?,
+                expected
+            );
+        }
+
+        for unchanged in [
+            "claude-opus-4-8",
+            "gpt-5-4",
+            "openai.gpt-6-1-sol",
+            "kimi-k2-0905",
+            "devstral-small-2-2512",
+            "deepseek-v4-flash-0731",
+            "qwen3-32b",
+            "gemini-3-8b",
+        ] {
+            assert_eq!(dashed_version_dot(unchanged), None, "{unchanged}");
+        }
+
+        // Requests recorded at $0 under the dashed ID.
+        for source in ["proxy", "session_log"] {
+            insert_usage_log(
+                &conn,
+                source,
+                "claude",
+                "volcengine",
+                "kimi-k3-2-flash",
+                source,
+                1_798_000_000,
+                1_000_000,
+                1_000_000,
+                0,
+                0,
+                200,
+                "0",
+            )?;
+        }
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k3.2-flash")?,
+        2
+    );
+    let conn = lock_conn!(db.conn);
+    let repriced: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM proxy_request_logs WHERE total_cost_usd = '1.500000'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(repriced, 2);
+    Ok(())
+}
+
+#[test]
 fn agy_effort_is_read_from_the_model_name() {
     for (model, request_model, expected) in [
         (
@@ -5776,5 +5875,45 @@ fn request_logs_show_codex_persistent_mode_for_disabled_effort() -> Result<(), A
             assert_eq!(effort.as_deref(), Some(expected), "{}", log.request_id);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn raw_vendor_and_colon_pricing_matches_sql_and_catalog_with_normalized_fallback(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES
+            ('kimi/kimi-1218-preview', 'Kimi Raw', '9', '18', '0', '0'),
+            ('kimi-1218-preview', 'Kimi Base', '1', '2', '0', '0'),
+            ('qwen3:32b', 'Qwen3 32B', '3', '6', '0', '0'),
+            ('qwen3', 'Qwen3 Base', '0.5', '1', '0', '0')",
+        [],
+    )?;
+    let catalog = PricingCatalog::load(&conn)?;
+
+    for (model, expected) in [
+        ("kimi/kimi-1218-preview", Some("9")),
+        ("KIMI/KIMI-1218-PREVIEW", Some("9")),
+        ("kimi/kimi-1218-preview-high", Some("9")),
+        ("other/kimi-1218-preview", Some("1")),
+        ("qwen3:32b", Some("3")),
+        ("qwen3:32b-high", Some("3")),
+        ("qwen3:free", Some("0.5")),
+    ] {
+        let sql = find_model_pricing_row(&conn, model)?;
+        assert_eq!(lookup_model_pricing(&catalog, model)?, sql, "{model}");
+        assert_eq!(sql.map(|row| row.0).as_deref(), expected, "{model}");
+    }
+    // 推理档位合并逻辑与直接查价语义保持一致
+    assert_eq!(
+        statistics_model(&conn, "kimi/kimi-1218-preview-high")?,
+        "kimi/kimi-1218-preview"
+    );
+    assert_eq!(statistics_model(&conn, "qwen3:32b-high")?, "qwen3:32b");
     Ok(())
 }

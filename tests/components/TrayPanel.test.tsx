@@ -215,10 +215,10 @@ describe("TrayPanel window layout", () => {
               },
               {
                 text: "Balance -24.96 CNY",
-                left: 0,
+                left: null,
                 warn: true,
                 resetsAt: null,
-                emphasis: null,
+                emphasis: "-24.96 CNY",
               },
             ],
             note: null,
@@ -228,15 +228,17 @@ describe("TrayPanel window layout", () => {
       ],
     });
     vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
-    renderPanel();
+    const { container } = renderPanel();
 
     const amount = await screen.findByText("82.10 CNY");
     expect(amount).toHaveClass("text-green-600");
     expect(amount.parentElement).toHaveTextContent("Balance 82.10 CNY");
     expect(amount.parentElement).not.toHaveClass("text-green-600");
-    expect(screen.getByText("Balance -24.96 CNY")).toHaveClass(
-      "text-amber-500",
-    );
+    const debt = screen.getByText("Balance -24.96 CNY");
+    expect(debt).toHaveClass("text-amber-500");
+    expect(debt.querySelector(".text-green-600")).toBeNull();
+    // 余额没有总额百分比，不画进度条
+    expect(container.querySelector("[data-app-row] .rounded-full")).toBeNull();
   });
 
   it("shows the frame with Open main window and Quit before the panel data arrives", async () => {
@@ -788,6 +790,20 @@ describe("TrayPanel window layout", () => {
     await screen.findByRole("button", { name: "Claude Code default" });
   });
 
+  it("has no Usage tab while the usage feature is turned off", async () => {
+    // 上次停在「用量」页：功能关掉后回到配置页，标签条也不显示
+    window.localStorage.setItem("cc-switch-tray-tab", "usage");
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      usageEnabled: false,
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    // 应用列表在，说明显示的是配置页
+    await screen.findByRole("button", { name: /^Claude Code default/ });
+    expect(screen.getByRole("tablist").parentElement).toHaveClass("hidden");
+  });
+
   it("labels the checked row of an additive app as added, not in use", async () => {
     vi.mocked(trayPanelApi.state).mockResolvedValue({
       ...state,
@@ -1181,6 +1197,113 @@ describe("TrayPanel compact quota presentation", () => {
     grids.forEach((grid) => {
       expect(grid).toHaveAttribute("data-quota-grid", "4col");
     });
+  });
+
+  it("renders zero and negative balances inline like positive balances in both main and sub panels", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "codex",
+          name: "Codex",
+          current: "Zhipu GLM",
+          quota: {
+            lines: [
+              {
+                text: "余额 0.00 CNY",
+                left: null,
+                warn: true,
+                resetsAt: null,
+                emphasis: "0.00 CNY",
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:codex:deepseek",
+              text: "DeepSeek",
+              enabled: true,
+              checked: false,
+              provider: {
+                name: "DeepSeek",
+                hint: "platform.deepseek.com",
+                icon: null,
+                iconColor: null,
+                quota: {
+                  lines: [
+                    {
+                      text: "余额 4.16 CNY",
+                      left: null,
+                      warn: false,
+                      resetsAt: null,
+                      emphasis: "4.16 CNY",
+                    },
+                  ],
+                  note: null,
+                  resetCredits: null,
+                },
+              },
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:zhipu",
+              text: "Zhipu GLM",
+              enabled: true,
+              checked: true,
+              provider: {
+                name: "Zhipu GLM",
+                hint: "open.bigmodel.cn",
+                icon: null,
+                iconColor: null,
+                quota: {
+                  lines: [
+                    {
+                      text: "余额 -24.96 CNY",
+                      left: null,
+                      warn: true,
+                      resetsAt: null,
+                      emphasis: "-24.96 CNY",
+                    },
+                  ],
+                  note: null,
+                  resetCredits: null,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 主面板应用行：零余额同样收进右侧内联，不额外换行也不画进度条
+    const mainBalance = await screen.findByText("0.00 CNY");
+    expect(mainBalance).toHaveAttribute("title", "余额 0.00 CNY");
+    expect(mainBalance).toHaveClass("text-amber-600");
+    expect(screen.queryByText("余额 0.00 CNY")).toBeNull();
+
+    // 展开子面板：正余额和欠费统一收进标题行右侧，无进度条
+    fireEvent.click(screen.getByRole("button", { name: /Codex/ }));
+    const positive = await screen.findByText("4.16 CNY");
+    expect(positive).toHaveAttribute("title", "余额 4.16 CNY");
+    expect(positive).toHaveClass("text-green-600");
+
+    const negative = screen.getByText("-24.96 CNY");
+    expect(negative).toHaveAttribute("title", "余额 -24.96 CNY");
+    expect(negative).toHaveClass("text-amber-600");
+    expect(screen.queryByText("余额 -24.96 CNY")).toBeNull();
+    expect(
+      container.querySelector(
+        '[data-app-row] .rounded-full, [data-nav="sub"] .rounded-full',
+      ),
+    ).toBeNull();
   });
 
   it("shows every Antigravity window, widens the label column for long short labels, and draws used-mode bars as used", async () => {

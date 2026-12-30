@@ -582,7 +582,8 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "Kimi",
     category: "ai-provider",
     keywords: ["moonshot"],
-    defaultColor: "#1783FF",
+    defaultColor: "currentColor",
+    themeInk: true,
   },
   meta: {
     name: "meta",
@@ -871,19 +872,19 @@ export const iconMetadata: Record<string, IconMetadata> = {
     ],
     defaultColor: "#00AAE7",
   },
+  wahoai: {
+    name: "wahoai",
+    displayName: "WahoAI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["wahoai", "waho", "aggregator", "gateway", "claude", "codex"],
+  },
   openmodel: {
     name: "openmodel",
     displayName: "OpenModel",
     category: "ai-provider",
     shape: "tile",
     keywords: ["openmodel", "aggregator", "gateway", "claude", "codex"],
-    defaultColor: "currentColor",
-  },
-  ospreyai: {
-    name: "ospreyai",
-    displayName: "OspreyAI",
-    category: "ai-provider",
-    keywords: ["ospreyai", "osprey", "枭毅", "aggregator", "claude", "codex"],
     defaultColor: "currentColor",
   },
   runapi: {
@@ -989,7 +990,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "StepFun",
     category: "ai-provider",
     keywords: ["stepfun", "step", "jieyue", "阶跃星辰"],
-    defaultColor: "#005AFF",
+    defaultColor: "currentColor",
   },
   streamlake: {
     name: "streamlake",

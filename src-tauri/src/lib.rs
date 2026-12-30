@@ -28,6 +28,9 @@ mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;
 mod grok_config;
+pub mod grok_desktop;
+pub mod grok_desktop_byok;
+mod grok_desktop_usage;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
@@ -65,9 +68,11 @@ mod proxy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+mod scope;
 mod services;
 mod session_manager;
 mod settings;
+pub mod stepcode_config;
 mod store;
 mod sync_utils;
 #[cfg(test)]
@@ -113,7 +118,9 @@ pub use services::{
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fmt, sync::Arc};
@@ -766,9 +773,29 @@ pub fn run() {
                 }
             }
 
+            let mut require_backup = true;
             let db = loop {
-                match crate::database::Database::init() {
+                let result = if require_backup {
+                    crate::database::Database::init()
+                } else {
+                    crate::database::Database::init_allowing_failed_backup()
+                };
+                match result {
                     Ok(db) => break Arc::new(db),
+                    Err(AppError::PreMigrationBackup(e)) => {
+                        log::error!("Pre-migration backup failed: {e}");
+                        match show_backup_failed_dialog(app.handle(), &db_path, &e) {
+                            BackupFailedChoice::Retry => log::info!("用户选择重试备份"),
+                            BackupFailedChoice::ContinueWithoutBackup => {
+                                log::warn!("用户选择不备份，继续升级数据库");
+                                require_backup = false;
+                            }
+                            BackupFailedChoice::Exit => {
+                                log::info!("用户选择退出程序");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                     Err(e) => {
                         log::error!("Failed to init database: {e}");
 
@@ -895,63 +922,34 @@ pub fn run() {
             // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
             // 降级回旧版时，旧版的回填和整份写入仍靠这一行保住用户原来的 live 配置。
             //
-            // 捕获首次运行快照：所有全新装用户都会看到欢迎弹窗介绍 CC Switch 的工作方式。
-            // 读失败时默认不弹，宁可漏弹也不要因为故障打扰用户。
-            let first_run_already_confirmed = crate::settings::get_settings()
-                .first_run_notice_confirmed
-                .unwrap_or(false);
+            // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
+            // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。要排在导入之前：
+            // 导入读的是选中版本的 models.json。
+            if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
+                log::info!(
+                    "✓ Detected installed WorkBuddy edition: {}",
+                    edition.display_name()
+                );
+            }
+
+            // 1.5 – 4. 从各应用导入供应商、MCP、提示词（`run_startup_imports`）。
+            //
+            // 全新安装（供应商表是空的，也没走过首启）先不导入：教程第二步让用户选管哪些应用、
+            // 开哪些功能，选完（或跳过教程＝全部启用）由 `complete_initial_setup` 再导入。
+            // 等待期间一个应用都不管（`scope::begin_initial_setup`），后面经启用名单门控的
+            // 启动任务（会话用量导入、Claude 账号同步、模式接上……）也都不碰客户端文件。
             let fresh_install_at_startup =
                 app_state.db.is_providers_empty().unwrap_or(false);
-
-            for app_type in
-                crate::app_config::AppType::all()
-                    .filter(crate::services::provider::imports_default_config)
+            if fresh_install_at_startup
+                && crate::settings::get_settings().awaits_initial_setup()
             {
-                if !crate::services::provider::should_import_default_config_on_startup(
-                    &app_state,
-                    &app_type,
-                )
-                .unwrap_or(false)
-                {
-                    log::debug!(
-                        "○ {} already has providers; live import skipped",
-                        app_type.as_str()
-                    );
-                    continue;
-                }
-
-                match crate::services::provider::import_default_config(
-                    &app_state,
-                    app_type.clone(),
-                ) {
-                    Ok(true) => log::info!(
-                        "✓ Imported live config for {} as default provider",
-                        app_type.as_str()
-                    ),
-                    Ok(false) => log::debug!(
-                        "○ {} already has providers; live import skipped",
-                        app_type.as_str()
-                    ),
-                    Err(e) => log::debug!(
-                        "○ No live config to import for {}: {e}",
-                        app_type.as_str()
-                    ),
-                }
+                crate::scope::begin_initial_setup();
+                log::info!("✓ Fresh install: imports wait for the initial setup step");
+            } else {
+                run_startup_imports(&app_state);
             }
 
-            if let Err(error) = crate::services::provider::initialize_dsh_profiles(&app_state) {
-                log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
-            }
-
-            match app_state.db.init_default_official_providers() {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Seeded {count} official provider(s)");
-                }
-                Ok(_) => {}
-                Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
-            }
-
-            {
+            if crate::scope::app_enabled(&AppType::Codex) {
                 let db_for_codex_history_migration = app_state.db.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     match crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket(
@@ -1033,178 +1031,6 @@ pub fn run() {
                 });
             }
 
-            // 老用户 / 已确认的路径由 `fresh_install_at_startup` 自行拦截，这里不做写入。
-            // 字段只由前端在用户点击"我知道了"时 save_settings 回写，语义是"用户显式确认过"。
-            if !first_run_already_confirmed && fresh_install_at_startup {
-                log::info!("✓ First-run welcome notice pending");
-            }
-
-            // 尚未手动选过 WorkBuddy 版本且本机只安装了其中一版时，自动固定为该版本，
-            // 避免非中文界面的老用户升级后按默认语言规则被切到另一版。
-            if let Some(edition) = crate::workbuddy_config::init_edition_from_installed() {
-                log::info!(
-                    "✓ Detected installed WorkBuddy edition: {}",
-                    edition.display_name()
-                );
-            }
-
-            // 1.6. 自动同步累加模式应用的原生 providers 到数据库
-            //
-            // additive 模式的 import 函数按 id 幂等——
-            // 新 id 执行导入，已有 id 则更新 settings 和 display name，所以每次
-            // 启动都跑是安全的：既保证新装用户开箱可见 live 中的供应商，也让外部
-            // 修改的 live 文件能在重启后同步到数据库（与之前依赖前端"导入当前配置"
-            // 按钮手动触发不同）。
-            //
-            // 底层 read_*_config 在文件不存在时返回默认空配置，因此新装且无
-            // live 文件的用户走 Ok(0) 路径，不会产生错误日志噪音。
-            match crate::services::provider::import_opencode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} OpenCode provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No OpenCode provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import OpenCode providers: {e}"),
-            }
-            match crate::services::provider::import_openclaw_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} OpenClaw provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No OpenClaw provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import OpenClaw providers: {e}"),
-            }
-            match crate::services::provider::import_hermes_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Hermes provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No Hermes provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import Hermes providers: {e}"),
-            }
-            match crate::services::provider::import_pi_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Pi providers: {e}"),
-            }
-            match crate::services::provider::import_omp_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} Oh My Pi provider(s) from native config");
-                }
-                Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
-                Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
-            }
-            match crate::services::provider::import_zcode_providers_from_live(&app_state) {
-                Ok(count) if count > 0 => {
-                    log::info!("✓ Synced {count} ZCode provider(s) from live config");
-                }
-                Ok(_) => log::debug!("○ No ZCode provider changes from live config"),
-                Err(e) => log::warn!("✗ Failed to import ZCode providers: {e}"),
-            }
-
-            // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
-            {
-                let has_omo = app_state
-                    .db
-                    .get_all_providers(&AppType::OpenCode)
-                    .map(|providers| providers.values().any(|p| p.category.as_deref() == Some("omo")))
-                    // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
-                    .unwrap_or(true);
-                if !has_omo {
-                    match crate::services::OmoService::import_from_local(&app_state, &crate::services::omo::STANDARD) {
-                        Ok(provider) => {
-                            log::info!("✓ Imported OMO config from local as provider '{}'", provider.name);
-                        }
-                        Err(AppError::OmoConfigNotFound) => {
-                            log::debug!("○ No OMO config to import");
-                        }
-                        Err(e) => {
-                            log::warn!("✗ Failed to import OMO config from local: {e}");
-                        }
-                    }
-                }
-            }
-
-            // 2.3 OMO Slim config import (when no omo-slim provider in DB, import from local)
-            {
-                let has_omo_slim = app_state
-                    .db
-                    .get_all_providers(&AppType::OpenCode)
-                    .map(|providers| {
-                        providers
-                            .values()
-                            .any(|p| p.category.as_deref() == Some("omo-slim"))
-                    })
-                    // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
-                    .unwrap_or(true);
-                if !has_omo_slim {
-                    match crate::services::OmoService::import_from_local(&app_state, &crate::services::omo::SLIM) {
-                        Ok(provider) => {
-                            log::info!(
-                                "✓ Imported OMO Slim config from local as provider '{}'",
-                                provider.name
-                            );
-                        }
-                        Err(AppError::OmoConfigNotFound) => {
-                            log::debug!("○ No OMO Slim config to import");
-                        }
-                        Err(e) => {
-                            log::warn!("✗ Failed to import OMO Slim config from local: {e}");
-                        }
-                    }
-                }
-            }
-
-            // 3. 导入 MCP 服务器配置（表空时触发）
-            if app_state.db.is_mcp_table_empty().unwrap_or(false) {
-                log::info!("MCP table empty, importing from live configurations...");
-
-                for (app, label) in [
-                    (crate::app_config::AppType::Claude, "Claude"),
-                    (crate::app_config::AppType::Codex, "Codex"),
-                    (crate::app_config::AppType::Gemini, "Gemini"),
-                    (crate::app_config::AppType::GrokBuild, "Grok Build"),
-                    (crate::app_config::AppType::OpenCode, "OpenCode"),
-                    (crate::app_config::AppType::Hermes, "Hermes"),
-                ] {
-                    match crate::services::mcp::McpService::import_from_app(&app_state, &app) {
-                        Ok(count) if count > 0 => {
-                            log::info!("✓ Imported {count} MCP server(s) from {label}");
-                        }
-                        Ok(_) => log::debug!("○ No {label} MCP servers found to import"),
-                        Err(e) => log::warn!("✗ Failed to import {label} MCP: {e}"),
-                    }
-                }
-            }
-
-            // 4. 导入提示词文件（表空时触发）
-            if app_state.db.is_prompts_table_empty().unwrap_or(false) {
-                log::info!("Prompts table empty, importing from live configurations...");
-
-                for app in [
-                    crate::app_config::AppType::Claude,
-                    crate::app_config::AppType::Codex,
-                    crate::app_config::AppType::Gemini,
-                    crate::app_config::AppType::GrokBuild,
-                    crate::app_config::AppType::OpenCode,
-                    crate::app_config::AppType::OpenClaw,
-                    crate::app_config::AppType::Hermes,
-                    crate::app_config::AppType::Pi,
-                    crate::app_config::AppType::Mcode,
-                    crate::app_config::AppType::WorkBuddy,
-                    crate::app_config::AppType::Codebuddy,
-                ] {
-                    match crate::services::prompt::PromptService::import_from_file_on_first_launch(
-                        &app_state,
-                        app.clone(),
-                    ) {
-                        Ok(count) if count > 0 => {
-                            log::info!("✓ Imported {count} prompt(s) for {}", app.as_str());
-                        }
-                        Ok(_) => log::debug!("○ No prompt file found for {}", app.as_str()),
-                        Err(e) => log::warn!("✗ Failed to import prompt for {}: {e}", app.as_str()),
-                    }
-                }
-            }
 
             // 迁移旧的 app_config_dir 配置到 Store
             if let Err(e) = app_store::migrate_app_config_dir_from_settings(app.handle()) {
@@ -1392,6 +1218,13 @@ pub fn run() {
                 let manager = WorkBuddyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::WorkBuddyAccountState(Arc::new(manager)));
             }
+            // Grok Build Desktop 官方账号（授权中心收录、切换 Desktop state.vscdb 登录快照）
+            {
+                use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccountManager;
+                let manager =
+                    GrokBuildDesktopAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::GrokBuildDesktopAccountState(Arc::new(manager)));
+            }
             // CodeBuddy 官方账号（授权中心收录、切 CodeBuddy 的全局登录）
             {
                 use crate::services::codebuddy_account::CodebuddyAccountManager;
@@ -1409,6 +1242,13 @@ pub fn run() {
                 });
             }
 
+            // Step Code 官方账号（Step Plan 云端轮询 OAuth、多账号快照切换与额度）
+            {
+                use crate::services::stepcode_account::StepCodeAccountManager;
+                let manager = StepCodeAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::StepCodeAccountState(Arc::new(manager)));
+            }
+
             // Claude Code 官方订阅账号（授权中心加号；每个账号一个 CLAUDE_CONFIG_DIR）
             {
                 use crate::services::claude_account::ClaudeAccountManager;
@@ -1420,7 +1260,9 @@ pub fn run() {
                     // 上次切换登录时崩溃、断电：先补完（配置操作在前面已补完，指针已落定）
                     crate::services::provider::claude_official::recover_login_switch(&db);
                     // 默认目录的设置、MCP 可能在 CC Switch 没运行时改过
-                    crate::services::claude_account::sync_all_shared(&data_dir)
+                    if crate::scope::app_enabled(&AppType::Claude) {
+                        crate::services::claude_account::sync_all_shared(&data_dir);
+                    }
                 });
             }
 
@@ -1487,8 +1329,8 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
-                // 后台把旧版本建的链接修复为真实目录。
+                // 旧版 AGY 读不了链接进 skills 目录的技能，后台把链接修复为真实目录
+                // （用户选了「只用软链接」时不动）。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
@@ -1541,13 +1383,19 @@ pub fn run() {
                 // Session log usage sync: 启动时同步一次，之后每 10 分钟兜底一次（防 CLI 清理旧会话
                 // 文件前漏导入）；用量页打开时由前端按所选间隔加扫
                 let db_for_session_sync = state.db.clone();
+                tauri::async_runtime::spawn_blocking(grok_desktop_usage::reconcile_logged);
                 tauri::async_runtime::spawn(async move {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 10 * 60;
 
                     async fn run_session_sync(db: std::sync::Arc<crate::database::Database>, backfill: bool) {
                         // 手动扫描模式下跳过定时扫描；backfill 轮（启动首轮）仍进入，
                         // 费用回填只修补数据库既有行（含代理记账行），不读会话文件
-                        if !backfill && !crate::settings::get_settings().session_auto_sync_enabled {
+                        // 用量统计功能关着时同理：不读会话文件，费用回填照做
+                        let scans = || {
+                            crate::settings::get_settings().session_auto_sync_enabled
+                                && crate::scope::Feature::Usage.enabled()
+                        };
+                        if !backfill && !scans() {
                             return;
                         }
                         let _guard = crate::services::session_usage::session_sync_mutex()
@@ -1559,7 +1407,7 @@ pub fn run() {
                                     log::warn!("Usage cost startup backfill failed: {error}");
                                 }
                             }
-                            let result = if crate::settings::get_settings().session_auto_sync_enabled {
+                            let result = if scans() {
                                 crate::services::session_usage::sync_all_unlocked(&db)
                             } else {
                                 crate::services::session_usage::SessionSyncResult::default()
@@ -1663,12 +1511,14 @@ pub fn run() {
             commands::update_provider,
             commands::get_provider_editor_view,
             commands::delete_provider,
+            commands::retry_grok_desktop_sync,
             commands::add_provider_to_live_config,
             commands::remove_provider_from_live_config,
             commands::switch_provider,
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_grokbuild_desktop_status,
             commands::get_dsh_desktop_status,
             commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
@@ -1691,6 +1541,10 @@ pub fn run() {
             commands::read_live_provider_settings,
             commands::get_settings,
             commands::save_settings,
+            commands::set_app_managed,
+            commands::set_feature_enabled,
+            commands::complete_initial_setup,
+            commands::get_apps_in_use,
             commands::has_codex_unify_history_backup,
             commands::codex_forces_multi_agent_v2,
             commands::get_codex_session_compression,
@@ -1703,6 +1557,8 @@ pub fn run() {
             commands::set_optimizer_config,
             commands::get_privacy_filter_config,
             commands::set_privacy_filter_config,
+            commands::get_privacy_filter_builtin_rules,
+            commands::preview_privacy_filter,
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
@@ -1778,6 +1634,9 @@ pub fn run() {
             commands::get_pi_session_discovery,
             // Oh My Pi native provider and session views
             commands::get_omp_current_state,
+            // Step Code native provider state & default switching
+            commands::get_stepcode_current_state,
+            commands::set_stepcode_default_model,
             // Profile management (项目配置方案)
             commands::list_profiles,
             commands::create_profile,
@@ -1921,6 +1780,7 @@ pub fn run() {
             commands::get_model_stats,
             commands::get_request_logs,
             commands::get_request_detail,
+            commands::export_usage_data,
             commands::get_model_pricing,
             commands::update_model_pricing,
             commands::delete_model_pricing,
@@ -1931,6 +1791,8 @@ pub fn run() {
             commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
+            commands::get_grok_desktop_usage_status,
+            commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
             commands::fetch_exchange_rates,
@@ -2036,11 +1898,19 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::grokbuild_desktop_account_live_state,
+            commands::grokbuild_desktop_account_import_current,
+            commands::grokbuild_desktop_account_prepare_new_login,
+            commands::grokbuild_desktop_account_open_app,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,
             commands::codebuddy_account_quota,
             commands::codebuddy_account_switch_provider,
+            commands::stepcode_account_live,
+            commands::stepcode_account_import_current,
+            commands::stepcode_account_quota,
+            commands::stepcode_account_switch_provider,
             commands::claude_account_submit_paste,
             commands::get_claude_account_quota,
             commands::get_claude_default_plan,
@@ -2289,12 +2159,157 @@ pub(crate) fn remove_tray_icon_before_exit(app_handle: &tauri::AppHandle) {
     }
 }
 
+/// 启动时从各应用导入：缺省供应商 + 官方预设、累加式应用的供应商、OMO、MCP、提示词（库里
+/// 空着才导）。每一段都按启用名单和功能开关门控，重复跑是安全的（按 id 幂等或表空才导）。
+///
+/// 全新安装时启动先不跑，等用户在教程里选完再由 `complete_initial_setup` 调用。
+pub(crate) fn run_startup_imports(app_state: &AppState) {
+    // 停用的应用不导入：不读它的客户端文件，重新启用时再导（`set_app_managed`）。
+    for app_type in
+        crate::scope::enabled_apps().filter(crate::services::provider::imports_default_config)
+    {
+        if !crate::services::provider::should_import_default_config_on_startup(app_state, &app_type)
+            .unwrap_or(false)
+        {
+            log::debug!(
+                "○ {} already has providers; live import skipped",
+                app_type.as_str()
+            );
+            continue;
+        }
+
+        match crate::services::provider::import_default_config(app_state, app_type.clone()) {
+            Ok(true) => log::info!(
+                "✓ Imported live config for {} as default provider",
+                app_type.as_str()
+            ),
+            Ok(false) => log::debug!(
+                "○ {} already has providers; live import skipped",
+                app_type.as_str()
+            ),
+            Err(e) => log::debug!("○ No live config to import for {}: {e}", app_type.as_str()),
+        }
+    }
+
+    if let Err(error) = crate::services::provider::initialize_dsh_profiles(app_state) {
+        log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
+    }
+
+    match app_state.db.init_default_official_providers() {
+        Ok(count) if count > 0 => {
+            log::info!("✓ Seeded {count} official provider(s)");
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
+    }
+
+    // 1.6. 自动同步累加模式应用的原生 providers 到数据库
+    //
+    // additive 模式的 import 函数按 id 幂等——
+    // 新 id 执行导入，已有 id 则更新 settings 和 display name，所以每次
+    // 启动都跑是安全的：既保证新装用户开箱可见 live 中的供应商，也让外部
+    // 修改的 live 文件能在重启后同步到数据库（与之前依赖前端"导入当前配置"
+    // 按钮手动触发不同）。
+    //
+    // 底层 read_*_config 在文件不存在时返回默认空配置，因此新装且无
+    // live 文件的用户走 Ok(0) 路径，不会产生错误日志噪音。
+    for app_type in crate::scope::enabled_apps() {
+        match crate::services::provider::import_additive_providers_from_live(app_state, &app_type) {
+            None => {}
+            Some(Ok(count)) if count > 0 => log::info!(
+                "✓ Synced {count} {} provider(s) from live config",
+                app_type.display_name()
+            ),
+            Some(Ok(_)) => log::debug!(
+                "○ No {} provider changes from live config",
+                app_type.display_name()
+            ),
+            Some(Err(e)) => log::warn!(
+                "✗ Failed to import {} providers: {e}",
+                app_type.display_name()
+            ),
+        }
+    }
+
+    // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
+    {
+        let has_omo = app_state
+            .db
+            .get_all_providers(&AppType::OpenCode)
+            .map(|providers| {
+                providers
+                    .values()
+                    .any(|p| p.category.as_deref() == Some("omo"))
+            })
+            // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
+            .unwrap_or(true);
+        if !has_omo && crate::scope::app_enabled(&AppType::OpenCode) {
+            match crate::services::OmoService::import_from_local(
+                app_state,
+                &crate::services::omo::STANDARD,
+            ) {
+                Ok(provider) => {
+                    log::info!(
+                        "✓ Imported OMO config from local as provider '{}'",
+                        provider.name
+                    );
+                }
+                Err(AppError::OmoConfigNotFound) => {
+                    log::debug!("○ No OMO config to import");
+                }
+                Err(e) => {
+                    log::warn!("✗ Failed to import OMO config from local: {e}");
+                }
+            }
+        }
+    }
+
+    // 2.3 OMO Slim config import (when no omo-slim provider in DB, import from local)
+    {
+        let has_omo_slim = app_state
+            .db
+            .get_all_providers(&AppType::OpenCode)
+            .map(|providers| {
+                providers
+                    .values()
+                    .any(|p| p.category.as_deref() == Some("omo-slim"))
+            })
+            // 读不出 OpenCode 的供应商时不导入：没法确认已有，导入会每次启动都多加一份。
+            .unwrap_or(true);
+        if !has_omo_slim && crate::scope::app_enabled(&AppType::OpenCode) {
+            match crate::services::OmoService::import_from_local(
+                app_state,
+                &crate::services::omo::SLIM,
+            ) {
+                Ok(provider) => {
+                    log::info!(
+                        "✓ Imported OMO Slim config from local as provider '{}'",
+                        provider.name
+                    );
+                }
+                Err(AppError::OmoConfigNotFound) => {
+                    log::debug!("○ No OMO Slim config to import");
+                }
+                Err(e) => {
+                    log::warn!("✗ Failed to import OMO Slim config from local: {e}");
+                }
+            }
+        }
+    }
+
+    // 3. 导入 MCP 服务器配置（表空时触发）
+    crate::services::mcp::McpService::import_when_empty(app_state);
+
+    // 4. 导入提示词文件（表空时触发）
+    crate::services::prompt::PromptService::import_when_empty(app_state);
+}
+
 fn initialize_common_config_snippets(state: &store::AppState) {
     // Auto-extract common config snippets from clean live files when snippet is missing.
     // This must run before proxy mode is re-attached on startup, otherwise we'd read
     // proxy-placeholder configs instead of the user's actual live settings. A client
     // still attached from an update restart (no detach on the way out) is skipped too.
-    for app_type in crate::app_config::AppType::all() {
+    for app_type in crate::scope::enabled_apps() {
         if !state
             .db
             .should_auto_extract_config_snippet(&app_type)
@@ -2503,6 +2518,84 @@ fn show_database_init_error_dialog(
             exit_text.to_string(),
         ))
         .blocking_show()
+}
+
+enum BackupFailedChoice {
+    Retry,
+    ContinueWithoutBackup,
+    Exit,
+}
+
+/// 升级前备份失败时让用户选择。直接关掉对话框按退出处理，数据库保持不变。
+fn show_backup_failed_dialog(
+    app: &tauri::AppHandle,
+    db_path: &std::path::Path,
+    error: &str,
+) -> BackupFailedChoice {
+    let db = db_path.display();
+    let backup_dir = db_path.with_file_name("backups");
+    let backup_dir = backup_dir.display();
+
+    let (title, message, retry, skip, exit) = if is_chinese_locale() {
+        (
+            "升级前备份失败",
+            format!(
+                "这个版本需要升级数据库，升级前的备份没有成功：\n\n{error}\n\n\
+                数据库文件：\n{db}\n\
+                备份目录：\n{backup_dir}\n\n\
+                数据库还没有改动，您的数据没有丢失。\n\n\
+                请检查：\n\
+                1) 磁盘剩余空间是否放得下一份数据库副本\n\
+                2) 备份目录是否可以写入\n\
+                3) 如果提示完整性检查失败，数据库可能已损坏，重试也不会成功\n\n\
+                点击「重试」重新备份并升级\n\
+                点击「不备份，继续升级」直接升级。升级后旧版 CC Switch 打不开这个数据库，也没有升级前的备份可以恢复\n\
+                点击「退出」关闭程序，数据库保持不变"
+            ),
+            "重试",
+            "不备份，继续升级",
+            "退出",
+        )
+    } else {
+        (
+            "Backup Before Upgrade Failed",
+            format!(
+                "This version needs to upgrade the database, but the backup before the upgrade failed:\n\n{error}\n\n\
+                Database file:\n{db}\n\
+                Backup folder:\n{backup_dir}\n\n\
+                The database has not been changed and your data is NOT lost.\n\n\
+                Please check:\n\
+                1) There is enough free disk space for a copy of the database\n\
+                2) The backup folder is writable\n\
+                3) If the integrity check failed, the database may be damaged and retrying will not help\n\n\
+                Click 'Retry' to back up again and upgrade\n\
+                Click 'Upgrade Without Backup' to upgrade anyway. Older CC Switch versions cannot open the upgraded database, and there will be no backup from before the upgrade to restore\n\
+                Click 'Exit' to close the program and leave the database unchanged"
+            ),
+            "Retry",
+            "Upgrade Without Backup",
+            "Exit",
+        )
+    };
+
+    let result = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            retry.to_string(),
+            skip.to_string(),
+            exit.to_string(),
+        ))
+        .blocking_show_with_result();
+    match result {
+        MessageDialogResult::Custom(label) if label == retry => BackupFailedChoice::Retry,
+        MessageDialogResult::Custom(label) if label == skip => {
+            BackupFailedChoice::ContinueWithoutBackup
+        }
+        _ => BackupFailedChoice::Exit,
+    }
 }
 
 // ============================================================

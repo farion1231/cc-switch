@@ -393,6 +393,7 @@ describe("useSettings hook", () => {
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
     ["qoderCnConfigDir", 0],
+    ["stepcodeConfigDir", 0],
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {
@@ -421,10 +422,12 @@ describe("useSettings hook", () => {
         mcodeConfigDir: "/custom/mcode",
         kimiConfigDir: "/custom/kimi",
         agyConfigDir: "/custom/agy",
+        grokConfigDir: "/custom/grok",
         copilotConfigDir: "/custom/copilot",
         workbuddyConfigDir: "/custom/workbuddy",
         codebuddyConfigDir: "/custom/codebuddy",
         qoderConfigDir: "/custom/qoder",
+        stepcodeConfigDir: "/custom/stepcode",
       },
     });
 
@@ -447,6 +450,7 @@ describe("useSettings hook", () => {
         ["providers", "agy"],
         ["plugins", "agy", "installed"],
         ["agy-desktop-status"],
+        ["grokbuild-desktop-status"],
         ["providers", "copilot"],
         ["copilot", "cli-signed-in-account"],
         ["providers", "workbuddy"],
@@ -459,9 +463,16 @@ describe("useSettings hook", () => {
         ["providers", "codebuddy"],
         ["providers", "qoder"],
         ["qoder"],
+        ["managed-auth-status", "stepcode_oauth"],
+        ["stepcodeAccountLive"],
+        ["config-status", "stepcode"],
         ["skills", "installed"],
         ["sessions"],
       ]),
+    );
+    expect(invalidatePiDirectoryCachesMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "stepcode",
     );
   });
 

@@ -70,6 +70,19 @@ export const piThinkingProfiles = {
       max: "max",
     },
   },
+  // Kimi K3.2 Flash 在开放平台收五档，比 K3 / K3.1 Pro 多 medium 和 xhigh，关不掉思考；
+  // Kimi Code 套餐里的 k3.2-flash 只有 low / high / max，用 kimi3
+  kimiK32Flash: {
+    map: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
   openCodeGoGlm52: {
     map: {
       off: null,

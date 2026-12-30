@@ -203,6 +203,7 @@ function resolveAppInstalledStatus(
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
+    grokBuildDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
   },
@@ -230,6 +231,12 @@ function resolveAppInstalledStatus(
     if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.agyDesktopInstalled;
   }
+  if (tool === "grok") {
+    if (cliInstalled === true) return true;
+    if (ctx.grokBuildDesktopInstalled === null || cliInstalled === null)
+      return null;
+    return ctx.grokBuildDesktopInstalled;
+  }
   if (tool === "dsh") {
     if (cliInstalled === true) return true;
     if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
@@ -250,6 +257,8 @@ export interface AppDisplayOrderResult {
   installedApps: AppId[];
   notInstalledApps: AppId[];
   hasInstalledGrouping: boolean;
+  /** 已经探测出结果的应用（含冷启动缓存）；还没出结果的不在里面 */
+  installedStatus: Partial<Record<AppId, boolean>>;
 }
 
 /**
@@ -335,6 +344,16 @@ export function useAppDisplayOrder(
       enabled: inTauri,
     });
 
+  const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
     useQuery({
       queryKey: ["dsh-desktop-status"],
@@ -388,6 +407,12 @@ export function useAppDisplayOrder(
       : !inTauri || isAgyDesktopStatusPending
         ? null
         : false;
+  const grokBuildDesktopInstalled =
+    grokBuildDesktopStatus !== undefined
+      ? Boolean(grokBuildDesktopStatus.installed)
+      : !inTauri || isGrokBuildDesktopStatusPending
+        ? null
+        : false;
   const dshDesktopInstalled =
     dshDesktopStatus !== undefined
       ? Boolean(dshDesktopStatus.installed)
@@ -414,6 +439,7 @@ export function useAppDisplayOrder(
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
+        grokBuildDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
       });
@@ -423,6 +449,7 @@ export function useAppDisplayOrder(
     agyDesktopInstalled,
     baseOrder,
     desktopInstalled,
+    grokBuildDesktopInstalled,
     dshDesktopInstalled,
     installReports,
     opencodeDesktopInstalled,
@@ -470,7 +497,7 @@ export function useAppDisplayOrder(
       const [app, flag] = part.split(":") as [AppId, string];
       if (flag === "?") {
         allResolved = false;
-        break;
+        continue;
       }
       merged[app] = flag === "1";
     }
@@ -481,6 +508,7 @@ export function useAppDisplayOrder(
         installedApps: baseOrder,
         notInstalledApps: [],
         hasInstalledGrouping: false,
+        installedStatus: merged,
       };
     }
 
@@ -491,6 +519,7 @@ export function useAppDisplayOrder(
       installedApps,
       notInstalledApps,
       hasInstalledGrouping: true,
+      installedStatus: merged,
     };
   }, [baseOrder, mergedCacheKey]);
 }

@@ -1,7 +1,14 @@
-import { piProviderPresets, type PiPresetModel } from "./piProviderPresets";
+import {
+  piProviderPresets,
+  type PiPresetModel,
+  type PiProviderPreset,
+} from "./piProviderPresets";
 import type { McodeProviderPreset } from "./mcodeProviderPresets";
+import { piModel } from "./piModelCatalog";
+import { getPiThinkingProfile } from "./piThinkingProfiles";
 
-// Configurable fields offered by dsh-llm-pi-ai@0.2.1-rc.2 COMPAT_GATES.
+// Configurable fields offered by dsh-llm-pi-ai@0.2.1-rc.2 COMPAT_GATES, plus
+// promptCacheKeyMode, which DSH offers since 0.2.3-alpha.3.
 // Pi also has vendor-only switches; DSH rejects those in profile overrides.
 const DSH_COMPAT_FIELDS: Record<string, ReadonlySet<string>> = {
   "openai-completions": new Set([
@@ -23,12 +30,14 @@ const DSH_COMPAT_FIELDS: Record<string, ReadonlySet<string>> = {
     "vllmPriority",
     "supportsStrictMode",
     "cacheControlFormat",
+    "promptCacheKeyMode",
     "supportsLongCacheRetention",
   ]),
   "openai-responses": new Set([
     "supportsDeveloperRole",
     "supportsMaxOutputTokens",
     "supportsStrictMode",
+    "promptCacheKeyMode",
     "supportsLongCacheRetention",
   ]),
   "anthropic-messages": new Set([
@@ -71,9 +80,65 @@ function reasoningEfforts(model: PiPresetModel) {
   );
 }
 
+// Efforts and output limits follow the model table in the official CLI
+// (command-code@1.100.3); models it lists without an output limit get none here.
+const commandCodeModel = (
+  ...args: Parameters<typeof piModel>
+): PiPresetModel => ({
+  ...piModel(...args),
+  thinkingLevelMap: getPiThinkingProfile("kimi3").map, // low / high / max
+});
+
+// Presets for DSH alone, in Pi's shape so they go through the same mapping.
+export const dshOnlyPiPresets: PiProviderPreset[] = [
+  {
+    name: "Command Code",
+    providerKey: "cc-switch-command-code",
+    websiteUrl: "https://commandcode.ai",
+    apiKeyUrl: "https://commandcode.ai/settings/keys",
+    // Stays out of Pi, which most other apps derive from: since 2026-12-23 plan
+    // requests without a session id fail with 400 session_id_required, and each
+    // client needs its own switch to send one. DSH's is promptCacheKeyMode
+    // (commandcode.ai/docs/provider, "Agents that need a setting").
+    settingsConfig: {
+      name: "Command Code",
+      baseUrl: "https://api.commandcode.ai/provider/v1",
+      api: "openai-completions",
+      apiKey: "",
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        maxTokensField: "max_tokens",
+        promptCacheKeyMode: "enabled",
+      },
+      // Claude models only answer on /messages, so they are not listed.
+      models: [
+        commandCodeModel("deepseek/deepseek-flash", {
+          id: "deepseek/deepseek-v4.1-flash",
+          maxTokens: undefined,
+        }),
+        commandCodeModel("zai/glm-5.3-flash", { id: "z-ai/glm-5.3-flash" }),
+        commandCodeModel("moonshotai/kimi-k3.1-pro", {
+          id: "moonshotai/Kimi-K3.1-Pro",
+          maxTokens: undefined,
+        }),
+        commandCodeModel("zai/glm-5.3", {
+          id: "zai-org/GLM-5.3",
+          contextWindow: 1_000_000,
+          maxTokens: undefined,
+        }),
+      ],
+    },
+    category: "third_party",
+    icon: "commandcode",
+  },
+];
+
+const dshSourcePresets = [...piProviderPresets, ...dshOnlyPiPresets];
+
 /** DSH's pi-ai adapter accepts these three wire protocols and native compatibility options. */
 export const dshProviderPresets: McodeProviderPreset[] =
-  piProviderPresets.flatMap((preset) => {
+  dshSourcePresets.flatMap((preset) => {
     const config = preset.settingsConfig;
     if (
       ![

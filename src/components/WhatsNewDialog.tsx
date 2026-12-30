@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useNewLayoutNoticePending } from "@/components/shell/NewLayoutDialog";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
-import { tourReplacesWhatsNew } from "@/lib/onboardingTour";
+import { isTourPending, tourReplacesWhatsNew } from "@/lib/onboardingTour";
 import {
   WHATS_NEW_ENTRIES,
   changelogUrl,
@@ -177,7 +177,7 @@ export function WhatsNewNotice() {
   if (
     !firstRunSession &&
     settings != null &&
-    settings.onboardingTourSeen !== true &&
+    isTourPending(settings) &&
     tourReplacesWhatsNew(settings)
   ) {
     setFirstRunSession(true);
@@ -186,7 +186,7 @@ export function WhatsNewNotice() {
   const seen = settings?.whatsNewSeenVersion;
   const due =
     settings != null &&
-    settings.onboardingTourSeen === true &&
+    !isTourPending(settings) &&
     newLayoutPending === false &&
     !!currentVersion &&
     isNewerThanSeen(currentVersion, seen);

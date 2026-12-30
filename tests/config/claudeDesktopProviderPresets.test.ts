@@ -41,6 +41,22 @@ describe("Claude Desktop Kimi 预设的 1M 窗口声明", () => {
   }
 });
 
+describe("Claude Desktop Kimi For Coding 预设", () => {
+  // 套餐不认 claude-* ID（2026-12-31 起不再兜底），不能直通
+  for (const name of ["Kimi For Coding", "Kimi For Coding Global"]) {
+    it(`${name} 映射到 k3.2-flash 并声明 1M`, () => {
+      const preset = claudeDesktopProviderPresets.find(
+        (item) => item.name === name,
+      );
+      const routes = preset?.modelRoutes ?? [];
+      expect(routes.map((route) => route.upstreamModel)).toEqual([
+        "k3.2-flash",
+      ]);
+      expect(routes.every((route) => route.supports1m)).toBe(true);
+    });
+  }
+});
+
 describe("Claude Desktop 1M 模型预设的窗口声明", () => {
   for (const name of [
     "Volcengine Doubao",

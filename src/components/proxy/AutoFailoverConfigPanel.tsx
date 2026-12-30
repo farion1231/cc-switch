@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Save, Loader2, Info } from "lucide-react";
+import { HelpTip } from "@/components/ui/help-tip";
+import { Save, Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useAppProxyConfig, useUpdateAppProxyConfig } from "@/lib/query/proxy";
 
@@ -222,16 +223,6 @@ export function AutoFailoverConfigPanel({
           </Alert>
         )}
 
-        <Alert className="border-border-strong bg-subtle">
-          <Info className="h-4 w-4" />
-          <AlertDescription className="text-sm">
-            {t(
-              "proxy.autoFailover.info",
-              "当故障转移队列中配置了多个供应商时，系统会在请求失败时按优先级顺序依次尝试。当某个供应商连续失败达到阈值时，熔断器会打开并在一段时间内跳过该供应商。",
-            )}
-          </AlertDescription>
-        </Alert>
-
         {/* 重试与超时配置 */}
         <div className="space-y-4 rounded-lg border border-white/10 bg-subtle p-4">
           <h4 className="text-sm font-semibold">
@@ -255,10 +246,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.maxRetriesHint",
-                  "请求失败时的重试次数（0-10）",
-                )}
+                {t("proxy.autoFailover.maxRetriesHint", "0–10")}
               </p>
             </div>
 
@@ -281,10 +269,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.failureThresholdHint",
-                  "连续失败多少次后打开熔断器（建议: 3-10）",
-                )}
+                {t("proxy.autoFailover.failureThresholdHint", "建议 3–10")}
               </p>
             </div>
           </div>
@@ -321,7 +306,7 @@ export function AutoFailoverConfigPanel({
               <p className="text-xs text-fg-2">
                 {t(
                   "proxy.autoFailover.streamingFirstByteHint",
-                  "等待首个数据块的最大时间，范围 1-120 秒，默认 60 秒",
+                  "1–120 秒，默认 60",
                 )}
               </p>
             </div>
@@ -347,7 +332,7 @@ export function AutoFailoverConfigPanel({
               <p className="text-xs text-fg-2">
                 {t(
                   "proxy.autoFailover.streamingIdleHint",
-                  "数据块之间的最大间隔，范围 60-600 秒，填 0 禁用（防止中途卡住）",
+                  "60–600 秒，0 为不限",
                 )}
               </p>
             </div>
@@ -373,7 +358,7 @@ export function AutoFailoverConfigPanel({
               <p className="text-xs text-fg-2">
                 {t(
                   "proxy.autoFailover.nonStreamingHint",
-                  "非流式请求的总超时时间，范围 60-1200 秒，默认 600 秒（10 分钟）",
+                  "60–1200 秒，默认 600",
                 )}
               </p>
             </div>
@@ -382,9 +367,22 @@ export function AutoFailoverConfigPanel({
 
         {/* 熔断器配置 */}
         <div className="space-y-4 rounded-lg border border-white/10 bg-subtle p-4">
-          <h4 className="text-sm font-semibold">
-            {t("proxy.autoFailover.circuitBreakerSettings", "熔断器配置")}
-          </h4>
+          <div className="flex items-center gap-1">
+            <h4 className="text-sm font-semibold">
+              {t("proxy.autoFailover.circuitBreakerSettings", "熔断器配置")}
+            </h4>
+            <HelpTip
+              title={t(
+                "proxy.autoFailover.circuitBreakerSettings",
+                "熔断器配置",
+              )}
+            >
+              {t(
+                "proxy.autoFailover.circuitBreakerHelp",
+                "供应商连续失败达到失败阈值，或请求够最小请求数后错误率超过阈值，就暂时跳过它。等够恢复等待时间后放行试探请求，成功次数达到恢复成功阈值就恢复使用。",
+              )}
+            </HelpTip>
+          </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="space-y-2">
@@ -406,10 +404,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.successThresholdHint",
-                  "半开状态下成功多少次后关闭熔断器",
-                )}
+                {t("proxy.autoFailover.successThresholdHint", "1–10")}
               </p>
             </div>
 
@@ -432,10 +427,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.timeoutHint",
-                  "熔断器打开后，等待多久后尝试恢复（建议: 30-120）",
-                )}
+                {t("proxy.autoFailover.timeoutHint", "建议 30–120")}
               </p>
             </div>
 
@@ -459,10 +451,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.errorRateHint",
-                  "错误率超过此值时打开熔断器",
-                )}
+                {t("proxy.autoFailover.errorRateHint", "0–100")}
               </p>
             </div>
 
@@ -485,10 +474,7 @@ export function AutoFailoverConfigPanel({
                 disabled={isDisabled}
               />
               <p className="text-xs text-fg-2">
-                {t(
-                  "proxy.autoFailover.minRequestsHint",
-                  "计算错误率前的最小请求数",
-                )}
+                {t("proxy.autoFailover.minRequestsHint", "5–100")}
               </p>
             </div>
           </div>

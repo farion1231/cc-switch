@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode ve Qoder CLI için Hepsi Bir Arada Yönetici
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code için Hepsi Bir Arada Yönetici
 
 **API sağlayıcılarını tek tıkla değiştirin; MCP, Skills ve Prompts'u tek yerden yönetin — JSON / TOML / YAML yapılandırma dosyalarını elle düzenlemeye son.**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 Tek Resmi Web Sitesi: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Değişiklik Günlüğü](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Türkçe | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [Değişiklik Günlüğü](CHANGELOG.md)
 
 **[İndir](#kurulum) · [Hızlı Başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [SSS](#sss) · [Kullanım Kılavuzu](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Daraltmak için tıklayın</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro, Moonshot AI'ın bugüne kadarki en yetenekli 3T sınıfı açık ağırlıklı modelidir ve 1 milyon token bağlam penceresine sahiptir. Kimi K3 üzerine, belirgin biçimde daha büyük bir son-eğitim hesaplama bütçesiyle inşa edilen model; kodlama, ajan iş akışları, 3D oluşturma ve akıl yürütme alanlarında tutarlı kazanımlar sunar. CC Switch ile ajan araçları genelinde Kimi K3.1 Pro'yu yapılandırmak ve ona geçmek çok kolaydır.
+Kimi K3.2 Flash, hızlı ve uygun maliyetli günlük işler için tasarlanmıştır; 1 milyon token bağlam penceresine sahiptir ve görüntü ile video girdilerini yerel olarak destekler. Kodlama, akıl yürütme ve ajan görevlerinde güçlü performans sunar; yüksek hacimli iş akışları ve ajanların paralel çalıştırılması için çok uygundur. CC Switch ile ajan araçları genelinde Kimi'yi yapılandırmak ve ona geçmek çok kolaydır.
 
 Bir **Kimi Code planı** deneyin ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) veya Kimi Açık Platformu üzerinden **API**'yi kullanın ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -100,6 +100,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için WahoAI'ye teşekkürler! <strong>Bir milyon token'da ne kadar tasarruf edebilirsiniz?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Kaydolun, ilk yüklemenizde %10 indirim kazanın</a></strong><br>Modelinizi WahoAI'de arayın. Girdi, çıktı ve önbellek fiyatlarını resmî fiyatlarla karşılaştırın; kanal seçmeden önce ilk token süresine ve başarı oranlarına bakın.<br><strong>Kanalı değiştirin, API anahtarınız aynı kalsın.</strong> Claude Code, Codex veya Gemini CLI ayarlarınızı tek tıkla CC Switch'e aktarın. Hata ayıklarken hıza, tüm depoya test eklerken maliyete öncelik verin. Her isteğin ücretini kullanım geçmişinizde görebilirsiniz.<br>Yalnızca yeni kişisel hesaplar için geçerlidir. Yukarıdaki bağlantıdan kaydolun, kodunuz yükleme sayfasında otomatik girilsin. Kişi başı bir kez. 27 Ocak 2027, 17:29'da (UTC+8) sona erer.</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için OpenModel'e teşekkürler! OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan istemciye özel indirimler sunar ve geliştiricilerin çalışma biçimlerini değiştirmeden API maliyetlerini düşürmesine yardımcı olur. OpenModel API anahtarınızı bağlayın ve Codex ya da Claude Code'u her zamanki gibi kullanmaya devam edin — desteklenen istemciler otomatik algılanır ve indirimli rotalar, ek parametre ya da elle yönlendirme gerekmeden uygulanır. Ayrıca API anahtarı başına yedek davranışı da yapılandırabilir; indirimli bir rota geçici olarak kullanılamadığında standart fiyatla devam etmeyi ya da durmayı seçebilirsiniz. CC Switch kullanıcıları <a href="https://www.openmodel.ai?ref=cc-switch">bu bağlantıdan</a> kayıt olup <strong>"cc-switch"</strong> promosyon kodunu kullanarak ilk yüklemelerinde %10 indirim kazanabilir.</td>
 </tr>
@@ -144,11 +149,6 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için RunAPI'ye teşekkürler! RunAPI, yüksek performanslı ve güvenilir bir yapay zeka model API ağ geçididir — tek bir API anahtarıyla OpenAI, Claude, Gemini, DeepSeek ve Grok dahil 150'den fazla ana akım modele erişirsiniz; fiyatlar resmi oranın %10'u kadar düşük, kararlılık ise mükemmeldir. Claude Code, OpenClaw ve diğer araçlarla sorunsuz çalışır. CC Switch kullanıcılarına özel avantaj: <a href="https://runapi.site/register?aff=iOKB">bu bağlantıdan</a> kayıt olun ve ilk yüklemenizde %10 indirimden yararlanın!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için OspreyAI'ye teşekkürler! ACS OspreyAI, geliştiriciler ve işletmeler için tek durak bir çoklu model API platformudur. Tek bir API anahtarı; Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişim sağlar. Platform; OpenAI, Anthropic ve diğer ana akım API protokolleriyle uyumludur ve Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zeka araçlarıyla çalışır. Uluslararası modeller resmi fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik yüklemeler, birleşik faturalandırma, kullanım takibi ve esnek model değiştirme, onu yapay zeka uygulaması geliştirme, içerik üretimi ve otomatik iş akışları için uygun kılar. <a href="https://open.ospreyai.cn">Bu bağlantıdan</a> hesap oluşturarak indirim kazanın ve Çin ile dünyanın önde gelen modellerine hızla bağlanın.</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code, Codex ve Gemini CLI gibi yapay zeka kodlama araçlarının her biri
 
 **CC Switch** bunların hepsini tek bir masaüstü uygulamasında toplar: bir hazır ayar seçin, anahtarınızı girin ve tek tıkla geçin. Geçiş yalnızca bağlantı ayrıntılarını — uç nokta, anahtar ve model — değiştirir; böylece eklentileriniz, hook'larınız, MCP'leriniz ve kendi eklediğiniz yorumlar olduğu gibi kalır.
 
-- **Tek Uygulama, On Dokuz Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode ve Qoder CLI
+- **Tek Uygulama, Yirmi Araç** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI ve Step Code
 - **Elle Düzenlemeye Son** — AWS Bedrock, NVIDIA NIM ve topluluk aktarma hizmetleri dahil 90'dan fazla sağlayıcı hazır ayarı
 - **Doğrudan, Yönlendirme veya Birleştirme — Seçim Sizin** — Doğrudan, aracı doğrudan sağlayıcıya bağlar; Yönlendirme, istekleri makineniz üzerinden iletir, API biçimlerini dönüştürür ve otomatik yük devri yapar; böylece Claude Code'da GPT'yi, Codex'te Claude'u kullanabilirsiniz; Birleştirme ise birden fazla sağlayıcının modellerini Claude Code, Claude Desktop, Codex veya Antigravity'de tek bir model listesine koyar ve her istek seçtiğiniz modelin sağlayıcısına gider
 - **Merkezi MCP, Skills ve İstemler** — MCP sunucularını ve Skills'i bir kez ekleyin, ardından hangi araçlarla eşitleneceğini seçin; istemler her araç için ayrı ayrı tutulur
@@ -369,6 +369,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 | CodeBuddy CLI | Birlikte | – | – | Ekle | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | Birlikte | – | – | Ekle | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Geçiş**: aynı anda yalnızca bir sağlayıcı etkindir; **Birlikte**: birden fazla sağlayıcı aynı anda aracın kendi yapılandırmasına yazılır ve birini aracın içinden seçersiniz. GitHub Copilot CLI'nin kendi modelini getir (BYOK) kartları birlikte yaşar, resmi giriş kartı ise yalnızca terminal açar: kart aracın yapılandırmasına yazmaz, karttan açılan terminal aracı bu kartla başlatır.
 - **Yerel Yönlendirme**: CC Switch istekleri makinenizde iletir ve API biçimlerini dönüştürür; aşağıdaki [Yerel Yönlendirme ve Yük Devretme](#yerel-yönlendirme-ve-yük-devretme) bölümüne bakın. Claude Desktop'ın da Doğrudan ve Yönlendirme modları vardır ve aynı yerel yönlendirmeden geçer, ancak yük devri yapılmaz; "Model Eşleme" sağlayıcıları (Claude dışı modeller) yalnızca Yönlendirme modunda çalışır.
@@ -439,7 +440,7 @@ Sağlayıcı yönetimi, MCP/İstemler/Skills, yerel yönlendirme ve yük devri v
 <details>
 <summary><strong>CC Switch hangi yapay zeka araçlarını destekliyor?</strong></summary>
 
-CC Switch on dokuz aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
+CC Switch yirmi aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Her aracın kendine ait sağlayıcı hazır ayarları ve yapılandırma yönetimi vardır; her birinin neleri desteklediği için [Araç Bazında Desteklenen Özellikler](#araç-bazında-desteklenen-özellikler) bölümüne bakın.
 
 </details>
 

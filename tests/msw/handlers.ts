@@ -1,5 +1,11 @@
 import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
+import { APP_IDS } from "@/config/appSpecs";
+import {
+  disabledFeaturesAfter,
+  isFeatureSwitchedOn,
+  type FeatureId,
+} from "@/config/features";
 import type { Provider, Settings } from "@/types";
 import {
   addProvider,
@@ -74,6 +80,15 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/export_usage_data`, async ({ request }) => {
+    const { format } = await withJson<{ format?: string }>(request);
+    const resolved = format === "csv" ? "csv" : "xlsx";
+    return success({
+      filePath: `/tmp/cc-switch-usage.${resolved}`,
+      format: resolved,
+      recordCount: 0,
+    });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),
@@ -311,6 +326,9 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_session_usage_last_sync`, () =>
     success(null),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_grok_desktop_usage_status`, () =>
+    success({ available: false, enabled: true, blocked: false }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
 
@@ -325,8 +343,47 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
-    setSettings(settings);
+    // 和后端一样：启用名单、功能开关只能经各自的命令改，整份保存带来的值不算
+    setSettings({
+      ...settings,
+      managedApps: getSettings().managedApps,
+      disabledFeatures: getSettings().disabledFeatures,
+    });
     return success(true);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/set_feature_enabled`, async ({ request }) => {
+    const { feature, enabled } = await withJson<{
+      feature: FeatureId;
+      enabled: boolean;
+    }>(request);
+    const current = getSettings();
+    if (isFeatureSwitchedOn(current, feature) === enabled)
+      return success(false);
+    setSettings({
+      disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
+    });
+    return success(true);
+  }),
+
+  // 不是全新安装：前端改走 set_app_managed / set_feature_enabled
+  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/get_apps_in_use`, () => success([])),
+
+  http.post(`${TAURI_ENDPOINT}/set_app_managed`, async ({ request }) => {
+    const { app, managed } = await withJson<{ app: string; managed: boolean }>(
+      request,
+    );
+    const current = getSettings().managedApps ?? [...APP_IDS];
+    if (current.includes(app) === managed) {
+      return success({ changed: false, exitedRouteMode: false });
+    }
+    setSettings({
+      managedApps: APP_IDS.filter((id) =>
+        id === app ? managed : current.includes(id),
+      ),
+    });
+    return success({ changed: true, exitedRouteMode: false });
   }),
 
   http.post(
@@ -413,6 +470,22 @@ export const handlers = [
       enabledProviderIds: [],
       defaultProviderId: null,
     }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_omp_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_stepcode_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+      defaultModel: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/set_stepcode_default_model`, () =>
+    success(true),
   ),
 
   // Proxy status (for SettingsPage / ProxyPanel hooks)
@@ -648,8 +721,23 @@ export const handlers = [
   // Read on mount by settings, provider and account components. Values are what
   // a fresh install with nothing signed in or configured returns.
   http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
-    success({ enabled: false, filterToolResults: false }),
+    success({
+      enabled: false,
+      filterToolResults: false,
+      customRules: [],
+      builtinOverrides: {},
+    }),
   ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_builtin_rules`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_privacy_filter`, async ({ request }) => {
+    const { sampleText = "" } = await withJson<{ sampleText?: string }>(
+      request,
+    );
+    return success({ redacted: sampleText, count: 0, errors: [] });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
     success(false),
   ),
@@ -709,6 +797,23 @@ export const handlers = [
       imported: false,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>
     success({
       snapshot: null,
@@ -735,4 +840,42 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
+  // Step Code 官方账号（Step Plan）
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_live`, () =>
+    success({
+      status: "missing",
+      accountId: null,
+      login: null,
+      profile: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_import_current`, () =>
+    success({
+      id: "stepcode-mock-account",
+      provider: "stepcode_oauth",
+      login: "step-user",
+      avatar_url: null,
+      authenticated_at: Math.floor(Date.now() / 1000),
+      is_default: true,
+      github_domain: "step_plan",
+      requires_reauth: false,
+      reauth_required: false,
+      account_kind: "step_plan",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_switch_provider`, () =>
+    success("stepcode-mock-account"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_quota`, () =>
+    success({
+      tool: "stepcode",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: Date.now(),
+    }),
+  ),
 ];

@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI를 위한 올인원 관리 도구
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI, Step Code를 위한 올인원 관리 도구
 
 **API 공급자를 한 번의 클릭으로 전환하고 MCP, Skills, 프롬프트를 한곳에서 관리하세요. 더 이상 JSON / TOML / YAML 설정 파일을 손으로 편집하지 않아도 됩니다.**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 유일한 공식 웹사이트: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [변경 이력](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | 한국어 | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [변경 이력](CHANGELOG.md)
 
 **[다운로드](#다운로드-및-설치) · [빠른 시작](#빠른-시작) · [기능](#기능) · [자주 묻는 질문](#자주-묻는-질문) · [사용자 매뉴얼](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>클릭하여 접기</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro는 Moonshot AI가 지금까지 선보인 가장 강력한 3T급 오픈 웨이트 모델로, 100만 토큰 컨텍스트 윈도우를 지원합니다. Kimi K3를 기반으로 훨씬 큰 규모의 후속 학습 연산을 투입해 코딩, 에이전트 워크플로, 3D 제작, 추론 전반에서 꾸준한 성능 향상을 이뤘습니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi K3.1 Pro를 손쉽게 설정하고 전환할 수 있습니다.
+Kimi K3.2 Flash는 빠른 응답과 비용 효율에 중점을 두고 일상적인 고빈도 작업을 위해 만들어진 모델로, 100만 토큰 컨텍스트 윈도우와 이미지·동영상 입력을 기본 지원합니다. 코딩, 추론, 에이전트 작업에서 뛰어난 성능을 보이며, 대량 처리와 고빈도 워크플로는 물론 하위 작업의 병렬 실행에도 적합합니다. CC Switch를 사용하면 여러 에이전트 도구에서 Kimi를 손쉽게 설정하고 전환할 수 있습니다.
 
 **Kimi Code 요금제**([중문 사이트](https://www.kimi.com/code?aff=cc-switch) | [글로벌](https://www.kimi.ai/code?aff=cc-switch))를 체험해 보시거나, Kimi 오픈 플랫폼([중문 사이트](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [글로벌](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch))을 통해 **API**를 사용해 보세요.
 
@@ -100,6 +100,11 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 WahoAI에 감사드립니다! <strong>토큰 100만 개당 얼마나 아낄 수 있을까요?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">가입하고 첫 충전 10% 할인받기</a></strong><br>WahoAI에서 사용하는 모델을 검색하세요. 입력·출력·캐시 단가를 공식 가격과 비교하고, 첫 토큰 지연 시간과 성공률까지 확인한 뒤 채널을 고를 수 있습니다.<br><strong>채널은 바꿔도 API 키는 그대로.</strong> Claude Code, Codex, Gemini CLI 설정을 클릭 한 번으로 CC Switch에 가져오세요. 디버깅할 때는 속도를, 저장소 전체에 테스트를 추가할 때는 비용을 우선하세요. 요청별 요금은 사용 내역에서 확인할 수 있습니다.<br>신규 개인 계정만 해당됩니다. 위 링크로 가입하면 충전 페이지에 코드가 자동으로 입력됩니다. 1인 1회 한정. 2027년 1월 27일 17:29(UTC+8)까지.</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 OpenModel에 감사드립니다! OpenModel은 지원되는 모델에서 Codex는 최대 90%, Claude Code는 최대 60%의 클라이언트별 할인을 제공하여, 개발자가 작업 방식을 바꾸지 않고도 API 비용을 줄일 수 있도록 돕습니다. OpenModel API 키만 연결하고 평소처럼 Codex나 Claude Code를 계속 사용하면 됩니다. 지원되는 클라이언트는 자동으로 감지되고 할인 경로가 적용되므로 추가 매개변수나 수동 라우팅이 필요 없습니다. API 키별로 폴백 동작을 설정하여, 할인 경로를 일시적으로 사용할 수 없을 때 정상 가격으로 계속할지 중단할지도 선택할 수 있습니다. CC Switch 사용자는 <a href="https://www.openmodel.ai?ref=cc-switch">이 링크</a>로 가입하고 프로모션 코드 <strong>"cc-switch"</strong>를 사용하면 첫 충전 시 10% 할인을 받을 수 있습니다.</td>
 </tr>
@@ -144,11 +149,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 RunAPI에 감사드립니다! RunAPI는 고성능의 신뢰할 수 있는 AI 모델 API 게이트웨이로, API 키 하나로 OpenAI, Claude, Gemini, DeepSeek, Grok 등 150개 이상의 주요 모델에 접속할 수 있으며, 가격은 공식 요금의 10%까지 낮고 안정성도 뛰어납니다. Claude Code, OpenClaw 등의 도구와 매끄럽게 연동됩니다. CC Switch 사용자 전용 혜택: <a href="https://runapi.site/register?aff=iOKB">이 링크</a>로 가입하면 첫 충전 시 10% 할인을 받을 수 있습니다!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 OspreyAI에 감사드립니다! ACS OspreyAI는 개발자와 기업을 위한 원스톱 멀티 모델 API 플랫폼입니다. API 키 하나로 Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek, Tencent Hunyuan 등 국내외 선도 모델에 접속할 수 있습니다. OpenAI, Anthropic 등 주요 API 프로토콜과 호환되며 Claude Code, Codex, OpenCode, Pi, Hermes 같은 인기 AI 도구와 함께 사용할 수 있습니다. 해외 모델은 공식 가격보다 20~40%, 중국 모델은 30~50% 저렴합니다. 통합 충전, 통합 청구, 사용량 추적, 유연한 모델 전환을 제공하여 AI 앱 개발, 콘텐츠 제작, 자동화 워크플로에 적합합니다. <a href="https://open.ospreyai.cn">이 링크</a>로 계정을 만들면 할인을 받고 국내외 선도 모델에 빠르게 연결할 수 있습니다.</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code, Codex, Gemini CLI 같은 AI 코딩 도구는 저마다 설정 형�
 
 **CC Switch**는 이 모든 것을 하나의 데스크톱 앱으로 모았습니다. 프리셋을 고르고 키를 입력한 뒤 한 번의 클릭으로 전환하세요. 전환 시에는 엔드포인트, 키, 모델 같은 연결 정보만 교체하므로 직접 추가한 플러그인, 훅, MCP, 주석은 그대로 유지됩니다.
 
-- **하나의 앱, 열아홉 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI
+- **하나의 앱, 스무 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI, Step Code
 - **더 이상 수동 편집 불필요** — AWS Bedrock, NVIDIA NIM, 커뮤니티 릴레이를 포함한 90개 이상의 공급자 프리셋
 - **직접 연결, 라우팅, 통합 중 원하는 대로** — 직접 연결은 도구를 공급자에 곧바로 연결합니다. 라우팅은 요청을 내 컴퓨터를 거쳐 전달하면서 API 형식을 변환하고 자동으로 장애 조치하므로 Claude Code에서 GPT를, Codex에서 Claude를 사용할 수 있습니다. 통합은 여러 공급자의 모델을 Claude Code, Claude Desktop, Codex, Antigravity의 하나의 모델 목록에 모으고, 각 요청은 선택한 모델의 공급자로 전달됩니다
 - **MCP, Skills, 프롬프트 중앙 관리** — MCP 서버와 Skills를 한 번만 추가하고 어떤 도구에 동기화할지 선택하세요. 프롬프트는 도구별로 따로 관리됩니다
@@ -369,6 +369,7 @@ paru -S cc-switch-bin
 | CodeBuddy CLI | 공존 | – | – | 추가 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **전환**: 한 번에 하나의 공급자만 활성화됩니다. **공존**: 여러 공급자가 동시에 도구 자체의 설정에 기록되며, 도구 안에서 하나를 선택합니다. GitHub Copilot CLI의 자체 모델 카드(BYOK)는 공존 방식이고, 공식 로그인 카드는 터미널 열기만 가능합니다. 이 카드는 도구 설정에 기록하지 않으며, 카드에서 연 터미널이 이 카드의 설정으로 도구를 실행합니다.
 - **로컬 라우팅**: CC Switch가 내 컴퓨터에서 요청을 전달하고 API 형식을 변환합니다. 아래 [로컬 라우팅 및 장애 조치](#로컬-라우팅-및-장애-조치)를 참고하세요. Claude Desktop에도 직접 연결 / 라우팅 두 가지 모드가 있으며 같은 로컬 라우팅을 거치지만 장애 조치는 하지 않습니다. "모델 매핑" 공급자(Claude가 아닌 모델)는 라우팅 모드에서만 사용할 수 있습니다.
@@ -439,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch는 어떤 AI 도구를 지원하나요?</strong></summary>
 
-CC Switch는 열아홉 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
+CC Switch는 스무 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
 
 </details>
 

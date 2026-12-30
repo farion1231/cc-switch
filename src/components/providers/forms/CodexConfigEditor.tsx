@@ -62,7 +62,6 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
         onChange={onAuthChange}
         onBlur={onAuthBlur}
         error={authError}
-        isProxyTakeover={isProxyTakeover}
       />
 
       {/* Config TOML Section */}
@@ -75,7 +74,6 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
         providerName={providerName}
         showRemoteCompaction={showRemoteCompaction}
         configError={configError}
-        isProxyTakeover={isProxyTakeover}
         inactiveFields={inactiveFields}
       />
     </div>

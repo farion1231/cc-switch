@@ -2501,7 +2501,7 @@ export function CodexFormFields({
             <p className="text-xs leading-relaxed text-fg-2">
               {t("codexConfig.autoReviewModelNoList", {
                 defaultValue:
-                  "这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批，只有部分转发 ChatGPT 账号的中转认它，不认就会报 404。在上面的模型列表里加上模型后就能选。",
+                  "没有模型列表时用官方的 codex-auto-review 审批，中转不支持就会报 404。先在上面添加模型才能选。",
               })}
             </p>
           )}

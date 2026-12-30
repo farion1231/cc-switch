@@ -3,6 +3,7 @@
 //! 提供支持全局代理配置的 HTTP 客户端。
 //! 所有需要发送 HTTP 请求的模块都应使用此模块提供的客户端。
 
+use hyper_util::client::proxy::matcher::Matcher;
 use reqwest::Client;
 use std::env;
 use std::net::IpAddr;
@@ -25,6 +26,16 @@ static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     no_redirect: None,
     https_only: None,
 });
+
+/// 代理环境变量，大小写两套
+const PROXY_ENV_KEYS: [&str; 6] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
 
 /// 不走任何代理的客户端：上游是本机地址（Ollama、LM Studio 等）时使用
 static DIRECT_CLIENT: OnceLock<Client> = OnceLock::new();
@@ -509,17 +520,36 @@ fn with_remote_dns(mut proxy: url::Url) -> url::Url {
     proxy
 }
 
-fn system_proxy_points_to_loopback() -> bool {
-    const KEYS: [&str; 6] = [
-        "HTTP_PROXY",
-        "http_proxy",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ];
+/// 后台启动的 CLI 访问 `target` 时该用的代理：设置里的全局代理，没配时跟随系统代理。
+///
+/// Claude Code、agy 只认 `HTTPS_PROXY` 这类环境变量，不读 macOS / Windows 的系统代理设置；
+/// 不替它们取出来，浏览器和 CC Switch 走代理、它们却直连（#11062）。
+pub(crate) fn subprocess_proxy_url(target: &'static str) -> Option<String> {
+    get_current_proxy_url().or_else(|| system_proxy_url(target))
+}
 
-    KEYS.iter()
+/// 系统设置里的代理，读法和 reqwest 跟随系统代理时相同。环境变量里已经有代理时返回
+/// `None`：子进程会继承到，不去覆盖。
+fn system_proxy_url(target: &'static str) -> Option<String> {
+    if PROXY_ENV_KEYS
+        .iter()
+        .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    proxy_from_matcher(&Matcher::from_system(), target)
+}
+
+fn proxy_from_matcher(matcher: &Matcher, target: &'static str) -> Option<String> {
+    let proxy = matcher.intercept(&http::Uri::from_static(target))?;
+    let url = proxy.uri().to_string().trim_end_matches('/').to_string();
+    // 指向 CC Switch 自己端口的不传，和应用内请求一样避免自环
+    (!proxy_points_to_loopback(&url)).then_some(url)
+}
+
+fn system_proxy_points_to_loopback() -> bool {
+    PROXY_ENV_KEYS
+        .iter()
         .filter_map(|key| env::var(key).ok())
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -892,6 +922,52 @@ mod tests {
         for key in &keys {
             std::env::remove_var(key);
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_subprocess_proxy_follows_system_proxy_when_unset() {
+        const TARGET: &str = "https://platform.claude.com/";
+        let _env = test_support::SystemProxyEnv::enter();
+        let from = |proxy: &str| {
+            proxy_from_matcher(
+                &Matcher::builder()
+                    .https(proxy.to_string())
+                    .no("bypass.example")
+                    .build(),
+                TARGET,
+            )
+        };
+
+        // macOS 的系统代理读出来是不带协议的 host:port
+        assert_eq!(
+            from("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(from(""), None);
+        // 指向 CC Switch 自己的端口
+        assert_eq!(from(&format!("127.0.0.1:{}", get_proxy_port())), None);
+        // 系统设置里排除了这个地址
+        assert_eq!(
+            proxy_from_matcher(
+                &Matcher::builder()
+                    .https("127.0.0.1:7890")
+                    .no("claude.com")
+                    .build(),
+                TARGET,
+            ),
+            None
+        );
+
+        // 环境变量里的代理由子进程继承，不覆盖；全局代理优先
+        let _inherited =
+            crate::test_support::EnvVars::new().set("HTTPS_PROXY", "http://127.0.0.1:7891");
+        assert_eq!(subprocess_proxy_url(TARGET), None);
+        apply_proxy(Some("http://127.0.0.1:7892")).unwrap();
+        assert_eq!(
+            subprocess_proxy_url(TARGET).as_deref(),
+            Some("http://127.0.0.1:7892")
+        );
     }
 
     #[tokio::test]

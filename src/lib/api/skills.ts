@@ -19,7 +19,8 @@ export type AppType =
   | "agy"
   | "omp"
   | "copilot"
-  | "codebuddy";
+  | "codebuddy"
+  | "stepcode";
 
 /** Skill 应用启用状态 */
 export interface SkillApps {
@@ -42,6 +43,7 @@ export interface SkillApps {
   workbuddy?: boolean;
   codebuddy?: boolean;
   zcode?: boolean;
+  stepcode?: boolean;
 }
 
 /** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */
