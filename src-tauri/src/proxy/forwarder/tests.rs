@@ -59,14 +59,22 @@ fn opencode_upstream_host_matching() {
     assert!(!is_opencode_upstream(None));
 }
 
+fn opencode_classifier_body() -> Value {
+    json!({
+        "model": "deepseek-v4.1-flash", "max_tokens": 2112,
+        "stop_sequences": ["</block>"],
+        "system": [
+            {"type": "text", "text": "Review the next tool call."},
+            {"type": "text", "text": "Return <block>yes</block> or <block>no</block>."}
+        ],
+        "messages": [{"role": "user", "content": "Review this tool call"}]
+    })
+}
+
 #[test]
 fn opencode_classifier_disables_thinking_and_allows_rectifier_replay() {
     let fwd = test_forwarder(Duration::ZERO, Duration::ZERO);
-    let original = json!({
-        "model": "deepseek-v4.1-flash", "max_tokens": 2112,
-        "stop_sequences": ["</block>"],
-        "messages": [{"role": "user", "content": "Review this tool call"}]
-    });
+    let original = opencode_classifier_body();
     let provider = provider_with_settings(json!({"env": {
         "ANTHROPIC_BASE_URL": "https://opencode.ai/inference/go/anthropic"
     }}));
@@ -121,7 +129,8 @@ fn opencode_classifier_respects_request_shape_and_upstream_model() {
         adapter: &ClaudeAdapter::new(),
     };
     let body = json!({
-        "model": "glm-5.3", "max_tokens": 2112, "stop_sequences": ["other", "</block>"],
+        "model": "glm-5.3", "max_tokens": 2112, "stop_sequences": ["</block>"],
+        "system": "Return <block>yes</block> or <block>no</block>.",
         "stream": false, "tools": [], "thinking": null
     });
     // Only the stacked route keeps GLM instead of mapping it to Sonnet 5.6.
@@ -137,7 +146,12 @@ fn opencode_classifier_respects_request_shape_and_upstream_model() {
         ("thinking", json!({"type": "adaptive"})),
         ("thinking", json!({"type": "disabled"})),
         ("stop_sequences", json!(["</other>"])),
+        ("stop_sequences", json!(["other", "</block>"])),
+        ("max_tokens", json!(2048)),
         ("max_tokens", json!(10240)),
+        ("output_config", json!({"effort": "high"})),
+        ("reasoning_effort", json!("high")),
+        ("system", json!("Proofread <block>no</block>.")),
         ("model", json!("claude-fable-5")),
     ] {
         let mut other = body.clone();
@@ -6599,6 +6613,91 @@ mod bookkeeping {
             assert_eq!(fwd.status.read().await.active_connections, 0);
             assert!(breaker_untouched(&fwd, "kimi").await, "{status}");
             assert_eq!(up.requests.lock().await.len(), 1, "{status}");
+        }
+    }
+
+    // Prepare against the real gateway host, then send through the normal mapping and
+    // override pipeline with just the destination redirected to the local recorder.
+    async fn capture_opencode_request(
+        fwd: &RequestForwarder,
+        mut card: Provider,
+        mut body: Value,
+    ) -> Value {
+        let up = upstream(vec![ok()]).await;
+        let mut local = card.clone();
+        local.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!(up.base_url);
+        card.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!("https://opencode.ai/zen/go");
+        let attempt = Attempt {
+            app_type: &AppType::Claude,
+            method: &http::Method::POST,
+            provider: &card,
+            endpoint: "/v1/messages",
+            headers: &HeaderMap::new(),
+            extensions: &Extensions::new(),
+            adapter: &ClaudeAdapter::new(),
+        };
+        fwd.prepare_provider_body(&mut body, &attempt);
+        fwd.forward(
+            &Attempt {
+                provider: &local,
+                ..attempt
+            },
+            body,
+            None,
+            &mut None,
+        )
+        .await
+        .expect("sent");
+        let mut requests = up.requests.lock().await;
+        requests.pop().expect("recorded request")
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_leaves_ordinary_xml_requests_unchanged() {
+        let fwd = forwarder(1, "provider-1");
+        let card = provider_with_settings(json!({"env": {"ANTHROPIC_AUTH_TOKEN": "sk-test"}}));
+        let xml = json!({
+            "model": "deepseek-v4.1-flash", "max_tokens": 2048, "stop_sequences": ["</block>"],
+            "messages": [{"role": "user", "content": "Proofread <block>no</block> and <block>yes</block>."}]
+        });
+        let mut translation = xml.clone();
+        translation["output_config"] = json!({"effort": "high"});
+        translation["stop_sequences"] = json!(["</block>", "</translation>"]);
+        let mut same_budget = xml.clone();
+        same_budget["max_tokens"] = json!(2112);
+        for body in [xml, translation, same_budget] {
+            let sent = capture_opencode_request(&fwd, card.clone(), body.clone()).await;
+            assert_eq!(sent, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_uses_final_model_override_on_both_routes() {
+        let deepseek = "deepseek-v4.1-flash";
+        let sonnet = "claude-sonnet-5-5";
+        for stack in [false, true] {
+            let fwd = forwarder(1, "provider-1").stack_request(stack);
+            for (mapped, target) in [(deepseek, sonnet), (sonnet, deepseek)] {
+                let mut card = provider_with_settings(json!({"env": {
+                    "ANTHROPIC_AUTH_TOKEN": "sk-test", "ANTHROPIC_MODEL": mapped
+                }}));
+                card.meta = Some(crate::provider::ProviderMeta {
+                    local_proxy_request_overrides: Some(LocalProxyRequestOverrides {
+                        headers: Default::default(),
+                        body: Some(json!({"model": target})),
+                    }),
+                    ..Default::default()
+                });
+                let mut body = opencode_classifier_body();
+                body["model"] = json!(if stack { mapped } else { "claude-sonnet-4-6" });
+                let sent = capture_opencode_request(&fwd, card, body).await;
+                let mut expected = opencode_classifier_body();
+                expected["model"] = json!(target);
+                if target == deepseek {
+                    expected["thinking"] = json!({"type": "disabled"});
+                }
+                assert_eq!(sent, expected, "stack={stack}, target={target}");
+            }
         }
     }
 
