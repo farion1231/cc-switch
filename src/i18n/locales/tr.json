@@ -2843,9 +2843,7 @@
       "cover": {
         "title": "{{year}}: yapay zekâyla kodlama yılın",
         "source": "Yalnızca yerel veri, ağa çıkmaz",
-        "moreTools": "{{names}} ve diğerleri ({{count}} araç)",
-        "heatmapCaption": "Her kare bir gün · etkin gün: {{count}}",
-        "heatmapLabel": "{{year}} günlük kullanım ısı haritası, etkin gün: {{count}}"
+        "moreTools": "{{names}} ve diğerleri ({{count}} araç)"
       },
       "persona": {
         "advice": {
@@ -3024,15 +3022,7 @@
         "note": "Toplama önbellek okuma ve yazma dahildir. Maliyet model fiyatlarından tahmindir, fatura değildir."
       },
       "calendar": {
-        "title": "{{elapsed}} günün <1>{{active}}</1> günü etkin",
-        "heatmapLabel": "{{year}} günlük kullanım: her sütun bir hafta, her kare bir gün, renk güçlendikçe kullanım artar. Etkin gün: {{count}}.",
-        "peakDay": "Zirve {{date}} · {{tokens}} token",
-        "less": "Az",
-        "more": "Çok",
-        "monthlyTitle": "Aylara göre yıl payı (%)",
-        "monthlyLabel": "Aylara göre yıl payı: {{months}}",
-        "activeRow": "Etkin",
-        "daysShort": "{{count}} g",
+        "title": "{{elapsed}} günün {{active}} günü etkin",
         "daysUnit": "gün",
         "longestStreak": "En uzun seri",
         "streakEnd": "Bitiş: {{date}}",
@@ -3040,7 +3030,17 @@
         "tokens": "{{tokens}} token",
         "quietestMonth": "En sakin ay",
         "quietestDays": "Etkin gün: {{count}}",
-        "note": "Yerel saat dilimine göre. Renkler etkin günleri çeyreklere ayırır."
+        "yearLabel": "{{year}} günlük kullanım: her satır bir ay, her hücre bir gün, nokta büyüdükçe kullanım artar. Etkin gün: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} token",
+        "dayNight": "Gece payı, 0–5: {{tokens}}",
+        "dayEmpty": "{{date}} · kayıt yok",
+        "daytime": "Gündüz",
+        "wholeDay": "O günkü kullanım",
+        "night": "Gece payı, 0–5",
+        "noRecord": "Kayıt yok",
+        "sizeHint": "Büyük nokta, çok kullanım",
+        "note": "Yerel saat dilimine göre.",
+        "noteNight": "Yerel saat dilimine göre. Gece kullanımı şu tarihten beri sayılıyor: {{date}}. Önceki günlerde yalnızca gün toplamı var."
       },
       "lineup": {
         "title": "Ağırlık {{tool}}, en çok {{model}} ile",
@@ -3048,12 +3048,12 @@
         "titleGeneric": "Kullanılan araçlar ve modeller",
         "tools": "Araçlar",
         "models": "Modeller",
-        "topToolShare": "token {{tool}} üzerinden geçti",
         "otherTools": "Diğer ({{count}})",
         "lightNone": "Hafif model yok: tek satırlık sorular bile büyük modele gitti.",
         "lightLow": "Hafif modeller yalnızca {{share}}. Tek satırlık sorular bile çoğu kez büyük modele gitti.",
         "lightHigh": "Hafif modeller {{share}}. Her küçük soru büyük modele gitmedi.",
-        "note": "Paylar önbellek dahil toplam token üzerinden."
+        "note": "Paylar önbellek dahil toplam token üzerinden.",
+        "toolsLabel": "Araç payları: {{parts}}"
       },
       "clock": {
         "title": "En yoğun saat {{time}}",

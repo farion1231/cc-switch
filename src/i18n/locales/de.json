@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}}: dein Jahr mit KI-Coding",
         "source": "Nur lokale Daten, nichts geht online",
-        "moreTools": "{{names}} u. a. ({{count}} Tools)",
-        "heatmapCaption": "Ein Feld pro Tag · aktive Tage: {{count}}",
-        "heatmapLabel": "Heatmap der täglichen Nutzung {{year}}, aktive Tage: {{count}}"
+        "moreTools": "{{names}} u. a. ({{count}} Tools)"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "Gesamt-Token inklusive Cache. Kosten sind anhand der Modellpreise geschätzt, keine Rechnung."
       },
       "calendar": {
-        "title": "An <1>{{active}}</1> von {{elapsed}} Tagen aktiv",
-        "heatmapLabel": "Tägliche Nutzung {{year}}: eine Spalte pro Woche, ein Feld pro Tag, kräftiger heißt mehr. Aktive Tage: {{count}}.",
-        "peakDay": "Spitzentag {{date}} · {{tokens}} Token",
-        "less": "Wenig",
-        "more": "Viel",
-        "monthlyTitle": "Anteil am Jahr nach Monat (%)",
-        "monthlyLabel": "Anteil am Jahr nach Monat: {{months}}",
-        "activeRow": "Aktiv",
-        "daysShort": "{{count}} T",
+        "title": "An {{active}} von {{elapsed}} Tagen aktiv",
         "daysUnit": "Tage",
         "longestStreak": "Längste Serie",
         "streakEnd": "Bis {{date}}",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} Token",
         "quietestMonth": "Ruhigster Monat",
         "quietestDays": "Aktive Tage: {{count}}",
-        "note": "In lokaler Zeitzone gezählt. Farben teilen aktive Tage in Viertel."
+        "yearLabel": "Tägliche Nutzung {{year}}: eine Zeile pro Monat, ein Feld pro Tag, größere Punkte heißen mehr. Aktive Tage: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} Token",
+        "dayNight": "Davon nachts, 0–5 Uhr: {{tokens}}",
+        "dayEmpty": "{{date}} · keine Daten",
+        "daytime": "Tagsüber",
+        "wholeDay": "Nutzung am Tag",
+        "night": "Davon nachts, 0–5 Uhr",
+        "noRecord": "Keine Daten",
+        "sizeHint": "Größerer Punkt, mehr Nutzung",
+        "note": "In lokaler Zeitzone gezählt.",
+        "noteNight": "In lokaler Zeitzone gezählt. Nachtnutzung zählt ab {{date}}; frühere Tage zeigen nur den ganzen Tag."
       },
       "lineup": {
         "title": "Meist {{tool}}, oft mit {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "Genutzte Tools und Modelle",
         "tools": "Tools",
         "models": "Modelle",
-        "topToolShare": "der Token liefen über {{tool}}",
         "otherTools": "Andere ({{count}})",
         "lightNone": "Keine leichten Modelle: Auch kurze Fragen gingen an große.",
         "lightLow": "Leichte Modelle: nur {{share}}. Auch kurze Fragen gingen oft an große.",
         "lightHigh": "Leichte Modelle: {{share}}. Nicht jede kleine Frage ging an große.",
-        "note": "Anteile an allen Token, inklusive Cache."
+        "note": "Anteile an allen Token, inklusive Cache.",
+        "toolsLabel": "Anteil nach Tool: {{parts}}"
       },
       "clock": {
         "title": "Am meisten los um {{time}}",

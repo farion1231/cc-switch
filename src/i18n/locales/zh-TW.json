@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}} AI 編碼年度總結",
         "source": "資料只來自本機，不連網",
-        "moreTools": "{{names}} 等 {{count}} 個工具",
-        "heatmapCaption": "一格一天 · 全年 {{count}} 天有動靜",
-        "heatmapLabel": "{{year}} 年每天的用量熱力圖，活躍 {{count}} 天"
+        "moreTools": "{{names}} 等 {{count}} 個工具"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "總 Token 含快取讀寫。花費按模型單價估算，不是帳單。"
       },
       "calendar": {
-        "title": "{{elapsed}} 天裡，<1>{{active}}</1> 天有動靜",
-        "heatmapLabel": "{{year}} 年每天的用量：一欄一週，一格一天，顏色越深用量越多；活躍 {{count}} 天。",
-        "peakDay": "巔峰日 {{date}} · {{tokens}} Token",
-        "less": "少",
-        "more": "多",
-        "monthlyTitle": "各月用量佔全年的比例（%）",
-        "monthlyLabel": "各月用量佔全年的比例：{{months}}",
-        "activeRow": "活躍",
-        "daysShort": "{{count}} 天",
+        "title": "{{elapsed}} 天裡，{{active}} 天有動靜",
         "daysUnit": "天",
         "longestStreak": "最長連續",
         "streakEnd": "連到 {{date}}",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} Token",
         "quietestMonth": "最安靜的月份",
         "quietestDays": "只開工 {{count}} 天",
-        "note": "按本機時區統計。顏色按有紀錄的天的四分位分四檔。"
+        "yearLabel": "{{year}} 年每天的用量：一列一個月，一格一天，點越大用量越多；活躍 {{count}} 天。",
+        "dayTokens": "{{date}} · {{tokens}} Token",
+        "dayNight": "其中深夜 0–5 點 {{tokens}}",
+        "dayEmpty": "{{date}} · 沒有紀錄",
+        "daytime": "白天",
+        "wholeDay": "當天用量",
+        "night": "其中深夜 0–5 點的部分",
+        "noRecord": "沒有紀錄",
+        "sizeHint": "點越大，當天用量越多",
+        "note": "按本機時區統計。",
+        "noteNight": "按本機時區統計。深夜用量從 {{date}}起累計，更早的日子只有全天總量。"
       },
       "lineup": {
         "title": "主力是 {{tool}}，最常配 {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "用過的工具和模型",
         "tools": "工具",
         "models": "模型",
-        "topToolShare": "的 Token 走的是 {{tool}}",
         "otherTools": "其他 {{count}} 個",
         "lightNone": "沒用過輕量模型，一句話的問題也由大模型回答。",
         "lightLow": "輕量模型只佔 {{share}}，一句話的問題也常由大模型回答。",
         "lightHigh": "輕量模型佔 {{share}}，小問題沒有都交給大模型。",
-        "note": "佔比按總 Token 算，含快取讀寫。"
+        "note": "佔比按總 Token 算，含快取讀寫。",
+        "toolsLabel": "工具佔比：{{parts}}"
       },
       "clock": {
         "title": "最忙的是{{time}} 點",

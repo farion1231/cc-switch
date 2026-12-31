@@ -2,37 +2,42 @@ import { useTranslation } from "react-i18next";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api/types";
 import type { AnnualReportData, AnnualToolRow } from "../annualReportTypes";
-import { HeroNumber } from "./shared/HeroNumber";
 import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualFormat } from "./shared/useAnnualFormat";
 
 /** 轻量模型占比低于这个数时，提醒小问题也在用大模型 */
 const LOW_LIGHT_SHARE = 0.1;
 
-const TOOL_COLOR: Partial<Record<string, string>> = {
-  claude: "var(--agent-claude)",
-  codex: "var(--agent-codex)",
-  gemini: "var(--agent-gemini)",
-  opencode: "var(--agent-opencode)",
-  pi: "var(--agent-pi)",
-};
-const FALLBACK_COLORS = Object.values(TOOL_COLOR) as string[];
-const OTHER_COLOR = "var(--control-off)";
+/** 工具行最多 4 行 */
+const TOOL_COLORS = [
+  "var(--ar-red)",
+  "var(--ar-blue)",
+  "var(--ar-ink)",
+  "var(--ar-yellow)",
+];
 
-/** 有主题色的工具用自己的颜色，其余从没用到的颜色里依次取，同屏不重复 */
-function assignToolColors(rows: AnnualToolRow[]): string[] {
-  const used = new Set(
-    rows.map((row) => row.appType && TOOL_COLOR[row.appType]).filter(Boolean),
+/** 标题里的模型名超过这个长度就省略中间 */
+const TITLE_MODEL_MAX = 30;
+/** 列表里省略中间时，结尾保留几个字符 */
+const MODEL_TAIL = 9;
+
+function shortenMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, max - 1 - tail)}…${text.slice(-tail)}`;
+}
+
+/** 放不下时省略中间，前缀和版本后缀都看得到；完整名字仍在文本和提示里 */
+function ModelName({ name }: { name: string }) {
+  return (
+    <span
+      title={name}
+      className="flex min-w-0 whitespace-pre font-mono text-[15px] group-data-[density=compact]/report:text-[14px]"
+    >
+      <span className="truncate">{name.slice(0, -MODEL_TAIL)}</span>
+      <span className="shrink-0">{name.slice(-MODEL_TAIL)}</span>
+    </span>
   );
-  return rows.map((row) => {
-    if (row.appType === null) return OTHER_COLOR;
-    const own = TOOL_COLOR[row.appType];
-    if (own) return own;
-    const free = FALLBACK_COLORS.find((color) => !used.has(color));
-    if (!free) return OTHER_COLOR;
-    used.add(free);
-    return free;
-  });
 }
 
 interface LineupScreenProps {
@@ -42,10 +47,9 @@ interface LineupScreenProps {
 
 export function LineupScreen({ report, headingId }: LineupScreenProps) {
   const { t } = useTranslation();
-  const { compact, int, percent } = useAnnualFormat();
+  const { compact, percent } = useAnnualFormat();
 
   const rows = report.toolRows;
-  const colors = assignToolColors(rows);
   const toolName = (row: AnnualToolRow) =>
     row.appType === null
       ? t("usage.annualReport.lineup.otherTools", { count: row.toolCount })
@@ -58,10 +62,15 @@ export function LineupScreen({ report, headingId }: LineupScreenProps) {
     title = topModel
       ? t("usage.annualReport.lineup.title", {
           tool: toolName(top),
-          model: topModel,
+          model: shortenMiddle(topModel, TITLE_MODEL_MAX),
         })
       : t("usage.annualReport.lineup.titleToolOnly", { tool: toolName(top) });
   }
+
+  const sectionTitle =
+    "shrink-0 text-[16px] font-bold leading-[1.3] group-data-[density=compact]/report:text-[15px]";
+  const smallNumber =
+    "whitespace-nowrap font-mono text-[13px] text-[color:var(--ar-muted)]";
 
   return (
     <ScreenLayout
@@ -70,109 +79,86 @@ export function LineupScreen({ report, headingId }: LineupScreenProps) {
       titleClassName="line-clamp-2 break-words"
       note={t("usage.annualReport.lineup.note")}
     >
-      <div className="grid h-full grid-cols-[400px_minmax(0,1fr)] gap-14 pt-[22px] group-data-[density=compact]/report:grid-cols-[290px_minmax(0,1fr)] group-data-[density=compact]/report:gap-7 group-data-[density=compact]/report:pt-3.5">
-        <section className="flex min-h-0 flex-col justify-between">
-          <div>
-            <h3 className="text-[14px] font-semibold leading-5 text-fg-2 group-data-[density=compact]/report:text-[13px]">
-              {t("usage.annualReport.lineup.tools")}
-            </h3>
-            {top && (
-              <>
-                <HeroNumber
-                  value={int(top.share * 100)}
-                  className="mt-3 gap-1.5 [--hero-size:216px] [--hero-width:330px] group-data-[density=compact]/report:mt-2.5 group-data-[density=compact]/report:[--hero-size:124px] group-data-[density=compact]/report:[--hero-width:230px]"
-                >
-                  <span className="text-[64px] font-bold leading-none text-fg-1 group-data-[density=compact]/report:text-[40px]">
-                    %
-                  </span>
-                </HeroNumber>
-                <p className="mt-4 text-[17px] font-semibold leading-6 text-fg-1 group-data-[density=compact]/report:mt-2.5 group-data-[density=compact]/report:text-[14px] group-data-[density=compact]/report:leading-5">
-                  {t("usage.annualReport.lineup.topToolShare", {
-                    tool: toolName(top),
-                  })}
-                </p>
-              </>
-            )}
+      <div className="flex h-full flex-col gap-6 pt-6 group-data-[density=compact]/report:gap-3 group-data-[density=compact]/report:pt-3">
+        <section className="flex shrink-0 flex-col gap-2.5 group-data-[density=compact]/report:gap-2">
+          <h3 className={sectionTitle}>
+            {t("usage.annualReport.lineup.tools")}
+          </h3>
+          <div
+            role="img"
+            aria-label={t("usage.annualReport.lineup.toolsLabel", {
+              parts: rows
+                .map((row) => `${toolName(row)} ${percent(row.share)}`)
+                .join(", "),
+            })}
+            className="flex h-16 group-data-[density=compact]/report:h-[clamp(36px,8vh,54px)] dark:gap-[3px]"
+          >
+            {rows.map((row, index) => (
+              <div
+                key={row.appType ?? "other"}
+                className="min-w-0.5"
+                style={{
+                  flex: `${row.share} 1 0`,
+                  background: TOOL_COLORS[index],
+                }}
+              />
+            ))}
           </div>
-          <div className="flex flex-col gap-3 group-data-[density=compact]/report:gap-2.5">
-            <div
-              aria-hidden="true"
-              className="flex h-5 gap-0.5 overflow-hidden rounded-[4px] group-data-[density=compact]/report:h-4"
-            >
-              {rows.map((row, index) => (
-                <div
-                  key={row.appType ?? "other"}
-                  className="min-w-0.5"
-                  style={{
-                    flex: `${row.share} 1 0`,
-                    background: colors[index],
-                  }}
+          <ul className="flex flex-wrap gap-x-9 gap-y-1 group-data-[density=compact]/report:gap-x-6">
+            {rows.map((row, index) => (
+              <li
+                key={row.appType ?? "other"}
+                className="flex items-center gap-2.5 whitespace-nowrap group-data-[density=compact]/report:gap-2"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5"
+                  style={{ background: TOOL_COLORS[index] }}
                 />
-              ))}
-            </div>
-            <ul className="border-b border-border">
-              {rows.map((row, index) => (
-                <li
-                  key={row.appType ?? "other"}
-                  className="grid h-9 grid-cols-[12px_minmax(0,1fr)_48px_72px] items-center gap-2.5 border-t border-border text-[15px] font-semibold tabular-nums text-fg-1 group-data-[density=compact]/report:h-7 group-data-[density=compact]/report:grid-cols-[12px_minmax(0,1fr)_40px_60px] group-data-[density=compact]/report:gap-2 group-data-[density=compact]/report:text-[13px]"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 rounded-[3px]"
-                    style={{ background: colors[index] }}
-                  />
-                  <span className="truncate">{toolName(row)}</span>
-                  <span className="text-end">{percent(row.share)}</span>
-                  <span className="whitespace-nowrap text-end text-[13px] font-normal text-fg-2 group-data-[density=compact]/report:text-[12px]">
-                    {compact(row.tokens)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+                <span className="text-[15px] font-bold leading-[1.4]">
+                  {toolName(row)}
+                </span>
+                <span className={smallNumber}>
+                  {percent(row.share)} · {compact(row.tokens)}
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
 
-        <section className="flex min-h-0 flex-col justify-between border-l border-border pl-14 group-data-[density=compact]/report:pl-7">
-          <div className="flex flex-col gap-2.5 group-data-[density=compact]/report:gap-2">
-            <h3 className="text-[14px] font-semibold leading-5 text-fg-2 group-data-[density=compact]/report:text-[13px]">
+        {report.topModels.length > 0 && (
+          <section className="flex min-h-0 flex-1 flex-col gap-2.5 group-data-[density=compact]/report:gap-2">
+            <h3 className={sectionTitle}>
               {t("usage.annualReport.lineup.models")}
             </h3>
-            <ol className="border-b border-border">
+            {/* 行高跟着窗口走：标题折成两行时也放得下 */}
+            <ol className="flex min-h-0 flex-col border-b border-[var(--ar-rule)]">
               {report.topModels.slice(0, 5).map((model, index) => (
                 <li
                   key={model.model}
-                  className="grid h-[62px] grid-cols-[24px_178px_minmax(0,1fr)_48px_64px] items-center gap-3.5 border-t border-border tabular-nums group-data-[density=compact]/report:h-11 group-data-[density=compact]/report:grid-cols-[18px_160px_minmax(0,1fr)_40px_60px] group-data-[density=compact]/report:gap-2.5"
+                  className="grid h-[clamp(46px,6.2vh,56px)] min-h-0 shrink grid-cols-[28px_230px_minmax(0,1fr)_56px_84px] items-center gap-4 border-t border-[var(--ar-rule)] group-data-[density=compact]/report:h-10 group-data-[density=compact]/report:grid-cols-[22px_164px_minmax(0,1fr)_44px_66px] group-data-[density=compact]/report:gap-3"
                 >
-                  <span className="text-[13px] text-fg-3 group-data-[density=compact]/report:text-[12px]">
+                  <span className={smallNumber}>
                     {String(index + 1).padStart(2, "0")}
                   </span>
-                  <span
-                    title={model.model}
-                    className={`truncate font-mono text-[14px] text-fg-1 group-data-[density=compact]/report:text-[12px] ${index === 0 ? "font-semibold" : ""}`}
-                  >
-                    {model.model}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="h-3 overflow-hidden rounded-[3px] bg-subtle group-data-[density=compact]/report:h-2.5"
-                  >
+                  <ModelName name={model.model} />
+                  <span aria-hidden="true" className="relative h-2.5">
+                    <span className="absolute inset-0 bg-[var(--ar-ink)] opacity-10 dark:opacity-[0.14]" />
                     <span
-                      className="block h-full rounded-[3px] bg-chart-usage"
+                      className={`absolute inset-y-0 left-0 ${index === 0 ? "bg-[var(--ar-red)]" : "bg-[var(--ar-ink)]"}`}
                       style={{ width: `max(2px, ${model.share * 100}%)` }}
                     />
                   </span>
-                  <span className="text-end text-[15px] font-semibold text-fg-1 group-data-[density=compact]/report:text-[13px]">
+                  <span className="text-end text-[15px] font-bold tabular-nums">
                     {percent(model.share)}
                   </span>
-                  <span className="whitespace-nowrap text-end text-[13px] text-fg-2 group-data-[density=compact]/report:text-[12px]">
+                  <span className={`${smallNumber} text-end`}>
                     {compact(model.tokens)}
                   </span>
                 </li>
               ))}
             </ol>
-          </div>
-          {report.topModels.length > 0 && (
-            <p className="text-balance text-[17px] font-semibold leading-[1.5] text-fg-1 group-data-[density=compact]/report:text-[14px]">
+            <p className="shrink-0 text-[15px] leading-[1.5] text-[color:var(--ar-muted)] group-data-[density=compact]/report:text-[14px] group-data-[density=compact]/report:leading-[1.4]">
               {report.lightModelShare === 0
                 ? t("usage.annualReport.lineup.lightNone")
                 : t(
@@ -182,8 +168,8 @@ export function LineupScreen({ report, headingId }: LineupScreenProps) {
                     { share: percent(report.lightModelShare) },
                   )}
             </p>
-          )}
-        </section>
+          </section>
+        )}
       </div>
     </ScreenLayout>
   );

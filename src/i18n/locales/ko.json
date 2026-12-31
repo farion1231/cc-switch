@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}}년 AI 코딩 결산",
         "source": "이 기기의 데이터만 사용, 전송 없음",
-        "moreTools": "{{names}} 등 도구 {{count}}개",
-        "heatmapCaption": "한 칸이 하루 · 활동한 날 {{count}}일",
-        "heatmapLabel": "{{year}}년 일별 사용량 히트맵, 활동한 날 {{count}}일"
+        "moreTools": "{{names}} 등 도구 {{count}}개"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "총 토큰에는 캐시 읽기와 쓰기가 포함됩니다. 비용은 모델 단가로 추정한 값이며 청구 금액이 아닙니다."
       },
       "calendar": {
-        "title": "{{elapsed}}일 중 <1>{{active}}</1>일 활동",
-        "heatmapLabel": "{{year}}년 일별 사용량: 한 열은 한 주, 한 칸은 하루, 색이 진할수록 많습니다. 활동한 날 {{count}}일.",
-        "peakDay": "최고 기록일 {{date}} · {{tokens}} 토큰",
-        "less": "적음",
-        "more": "많음",
-        "monthlyTitle": "월별 연간 비중(%)",
-        "monthlyLabel": "월별 연간 비중: {{months}}",
-        "activeRow": "활동",
-        "daysShort": "{{count}}일",
+        "title": "{{elapsed}}일 중 {{active}}일 활동",
         "daysUnit": "일",
         "longestStreak": "최장 연속",
         "streakEnd": "{{date}}까지",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} 토큰",
         "quietestMonth": "가장 조용한 달",
         "quietestDays": "활동 {{count}}일",
-        "note": "기기 시간대 기준입니다. 색은 활동한 날을 사분위로 나눈 4단계입니다."
+        "yearLabel": "{{year}}년 일별 사용량: 한 줄은 한 달, 한 칸은 하루, 점이 클수록 많습니다. 활동한 날 {{count}}일.",
+        "dayTokens": "{{date}} · {{tokens}} 토큰",
+        "dayNight": "그중 심야 0~5시 {{tokens}}",
+        "dayEmpty": "{{date}} · 기록 없음",
+        "daytime": "낮",
+        "wholeDay": "그날 사용량",
+        "night": "그중 심야 0~5시",
+        "noRecord": "기록 없음",
+        "sizeHint": "점이 클수록 사용량이 많음",
+        "note": "기기 시간대 기준입니다.",
+        "noteNight": "기기 시간대 기준입니다. 심야 사용량은 {{date}}부터 집계하며, 그 전은 하루 합계만 있습니다."
       },
       "lineup": {
         "title": "주력은 {{tool}}, 단짝은 {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "사용한 도구와 모델",
         "tools": "도구",
         "models": "모델",
-        "topToolShare": "의 토큰이 {{tool}}을(를) 거쳤습니다",
         "otherTools": "기타 {{count}}개",
         "lightNone": "경량 모델은 쓰지 않았습니다. 한 줄 질문도 큰 모델이 답했습니다.",
         "lightLow": "경량 모델은 {{share}}뿐입니다. 한 줄 질문도 자주 큰 모델이 답했습니다.",
         "lightHigh": "경량 모델은 {{share}}입니다. 작은 질문까지 모두 큰 모델에 맡기지는 않았습니다.",
-        "note": "비중은 캐시를 포함한 총 토큰 기준입니다."
+        "note": "비중은 캐시를 포함한 총 토큰 기준입니다.",
+        "toolsLabel": "도구별 비중: {{parts}}"
       },
       "clock": {
         "title": "가장 바쁜 시간은 {{time}}",

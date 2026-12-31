@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}}: seu ano programando com IA",
         "source": "Só dados locais, nada vai para a rede",
-        "moreTools": "{{names}} e mais ({{count}} ferramentas)",
-        "heatmapCaption": "Um quadrado por dia · dias ativos: {{count}}",
-        "heatmapLabel": "Mapa de calor do uso diário em {{year}}, dias ativos: {{count}}"
+        "moreTools": "{{names}} e mais ({{count}} ferramentas)"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "O total inclui leitura e gravação de cache. O custo é estimado pelos preços dos modelos, não é uma fatura."
       },
       "calendar": {
-        "title": "Dias ativos: <1>{{active}}</1> de {{elapsed}}",
-        "heatmapLabel": "Uso diário em {{year}}: uma coluna por semana, um quadrado por dia, cor mais forte é mais uso. Dias ativos: {{count}}.",
-        "peakDay": "Pico em {{date}} · {{tokens}} tokens",
-        "less": "Menos",
-        "more": "Mais",
-        "monthlyTitle": "Parcela do ano por mês (%)",
-        "monthlyLabel": "Parcela do ano por mês: {{months}}",
-        "activeRow": "Ativo",
-        "daysShort": "{{count}} d",
+        "title": "Dias ativos: {{active}} de {{elapsed}}",
         "daysUnit": "dias",
         "longestStreak": "Maior sequência",
         "streakEnd": "Até {{date}}",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} tokens",
         "quietestMonth": "Mês mais calmo",
         "quietestDays": "Dias ativos: {{count}}",
-        "note": "Contado no fuso local. As cores dividem os dias ativos em quartis."
+        "yearLabel": "Uso diário em {{year}}: uma linha por mês, um ponto por dia, pontos maiores são mais uso. Dias ativos: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} tokens",
+        "dayNight": "Na madrugada, 0h–5h: {{tokens}}",
+        "dayEmpty": "{{date}} · sem registro",
+        "daytime": "Durante o dia",
+        "wholeDay": "Uso do dia",
+        "night": "Parte da madrugada, 0h–5h",
+        "noRecord": "Sem registro",
+        "sizeHint": "Ponto maior, mais uso",
+        "note": "Contado no fuso local.",
+        "noteNight": "Contado no fuso local. A madrugada conta desde {{date}}; antes disso, só há o total do dia."
       },
       "lineup": {
         "title": "Principal: {{tool}}, quase sempre com {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "Ferramentas e modelos usados",
         "tools": "Ferramentas",
         "models": "Modelos",
-        "topToolShare": "dos tokens passaram por {{tool}}",
         "otherTools": "Outras ({{count}})",
         "lightNone": "Nenhum modelo leve: até perguntas de uma linha foram para um maior.",
         "lightLow": "Modelos leves: só {{share}}. Até perguntas de uma linha iam para um maior.",
         "lightHigh": "Modelos leves: {{share}}. Nem toda pergunta pequena foi para um maior.",
-        "note": "Parcelas do total de tokens, incluindo cache."
+        "note": "Parcelas do total de tokens, incluindo cache.",
+        "toolsLabel": "Participação por ferramenta: {{parts}}"
       },
       "clock": {
         "title": "Horário mais intenso: {{time}}",

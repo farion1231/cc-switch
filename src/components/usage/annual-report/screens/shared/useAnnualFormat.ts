@@ -107,6 +107,9 @@ export function useAnnualFormat() {
       /** YYYY-MM-DD → 11月18日 / Nov 18 */
       monthDay: (dateKey: string) =>
         date(parseDateKey(dateKey), { month: "long", day: "numeric" }),
+      /** YYYY-MM-DD → 11月18日 / Nov 18，月份用缩写 */
+      monthDayMedium: (dateKey: string) =>
+        date(parseDateKey(dateKey), { month: "short", day: "numeric" }),
       /** YYYY-MM-DD → 大字用的短日期：11.18 / 11/18 / 18.11. */
       monthDayShort: (dateKey: string) =>
         locale.startsWith("zh")

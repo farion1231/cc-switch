@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}}: your year of coding with AI",
         "source": "Local data only, nothing sent online",
-        "moreTools": "{{names}} and more ({{count}} tools)",
-        "heatmapCaption": "One square per day · active days: {{count}}",
-        "heatmapLabel": "Heatmap of daily usage in {{year}}, active days: {{count}}"
+        "moreTools": "{{names}} and more ({{count}} tools)"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "Total tokens include cache reads and writes. Cost is estimated from model prices, not a bill."
       },
       "calendar": {
-        "title": "Active on <1>{{active}}</1> of {{elapsed}} days",
-        "heatmapLabel": "Daily usage in {{year}}: one column per week, one square per day, stronger color means more. Active days: {{count}}.",
-        "peakDay": "Peak day {{date}} · {{tokens}} tokens",
-        "less": "Less",
-        "more": "More",
-        "monthlyTitle": "Share of the year by month (%)",
-        "monthlyLabel": "Share of the year by month: {{months}}",
-        "activeRow": "Active",
-        "daysShort": "{{count}} d",
+        "title": "Active on {{active}} of {{elapsed}} days",
         "daysUnit": "days",
         "longestStreak": "Longest streak",
         "streakEnd": "Until {{date}}",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} tokens",
         "quietestMonth": "Quietest month",
         "quietestDays": "Active days: {{count}}",
-        "note": "Counted in your local time zone. Colors split active days into quartiles."
+        "yearLabel": "Daily usage in {{year}}: one row per month, one spot per day, bigger dots mean more. Active days: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} tokens",
+        "dayNight": "Late night, 0–5: {{tokens}}",
+        "dayEmpty": "{{date}} · no records",
+        "daytime": "Daytime",
+        "wholeDay": "Usage that day",
+        "night": "Late-night part, 0–5",
+        "noRecord": "No records",
+        "sizeHint": "Bigger dot, more usage",
+        "note": "Counted in your local time zone.",
+        "noteNight": "Counted in your local time zone. Late-night usage is counted from {{date}}; earlier days show the full day only."
       },
       "lineup": {
         "title": "Mostly {{tool}}, usually with {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "Tools and models you used",
         "tools": "Tools",
         "models": "Models",
-        "topToolShare": "of tokens went through {{tool}}",
         "otherTools": "Others ({{count}})",
         "lightNone": "No light models: even one-line questions went to a larger one.",
         "lightLow": "Light models: only {{share}}. Even one-line questions often went to a larger one.",
         "lightHigh": "Light models: {{share}}. Not every small question went to a larger one.",
-        "note": "Shares are of total tokens, including cache."
+        "note": "Shares are of total tokens, including cache.",
+        "toolsLabel": "Share by tool: {{parts}}"
       },
       "clock": {
         "title": "Busiest at {{time}}",

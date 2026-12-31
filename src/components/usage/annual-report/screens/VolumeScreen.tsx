@@ -11,10 +11,10 @@ import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualFormat } from "./shared/useAnnualFormat";
 
 const PART_COLOR: Record<AnnualTokenPartId, string> = {
-  cacheRead: "var(--chart-usage)",
-  cacheWrite: "var(--heat-2)",
-  input: "var(--heat-1)",
-  output: "var(--text-1)",
+  cacheRead: "bg-[var(--ar-ink)] dark:bg-[var(--ar-red)]",
+  cacheWrite: "bg-[var(--ar-yellow)]",
+  input: "bg-[var(--ar-cream)]",
+  output: "bg-[var(--ar-blue)]",
 };
 
 interface VolumeScreenProps {
@@ -61,21 +61,22 @@ export function VolumeScreen({ report, headingId }: VolumeScreenProps) {
     <ScreenLayout
       headingId={headingId}
       title={t("usage.annualReport.volume.title")}
-      titleClassName="text-[28px] leading-[1.3] tracking-[-0.01em] group-data-[density=compact]/report:text-[22px]"
+      titleClassName="text-[28px] leading-[1.3] tracking-normal group-data-[density=compact]/report:text-[26px]"
       note={t("usage.annualReport.volume.note")}
     >
-      <div className="flex h-full flex-col justify-between gap-5 pt-[18px]">
-        <div className="flex items-end justify-between gap-12 group-data-[density=compact]/report:gap-8">
+      {/* 余下的高度按 1:2 分在大数字上下 */}
+      <div className="grid h-full grid-cols-1 grid-rows-[1fr_auto_2fr_auto] pt-2 group-data-[density=compact]/report:pt-3">
+        <div className="row-start-2 flex items-end justify-between gap-12 group-data-[density=compact]/report:gap-7">
           <HeroNumber
             value={total.number}
-            className="gap-3.5 [--hero-size:clamp(340px,26vw,400px)] [--hero-width:clamp(530px,44vw,640px)] group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:[--hero-size:230px] group-data-[density=compact]/report:[--hero-width:380px]"
+            className="gap-4 [--hero-size:clamp(340px,26vw,400px)] [--hero-width:clamp(530px,44vw,640px)] group-data-[density=compact]/report:gap-3 group-data-[density=compact]/report:[--hero-size:330px] group-data-[density=compact]/report:[--hero-width:390px]"
           >
-            <span className="text-[64px] font-bold leading-none text-fg-1 group-data-[density=compact]/report:text-[44px]">
+            <span className="text-[64px] font-bold leading-none group-data-[density=compact]/report:text-[52px]">
               {total.unit}
             </span>
           </HeroNumber>
-          <div className="flex w-[404px] shrink-0 flex-col gap-5 pb-1.5 group-data-[density=compact]/report:w-[330px] group-data-[density=compact]/report:gap-3.5 group-data-[density=compact]/report:pb-0">
-            <p className="text-balance text-[26px] font-bold leading-[1.4] tracking-[-0.01em] text-fg-1 group-data-[density=compact]/report:text-[20px]">
+          <div className="flex w-[404px] shrink-0 flex-col gap-5 group-data-[density=compact]/report:w-[352px] group-data-[density=compact]/report:gap-3.5">
+            <p className="text-balance text-[28px] font-bold leading-[1.4] group-data-[density=compact]/report:text-[22px]">
               {outputPer100 < 1
                 ? t("usage.annualReport.volume.headlineUnderOne", { cached })
                 : t("usage.annualReport.volume.headline", {
@@ -83,16 +84,16 @@ export function VolumeScreen({ report, headingId }: VolumeScreenProps) {
                     output: int(outputPer100),
                   })}
             </p>
-            <dl className="border-b border-border">
+            <dl className="border-b border-[var(--ar-rule)]">
               {rows.map((row) => (
                 <div
                   key={row.label}
-                  className="flex items-baseline justify-between gap-4 border-t border-border py-[11px] text-[15px] leading-[1.4] group-data-[density=compact]/report:py-2 group-data-[density=compact]/report:text-[13px]"
+                  className="flex items-baseline justify-between gap-4 border-t border-[var(--ar-rule)] py-2.5 text-[15px] leading-[1.4] group-data-[density=compact]/report:py-2 group-data-[density=compact]/report:text-[14px]"
                 >
-                  <dt className="shrink-0 text-fg-2">{row.label}</dt>
+                  <dt className="shrink-0">{row.label}</dt>
                   <dd
                     title={row.title}
-                    className="text-end font-semibold tabular-nums text-fg-1"
+                    className="text-end font-bold tabular-nums"
                   >
                     {row.value}
                   </dd>
@@ -102,7 +103,7 @@ export function VolumeScreen({ report, headingId }: VolumeScreenProps) {
           </div>
         </div>
 
-        <div className="flex flex-col gap-3">
+        <div className="row-start-4 flex flex-col gap-3.5 pt-4 group-data-[density=compact]/report:gap-3">
           <div
             role="img"
             aria-label={t("usage.annualReport.volume.compositionLabel", {
@@ -110,45 +111,38 @@ export function VolumeScreen({ report, headingId }: VolumeScreenProps) {
                 .map((part) => `${partLabel(part)} ${partPercent(part)}`)
                 .join(", "),
             })}
-            className="flex h-14 gap-0.5 overflow-hidden rounded-control group-data-[density=compact]/report:h-11"
+            className="flex h-[60px] border-2 border-[var(--ar-ink)] group-data-[density=compact]/report:h-[clamp(44px,9vh,56px)] dark:gap-0.5 dark:border-0"
           >
             {report.tokenParts
               .filter((part) => part.tokens > 0)
               .map((part) => (
                 <div
                   key={part.id}
-                  className="flex min-w-1 items-center overflow-hidden whitespace-nowrap text-[15px] font-semibold text-fg-1 dark:text-inverse-fg group-data-[density=compact]/report:text-[13px]"
-                  style={{
-                    flex: `${part.share} 1 0`,
-                    background: PART_COLOR[part.id],
-                  }}
-                >
-                  {part.id === "cacheRead" && part.share > 0.3 && (
-                    <span className="pl-4">
-                      {partLabel(part)} {partPercent(part)}
-                    </span>
-                  )}
-                </div>
+                  className={cn("min-w-1", PART_COLOR[part.id])}
+                  style={{ flex: `${part.share} 1 0` }}
+                />
               ))}
           </div>
-          <ul className="flex flex-wrap items-center gap-x-8 gap-y-1 group-data-[density=compact]/report:gap-x-5">
+          <ul className="flex flex-wrap items-center gap-x-9 gap-y-1 group-data-[density=compact]/report:gap-x-5">
             {report.tokenParts.map((part) => (
               <li
                 key={part.id}
                 className={cn(
-                  "flex items-center gap-2 whitespace-nowrap text-[13px] group-data-[density=compact]/report:gap-1.5 group-data-[density=compact]/report:text-[12px]",
+                  "flex items-center gap-2.5 whitespace-nowrap group-data-[density=compact]/report:gap-[7px]",
                   part.id === "output" && "ml-auto",
                 )}
               >
                 <span
                   aria-hidden="true"
-                  className="h-3 w-3 rounded-[3px]"
-                  style={{ background: PART_COLOR[part.id] }}
+                  className={cn(
+                    "h-3.5 w-3.5 border border-[var(--ar-ink)] dark:border-0",
+                    PART_COLOR[part.id],
+                  )}
                 />
-                <span className="text-[14px] font-semibold text-fg-1 group-data-[density=compact]/report:text-[12px]">
+                <span className="text-[15px] font-bold leading-[1.4] group-data-[density=compact]/report:text-[14px]">
                   {partLabel(part)}
                 </span>
-                <span className="tabular-nums text-fg-2">
+                <span className="font-mono text-[13px]">
                   {compact(part.tokens)} · {partPercent(part)}
                 </span>
               </li>

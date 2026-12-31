@@ -2910,9 +2910,7 @@
       "cover": {
         "title": "{{year}} 年 AI コーディングのまとめ",
         "source": "この端末のデータのみ、通信なし",
-        "moreTools": "{{names}} など {{count}} 個のツール",
-        "heatmapCaption": "1 マス 1 日 · 稼働 {{count}} 日",
-        "heatmapLabel": "{{year}} 年の日別使用量ヒートマップ、稼働 {{count}} 日"
+        "moreTools": "{{names}} など {{count}} 個のツール"
       },
       "persona": {
         "advice": {
@@ -3091,15 +3089,7 @@
         "note": "総トークンはキャッシュの読み書きを含みます。コストはモデル単価からの推定で、請求額ではありません。"
       },
       "calendar": {
-        "title": "{{elapsed}} 日のうち <1>{{active}}</1> 日稼働",
-        "heatmapLabel": "{{year}} 年の日別使用量：1 列が 1 週、1 マスが 1 日、色が濃いほど多い。稼働 {{count}} 日。",
-        "peakDay": "ピーク {{date}} · {{tokens}} トークン",
-        "less": "少",
-        "more": "多",
-        "monthlyTitle": "月別の年間比率（%）",
-        "monthlyLabel": "月別の年間比率：{{months}}",
-        "activeRow": "稼働",
-        "daysShort": "{{count}} 日",
+        "title": "{{elapsed}} 日のうち {{active}} 日稼働",
         "daysUnit": "日",
         "longestStreak": "最長連続",
         "streakEnd": "{{date}}まで",
@@ -3107,7 +3097,17 @@
         "tokens": "{{tokens}} トークン",
         "quietestMonth": "最も静かな月",
         "quietestDays": "稼働 {{count}} 日",
-        "note": "端末のタイムゾーンで集計。色は稼働日を四分位で 4 段階に分けています。"
+        "yearLabel": "{{year}} 年の日別使用量：1 行が 1 か月、1 マスが 1 日、点が大きいほど多い。稼働 {{count}} 日。",
+        "dayTokens": "{{date}} · {{tokens}} トークン",
+        "dayNight": "うち深夜 0〜5 時 {{tokens}}",
+        "dayEmpty": "{{date}} · 記録なし",
+        "daytime": "日中",
+        "wholeDay": "その日の使用量",
+        "night": "うち深夜 0〜5 時",
+        "noRecord": "記録なし",
+        "sizeHint": "点が大きいほど使用量が多い",
+        "note": "端末のタイムゾーンで集計。",
+        "noteNight": "端末のタイムゾーンで集計。深夜の使用量は {{date}}から集計し、それ以前は 1 日の合計だけです。"
       },
       "lineup": {
         "title": "主力は {{tool}}、相棒は {{model}}",
@@ -3115,12 +3115,12 @@
         "titleGeneric": "使ったツールとモデル",
         "tools": "ツール",
         "models": "モデル",
-        "topToolShare": "のトークンが {{tool}} を通過",
         "otherTools": "その他（{{count}}）",
         "lightNone": "軽量モデルの使用なし。ひと言の質問も大きなモデルが回答。",
         "lightLow": "軽量モデルは {{share}} だけ。ひと言の質問も大きなモデルが回答しがち。",
         "lightHigh": "軽量モデルは {{share}}。小さな質問をすべて大きなモデルに任せてはいません。",
-        "note": "比率は総トークン基準（キャッシュを含む）。"
+        "note": "比率は総トークン基準（キャッシュを含む）。",
+        "toolsLabel": "ツールの割合：{{parts}}"
       },
       "clock": {
         "title": "いちばん忙しいのは {{time}}",
