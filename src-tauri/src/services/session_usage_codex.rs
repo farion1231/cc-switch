@@ -1890,7 +1890,14 @@ fn parse_codex_file_with_index(
                         .get("timestamp")
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned),
-                    model: current_model.clone(),
+                    // 记录自带本次请求用的模型（旧版没有）。请求结束前切换过模型时，
+                    // current_model 已经是给下一次请求用的了。
+                    model: payload
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|model| !model.is_empty())
+                        .map_or_else(|| current_model.clone(), normalize_codex_model),
                     speed: current_speed,
                     reasoning_effort: current_reasoning_effort.clone(),
                 });

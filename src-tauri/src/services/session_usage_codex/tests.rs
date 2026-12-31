@@ -557,6 +557,75 @@ fn usage_record_covered_by_token_count_is_not_imported_twice() -> Result<(), App
 }
 
 #[test]
+fn usage_record_model_wins_over_a_switch_made_before_the_request_finished() -> Result<(), AppError>
+{
+    // Same order as a /compact started on Luna while the picker goes back to
+    // Astra before the response completes.
+    let import = |record_model: serde_json::Value| -> Result<Vec<(String, String, i64)>, AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().unwrap();
+        let path = rollout_path(temp.path(), PARENT_ID);
+        let mut compact =
+            token_usage_record_at("resp_compact", 300_000, 0, 1_000, "2026-07-10T03:00:04Z");
+        compact["payload"]["model"] = record_model.clone();
+        let mut covered = token_usage_record_at("resp_turn", 500, 0, 50, "2026-07-10T03:00:07Z");
+        covered["payload"]["model"] = record_model;
+        write_jsonl(
+            &path,
+            &[
+                session_meta(PARENT_ID),
+                thread_settings_at(serde_json::json!("gpt-6-luna"), "2026-07-10T03:00:02Z"),
+                thread_settings_at(serde_json::json!("gpt-6.3-astra"), "2026-07-10T03:00:03Z"),
+                compact,
+                turn_context_for_model_at("gpt-6-luna", "2026-07-10T03:00:05Z"),
+                thread_settings_at(serde_json::json!("gpt-6.3-astra"), "2026-07-10T03:00:05Z"),
+                token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:06Z"),
+                covered,
+                token_count_with_last_at(500, 0, 50, 500, 0, 50, "default", "2026-07-10T03:00:08Z"),
+                // The record must not change the model of later requests.
+                token_count_with_last_at(700, 0, 70, 200, 0, 20, "default", "2026-07-10T03:00:09Z"),
+            ],
+        );
+        assert_eq!(sync_test_file(&db, &path, &[&path])?.imported, 3);
+        // Rescanning the whole file must not bill anything twice.
+        lock_conn!(db.conn).execute("DELETE FROM session_log_sync", [])?;
+        assert_eq!(sync_test_file(&db, &path, &[&path])?.imported, 0);
+
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT model, request_model, input_tokens
+             FROM proxy_request_logs ORDER BY created_at",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    let row = |model: &str, input| (model.to_string(), model.to_string(), input);
+
+    assert_eq!(
+        import(serde_json::json!("OpenAI/GPT-6-Luna"))?,
+        [
+            row("gpt-6-luna", 300_000),
+            row("gpt-6-luna", 500),
+            row("gpt-6.3-astra", 200),
+        ]
+    );
+    // Older Codex versions do not write the model.
+    for missing in [serde_json::Value::Null, serde_json::json!("  ")] {
+        assert_eq!(
+            import(missing)?,
+            [
+                row("gpt-6.3-astra", 300_000),
+                row("gpt-6.3-astra", 500),
+                row("gpt-6.3-astra", 200),
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn already_scanned_compaction_stays_behind_the_cursor() -> Result<(), AppError> {
     let db = Database::memory()?;
     let temp = tempdir().unwrap();
