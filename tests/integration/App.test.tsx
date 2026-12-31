@@ -562,7 +562,9 @@ describe("App integration with MSW", () => {
           "Provider-openclaw",
         ),
       );
-      expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
       next = { app: "opencode" };
       act(() => emitTauriEvent("tray-navigate", {}));
       await waitFor(() =>
@@ -570,7 +572,9 @@ describe("App integration with MSW", () => {
           "Provider-opencode",
         ),
       );
-      expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
     },
   );
 
