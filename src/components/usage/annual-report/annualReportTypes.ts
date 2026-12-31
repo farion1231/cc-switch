@@ -1,15 +1,14 @@
 // 年度报告模型对界面的输出。只有数字、标识和文案 key，不含任何语言的句子。
 import type { UsageSummary } from "@/types/usage";
 
-/** 界面怎么格式化这个数：ratio 是 0..1，usd 是美元（显示时按货币设置换算） */
+/** 界面怎么格式化这个数：ratio 是 0..1 */
 export type AnnualValueUnit =
   | "tokens"
   | "count"
   | "days"
   | "weeks"
   | "ratio"
-  | "times"
-  | "usd";
+  | "times";
 
 /** 徽章条件、画像依据里出现的指标 */
 export type AnnualMetricId =
@@ -42,8 +41,7 @@ export type AnnualMetricId =
   | "mcpServers"
   | "mcpCalls"
   | "mcpSuccessRate"
-  | "peakToAverage"
-  | "cost";
+  | "peakToAverage";
 
 /** 带单位的指标值。文案 key：`usage.annualReport.metrics.<metric>`，参数 value */
 export interface AnnualMetricValue {
@@ -301,7 +299,7 @@ export type AnnualAdviceId =
   | "fillWeekends"
   | "oneModelForAll";
 
-/** 文案 key：`usage.annualReport.persona.clauses.<id>.<语气>.headline` / `.detail`，参数 value、cost */
+/** 文案 key：`usage.annualReport.persona.clauses.<id>.<语气>.headline` / `.detail`，参数 value */
 export interface AnnualPersonaClause {
   id: AnnualPersonaClauseId;
   /** 大标题的一句，不带句末标点；只用前两句，由界面连接，海报上各占一行 */

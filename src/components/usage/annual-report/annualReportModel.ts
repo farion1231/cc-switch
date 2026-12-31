@@ -824,7 +824,6 @@ export function buildAnnualReportData(
       (peakDay?.tokens ?? 0) * activeDays,
       totalDailyTokens,
     ),
-    cost: totalCostUsd,
   };
   const badgeList = evaluateBadges(facts);
 

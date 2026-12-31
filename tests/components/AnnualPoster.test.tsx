@@ -286,21 +286,6 @@ describe("poster content", () => {
     expect(shown).not.toContain(PROVIDER);
     expect(shown.replace(/[,\s]/g, "")).not.toMatch(/9876[56]/);
   });
-
-  it("has no language whose neutral headline needs the cost", () => {
-    const locales = import.meta.glob<typeof zh>(
-      "../../src/i18n/locales/*.json",
-      { eager: true, import: "default" },
-    );
-    for (const locale of Object.values(locales)) {
-      const { clauses } = locale.usage.annualReport.persona as unknown as {
-        clauses: Record<string, { neutral: { headline: string } }>;
-      };
-      for (const { neutral } of Object.values(clauses)) {
-        expect(neutral.headline).not.toContain("{{cost}}");
-      }
-    }
-  });
 });
 
 describe("poster palettes", () => {

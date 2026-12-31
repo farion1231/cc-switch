@@ -43,7 +43,6 @@ const zeroFacts: AnnualFacts = {
   mcpCalls: 0,
   mcpSuccessRate: 0,
   peakToAverage: 0,
-  cost: 0,
 };
 
 function badgeOf(id: AnnualBadgeId, facts: Partial<AnnualFacts>) {

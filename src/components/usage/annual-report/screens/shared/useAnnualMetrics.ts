@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import type {
   AnnualCopy,
   AnnualMetricId,
@@ -27,7 +26,6 @@ const COUNT_UNITS: Partial<
 export function useAnnualMetrics() {
   const { t } = useTranslation();
   const { locale, int, compact, percent } = useAnnualFormat();
-  const { moneyShort } = useMoneyFormat();
 
   return useMemo(() => {
     const decimal = (value: number) =>
@@ -63,8 +61,6 @@ export function useAnnualMetrics() {
           return percent(value, 1);
         case "times":
           return withUnit("times", decimal(value));
-        case "usd":
-          return moneyShort(value);
         case "count":
           return withUnit(COUNT_UNITS[metric] ?? "items", int(value));
       }
@@ -89,5 +85,5 @@ export function useAnnualMetrics() {
           ),
         ),
     };
-  }, [compact, int, locale, moneyShort, percent, t]);
+  }, [compact, int, locale, percent, t]);
 }

@@ -3302,8 +3302,7 @@
         "mcpServers": "用過 {{value}} MCP 服務",
         "mcpCalls": "呼叫 MCP {{value}}",
         "mcpSuccessRate": "MCP 成功率 {{value}}",
-        "peakToAverage": "巔峰日是日均的 {{value}}",
-        "cost": "估算 {{value}}"
+        "peakToAverage": "巔峰日是日均的 {{value}}"
       }
     }
   },

@@ -3302,8 +3302,7 @@
         "mcpServers": "사용한 MCP 서버 {{value}}",
         "mcpCalls": "MCP 호출 {{value}}",
         "mcpSuccessRate": "MCP 성공률 {{value}}",
-        "peakToAverage": "최고일은 평균의 {{value}}",
-        "cost": "추정 {{value}}"
+        "peakToAverage": "최고일은 평균의 {{value}}"
       }
     }
   },

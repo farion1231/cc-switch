@@ -3302,8 +3302,7 @@
         "mcpServers": "MCP servers used: {{value}}",
         "mcpCalls": "MCP calls: {{value}}",
         "mcpSuccessRate": "MCP success {{value}}",
-        "peakToAverage": "Peak day vs. average: {{value}}",
-        "cost": "Est. {{value}}"
+        "peakToAverage": "Peak day vs. average: {{value}}"
       }
     }
   },

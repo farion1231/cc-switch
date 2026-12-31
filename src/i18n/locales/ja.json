@@ -3302,8 +3302,7 @@
         "mcpServers": "使った MCP サーバー {{value}}",
         "mcpCalls": "MCP 呼び出し {{value}}",
         "mcpSuccessRate": "MCP 成功率 {{value}}",
-        "peakToAverage": "最多の日は平均の {{value}}",
-        "cost": "推定 {{value}}"
+        "peakToAverage": "最多の日は平均の {{value}}"
       }
     }
   },

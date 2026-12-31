@@ -142,13 +142,10 @@ function pickClause(
   return [{ id, value: { metric, unit, value: facts[metric] ?? 0 } }];
 }
 
-function buildClause(
-  { id, value }: PickedClause,
-  cost: AnnualMetricValue,
-): AnnualPersonaClause {
+function buildClause({ id, value }: PickedClause): AnnualPersonaClause {
   const copy = (tone: AnnualTone, part: "headline" | "detail") => ({
     key: `${PERSONA_KEY}.clauses.${id}.${tone}.${part}`,
-    params: { value, cost },
+    params: { value },
   });
   return {
     id,
@@ -295,13 +292,8 @@ export function buildAnnualPersona(
     });
   }
 
-  const cost: AnnualMetricValue = {
-    metric: "cost",
-    unit: "usd",
-    value: facts.cost ?? 0,
-  };
   return {
-    clauses: picked.map((clause) => buildClause(clause, cost)),
+    clauses: picked.map(buildClause),
     dos: pickAdvice(DO_RULES, facts, MAX_DOS),
     donts: pickAdvice(DONT_RULES, facts, MAX_DONTS),
   };

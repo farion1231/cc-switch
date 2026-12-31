@@ -3235,8 +3235,7 @@
         "mcpServers": "Kullanılan MCP sunucusu: {{value}}",
         "mcpCalls": "MCP çağrısı: {{value}}",
         "mcpSuccessRate": "MCP başarısı {{value}}",
-        "peakToAverage": "Zirve günü / ortalama: {{value}}",
-        "cost": "Tahmini {{value}}"
+        "peakToAverage": "Zirve günü / ortalama: {{value}}"
       }
     }
   },

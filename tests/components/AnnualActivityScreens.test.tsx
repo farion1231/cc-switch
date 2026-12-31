@@ -63,7 +63,6 @@ const facts: AnnualFacts = {
   mcpCalls: 6_820,
   mcpSuccessRate: 0.951,
   peakToAverage: 4.9,
-  cost: 10_441,
 };
 
 const count = (
@@ -442,25 +441,5 @@ describe("annual report copy looked up by id", () => {
     expect(
       keys.filter((key) => !i18n.exists(`usage.annualReport.${key}`)),
     ).toEqual([]);
-  });
-
-  // 海报直接用中性标题，海报上不能出现花费
-  it("keeps cost out of every neutral headline", () => {
-    const locales = import.meta.glob<{
-      usage: {
-        annualReport: {
-          persona: {
-            clauses: Record<string, { neutral: { headline: string } }>;
-          };
-        };
-      };
-    }>("../../src/i18n/locales/*.json", { eager: true, import: "default" });
-    const withCost = Object.entries(locales).flatMap(([file, tree]) =>
-      Object.entries(tree.usage.annualReport.persona.clauses)
-        .filter(([, clause]) => clause.neutral.headline.includes("{{cost}}"))
-        .map(([id]) => `${file}: ${id}`),
-    );
-    expect(Object.keys(locales)).toHaveLength(9);
-    expect(withCost).toEqual([]);
   });
 });

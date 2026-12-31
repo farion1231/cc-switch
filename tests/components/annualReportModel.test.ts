@@ -347,7 +347,6 @@ describe("annual persona", () => {
       key: "usage.annualReport.persona.clauses.cacheSaver.roast.headline",
       params: {
         value: { metric: "cacheHitRate", unit: "ratio", value: 0.9 },
-        cost: { metric: "cost", unit: "usd", value: 1 },
       },
     });
     expect(persona.dos.map((a) => [a.id, a.evidence[0].value])).toEqual([

@@ -3302,8 +3302,7 @@
         "mcpServers": "Использовано серверов MCP: {{value}}",
         "mcpCalls": "Вызовов MCP: {{value}}",
         "mcpSuccessRate": "Успех MCP {{value}}",
-        "peakToAverage": "Пик к среднему дню: {{value}}",
-        "cost": "Оценка {{value}}"
+        "peakToAverage": "Пик к среднему дню: {{value}}"
       }
     }
   },
