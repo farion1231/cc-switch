@@ -79,12 +79,26 @@ impl Database {
 
     /// 获取单个已安装的 Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
+        self.find_installed_skill("id = ?1", id)
+    }
+
+    pub(crate) fn get_skill_by_directory(
+        &self,
+        directory: &str,
+    ) -> Result<Option<InstalledSkill>, AppError> {
+        self.find_installed_skill("directory = ?1 COLLATE NOCASE", directory)
+    }
+
+    fn find_installed_skill(
+        &self,
+        predicate: &'static str,
+        value: &str,
+    ) -> Result<Option<InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
+            .prepare_cached(&format!("{INSTALLED_SKILL_SELECT} WHERE {predicate}"))
             .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let result = stmt.query_row([id], row_to_installed_skill);
+        let result = stmt.query_row([value], row_to_installed_skill);
 
         match result {
             Ok(skill) => Ok(Some(skill)),

@@ -946,7 +946,13 @@ impl SkillService {
         Ok(skills.into_values().collect())
     }
 
-    /// Reuse an existing installation or reject a directory owned by another repo.
+    fn check_new_app_destination(source: &Path, directory: &str, app: &AppType) -> Result<()> {
+        let target =
+            Self::get_distinct_app_skills_dir(&Self::get_ssot_dir()?, app)?.join(directory);
+        Self::ensure_pi_skill_destination_matches(source, &target, directory, app)
+    }
+
+    /// Git picks require a free destination. Only legacy installs can reuse a repo by name.
     /// The caller must hold [`skill_state_write_guard`] because this can update the
     /// database and materialized app directory.
     fn reuse_existing_install(
@@ -954,18 +960,14 @@ impl SkillService {
         skill: &DiscoverableSkill,
         install_name: &str,
         current_app: &AppType,
+        require_selected_branch: bool,
     ) -> Result<Option<InstalledSkill>> {
-        let existing_skills = db.get_all_installed_skills()?;
-        for existing in existing_skills.values() {
-            if !existing.directory.eq_ignore_ascii_case(install_name) {
-                continue;
-            }
-
+        if let Some(existing) = db.get_skill_by_directory(install_name)? {
             let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
                 && existing.repo_name.as_deref() == Some(&skill.repo_name)
                 && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
-            if same_repo {
-                let mut updated = existing.clone();
+            if same_repo && !require_selected_branch {
+                let mut updated = existing;
                 updated.apps.set_enabled_for(current_app, true);
                 db.save_skill(&updated)?;
                 Self::sync_to_app_dir(&updated.directory, current_app)?;
@@ -1083,9 +1085,13 @@ impl SkillService {
         // row and app projection indivisible from a concurrent cloud snapshot.
         {
             let _state_guard = skill_state_write_guard();
-            if let Some(existing) =
-                Self::reuse_existing_install(db, skill, &install_name, current_app)?
-            {
+            if let Some(existing) = Self::reuse_existing_install(
+                db,
+                skill,
+                &install_name,
+                current_app,
+                require_selected_branch,
+            )? {
                 return Ok(existing);
             }
         }
@@ -1240,8 +1246,13 @@ impl SkillService {
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.
         let _state_guard = skill_state_write_guard();
-        if let Some(existing) = Self::reuse_existing_install(db, skill, &install_name, current_app)?
-        {
+        if let Some(existing) = Self::reuse_existing_install(
+            db,
+            skill,
+            &install_name,
+            current_app,
+            require_selected_branch,
+        )? {
             return Ok(existing);
         }
 
@@ -1253,7 +1264,11 @@ impl SkillService {
             let source = downloaded_source
                 .as_ref()
                 .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
-            Self::preflight_install_destination(source, &install_name, current_app)?;
+            if require_selected_branch {
+                Self::check_new_app_destination(source, &install_name, current_app)?;
+            } else {
+                Self::preflight_install_destination(source, &install_name, current_app)?;
+            }
             fs::create_dir_all(&ssot_dir)?;
             // Atomically reserve the destination instead of adopting a directory
             // another process created after our earlier existence check.
@@ -1291,7 +1306,18 @@ impl SkillService {
             updated_at: 0,
         };
 
-        if let Err(error) = Self::persist_and_sync_new_skill(db, &installed_skill, current_app) {
+        let persist = || Self::persist_and_sync_new_skill(db, &installed_skill, current_app);
+        let result = if *current_app == AppType::Qoder {
+            crate::qoder_config::enable_skill_and_commit(
+                crate::qoder_config::current_edition(),
+                &installed_skill.directory,
+                || persist().map_err(|error| crate::error::AppError::Message(error.to_string())),
+            )
+            .map_err(Into::into)
+        } else {
+            persist()
+        };
+        if let Err(error) = result {
             if created_destination
                 && matches!(db.get_installed_skill(&installed_skill.id), Ok(None))
             {
@@ -1889,7 +1915,15 @@ impl SkillService {
             return Ok(());
         }
 
-        // 更新状态
+        // Additional batch targets are enabled separately after installation.
+        if enabled && !skill.apps.is_enabled_for(app) {
+            let directory = Self::require_valid_directory(&skill.directory)?;
+            Self::check_new_app_destination(
+                &Self::get_ssot_dir()?.join(&directory),
+                &directory,
+                app,
+            )?;
+        }
         skill.apps.set_enabled_for(app, enabled);
 
         // 同步文件

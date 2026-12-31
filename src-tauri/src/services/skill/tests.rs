@@ -4391,6 +4391,27 @@ async fn picker_uses_the_exact_root_and_rejects_untracked_destinations() {
     .unwrap();
     assert!(text.contains("root-skill"), "{text}");
     assert!(!text.contains("different-child"));
+    let selected = SkillService::find_remote_skill_for_install(
+        &found,
+        "skills",
+        installed[0].as_ref().unwrap().readme_url.as_deref(),
+    )
+    .unwrap();
+    let mut previous = installed[0].as_ref().unwrap().clone();
+    assert_eq!(
+        SkillService::update_source(remote.path(), &previous, selected).as_deref(),
+        Some(remote.path())
+    );
+    previous.readme_url = Some(
+        previous
+            .readme_url
+            .unwrap()
+            .replace("/SKILL.md", "/skills/SKILL.md"),
+    );
+    assert_eq!(
+        SkillService::update_source(remote.path(), &previous, selected),
+        Some(remote.path().join("skills"))
+    );
     let untracked = SkillService::get_ssot_dir().unwrap().join("untracked");
     write_skill(&untracked, "keep-local");
     let mut selected = found[0].clone();
@@ -4475,7 +4496,56 @@ async fn picker_batch_shares_archive_and_reports_individual_failures() {
         assert_eq!(installed.readme_url, skills[index].readme_url);
     }
     assert_eq!(service.fixture_downloads.load(Ordering::Relaxed), 1);
+    // Another install may have taken the same destination since the preview.
+    let mut conflict = skills[0].clone();
+    conflict.repo_branch = "feature".into();
+    let result = service
+        .install_repo_batch(&db, &[conflict], &AppType::Claude)
+        .await
+        .unwrap();
+    assert!(result[0]
+        .as_ref()
+        .unwrap_err()
+        .contains("SKILL_DIRECTORY_CONFLICT"));
+    assert!(
+        !db.get_all_installed_skills().unwrap()[&skills[0].key]
+            .apps
+            .claude
+    );
+    let claude = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    let local = claude.join("local");
+    write_skill(&local, "local-only");
+    write_skill(&remote.path().join("local"), "remote");
+    let mut candidate = skills[0].clone();
+    candidate.directory = "local".into();
+    candidate.key = "team/skills:local".into();
+    let result = service
+        .install_repo_batch(&db, std::slice::from_ref(&candidate), &AppType::Claude)
+        .await
+        .unwrap();
+    assert!(result[0].is_err());
+    let installed = outcomes[0].as_ref().unwrap();
+    let secondary = claude.join(&installed.directory);
+    write_skill(&secondary, "local-only");
+    assert!(SkillService::toggle_app(&db, &installed.id, &AppType::Claude, true).is_err());
+    for dir in [local, secondary] {
+        assert!(fs::read_to_string(dir.join("SKILL.md"))
+            .unwrap()
+            .contains("local-only"));
+    }
     assert_eq!(db.get_all_installed_skills().unwrap().len(), 2);
+    let settings =
+        crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("settings.json");
+    assert!(settings.starts_with(home.path()));
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"skills":{"disabled":["local","other"]}}"#).unwrap();
+    let result = service
+        .install_repo_batch(&db, &[candidate], &AppType::Qoder)
+        .await
+        .unwrap();
+    assert!(result[0].is_ok(), "{result:?}");
+    let config: serde_json::Value = serde_json::from_slice(&fs::read(settings).unwrap()).unwrap();
+    assert_eq!(config["skills"]["disabled"], serde_json::json!(["other"]));
 }
 
 #[tokio::test]
