@@ -156,4 +156,25 @@ describe("AboutSection update button", () => {
     ).toBeInTheDocument();
     client.clear();
   });
+
+  it("hides the annual report entry button when usage feature is disabled", async () => {
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AboutSection
+          isPortable={false}
+          autoUpdateEnabled={false}
+          usageEnabled={false}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("common.version v4.0.59");
+
+    expect(
+      screen.queryByRole("button", {
+        name: "usage.annualReport.entryButton",
+      }),
+    ).not.toBeInTheDocument();
+    client.clear();
+  });
 });

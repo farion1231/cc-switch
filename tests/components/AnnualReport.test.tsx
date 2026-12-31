@@ -12,6 +12,7 @@ import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReport
 import {
   buildAnnualReportData,
   deriveAnnualPersona,
+  getPreviousYearTimestampBounds,
   resolveSelectableYears,
 } from "@/components/usage/annual-report/annualReportModel";
 import type {
@@ -106,12 +107,13 @@ const samplePrevSummaryByApp: UsageSummaryByApp[] = [
   makeSummaryByApp("claude", 1000, 5_000_000, 2_000_000, 43_000_000, "100"),
 ];
 
+// 与后端 get_usage_trends 保持真实口径一致：totalTokens 只含新鲜输入 + 输出，不含缓存读写
 const sampleDailyTrends: DailyStats[] = [
   {
     date: "2026-08-18T00:00:00+08:00",
     requestCount: 120,
     totalCost: "12.5",
-    totalTokens: 12_000_000,
+    totalTokens: 2_000_000,
     totalInputTokens: 1_000_000,
     totalOutputTokens: 1_000_000,
     totalCacheCreationTokens: 0,
@@ -121,7 +123,7 @@ const sampleDailyTrends: DailyStats[] = [
     date: "2026-08-19",
     requestCount: 340,
     totalCost: "32.0",
-    totalTokens: 28_000_000,
+    totalTokens: 4_000_000,
     totalInputTokens: 2_000_000,
     totalOutputTokens: 2_000_000,
     totalCacheCreationTokens: 0,
@@ -132,7 +134,7 @@ const sampleDailyTrends: DailyStats[] = [
     date: "2026-12-26",
     requestCount: 100,
     totalCost: "10.0",
-    totalTokens: 10_000_000,
+    totalTokens: 2_000_000,
     totalInputTokens: 1_000_000,
     totalOutputTokens: 1_000_000,
     totalCacheCreationTokens: 0,
@@ -142,7 +144,7 @@ const sampleDailyTrends: DailyStats[] = [
     date: "2026-12-30",
     requestCount: 80,
     totalCost: "8.0",
-    totalTokens: 5_000_000,
+    totalTokens: 1_000_000,
     totalInputTokens: 500_000,
     totalOutputTokens: 500_000,
     totalCacheCreationTokens: 0,
@@ -260,6 +262,75 @@ describe("annualReportModel", () => {
     expect(report.topApps.map((a) => a.appType)).toEqual(["claude", "codex"]);
     expect(report.distinctProviderCount).toBe(2);
     expect(report.topProviderName).toBe("Anthropic");
+  });
+
+  it("includes cache tokens when picking peak day and summing monthly totals", () => {
+    const nowMs = new Date(2026, 11, 31, 12, 0, 0).getTime();
+    const report = buildAnnualReportData({
+      year: 2026,
+      nowMs,
+      summaryByApp: [
+        makeSummaryByApp("claude", 100, 5_000_000, 4_000_000, 91_000_000),
+      ],
+      prevSummaryByApp: [],
+      dailyTrends: [
+        {
+          // 后端 totalTokens=8M（无缓存），实际总量 8M
+          date: "2026-03-10",
+          requestCount: 50,
+          totalCost: "10",
+          totalTokens: 8_000_000,
+          totalInputTokens: 4_000_000,
+          totalOutputTokens: 4_000_000,
+          totalCacheCreationTokens: 0,
+          totalCacheReadTokens: 0,
+        },
+        {
+          // 后端 totalTokens=1M（仅新鲜输入+输出），加上缓存读写后实际总量 92M
+          date: "2026-09-15",
+          requestCount: 50,
+          totalCost: "10",
+          totalTokens: 1_000_000,
+          totalInputTokens: 500_000,
+          totalOutputTokens: 500_000,
+          totalCacheCreationTokens: 1_000_000,
+          totalCacheReadTokens: 90_000_000,
+        },
+      ],
+      modelStats: [],
+      providerStats: [],
+    });
+
+    const monthlySum = report.monthly.reduce((sum, m) => sum + m.tokens, 0);
+    expect(monthlySum).toBe(100_000_000);
+    expect(report.peakDay?.dateLabel).toBe("2026.09.15");
+    expect(report.peakDay?.tokens).toBe(92_000_000);
+    expect(report.peakMonth?.monthIndex).toBe(8); // September
+  });
+
+  it("truncates previous year YoY bounds to the same moment for current year and uses full year for past years", () => {
+    const jan10Now = new Date(2027, 0, 10, 14, 30, 0).getTime();
+    const ytdBounds = getPreviousYearTimestampBounds(2027, jan10Now);
+    expect(ytdBounds.startDate).toBe(
+      Math.floor(new Date(2026, 0, 1, 0, 0, 0).getTime() / 1000),
+    );
+    expect(ytdBounds.endDate).toBe(
+      Math.floor(new Date(2026, 0, 10, 14, 30, 0).getTime() / 1000),
+    );
+
+    const leapDayNow = new Date(2028, 1, 29, 9, 15, 0).getTime();
+    const leapBounds = getPreviousYearTimestampBounds(2028, leapDayNow);
+    expect(leapBounds.endDate).toBe(
+      Math.floor(new Date(2027, 1, 28, 9, 15, 0).getTime() / 1000),
+    );
+
+    const pastYearBounds = getPreviousYearTimestampBounds(2025, jan10Now);
+    expect(pastYearBounds.startDate).toBe(
+      Math.floor(new Date(2024, 0, 1, 0, 0, 0).getTime() / 1000),
+    );
+    expect(pastYearBounds.endDate).toBe(
+      Math.floor(new Date(2024, 11, 31, 23, 59, 59, 999).getTime() / 1000),
+    );
   });
 
   it("resets currentStreak to 0 for past years or stale activity", () => {
@@ -412,6 +483,8 @@ describe("AnnualReportModal", () => {
   });
 
   it("navigates across all 6 slides, switches poster theme, and saves PNG", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
     const user = userEvent.setup();
     const client = createTestQueryClient();
     render(
@@ -489,6 +562,89 @@ describe("AnnualReportModal", () => {
     });
 
     client.clear();
+  });
+
+  it("calls clipboard.write synchronously with a PNG blob promise before poster rendering resolves", async () => {
+    let resolvePoster!: (value: {
+      blob: Blob;
+      dataUrl: string;
+      base64: string;
+    }) => void;
+    renderPosterMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePoster = resolve;
+        }),
+    );
+
+    const capturedItems: Record<string, unknown>[] = [];
+    const originalClipboardItem = globalThis.ClipboardItem;
+    const originalClipboard = navigator.clipboard;
+    class MockClipboardItem {
+      constructor(public data: Record<string, unknown>) {
+        capturedItems.push(data);
+      }
+    }
+    const writeMock = vi.fn(async (items: MockClipboardItem[]) => {
+      const pngEntry = items[0]?.data?.["image/png"];
+      expect(pngEntry).toBeInstanceOf(Promise);
+      return undefined;
+    });
+    try {
+      const user = userEvent.setup();
+      Object.defineProperty(globalThis, "ClipboardItem", {
+        value: MockClipboardItem,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { write: writeMock },
+        configurable: true,
+      });
+
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <AnnualReportModal open={true} onOpenChange={() => {}} />
+        </QueryClientProvider>,
+      );
+
+      expect(
+        await screen.findByText("usage.annualReport.startButton"),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("tab", {
+          name: "usage.annualReport.goToSlide:index=6,total=6",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "usage.annualReport.poster.copyButton",
+        }),
+      );
+
+      // clipboard.write 必须在 renderAnnualPosterPng Promise resolve 之前就已调用
+      expect(renderPosterMock).toHaveBeenCalledTimes(1);
+      expect(writeMock).toHaveBeenCalledTimes(1);
+      expect(capturedItems[0]?.["image/png"]).toBeInstanceOf(Promise);
+
+      const expectedBlob = new Blob(["png"], { type: "image/png" });
+      resolvePoster({
+        blob: expectedBlob,
+        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+        base64: "iVBORw0KGgo=",
+      });
+      await expect(capturedItems[0]?.["image/png"]).resolves.toBe(expectedBlob);
+      client.clear();
+    } finally {
+      Object.defineProperty(globalThis, "ClipboardItem", {
+        value: originalClipboardItem,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: originalClipboard,
+        configurable: true,
+      });
+    }
   });
 
   it("renders empty state when the selected year has no usage", async () => {

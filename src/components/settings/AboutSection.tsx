@@ -33,6 +33,7 @@ import { SettingsRow } from "./SettingsLayout";
 interface AboutSectionProps {
   isPortable: boolean;
   autoUpdateEnabled?: boolean;
+  usageEnabled?: boolean;
   onAutoSave?: (updates: { autoUpdateEnabled: boolean }) => Promise<boolean>;
 }
 
@@ -57,6 +58,7 @@ function readStarPromptDismissed(): boolean {
 export function AboutSection({
   isPortable,
   autoUpdateEnabled = false,
+  usageEnabled = true,
   onAutoSave,
 }: AboutSectionProps) {
   const { t } = useTranslation();
@@ -69,6 +71,12 @@ export function AboutSection({
   const [isDownloading, setIsDownloading] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [annualReportOpen, setAnnualReportOpen] = useState(false);
+
+  useEffect(() => {
+    if (!usageEnabled && annualReportOpen) {
+      setAnnualReportOpen(false);
+    }
+  }, [annualReportOpen, usageEnabled]);
   const [starPromptDismissed, setStarPromptDismissed] = useState(
     readStarPromptDismissed,
   );
@@ -404,7 +412,9 @@ export function AboutSection({
           <GraduationCap className="h-3.5 w-3.5" />
           {t("tutorial.open")}
         </Button>
-        <AnnualReportEntryButton onClick={() => setAnnualReportOpen(true)} />
+        {usageEnabled && (
+          <AnnualReportEntryButton onClick={() => setAnnualReportOpen(true)} />
+        )}
       </div>
 
       {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
@@ -449,7 +459,7 @@ export function AboutSection({
         onClose={() => setWhatsNewOpen(false)}
         entries={recentEntries}
       />
-      {annualReportOpen && (
+      {usageEnabled && annualReportOpen && (
         <AnnualReportModal
           open={annualReportOpen}
           onOpenChange={setAnnualReportOpen}

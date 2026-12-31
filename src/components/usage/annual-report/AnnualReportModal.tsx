@@ -373,10 +373,14 @@ export function AnnualReportModal({
     }
     setCopyingPoster(true);
     try {
-      const rendered = await buildPosterPayload();
-      if (!rendered) return;
+      // 必须在点击手势内同步调用 clipboard.write 并传入 Promise，
+      // 否则 macOS WKWebView 在 await canvas.toBlob 后会拒绝写入剪贴板（NotAllowedError）。
+      const blobPromise = buildPosterPayload().then((rendered) => {
+        if (!rendered) throw new Error("poster unavailable");
+        return rendered.blob;
+      });
       await navigator.clipboard.write([
-        new ClipboardItem({ "image/png": rendered.blob }),
+        new ClipboardItem({ "image/png": blobPromise }),
       ]);
       toast.success(t("usage.annualReport.poster.copySuccess"));
     } catch (error) {
@@ -577,7 +581,7 @@ export function AnnualReportModal({
                 <span className="text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.totalRequests")}
                 </span>
-                <span className="truncate text-[22px] font-bold tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
                   {totalRequestsText}
                 </span>
               </div>
@@ -586,7 +590,7 @@ export function AnnualReportModal({
                 <span className="text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.outputTokens")}
                 </span>
-                <span className="truncate text-[22px] font-bold tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
                   {outputTokensText}
                 </span>
               </div>
@@ -622,7 +626,7 @@ export function AnnualReportModal({
                     />
                   </svg>
                 </div>
-                <span className="truncate text-[22px] font-bold tracking-[-0.025em] tabular-nums text-[#D9F99D] sm:text-[28px] lg:text-[34px]">
+                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-[#D9F99D] sm:text-[28px] lg:text-[34px]">
                   {cacheHitText}
                 </span>
               </div>
@@ -635,7 +639,7 @@ export function AnnualReportModal({
                 <span className="relative text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.estimatedCost")}
                 </span>
-                <span className="relative truncate text-[22px] font-bold tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="relative truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
                   {totalCostText}
                 </span>
               </div>

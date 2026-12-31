@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
 import {
   buildAnnualReportData,
+  getPreviousYearTimestampBounds,
   getYearTimestampBounds,
   resolveSelectableYears,
 } from "./annualReportModel";
@@ -40,7 +41,7 @@ export function useAnnualReportData(year: number, open: boolean) {
     queryFn: async () => {
       const nowMs = Date.now();
       const { startDate, endDate } = getYearTimestampBounds(year, nowMs);
-      const prevBounds = getYearTimestampBounds(year - 1, nowMs);
+      const prevBounds = getPreviousYearTimestampBounds(year, nowMs);
 
       const [
         summaryByApp,

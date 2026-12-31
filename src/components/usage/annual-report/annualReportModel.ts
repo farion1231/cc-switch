@@ -189,6 +189,44 @@ export function getYearTimestampBounds(
   return { startDate, endDate };
 }
 
+/** 计算对比上一年（year - 1）的秒级时间戳起止范围：查看当年时截断到上一年同月同日同时刻（闰日回落到 2 月 28 日），查看往年时取去年全年。 */
+export function getPreviousYearTimestampBounds(
+  year: number,
+  nowMs: number = Date.now(),
+): { startDate: number; endDate: number } {
+  const prevYear = year - 1;
+  const nowDate = new Date(nowMs);
+  if (year !== nowDate.getFullYear()) {
+    return getYearTimestampBounds(prevYear, nowMs);
+  }
+  const start = new Date(prevYear, 0, 1, 0, 0, 0, 0);
+  const endOfPrevYear = new Date(prevYear, 11, 31, 23, 59, 59, 999);
+  const daysInPrevMonth = new Date(
+    prevYear,
+    nowDate.getMonth() + 1,
+    0,
+  ).getDate();
+  const clampedDay = Math.min(nowDate.getDate(), daysInPrevMonth);
+  const sameMoment = new Date(
+    prevYear,
+    nowDate.getMonth(),
+    clampedDay,
+    nowDate.getHours(),
+    nowDate.getMinutes(),
+    nowDate.getSeconds(),
+    nowDate.getMilliseconds(),
+  );
+  const startDate = Math.floor(start.getTime() / 1000);
+  const endDate = Math.max(
+    startDate,
+    Math.min(
+      Math.floor(endOfPrevYear.getTime() / 1000),
+      Math.floor(sameMoment.getTime() / 1000),
+    ),
+  );
+  return { startDate, endDate };
+}
+
 /** 基于最早记录日期生成可选年份（降序，至少包含当年）。 */
 export function resolveSelectableYears(
   firstDate: string | null | undefined,
@@ -206,10 +244,9 @@ export function resolveSelectableYears(
   return years;
 }
 
+// get_usage_trends 返回的 totalTokens 只含新鲜输入 + 输出，不含缓存读写；
+// 这里与 UsageTrendChart 保持一致，始终累加四项以对齐年度总量、模型与 CLI 排行口径。
 function dailyTokensOf(stat: DailyStats): number {
-  if (Number.isFinite(stat.totalTokens) && stat.totalTokens > 0) {
-    return stat.totalTokens;
-  }
   return (
     (stat.totalInputTokens || 0) +
     (stat.totalOutputTokens || 0) +
