@@ -3218,10 +3218,9 @@
         "roast": "Frech",
         "headlineJoin": "{{first}}. {{second}}.",
         "detailJoin": "{{first}} {{second}}",
-        "levelHint": "Zählt nur Gewohnheiten, kein Können. Der Ton ändert das Level nicht.",
+        "levelHint": "Zählt nur Gewohnheiten, kein Können.",
         "do": "Tun",
-        "dont": "Lassen",
-        "note": "Unter jedem Tipp steht der Beleg aus denselben Daten."
+        "dont": "Lassen"
       },
       "tiers": {
         "locked": "Offen",

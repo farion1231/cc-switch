@@ -3218,10 +3218,9 @@
         "roast": "Ácido",
         "headlineJoin": "{{first}}. {{second}}.",
         "detailJoin": "{{first}} {{second}}",
-        "levelHint": "Considera hábitos, não habilidade. O tom não altera o nível.",
+        "levelHint": "Considera hábitos, não habilidade.",
         "do": "Sim",
-        "dont": "Não",
-        "note": "Abaixo de cada dica está a evidência, tirada dos mesmos dados."
+        "dont": "Não"
       },
       "tiers": {
         "locked": "A obter",

@@ -3218,10 +3218,9 @@
         "roast": "辛口",
         "headlineJoin": "{{first}}、{{second}}",
         "detailJoin": "{{first}}{{second}}",
-        "levelHint": "見ているのは習慣だけで、能力や順位ではありません。辛口でも同じです。",
+        "levelHint": "見ているのは習慣だけで、能力や順位ではありません。",
         "do": "推奨",
-        "dont": "注意",
-        "note": "各項目の下は根拠の数字で、同じ集計から取っています。"
+        "dont": "注意"
       },
       "tiers": {
         "locked": "未点灯",

@@ -3218,10 +3218,9 @@
         "roast": "銳評",
         "headlineJoin": "{{first}}，{{second}}",
         "detailJoin": "{{first}}{{second}}",
-        "levelHint": "只看使用習慣，不評能力，不做排名。換成銳評，等級不變。",
+        "levelHint": "只看使用習慣，不評能力，不做排名。",
         "do": "宜",
-        "dont": "忌",
-        "note": "每條建議下面是它的依據，取自同一份統計。"
+        "dont": "忌"
       },
       "tiers": {
         "locked": "待點亮",

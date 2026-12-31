@@ -3151,10 +3151,9 @@
         "roast": "İğneleyici",
         "headlineJoin": "{{first}}. {{second}}.",
         "detailJoin": "{{first}} {{second}}",
-        "levelHint": "Yalnızca alışkanlıklara bakar, yeteneğe değil. Üslup seviyeyi değiştirmez.",
+        "levelHint": "Yalnızca alışkanlıklara bakar, yeteneğe değil.",
         "do": "Yap",
-        "dont": "Yapma",
-        "note": "Her önerinin altında, aynı verilerden alınan dayanağı yer alır."
+        "dont": "Yapma"
       },
       "tiers": {
         "locked": "Kapalı",

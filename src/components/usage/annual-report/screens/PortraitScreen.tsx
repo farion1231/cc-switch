@@ -146,7 +146,7 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
         headingId={headingId}
         titleClassName={cn("leading-[1.25]", leftColumn)}
         title={headline}
-        note={hasAdvice ? t("usage.annualReport.portrait.note") : null}
+        note={null}
       >
         <div
           ref={bodyRef}

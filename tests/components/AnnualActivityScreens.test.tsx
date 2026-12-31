@@ -337,14 +337,13 @@ describe("PortraitScreen", () => {
     expect(detail).toContain("Git 提交了");
   });
 
-  it("drops the advice column and its footnote when there is no advice", () => {
+  it("drops the advice column when there is no advice", () => {
     const report = makeReport();
     report.persona = { ...report.persona, dos: [], donts: [] };
     renderScreen(<PortraitScreen report={report} headingId="h" />);
     expect(screen.getByText("专家")).toBeInTheDocument();
     expect(screen.queryByText("宜")).not.toBeInTheDocument();
     expect(screen.queryByText("忌")).not.toBeInTheDocument();
-    expect(screen.queryByText(/每条建议下面/)).not.toBeInTheDocument();
   });
 });
 

@@ -3218,10 +3218,9 @@
         "roast": "Roast",
         "headlineJoin": "{{first}}. {{second}}.",
         "detailJoin": "{{first}} {{second}}",
-        "levelHint": "Based on habits, not skill or rank. The tone does not affect the level.",
+        "levelHint": "Based on habits, not skill or rank.",
         "do": "Do",
-        "dont": "Don't",
-        "note": "The number under each tip is its evidence, from the same data."
+        "dont": "Don't"
       },
       "tiers": {
         "locked": "Unlit",

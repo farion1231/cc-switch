@@ -3218,10 +3218,9 @@
         "roast": "锐评",
         "headlineJoin": "{{first}}，{{second}}",
         "detailJoin": "{{first}}{{second}}",
-        "levelHint": "只看使用习惯，不评能力，不做排名。换成锐评，等级不变。",
+        "levelHint": "只看使用习惯，不评能力，不做排名。",
         "do": "宜",
-        "dont": "忌",
-        "note": "每条建议下面是它的依据，取自同一份统计。"
+        "dont": "忌"
       },
       "tiers": {
         "locked": "待点亮",

@@ -3218,10 +3218,9 @@
         "roast": "따끔하게",
         "headlineJoin": "{{first}}, {{second}}",
         "detailJoin": "{{first}} {{second}}",
-        "levelHint": "사용 습관만 보며 실력이나 순위가 아닙니다. 말투를 바꿔도 같습니다.",
+        "levelHint": "사용 습관만 보며 실력이나 순위가 아닙니다.",
         "do": "추천",
-        "dont": "주의",
-        "note": "각 제안 아래의 숫자는 같은 통계에서 가져온 근거입니다."
+        "dont": "주의"
       },
       "tiers": {
         "locked": "미획득",
