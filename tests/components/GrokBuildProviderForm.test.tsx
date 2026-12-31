@@ -181,6 +181,42 @@ context_window = 500000
     expect(selected.base_url).toBe("https://relay.example.com/v1");
   });
 
+  it("keeps Chat upstream when meta has no apiFormat (deeplink import)", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const configToml = `[models]
+default = "grok-4.5"
+
+[model."grok-4.5"]
+model = "grok-4.5"
+base_url = "https://relay.example.com/v1"
+name = "Chat Relay"
+api_key = "secret-key"
+api_backend = "chat_completions"
+context_window = 500000
+`;
+    render(
+      <GrokBuildProviderForm
+        providerId="chat-relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Chat Relay",
+          category: "custom",
+          settingsConfig: { config: configToml },
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0][0];
+    // config 里的 chat_completions 不能因为 meta 缺格式被静默改成 responses 上游
+    expect(submitted.meta.apiFormat).toBe("openai_chat");
+  });
+
   it("locks the form and keeps the text as typed while the TOML is broken", async () => {
     const onSubmit = vi.fn();
     const { container } = render(

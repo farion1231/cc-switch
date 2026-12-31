@@ -58,6 +58,7 @@ import {
   buildGrokBuildConfig,
   GROK_BUILD_DEFAULT_API_BACKEND,
   GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
+  grokApiFormatFromApiBackend,
   hasDefaultGrokModelTable,
   parseGrokBuildConfig,
   supportsGrokDesktopSync,
@@ -198,6 +199,9 @@ export function GrokBuildProviderForm({
   }, []);
   const [apiFormat, setApiFormat] = useState<CodexApiFormat>(
     (initialData?.meta?.apiFormat as CodexApiFormat | undefined) ??
+      // meta 没写格式时以 config 里既有的 api_backend 为准（deeplink 导入会保留它），
+      // 否则保存会把 chat_completions / messages 静默改回 responses。
+      grokApiFormatFromApiBackend(initialConfig.apiBackend) ??
       "openai_responses",
   );
   const [anthropicAuthField, setAnthropicAuthField] =
@@ -423,6 +427,8 @@ export function GrokBuildProviderForm({
     setBaseUrl(parsed.baseUrl);
     setApiKey(parsed.apiKey);
     setContextWindow(String(parsed.contextWindow));
+    const rawApiFormat = grokApiFormatFromApiBackend(parsed.apiBackend);
+    if (rawApiFormat) setApiFormat(rawApiFormat);
     if (parsed.name) form.setValue("name", parsed.name);
   };
 
