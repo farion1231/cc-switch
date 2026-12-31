@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance, type i18n as I18n } from "i18next";
 import type { ReactElement } from "react";
@@ -24,6 +24,7 @@ import type {
 import { ClockScreen } from "@/components/usage/annual-report/screens/ClockScreen";
 import { CraftScreen } from "@/components/usage/annual-report/screens/CraftScreen";
 import { PortraitScreen } from "@/components/usage/annual-report/screens/PortraitScreen";
+import { resolveAnnualScreens } from "@/components/usage/annual-report/screens";
 import { SealsScreen } from "@/components/usage/annual-report/screens/SealsScreen";
 import zh from "@/i18n/locales/zh.json";
 
@@ -212,39 +213,36 @@ describe("CraftScreen", () => {
 });
 
 describe("SealsScreen", () => {
-  it("writes the tier and the value under each badge, and the gap for screen readers", () => {
+  it("says what each number counts and explains the first badge by default", () => {
     renderScreen(<SealsScreen report={makeReport()} headingId="h" />);
-    // 金档，升炫彩要 96% 且 100 亿：差的是命中率
     const card = badgeCard("缓存炼金");
-    expect(card).toHaveTextContent("金 ·92.8%");
-    expect(
-      within(card).getByText("升炫彩：缓存命中 96%，还差 3.2 个百分点"),
-    ).toBeInTheDocument();
-    expect(
-      within(badgeCard("全勤打卡")).getByText("距炫彩还差 26 天"),
-    ).toBeInTheDocument();
+    expect(card).toHaveTextContent("缓存命中 92.8%");
     // 印章上的汉字只是装饰
     expect(within(card).getByText("炼")).toHaveAttribute("aria-hidden", "true");
+    // 不提下一档、还差多少
+    expect(screen.queryByText(/还差|待点亮/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+    const first = makeReport().badges.showcase[0];
+    expect(
+      screen.getByRole("button", {
+        name: zh.usage.annualReport.badges[first.id],
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("says there is no data instead of showing zero for badges not counted yet", () => {
-    const report = makeReport();
-    const pending = evaluateBadges({ ...facts, commands: null }).find(
-      (badge) => badge.id === "terminal_ninja",
-    )!;
-    report.badges = { ...report.badges, showcase: [pending] };
-    renderScreen(<SealsScreen report={report} headingId="h" />);
-    const card = badgeCard("终端忍者");
-    expect(within(card).getByText("暂无数据")).toBeInTheDocument();
-    expect(card).not.toHaveTextContent("0");
+  it("shows the bar of the reached tier and the user's own numbers on click", () => {
+    renderScreen(<SealsScreen report={makeReport()} headingId="h" />);
+    // 金档：命中率 92% 且全年 20 亿
+    fireEvent.click(screen.getByRole("button", { name: "缓存炼金" }));
+    expect(screen.getByText("缓存炼金 · 金")).toBeInTheDocument();
+    expect(
+      screen.getByText("门槛：缓存命中 92% · 共 20 亿 Token"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^你：缓存命中 92.8% · 共 /)).toBeInTheDocument();
   });
 
-  const tiersShown = () =>
-    screen
-      .getAllByRole("listitem")
-      .map((item) => within(item).getByText(/ ·$/).textContent);
-
-  it("shows every badge at the top tier when all are maxed", () => {
+  it("lists every lit badge and leaves the unlit ones out", () => {
     const report = makeReport(
       {},
       {
@@ -277,14 +275,13 @@ describe("SealsScreen", () => {
       },
     );
     renderScreen(<SealsScreen report={report} headingId="h" />);
-    expect(tiersShown()).toEqual(Array(12).fill("炫彩 ·"));
-    expect(screen.getAllByText("已达最高档")).toHaveLength(12);
-    expect(
-      screen.getByText("共 23 枚：炫彩 23 · 金 0 · 银 0 · 铜 0 · 待点亮 0"),
-    ).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(23);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "点亮 23 枚，Lv.12 传奇",
+    );
   });
 
-  it("shows how far away each badge is when none is lit", () => {
+  it("drops the screen when no badge is lit", () => {
     const none = Object.fromEntries(
       Object.keys(facts).map((id) => [id, 0]),
     ) as unknown as AnnualFacts;
@@ -292,20 +289,13 @@ describe("SealsScreen", () => {
       {},
       { ...none, activeDays: 1, cacheHitRate: 0.3 },
     );
-    renderScreen(<SealsScreen report={report} headingId="h" />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      "点亮 0 枚，Lv.1 见习生",
+    expect(report.badges.showcase).toEqual([]);
+    expect(resolveAnnualScreens(report).map((s) => s.id)).not.toContain(
+      "seals",
     );
-    expect(tiersShown()).toEqual(Array(12).fill("待点亮 ·"));
-    expect(
-      within(badgeCard("缓存炼金")).getByText("30%，差 40%"),
-    ).toBeInTheDocument();
-    expect(
-      within(badgeCard("全勤打卡")).getByText("1，差 59"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("progressbar", { name: "等级进度" }),
-    ).toHaveAttribute("aria-valuenow", "0");
+    expect(resolveAnnualScreens(makeReport()).map((s) => s.id)).toContain(
+      "seals",
+    );
   });
 });
 

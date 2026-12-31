@@ -220,33 +220,23 @@ export type AnnualBadgeTier =
   | "prismatic";
 
 export interface AnnualBadgeCondition extends AnnualMetricValue {
-  /** 下一档的目标；ratio 单位时差值按百分点写 */
+  /** 这一档的门槛 */
   target: number;
-  /** 还差多少，已满足时是 0 */
-  gap: number;
 }
 
 /** 名称的文案 key：`usage.annualReport.badges.<id>` */
 export interface AnnualBadge {
   id: AnnualBadgeId;
   tier: AnnualBadgeTier;
-  /** 0 = 待点亮 .. 4 = 炫彩；四段进度条填满前几段 */
+  /** 0 = 待点亮 .. 4 = 炫彩 */
   tierIndex: 0 | 1 | 2 | 3 | 4;
   xp: number;
-  /** false = 数据还没开始累计：写「暂无数据」，不要显示 0；此时 current 为空、next 为 null */
+  /** false = 数据还没开始累计，此时 current 为空 */
   available: boolean;
   /** 当前值，1–3 项，用「 · 」连接 */
   current: AnnualMetricValue[];
-  /** 已达最高档或没有数据时为 null */
-  next: {
-    tier: Exclude<AnnualBadgeTier, "locked">;
-    /** 第 tierIndex + 1 段画到哪里，0..0.95 */
-    progress: number;
-    /** 升下一档的全部条件 */
-    conditions: AnnualBadgeCondition[];
-    /** 最差的那个条件，「还差多少」写它 */
-    worst: AnnualBadgeCondition;
-  } | null;
+  /** 已点亮那一档的全部条件（含只作门槛的），待点亮时为空 */
+  earned: AnnualBadgeCondition[];
 }
 
 export type AnnualLevelTitleId =
@@ -263,19 +253,11 @@ export interface AnnualLevel {
   level: number;
   titleId: AnnualLevelTitleId;
   xp: number;
-  /** 升到下一级还要多少 XP */
-  xpToNext: number;
-  /** 下一级的称号 */
-  nextTitleId: AnnualLevelTitleId;
-  /** 本级内的进度，0..1 */
-  progress: number;
 }
 
 export interface AnnualBadges {
-  /** 屏上展示的 12 枚，已排好序 */
+  /** 点亮的全部徽章，档位高的在前 */
   showcase: AnnualBadge[];
-  /** 内置徽章总数 */
-  total: number;
   /** 点亮了几枚 */
   lit: number;
   tierCounts: Record<AnnualBadgeTier, number>;

@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import type {
-  AnnualBadgeCondition,
   AnnualCopy,
   AnnualMetricId,
   AnnualMetricValue,
@@ -78,11 +77,6 @@ export function useAnnualMetrics() {
         t(`usage.annualReport.metrics.${item.metric}`, {
           value: metricValue(item),
         }),
-      /** 离目标还差多少；比例按百分点，向上取到 0.1，免得写成还差 0 */
-      metricGap: ({ metric, unit, gap }: AnnualBadgeCondition) =>
-        unit === "ratio"
-          ? withUnit("points", decimal(Math.ceil(gap * 1000 - 1e-6) / 10))
-          : metricValue({ metric, unit, value: gap }),
       /** 画像文案：参数按同一写法代入 */
       copyText: ({ key, params }: AnnualCopy) =>
         t(

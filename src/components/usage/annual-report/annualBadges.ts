@@ -26,9 +26,6 @@ const TIER_XP: Record<AnnualBadgeTier, number> = {
   gold: 50,
   prismatic: 100,
 };
-const SHOWCASE_SIZE = 12;
-/** 没达标时进度条最多画到这里，避免看着像满了 */
-const MAX_PENDING_PROGRESS = 0.95;
 
 interface BadgeMetric {
   metric: AnnualMetricId;
@@ -275,14 +272,12 @@ function conditionsAt(
     const target = targets[tier];
     if (target == null) return [];
     const value = facts[metric] ?? 0;
-    return [{ metric, unit, value, target, gap: Math.max(0, target - value) }];
+    return [{ metric, unit, value, target }];
   });
 }
 
 const isMet = (condition: AnnualBadgeCondition) =>
   condition.value >= condition.target;
-const ratioOf = (condition: AnnualBadgeCondition) =>
-  condition.value / condition.target;
 
 function evaluateBadge(rule: BadgeRule, facts: AnnualFacts): AnnualBadge {
   if (facts[rule.metrics[0].metric] == null) {
@@ -293,7 +288,7 @@ function evaluateBadge(rule: BadgeRule, facts: AnnualFacts): AnnualBadge {
       xp: 0,
       available: false,
       current: [],
-      next: null,
+      earned: [],
     };
   }
 
@@ -301,21 +296,6 @@ function evaluateBadge(rule: BadgeRule, facts: AnnualFacts): AnnualBadge {
   let tierIndex: AnnualBadge["tierIndex"] = 0;
   while (tierIndex < 4 && conditionsAt(rule, facts, tierIndex).every(isMet)) {
     tierIndex = (tierIndex + 1) as AnnualBadge["tierIndex"];
-  }
-
-  let next: AnnualBadge["next"] = null;
-  const nextTier = TIERS[tierIndex as number];
-  if (nextTier) {
-    const conditions = conditionsAt(rule, facts, tierIndex);
-    const worst = conditions.reduce((a, b) =>
-      ratioOf(b) < ratioOf(a) ? b : a,
-    );
-    next = {
-      tier: nextTier,
-      progress: Math.min(MAX_PENDING_PROGRESS, Math.max(0, ratioOf(worst))),
-      conditions,
-      worst,
-    };
   }
 
   const tier = tierIndex === 0 ? "locked" : TIERS[tierIndex - 1];
@@ -329,7 +309,7 @@ function evaluateBadge(rule: BadgeRule, facts: AnnualFacts): AnnualBadge {
       const value = facts[metric];
       return gateOnly || value == null ? [] : [{ metric, unit, value }];
     }),
-    next,
+    earned: tierIndex === 0 ? [] : conditionsAt(rule, facts, tierIndex - 1),
   };
 }
 
@@ -339,7 +319,8 @@ export function evaluateBadges(facts: AnnualFacts): AnnualBadge[] {
 }
 
 const LEVEL_TITLES: readonly [number, AnnualLevelTitleId][] = [
-  [13, "legend"],
+  // 23 枚全炫彩是 2,300 XP，够到 Lv.12，到不了 Lv.13
+  [12, "legend"],
   [11, "grandmaster"],
   [9, "master"],
   [7, "expert"],
@@ -357,16 +338,7 @@ const xpForLevel = (level: number) => 15 * level * (level - 1);
 export function resolveAnnualLevel(xp: number): AnnualLevel {
   let level = 1;
   while (xp >= xpForLevel(level + 1)) level += 1;
-  const start = xpForLevel(level);
-  const end = xpForLevel(level + 1);
-  return {
-    level,
-    titleId: titleOf(level),
-    xp,
-    xpToNext: end - xp,
-    nextTitleId: titleOf(level + 1),
-    progress: (xp - start) / (end - start),
-  };
+  return { level, titleId: titleOf(level), xp };
 }
 
 export function summarizeBadges(badges: AnnualBadge[]): AnnualBadges {
@@ -379,20 +351,14 @@ export function summarizeBadges(badges: AnnualBadge[]): AnnualBadges {
   };
   for (const badge of badges) tierCounts[badge.tier] += 1;
 
-  // 先按档位，再按离下一档的进度；没有数据的排在最后
-  const showcase = [...badges]
-    .sort(
-      (a, b) =>
-        b.tierIndex - a.tierIndex ||
-        Number(b.available) - Number(a.available) ||
-        (b.next?.progress ?? 0) - (a.next?.progress ?? 0),
-    )
-    .slice(0, SHOWCASE_SIZE);
+  // 只放点亮的：档位高的在前，同档按规则表的顺序
+  const showcase = badges
+    .filter((badge) => badge.tierIndex > 0)
+    .sort((a, b) => b.tierIndex - a.tierIndex);
 
   return {
     showcase,
-    total: badges.length,
-    lit: badges.length - tierCounts.locked,
+    lit: showcase.length,
     tierCounts,
     level: resolveAnnualLevel(badges.reduce((sum, b) => sum + b.xp, 0)),
   };

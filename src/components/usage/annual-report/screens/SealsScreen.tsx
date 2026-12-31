@@ -1,10 +1,9 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
 import type {
   AnnualBadge,
-  AnnualBadgeCondition,
-  AnnualBadgeTier,
-  AnnualMetricId,
-  AnnualMetricValue,
+  AnnualBadgeId,
   AnnualReportData,
 } from "../annualReportTypes";
 import { BadgeGlyph } from "./shared/BadgeGlyph";
@@ -12,105 +11,47 @@ import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualFormat } from "./shared/useAnnualFormat";
 import { useAnnualMetrics } from "./shared/useAnnualMetrics";
 
-const SUMMARY_TIERS: AnnualBadgeTier[] = [
-  "prismatic",
-  "gold",
-  "silver",
-  "bronze",
-  "locked",
-];
+/** 印章最小边长 */
+const MIN_SEAL = 36;
 
-/** 只写数值看不懂的指标：`usage.annualReport.seals.brief.<metric>` 补上量词 */
-const BRIEF_METRICS = new Set<AnnualMetricId>([
-  "commands",
-  "buildTests",
-  "mcpServers",
-  "regularModels",
-  "regularTools",
-  "subagents",
-]);
+/** 一行最多几枚：12 枚以内排 6 列，再多排 8 列 */
+const columnsFor = (count: number) => (count <= 12 ? 6 : 8);
 
-/** 徽章名看不出数值指什么的指标：借用 `usage.annualReport.metrics.<metric>` 的说法 */
-const NAMED_METRICS = new Set<AnnualMetricId>([
-  "peakDayTokens",
-  "multiToolDays",
-]);
+interface BadgeItemProps {
+  badge: AnnualBadge;
+  active: boolean;
+  onActivate: () => void;
+}
 
-function BadgeItem({ badge }: { badge: AnnualBadge }) {
+function BadgeItem({ badge, active, onActivate }: BadgeItemProps) {
   const { t } = useTranslation();
-  const { compact, int, percent } = useAnnualFormat();
-  const { metricGap, metricText, metricValue } = useAnnualMetrics();
-  const { current, next, tier } = badge;
-  const tierText = (id: AnnualBadgeTier) => t(`usage.annualReport.tiers.${id}`);
-
-  /** 印章下面只有一行：徽章名已说明是什么的只写数值 */
-  const brief = (item: AnnualMetricValue) => {
-    const value =
-      item.unit === "tokens" ? compact(item.value) : metricValue(item);
-    if (NAMED_METRICS.has(item.metric)) {
-      return t(`usage.annualReport.metrics.${item.metric}`, { value });
-    }
-    return BRIEF_METRICS.has(item.metric)
-      ? t(`usage.annualReport.seals.brief.${item.metric}`, { value })
-      : value;
-  };
-  const bare = (unit: AnnualMetricValue["unit"], value: number) =>
-    unit === "tokens"
-      ? compact(value)
-      : unit === "ratio"
-        ? percent(value, 1)
-        : int(value);
-  const lockedText = ({ unit, value, gap }: AnnualBadgeCondition) =>
-    t("usage.annualReport.seals.lockedGap", {
-      value: bare(unit, value),
-      // 比例向上取到 0.1%，免得写成差 0
-      gap: bare(
-        unit,
-        unit === "ratio" ? Math.ceil(gap * 1000 - 1e-6) / 1000 : gap,
-      ),
-    });
-
-  let value: string;
-  let status: string;
-  if (!badge.available) {
-    value = t("usage.annualReport.seals.noData");
-    status = value;
-  } else {
-    value =
-      tier === "locked" && next ? lockedText(next.worst) : brief(current[0]);
-    if (!next) {
-      status = t("usage.annualReport.seals.maxed");
-    } else {
-      const { worst } = next;
-      status =
-        next.conditions.length > 1
-          ? t("usage.annualReport.seals.toNextCondition", {
-              tier: tierText(next.tier),
-              target: metricText({ ...worst, value: worst.target }),
-              gap: metricGap(worst),
-            })
-          : t("usage.annualReport.seals.toNext", {
-              tier: tierText(next.tier),
-              gap: metricGap(worst),
-            });
-    }
-  }
+  const { metricText } = useAnnualMetrics();
+  const [main] = badge.current;
 
   return (
     <li
-      title={[...current.map(metricText), status].join(" · ")}
-      className="flex min-w-0 flex-col items-center text-center"
+      onMouseEnter={onActivate}
+      onClick={onActivate}
+      className="flex w-[calc(100%/var(--cols))] min-w-0 cursor-pointer flex-col items-center px-1 text-center"
     >
-      <BadgeGlyph id={badge.id} tier={tier} />
-      <h3 className="mt-3 text-[15px] font-bold leading-[1.45] group-data-[density=compact]/report:mt-2 group-data-[density=compact]/report:text-[14px] group-data-[density=compact]/report:leading-[1.4]">
-        {t(`usage.annualReport.badges.${badge.id}`)}
+      <BadgeGlyph id={badge.id} tier={badge.tier} />
+      <h3 className="mt-2.5 text-[15px] font-bold leading-[1.4] group-data-[density=compact]/report:mt-2 group-data-[density=compact]/report:text-[14px]">
+        <button
+          type="button"
+          aria-pressed={active}
+          onFocus={onActivate}
+          className={cn(
+            "rounded-sm underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--ar-ink)]",
+            active && "underline decoration-2",
+          )}
+        >
+          {t(`usage.annualReport.badges.${badge.id}`)}
+        </button>
       </h3>
-      {/* 一行放不下时在「·」后面换行 */}
-      <p className="mt-1.5 flex flex-wrap justify-center gap-x-[1ch] font-mono text-[13px] leading-[1.35] group-data-[density=compact]/report:mt-0.5 group-data-[density=compact]/report:text-[12px]">
-        <span className="whitespace-nowrap">{tierText(tier)} ·</span>
-        <span>{value}</span>
+      {/* 这行要自己把话说完整：徽章名是玩梗，补不了语境。不用等宽字，8 列时少折行 */}
+      <p className="mt-1 text-balance text-[13px] leading-[1.35] group-data-[density=compact]/report:mt-0.5 group-data-[density=compact]/report:text-[12px]">
+        {metricText(main)}
       </p>
-      {badge.available && <p className="sr-only">{status}</p>}
     </li>
   );
 }
@@ -121,9 +62,44 @@ interface SealsScreenProps {
 }
 
 export function SealsScreen({ report, headingId }: SealsScreenProps) {
-  const { t } = useTranslation();
-  const { int, percent } = useAnnualFormat();
-  const { showcase, total, lit, tierCounts, level } = report.badges;
+  const { t, i18n } = useTranslation();
+  const { int } = useAnnualFormat();
+  const { metricText } = useAnnualMetrics();
+  const { showcase, lit, level } = report.badges;
+  const [activeId, setActiveId] = useState<AnnualBadgeId | null>(null);
+  // 默认选中第一枚，底下的说明区不留空
+  const active = showcase.find((badge) => badge.id === activeId) ?? showcase[0];
+  const cols = columnsFor(showcase.length);
+  const rows = Math.ceil(showcase.length / cols);
+
+  // 文字折行多的语言放不下时，把印章缩到刚好放下；缩到底还不够就滚动
+  const listRef = useRef<HTMLUListElement>(null);
+  const [shrink, setShrink] = useState(0);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      // 列宽不随印章变，所以文字高度固定，按行数平摊一次就准
+      const items = [...list.children] as HTMLElement[];
+      const seal = items[0]?.querySelector<HTMLElement>("span");
+      if (!seal) return;
+      const top = items[0].getBoundingClientRect().top;
+      const bottom = Math.max(
+        ...items.map((item) => item.getBoundingClientRect().bottom),
+      );
+      // 有富余时是负数，窗口拉大后印章能长回去
+      const overflow = bottom - top - list.clientHeight;
+      setShrink((current) => {
+        const spare = seal.offsetHeight - MIN_SEAL;
+        const next = Math.ceil(current + overflow / rows);
+        return Math.max(0, Math.min(next, current + spare));
+      });
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [rows, showcase.length, i18n.language]);
 
   return (
     <ScreenLayout
@@ -133,56 +109,57 @@ export function SealsScreen({ report, headingId }: SealsScreenProps) {
         level: level.level,
         title: t(`usage.annualReport.titles.${level.titleId}`),
       })}
-      note={t("usage.annualReport.seals.note")}
+      note={t("usage.annualReport.seals.note", { xp: int(level.xp) })}
     >
-      {/* --seal 是印章边长：1200×750 时 104、900×600 时 92，窗口矮了跟着缩 */}
-      <div className="flex h-full flex-col gap-3 pt-3 [--seal:min(calc(min(100vh,900px)*0.2-46px),128px)] group-data-[density=compact]/report:gap-2 group-data-[density=compact]/report:[--seal:min(calc(100vh*0.65-298px),92px)]">
-        <ul className="my-auto grid grid-cols-6 gap-x-5 gap-y-6 group-data-[density=compact]/report:gap-x-2 group-data-[density=compact]/report:gap-y-3">
+      {/* --seal 是印章边长：行数越多越小，窗口矮了也跟着缩 */}
+      <div
+        style={
+          {
+            "--cols": cols,
+            "--rows": rows,
+            "--shrink": `${shrink}px`,
+          } as CSSProperties
+        }
+        className="flex h-full flex-col gap-3 pt-3 [--seal:max(36px,min(calc((min(100vh,900px)-250px)/var(--rows)-78px),104px)-var(--shrink))] group-data-[density=compact]/report:gap-2 group-data-[density=compact]/report:[--seal:max(36px,min(calc((100vh-230px)/var(--rows)-66px),92px)-var(--shrink))]"
+      >
+        <ul
+          ref={listRef}
+          className="flex min-h-0 flex-1 flex-wrap justify-center gap-y-4 overflow-y-auto [align-content:safe_center] group-data-[density=compact]/report:gap-y-2.5"
+        >
           {showcase.map((badge) => (
-            <BadgeItem key={badge.id} badge={badge} />
+            <BadgeItem
+              key={badge.id}
+              badge={badge}
+              active={badge.id === active?.id}
+              onActivate={() => setActiveId(badge.id)}
+            />
           ))}
         </ul>
-        <div className="flex items-end justify-between gap-12 border-t-2 border-[var(--ar-rule)] pt-4 text-[15px] leading-[1.6] group-data-[density=compact]/report:gap-8 group-data-[density=compact]/report:pt-3 group-data-[density=compact]/report:text-[13px] group-data-[density=compact]/report:leading-[1.5]">
-          <div className="min-w-0">
-            <p>
-              {t("usage.annualReport.seals.summary", {
-                total,
-                tiers: SUMMARY_TIERS.map(
-                  (tier) =>
-                    `${t(`usage.annualReport.tiers.${tier}`)} ${tierCounts[tier]}`,
-                ).join(" · "),
-              })}
-            </p>
-            <p>
-              {t("usage.annualReport.seals.shown", { shown: showcase.length })}
-            </p>
-          </div>
-          <div className="flex w-[460px] shrink-0 flex-col gap-2 group-data-[density=compact]/report:w-[360px] group-data-[density=compact]/report:gap-1.5">
-            <div className="flex justify-between gap-3 whitespace-nowrap">
-              <span className="font-bold">{int(level.xp)} XP</span>
-              <span>
-                {t("usage.annualReport.seals.levelUp", {
-                  xp: int(level.xpToNext),
-                  level: level.level + 1,
-                  title: t(`usage.annualReport.titles.${level.nextTitleId}`),
+        {/* 只说点亮的这一档要什么、你做到了多少，不提更高的档 */}
+        <div
+          aria-live="polite"
+          className="shrink-0 border-t-2 border-[var(--ar-rule)] pt-4 text-[15px] leading-[1.6] group-data-[density=compact]/report:pt-3 group-data-[density=compact]/report:text-[13px] group-data-[density=compact]/report:leading-[1.5]"
+        >
+          {active && (
+            <>
+              <p>
+                <span className="font-bold">
+                  {t(`usage.annualReport.badges.${active.id}`)} ·{" "}
+                  {t(`usage.annualReport.tiers.${active.tier}`)}
+                </span>{" "}
+                {t("usage.annualReport.seals.bar", {
+                  targets: active.earned
+                    .map((item) => metricText({ ...item, value: item.target }))
+                    .join(" · "),
                 })}
-              </span>
-            </div>
-            <div
-              role="progressbar"
-              aria-label={t("usage.annualReport.seals.levelProgress")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(level.progress * 100)}
-              aria-valuetext={percent(level.progress)}
-              className="h-3.5 border-2 border-[var(--ar-ink)] text-[color:var(--ar-ink)] dark:border-[var(--ar-yellow)] dark:text-[color:var(--ar-yellow)]"
-            >
-              <div
-                className="h-full bg-current"
-                style={{ width: `${level.progress * 100}%` }}
-              />
-            </div>
-          </div>
+              </p>
+              <p>
+                {t("usage.annualReport.seals.yours", {
+                  values: active.earned.map(metricText).join(" · "),
+                })}
+              </p>
+            </>
+          )}
         </div>
       </div>
     </ScreenLayout>

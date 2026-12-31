@@ -253,8 +253,8 @@ describe("poster content", () => {
     ]);
     expect(content.seals).toEqual([
       { text: "焰", tier: "prismatic" },
-      { text: "炼", tier: "gold" },
       { text: "鲸", tier: "gold" },
+      { text: "炼", tier: "gold" },
     ]);
     expect(image).toHaveAccessibleName(expect.stringContaining("149 亿"));
     expect(image).toHaveAccessibleName(expect.stringMatching(/徽章：.+。$/));

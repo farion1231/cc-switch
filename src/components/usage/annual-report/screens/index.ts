@@ -32,7 +32,12 @@ const SCREENS: AnnualScreen[] = [
     Component: CraftScreen,
     hasData: (report) => report.activity !== null,
   },
-  { id: "seals", Component: SealsScreen },
+  {
+    id: "seals",
+    Component: SealsScreen,
+    // 一枚都没点亮时不放空屏
+    hasData: (report) => report.badges.lit > 0,
+  },
   { id: "portrait", Component: PortraitScreen },
 ];
 

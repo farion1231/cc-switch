@@ -203,23 +203,22 @@ describe("annual badges", () => {
     expect(badgeOf(id, facts).tierIndex).toBe(tierIndex);
   });
 
-  it("reports the furthest-away condition and caps the bar at 95%", () => {
-    const mcp = badgeOf("mcp_conductor", {
-      mcpServers: 9,
-      mcpCalls: 3000,
-      mcpSuccessRate: 0.95,
+  it("lists the conditions of the tier that was reached, gates included", () => {
+    const cache = badgeOf("cache_master", {
+      cacheHitRate: 0.93,
+      totalTokens: 30 * YI,
     });
-    expect(mcp.next).toMatchObject({
-      tier: "gold",
-      progress: 0.5,
-      worst: { metric: "mcpCalls", target: 6000, gap: 3000 },
-    });
-    expect(mcp.next?.conditions).toHaveLength(3);
-
-    expect(badgeOf("active_days", { activeDays: 259 }).next?.progress).toBe(
-      0.95,
-    );
-    expect(badgeOf("active_days", { activeDays: 260 }).next).toBeNull();
+    expect(cache.tier).toBe("gold");
+    expect(cache.earned).toEqual([
+      { metric: "cacheHitRate", unit: "ratio", value: 0.93, target: 0.92 },
+      {
+        metric: "totalTokens",
+        unit: "tokens",
+        value: 30 * YI,
+        target: 20 * YI,
+      },
+    ]);
+    expect(badgeOf("active_days", { activeDays: 59 }).earned).toEqual([]);
   });
 
   it("marks badges without collected data as locked and unavailable", () => {
@@ -228,16 +227,15 @@ describe("annual badges", () => {
       tier: "locked",
       available: false,
       current: [],
-      next: null,
+      earned: [],
     });
   });
 
   it("changes level exactly at the cumulative XP threshold", () => {
-    expect(resolveAnnualLevel(1079)).toMatchObject({
+    expect(resolveAnnualLevel(1079)).toEqual({
       level: 8,
       titleId: "expert",
-      xpToNext: 1,
-      nextTitleId: "master",
+      xp: 1079,
     });
     expect(resolveAnnualLevel(1080)).toMatchObject({
       level: 9,
@@ -246,34 +244,38 @@ describe("annual badges", () => {
     expect(resolveAnnualLevel(0)).toMatchObject({
       level: 1,
       titleId: "trainee",
-      xpToNext: 30,
-      progress: 0,
     });
   });
 
-  it("showcases 12 badges by tier, then progress, with uncollected ones last", () => {
+  it("keeps the top title within reach of a full set of badges", () => {
+    // 23 枚全炫彩 = 2,300 XP
+    expect(resolveAnnualLevel(1979).titleId).toBe("grandmaster");
+    expect(resolveAnnualLevel(1980)).toMatchObject({
+      level: 12,
+      titleId: "legend",
+    });
+    expect(resolveAnnualLevel(2300).level).toBe(12);
+  });
+
+  it("showcases only the lit badges, highest tier first", () => {
     const summary = summarizeBadges(
       evaluateBadges({
         ...zeroFacts,
         nightShare: null,
         morningShare: null,
         activeDays: 260, // 炫彩
-        longestStreak: 30, // 金，进度 0.5
-        totalTokens: 180 * YI, // 金，进度 0.75
+        longestStreak: 30, // 金
+        totalTokens: 180 * YI, // 金
         outputTokens: 0.2 * YI, // 铜
-        usedModels: 4, // 待点亮，进度 0.8
+        usedModels: 4, // 待点亮
       }),
     );
-    expect(summary.total).toBe(23);
-    expect(summary.showcase).toHaveLength(12);
-    expect(summary.showcase.slice(0, 5).map((b) => b.id)).toEqual([
+    expect(summary.showcase.map((b) => b.id)).toEqual([
       "active_days",
       "token_whale",
       "daily_streak",
       "output_master",
-      "model_taster",
     ]);
-    expect(summary.showcase.every((b) => b.available)).toBe(true);
     expect(summary.lit).toBe(4);
     expect(summary.tierCounts).toEqual({
       locked: 19,
