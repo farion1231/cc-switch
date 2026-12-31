@@ -816,9 +816,8 @@ impl SkillService {
         repo: &SkillRepo,
         skills: &mut Vec<DiscoverableSkill>,
     ) -> Result<()> {
-        let skill_md = current_dir.join("SKILL.md");
-
-        if skill_md.exists() {
+        if Self::has_skill_manifest(current_dir) {
+            let skill_md = current_dir.join("SKILL.md");
             let directory = if current_dir == base_dir {
                 repo.name.clone()
             } else {
@@ -848,7 +847,7 @@ impl SkillService {
             let entry = entry?;
             let path = entry.path();
 
-            if path.is_dir() {
+            if entry.file_type()?.is_dir() {
                 self.scan_dir_recursive(&path, base_dir, repo, skills)?;
             }
         }

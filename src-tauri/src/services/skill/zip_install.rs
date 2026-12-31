@@ -21,8 +21,9 @@ impl SkillService {
         let temp_guard = Self::extract_local_zip(zip_path)?;
         let temp_dir = temp_guard.path();
 
-        // 扫描所有包含 SKILL.md 的目录
-        let skill_dirs = Self::scan_skills_in_dir(temp_dir)?;
+        // 扫描所有包含 SKILL.md 的目录（排序保证同名冲突跳过顺序跨平台一致）
+        let mut skill_dirs = Self::scan_skills_in_dir(temp_dir)?;
+        skill_dirs.sort();
 
         if skill_dirs.is_empty() {
             return Err(anyhow!(format_skill_error(
@@ -90,9 +91,10 @@ impl SkillService {
                 }
             };
 
-            // 检查是否已有同名 directory 的 skill
+            // 检查是否已有同名 directory 的 skill（包含本次 ZIP 内前面已安装的条目）
             let conflict = existing_skills
                 .values()
+                .chain(installed.iter())
                 .find(|s| s.directory.eq_ignore_ascii_case(&install_name));
 
             if let Some(existing) = conflict {
@@ -119,12 +121,9 @@ impl SkillService {
 
             Self::preflight_install_destination(&skill_dir, &install_name, current_app)?;
 
-            // 复制到 SSOT
+            // 复制到 SSOT（绝不覆盖未在数据库登记的同名路径）
             let dest = ssot_dir.join(&install_name);
-            if dest.exists() {
-                let _ = fs::remove_dir_all(&dest);
-            }
-            Self::copy_dir_recursive(&skill_dir, &dest)?;
+            Self::install_dir_staged_new(&skill_dir, &dest, Self::copy_dir_recursive)?;
 
             // 计算内容哈希
             let content_hash = Self::compute_dir_hash(&dest).ok();
@@ -146,7 +145,15 @@ impl SkillService {
                 updated_at: 0,
             };
 
-            Self::persist_and_sync_new_skill(db, &skill, current_app)?;
+            if let Err(error) = Self::persist_and_sync_new_skill(db, &skill, current_app) {
+                if let Err(cleanup_error) = Self::remove_path(&dest) {
+                    log::warn!(
+                        "回滚未完成安装的 ZIP Skill 目录失败 {}: {cleanup_error}",
+                        dest.display()
+                    );
+                }
+                return Err(error);
+            }
 
             log::info!(
                 "Skill {} installed from ZIP, enabled for {:?}",
@@ -264,8 +271,7 @@ impl SkillService {
     /// 递归扫描辅助函数
     pub(super) fn scan_skills_recursive(current: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
         // 检查当前目录是否包含 SKILL.md
-        let skill_md = current.join("SKILL.md");
-        if skill_md.exists() {
+        if Self::has_skill_manifest(current) {
             results.push(current.to_path_buf());
             // 找到后不再递归子目录（一个 skill 目录）
             return Ok(());
@@ -275,7 +281,7 @@ impl SkillService {
         if let Ok(entries) = fs::read_dir(current) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     // 跳过隐藏目录
                     let dir_name = entry.file_name().to_string_lossy().to_string();
                     if dir_name.starts_with('.') {

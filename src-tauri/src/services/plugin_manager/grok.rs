@@ -12,8 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::services::copy_staging;
 use serde_json::Value;
 
 use super::{
@@ -312,9 +312,7 @@ fn scan_desktop_installed_excluding(
         if !is_name_segment(&dir_name) || !is_safe_local_plugin_dir(&local_root, &path) {
             continue;
         }
-        if cli_ids.contains(&dir_name)
-            || read_managed_marker(&path).is_some_and(|marker| cli_ids.contains(&marker.plugin_id))
-        {
+        if cli_ids.contains(&dir_name) {
             continue;
         }
         let manifest = read_desktop_manifest(&path);
@@ -518,7 +516,11 @@ pub(super) fn remove_desktop_local_in(
 }
 
 fn read_managed_marker(dir: &Path) -> Option<ManagedDesktopMirrorMarker> {
-    let text = std::fs::read_to_string(dir.join(MANAGED_MARKER_FILE)).ok()?;
+    let marker_path = dir.join(MANAGED_MARKER_FILE);
+    if !dir.symlink_metadata().ok()?.is_dir() || !marker_path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(marker_path).ok()?;
     let marker = serde_json::from_str::<ManagedDesktopMirrorMarker>(&text).ok()?;
     (marker.source == MANAGED_SOURCE_GROK_CLI).then_some(marker)
 }
@@ -583,16 +585,6 @@ fn ensure_desktop_manifest_compat(stage: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct StageCleanupGuard(PathBuf);
-
-impl Drop for StageCleanupGuard {
-    fn drop(&mut self) {
-        if self.0.exists() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 pub(super) fn mirror_cli_plugin_to_desktop_in(
     plugins_root: &Path,
     plugin_id: &str,
@@ -611,7 +603,11 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
 
     let local_root = plugins_root.join("local");
     let dest = local_root.join(plugin_id);
-    if dest.symlink_metadata().is_ok() && read_managed_marker(&dest).is_none() {
+    let manual = || {
+        dest.symlink_metadata().is_ok()
+            && read_managed_marker(&dest).is_none_or(|marker| marker.plugin_id != plugin_id)
+    };
+    if manual() {
         log::warn!(
             "Skipping Desktop plugin mirror for '{plugin_id}': {} already exists as a manual plugin",
             dest.display()
@@ -622,15 +618,19 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
     std::fs::create_dir_all(&local_root)
         .map_err(|err| format!("Failed to create {}: {err}", local_root.display()))?;
 
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let stage = local_root.join(format!(
-        ".cc-switch-stage-{plugin_id}-{}-{nonce}",
-        std::process::id()
-    ));
-    let _guard = StageCleanupGuard(stage.clone());
+    // A CLI install path may itself be an alias for the Desktop plugin tree.
+    // Creating a stage inside the source would make the copy include itself.
+    let source = source_dir.canonicalize().map_err(|err| err.to_string())?;
+    let local = local_root.canonicalize().map_err(|err| err.to_string())?;
+    if local.starts_with(&source) || source.starts_with(local.join(plugin_id)) {
+        return Err(format!(
+            "Desktop plugin mirror overlaps its source: {}",
+            source_dir.display()
+        ));
+    }
+    let staging = copy_staging::create(&local_root)
+        .map_err(|err| format!("Failed to stage Desktop plugin '{plugin_id}': {err}"))?;
+    let stage = staging.path().join("new");
 
     copy_dir_no_git(source_dir, &stage)?;
     ensure_desktop_manifest_compat(&stage)?;
@@ -650,10 +650,11 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
         )
     })?;
 
-    if dest.symlink_metadata().is_ok() {
-        let _ = remove_desktop_local_in(plugins_root, plugin_id)?;
+    // A manual plugin may have appeared while the CLI tree was being copied.
+    if manual() {
+        return Ok(false);
     }
-    std::fs::rename(&stage, &dest).map_err(|err| {
+    copy_staging::replace(staging, &dest).map_err(|err| {
         format!(
             "Failed to place desktop plugin mirror {} -> {}: {err}",
             stage.display(),
@@ -671,7 +672,7 @@ pub(super) fn remove_managed_desktop_mirror_in(
         return Err(format!("Invalid desktop plugin name: {plugin_id}"));
     }
     let dest = plugins_root.join("local").join(plugin_id);
-    if read_managed_marker(&dest).is_none() {
+    if read_managed_marker(&dest).is_none_or(|marker| marker.plugin_id != plugin_id) {
         return Ok(false);
     }
     remove_desktop_local_in(plugins_root, plugin_id).map(|outcome| outcome.changed)
@@ -700,12 +701,27 @@ pub(super) fn reconcile_desktop_mirrors_in(
     }
 
     let local_root = plugins_root.join("local");
+    copy_staging::cleanup(&local_root, |prefix, candidate| {
+        let Some(plugin_id) = prefix
+            .strip_prefix(".cc-switch-stage-")
+            .filter(|id| is_name_segment(id))
+        else {
+            return false;
+        };
+        let is_empty =
+            std::fs::read_dir(candidate).is_ok_and(|mut entries| entries.next().is_none());
+        is_empty
+            || read_managed_marker(candidate).is_some_and(|marker| marker.plugin_id == plugin_id)
+            || enabled_map.get(plugin_id).is_some_and(|(source_dir, _)| {
+                copy_staging::is_partial_copy_of(candidate, source_dir)
+            })
+    });
     for (dir_name, path) in child_dirs(&local_root) {
         let Some(marker) = read_managed_marker(&path) else {
             continue;
         };
-        if !enabled_map.contains_key(&marker.plugin_id) || dir_name != marker.plugin_id {
-            if let Err(err) = remove_desktop_local_in(plugins_root, &dir_name) {
+        if dir_name == marker.plugin_id && !enabled_map.contains_key(&marker.plugin_id) {
+            if let Err(err) = remove_managed_desktop_mirror_in(plugins_root, &dir_name) {
                 log::warn!("Failed to remove stale Desktop plugin mirror '{dir_name}': {err}");
             }
         }
@@ -1195,6 +1211,87 @@ mod tests {
             install_path: Some(path.to_string_lossy().to_string()),
             updated_at: None,
         }
+    }
+
+    #[test]
+    fn mirror_refuses_to_stage_inside_its_source() {
+        let root = tempfile::tempdir().unwrap();
+        let error =
+            mirror_cli_plugin_to_desktop_in(root.path(), "demo", root.path(), None).unwrap_err();
+        assert!(error.contains("overlaps"));
+        assert_eq!(
+            std::fs::read_dir(root.path().join("local"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_renamed_mirror_is_no_longer_owned_by_its_old_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("cli");
+        std::fs::create_dir(&cli).unwrap();
+        mirror_cli_plugin_to_desktop_in(root.path(), "old", &cli, None).unwrap();
+        let manual = root.path().join("local/new");
+        std::fs::rename(root.path().join("local/old"), &manual).unwrap();
+        std::fs::write(manual.join("notes"), "manual").unwrap();
+        let entries = scan_desktop_installed_excluding(root.path(), &HashSet::from(["old".into()]));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "desktop-local:new");
+        assert!(!remove_managed_desktop_mirror_in(root.path(), "new").unwrap());
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert_eq!(
+            std::fs::read_to_string(manual.join("notes")).unwrap(),
+            "manual"
+        );
+    }
+
+    #[test]
+    fn reconcile_removes_interrupted_mirror_stages_only() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let nonce = (std::time::UNIX_EPOCH.elapsed().unwrap()
+            - std::time::Duration::from_secs(48 * 3600))
+        .as_nanos();
+        let abandoned = local.join(format!(".cc-switch-stage-demo-plugin-4194303-{nonce}"));
+        let unowned_non_empty = local.join(format!(".cc-switch-stage-user-plugin-4194303-{nonce}"));
+        let active = local.join(format!(
+            ".cc-switch-stage-demo-plugin-{}-{nonce}",
+            std::process::id()
+        ));
+        let other = local.join(format!(".demo-plugin.tmp-4194303-{nonce}"));
+        for dir in [&abandoned, &unowned_non_empty, &active, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(unowned_non_empty.join("notes.txt"), "user data").unwrap();
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert!(!abandoned.exists());
+        assert!(unowned_non_empty.join("notes.txt").is_file());
+        assert!(active.is_dir());
+        assert!(other.is_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_managed_marker_does_not_make_a_manual_plugin_replaceable() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("cli");
+        let manual = root.path().join("local/demo");
+        std::fs::create_dir_all(&manual).unwrap();
+        std::fs::create_dir(&cli).unwrap();
+        std::fs::write(manual.join("notes"), "manual").unwrap();
+        mirror_cli_plugin_to_desktop_in(root.path(), "other", &cli, None).unwrap();
+        std::os::unix::fs::symlink(
+            root.path().join("local/other").join(MANAGED_MARKER_FILE),
+            manual.join(MANAGED_MARKER_FILE),
+        )
+        .unwrap();
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert_eq!(
+            std::fs::read_to_string(manual.join("notes")).unwrap(),
+            "manual"
+        );
     }
 
     #[test]

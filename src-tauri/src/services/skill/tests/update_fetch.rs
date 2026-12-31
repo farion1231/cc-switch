@@ -35,6 +35,97 @@ fn updated_ids(report: &SkillUpdateCheckResult) -> Vec<String> {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn failed_backup_stops_update_before_replacing_any_files_or_metadata() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let mut skill = install_repo_skill(&db, "org", "demo");
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    fs::write(source.join("notes"), "user notes").unwrap();
+    SkillService::sync_to_app_dir("demo", &AppType::Agy).unwrap();
+    let native = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo");
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("demo"), "updated");
+    // A regular file blocks creation of the backup directory even as root.
+    fs::write(get_app_config_dir().join("skill-backups"), "occupied").unwrap();
+    let result = service_at(remote.path(), &"a".repeat(40))
+        .update_skill(&db, &skill.id)
+        .await;
+    assert!(result.is_err());
+    for dir in [&source, &native] {
+        assert_eq!(fs::read_to_string(dir.join("notes")).unwrap(), "user notes");
+    }
+    let unchanged = db.get_installed_skill(&skill.id).unwrap().unwrap();
+    assert_eq!(unchanged.content_hash, skill.content_hash);
+    assert_eq!(unchanged.updated_at, skill.updated_at);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::serial]
+async fn update_backs_up_user_files_and_external_interpreter_link() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = install_repo_skill(&db, "org", "demo");
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    let interpreter = home.path().join("python3");
+    fs::write(&interpreter, "external").unwrap();
+    fs::create_dir_all(source.join(".venv/bin")).unwrap();
+    std::os::unix::fs::symlink(&interpreter, source.join(".venv/bin/python")).unwrap();
+    fs::write(source.join("notes"), "user notes").unwrap();
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("demo"), "updated");
+    let updated = service_at(remote.path(), &"a".repeat(40))
+        .update_skill(&db, &skill.id)
+        .await
+        .unwrap();
+    assert_eq!(updated.name, "updated");
+    let backups = SkillService::list_backups().unwrap();
+    assert_eq!(backups.len(), 1);
+    let saved = Path::new(&backups[0].backup_path).join("skill");
+    assert_eq!(
+        fs::read_to_string(saved.join("notes")).unwrap(),
+        "user notes"
+    );
+    assert_eq!(
+        fs::read_link(saved.join(".venv/bin/python")).unwrap(),
+        interpreter
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn update_rebuilds_a_missing_directory_but_keeps_an_unrelated_file() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = install_repo_skill(&db, "org", "demo");
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    fs::remove_dir_all(&source).unwrap();
+    fs::write(&source, "unrelated file").unwrap();
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("demo"), "updated");
+    let service = service_at(remote.path(), &"a".repeat(40));
+    assert!(service.update_skill(&db, &skill.id).await.is_err());
+    assert_eq!(fs::read_to_string(&source).unwrap(), "unrelated file");
+    fs::remove_file(&source).unwrap();
+    assert_eq!(
+        service.update_skill(&db, &skill.id).await.unwrap().name,
+        "updated"
+    );
+    assert!(source.join("SKILL.md").is_file());
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn unchanged_repo_is_checked_without_downloading_it_again() {
     let home = tempdir().expect("home");
     let _home = TestHomeGuard::set(home.path());

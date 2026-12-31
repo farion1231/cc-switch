@@ -322,52 +322,13 @@ fn clear_stale_lock(lock: &Path) -> bool {
     let owner_gone = fs::read_to_string(lock)
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok())
-        .is_some_and(|pid| !process_is_alive(pid));
+        .is_some_and(|pid| !crate::sync_utils::process_is_alive(pid));
     let too_old = fs::metadata(lock)
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|modified| modified.elapsed().ok())
         .is_some_and(|age| age > STALE_LOCK_AGE);
     (owner_gone || too_old) && fs::remove_file(lock).is_ok()
-}
-
-#[cfg(unix)]
-fn process_is_alive(pid: u32) -> bool {
-    // SAFETY: kill(2) 只读内核状态；pid 0 代表进程组，已排除。
-    pid > 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
-}
-
-/// Windows：按 pid 打开进程；只有系统明确回答“没有这个进程”（`ERROR_INVALID_PARAMETER`）
-/// 或进程已退出才算不在，拒绝访问等其它失败一律按活着处理，交给 mtime 兜底。
-#[cfg(windows)]
-fn process_is_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    if pid == 0 {
-        return true;
-    }
-    // SAFETY: 只查询；句柄在下面关掉。
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if handle.is_null() {
-        // SAFETY: 紧跟在失败的 OpenProcess 之后读取本线程的错误码。
-        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
-    }
-    let mut exit_code = 0u32;
-    // SAFETY: 句柄有效，输出参数指向本地变量。
-    let queried = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0;
-    // SAFETY: OpenProcess 返回的句柄只关这一次。
-    unsafe { CloseHandle(handle) };
-    !queried || exit_code == STILL_ACTIVE as u32
-}
-
-#[cfg(not(any(unix, windows)))]
-fn process_is_alive(_pid: u32) -> bool {
-    true
 }
 
 fn restore(path: &Path, previous: Option<Vec<u8>>) -> Result<(), AppError> {

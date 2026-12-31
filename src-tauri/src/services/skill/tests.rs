@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
 
+mod copy;
 mod update_fetch;
 
 #[test]
@@ -9,13 +10,13 @@ fn skill_state_lock_allows_snapshots_but_excludes_writers() {
     let first_reader = skill_state_read_guard();
     let second_reader = skill_state_read_guard();
     assert!(
-        skill_state_lock().try_write().is_err(),
+        SKILL_STATE.try_write().is_err(),
         "a Skill mutation must wait for every snapshot reader"
     );
 
     drop(second_reader);
     drop(first_reader);
-    assert!(skill_state_lock().try_write().is_ok());
+    assert!(SKILL_STATE.try_write().is_ok());
 }
 
 #[test]
@@ -3979,14 +3980,14 @@ async fn update_skill_persists_relocated_source_before_metadata_rename() {
 }
 
 #[test]
-fn replace_dest_with_copy_rejects_empty_source_without_touching_existing_dest() {
+fn replace_dir_staged_rejects_empty_source_without_touching_existing_dest() {
     let temp = tempdir().expect("tempdir");
     let source = temp.path().join("source-skill");
     let dest = temp.path().join("app-skills").join("source-skill");
     fs::create_dir_all(&source).expect("create empty source");
     write_skill(&dest, "Existing Skill");
 
-    let err = SkillService::replace_dest_with_copy(&source, &dest, "source-skill")
+    let err = SkillService::replace_dir_staged(&source, &dest)
         .expect_err("empty source should not replace existing app skill");
 
     assert!(

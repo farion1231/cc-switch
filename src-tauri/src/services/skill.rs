@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
@@ -22,6 +22,7 @@ use crate::config::get_app_config_dir;
 use crate::database::Database;
 use crate::error::format_skill_error;
 use crate::scope::Feature;
+use crate::services::copy_staging;
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
@@ -41,20 +42,17 @@ mod zip_install;
 /// Lock order is: global sync operation lock -> this lock -> database mutex.
 /// Async install/update paths acquire the write guard only after downloads have
 /// completed, so no non-Send std guard is held across an `.await`.
-fn skill_state_lock() -> &'static RwLock<()> {
-    static LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-    LOCK.get_or_init(|| RwLock::new(()))
-}
+static SKILL_STATE: RwLock<()> = RwLock::new(());
 
 pub(crate) fn skill_state_read_guard() -> RwLockReadGuard<'static, ()> {
-    skill_state_lock().read().unwrap_or_else(|poisoned| {
+    SKILL_STATE.read().unwrap_or_else(|poisoned| {
         log::warn!("Skills state read lock was poisoned; recovering the protected state");
         poisoned.into_inner()
     })
 }
 
 pub(crate) fn skill_state_write_guard() -> RwLockWriteGuard<'static, ()> {
-    skill_state_lock().write().unwrap_or_else(|poisoned| {
+    SKILL_STATE.write().unwrap_or_else(|poisoned| {
         log::warn!("Skills state write lock was poisoned; recovering the protected state");
         poisoned.into_inner()
     })
@@ -320,6 +318,18 @@ pub struct MigrationResult {
     pub skipped_count: usize,
     pub errors: Vec<String>,
 }
+
+// 这些应用保留独立安装的同名 Skill。Pi / Omp 另按原生目录推断启用状态。
+const MANAGED_COPY_APPS: [AppType; 8] = [
+    AppType::Mcode,
+    AppType::Agy,
+    AppType::Kimi,
+    AppType::Dsh,
+    AppType::Copilot,
+    AppType::WorkBuddy,
+    AppType::Codebuddy,
+    AppType::StepCode,
+];
 
 #[derive(Debug)]
 enum PiSkillDeployment {
@@ -761,15 +771,18 @@ impl SkillService {
 
     // ========== 路径管理 ==========
 
-    /// 获取 SSOT 目录（根据设置返回 ~/.cc-switch/skills/ 或 ~/.agents/skills/）
-    pub fn get_ssot_dir() -> Result<PathBuf> {
-        let location = crate::settings::get_skill_storage_location();
-        let dir = match location {
+    fn ssot_path(location: SkillStorageLocation) -> PathBuf {
+        match location {
             SkillStorageLocation::CcSwitch => get_app_config_dir().join("skills"),
             SkillStorageLocation::Unified => {
                 crate::config::get_home_dir().join(".agents").join("skills")
             }
-        };
+        }
+    }
+
+    /// 获取 SSOT 目录（根据设置返回 ~/.cc-switch/skills/ 或 ~/.agents/skills/）
+    pub fn get_ssot_dir() -> Result<PathBuf> {
+        let dir = Self::ssot_path(crate::settings::get_skill_storage_location());
         fs::create_dir_all(&dir)?;
         Ok(dir)
     }
@@ -942,28 +955,17 @@ impl SkillService {
         install_name: &str,
         current_app: &AppType,
     ) -> Result<Option<InstalledSkill>> {
-        let existing_skills = db.get_all_installed_skills()?;
-        for existing in existing_skills.values() {
-            if !existing.directory.eq_ignore_ascii_case(install_name) {
-                continue;
-            }
-
-            let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
-                && existing.repo_name.as_deref() == Some(&skill.repo_name)
-                && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
-            if same_repo {
-                let mut updated = existing.clone();
-                updated.apps.set_enabled_for(current_app, true);
-                db.save_skill(&updated)?;
-                Self::sync_to_app_dir(&updated.directory, current_app)?;
-                log::info!(
-                    "Skill {} 已存在，更新 {:?} 启用状态",
-                    updated.name,
-                    current_app
-                );
-                return Ok(Some(updated));
-            }
-
+        let Some(mut existing) = db
+            .get_all_installed_skills()?
+            .into_values()
+            .find(|skill| skill.directory.eq_ignore_ascii_case(install_name))
+        else {
+            return Ok(None);
+        };
+        let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
+            && existing.repo_name.as_deref() == Some(&skill.repo_name)
+            && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
+        if !same_repo {
             return Err(anyhow!(format_skill_error(
                 "SKILL_DIRECTORY_CONFLICT",
                 &[
@@ -985,7 +987,10 @@ impl SkillService {
             )));
         }
 
-        Ok(None)
+        existing.apps.set_enabled_for(current_app, true);
+        db.save_skill(&existing)?;
+        Self::sync_to_app_dir(&existing.directory, current_app)?;
+        Ok(Some(existing))
     }
 
     /// 安装 Skill
@@ -1133,7 +1138,7 @@ impl SkillService {
                 .map(|(_, source)| source)
                 .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
             Self::preflight_install_destination(source, &install_name, current_app)?;
-            Self::copy_dir_recursive(source, &dest)?;
+            Self::install_dir_staged_new(source, &dest, Self::copy_dir_recursive)?;
         }
 
         // 创建 InstalledSkill 记录
@@ -1202,17 +1207,7 @@ impl SkillService {
                     let ssot_dir = Self::get_ssot_dir()?;
                     let source = ssot_dir.join(&directory);
                     let mut managed_destinations = Vec::new();
-                    for app in [
-                        AppType::Mcode,
-                        AppType::Agy,
-                        AppType::Kimi,
-                        AppType::Dsh,
-                        AppType::Copilot,
-                        AppType::WorkBuddy,
-                        AppType::Codebuddy,
-                        AppType::Qoder,
-                        AppType::StepCode,
-                    ] {
+                    for app in MANAGED_COPY_APPS.into_iter().chain([AppType::Qoder]) {
                         if skill.apps.is_enabled_for(&app) {
                             let destination = Self::get_distinct_app_skills_dir(&ssot_dir, &app)?
                                 .join(&directory);
@@ -1310,20 +1305,7 @@ impl SkillService {
                     // 其他应用沿用既有的逐项容错行为。
                     // 不看启用：卸载要清掉 CC Switch 自己部署的副本，否则停用的应用里会留下指向已删目录的链接
                     for app in AppType::all() {
-                        if matches!(
-                            app,
-                            AppType::Pi
-                                | AppType::WorkBuddy
-                                | AppType::Codebuddy
-                                | AppType::Mcode
-                                | AppType::Agy
-                                | AppType::Kimi
-                                | AppType::Dsh
-                                | AppType::Omp
-                                | AppType::Copilot
-                                | AppType::Qoder
-                                | AppType::StepCode
-                        ) {
+                        if Self::requires_verified_copy(&app) || app == AppType::Qoder {
                             continue;
                         }
                         // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着
@@ -1333,7 +1315,6 @@ impl SkillService {
                                     &ssot_dir,
                                     &dir.join(&directory),
                                     &directory,
-                                    &app,
                                 )
                             })
                         {
@@ -1497,12 +1478,7 @@ impl SkillService {
 
         // 1. 解析旧目录和新目录（不改设置）
         let old_dir = Self::get_ssot_dir()?;
-        let new_dir = match target {
-            SkillStorageLocation::CcSwitch => get_app_config_dir().join("skills"),
-            SkillStorageLocation::Unified => {
-                crate::config::get_home_dir().join(".agents").join("skills")
-            }
-        };
+        let new_dir = Self::ssot_path(target);
         fs::create_dir_all(&new_dir)?;
         Self::validate_skill_storage_destination(&new_dir)?;
 
@@ -1539,7 +1515,7 @@ impl SkillService {
                 result.skipped_count += 1;
                 continue;
             }
-            if dst.exists() {
+            if dst.symlink_metadata().is_ok() {
                 result.skipped_count += 1;
                 continue;
             }
@@ -1554,17 +1530,7 @@ impl SkillService {
                     .ok()
                     .flatten()
             };
-            for app in [
-                AppType::Mcode,
-                AppType::Agy,
-                AppType::Kimi,
-                AppType::Dsh,
-                AppType::Copilot,
-                AppType::WorkBuddy,
-                AppType::Codebuddy,
-                AppType::Qoder,
-                AppType::StepCode,
-            ] {
+            for app in MANAGED_COPY_APPS.into_iter().chain([AppType::Qoder]) {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
                     if let Some(deployment) =
@@ -1594,8 +1560,7 @@ impl SkillService {
                     AppType::Omp,
                 ));
             }
-            // 优先 rename（同文件系统原子操作），失败则 copy+delete
-            match fs::rename(&src, &dst) {
+            match Self::move_skill_dir(&src, &dst) {
                 Ok(()) => {
                     result.migrated_count += 1;
                     if pi_uses_old_ssot {
@@ -1604,20 +1569,7 @@ impl SkillService {
                         pi_deployments.push((directory, deployment));
                     }
                 }
-                Err(_) => match Self::copy_dir_recursive(&src, &dst) {
-                    Ok(()) => {
-                        let _ = fs::remove_dir_all(&src);
-                        result.migrated_count += 1;
-                        if pi_uses_old_ssot {
-                            pi_native_sources.push(directory);
-                        } else if let Some(deployment) = pi_deployment {
-                            pi_deployments.push((directory, deployment));
-                        }
-                    }
-                    Err(e) => {
-                        result.errors.push(format!("{}: {e}", skill.directory));
-                    }
-                },
+                Err(e) => result.errors.push(format!("{}: {e}", skill.directory)),
             }
         }
 
@@ -1675,6 +1627,27 @@ impl SkillService {
         );
 
         Ok(result)
+    }
+
+    /// 含链接的目录直接 rename 会使外部相对链接和内部绝对链接失效。
+    /// 这类目录和跨盘迁移一样，在旧目录仍可解析时先做好新副本。
+    fn move_skill_dir(src: &Path, dst: &Path) -> Result<()> {
+        fn contains_link(dir: &Path) -> std::io::Result<bool> {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if kind.is_symlink() || (kind.is_dir() && contains_link(&entry.path())?) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+
+        if !Self::is_symlink(src) && !contains_link(src)? && fs::rename(src, dst).is_ok() {
+            return Ok(());
+        }
+        Self::install_dir_staged_new(src, dst, Self::copy_dir_recursive)?;
+        Self::remove_path(src)
     }
 
     /// 切换应用启用状态
@@ -1773,9 +1746,23 @@ impl SkillService {
         Ok(())
     }
 
+    fn import_sources(ssot: PathBuf) -> Vec<(PathBuf, String)> {
+        let mut sources: Vec<_> = Feature::Skills
+            .apps()
+            .filter_map(|app| {
+                Self::get_app_skills_dir(&app)
+                    .ok()
+                    .map(|dir| (dir, app.as_str().to_string()))
+            })
+            .collect();
+        if let Some(dir) = get_agents_skills_dir() {
+            sources.push((dir, "agents".into()));
+        }
+        sources.push((ssot, "cc-switch".into()));
+        sources
+    }
+
     /// 扫描未管理的 Skills
-    ///
-    /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
         let _state_guard = skill_state_read_guard();
         let managed_skills = db.get_all_installed_skills()?;
@@ -1784,23 +1771,11 @@ impl SkillService {
             .map(|s| s.directory.clone())
             .collect();
 
-        // 收集所有待扫描的目录及其来源标签
-        let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in Feature::Skills.apps() {
-            if let Ok(d) = Self::get_app_skills_dir(&app) {
-                scan_sources.push((d, app.as_str().to_string()));
-            }
-        }
-        if let Some(agents_dir) = get_agents_skills_dir() {
-            scan_sources.push((agents_dir, "agents".to_string()));
-        }
-        if let Ok(ssot_dir) = Self::get_ssot_dir() {
-            scan_sources.push((ssot_dir, "cc-switch".to_string()));
-        }
-
         let mut unmanaged: HashMap<String, UnmanagedSkill> = HashMap::new();
 
-        for (scan_dir, label) in &scan_sources {
+        for (scan_dir, label) in &Self::import_sources(Self::ssot_path(
+            crate::settings::get_skill_storage_location(),
+        )) {
             let entries = match fs::read_dir(scan_dir) {
                 Ok(e) => e,
                 Err(_) => continue,
@@ -1816,7 +1791,7 @@ impl SkillService {
                 }
 
                 let skill_md = path.join("SKILL.md");
-                if !skill_md.exists() {
+                if !Self::has_local_skill_manifest(&path) {
                     continue;
                 }
                 let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
@@ -1837,6 +1812,19 @@ impl SkillService {
         Ok(unmanaged.into_values().collect())
     }
 
+    /// 导入和首次迁移共用。先复制到同盘暂存目录，避免中途退出留下会被下次导入复用的半成品。
+    fn ensure_imported_skill(source: &Path, dest: &Path) -> Result<()> {
+        if !dest.try_exists()? {
+            Self::install_dir_staged_new(source, dest, Self::copy_imported_dir)?;
+        } else if !Self::has_local_skill_manifest(dest) {
+            return Err(anyhow!(
+                "已有的 Skill 目录缺少有效的 SKILL.md: {}",
+                dest.display()
+            ));
+        }
+        Ok(())
+    }
+
     /// 从应用目录导入 Skills
     ///
     /// 将未管理的 Skills 导入到 CC Switch 统一管理
@@ -1848,8 +1836,7 @@ impl SkillService {
         let ssot_dir = Self::get_ssot_dir()?;
         let agents_lock = parse_agents_lock();
         let mut imported = Vec::new();
-        let mut skipped_mcode = Vec::new();
-        let mut not_enabled = Vec::new();
+        let mut problems = Vec::new();
 
         // 将 lock 文件中发现的仓库保存到 skill_repos
         save_repos_from_lock(
@@ -1858,18 +1845,7 @@ impl SkillService {
             imports.iter().map(|selection| selection.directory.as_str()),
         );
 
-        // 收集所有候选搜索目录
-        let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
-        for app in Feature::Skills.apps() {
-            if let Ok(d) = Self::get_app_skills_dir(&app) {
-                search_sources.push((d, app.as_str().to_string()));
-            }
-        }
-        if let Some(agents_dir) = get_agents_skills_dir() {
-            search_sources.push((agents_dir, "agents".to_string()));
-        }
-        search_sources.push((ssot_dir.clone(), "cc-switch".to_string()));
-
+        let search_sources = Self::import_sources(ssot_dir.clone());
         'imports: for selection in imports {
             // selection.directory 由前端 IPC 直接传入、此前全程无校验，而它既被
             // 用来探测源目录、又作为 copy_dir_recursive 的目标、最后还原样入库。
@@ -1881,36 +1857,18 @@ impl SkillService {
                     continue;
                 }
             };
-            // 在所有候选目录中查找
-            let mut source_path: Option<PathBuf> = None;
-
-            for (base, label) in &search_sources {
-                let skill_path = base.join(&dir_name);
-                if skill_path.exists() {
-                    if source_path.is_none() {
-                        source_path = Some(skill_path);
-                    }
-                    log::debug!("Skill '{dir_name}' found in source '{label}'");
-                }
-            }
-
-            let source = match source_path {
-                Some(p) => p,
-                None => continue,
-            };
-            if !source.join("SKILL.md").exists() {
-                log::warn!(
-                    "Skip importing '{}' because source '{}' has no SKILL.md",
-                    dir_name,
-                    source.display()
-                );
+            let Some(source) = search_sources
+                .iter()
+                .map(|(base, _)| base.join(&dir_name))
+                .find(|path| Self::has_local_skill_manifest(path))
+            else {
+                problems.push(format!("{dir_name}: missing SKILL.md"));
                 continue;
-            }
-
-            // 复制到 SSOT
+            };
             let dest = ssot_dir.join(&dir_name);
-            if !dest.exists() {
-                Self::copy_dir_recursive(&source, &dest)?;
+            if let Err(error) = Self::ensure_imported_skill(&source, &dest) {
+                problems.push(format!("{dir_name}: {error:#}"));
+                continue;
             }
 
             // 解析元数据
@@ -1924,25 +1882,13 @@ impl SkillService {
 
             // An explicitly imported MCode link must point at the managed copy
             // so subsequent toggles and updates can verify its ownership.
-            for app in [
-                AppType::Mcode,
-                AppType::Agy,
-                AppType::Kimi,
-                AppType::Dsh,
-                AppType::Copilot,
-                AppType::WorkBuddy,
-                AppType::Codebuddy,
-                AppType::Qoder,
-                AppType::StepCode,
-            ] {
+            for app in MANAGED_COPY_APPS.into_iter().chain([AppType::Qoder]) {
                 if apps.is_enabled_for(&app) {
                     let projection = (|| -> Result<()> {
                         let native =
                             Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&dir_name);
                         if Self::is_symlink(&native) && !Self::paths_alias(&native, &dest) {
-                            if Self::compute_pi_deployment_hash(&native)?
-                                != Self::compute_pi_deployment_hash(&dest)?
-                            {
+                            if Self::matching_copy_hash(&dest, &native, true)?.is_none() {
                                 return Err(anyhow!(
                                     "Skill 与托管副本内容不同，拒绝替换链接: {dir_name}"
                                 ));
@@ -1969,7 +1915,7 @@ impl SkillService {
                         Ok(())
                     })();
                     if let Err(error) = projection {
-                        skipped_mcode.push(format!("{dir_name}: {error}"));
+                        problems.push(format!("{dir_name} ({}): {error:#}", app.as_str()));
                         continue 'imports;
                     }
                 }
@@ -1979,20 +1925,9 @@ impl SkillService {
             // 已经在应用目录里的保持原样；投影失败就不记这个应用的启用，
             // 让库里的标志始终等于磁盘上的事实。
             for app in Feature::Skills.apps() {
-                if matches!(
-                    app,
-                    AppType::Pi
-                        | AppType::Mcode
-                        | AppType::Agy
-                        | AppType::Kimi
-                        | AppType::Dsh
-                        | AppType::Codebuddy
-                        | AppType::Omp
-                        | AppType::Copilot
-                        | AppType::WorkBuddy
-                        | AppType::Qoder
-                        | AppType::StepCode
-                ) || !apps.is_enabled_for(&app)
+                if Self::requires_verified_copy(&app)
+                    || app == AppType::Qoder
+                    || !apps.is_enabled_for(&app)
                     || Self::skill_exists_in_app(&dir_name, &app)
                 {
                     continue;
@@ -2000,7 +1935,7 @@ impl SkillService {
                 if let Err(error) = Self::sync_to_app_dir(&dir_name, &app) {
                     log::warn!("导入 Skill {dir_name} 时同步到 {app:?} 失败: {error:#}");
                     apps.set_enabled_for(&app, false);
-                    not_enabled.push(format!("{dir_name} ({}): {error:#}", app.as_str()));
+                    problems.push(format!("{dir_name} ({}): {error:#}", app.as_str()));
                 }
             }
 
@@ -2009,8 +1944,7 @@ impl SkillService {
                 build_repo_info_from_lock(&agents_lock, &dir_name);
 
             // 计算内容哈希
-            let ssot_skill_dir = ssot_dir.join(&dir_name);
-            let content_hash = Self::compute_dir_hash(&ssot_skill_dir).ok();
+            let content_hash = Self::compute_dir_hash(&dest).ok();
 
             // 创建记录
             let skill = InstalledSkill {
@@ -2036,17 +1970,6 @@ impl SkillService {
         }
 
         log::info!("成功导入 {} 个 Skills", imported.len());
-
-        let mut problems = Vec::new();
-        if !skipped_mcode.is_empty() {
-            problems.push(format!(
-                "skipped MiniMax Code entries: {}",
-                skipped_mcode.join("; ")
-            ));
-        }
-        if !not_enabled.is_empty() {
-            problems.push(format!("could not enable: {}", not_enabled.join("; ")));
-        }
 
         if problems.is_empty() {
             Ok(imported)
@@ -2198,7 +2121,6 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 扫描各应用目录
     for app in Feature::Skills.apps() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
@@ -2217,10 +2139,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             }
 
             let dir_name = entry.file_name().to_string_lossy().to_string();
-            if dir_name.starts_with('.') {
+            if SkillService::require_valid_directory(&dir_name).is_err() {
                 continue;
             }
-            if !path.join("SKILL.md").exists() {
+            if !SkillService::has_local_skill_manifest(&path) {
                 continue;
             }
             if has_snapshot && !discovered.contains_key(&dir_name) {
@@ -2229,8 +2151,12 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
 
             // 复制到 SSOT（如果不存在）
             let ssot_path = ssot_dir.join(&dir_name);
-            if !ssot_path.exists() {
-                SkillService::copy_dir_recursive(&path, &ssot_path)?;
+            if let Err(error) = SkillService::ensure_imported_skill(&path, &ssot_path) {
+                log::warn!(
+                    "跳过迁移 Skill {dir_name}，复制 {} 失败: {error:#}",
+                    path.display()
+                );
+                continue;
             }
 
             if !has_snapshot {
@@ -2241,6 +2167,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             }
         }
     }
+
+    // 快照只记录旧的启用状态。待所有来源都尝试过后，以实际落盘的主副本为准。
+    discovered
+        .retain(|directory, _| SkillService::has_local_skill_manifest(&ssot_dir.join(directory)));
 
     // 重建数据库
     db.clear_skills()?;
