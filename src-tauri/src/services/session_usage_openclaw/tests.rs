@@ -232,6 +232,29 @@ fn redacts_error_message_and_truncates_to_300_chars() {
 }
 
 #[test]
+fn shared_error_redaction_covers_json_auth_headers_and_urls() {
+    let redact = crate::services::usage_export::redact_error_message;
+
+    let json = redact(Some(r#"{"api_key":"json-api-secret"}"#)).unwrap();
+    assert!(json.contains("[REDACTED]"));
+    assert!(!json.contains("json-api-secret"));
+
+    let authorization = redact(Some("Authorization: Basic dXNlcjpwYXNz")).unwrap();
+    assert!(authorization.contains("[REDACTED]"));
+    assert!(!authorization.contains("dXNlcjpwYXNz"));
+
+    let short_api_key = redact(Some("x-api-key: abc123")).unwrap();
+    assert!(short_api_key.contains("[REDACTED]"));
+    assert!(!short_api_key.contains("abc123"));
+
+    let url = redact(Some(
+        "https://user:url-password@example.com/v1?token=url-token",
+    ))
+    .unwrap();
+    assert_eq!(url, "https://example.com/v1");
+}
+
+#[test]
 fn decode_event_handles_plain_zstd_corrupt_and_limits() {
     let plain = br#"{"type":"message","id":"evt-1","message":{"role":"assistant"}}"#;
     match decode_event(Some(plain), None, None).expect("plain decodes") {
@@ -988,6 +1011,53 @@ fn prices_known_models_and_zeroes_unknown_models() {
         Some("openclaw-bare-model")
     );
     assert_eq!(prefixed.total_cost_usd, "0.00135");
+}
+
+#[test]
+fn resolve_pricing_model_only_strips_priced_route_prefixes() {
+    let db = Database::memory().expect("memory db");
+    {
+        let conn = conn(&db);
+        conn.execute(
+            "INSERT INTO model_pricing
+                (model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES ('openclaw-bare-model', 'Test', '1', '2', '0.5', '1')",
+            [],
+        )
+        .expect("insert pricing");
+    }
+
+    let conn = conn(&db);
+    assert_eq!(
+        resolve_pricing_model(&conn, "openrouter/moonshot/kimi-k2-novel:free"),
+        None
+    );
+    assert_eq!(resolve_pricing_model(&conn, "qwen3:32b"), None);
+    assert_eq!(
+        resolve_pricing_model(&conn, "cc-router:openclaw-bare-model").as_deref(),
+        Some("openclaw-bare-model")
+    );
+}
+
+#[test]
+fn resolve_pricing_model_keeps_priced_free_variant_unchanged() {
+    let db = Database::memory().expect("memory db");
+    let model = "openrouter/moonshot/kimi-k2-novel:free";
+    {
+        let conn = conn(&db);
+        conn.execute(
+            "INSERT INTO model_pricing
+                (model_id, display_name, input_cost_per_million, output_cost_per_million,
+                 cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES (?1, 'Test', '1', '2', '0.5', '1')",
+            [model],
+        )
+        .expect("insert pricing");
+    }
+
+    let conn = conn(&db);
+    assert_eq!(resolve_pricing_model(&conn, model), None);
 }
 
 #[test]

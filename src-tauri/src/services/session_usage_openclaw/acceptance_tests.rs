@@ -3,7 +3,7 @@
 //! Every test builds a temporary source database and never reads the real
 //! `~/.openclaw` directory.
 
-use super::{sync_openclaw_usage_from_path, EFFORT_RULE_VERSION};
+use super::{sync_openclaw_usage_from_path, CURSOR_PREFIX, EFFORT_RULE_VERSION};
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
@@ -285,6 +285,7 @@ struct RequestRow {
     cache_read_cost_usd: String,
     cache_creation_cost_usd: String,
     total_cost_usd: String,
+    session_id: Option<String>,
 }
 
 fn request_row(db: &Database, request_id: &str) -> Option<RequestRow> {
@@ -295,7 +296,7 @@ fn request_row(db: &Database, request_id: &str) -> Option<RequestRow> {
                 input_token_semantics, status_code, error_message, latency_ms,
                 duration_ms, first_token_ms, created_at, reasoning_effort,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd,
-                cache_creation_cost_usd, total_cost_usd
+                cache_creation_cost_usd, total_cost_usd, session_id
          FROM proxy_request_logs WHERE request_id = ?1",
         params![request_id],
         |row| {
@@ -322,6 +323,7 @@ fn request_row(db: &Database, request_id: &str) -> Option<RequestRow> {
                 cache_read_cost_usd: row.get(19)?,
                 cache_creation_cost_usd: row.get(20)?,
                 total_cost_usd: row.get(21)?,
+                session_id: row.get(22)?,
             })
         },
     )
@@ -398,7 +400,11 @@ fn ac1_discovers_stores_ignores_siblings_and_uses_wal_mtime() -> Result<(), AppE
 
     let rows = cursors(&db);
     assert_eq!(rows.len(), 2);
-    let b_cursor = rows.iter().find(|row| row.file_path.contains('b')).unwrap();
+    let b_key = format!(
+        "{CURSOR_PREFIX}{}",
+        b_path.canonicalize().unwrap().display()
+    );
+    let b_cursor = rows.iter().find(|row| row.file_path == b_key).unwrap();
     assert_eq!(b_cursor.last_modified, wal_mtime_ns);
     assert_eq!(b_cursor.last_line_offset, b_len_before + b_wal_len_before);
 
@@ -2141,5 +2147,269 @@ fn ac16_write_boundary_does_not_touch_rollups() -> Result<(), AppError> {
         ),
         0
     );
+    Ok(())
+}
+
+/// fork 子会话的 id 字典序排在父会话之前时，父会话仍须先扫描，共享的继承
+/// 历史才能归属父会话；子会话独有的新增事件仍归子会话。
+#[test]
+fn ac23_fork_parent_scanned_before_lexicographically_smaller_child() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    insert_plain(
+        &conn,
+        "z-parent",
+        0,
+        &json!({"type": "session", "id": "z-parent", "timestamp": TOP_TS}),
+    );
+    let shared = assistant_event("shared", "real", "m", usage(1, 1, 0, 0, 2), "stop", None);
+    insert_plain(&conn, "z-parent", 1, &shared);
+    insert_plain(
+        &conn,
+        "z-parent",
+        2,
+        &assistant_event(
+            "parent-only",
+            "real",
+            "m",
+            usage(1, 1, 0, 0, 2),
+            "stop",
+            None,
+        ),
+    );
+    insert_plain(
+        &conn,
+        "a-child",
+        0,
+        &json!({
+            "type": "session",
+            "id": "a-child",
+            "parentSession": "z-parent",
+            "timestamp": TOP_TS,
+        }),
+    );
+    // 子会话复制了父会话的继承历史：同一条 assistant 事件、同一个 event id。
+    insert_plain(&conn, "a-child", 1, &shared);
+    insert_plain(
+        &conn,
+        "a-child",
+        2,
+        &assistant_event(
+            "child-only",
+            "real",
+            "m",
+            usage(1, 1, 0, 0, 2),
+            "stop",
+            None,
+        ),
+    );
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 3);
+    assert_eq!(result.skipped, 1);
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(
+        request_row(&db, "openclaw:shared")
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("z-parent")
+    );
+    assert_eq!(
+        request_row(&db, "openclaw:parent-only")
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("z-parent")
+    );
+    assert_eq!(
+        request_row(&db, "openclaw:child-only")
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("a-child")
+    );
+    Ok(())
+}
+
+/// 单会话 seq 回退后从 0 重扫时，不能沿用旧游标里的强度：切档事件可能已被删除，
+/// 否则早期请求会被回填成已不存在的档位。
+#[test]
+fn ac24_seq_regression_resets_thinking_level() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (path, conn) = create_store(root.path(), "a");
+    insert_plain(
+        &conn,
+        "s",
+        0,
+        &assistant_event("a", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
+    insert_plain(&conn, "s", 1, &thinking_event("high"));
+    drop(conn);
+
+    let db = Database::memory()?;
+    let first = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(first.imported, 1);
+    assert_eq!(
+        request_row(&db, "openclaw:a").unwrap().reasoning_effort,
+        None,
+        "a 之前没有任何切档事件，首次同步不应带强度"
+    );
+    let state: Value =
+        serde_json::from_str(only_cursor(&db).parser_state.as_deref().unwrap()).unwrap();
+    assert_eq!(state["sessions"]["s"]["next_seq"], 2);
+    assert_eq!(state["sessions"]["s"]["level"], "high");
+
+    // 删除切档事件后，源库最大 seq(0) 低于游标 next_seq(2)，该会话从 0 重扫。
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "DELETE FROM transcript_events WHERE session_id = 's' AND seq = 1",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let second = sync(root.path(), &db, &load_sync_cursors(&db)?)?;
+    assert_eq!(second.imported, 0);
+    assert_eq!(
+        request_row(&db, "openclaw:a").unwrap().reasoning_effort,
+        None,
+        "重扫不得用已删除的 high 回填早期请求"
+    );
+    let state: Value =
+        serde_json::from_str(only_cursor(&db).parser_state.as_deref().unwrap()).unwrap();
+    assert_eq!(state["sessions"]["s"]["next_seq"], 1);
+    assert!(state["sessions"]["s"]["level"].is_null());
+    Ok(())
+}
+
+/// 带 `supersedesEntryId` 的切档事件仍须更新强度：fork 子会话重新追加的切档
+/// 事件要能被继承，改写过滤只应作用于计费事件。
+#[test]
+fn ac25_superseded_thinking_level_still_updates() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    let mut superseded = thinking_event("high");
+    superseded["supersedesEntryId"] = json!("stale-thinking");
+    insert_plain(&conn, "s", 0, &superseded);
+    insert_plain(
+        &conn,
+        "s",
+        1,
+        &assistant_event("a", "real", "m", usage(1, 1, 0, 0, 2), "stop", None),
+    );
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 1);
+    assert_eq!(result.skipped, 0, "切档事件不是计费事件，不应计入跳过");
+    assert_eq!(
+        request_row(&db, "openclaw:a")
+            .unwrap()
+            .reasoning_effort
+            .as_deref(),
+        Some("high")
+    );
+    let state: Value =
+        serde_json::from_str(only_cursor(&db).parser_state.as_deref().unwrap()).unwrap();
+    assert_eq!(state["sessions"]["s"]["level"], "high");
+    Ok(())
+}
+
+/// `:` 后缀不是路由前缀：`:free`、`:32b` 不得写进 `pricing_model`。缺价行保持
+/// `pricing_model` 为空，之后补价时回填才能按 `model` 列命中。
+#[test]
+fn ac27_pricing_model_colon_suffix() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    insert_plain(
+        &conn,
+        "s",
+        0,
+        &assistant_event(
+            "free-tier",
+            "real",
+            "openrouter/moonshot/kimi-k2-novel:free",
+            usage(1000, 100, 200, 50, 1350),
+            "stop",
+            None,
+        ),
+    );
+    insert_plain(
+        &conn,
+        "s",
+        1,
+        &assistant_event(
+            "size-suffix",
+            "real",
+            "qwen3:32b",
+            usage(1000, 100, 200, 50, 1350),
+            "stop",
+            None,
+        ),
+    );
+    drop(conn);
+
+    let db = Database::memory()?;
+    {
+        let conn = db.conn.lock().unwrap();
+        // 只有不带 `:free` 的基础模型有定价。
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing
+             (model_id, display_name, input_cost_per_million, output_cost_per_million,
+              cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES ('openrouter/moonshot/kimi-k2-novel', 'Kimi K2 Novel', '1', '2', '0.5', '1')",
+            [],
+        )
+        .unwrap();
+    }
+
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 2);
+    for id in ["free-tier", "size-suffix"] {
+        let row = request_row(&db, &format!("openclaw:{id}")).unwrap();
+        assert_eq!(row.pricing_model, None, "{id} 不得把冒号后缀当作计价模型");
+        for cost in [
+            &row.input_cost_usd,
+            &row.output_cost_usd,
+            &row.cache_read_cost_usd,
+            &row.cache_creation_cost_usd,
+            &row.total_cost_usd,
+        ] {
+            assert_eq!(decimal(cost), decimal("0"));
+        }
+    }
+
+    {
+        let conn = db.conn.lock().unwrap();
+        // 查价层把 `openrouter/.../kimi-k2-novel:free` 归一化为 `kimi-k2-novel`，
+        // 定价表按归一化后的名字存储。
+        conn.execute(
+            "INSERT OR REPLACE INTO model_pricing
+             (model_id, display_name, input_cost_per_million, output_cost_per_million,
+              cache_read_cost_per_million, cache_creation_cost_per_million)
+             VALUES ('kimi-k2-novel', 'Kimi K2 Novel', '1', '2', '0.5', '1')",
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+
+    let free_tier = request_row(&db, "openclaw:free-tier").unwrap();
+    assert_eq!(free_tier.pricing_model, None);
+    assert_eq!(decimal(&free_tier.input_cost_usd), decimal("0.001"));
+    assert_eq!(decimal(&free_tier.output_cost_usd), decimal("0.0002"));
+    assert_eq!(decimal(&free_tier.cache_read_cost_usd), decimal("0.0001"));
+    assert_eq!(
+        decimal(&free_tier.cache_creation_cost_usd),
+        decimal("0.00005")
+    );
+    assert_eq!(decimal(&free_tier.total_cost_usd), decimal("0.00135"));
+    let size_suffix = request_row(&db, "openclaw:size-suffix").unwrap();
+    assert_eq!(size_suffix.pricing_model, None);
+    assert_eq!(decimal(&size_suffix.total_cost_usd), decimal("0"));
     Ok(())
 }

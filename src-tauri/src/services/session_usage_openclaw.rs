@@ -33,7 +33,6 @@ use crate::services::session_usage::{
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::find_model_pricing;
 use crate::session_manager::content::MAX_TEXT_BYTES;
-use regex::Regex;
 use rusqlite::{params, Connection, OpenFlags};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -45,7 +44,6 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 /// 写入 `proxy_request_logs.app_type` 的应用标识。
@@ -92,20 +90,6 @@ ON CONFLICT(file_path) DO UPDATE SET
     parser_state = excluded.parser_state,
     reasoning_effort_synced = 1";
 
-/// 脱敏规则按 PRD FR-5 的顺序执行：先去空白，再替换密钥样片段，最后截断。
-static REDACTION_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [
-        r"sk-[A-Za-z0-9_-]{16,}",
-        r"(?i)Bearer\s+[A-Za-z0-9._-]+",
-        r"(?i)api[_-]?key=[^&\s]+",
-        // 长度不少于 32 的连续十六进制或 Base64 样随机串。
-        r"[A-Za-z0-9+/=_-]{32,}",
-    ]
-    .iter()
-    .map(|pattern| Regex::new(pattern).expect("valid redaction pattern"))
-    .collect()
-});
-
 /// 一条事件只反序列化用量所需字段；`content` 不声明，交给 serde 跳过。
 #[derive(Debug, Clone, Deserialize)]
 struct RawEvent {
@@ -124,6 +108,11 @@ struct RawEvent {
     level: Option<String>,
     message: Option<RawMessage>,
     data: Option<Value>,
+    /// fork 会话的 `session` 头会带父会话或继承来源，用于决定扫描顺序。
+    #[serde(rename = "parentSession")]
+    parent_session: Option<Value>,
+    #[serde(rename = "inheritedThrough")]
+    inherited_through: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,6 +185,16 @@ struct ParserState {
 struct SessionState {
     next_seq: i64,
     level: Option<String>,
+}
+
+/// 一个 session 在本轮的扫描起点信息；`sync_store` 按此顺序扫描。
+struct SessionScanOrder {
+    session_id: String,
+    max_seq: i64,
+    /// `MIN(created_at)`，用于决定 fork 会话之间的先后。
+    first_created_at: Option<i64>,
+    /// 首条事件是带 `parentSession` / `inheritedThrough` 的 `session` 头。
+    is_fork: bool,
 }
 
 /// 告警类别；每类独立限频，避免大量解码失败淹没其它重要告警。
@@ -585,13 +584,13 @@ fn sync_store(db: &Database, db_path: &Path, cursors: &SyncCursors) -> StoreSync
             ));
         }
     };
-    let current_sessions = match current_session_max_seq(&source) {
+    let current_sessions = match current_session_max_seq(&source, &columns) {
         Ok(sessions) => sessions,
         Err(error) if is_whole_store_error(&error) => {
             return skip_whole_store(db_path, &error);
         }
         Err(error) => {
-            return StoreSync::failed(source_error(db_path, "查询会话最大 seq", error));
+            return StoreSync::failed(source_error(db_path, "查询会话扫描顺序", error));
         }
     };
 
@@ -609,7 +608,8 @@ fn sync_store(db: &Database, db_path: &Path, cursors: &SyncCursors) -> StoreSync
         let mut next_seqs: HashMap<String, i64> = HashMap::new();
         let mut levels: HashMap<String, Option<String>> = HashMap::new();
 
-        for (session_id, max_seq) in &current_sessions {
+        for session in &current_sessions {
+            let session_id = session.session_id.as_str();
             let mut next_seq = if full_rescan {
                 0
             } else {
@@ -618,11 +618,6 @@ fn sync_store(db: &Database, db_path: &Path, cursors: &SyncCursors) -> StoreSync
                     .map(|state| state.next_seq)
                     .unwrap_or(0)
             };
-            // 单个 session 的 seq 回退只回退该 session，不触发整库重扫。
-            if seq_regressed(*max_seq, next_seq) {
-                log::warn!("{LOG_PREFIX} session {session_id} 的 seq 回退，仅该会话从 0 重扫");
-                next_seq = 0;
-            }
             let mut level = if full_rescan {
                 None
             } else {
@@ -630,11 +625,18 @@ fn sync_store(db: &Database, db_path: &Path, cursors: &SyncCursors) -> StoreSync
                     .get(session_id)
                     .and_then(|state| state.level.clone())
             };
+            // 单个 session 的 seq 回退只回退该 session，不触发整库重扫；
+            // 旧游标的强度来自可能已被删除的切档事件，必须一起清空。
+            if seq_regressed(session.max_seq, next_seq) {
+                log::warn!("{LOG_PREFIX} session {session_id} 的 seq 回退，仅该会话从 0 重扫");
+                next_seq = 0;
+                level = None;
+            }
             let max_seen = scan_session(
                 &source, &columns, session_id, next_seq, &mut level, &mut scan,
             )?;
-            next_seqs.insert(session_id.clone(), next_seq_after(max_seen, next_seq));
-            levels.insert(session_id.clone(), level);
+            next_seqs.insert(session_id.to_string(), next_seq_after(max_seen, next_seq));
+            levels.insert(session_id.to_string(), level);
         }
 
         let sessions = next_seqs
@@ -723,18 +725,109 @@ fn transcript_columns(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
     Ok(names)
 }
 
-fn current_session_max_seq(conn: &Connection) -> rusqlite::Result<BTreeMap<String, i64>> {
-    let mut stmt =
-        conn.prepare("SELECT session_id, MAX(seq) FROM transcript_events GROUP BY session_id")?;
+/// 列出每个 session 的最大 seq，并按扫描顺序排列：非 fork 的父会话先于 fork
+/// 子会话，让共享的继承历史归属父会话；同类按首条事件时间升序，最后按
+/// `session_id` 兜底，保证顺序稳定。
+fn current_session_max_seq(
+    conn: &Connection,
+    columns: &HashSet<String>,
+) -> rusqlite::Result<Vec<SessionScanOrder>> {
+    let mut stmt = conn.prepare(
+        "SELECT session_id, MAX(seq), MIN(seq), MIN(created_at)
+                      FROM transcript_events GROUP BY session_id",
+    )?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+        ))
     })?;
-    let mut sessions = BTreeMap::new();
+    let mut sessions = Vec::new();
     for row in rows {
-        let (session_id, max_seq) = row?;
-        sessions.insert(session_id, max_seq);
+        let (session_id, max_seq, min_seq, first_created_at) = row?;
+        let is_fork = match min_seq {
+            Some(min_seq) => session_first_event_is_fork(conn, columns, &session_id, min_seq)?,
+            None => false,
+        };
+        sessions.push(SessionScanOrder {
+            session_id,
+            max_seq,
+            first_created_at,
+            is_fork,
+        });
     }
+    sessions.sort_by(|a, b| {
+        a.is_fork
+            .cmp(&b.is_fork)
+            .then_with(|| a.first_created_at.cmp(&b.first_created_at))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
     Ok(sessions)
+}
+
+/// 读取 session 最小 seq 那一行的事件载荷，判断是否为 fork 会话头；
+/// 载荷缺失或解码失败按非 fork 处理。
+fn session_first_event_is_fork(
+    conn: &Connection,
+    columns: &HashSet<String>,
+    session_id: &str,
+    min_seq: i64,
+) -> rusqlite::Result<bool> {
+    let sql = format!(
+        "SELECT {} FROM transcript_events
+         WHERE session_id = ?1 AND seq = ?2 LIMIT 1",
+        event_payload_select(columns)
+    );
+    let (event_json, event_zstd, utf8_bytes) =
+        conn.query_row(&sql, params![session_id, min_seq], |row| {
+            let utf8_bytes: Option<i64> = if columns.contains("event_utf8_bytes") {
+                row.get(3)?
+            } else {
+                None
+            };
+            Ok((raw_column(row, 0)?, raw_column(row, 1)?, utf8_bytes))
+        })?;
+    let decoded = decode_event(
+        event_json.as_deref().filter(|bytes| !bytes.is_empty()),
+        event_zstd.as_deref().filter(|bytes| !bytes.is_empty()),
+        utf8_bytes,
+    );
+    Ok(matches!(decoded, Ok(DecodedEvent::Event(event, _)) if is_fork_header(&event)))
+}
+
+/// 首条事件是带 `parentSession` 或 `inheritedThrough` 的 `session` 头时视为 fork。
+fn is_fork_header(event: &RawEvent) -> bool {
+    event.kind.as_deref() == Some("session")
+        && (json_non_empty(&event.parent_session) || json_non_empty(&event.inherited_through))
+}
+
+/// `null`、空白字符串和空容器都按未设置处理。
+fn json_non_empty(value: &Option<Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// `event_json` / `event_zstd` / `event_utf8_bytes` 列片段；旧库可能没有
+/// `event_zstd` 与 `event_utf8_bytes`，缺失时用 `NULL` 占位以保持列序稳定。
+fn event_payload_select(columns: &HashSet<String>) -> String {
+    let zstd_column = if columns.contains("event_zstd") {
+        "event_zstd"
+    } else {
+        "NULL AS event_zstd"
+    };
+    let utf8_column = if columns.contains("event_utf8_bytes") {
+        ", event_utf8_bytes"
+    } else {
+        ""
+    };
+    format!("event_json, {zstd_column}, created_at{utf8_column}")
 }
 
 /// 按 session 流式读取 `seq >= next_seq` 的事件，返回本轮见到的最大 seq。
@@ -746,21 +839,12 @@ fn scan_session(
     level: &mut Option<String>,
     scan: &mut StoreScan<'_>,
 ) -> Result<Option<i64>, AppError> {
-    let utf8_column = if columns.contains("event_utf8_bytes") {
-        ", event_utf8_bytes"
-    } else {
-        ""
-    };
-    let zstd_column = if columns.contains("event_zstd") {
-        "event_zstd"
-    } else {
-        "NULL AS event_zstd"
-    };
     let sql = format!(
-        "SELECT seq, event_json, {zstd_column}, created_at{utf8_column}
+        "SELECT seq, {}
          FROM transcript_events
          WHERE session_id = ?1 AND seq >= ?2
-         ORDER BY seq"
+         ORDER BY seq",
+        event_payload_select(columns)
     );
     let mut stmt = source
         .prepare(&sql)
@@ -817,19 +901,22 @@ fn scan_session(
             continue;
         };
 
+        // 切档事件先于改写过滤处理：被重新追加的 `thinking_level_change`
+        // 仍要更新强度，fork 子会话才能继承父会话的当前档位。
+        if event.kind.as_deref() == Some("thinking_level_change") {
+            if let Some(next_level) = thinking_level_from_event(&event) {
+                *level = next_level;
+            }
+            continue;
+        }
+
+        // 改写副本（上下文截断、签名修复、消息编辑）沿用原事件的用量，跳过以免重复计费。
         if event
             .supersedes_entry_id
             .as_deref()
             .is_some_and(|id| !id.trim().is_empty())
         {
             scan.result.skipped += 1;
-            continue;
-        }
-
-        if event.kind.as_deref() == Some("thinking_level_change") {
-            if let Some(next_level) = thinking_level_from_event(&event) {
-                *level = next_level;
-            }
             continue;
         }
 
@@ -1295,16 +1382,14 @@ fn is_known_stop_reason(stop_reason: Option<&str>) -> bool {
     )
 }
 
+/// 按 PRD FR-5 的顺序执行：先去空白，再用主干规则替换密钥样片段，最后按字符截断到 300。
 fn redact_error_message(raw: Option<&str>) -> Option<String> {
     let text = raw?.trim();
     if text.is_empty() {
         return None;
     }
-    let mut redacted = text.to_string();
-    for pattern in REDACTION_PATTERNS.iter() {
-        redacted = pattern.replace_all(&redacted, "[REDACTED]").into_owned();
-    }
-    Some(redacted.chars().take(300).collect())
+    crate::services::usage_export::redact_error_message(Some(text))
+        .map(|redacted| redacted.chars().take(300).collect())
 }
 
 fn thinking_level_from_event(event: &RawEvent) -> Option<Option<String>> {
@@ -1372,13 +1457,20 @@ fn backfill_effort(conn: &Connection, event: &PendingEvent) -> Result<bool, Fail
         .map_err(Failure::Transient)
 }
 
-/// 与 DSH 同规则：原样能查到定价时不改；否则去掉 `<路由>:` 前缀后再查。
+/// 与 DSH 同规则：原样能查到定价时不改；否则仅当 `<路由>:<模型>` 的路由前缀
+/// 不含 `/` 和 `.`、且去掉前缀后的名字能命中定价表时才改写，避免把
+/// `openrouter/...:free`、`qwen3:32b` 这类后缀当成计价模型。
 fn resolve_pricing_model(conn: &Connection, model: &str) -> Option<String> {
     if find_model_pricing(conn, model).is_some() {
         return None;
     }
-    let (_, stripped) = model.split_once(':')?;
-    (!stripped.is_empty()).then(|| stripped.to_string())
+    let (prefix, stripped) = model.split_once(':')?;
+    if prefix.is_empty() || stripped.is_empty() || prefix.contains('/') || prefix.contains('.') {
+        return None;
+    }
+    find_model_pricing(conn, stripped)
+        .is_some()
+        .then(|| stripped.to_string())
 }
 
 fn insert_detail(
