@@ -123,7 +123,7 @@ impl SkillService {
 
             // 复制到 SSOT（绝不覆盖未在数据库登记的同名路径）
             let dest = ssot_dir.join(&install_name);
-            Self::install_dir_staged_new(&skill_dir, &dest)?;
+            Self::install_dir_staged_new(&skill_dir, &dest, Self::copy_dir_recursive)?;
 
             // 计算内容哈希
             let content_hash = Self::compute_dir_hash(&dest).ok();

@@ -50,7 +50,6 @@ impl SkillService {
     /// 不属于 Skill 自身内容；只跑一遍 Skill（不修改任何源文件）就会让目录哈希
     /// 发生变化，结果是 Skill 会被报为「有更新」，用户点更新又会触发整目录替
     /// 换（见 #7772）。忽略这两类条目后，运行 Skill 不再影响哈希。
-    #[allow(clippy::only_used_in_recursion)]
     pub(super) fn collect_files_for_hash(
         base: &Path,
         current: &Path,
@@ -72,7 +71,9 @@ impl SkillService {
                     continue;
                 }
                 Self::collect_files_for_hash(base, &path, skip_bytecode, files)?;
-            } else if kind.is_file() {
+            } else if kind.is_file()
+                || (current == base && name == "SKILL.md" && kind.is_symlink() && path.is_file())
+            {
                 if skip_bytecode && name.ends_with(".pyc") {
                     continue;
                 }
@@ -82,45 +83,56 @@ impl SkillService {
         Ok(())
     }
 
+    /// 云端恢复会把别名展开成本地文件和目录。仅允许副本里的链接与主副本同名、
+    /// 同内容的真实条目匹配。后续替换前的复查仍使用原始副本的严格哈希。
+    pub(super) fn matching_copy_hash(source: &Path, destination: &Path) -> Result<Option<String>> {
+        let expected = Self::compute_pi_deployment_hash(source)?;
+        let actual = Self::compute_pi_deployment_hash(destination)?;
+        if actual == expected || Self::deployment_hash(destination, Some(source))? == expected {
+            return Ok(Some(actual));
+        }
+        Ok(None)
+    }
+
     /// Pi copy 部署的破坏性操作需要比较完整目录树，不能沿用更新检测哈希：
     /// 隐藏文件、空目录或文件类型变化都意味着用户已修改原生目录。
     /// 但运行 Python 类 Skill 生成的普通字节码缓存（`*.pyc` 普通文件与仅含 `*.pyc`
     /// 普通文件的 `__pycache__` 真实目录）不属于用户改动，需容忍（同 #7772），同时保留对
     /// `__pycache__` 内非 `.pyc` 文件、子目录及同名符号链接/目录联接的保护。
     pub(super) fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
+        Self::deployment_hash(dir, None)
+    }
+
+    fn deployment_hash(dir: &Path, expanded: Option<&Path>) -> Result<String> {
         use sha2::{Digest, Sha256};
 
-        let canonical_dir = fs::canonicalize(dir).ok();
+        let canonical_dir = fs::canonicalize(dir)?;
         let mut entries = Vec::new();
-        Self::collect_tree_entries(dir, &mut entries)?;
-        entries.sort();
+        Self::collect_tree_entries(&canonical_dir, &canonical_dir, expanded, &mut entries)?;
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 
         let mut hasher = Sha256::new();
-        for path in entries {
-            let relative = path.strip_prefix(dir).unwrap_or(&path);
-            hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+        for (path, file_type) in entries {
+            let relative = path.strip_prefix(&canonical_dir)?;
+            hasher.update(relative.as_os_str().as_encoded_bytes());
             hasher.update(b"\0");
 
-            let metadata = fs::symlink_metadata(&path)?;
-            let file_type = metadata.file_type();
             if file_type.is_symlink() {
-                let in_tree_target = canonical_dir.as_deref().and_then(|root| {
-                    let resolved = fs::canonicalize(&path).ok()?;
-                    let rel = resolved.strip_prefix(root).ok()?;
-                    Some(rel.to_string_lossy().replace('\\', "/"))
-                });
-                if let Some(rel_target) = in_tree_target {
+                let target = fs::canonicalize(&path).or_else(|_| fs::read_link(&path))?;
+                if let Ok(relative) = target.strip_prefix(&canonical_dir) {
                     hasher.update(b"in-tree-link\0");
-                    hasher.update(rel_target.as_bytes());
+                    hasher.update(relative.as_os_str().as_encoded_bytes());
                 } else {
                     hasher.update(b"link\0");
-                    hasher.update(fs::read_link(&path)?.to_string_lossy().as_bytes());
+                    hasher.update(target.as_os_str().as_encoded_bytes());
                 }
             } else if file_type.is_dir() {
                 hasher.update(b"dir\0");
             } else if file_type.is_file() {
                 hasher.update(b"file\0");
-                hasher.update(fs::read(&path)?);
+                let mut file = fs::File::open(&path)?;
+                hasher.update(file.metadata()?.len().to_le_bytes());
+                std::io::copy(&mut file, &mut hasher)?;
             } else {
                 hasher.update(b"other\0");
             }
@@ -146,7 +158,12 @@ impl SkillService {
         Ok(true)
     }
 
-    pub(super) fn collect_tree_entries(current: &Path, entries: &mut Vec<PathBuf>) -> Result<()> {
+    fn collect_tree_entries(
+        root: &Path,
+        current: &Path,
+        expanded: Option<&Path>,
+        entries: &mut Vec<(PathBuf, fs::FileType)>,
+    ) -> Result<()> {
         for entry in
             fs::read_dir(current).with_context(|| format!("读取目录失败: {}", current.display()))?
         {
@@ -163,9 +180,30 @@ impl SkillService {
             if file_type.is_dir() && name == "__pycache__" && Self::is_pure_pycache_dir(&path)? {
                 continue;
             }
-            entries.push(path.clone());
+            // 只沿主副本的真实目录逐层匹配，链接环或重复别名不能无限扩大遍历范围。
+            // 两端都是链接时仍比较目标，避免把用户改指向别处的链接认作托管副本。
+            let peer = expanded.map(|base| base.join(&name));
+            let mut file_type = file_type;
+            if let Some(peer) = &peer {
+                let expected = fs::symlink_metadata(peer)?;
+                if file_type.is_symlink()
+                    && !expected.is_symlink()
+                    && Self::visible_dependency(root, &path, &fs::canonicalize(&path)?)
+                {
+                    let target = fs::metadata(&path)?;
+                    if target.is_file() && expected.is_file() && target.len() == expected.len()
+                        || target.is_dir() && expected.is_dir()
+                    {
+                        file_type = target.file_type();
+                    }
+                }
+                if file_type.is_dir() != expected.is_dir() {
+                    return Err(anyhow!("Skill 目录类型不匹配: {}", path.display()));
+                }
+            }
+            entries.push((path.clone(), file_type));
             if file_type.is_dir() {
-                Self::collect_tree_entries(&path, entries)?;
+                Self::collect_tree_entries(root, &path, peer.as_deref(), entries)?;
             }
         }
         Ok(())
@@ -742,7 +780,11 @@ impl SkillService {
 
     /// Stage a new skill directory into a sibling staging dir and move it into
     /// place only when `dest` does not already exist (including broken symlinks).
-    pub(super) fn install_dir_staged_new(source: &Path, dest: &Path) -> Result<()> {
+    pub(super) fn install_dir_staged_new(
+        source: &Path,
+        dest: &Path,
+        copy: fn(&Path, &Path) -> Result<()>,
+    ) -> Result<()> {
         if dest.symlink_metadata().is_ok() {
             return Err(anyhow!(
                 "SSOT 目录中已存在未登记的同名路径，拒绝覆盖: {}",
@@ -753,7 +795,7 @@ impl SkillService {
         fs::create_dir_all(parent)?;
         let staging = copy_staging::create(parent)?;
         let replacement = staging.path().join("new");
-        Self::copy_dir_recursive(source, &replacement)?;
+        copy(source, &replacement)?;
 
         if dest.symlink_metadata().is_ok() {
             return Err(anyhow!(

@@ -2,12 +2,17 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-enum LinkMode {
+enum LinkMode<'a> {
     /// 本地备份和回滚按原样保存链接，恢复到原路径时不依赖目标仍存在。
     Verbatim,
+    /// 主副本缺失时备份可能取自应用目录，恢复到其他位置需按原始目录解释链接。
+    Restore(&'a Path),
     /// 在另一目录中使用副本时，把树内链接改为指向副本的相对链接。
     Rebase,
+    /// 只在本地导入时把可见的外部资料复制到主副本。所有外链共用一份字节预算。
+    Import(&'a mut u64),
+    /// 已进入外部资料目录，保留其中的链接，不再引入其他外部目录。
+    Dependency(&'a mut u64),
 }
 
 impl SkillService {
@@ -18,13 +23,9 @@ impl SkillService {
             .is_ok_and(|m| m.is_file())
     }
 
-    /// 本地 Skill 可以用树内文件作为 SKILL.md 的别名。树外链接只复制链接本身，不读取其内容。
+    /// 本地用户可能把 SKILL.md 链接到自己的 dotfiles 仓库。归档扫描仍用 has_skill_manifest。
     pub(super) fn has_local_skill_manifest(dir: &Path) -> bool {
-        Self::has_skill_manifest(dir)
-            || matches!(
-                (dir.canonicalize(), dir.join("SKILL.md").canonicalize()),
-                (Ok(root), Ok(target)) if target.starts_with(&root) && target.is_file()
-            )
+        dir.join("SKILL.md").is_file()
     }
 
     /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
@@ -247,7 +248,7 @@ impl SkillService {
                 &canonical_root,
                 &canonical_root,
                 temp_dir.path(),
-                LinkMode::Rebase,
+                &mut LinkMode::Rebase,
             )?;
             return Ok((temp_dir, repo.branch.clone()));
         }
@@ -857,12 +858,23 @@ impl SkillService {
         Self::copy_dir(src, dest, LinkMode::Rebase)
     }
 
+    pub(super) fn copy_imported_dir(src: &Path, dest: &Path) -> Result<()> {
+        Self::copy_dir(src, dest, LinkMode::Import(&mut 0))
+    }
+
     pub(crate) fn copy_dir_snapshot(src: &Path, dest: &Path) -> Result<()> {
         Self::copy_dir(src, dest, LinkMode::Verbatim)
     }
 
+    pub(super) fn copy_backup_for_restore(src: &Path, dest: &Path, original: &Path) -> Result<()> {
+        if original == dest || !original.is_absolute() || original.file_name() != dest.file_name() {
+            return Self::copy_dir_snapshot(src, dest);
+        }
+        Self::copy_dir(src, dest, LinkMode::Restore(original))
+    }
+
     /// 允许用户选中的根目录本身是链接。只写入本次新建的目录，并清理失败的半成品。
-    fn copy_dir(src: &Path, dest: &Path, links: LinkMode) -> Result<()> {
+    fn copy_dir(src: &Path, dest: &Path, mut links: LinkMode<'_>) -> Result<()> {
         let canonical_root = fs::canonicalize(src)?;
         if !canonical_root.is_dir() {
             return Err(anyhow!("Skill 源路径不是目录: {}", src.display()));
@@ -875,7 +887,7 @@ impl SkillService {
         {
             Err(anyhow!("Skill 复制源和目标目录重叠: {}", dest.display()))
         } else {
-            Self::copy_dir_contents(&canonical_root, &canonical_root, dest, links)
+            Self::copy_dir_contents(&canonical_root, &canonical_root, dest, &mut links)
         };
         if result.is_err() {
             if let Err(error) = fs::remove_dir_all(dest) {
@@ -889,7 +901,7 @@ impl SkillService {
         canonical_root: &Path,
         src: &Path,
         dest: &Path,
-        links: LinkMode,
+        links: &mut LinkMode<'_>,
     ) -> Result<()> {
         for entry in fs::read_dir(src)? {
             let entry = entry?;
@@ -897,18 +909,20 @@ impl SkillService {
             let dest_path = dest.join(entry.file_name());
             let kind = entry.file_type()?;
 
+            if let LinkMode::Dependency(bytes) = links {
+                if kind.is_file() {
+                    Self::copy_dependency_file(&path, &dest_path, bytes)?;
+                    continue;
+                }
+                Self::charge_archive_budget(bytes, DIRECTORY_BUDGET_COST)?;
+            }
             if kind.is_dir() {
                 fs::create_dir(&dest_path)?;
                 Self::copy_dir_contents(canonical_root, &path, &dest_path, links)?;
             } else if kind.is_file() {
                 fs::copy(&path, &dest_path)?;
             } else if kind.is_symlink() {
-                let raw_target = fs::read_link(&path)?;
-                let target = match links {
-                    LinkMode::Verbatim => raw_target,
-                    LinkMode::Rebase => Self::copy_link_target(canonical_root, &path, raw_target)?,
-                };
-                Self::write_copied_link(&path, &target, &dest_path)?;
+                Self::copy_link(canonical_root, &path, &dest_path, links)?;
             } else {
                 return Err(anyhow!(
                     "无法复制 Skill 中的符号链接或特殊文件: {}",
@@ -920,28 +934,98 @@ impl SkillService {
         Ok(())
     }
 
-    /// .venv/bin/python 等树外链接和悬空链接只保留原始目标，不展开、也不读取目标文件。
-    /// 树内链接改为相对路径，避免副本写回原目录。拒绝循环和跳出树后又绕回的相对链接。
-    fn copy_link_target(
+    fn copy_dependency_file(path: &Path, dest: &Path, bytes: &mut u64) -> Result<()> {
+        Self::copy_file_within_budget(path, dest, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+            fs::set_permissions(dest, fs::Permissions::from_mode(mode))?;
+        }
+        Ok(())
+    }
+
+    /// 只导入可见资料。共同的应用目录（如 ~/.claude）不算隐藏目标；
+    /// SKILL.md 可以由用户直接从隐藏的 dotfiles 仓库链接过来。
+    pub(super) fn visible_dependency(root: &Path, path: &Path, target: &Path) -> bool {
+        let Ok(alias) = path.strip_prefix(root) else {
+            return false;
+        };
+        if alias == Path::new("SKILL.md") {
+            return true;
+        }
+        let common = root.iter().zip(target).take_while(|(a, b)| a == b).count();
+        !alias
+            .iter()
+            .chain(target.iter().skip(common))
+            .any(|part| part.to_string_lossy().starts_with('.'))
+    }
+
+    /// 备份原样保留链接。跨目录复制时在原位置解析，树内链接改为相对路径，
+    /// 树外相对链接改指向原目标，不能相对于临时目录或新应用目录重新解释。
+    fn copy_link(
         canonical_root: &Path,
         path: &Path,
-        raw_target: PathBuf,
-    ) -> Result<PathBuf> {
+        dest: &Path,
+        links: &mut LinkMode<'_>,
+    ) -> Result<()> {
+        let raw_target = fs::read_link(path)?;
+        if matches!(links, LinkMode::Verbatim) {
+            return Self::write_copied_link(path, &raw_target, dest);
+        }
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow!("符号链接缺少父目录: {}", path.display()))?;
+        if let LinkMode::Restore(original) = links {
+            // 原目录可能已经被卸载。只计算链接文本，不从备份元数据指定的路径读取文件。
+            let old_parent = original.join(parent.strip_prefix(canonical_root)?);
+            let target = crate::config::normalize_path_lexically(&old_parent.join(&raw_target));
+            let target = if target.starts_with(*original) {
+                Self::relative_path_within(original, &old_parent, &target)?
+            } else {
+                target
+            };
+            return Self::write_copied_link(path, &target, dest);
+        }
         let resolved = match fs::canonicalize(path) {
-            Ok(target) if target.starts_with(canonical_root) => target,
-            Ok(_) => return Ok(raw_target),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(raw_target),
+            Ok(target) => target,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Self::write_copied_link(path, &raw_target, dest);
+            }
             Err(err) => {
                 return Err(err).with_context(|| format!("无法解析 Skill 链接: {}", path.display()))
             }
         };
-        let parent = path
-            .parent()
-            .ok_or_else(|| anyhow!("符号链接缺少父目录: {}", path.display()))?;
+        let escapes = raw_target.is_relative()
+            && !Self::lexical_target_stays_within(canonical_root, parent, &raw_target);
+        if !resolved.starts_with(canonical_root) {
+            if let LinkMode::Import(bytes) = links {
+                // .venv 等本机环境仍只保存链接。WebDAV 打包只需读取主副本，
+                // 无需在每次同步时访问外部目录或跟随其中的链接。
+                if Self::visible_dependency(canonical_root, path, &resolved) {
+                    if resolved.is_file() {
+                        return Self::copy_dependency_file(&resolved, dest, bytes);
+                    }
+                    if resolved.is_dir()
+                        && !canonical_root.starts_with(&resolved)
+                        && !Self::paths_overlap(&resolved, dest)
+                    {
+                        Self::create_dir_all_within_budget(dest, bytes)?;
+                        return Self::copy_dir_contents(
+                            &resolved,
+                            &resolved,
+                            dest,
+                            &mut LinkMode::Dependency(bytes),
+                        );
+                    }
+                }
+            }
+            // python -> python3 -> /usr/bin/python3 仍可使用副本里的同级链接。
+            let target = if escapes { &resolved } else { &raw_target };
+            return Self::write_copied_link(path, target, dest);
+        }
 
-        if raw_target.is_relative()
-            && !Self::lexical_target_stays_within(canonical_root, parent, &raw_target)
-        {
+        if escapes {
             return Err(anyhow!(
                 "无法复制 Skill 中的符号链接或特殊文件: {}",
                 path.display()
@@ -963,7 +1047,8 @@ impl SkillService {
             ));
         }
 
-        Self::relative_path_within(canonical_root, parent, &resolved)
+        let target = Self::relative_path_within(canonical_root, parent, &resolved)?;
+        Self::write_copied_link(path, &target, dest)
     }
 
     fn write_copied_link(path: &Path, target: &Path, dest_path: &Path) -> Result<()> {

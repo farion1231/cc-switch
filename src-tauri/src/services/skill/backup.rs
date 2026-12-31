@@ -112,7 +112,11 @@ impl SkillService {
         restored_skill.apps = SkillApps::only(current_app);
         restored_skill.updated_at = 0;
 
-        Self::copy_dir_snapshot(&backup_skill_dir, &restore_path)?;
+        Self::copy_backup_for_restore(
+            &backup_skill_dir,
+            &restore_path,
+            Path::new(&metadata.source_path),
+        )?;
         // 绝对链接形式的 SKILL.md 可能要等原目录恢复后才重新有效。
         if !Self::has_local_skill_manifest(&restore_path) {
             fs::remove_dir_all(&restore_path)?;

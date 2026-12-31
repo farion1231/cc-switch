@@ -199,15 +199,8 @@ impl SkillService {
                 }));
             }
         } else if destination.is_dir() {
-            if let (Ok(destination_hash), Ok(source_hash)) = (
-                Self::compute_pi_deployment_hash(destination),
-                Self::compute_pi_deployment_hash(source),
-            ) {
-                if destination_hash == source_hash {
-                    return Ok(Some(PiSkillDeployment::Copy {
-                        expected_hash: destination_hash,
-                    }));
-                }
+            if let Ok(Some(expected_hash)) = Self::matching_copy_hash(source, destination) {
+                return Ok(Some(PiSkillDeployment::Copy { expected_hash }));
             }
         }
 
@@ -492,7 +485,7 @@ impl SkillService {
         if let Ok(entries) = fs::read_dir(&ssot) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_dir() || !Self::has_skill_manifest(&path) {
+                if !path.is_dir() || !Self::has_local_skill_manifest(&path) {
                     continue;
                 }
                 let Some(name) = entry.file_name().to_str().map(str::to_string) else {

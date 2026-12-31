@@ -1137,7 +1137,7 @@ impl SkillService {
                 .map(|(_, source)| source)
                 .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
             Self::preflight_install_destination(source, &install_name, current_app)?;
-            Self::copy_dir_recursive(source, &dest)?;
+            Self::install_dir_staged_new(source, &dest, Self::copy_dir_recursive)?;
         }
 
         // 创建 InstalledSkill 记录
@@ -1543,7 +1543,7 @@ impl SkillService {
                 result.skipped_count += 1;
                 continue;
             }
-            if dst.exists() {
+            if dst.symlink_metadata().is_ok() {
                 result.skipped_count += 1;
                 continue;
             }
@@ -1598,8 +1598,7 @@ impl SkillService {
                     AppType::Omp,
                 ));
             }
-            // 优先 rename（同文件系统原子操作），失败则 copy+delete
-            match fs::rename(&src, &dst) {
+            match Self::move_skill_dir(&src, &dst) {
                 Ok(()) => {
                     result.migrated_count += 1;
                     if pi_uses_old_ssot {
@@ -1608,20 +1607,7 @@ impl SkillService {
                         pi_deployments.push((directory, deployment));
                     }
                 }
-                Err(_) => match Self::copy_dir_recursive(&src, &dst) {
-                    Ok(()) => {
-                        let _ = fs::remove_dir_all(&src);
-                        result.migrated_count += 1;
-                        if pi_uses_old_ssot {
-                            pi_native_sources.push(directory);
-                        } else if let Some(deployment) = pi_deployment {
-                            pi_deployments.push((directory, deployment));
-                        }
-                    }
-                    Err(e) => {
-                        result.errors.push(format!("{}: {e}", skill.directory));
-                    }
-                },
+                Err(e) => result.errors.push(format!("{}: {e}", skill.directory)),
             }
         }
 
@@ -1679,6 +1665,27 @@ impl SkillService {
         );
 
         Ok(result)
+    }
+
+    /// 含链接的目录直接 rename 会使外部相对链接和内部绝对链接失效。
+    /// 这类目录和跨盘迁移一样，在旧目录仍可解析时先做好新副本。
+    fn move_skill_dir(src: &Path, dst: &Path) -> Result<()> {
+        fn contains_link(dir: &Path) -> std::io::Result<bool> {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if kind.is_symlink() || (kind.is_dir() && contains_link(&entry.path())?) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+
+        if !Self::is_symlink(src) && !contains_link(src)? && fs::rename(src, dst).is_ok() {
+            return Ok(());
+        }
+        Self::install_dir_staged_new(src, dst, Self::copy_dir_recursive)?;
+        Self::remove_path(src)
     }
 
     /// 切换应用启用状态
@@ -1844,7 +1851,7 @@ impl SkillService {
     /// 导入和首次迁移共用。先复制到同盘暂存目录，避免中途退出留下会被下次导入复用的半成品。
     fn ensure_imported_skill(source: &Path, dest: &Path) -> Result<()> {
         if !dest.try_exists()? {
-            Self::install_dir_staged_new(source, dest)?;
+            Self::install_dir_staged_new(source, dest, Self::copy_imported_dir)?;
         } else if !Self::has_local_skill_manifest(dest) {
             return Err(anyhow!(
                 "已有的 Skill 目录缺少有效的 SKILL.md: {}",
@@ -1903,7 +1910,7 @@ impl SkillService {
 
             for (base, label) in &search_sources {
                 let skill_path = base.join(&dir_name);
-                if skill_path.exists() {
+                if Self::has_local_skill_manifest(&skill_path) {
                     if source_path.is_none() {
                         source_path = Some(skill_path);
                     }
@@ -1915,14 +1922,6 @@ impl SkillService {
                 Some(p) => p,
                 None => continue,
             };
-            if !Self::has_local_skill_manifest(&source) {
-                log::warn!(
-                    "Skip importing '{}' because source '{}' has no SKILL.md",
-                    dir_name,
-                    source.display()
-                );
-                continue;
-            }
 
             // 复制到 SSOT
             let dest = ssot_dir.join(&dir_name);
@@ -1961,9 +1960,7 @@ impl SkillService {
                         let native =
                             Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&dir_name);
                         if Self::is_symlink(&native) && !Self::paths_alias(&native, &dest) {
-                            if Self::compute_pi_deployment_hash(&native)?
-                                != Self::compute_pi_deployment_hash(&dest)?
-                            {
+                            if Self::matching_copy_hash(&dest, &native)?.is_none() {
                                 return Err(anyhow!(
                                     "Skill 与托管副本内容不同，拒绝替换链接: {dir_name}"
                                 ));
@@ -2219,8 +2216,6 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 快照预先填入了 discovered。仅在所有来源都失败时跳过该条目，允许从另一应用重试。
-    let mut failed_copies = HashSet::new();
     for app in Feature::Skills.apps() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
@@ -2256,10 +2251,8 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
                     "跳过迁移 Skill {dir_name}，复制 {} 失败: {error:#}",
                     path.display()
                 );
-                failed_copies.insert(dir_name);
                 continue;
             }
-            failed_copies.remove(&dir_name);
 
             if !has_snapshot {
                 discovered
@@ -2270,9 +2263,9 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    for directory in failed_copies {
-        discovered.remove(&directory);
-    }
+    // 快照只记录旧的启用状态。待所有来源都尝试过后，以实际落盘的主副本为准。
+    discovered
+        .retain(|directory, _| SkillService::has_local_skill_manifest(&ssot_dir.join(directory)));
 
     // 重建数据库
     db.clear_skills()?;

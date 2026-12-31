@@ -620,6 +620,16 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
     std::fs::create_dir_all(&local_root)
         .map_err(|err| format!("Failed to create {}: {err}", local_root.display()))?;
 
+    // A CLI install path may itself be an alias for the Desktop plugin tree.
+    // Creating a stage inside the source would make the copy include itself.
+    let source = source_dir.canonicalize().map_err(|err| err.to_string())?;
+    let local = local_root.canonicalize().map_err(|err| err.to_string())?;
+    if local.starts_with(&source) || source.starts_with(local.join(plugin_id)) {
+        return Err(format!(
+            "Desktop plugin mirror overlaps its source: {}",
+            source_dir.display()
+        ));
+    }
     let staging = copy_staging::create(&local_root)
         .map_err(|err| format!("Failed to stage Desktop plugin '{plugin_id}': {err}"))?;
     let stage = staging.path().join("new");
@@ -664,7 +674,7 @@ pub(super) fn remove_managed_desktop_mirror_in(
         return Err(format!("Invalid desktop plugin name: {plugin_id}"));
     }
     let dest = plugins_root.join("local").join(plugin_id);
-    if read_managed_marker(&dest).is_none() {
+    if read_managed_marker(&dest).is_none_or(|marker| marker.plugin_id != plugin_id) {
         return Ok(false);
     }
     remove_desktop_local_in(plugins_root, plugin_id).map(|outcome| outcome.changed)
@@ -712,8 +722,8 @@ pub(super) fn reconcile_desktop_mirrors_in(
         let Some(marker) = read_managed_marker(&path) else {
             continue;
         };
-        if !enabled_map.contains_key(&marker.plugin_id) || dir_name != marker.plugin_id {
-            if let Err(err) = remove_desktop_local_in(plugins_root, &dir_name) {
+        if dir_name == marker.plugin_id && !enabled_map.contains_key(&marker.plugin_id) {
+            if let Err(err) = remove_managed_desktop_mirror_in(plugins_root, &dir_name) {
                 log::warn!("Failed to remove stale Desktop plugin mirror '{dir_name}': {err}");
             }
         }
@@ -1203,6 +1213,37 @@ mod tests {
             install_path: Some(path.to_string_lossy().to_string()),
             updated_at: None,
         }
+    }
+
+    #[test]
+    fn mirror_refuses_to_stage_inside_its_source() {
+        let root = tempfile::tempdir().unwrap();
+        let error =
+            mirror_cli_plugin_to_desktop_in(root.path(), "demo", root.path(), None).unwrap_err();
+        assert!(error.contains("overlaps"));
+        assert_eq!(
+            std::fs::read_dir(root.path().join("local"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_renamed_mirror_is_no_longer_owned_by_its_old_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("cli");
+        std::fs::create_dir(&cli).unwrap();
+        mirror_cli_plugin_to_desktop_in(root.path(), "old", &cli, None).unwrap();
+        let manual = root.path().join("local/new");
+        std::fs::rename(root.path().join("local/old"), &manual).unwrap();
+        std::fs::write(manual.join("notes"), "manual").unwrap();
+        assert!(!remove_managed_desktop_mirror_in(root.path(), "new").unwrap());
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert_eq!(
+            std::fs::read_to_string(manual.join("notes")).unwrap(),
+            "manual"
+        );
     }
 
     #[test]
