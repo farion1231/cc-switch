@@ -98,7 +98,7 @@ export const mergeSteps = (
 
 /** 0.3s / 12s / 2m14s / 4m / 1h3m */
 export const formatDuration = (ms: number): string => {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   const seconds = ms / 1000;
   if (seconds < 10) return `${Number(seconds.toFixed(1))}s`;
   const totalSeconds = Math.round(seconds);
@@ -116,7 +116,8 @@ export const formatDuration = (ms: number): string => {
 /** 980 / 28.5k / 1.2M */
 export const formatTokens = (tokens: number): string => {
   if (tokens < 1000) return String(tokens);
-  if (tokens < 1_000_000) return `${Number((tokens / 1000).toFixed(1))}k`;
+  // 999950 would round to "1000k"; roll over to the next unit instead.
+  if (tokens < 999_950) return `${Number((tokens / 1000).toFixed(1))}k`;
   return `${Number((tokens / 1_000_000).toFixed(1))}M`;
 };
 

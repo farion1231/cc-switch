@@ -175,11 +175,12 @@ describe("mergeSteps", () => {
 describe("格式化小工具", () => {
   it("formatDuration", () => {
     expect(
-      [400, 1500, 9960, 12400, 59600, 134000, 240000, 3780000, 7200000].map(
+      [400, 999.6, 1500, 9960, 12400, 59600, 134000, 240000, 3780000, 7200000].map(
         formatDuration,
       ),
     ).toEqual([
       "400ms",
+      "1s",
       "1.5s",
       "10s",
       "12s",
@@ -192,10 +193,11 @@ describe("格式化小工具", () => {
   });
 
   it("formatTokens", () => {
-    expect([980, 1000, 28500, 1_200_000].map(formatTokens)).toEqual([
+    expect([980, 1000, 28500, 999_950, 1_200_000].map(formatTokens)).toEqual([
       "980",
       "1k",
       "28.5k",
+      "1M",
       "1.2M",
     ]);
   });
