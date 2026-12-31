@@ -300,7 +300,7 @@ describe("SealsScreen", () => {
 });
 
 describe("PortraitScreen", () => {
-  it("switches between neutral and roast, with the evidence shown only in roast", async () => {
+  it("switches between neutral and roast without listing the numbers again", async () => {
     const user = userEvent.setup();
     renderScreen(<PortraitScreen report={makeReport()} headingId="h" />);
     const heading = screen.getByRole("heading", { level: 2 });
@@ -309,13 +309,12 @@ describe("PortraitScreen", () => {
 
     expect(neutral).toHaveAttribute("aria-pressed", "true");
     expect(heading).toHaveTextContent("缓存用得省，夜里开工多");
-    expect(screen.queryByText("估算 $10441")).not.toBeInTheDocument();
 
     await user.click(roast);
     expect(roast).toHaveAttribute("aria-pressed", "true");
     expect(neutral).toHaveAttribute("aria-pressed", "false");
     expect(heading).toHaveTextContent("缓存省到 92.8%，夜班占了 17.6%");
-    expect(screen.getByText("估算 $10441")).toBeInTheDocument();
+    expect(screen.queryByText("估算 $10441")).not.toBeInTheDocument();
 
     await user.click(neutral);
     expect(heading).toHaveTextContent("缓存用得省，夜里开工多");

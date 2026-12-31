@@ -68,9 +68,9 @@ interface PortraitScreenProps {
 
 export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
   const { t, i18n } = useTranslation();
-  const { copyText, metricText } = useAnnualMetrics();
+  const { copyText } = useAnnualMetrics();
   const [tone, setTone] = useState<AnnualTone>("neutral");
-  const { clauses, evidence, dos, donts } = report.persona;
+  const { clauses, dos, donts } = report.persona;
   const { level } = report.badges;
   const hasAdvice = dos.length + donts.length > 0;
   // 右侧的宜 / 忌占 500 / 420 宽，左列让开
@@ -118,11 +118,6 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
     .reduce((first, second) =>
       t("usage.annualReport.portrait.detailJoin", { first, second }),
     );
-  // 依据标签跟着留下的句子走，估算金额一直留着
-  const chips = evidence.filter(
-    (_, index) => index < shown || index >= clauses.length,
-  );
-
   return (
     <div className="relative h-full pt-16 group-data-[density=compact]/report:pt-14">
       <div
@@ -164,18 +159,6 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
             {/* 「0–5 点」整个不拆行 */}
             {detail.replace(/(\d)–(\d+) /g, "$1–\u2060$2\u00a0")}
           </p>
-          {tone === "roast" && (
-            <ul className="flex flex-wrap gap-2 group-data-[density=compact]/report:gap-1.5">
-              {chips.map((item) => (
-                <li
-                  key={item.metric}
-                  className="border border-[var(--ar-ink)] px-2 py-1 font-mono text-[13px] leading-[1.35] group-data-[density=compact]/report:px-[7px] group-data-[density=compact]/report:py-[3px] group-data-[density=compact]/report:text-[12px]"
-                >
-                  {metricText(item)}
-                </li>
-              ))}
-            </ul>
-          )}
           {/* 等级的大字用掉剩下的高度，文案越长字越小 */}
           <div className="flex min-h-[72px] flex-1 items-end gap-6 [container-type:size] group-data-[density=compact]/report:gap-[18px]">
             <div className="flex shrink-0 items-baseline gap-2 font-bold text-[color:var(--ar-hero)]">

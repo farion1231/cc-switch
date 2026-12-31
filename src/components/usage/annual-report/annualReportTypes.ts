@@ -322,8 +322,6 @@ export interface AnnualAdvice {
 export interface AnnualPersona {
   /** 1–4 句 */
   clauses: AnnualPersonaClause[];
-  /** 锐评下面的依据标签 */
-  evidence: AnnualMetricValue[];
   /** 宜，0–3 条 */
   dos: AnnualAdvice[];
   /** 忌，0–2 条 */

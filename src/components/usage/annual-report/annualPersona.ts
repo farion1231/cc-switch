@@ -302,10 +302,6 @@ export function buildAnnualPersona(
   };
   return {
     clauses: picked.map((clause) => buildClause(clause, cost)),
-    evidence: [
-      ...picked.map((clause) => clause.value),
-      ...(cost.value > 0 ? [cost] : []),
-    ],
     dos: pickAdvice(DO_RULES, facts, MAX_DOS),
     donts: pickAdvice(DONT_RULES, facts, MAX_DONTS),
   };

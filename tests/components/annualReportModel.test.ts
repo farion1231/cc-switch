@@ -350,11 +350,6 @@ describe("annual persona", () => {
         cost: { metric: "cost", unit: "usd", value: 1 },
       },
     });
-    expect(persona.evidence.map((e) => e.metric)).toEqual([
-      "cacheHitRate",
-      "nightShare",
-      "cost",
-    ]);
     expect(persona.dos.map((a) => [a.id, a.evidence[0].value])).toEqual([
       ["minimalTestCommand", 0.7],
       ["lightModelForSmallTasks", 0],
