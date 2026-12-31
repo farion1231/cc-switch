@@ -111,7 +111,7 @@ function fieldsMatch(
     );
 }
 
-export function presetMatches(
+function presetMatches(
   entry: PresetEntry,
   query: string,
   t: Translate,
@@ -422,17 +422,6 @@ function presetSortWeight(preset: AnyPreset): number {
   return PRESET_SORT_WEIGHTS[preset.name] ?? 0;
 }
 
-export function sortPresetsByName(
-  entries: PresetEntry[],
-  t: Translate,
-): PresetEntry[] {
-  return sortByName(
-    entries,
-    (entry) => presetDisplayName(entry.preset, t),
-    (entry) => presetSortWeight(entry.preset),
-  );
-}
-
 export function sortPresetRowsByName<T extends { row: PresetRowItem }>(
   items: T[],
   t: Translate,
@@ -506,6 +495,8 @@ export function loginAccountKey(
       return "codebuddy";
     case "qoder":
       return "qoder";
+    case "stepcode":
+      return "stepcode";
     default:
       return "claude";
   }

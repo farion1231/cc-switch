@@ -49,6 +49,7 @@ use super::{
     },
     server::ProxyState,
     sse::{strip_sse_field, SseBlocks},
+    system_position_error,
     types::*,
     usage::parser::TokenUsage,
     ProxyError,
@@ -261,7 +262,7 @@ fn resolve_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(app_type, &model);
             log::warn!("[{}] {message}", app_type.as_str());
             let body = stack_miss_body(app_type, &message);
             Err(Box::new(
@@ -412,6 +413,7 @@ async fn handle_messages_for_app(
         .unwrap_or(false);
 
     let response_context = ClaudeResponseContext::from_request(&body);
+    let has_system_message = system_position_error::has_system_message(&body);
 
     // 转发请求
     let forwarder = ctx.create_forwarder(&state);
@@ -434,7 +436,10 @@ async fn handle_messages_for_app(
             }
             ctx.outbound_model = err.outbound_model.take();
             log_forward_error(&state, &ctx, is_stream, &err.error).await;
-            return Err(err.error);
+            return Err(system_position_error::mark_system_position_error(
+                err.error,
+                has_system_message,
+            ));
         }
     };
 
@@ -663,6 +668,8 @@ struct ClaudeResponseContext {
     tool_schema_hints: Option<transform_gemini::AnthropicToolSchemaHints>,
     hosted_web_search_name: Option<String>,
     hosted_web_search_max_uses: Option<u64>,
+    /// 请求只要 1 个 token，这时上游回空 `choices` 不算出错。
+    single_token: bool,
 }
 
 impl ClaudeResponseContext {
@@ -673,6 +680,7 @@ impl ClaudeResponseContext {
             hosted_web_search_name: transform_responses::anthropic_web_search_tool_name(body)
                 .map(ToString::to_string),
             hosted_web_search_max_uses: transform_responses::anthropic_web_search_max_uses(body),
+            single_token: body["max_tokens"] == 1,
         }
     }
 }
@@ -703,6 +711,7 @@ async fn handle_claude_transform(
         tool_schema_hints,
         hosted_web_search_name,
         hosted_web_search_max_uses,
+        single_token,
     } = response_context;
 
     if use_streaming {
@@ -989,6 +998,9 @@ async fn handle_claude_transform(
                 Some(&ctx.session_id),
                 tool_schema_hints.as_ref(),
             )
+        }
+        (None, Some(response)) if single_token => {
+            transform::openai_to_anthropic(transform::fill_empty_single_token_choices(response))
         }
         (None, Some(response)) => transform::openai_to_anthropic(response),
         (None, None) => Err(ProxyError::Internal(
@@ -1315,11 +1327,12 @@ async fn handle_responses_for_app(
         .unwrap_or(false);
 
     let forwarded = match resolve_stack_target(&state, &app_type, &mut body) {
-        // 上一轮的模型已经不在聚合里（成员被移除、删除）：这次压缩哪儿也发不出去，
-        // 同样改发给新模型；不是这种请求、或改投不成，照旧报「模型不存在」。
+        // 上一轮的聚合模型解不出来（成员被移除、删除，或已经退出聚合）：这次压缩哪儿也
+        // 发不出去，同样改发给新模型；不是这种请求、或改投不成，照旧报「模型不存在」。
+        // 读不出路由状态（500）不算：那时也不知道该改发给谁。
         Err(rejected) => {
             let rerouted = match preturn_switch {
-                Some(replay) => {
+                Some(replay) if rejected.status() == StatusCode::BAD_REQUEST => {
                     let failed = FailedPreturnCompaction {
                         tag,
                         app_type_str,
@@ -1328,7 +1341,7 @@ async fn handle_responses_for_app(
                     reroute_preturn_switch_compaction(&state, replay, failed, &endpoint, is_stream)
                         .await
                 }
-                None => None,
+                _ => None,
             };
             match rerouted {
                 Some(rerouted) => rerouted,
@@ -1555,8 +1568,11 @@ struct FailedPreturnCompaction<'a> {
 
 /// 把失败的回合前压缩改发给用户新选的模型（#8911，原理见 `codex_preturn_reroute`）。
 ///
-/// 只在聚合模式下做：新旧模型可能在不同的供应商，旧的那家不可用时会话才会卡死。查不到新
-/// 模型、新模型解不出来、或它就是刚失败的那一个时返回 `None`，调用方照旧报原来的错。
+/// 聚合模式下，旧的那家用不了或已移出聚合都改投。退出聚合之后只管一种：上一轮用的是聚合
+/// 模型，带 `ccs-` 前缀的名字解析时就被拒了，这次压缩哪儿也发不出去；改发给当前路由的那家，
+/// 也就是这一轮接着要去的地方。普通模型名已经发给了当前路由，失败了没有别处可改投。
+///
+/// 查不到新模型、新模型解不出来、或它就是刚失败的那一个时返回 `None`，调用方照旧报原来的错。
 async fn reroute_preturn_switch_compaction(
     state: &ProxyState,
     replay: PreturnSwitchReplay,
@@ -1565,7 +1581,7 @@ async fn reroute_preturn_switch_compaction(
     is_stream: bool,
 ) -> Option<ForwardedResponses> {
     let app_type = AppType::Codex;
-    if !crate::mode::stack::stack_mode_now(&app_type) {
+    if failed.target.is_some() && !crate::mode::stack::stack_mode_now(&app_type) {
         return None;
     }
     let thread_id = replay.thread_id.clone();
@@ -3477,10 +3493,7 @@ pub async fn handle_agy(
         }
     }
 
-    let is_stream = body
-        .get("stream")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let is_stream = super::upstream_stream_mode::client_wants_streaming(&endpoint, &body);
 
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder
@@ -3558,7 +3571,7 @@ fn resolve_agy_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(&AppType::Agy, &model);
             log::warn!("[agy] {message}");
             // genai 用 Google API 的错误信封，openai 用 OpenAI 的
             let body = if path.starts_with("/v1beta/") {
@@ -3969,7 +3982,7 @@ fn body_diagnostics_suffix(headers: &axum::http::HeaderMap, body: &str) -> Strin
 /// 从 SSE chunk 的 error 字段提取可报告的错误消息。占位形状（空对象、空消息、
 /// false、空字符串等，常见于 OpenAI 兼容网关每 chunk 附带的 error 字段）返回
 /// None——不应据此判定整条流失败（否则会把成功流误杀成 422，C12/C2234 目标人群）。
-fn error_event_message(error: &Value) -> Option<String> {
+pub(super) fn error_event_message(error: &Value) -> Option<String> {
     if let Some(msg) = error.get("message").and_then(|m| m.as_str()) {
         return (!msg.is_empty()).then(|| msg.to_string());
     }
@@ -5453,6 +5466,74 @@ data: [DONE]\n\n";
                     other => panic!("expected TransformError, got {other:?}"),
                 }
             }
+        }
+    }
+
+    /// Copilot 对只要 1 个 token 的请求回空 `choices` 时照常返回，别的请求仍然报错（#1678、#4962）。
+    #[tokio::test]
+    async fn empty_choices_are_accepted_only_for_single_token_requests() {
+        use crate::app_config::AppType;
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::{
+            handler_context::RequestContext, hyper_client::ProxyResponse, server::ProxyState,
+        };
+        use serde_json::json;
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        state.config.write().await.enable_logging = false;
+        for (max_tokens, accepted) in [(1, true), (16, false)] {
+            let request = json!({
+                "model": "m", "stream": false, "max_tokens": max_tokens,
+                "messages": [{"role": "user", "content": "Hi"}]
+            });
+            let ctx = RequestContext::new(
+                &state,
+                &request,
+                &HeaderMap::new(),
+                AppType::Claude,
+                "Claude",
+                "claude",
+                Some(StackTarget {
+                    provider: Provider::with_id("p".into(), "P".into(), json!({}), None),
+                    upstream_model: "m".into(),
+                    original_model: "m".into(),
+                }),
+            )
+            .await
+            .unwrap();
+            let upstream = ProxyResponse::buffered(
+                StatusCode::OK,
+                HeaderMap::new(),
+                Bytes::from_static(
+                    br#"{"id":"c","model":"m","choices":[],"usage":{"prompt_tokens":9,"completion_tokens":1}}"#,
+                ),
+            );
+            let result = super::handle_claude_transform(
+                upstream,
+                &ctx,
+                &state,
+                super::ClaudeResponseContext::from_request(&request),
+                false,
+                "openai_chat",
+                None,
+            )
+            .await;
+            if !accepted {
+                assert!(matches!(result, Err(ProxyError::TransformError(_))));
+                continue;
+            }
+            let bytes = result
+                .unwrap()
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["content"], json!([]));
+            assert_eq!(body["stop_reason"], "max_tokens");
+            assert_eq!(body["usage"]["input_tokens"], 9);
         }
     }
 
@@ -8475,6 +8556,50 @@ mod stack_tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["code"], "model_not_found");
         assert!(seen.lock().unwrap().is_empty());
+
+        // 退出聚合、留在路由模式：上一轮的聚合模型名解析时就被拒，改发给当前路由的那家。
+        set_stack(false);
+        threads
+            .execute_batch("INSERT INTO threads VALUES ('thread-left-stack', 'gpt-new');")
+            .unwrap();
+        crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+            live.apps.get_mut("codex").unwrap().proxy_route = Some("kimi".to_string());
+        })
+        .unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Codex, "kimi")
+            .unwrap();
+        seen.lock().unwrap().clear();
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("ccs-old/gpt-old", "thread-left-stack"),
+        )
+        .await
+        .expect("rerouted response");
+        assert_eq!(response.status(), StatusCode::OK);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert!(seen[0].0.starts_with("/new"));
+            assert_eq!(seen[0].1["model"], "gpt-new");
+            assert_eq!(input_types(&seen[0].1), ["message"]);
+        }
+        // 会话选的还是聚合模型、查不到会话：不改投，报错里带恢复步骤。
+        for thread_id in ["thread-switched", "thread-unknown"] {
+            seen.lock().unwrap().clear();
+            let response = handle_responses(
+                State(state.clone()),
+                compaction("ccs-old/gpt-old", thread_id),
+            )
+            .await
+            .expect("miss response");
+            let (status, body) = json_of(response).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{thread_id}");
+            let message = body["error"]["message"].as_str().unwrap();
+            assert!(message.contains("/compact"), "{message}");
+            assert!(seen.lock().unwrap().is_empty(), "{thread_id}");
+        }
 
         server_task.abort();
     }

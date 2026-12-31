@@ -182,9 +182,10 @@ fn tray_lists_every_app_in_sidebar_order() {
             "Oh My Pi",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             "ZCode",
             "Qoder CLI",
+            "Step Code",
         ]
     );
     // 新应用接进来时别再漏掉托盘。
@@ -826,13 +827,27 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         Some(("余额 0.00 CNY".to_string(), false))
     );
 
-    // 面板只给还有的余额金额上绿色；用完的那行整行变色，金额不另上色
-    let emphasis = |data| match format_script_result(&zh(), &usage_result(true, vec![data]), 123) {
-        Some(QuotaView::Lines { lines, .. }) => lines[0].emphasis.clone(),
-        _ => panic!("expected quota lines"),
+    // 无论正余额、零余额还是欠费，托盘面板都不画进度条（left 为 None）且始终携带金额，
+    // 便于单行余额统一收进标题行右侧；零余额与欠费通过 warn 标色区分。
+    let panel_line = |data| {
+        let view = format_script_result(&zh(), &usage_result(true, vec![data]), 123).unwrap();
+        let panel = panel_quota(&zh(), &view, now());
+        panel.lines.into_iter().next().unwrap()
     };
-    assert_eq!(emphasis(balance(82.1, None)), Some("82.10 CNY".to_string()));
-    assert_eq!(emphasis(balance(0.0, Some(100.0))), None);
+    let positive = panel_line(balance(82.1, None));
+    assert_eq!(positive.left, None);
+    assert!(!positive.warn);
+    assert_eq!(positive.emphasis.as_deref(), Some("82.10 CNY"));
+
+    let zero = panel_line(balance(0.0, Some(100.0)));
+    assert_eq!(zero.left, None);
+    assert!(zero.warn);
+    assert_eq!(zero.emphasis.as_deref(), Some("0.00 CNY"));
+
+    let negative = panel_line(balance(-24.96, None));
+    assert_eq!(negative.left, None);
+    assert!(negative.warn);
+    assert_eq!(negative.emphasis.as_deref(), Some("-24.96 CNY"));
 }
 
 #[test]
@@ -1455,7 +1470,7 @@ fn codex_oauth_card_tray_quota_follows_its_account() {
             .iter()
             .map(|line| (line.short_label, line.left))
             .collect::<Vec<_>>(),
-        vec![(Some("5h"), 80.0), (Some("7d"), 65.0)]
+        vec![(Some("5h"), Some(80.0)), (Some("7d"), Some(65.0))]
     );
 
     // 换了默认账号：不沿用上一个号的额度
@@ -2899,9 +2914,36 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
             }
         ]
     );
+    // 只是桌面端没跟上：单独一种，不写成「没切换成功」。
+    push_switch_failure(&AppType::Codex, "own keys".to_string(), true);
+    assert_eq!(
+        collect_problems(None, &rerouted),
+        [TrayProblem::DesktopNotSynced {
+            app: AppType::Codex,
+            reason: "own keys".to_string()
+        }]
+    );
     assert!(clear_app_problems(&AppType::Codex));
     assert!(!clear_app_problems(&AppType::Codex));
     assert!(collect_problems(None, &rerouted).is_empty());
+}
+
+#[test]
+fn a_desktop_that_did_not_follow_the_switch_gets_its_own_row() {
+    let problem = TrayProblem::DesktopNotSynced {
+        app: AppType::GrokBuild,
+        reason: "own keys".to_string(),
+    };
+    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru", "pt-BR"] {
+        let text = problem_text(&TrayTexts::from_language(lang), &problem);
+        assert!(
+            text.contains("Grok Build") && text.contains("own keys"),
+            "{text}"
+        );
+        assert!(!text.contains('{'), "{text}");
+    }
+    let nav = parse_nav_id(&problem_id(&problem)).unwrap();
+    assert_eq!(nav.app.as_deref(), Some("grokbuild"));
 }
 
 fn additive(added: Option<Vec<&str>>) -> AppSnapshot {
@@ -3038,6 +3080,117 @@ fn official_cards_in_additive_apps_open_the_app_and_are_not_counted_as_models() 
             serde_json::json!({"provider": {"type": "openai", "baseUrl": "https://example.com"}, "models": []}),
         )
     ));
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_official_card_opens_app_instead_of_adding_a_model() {
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let mut official = provider(serde_json::json!({}), serde_json::json!({}));
+    official.id = "step-login".into();
+    official.name = "Step Plan".into();
+    official.category = Some("official".into());
+    let app = AppType::StepCode;
+    state.db.save_provider(&app, &official).unwrap();
+
+    let mut snapshot = snapshot(
+        app.clone(),
+        TrayMode::Additive,
+        vec![provider_entry(
+            &app,
+            &official,
+            &TrayAccountLabels::default(),
+        )],
+    );
+    snapshot.added = Some(vec![]);
+    assert_eq!(
+        provider_rows(&en(), &snapshot),
+        vec![TrayEntry::item(
+            "nav:app:stepcode:card:step-login",
+            "Step Plan"
+        )]
+    );
+    assert!(matches!(
+        add_provider_from_tray(&state, &app, &official.id).unwrap(),
+        ClickOutcome::Unchanged
+    ));
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_bound_official_cards_follow_local_accounts_in_tray_snapshot() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new()
+        .set("CC_SWITCH_TEST_HOME", home.path())
+        .set("HOME", home.path());
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let app = AppType::StepCode;
+    let bound_card = |id: &str, account_id: &str| {
+        let mut card = provider(serde_json::json!({}), serde_json::json!({}));
+        card.id = id.into();
+        card.name = format!("Step Plan ({account_id})");
+        card.category = Some("official".into());
+        card.meta = Some(crate::provider::ProviderMeta {
+            auth_binding: Some(crate::provider::AuthBinding {
+                source: crate::provider::AuthBindingSource::ManagedAccount,
+                auth_provider: Some("stepcode_oauth".into()),
+                account_id: Some(account_id.into()),
+            }),
+            ..Default::default()
+        });
+        card
+    };
+    state
+        .db
+        .save_provider(&app, &bound_card("step-saved", "acct-saved"))
+        .unwrap();
+    state
+        .db
+        .save_provider(&app, &bound_card("step-missing", "acct-missing"))
+        .unwrap();
+
+    let data_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(
+        data_dir.join("stepcode_accounts.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "acct-saved": {
+                    "id": "acct-saved",
+                    "profile": "step_plan",
+                    "login": "saved@step.test",
+                    "auth_entry": {"type": "oauth"},
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let accounts = TrayAccountLabels::load_from_disk(&data_dir);
+    assert!(accounts.contains(&app, "acct-saved"));
+    assert!(!accounts.contains(&app, "acct-missing"));
+
+    let snapshot = collect_app_snapshot(
+        &state,
+        &en(),
+        &crate::settings::AppSettings::default(),
+        &app,
+        None,
+        &[],
+        &accounts,
+    )
+    .unwrap();
+    let ids: Vec<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["step-saved"]);
 }
 
 struct AdditiveTrayFixture {
@@ -3546,6 +3699,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::Codebuddy,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::StepCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
@@ -3555,6 +3709,23 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
     assert_eq!(
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()
+    );
+}
+
+#[test]
+fn shown_tray_apps_skip_apps_that_are_not_managed() {
+    let settings = crate::settings::AppSettings {
+        managed_apps: Some(["gemini", "codex", "claude"].map(String::from).to_vec()),
+        visible_apps: Some(crate::settings::VisibleApps {
+            gemini: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // 只列启用着、也没从侧栏隐藏的；名单的书写顺序不影响排序
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![AppType::Claude, AppType::Codex]
     );
 }
 

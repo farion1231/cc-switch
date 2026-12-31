@@ -180,15 +180,17 @@ URL と画像は以下の条件を満たす必要があります。1 つでも�
 
 </details>
 
-### Codex：config.toml を同梱する
+### Codex：config.toml とモデル一覧を同梱する
 
 <details>
-<summary><code>wire_api</code>、リクエストヘッダー、推論レベルなどの追加設定を含めたい場合にだけ必要です。開くと、受け付けるキーと拒否される書き方を確認できます</summary>
+<summary>モデル一覧（<code>modelCatalog</code>）や、<code>wire_api</code>、リクエストヘッダー、推論レベルなどの追加設定を含めたい場合に開いてください</summary>
 
 書き方は 2 通りです。
 
-- `configFormat=json` で、内容を `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml のテキスト>"}` にする。
+- `configFormat=json`（デフォルト）で、内容を `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml のテキスト>", "modelCatalog": {"models": [...]}}` にする（各キーは必要なものだけで構いません。エンドポイントと Key が URL パラメーターにあれば `{"modelCatalog": {"models": [...]}}` だけでも動作します）。
 - `configFormat=toml` で、内容を `config.toml` の原文そのものにする。
+
+JSON 形式では `modelCatalog.models` がプロバイダーカードの「モデル一覧」にインポートされ、切り替え時に `cc-switch-model-catalog.json` が生成されて Codex の `/model` メニューとデスクトップのセレクターに表示されます。各項目では `model`（必須）、`displayName`、`contextWindow`、`inputModalities`（`text` / `image` / `audio`）、`supportsParallelToolCalls`、`reasoningLevels`、`defaultReasoningLevel` を指定でき、`baseInstructions` のようなシステムプロンプト上書きはリンクからはインポートされません。デフォルトモデルは URL の `model` > `config.toml` のトップレベル `model` > 一覧の先頭の順で決まり（一覧の先頭に配置されます）、確認ダイアログにはインポートされる全モデルが表示されます。
 
 CC Switch はファイル全体をユーザーの `~/.codex/config.toml` にそのまま持ち込むことはせず、このプロバイダーに属する部分だけを受け取ります。
 
@@ -676,6 +678,6 @@ GET ではなく POST を使ってください。GET リクエストはブラウ
 | `iconUrl` | ダウンロードしてカードのアイコンにする | 無視し、`icon` または名前の頭文字を表示 |
 | 「インポート後に切り替える / 有効にする」 | 確認ダイアログのスイッチで、`enabled` は初期値 | リンクの `enabled` どおりにそのまま実行。OpenCode / OpenClaw / Hermes は常にアプリの設定へ書き込む |
 
-後から追加されたアプリは、古いバージョンではインポートを拒否されます。プロバイダーリンクでは Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi は v4.0.26、GitHub Copilot CLI は v4.0.29、WorkBuddy は v4.0.38、ZCode は v4.0.44（`config` 付きは v4.0.55）以降が必要です。MCP の `apps` では WorkBuddy は v4.0.31、CodeBuddy は v4.0.41、Qoder は v4.0.48 以降が必要です。
+後から追加されたアプリは、古いバージョンではインポートを拒否されます。プロバイダーリンクでは Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi は v4.0.26、GitHub Copilot CLI は v4.0.29、WorkBuddy は v4.0.38、ZCode は v4.0.44（`config` 付きは v4.0.55）以降が必要です。MCP の `apps` では WorkBuddy は v4.0.31、WorkBuddy Code は v4.0.41、Qoder は v4.0.48 以降が必要です。
 
 どのバージョンでも同じ動作にしたい場合は、使用量クエリに `usageEnabled=true` を明示し、Codex / Grok Build の重要な情報（エンドポイント、Key、モデル）は `config` だけに入れず URL パラメーターにも書いてください。あなたの API がアプリのデフォルト形式でない場合、旧バージョンでインポートしたカードは形式が正しくなくなるので、ボタンの横で CC Switch の更新を促すとよいでしょう。

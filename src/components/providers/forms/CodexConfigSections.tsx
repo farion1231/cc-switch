@@ -24,7 +24,6 @@ interface CodexAuthSectionProps {
   onChange: (value: string) => void;
   onBlur?: () => void;
   error?: string;
-  isProxyTakeover?: boolean;
 }
 
 /**
@@ -35,7 +34,6 @@ export const CodexAuthSection: React.FC<CodexAuthSectionProps> = ({
   onChange,
   onBlur,
   error,
-  isProxyTakeover = false,
 }) => {
   const { t } = useTranslation();
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -83,19 +81,14 @@ export const CodexAuthSection: React.FC<CodexAuthSectionProps> = ({
       />
 
       {error && <p className="text-xs text-danger-text">{error}</p>}
-
-      {!error && (
-        <p className="text-xs text-fg-2">
-          {t(
-            isProxyTakeover
-              ? "codexConfig.authJsonStorageHint"
-              : "codexConfig.authJsonHint",
-          )}
-        </p>
-      )}
     </div>
   );
 };
+
+const CONTEXT_WINDOWS = [
+  { size: 1_000_000, limit: 900_000, label: "codexConfig.contextWindow1M" },
+  { size: 500_000, limit: 450_000, label: "codexConfig.contextWindow500K" },
+] as const;
 
 interface CodexConfigSectionProps {
   value: string;
@@ -103,7 +96,6 @@ interface CodexConfigSectionProps {
   providerName?: string;
   showRemoteCompaction?: boolean;
   configError?: string;
-  isProxyTakeover?: boolean;
   /** 行里保存着、但不随切换生效的全局设置（值是可以照抄的 TOML）。 */
   inactiveFields?: ProviderEditorInactiveField[];
 }
@@ -117,7 +109,6 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   providerName,
   showRemoteCompaction = true,
   configError,
-  isProxyTakeover = false,
   inactiveFields = [],
 }) => {
   const { t } = useTranslation();
@@ -175,7 +166,7 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   );
 
   // Parse toggle states from TOML text
-  const toggleStates = useMemo(() => {
+  const { activeWindow, compactLimit } = useMemo(() => {
     const contextWindow = extractCodexTopLevelInt(
       localValue,
       "model_context_window",
@@ -185,8 +176,8 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       "model_auto_compact_token_limit",
     );
     return {
-      contextWindow1M: contextWindow === 1000000,
-      compactLimit: compactLimit ?? 900000,
+      activeWindow: CONTEXT_WINDOWS.find(({ size }) => size === contextWindow),
+      compactLimit,
     };
   }, [localValue]);
 
@@ -194,19 +185,21 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
   const compactTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
   const handleContextWindowToggle = useCallback(
-    (checked: boolean) => {
+    (preset: (typeof CONTEXT_WINDOWS)[number], checked: boolean) => {
+      clearTimeout(compactTimerRef.current);
       let toml = localValueRef.current || "";
       if (checked) {
-        toml = setCodexTopLevelInt(toml, "model_context_window", 1000000);
-        // Auto-set compact limit if not already present
+        toml = setCodexTopLevelInt(toml, "model_context_window", preset.size);
+        // Switch defaults with the window, but keep a custom limit that fits.
         if (
-          extractCodexTopLevelInt(toml, "model_auto_compact_token_limit") ===
-          undefined
+          compactLimit === undefined ||
+          compactLimit === activeWindow?.limit ||
+          compactLimit >= preset.size
         ) {
           toml = setCodexTopLevelInt(
             toml,
             "model_auto_compact_token_limit",
-            900000,
+            preset.limit,
           );
         }
       } else {
@@ -215,7 +208,7 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       }
       handleLocalChange(toml);
     },
-    [handleLocalChange],
+    [activeWindow, compactLimit, handleLocalChange],
   );
 
   const handleCompactLimitChange = useCallback(
@@ -273,29 +266,38 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       <p className="text-xs text-fg-2">
         {t("codexConfig.keyFieldsHint", {
           defaultValue:
-            "地址、Key、模型、推理档位、上下文窗口和兼容开关随供应商切换；其余是 Codex 全局设置，保存后对所有供应商生效。",
+            "地址、Key、模型等随供应商切换；其余是全局设置，保存后对所有供应商生效。",
         })}
       </p>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <label className="inline-flex items-center gap-2 text-sm text-fg-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={toggleStates.contextWindow1M}
-            onChange={(e) => handleContextWindowToggle(e.target.checked)}
-            className="ui-checkbox"
-          />
-          <span>{t("codexConfig.contextWindow1M")}</span>
-        </label>
+        {CONTEXT_WINDOWS.map((preset) => (
+          <label
+            key={preset.size}
+            className="inline-flex items-center gap-2 text-sm text-fg-2 cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              checked={activeWindow === preset}
+              onChange={(e) =>
+                handleContextWindowToggle(preset, e.target.checked)
+              }
+              className="ui-checkbox"
+            />
+            <span>{t(preset.label)}</span>
+          </label>
+        ))}
         <label className="inline-flex items-center gap-2 text-sm text-fg-2">
           <span>{t("codexConfig.autoCompactLimit")}:</span>
           <input
             type="text"
             inputMode="numeric"
             pattern="[0-9]*"
-            key={toggleStates.compactLimit}
-            defaultValue={toggleStates.compactLimit}
-            disabled={!toggleStates.contextWindow1M}
+            key={`${activeWindow?.size}-${compactLimit}`}
+            defaultValue={
+              compactLimit ?? activeWindow?.limit ?? CONTEXT_WINDOWS[0].limit
+            }
+            disabled={!activeWindow}
             onChange={(e) => handleCompactLimitChange(e.target.value)}
             className={cn(fieldClass, "h-7 w-28 px-2")}
           />
@@ -328,16 +330,6 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       />
 
       {configError && <p className="text-xs text-danger-text">{configError}</p>}
-
-      {!configError && (
-        <p className="text-xs text-fg-2">
-          {t(
-            isProxyTakeover
-              ? "codexConfig.configTomlStorageHint"
-              : "codexConfig.configTomlHint",
-          )}
-        </p>
-      )}
     </div>
   );
 };

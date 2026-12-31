@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { HelpTip } from "@/components/ui/help-tip";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { useProxyStack, useSetProxyStackRoleBindings } from "@/lib/query/proxy";
 import {
@@ -158,13 +159,13 @@ export function ClaudeStackSettingsSheet({
         </SheetHeader>
         <SheetBody>
           <div className="flex flex-col gap-4">
-            <div className="space-y-1">
+            <div className="flex items-center gap-1">
               <h3 className="text-body font-semibold text-fg-1">
                 {t("mode.roleBindingsTitle")}
               </h3>
-              <p className="text-caption text-fg-2">
+              <HelpTip title={t("mode.roleBindingsTitle")}>
                 {t("mode.roleBindingsLead")}
-              </p>
+              </HelpTip>
             </div>
             {!stack && !loading && (
               <p className="text-caption text-warning-text">

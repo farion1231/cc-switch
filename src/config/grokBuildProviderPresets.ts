@@ -207,6 +207,18 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    auth: grokAuth(),
+    // Grok-1 分组的 grok-4.7 标了 Responses（layso.ai/api/pricing，2026-12-26）
+    config: grokPresetConfig("LAYSO AI", "https://api.layso.ai/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -222,6 +234,18 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    auth: grokAuth(),
+    // grok-4.7 在模型市场里（wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: grokPresetConfig("WahoAI", "https://www.wahoai.com/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -245,8 +269,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
       "grok-4.7",
     ),
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -493,7 +515,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("CCSub", "https://www.ccsub.net/v1"),
     endpointCandidates: ["https://www.ccsub.net/v1"],
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -620,6 +641,28 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    auth: grokAuth(),
+    // default / Grok 分组都有 grok-4.7（deeprouter.top/api/pricing，2026-12-25）
+    config: grokPresetConfig(
+      "DeepRouter",
+      "https://deeprouter.top/v1",
+      "grok-4.7",
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top/v1",
+      "https://www.deeprouter.top/v1",
+      "https://us.deeprouter.top/v1",
+      "https://www.henapi.top/v1",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {

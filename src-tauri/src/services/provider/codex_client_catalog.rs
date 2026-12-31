@@ -16,6 +16,9 @@
 //! Windows 上没有进程表：守护进程按它自己的 `daemon.pid` 打开进程、比对创建时间来判断；其余
 //! app-server 看不到，改成「变了就提醒」——目录或文件登录和用户上次确认时（[`ACK_FILENAME`]）
 //! 不同就提示可能还在用旧的，用户关掉提示时记下现在这份。`ps` 读不出来时也这样退回。
+//! Codex 目录在 WSL 里时，`daemon.pid` 记的是 Linux 进程，改到那个发行版里用 `ps` 查
+//! （[`read_wsl_daemon_started`]），其余 app-server 仍按「变了就提醒」。那次查询失败或超时不等于
+//! 守护进程没在跑：提示里照样给重启按钮，原因写进日志。
 
 use crate::sync_utils::MutexExt;
 use std::process::Output;
@@ -51,6 +54,12 @@ const MAX_SHUTDOWN_GRACE_SECS: u64 = 300;
 /// 宽限期之外，起新进程、等它就绪的余量（codex-rs 的 `OPERATION_LOCK_TIMEOUT` 也是在宽限期上
 /// 加 75 秒）。
 const RESTART_MARGIN: Duration = Duration::from_secs(75);
+
+/// `ps` 的参数：每行 `pid etime command`。`-ww`：输出不是终端时 Linux 的 procps 也会截断命令行。
+const PS_ARGS: [&str; 3] = ["-ww", "-Ao", "pid=,etime=,command="];
+/// 在 WSL 里跑 `ps` 最多等这么久。切换供应商后界面要等这次查询，超时就按不知道在不在跑处理。
+#[cfg(windows)]
+const WSL_PS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 一代目录：从 `since_ms`（Unix 毫秒）起，新启动的 Codex 读到的目录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +99,8 @@ pub enum RestartOutcome {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct AppServers {
     daemon: Option<u64>,
+    /// 没查成守护进程在不在跑的原因：`daemon` 是空的不代表没在跑。
+    daemon_error: Option<String>,
     others: Vec<u64>,
     /// 没有进程表：`others` 是空的不代表没开着。
     others_unknown: bool,
@@ -109,8 +120,8 @@ pub(crate) struct Env {
     /// `ps -Ao pid=,etime=,command=` 的输出；读不到（或在 Windows 上）是 `None`。
     pub process_table: Box<dyn Fn() -> Option<String> + Send + Sync>,
     /// 没有进程表时，`daemon.pid` 记的守护进程还活着的话它的启动时刻（Unix 毫秒）。只有
-    /// Windows 能这样查，别的平台是 `None`。
-    pub daemon_started: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+    /// Windows 这样查（Codex 目录在 WSL 里时到发行版里查），别的平台是 `None`。没查成是 `Err`。
+    pub daemon_started: Box<dyn Fn() -> Result<Option<u64>, String> + Send + Sync>,
     /// Unix 毫秒。
     pub now_ms: Box<dyn Fn() -> u64 + Send + Sync>,
     /// 执行 `codex app-server daemon restart`，参数是超时。
@@ -122,15 +133,17 @@ impl Env {
         Self {
             process_table: Box::new(read_process_table),
             daemon_started: Box::new(read_daemon_started),
-            now_ms: Box::new(|| {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|elapsed| elapsed.as_millis() as u64)
-                    .unwrap_or_default()
-            }),
+            now_ms: Box::new(unix_now_ms),
             restart: Box::new(run_restart),
         }
     }
+}
+
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
 }
 
 fn env_slot() -> &'static Mutex<Option<Arc<Env>>> {
@@ -155,9 +168,8 @@ pub(crate) fn reset_test_env() {
 
 #[cfg(unix)]
 fn read_process_table() -> Option<String> {
-    // `-ww`：输出不是终端时 Linux 的 procps 也会截断命令行。
     let output = std::process::Command::new("ps")
-        .args(["-ww", "-Ao", "pid=,etime=,command="])
+        .args(PS_ARGS)
         .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
         .output()
@@ -174,11 +186,52 @@ fn read_process_table() -> Option<String> {
     None
 }
 
+/// `daemon.pid` 记的守护进程还在跑的话它的启动时刻：Codex 目录在 WSL 里时到发行版里查。
+#[cfg(windows)]
+fn read_daemon_started() -> Result<Option<u64>, String> {
+    if crate::commands::tool_runs_in_wsl("codex") {
+        return read_wsl_daemon_started();
+    }
+    Ok(read_windows_daemon_started())
+}
+
+/// Codex 目录在 WSL 里：`daemon.pid` 是 Linux 的 pid，到那个发行版里跑 `ps` 查。没有
+/// `daemon.pid` 就不启动 `wsl.exe`；走到这里之前已经从 `\\wsl$` 读过 Codex 的配置，发行版
+/// 本来就被那次读取拉起来了。
+#[cfg(windows)]
+fn read_wsl_daemon_started() -> Result<Option<u64>, String> {
+    let Some(pid) = daemon_pid() else {
+        return Ok(None);
+    };
+    let output = crate::commands::run_in_tool_wsl_distro("codex", &wsl_ps_argv(), WSL_PS_TIMEOUT)?;
+    if !output.status.success() {
+        let stderr = crate::commands::decode_command_output(&output.stderr);
+        return Err(format!("ps {}: {}", output.status, stderr.trim()));
+    }
+    let table = String::from_utf8_lossy(&output.stdout);
+    Ok(daemon_started_in(&table, pid, unix_now_ms()))
+}
+
+/// 在发行版里直接执行的 `ps`（不经过 shell，环境变量用 `env` 设）。
+#[cfg(any(windows, test))]
+fn wsl_ps_argv() -> Vec<&'static str> {
+    let mut argv = vec!["env", "LC_ALL=C", "ps"];
+    argv.extend(PS_ARGS);
+    argv
+}
+
+/// 进程表里 pid 是 `daemon_pid` 的守护进程的启动时刻（Unix 毫秒）。
+#[cfg(any(windows, test))]
+fn daemon_started_in(table: &str, daemon_pid: u32, now_ms: u64) -> Option<u64> {
+    // 其余 app-server 用不上，空的插件目录前缀把它们都排除。
+    classify(table, Some(daemon_pid), "", now_ms).daemon
+}
+
 /// Windows：`daemon.pid` 里记着守护进程的 pid 和创建时间（codex-rs `backend/pid.rs` 的
 /// `processStartTime`，Windows 上是 FILETIME 的十进制）。按 pid 打开进程，还在运行、创建时间
 /// 也对得上（pid 没被别的进程复用）才算它在跑，返回它的启动时刻。
 #[cfg(windows)]
-fn read_daemon_started() -> Option<u64> {
+fn read_windows_daemon_started() -> Option<u64> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -211,8 +264,8 @@ fn read_daemon_started() -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn read_daemon_started() -> Option<u64> {
-    None
+fn read_daemon_started() -> Result<Option<u64>, String> {
+    Ok(None)
 }
 
 /// `daemon.pid` 的 pid 和 `processStartTime`（Windows 上的 FILETIME）。
@@ -238,7 +291,8 @@ fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
 }
 
 fn run_restart(timeout: Duration) -> Result<Output, String> {
-    // 重启的必须是读 CC Switch 写的这份配置的守护进程（配置目录可能被覆盖到别处）。
+    // 重启的必须是读 CC Switch 写的这份配置的守护进程（配置目录可能被覆盖到别处）。目录在
+    // WSL 里时，`CODEX_HOME` 和工作目录由下面的调用换成 Linux 路径。
     let codex_dir = get_codex_config_dir();
     let extra_env = [("CODEX_HOME", codex_dir.to_string_lossy().into_owned())];
     crate::commands::run_detected_tool_command_with_timeout(
@@ -248,6 +302,13 @@ fn run_restart(timeout: Duration) -> Result<Output, String> {
         &extra_env,
         &codex_dir,
     )
+}
+
+/// 最近一次替用户重启成功的是哪一代（[`revision`]）：之后查不成守护进程在不在跑时，不再让用户
+/// 重启同一代。只在这次运行里记。
+fn restarted_revision() -> &'static Mutex<String> {
+    static REVISION: Mutex<String> = Mutex::new(String::new());
+    &REVISION
 }
 
 /// 历史文件的读改写只在一个线程里做（写入和查询会同时记）。
@@ -386,9 +447,38 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
             clients.others = true;
             clients.unverified = true;
             clients.auth |= login_changed;
+            if !clients.daemon {
+                let revision = revision(store);
+                // 没查成时不能当成没在跑：照样给重启按钮，这一代已经替用户重启过的除外。
+                clients.daemon = servers.daemon_error.is_some()
+                    && *restarted_revision().lock_recover() != revision;
+                log_daemon_check(&servers, &revision);
+            }
         }
     }
     stale
+}
+
+/// 看不到进程的平台上出了提示、守护进程却没判成旧的：把依据写进日志。每次回到窗口都会重查，
+/// 目录和登录没换代、结果也和上次一样就不重复写。
+fn log_daemon_check(servers: &AppServers, revision: &str) {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let outcome = match (&servers.daemon_error, servers.daemon) {
+        (Some(_), _) => "unknown",
+        (None, None) => "notRunning",
+        (None, Some(_)) => "current",
+    };
+    let key = format!("{outcome} {revision}");
+    if std::mem::replace(&mut *LAST.lock_recover(), key.clone()) == key {
+        return;
+    }
+    match (&servers.daemon_error, servers.daemon) {
+        (Some(error), _) => log::warn!("查询 Codex 守护进程失败，不知道它在不在跑: {error}"),
+        (None, None) => log::info!("Codex 重启提示不带守护进程：没查到在跑的守护进程"),
+        (None, Some(started)) => log::info!(
+            "Codex 重启提示不带守护进程：它启动于 {started}（Unix 毫秒），读到的应该是现在的登录和模型列表"
+        ),
+    }
 }
 
 /// 看不到进程时，用户上次确认的目录和登录。从没确认过就把现在这份当作确认过的：装好或升级
@@ -484,8 +574,13 @@ fn is_stale(history: &[Generation], current: &str, started_ms: u64) -> bool {
 
 fn probe(env: &Env) -> AppServers {
     let Some(table) = (env.process_table)() else {
+        let (daemon, daemon_error) = match (env.daemon_started)() {
+            Ok(daemon) => (daemon, None),
+            Err(error) => (None, Some(error)),
+        };
         return AppServers {
-            daemon: (env.daemon_started)(),
+            daemon,
+            daemon_error,
             others: Vec::new(),
             others_unknown: true,
         };
@@ -508,8 +603,8 @@ fn daemon_pid() -> Option<u32> {
 }
 
 /// 从进程表里挑出 app-server。守护进程要 pid 和 `daemon.pid` 对得上、命令行还是
-/// `--managed-daemon`（防止 pid 被别的进程复用），别的配置目录的守护进程不算。`plugins_dir`
-/// 下的是 Chrome 插件自带的，没有模型选择器，不算。
+/// `--managed-daemon` 或 `--listen unix://`（防止 pid 被别的进程复用），别的配置目录的守护进程
+/// 不算。`plugins_dir` 下的是 Chrome 插件自带的，没有模型选择器，不算。
 fn classify(table: &str, daemon_pid: Option<u32>, plugins_dir: &str, now_ms: u64) -> AppServers {
     let mut servers = AppServers::default();
     for line in table.lines() {
@@ -521,10 +616,12 @@ fn classify(table: &str, daemon_pid: Option<u32>, plugins_dir: &str, now_ms: u64
         };
         let started = now_ms.saturating_sub(elapsed_secs.saturating_mul(1000));
         match role {
-            Role::Daemon if Some(pid) == daemon_pid => servers.daemon = Some(started),
+            Role::Daemon | Role::UnixSocket if Some(pid) == daemon_pid => {
+                servers.daemon = Some(started)
+            }
             Role::Daemon => {}
-            Role::Other if command.starts_with(plugins_dir) => {}
-            Role::Other => servers.others.push(started),
+            _ if command.starts_with(plugins_dir) => {}
+            Role::UnixSocket | Role::Other => servers.others.push(started),
         }
     }
     servers
@@ -557,17 +654,40 @@ fn parse_etime(value: &str) -> Option<u64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Daemon,
+    /// `--listen unix://`、没带 `--managed-daemon`：Codex 起守护进程前先试一次这个参数，5 秒没
+    /// 返回就不带它启动（codex-rs `backend/pid_start.rs`），所以还要看 pid 才知道是不是守护进程。
+    UnixSocket,
     Other,
 }
 
-/// `…/codex [-c 键=值 …] app-server …` 是 app-server；`app-server daemon …`、`app-server proxy`
+/// `…/codex [全局选项 …] app-server …` 是 app-server；`app-server daemon …`、`app-server proxy`
 /// 是管理守护进程的子命令，不读模型目录。命令行是 `ps` 用空格拼起来的，分不出路径里的空格，
 /// 所以先找可执行文件名 `codex`，再看它后面的参数。
 fn app_server_role(command: &str) -> Option<Role> {
     let mut words = after_codex_executable(command)?.split_whitespace();
     let subcommand = loop {
         match words.next()? {
-            "-c" | "--config" => {
+            // `--` 之后是交互 prompt，不再是子命令。
+            "--" => return None,
+            "-c"
+            | "--config"
+            | "--enable"
+            | "--disable"
+            | "-p"
+            | "--profile"
+            | "-C"
+            | "--cd"
+            | "-m"
+            | "--model"
+            | "-s"
+            | "--sandbox"
+            | "-a"
+            | "--ask-for-approval"
+            | "--add-dir"
+            | "--remote"
+            | "--remote-auth-token-env"
+            | "--local-provider"
+            | "--env" => {
                 words.next()?;
             }
             flag if flag.starts_with('-') => {}
@@ -583,6 +703,8 @@ fn app_server_role(command: &str) -> Option<Role> {
     }
     Some(if rest.contains(&"--managed-daemon") {
         Role::Daemon
+    } else if rest.windows(2).any(|pair| pair == ["--listen", "unix://"]) {
+        Role::UnixSocket
     } else {
         Role::Other
     })
@@ -607,12 +729,16 @@ fn after_codex_executable(command: &str) -> Option<&str> {
 }
 
 /// 用户确认之后重启托管守护进程：Codex 自己的 `codex app-server daemon restart`，先等守护进程
-/// 里在跑的任务收尾（最多一个宽限期），再起新的。守护进程没在跑就什么都不做。
-pub(crate) fn restart_daemon() -> Result<RestartOutcome, String> {
+/// 里在跑的任务收尾（最多一个宽限期），再起新的。守护进程没在跑就什么都不做；没查成在不在跑时
+/// 照样执行，交给 Codex 自己判断。
+pub(crate) fn restart_daemon(store: &DeviceStore) -> Result<RestartOutcome, String> {
     let env = env();
-    if probe(&env).daemon.is_none() {
+    let servers = probe(&env);
+    if servers.daemon.is_none() && servers.daemon_error.is_none() {
         return Ok(RestartOutcome::NotRunning);
     }
+    // 重启要等任务收尾，期间可能又切了号：记的是开始重启时的这一代。
+    let revision = revision(store);
     let output = (env.restart)(restart_timeout())?;
     let stdout = crate::commands::decode_command_output(&output.stdout);
     if !output.status.success() {
@@ -628,6 +754,7 @@ pub(crate) fn restart_daemon() -> Result<RestartOutcome, String> {
             format!("重启 Codex 守护进程失败 (Failed to restart the Codex daemon): {detail}")
         });
     }
+    *restarted_revision().lock_recover() = revision;
     Ok(match lifecycle_status(&stdout).as_deref() {
         Some("notRunning") => RestartOutcome::NotRunning,
         _ => RestartOutcome::Restarted,
@@ -707,7 +834,7 @@ mod tests {
         let now = clock.clone();
         set_test_env(Env {
             process_table: Box::new(move || Some(table.lock().unwrap().clone())),
-            daemon_started: Box::new(|| None),
+            daemon_started: Box::new(|| Ok(None)),
             now_ms: Box::new(move || now.load(Ordering::SeqCst)),
             restart: Box::new(move |_| {
                 restarted.store(true, Ordering::SeqCst);
@@ -719,13 +846,13 @@ mod tests {
     /// 看不到进程表的环境（Windows）：`daemon` 是按 `daemon.pid` 查到的守护进程启动时刻。
     fn fake_env_without_table(
         clock: Arc<AtomicU64>,
-        daemon: Arc<Mutex<Option<u64>>>,
+        daemon: Arc<Mutex<Result<Option<u64>, String>>>,
         restarted: Arc<AtomicBool>,
     ) {
         let now = clock.clone();
         set_test_env(Env {
             process_table: Box::new(|| None),
-            daemon_started: Box::new(move || *daemon.lock().unwrap()),
+            daemon_started: Box::new(move || daemon.lock().unwrap().clone()),
             now_ms: Box::new(move || now.load(Ordering::SeqCst)),
             restart: Box::new(move |_| {
                 restarted.store(true, Ordering::SeqCst);
@@ -832,6 +959,32 @@ mod tests {
             classify(&table, Some(62347), "/Users/me/.codex/plugins/", now).daemon,
             None
         );
+    }
+
+    #[test]
+    fn recognizes_app_server_after_global_value_flag() {
+        for command in [
+            "/usr/bin/codex --enable apps app-server --stdio",
+            "/usr/bin/codex --disable apps app-server --stdio",
+            "/usr/bin/codex -p work app-server --stdio",
+            "/usr/bin/codex --profile work app-server --stdio",
+            "/usr/bin/codex -C /tmp app-server --stdio",
+            "/usr/bin/codex --enable=apps app-server --stdio",
+        ] {
+            assert!(app_server_role(command).is_some(), "{command}");
+        }
+        assert_eq!(
+            app_server_role("/usr/bin/codex app-server --managed-daemon"),
+            Some(Role::Daemon)
+        );
+        // 参数值本身叫 app-server，或者 `--` 之后是 prompt：都不是子命令。
+        for command in [
+            "/usr/bin/codex --enable app-server",
+            "/usr/bin/codex --disable app-server",
+            "/usr/bin/codex -- app-server",
+        ] {
+            assert_eq!(app_server_role(command), None, "{command}");
+        }
     }
 
     #[test]
@@ -1123,7 +1276,7 @@ mod tests {
     #[test]
     #[serial]
     fn restart_skips_when_the_daemon_is_not_running() {
-        let _scope = Scope::new();
+        let scope = Scope::new();
         let restarted = Arc::new(AtomicBool::new(false));
         let table = Arc::new(Mutex::new(String::new()));
         fake_env(
@@ -1131,13 +1284,19 @@ mod tests {
             table.clone(),
             restarted.clone(),
         );
-        assert_eq!(restart_daemon(), Ok(RestartOutcome::NotRunning));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::NotRunning)
+        );
         assert!(!restarted.load(Ordering::SeqCst));
 
         write_daemon_pid(59013);
         *table.lock().unwrap() =
             format!("59013 07:19 {DAEMON} app-server --listen unix:// --managed-daemon");
-        assert_eq!(restart_daemon(), Ok(RestartOutcome::Restarted));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::Restarted)
+        );
         assert!(restarted.load(Ordering::SeqCst));
     }
 
@@ -1147,7 +1306,7 @@ mod tests {
         let scope = Scope::new();
         let store = scope.store();
         let clock = Arc::new(AtomicU64::new(1_000_000));
-        let daemon = Arc::new(Mutex::new(None));
+        let daemon = Arc::new(Mutex::new(Ok(None)));
         fake_env_without_table(clock.clone(), daemon, Arc::new(AtomicBool::new(false)));
         point_at_catalog(Some("a"));
         observe(&store);
@@ -1185,7 +1344,7 @@ mod tests {
         let scope = Scope::new();
         let store = scope.store();
         let clock = Arc::new(AtomicU64::new(1_000_000));
-        let daemon = Arc::new(Mutex::new(None));
+        let daemon = Arc::new(Mutex::new(Ok(None)));
         fake_env_without_table(
             clock.clone(),
             daemon.clone(),
@@ -1195,7 +1354,7 @@ mod tests {
         observe(&store);
         clock.store(1_100_000, Ordering::SeqCst);
         // 守护进程在 a 时启动。
-        *daemon.lock().unwrap() = Some(1_050_000);
+        *daemon.lock().unwrap() = Ok(Some(1_050_000));
         assert_eq!(stale_clients(&store, true), None);
 
         clock.store(1_200_000, Ordering::SeqCst);
@@ -1215,7 +1374,7 @@ mod tests {
             })
         );
         // 守护进程重启之后：读到的是现在这份。
-        *daemon.lock().unwrap() = Some(1_300_000);
+        *daemon.lock().unwrap() = Ok(Some(1_300_000));
         clock.store(1_400_000, Ordering::SeqCst);
         assert_eq!(stale_clients(&store, true), None);
     }
@@ -1228,7 +1387,7 @@ mod tests {
         let clock = Arc::new(AtomicU64::new(1_000_000));
         fake_env_without_table(
             clock.clone(),
-            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(Ok(None))),
             Arc::new(AtomicBool::new(false)),
         );
         point_at_catalog(None);
@@ -1248,21 +1407,93 @@ mod tests {
     #[test]
     #[serial]
     fn without_a_process_table_restart_needs_a_live_daemon() {
-        let _scope = Scope::new();
+        let scope = Scope::new();
         let restarted = Arc::new(AtomicBool::new(false));
-        let daemon = Arc::new(Mutex::new(None));
+        let daemon = Arc::new(Mutex::new(Ok(None)));
         fake_env_without_table(
             Arc::new(AtomicU64::new(1_000_000)),
             daemon.clone(),
             restarted.clone(),
         );
         // `codex app-server daemon restart` 在守护进程没跑时会起一个新的：不调。
-        assert_eq!(restart_daemon(), Ok(RestartOutcome::NotRunning));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::NotRunning)
+        );
         assert!(!restarted.load(Ordering::SeqCst));
 
-        *daemon.lock().unwrap() = Some(900_000);
-        assert_eq!(restart_daemon(), Ok(RestartOutcome::Restarted));
+        *daemon.lock().unwrap() = Ok(Some(900_000));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::Restarted)
+        );
         assert!(restarted.load(Ordering::SeqCst));
+    }
+
+    /// 查询守护进程失败（WSL 里的 `ps` 超时）不等于没在跑：切号后照样给重启按钮，点了也真的
+    /// 重启；没切号、或者用户关掉提示之后不提示。
+    #[test]
+    #[serial]
+    fn a_failed_daemon_query_still_offers_the_restart() {
+        let scope = Scope::new();
+        let store = scope.store();
+        let restarted = Arc::new(AtomicBool::new(false));
+        let timed_out = || Err("Command timed out after 3s".to_string());
+        let daemon = Arc::new(Mutex::new(timed_out()));
+        fake_env_without_table(
+            Arc::new(AtomicU64::new(1_000_000)),
+            daemon.clone(),
+            restarted.clone(),
+        );
+        point_at_catalog(None);
+        write_file_login("a");
+        observe(&store);
+        assert_eq!(stale_clients(&store, true), None);
+
+        write_file_login("b");
+        observe(&store);
+        assert_eq!(stale_clients(&store, true), unverified(true, true));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::Restarted)
+        );
+        assert!(restarted.load(Ordering::SeqCst));
+        // 重启过了、还是查不成：不再让用户重启一遍，桌面版那部分照旧。
+        assert_eq!(stale_clients(&store, true), unverified(false, true));
+
+        write_file_login("c");
+        observe(&store);
+        assert_eq!(stale_clients(&store, true), unverified(true, true));
+        // 点重启时查成了，重启之后又查不成：同样不再给。
+        *daemon.lock().unwrap() = Ok(Some(900_000));
+        assert_eq!(
+            restart_daemon(&scope.store()),
+            Ok(RestartOutcome::Restarted)
+        );
+        *daemon.lock().unwrap() = timed_out();
+        assert_eq!(stale_clients(&store, true), unverified(false, true));
+        acknowledge(&store);
+        assert_eq!(stale_clients(&store, true), None);
+    }
+
+    /// Codex 探测 `--managed-daemon` 超时会不带它启动守护进程：靠 `daemon.pid` 认出来。pid 对不上
+    /// 的算其余 app-server，pid 被别的 app-server 复用也不算守护进程。
+    #[test]
+    fn a_daemon_started_without_the_marker_flag_is_found_by_pid() {
+        let table = format!(
+            "59013 07:19 {DAEMON} app-server --listen unix:// --analytics-default-enabled\n\
+             59014 00:10 /usr/bin/codex app-server"
+        );
+        let now = 10_000_000;
+        let servers = classify(&table, Some(59013), "/plugins/", now);
+        assert_eq!(servers.daemon, Some(now - 439_000));
+        assert_eq!(servers.others, vec![now - 10_000]);
+
+        for pid in [None, Some(59014)] {
+            let servers = classify(&table, pid, "/plugins/", now);
+            assert_eq!(servers.daemon, None);
+            assert_eq!(servers.others.len(), 2);
+        }
     }
 
     #[test]
@@ -1372,6 +1603,40 @@ mod tests {
             revision(&store),
             account_a_again,
             "writing the same login again is not a new generation"
+        );
+    }
+
+    /// Codex 目录在 WSL 里：到发行版里跑的 `ps` 能查到 `daemon.pid` 记的守护进程。
+    #[test]
+    fn finds_the_daemon_in_a_wsl_process_table() {
+        const RELEASE: &str = "/home/me/.codex/packages/app-server-daemon/releases/0.162.0-x86_64-unknown-linux-musl/bin/codex";
+        let table = format!(
+            "      1       03:12 /sbin/init\n    412       02:05 {RELEASE} app-server --managed-daemon\n    980       00:00 ps -ww -Ao pid=,etime=,command=\n"
+        );
+        let now = 1_000_000_000;
+        assert_eq!(daemon_started_in(&table, 412, now), Some(now - 125 * 1000));
+        // 守护进程已经退出，pid 不在了或者被别的进程占用。
+        assert_eq!(daemon_started_in(&table, 413, now), None);
+        assert_eq!(daemon_started_in(&table, 1, now), None);
+    }
+
+    /// `wsl.exe --exec` 直接执行这串参数，在 Unix 上照样跑一遍，能在输出里认出自己。
+    #[cfg(unix)]
+    #[test]
+    fn wsl_ps_argv_lists_processes_without_a_shell() {
+        let argv = wsl_ps_argv();
+        let output = std::process::Command::new(argv[0])
+            .args(&argv[1..])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let table = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            table
+                .lines()
+                .filter_map(split_row)
+                .any(|(pid, _, _)| pid == std::process::id()),
+            "{table}"
         );
     }
 

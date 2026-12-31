@@ -175,6 +175,76 @@ describe("DeepLinkImportDialog", () => {
     },
   );
 
+  // 已经存好、只是切换 / 启用失败：照常刷新和关窗，不让用户重试出重复的一条（#10665）
+  it.each([
+    { resource: "provider", title: "deeplink.importedNotSwitched" },
+    { resource: "prompt", title: "deeplink.promptImportedNotEnabled" },
+  ] as const)(
+    "closes with a warning when a saved $resource could not be activated",
+    async ({ resource, title }) => {
+      const warning = vi.spyOn(toast, "warning");
+      const success = vi.spyOn(toast, "success");
+      const imported = vi.fn();
+      window.addEventListener("prompt-imported", imported);
+      server.use(
+        http.post("http://tauri.local/import_from_deeplink_unified", () =>
+          HttpResponse.json({
+            type: resource,
+            id: "saved",
+            activationError: "settings.json is not valid JSON",
+          }),
+        ),
+      );
+      const client = new QueryClient();
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      render(
+        <QueryClientProvider client={client}>
+          <DeepLinkImportDialog />
+        </QueryClientProvider>,
+      );
+      act(() =>
+        deliverDeepLink({
+          version: "v1",
+          resource,
+          app: "claude",
+          enabled: true,
+          name: "Imported",
+          endpoint: "https://example.com/v1",
+          apiKey: "public-test-key",
+          content: "UnVsZXM=",
+        }),
+      );
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("button", { name: "deeplink.import" }));
+      await waitFor(() =>
+        expect(warning).toHaveBeenCalledWith(
+          title,
+          expect.objectContaining({
+            description: "settings.json is not valid JSON",
+          }),
+        ),
+      );
+      expect(success).not.toHaveBeenCalled();
+      if (resource === "provider") {
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: ["providers", "claude"],
+        });
+      } else {
+        expect(imported).toHaveBeenCalled();
+      }
+      await waitFor(() =>
+        expect(screen.getByTestId("deeplink-dialog")).toHaveAttribute(
+          "data-open",
+          "false",
+        ),
+      );
+      window.removeEventListener("prompt-imported", imported);
+      warning.mockRestore();
+      success.mockRestore();
+    },
+  );
+
   it("names the target app by its display name", async () => {
     render(<DeepLinkImportDialog />, { wrapper: Wrapper });
     act(() =>
@@ -1156,5 +1226,49 @@ it("lists every model an agy link imports with its thinking levels", async () =>
   expect(items.map((item) => item.textContent)).toEqual([
     "gemini-4-neonprovider.form.agy.effortVariants: low / medium / high / xhigh",
     "deepseek-v4provider.form.agy.effortVariants: high",
+  ]);
+});
+
+it("lists every model a codex link imports via modelCatalog", async () => {
+  server.use(
+    http.post(
+      "http://tauri.local/merge_deeplink_config",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          request: Record<string, unknown>;
+        };
+        return HttpResponse.json({ ...body.request, model: "glm-5.3" });
+      },
+    ),
+  );
+  render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+  act(() => {
+    deliverDeepLink({
+      version: "v1",
+      resource: "provider",
+      app: "codex",
+      name: "Codex fixture",
+      endpoint: "https://relay.example/v1",
+      apiKey: "secret-codex-key",
+      config: btoa(
+        JSON.stringify({
+          modelCatalog: {
+            models: [
+              {
+                model: "glm-5.3",
+                displayName: "GLM-5.3",
+                reasoningLevels: ["low", "high"],
+              },
+              { model: "deepseek-v4-pro" },
+            ],
+          },
+        }),
+      ),
+    });
+  });
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "glm-5.3GLM-5.3codexConfig.catalogColumnReasoning: low / high",
+    "deepseek-v4-pro",
   ]);
 });

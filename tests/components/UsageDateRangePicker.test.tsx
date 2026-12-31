@@ -69,7 +69,9 @@ describe("UsageDateRangePicker bounds", () => {
     expect(onApply).toHaveBeenCalledTimes(1);
     const now = new Date();
     expect(onApply.mock.calls[0][0].customEndDate).toBe(
-      toTs(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59)),
+      toTs(
+        new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59),
+      ),
     );
   });
 
@@ -138,7 +140,7 @@ describe("UsageDateRangePicker bounds", () => {
 
     const now = new Date();
     const endOfToday = toTs(
-      new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59),
+      new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59),
     );
     expect(onApply.mock.calls[0][0].customEndDate).toBe(endOfToday);
   });
@@ -218,15 +220,16 @@ describe("UsageDateRangePicker full-day selection", () => {
     fireEvent.click(button!);
   }
 
-  it("uses the full local day when a single calendar date is selected", () => {
+  // 6 月 22 日是模拟的今天，也应包含最后 59 秒。
+  it.each([1, 22])("uses the full local day when selecting June %i", (day) => {
     const onApply = renderOpen({ preset: "1d" });
-    clickJuneDay(1);
+    clickJuneDay(day);
     fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
 
     expect(onApply).toHaveBeenCalledWith({
       preset: "custom",
-      customStartDate: toTs(new Date(2026, 5, 1, 0, 0, 0)),
-      customEndDate: toTs(new Date(2026, 5, 1, 23, 59, 59)),
+      customStartDate: toTs(new Date(2026, 5, day, 0, 0, 0)),
+      customEndDate: toTs(new Date(2026, 5, day, 23, 59, 59)),
       liveEndTime: false,
     });
   });

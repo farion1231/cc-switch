@@ -8,7 +8,10 @@ import {
   xaiAuthStatusQuery,
 } from "@/lib/query/managedAuth";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
+import StepcodeAccountQuotaFooter from "@/components/StepcodeAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
+import { useStepcodeRegionLabel } from "@/lib/query/stepcode";
+import { managedAccountName } from "@/lib/managedAccountName";
 
 function useResolvedAgyAccount(boundAccountId: string | null) {
   const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
@@ -98,7 +101,7 @@ export function CodebuddyOfficialAccountLine({
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
             {t("authCenter.codebuddy.statusLoadFailed", {
-              defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+              defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
             })}
           </span>
         </span>
@@ -144,6 +147,95 @@ export function CodebuddyOfficialQuota({
   return <CodebuddyAccountQuotaFooter accountId={account.id} />;
 }
 
+/** Step Code 官方 Step Plan 卡副标题：绑定账号 + 国内/海外站；缺失或报错时提供重新选择入口。 */
+export function StepcodeOfficialAccountLine({
+  accountId,
+  manualNote,
+  planSuffix,
+}: {
+  accountId: string | null;
+  manualNote?: string;
+  planSuffix: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const regionLabel = useStepcodeRegionLabel();
+  const { data, isSuccess, isError } = useQuery(
+    managedAuthStatusQuery("stepcode_oauth"),
+  );
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+  const region = regionLabel(account?.github_domain || account?.account_kind);
+
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
+      {account ? (
+        <>
+          <span
+            className="min-w-0 truncate"
+            title={manualNote ?? account.login}
+          >
+            {manualNote ?? [account.login, region].filter(Boolean).join(" · ")}
+          </span>
+          {planSuffix}
+          {account.requires_reauth && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-warning-text">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {t("authCenter.needsReauth")}
+            </span>
+          )}
+        </>
+      ) : isError ? (
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {t("authCenter.stepcode.statusLoadFailed")}
+          </span>
+        </span>
+      ) : isSuccess || !accountId ? (
+        <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {accountId
+              ? t("stepcode.official.accountDeleted")
+              : t("stepcode.official.unbound")}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 truncate">
+          {t("stepcode.official.statusLoading")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Step Code 官方 Step Plan 卡右侧额度列，与副标题及授权中心共用 React Query 缓存。 */
+export function StepcodeOfficialQuota({
+  accountId,
+  isCurrent = false,
+}: {
+  accountId: string | null;
+  isCurrent?: boolean;
+}) {
+  const { data } = useQuery(managedAuthStatusQuery("stepcode_oauth"));
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
+
+  if (!account || account.requires_reauth) {
+    return null;
+  }
+
+  return (
+    <StepcodeAccountQuotaFooter
+      accountId={account.id}
+      inline={true}
+      isCurrent={isCurrent}
+    />
+  );
+}
+
 /** 绑定托管 Codex OAuth 账号的卡片副标题。 */
 export function CodexOauthAccountLine({
   provider,
@@ -179,14 +271,15 @@ export function CodexOauthAccountLine({
         <>
           <span
             className="min-w-0 truncate"
-            title={manualNote ?? account.login}
+            title={manualNote ?? managedAccountName(account)}
           >
             {manualNote ??
               (providerNameIncludesAccountLogin
-                ? t("codex.openAiAccount", {
+                ? account.workspace_name ||
+                  t("codex.openAiAccount", {
                     defaultValue: "OpenAI 账号",
                   })
-                : account.login)}
+                : managedAccountName(account))}
           </span>
           {planSuffix}
           {account.reauth_required && (

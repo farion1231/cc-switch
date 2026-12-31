@@ -180,15 +180,17 @@ CC Switch 内置图标里没有你的品牌时，用 `iconUrl` 给一个图片�
 
 </details>
 
-### Codex：附带 config.toml
+### Codex：附带 config.toml 与模型列表
 
 <details>
-<summary>只有要带 <code>wire_api</code>、请求头、推理强度等额外设置时才需要，展开看收哪些键、拒绝哪些写法</summary>
+<summary>需要导入模型列表（<code>modelCatalog</code>），或带 <code>wire_api</code>、请求头、推理强度等额外设置时展开</summary>
 
 两种写法：
 
-- `configFormat=json`，内容是 `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml 原文>"}`；
+- `configFormat=json`（默认），内容是 `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml 原文>", "modelCatalog": {"models": [...]}}`（三项都可按需只写其中一部分，地址和 Key 已在 URL 参数里时只写 `{"modelCatalog": {"models": [...]}}` 即可）；
 - `configFormat=toml`，内容直接是 `config.toml` 原文。
+
+用 JSON 写法时，`modelCatalog.models` 会导入到供应商卡片的「模型列表」，切换后生成 `cc-switch-model-catalog.json` 供 Codex `/model` 和桌面端选择器使用。每项支持 `model`（必填）、`displayName`、`contextWindow`、`inputModalities`（`text` / `image` / `audio`）、`supportsParallelToolCalls`、`reasoningLevels` 和 `defaultReasoningLevel`；`baseInstructions` 这类系统提示词字段不从链接导入。默认模型优先取 URL 的 `model`，其次 `config.toml` 的顶层 `model`，再其次列表第一项，并在列表中排到第一行；确认框会完整列出将导入的模型。
 
 CC Switch 不会把整份文件照搬进用户的 `~/.codex/config.toml`，只收属于这个供应商的部分：
 
@@ -676,6 +678,6 @@ app.post("/api/ccswitch-link", requireLogin, (req, res) => {
 | `iconUrl` | 下载并作为卡片图标 | 忽略，显示 `icon` 或名称首字母 |
 | 「导入后立即切换 / 启用」 | 确认框里的开关，`enabled` 是初始值 | 直接按链接的 `enabled` 执行；OpenCode / OpenClaw / Hermes 总是写进应用配置 |
 
-后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，CodeBuddy 从 v4.0.41 起，Qoder 从 v4.0.48 起。
+后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，WorkBuddy Code 从 v4.0.41 起，Qoder 从 v4.0.48 起。
 
 想让各个版本表现一致：用量查询显式写 `usageEnabled=true`；Codex / Grok Build 的关键信息（地址、Key、模型）同时写进 URL 参数，不要只放在 `config` 里。你的接口不是应用的默认格式时，旧版本导入的卡片格式会不对，可以在按钮旁提示用户升级 CC Switch。

@@ -246,6 +246,8 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // 传 effort 时的行为。均关不掉思考无 none
     ["Kimi", "kimi-k3.1-pro", ["low", "high", "max"]],
     ["Kimi", "kimi-k3.1-pro-highspeed", ["low", "high", "max"]],
+    // K3.2 Flash 在开放平台收五档，在 Kimi Code 套餐里只有三档
+    ["Kimi", "kimi-k3.2-flash", ["low", "medium", "high", "xhigh", "max"]],
     ["Kimi", "kimi-k3", ["low", "high", "max"]],
     // Kimi Code 端点（原生 Responses 直连）：k3.1-pro 两款官方 models.json 明写
     // default_reasoning_level "high"，与 native 模板回落值相同——照抄官方目录
@@ -255,6 +257,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["Kimi For Coding", "kimi-for-coding-highspeed", ["high"]],
     ["Kimi For Coding", "k3.1-pro", ["low", "high", "max"], "high"],
     ["Kimi For Coding", "k3.1-pro-highspeed", ["low", "high", "max"], "high"],
+    ["Kimi For Coding", "k3.2-flash", ["low", "high", "max"], "high"],
     // OpenCode Go（Zen 网关）：opencode 客户端 variants() 严格按各模型在
     // models.dev 的 reasoning_options 声明发 reasoning_effort（provider/
     // transform.ts）——GLM5.3 两款有 low/high/max，Kimi K3.1 Pro 仅 max。

@@ -1,5 +1,7 @@
+#[cfg(target_os = "linux")]
+use super::process::args_start_helper;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use super::process::{env_selects_node_mode, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
+use super::process::{env_selects_node_mode, graceful_stop_timeout, ProcessTracker};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::app_config::AppType;
 #[cfg(target_os = "macos")]
@@ -75,6 +77,9 @@ pub(super) fn find_target(app: &AppType, home: &Path, _discovery: &Discovery) ->
         AppType::Agy => {
             crate::agy_config::desktop_launch_target().filter(|path| is_macos_bundle(path))
         }
+        AppType::GrokBuild => {
+            crate::grok_desktop::desktop_launch_target().filter(|path| is_macos_bundle(path))
+        }
         _ => None,
     }
 }
@@ -119,10 +124,11 @@ pub(super) fn stop(target: &Path, app: &AppType, label: &str) -> Result<(), Stri
         .stderr(Stdio::null())
         .status();
 
-    tracker.wait_for_exit(&mut remaining, GRACEFUL_STOP_TIMEOUT)?;
+    tracker.wait_for_exit(&mut remaining, graceful_stop_timeout(app))?;
     if remaining.is_empty() {
         return Ok(());
     }
+    tracker.ensure_can_terminate(app, &remaining, label)?;
 
     for &pid in &remaining {
         if tracker.matches_pid(pid) {
@@ -237,19 +243,28 @@ impl ProcessTracker for MacOsProcessTracker {
     }
 
     fn matches_pid(&mut self, pid: u32) -> bool {
-        let Ok(output) = Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "comm="])
-            .stdin(Stdio::null())
-            .output()
-        else {
-            return false;
-        };
-        if !output.status.success() {
-            return false;
-        }
-        let comm = String::from_utf8_lossy(&output.stdout);
-        self.matches_command(comm.trim()) && !macos_runs_as_node(pid)
+        macos_process_image(pid).is_some_and(|comm| self.matches_command(&comm))
+            && !macos_runs_as_node(pid)
     }
+
+    fn is_main_process(&mut self, pid: u32) -> bool {
+        macos_process_image(pid)
+            .is_some_and(|comm| macos_is_main_image(&comm, &self.bundle_prefixes))
+    }
+}
+
+/// Path of the image a process runs, `None` once it is gone.
+#[cfg(target_os = "macos")]
+fn macos_process_image(pid: u32) -> Option<String> {
+    let output = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Arguments and environment of one process (`KERN_PROCARGS2`), separated by NUL bytes.
@@ -302,8 +317,31 @@ fn macos_comm_matches_bundle_prefixes(comm: &str, bundle_prefixes: &[PathBuf]) -
         .any(|prefix| path.starts_with(prefix))
 }
 
+/// Helpers run from their own bundles below `Contents/Frameworks`.
+#[cfg(any(target_os = "macos", test))]
+fn macos_is_main_image(comm: &str, bundle_prefixes: &[PathBuf]) -> bool {
+    bundle_prefixes
+        .iter()
+        .any(|prefix| prefix.ends_with("Contents/MacOS") && Path::new(comm).starts_with(prefix))
+}
+
+#[cfg(target_os = "linux")]
+fn grokbuild_target(launcher: PathBuf) -> Option<Target> {
+    if !linux_executable(&launcher) {
+        return None;
+    }
+    let executable = std::fs::canonicalize(&launcher).ok()?;
+    Some(LinuxTarget {
+        launcher,
+        executable,
+    })
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
+    if *app == AppType::GrokBuild {
+        return grokbuild_target(target.launcher.clone()).as_ref() == Some(target);
+    }
     if *app == AppType::Agy
         && target
             .executable
@@ -323,6 +361,9 @@ pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> 
                 return Some(resolved);
             }
         }
+    }
+    if *app == AppType::GrokBuild {
+        return crate::grok_desktop::desktop_launch_target().and_then(grokbuild_target);
     }
     let packages: &[&str] = match app {
         AppType::Codex => &[
@@ -371,14 +412,19 @@ pub(super) fn stop(target: &Target, app: &AppType, label: &str) -> Result<(), St
     }
 
     for &pid in &remaining {
+        // An editor has to close its own windows: ending a helper first can lose unsaved work.
+        if *app == AppType::GrokBuild && !tracker.is_main_process(pid) {
+            continue;
+        }
         if tracker.matches_pid(pid) {
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
         }
     }
-    tracker.wait_for_exit(&mut remaining, GRACEFUL_STOP_TIMEOUT)?;
+    tracker.wait_for_exit(&mut remaining, graceful_stop_timeout(app))?;
     if remaining.is_empty() {
         return Ok(());
     }
+    tracker.ensure_can_terminate(app, &remaining, label)?;
 
     for &pid in &remaining {
         if tracker.matches_pid(pid) {
@@ -524,6 +570,11 @@ impl ProcessTracker for LinuxProcessTracker {
 
     fn matches_pid(&mut self, pid: u32) -> bool {
         self.matches_proc_dir(&PathBuf::from(format!("/proc/{pid}")))
+    }
+
+    fn is_main_process(&mut self, pid: u32) -> bool {
+        std::fs::read(format!("/proc/{pid}/cmdline"))
+            .is_ok_and(|cmdline| !args_start_helper(cmdline.split(|&byte| byte == 0)))
     }
 }
 
@@ -963,6 +1014,14 @@ mod tests {
         ));
         assert!(!macos_comm_matches_bundle_prefixes(
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            &codex_prefixes
+        ));
+        assert!(macos_is_main_image(
+            "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+            &codex_prefixes
+        ));
+        assert!(!macos_is_main_image(
+            "/Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Helper.app/Contents/MacOS/ChatGPT Helper",
             &codex_prefixes
         ));
         assert_eq!(

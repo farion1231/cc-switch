@@ -592,6 +592,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["agy-desktop-status"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("grokConfigDir")) {
+          invalidate(["grokbuild-desktop-status"]);
+        }
         if (dirChanged("copilotConfigDir")) {
           invalidate(["providers", "copilot"]);
           invalidate(["copilot", "cli-signed-in-account"]);
@@ -618,6 +621,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "qoder"]);
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("stepcodeConfigDir")) {
+          invalidations.push(
+            invalidatePiDirectoryCaches(queryClient, "stepcode"),
+          );
+          invalidate(["managed-auth-status", "stepcode_oauth"]);
+          invalidate(["stepcodeAccountLive"]);
+          invalidate(["config-status", "stepcode"]);
+          invalidate(promptKeys.all);
         }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);

@@ -123,6 +123,45 @@ describe("tool detection recovery", () => {
     expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 2);
   });
 
+  it("rechecks an inaccessible installation report when the version probe recovers", async () => {
+    const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+    api.listToolInstallations.mockResolvedValue([
+      { tool: "grok", installs: [], error },
+    ]);
+    const view = await mountTools();
+    expect(view.result.current.overviews?.grok?.error).toBe(error);
+    api.listToolInstallations.mockResolvedValue([
+      { tool: "grok", installs: [], error: null },
+    ]);
+    api.getToolVersions.mockImplementation(async (names: string[]) =>
+      names.map((name) => version(name)),
+    );
+    await advance(2_000);
+    expect(view.result.current.toolVersionByName.get("grok")?.version).toBe(
+      "1.0.0",
+    );
+    expect(view.result.current.overviews?.grok?.error).toBeNull();
+    expect(api.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
+  });
+
+  it("rechecks failed installation scans on remount even with a healthy cached version", async () => {
+    api.getToolVersions.mockImplementation(async (names: string[]) =>
+      names.map((name) => version(name)),
+    );
+    api.listToolInstallations.mockResolvedValue([
+      { tool: "grok", installs: [], error: "os error 448" },
+    ]);
+    const first = await mountTools();
+    first.unmount();
+    api.listToolInstallations
+      .mockClear()
+      .mockResolvedValue([{ tool: "grok", installs: [], error: null }]);
+    const second = await mountTools();
+    expect(api.listToolInstallations).toHaveBeenCalledTimes(1);
+    expect(api.listToolInstallations).toHaveBeenCalledWith(["grok"]);
+    expect(second.result.current.overviews?.grok?.error).toBeNull();
+  });
+
   it("cleans up its retry and focus listeners when the page unmounts", async () => {
     const view = await mountTools();
     view.unmount();
@@ -341,6 +380,26 @@ describe("tool detection recovery", () => {
     await act(async () => view.result.current.handleDiagnoseAll());
     await act(async () => slowRecovery.resolve([installationReport()]));
     expect(view.result.current.installReports?.grok).toEqual(freshDiagnostic);
+  });
+
+  it("keeps the last conflict until a successful diagnosis clears it", async () => {
+    const view = await mountTools();
+    const conflict = installationReport({ is_conflict: true });
+    api.probeToolInstallations.mockResolvedValueOnce([conflict]);
+    await act(async () => view.result.current.handleDiagnoseAll());
+
+    api.probeToolInstallations.mockImplementation(async (names: string[]) => {
+      if (names.includes("grok")) throw new Error("os error 448");
+      return names.map((tool) => installationReport({ tool, installs: [] }));
+    });
+    await act(async () => view.result.current.handleDiagnoseAll());
+    expect(view.result.current.toolDiagnostics.grok).toEqual(conflict.installs);
+    expect(view.result.current.installReports?.grok).toEqual(conflict);
+
+    api.probeToolInstallations.mockResolvedValueOnce([installationReport()]);
+    await act(async () => view.result.current.handleDiagnoseAll());
+    expect(view.result.current.toolDiagnostics.grok).toBeUndefined();
+    expect(view.result.current.installReports?.grok?.is_conflict).toBe(false);
   });
 
   it("retains an initial scan when automatic retry or a newer diagnostic fails", async () => {

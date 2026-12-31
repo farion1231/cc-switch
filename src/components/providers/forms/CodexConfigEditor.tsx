@@ -12,6 +12,8 @@ interface CodexConfigEditorProps {
 
   showRemoteCompaction?: boolean;
 
+  isOfficial?: boolean;
+
   isProxyTakeover?: boolean;
 
   onAuthChange: (value: string) => void;
@@ -33,6 +35,7 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
   configValue,
   providerName,
   showRemoteCompaction,
+  isOfficial = false,
   isProxyTakeover = false,
   onAuthChange,
   onConfigChange,
@@ -59,17 +62,18 @@ const CodexConfigEditor: React.FC<CodexConfigEditorProps> = ({
         onChange={onAuthChange}
         onBlur={onAuthBlur}
         error={authError}
-        isProxyTakeover={isProxyTakeover}
       />
 
       {/* Config TOML Section */}
+      {isOfficial && (
+        <p className="text-xs text-fg-2">{t("codexConfig.managedRouteHint")}</p>
+      )}
       <CodexConfigSection
         value={configValue}
         onChange={onConfigChange}
         providerName={providerName}
         showRemoteCompaction={showRemoteCompaction}
         configError={configError}
-        isProxyTakeover={isProxyTakeover}
         inactiveFields={inactiveFields}
       />
     </div>

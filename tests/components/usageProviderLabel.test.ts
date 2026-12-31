@@ -17,6 +17,9 @@ describe("getUsageProviderLabel", () => {
       shortLabel: "usage.sessionProvider.short",
       hint: "usage.sessionProvider.hint",
     });
+    expect(getUsageProviderLabel("CodeBuddy (Session)", t).label).toBe(
+      "usage.sessionProvider.label:WorkBuddy Code",
+    );
     expect(getUsageProviderLabel("Gemini (Session)", t).label).toBe(
       "usage.sessionProvider.label:Gemini CLI",
     );

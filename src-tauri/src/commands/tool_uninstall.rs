@@ -29,7 +29,7 @@ pub(super) fn candidates(
         }]);
     }
     let _ = pref;
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     if installs.is_empty() {
         return Err(format!(
             "Cannot identify the installation of {} to uninstall. Check installations and try again.",
@@ -170,7 +170,7 @@ pub(super) fn uninstall(
     }
     let _ = pref;
     // Re-derive the plan for the installation the user picked, not whichever is the default now.
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let inst = installs
         .iter()
         .find(|inst| inst.path == confirmed.path)
@@ -470,8 +470,43 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
         }
         // Official install.sh (`~/.local/bin`) / install.ps1 (`%LOCALAPPDATA%\omp`) targets.
         "omp" => normalized.ends_with("/.local/bin/omp") || normalized.ends_with("/omp/omp.exe"),
+        // Official install.sh / install.ps1 targets (`~/.stepcode/bin/step[.exe]` or a verified
+        // Step Code binary under `STEP_INSTALL_DIR`).
+        // Remove only the binary so `~/.stepcode/` configs, credentials, and sessions stay intact.
+        "step" => known_step_native_install(inst, std::env::var_os("STEP_INSTALL_DIR").as_deref()),
         _ => false,
     }
+}
+
+fn known_step_native_install(
+    inst: &ToolInstallation,
+    step_install_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    let is_step_name = inst
+        .real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("step") || n.eq_ignore_ascii_case("step.exe"));
+    // Enumeration checks Step Code's help on both preview and confirmation.
+    if !is_step_name || !inst.runnable || inst.version.as_deref().and_then(parse_semver).is_none() {
+        return false;
+    }
+    let norm = inst
+        .real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if norm.ends_with("/.stepcode/bin/step") || norm.ends_with("/.stepcode/bin/step.exe") {
+        return true;
+    }
+    let Some(raw_dir) = step_install_dir.filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let dir_real = std::fs::canonicalize(raw_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
+    let Some(parent) = inst.real.parent() else {
+        return false;
+    };
+    std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) == dir_real
 }
 
 const GROK_PLATFORMS: [&str; 6] = [
@@ -483,11 +518,16 @@ const GROK_PLATFORMS: [&str; 6] = [
     "windows-x86_64.exe",
 ];
 
-/// Names the official Grok installer writes: `bin/grok`, `bin/grok-<version>` (0.2.112+),
-/// `downloads/grok-<platform>` and `downloads/grok-<version>-<platform>`.
+/// Names the official Grok installer writes: legacy `bin/grok`, `bin/grok-<version>` (0.2.112+),
+/// `downloads/grok-<platform>`, `downloads/grok-<version>-<platform>`, and unified versioned
+/// downloads `downloads/agent-host-<version>-<platform>[.exe]`. Bare `agent-host`, `agent`, and
+/// `gork` files in `bin/` are only accepted after ownership verification in `grok_installer_files`.
 fn is_grok_binary_name(dir: &str, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let Some(rest) = name.strip_prefix("grok-") else {
+    let Some(rest) = name
+        .strip_prefix("grok-")
+        .or_else(|| name.strip_prefix("agent-host-"))
+    else {
         return dir == "bin" && matches!(name.as_str(), "grok" | "grok.exe");
     };
     match dir {
@@ -501,6 +541,69 @@ fn is_grok_binary_name(dir: &str, name: &str) -> bool {
         }),
         _ => false,
     }
+}
+
+pub(super) fn files_have_identical_bytes(left: &Path, right: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(left_meta), Ok(right_meta)) = (std::fs::metadata(left), std::fs::metadata(right))
+    else {
+        return false;
+    };
+    if !left_meta.is_file() || !right_meta.is_file() || left_meta.len() != right_meta.len() {
+        return false;
+    }
+    let (Ok(mut left_file), Ok(mut right_file)) =
+        (std::fs::File::open(left), std::fs::File::open(right))
+    else {
+        return false;
+    };
+    let mut left_buf = [0u8; 8192];
+    let mut right_buf = [0u8; 8192];
+    loop {
+        let n = match left_file.read(&mut left_buf) {
+            Ok(0) => return matches!(right_file.read(&mut right_buf), Ok(0)),
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if right_file.read_exact(&mut right_buf[..n]).is_err() || left_buf[..n] != right_buf[..n] {
+            return false;
+        }
+    }
+}
+
+fn grok_stamp_matches(stamp: &serde_json::Value, len: u64, secs: u64, nanos: u32) -> bool {
+    stamp.get("len").and_then(|v| v.as_u64()) == Some(len)
+        && stamp.get("modified").is_some_and(|m| {
+            m.get("secs_since_epoch").and_then(|v| v.as_u64()) == Some(secs)
+                && m.get("nanos_since_epoch").and_then(|v| v.as_u64()) == Some(u64::from(nanos))
+        })
+}
+
+fn grok_channel_switch_owns_source(root: &Path, candidate: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(candidate) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(root.join("channel-switch.json")) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    if record.get("binary").and_then(|v| v.as_str()) != Some("agent-host") {
+        return false;
+    }
+    record
+        .get("copied")
+        .and_then(|c| c.get("source"))
+        .is_some_and(|source| {
+            grok_stamp_matches(source, meta.len(), dur.as_secs(), dur.subsec_nanos())
+        })
 }
 
 fn is_grok_version(version: &str) -> bool {
@@ -524,7 +627,9 @@ fn grok_native_root(real: &Path) -> Option<PathBuf> {
 /// them. Removing only the current binary would leave the others and a working `agent`.
 fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
     let mut launchers = Vec::new();
+    let mut bin_symlinks = Vec::new();
     let mut binaries = Vec::new();
+    let mut alias_files = Vec::new();
     for kind in ["bin", "downloads"] {
         let Ok(entries) = std::fs::read_dir(root.join(kind)) else {
             continue;
@@ -536,20 +641,90 @@ fn grok_installer_files(root: &Path) -> Vec<PathBuf> {
             };
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if metadata.file_type().is_symlink() {
-                // Only installer launchers that still point at one of its binaries.
-                let launcher = kind == "bin"
-                    && matches!(name.as_str(), "grok" | "grok.exe" | "agent" | "agent.exe");
-                if launcher
-                    && std::fs::canonicalize(&path)
-                        .is_ok_and(|target| grok_native_root(&target).as_deref() == Some(root))
+                if kind == "bin"
+                    && matches!(
+                        name.as_str(),
+                        "grok"
+                            | "grok.exe"
+                            | "agent"
+                            | "agent.exe"
+                            | "gork"
+                            | "gork.exe"
+                            | "agent-host"
+                            | "agent-host.exe"
+                    )
                 {
-                    launchers.push(path);
+                    bin_symlinks.push(path);
                 }
-            } else if metadata.is_file()
-                && is_grok_binary_name(kind, &name)
-                && is_native_executable(&path)
+            } else if metadata.is_file() && is_native_executable(&path) {
+                if is_grok_binary_name(kind, &name) {
+                    binaries.push(path);
+                } else if kind == "bin"
+                    && matches!(
+                        name.as_str(),
+                        "agent-host"
+                            | "agent-host.exe"
+                            | "agent"
+                            | "agent.exe"
+                            | "gork"
+                            | "gork.exe"
+                    )
+                {
+                    alias_files.push((name, path));
+                }
+            }
+        }
+    }
+    // Verify unified `agent-host` source copies first via channel-switch.json or download bytes.
+    let mut remaining_aliases = Vec::new();
+    for (name, path) in alias_files {
+        if matches!(name.as_str(), "agent-host" | "agent-host.exe") {
+            if grok_channel_switch_owns_source(root, &path)
+                || binaries
+                    .iter()
+                    .any(|binary| files_have_identical_bytes(&path, binary))
             {
                 binaries.push(path);
+            }
+        } else {
+            remaining_aliases.push(path);
+        }
+    }
+    // Regular-file `agent` / `gork` aliases are only included when identical to a verified binary.
+    for path in remaining_aliases {
+        if binaries
+            .iter()
+            .any(|binary| files_have_identical_bytes(&path, binary))
+        {
+            binaries.push(path);
+        }
+    }
+    for path in bin_symlinks {
+        if std::fs::canonicalize(&path).is_ok_and(|target| {
+            grok_native_root(&target).as_deref() == Some(root) || binaries.contains(&target)
+        }) {
+            launchers.push(path);
+        }
+    }
+    if let Some(local_bin) = root.parent().map(|home| home.join(".local").join("bin")) {
+        if let Ok(entries) = std::fs::read_dir(local_bin) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if !metadata.file_type().is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "grok" | "agent" | "gork" | "agent-host" | "cursor-agent"
+                ) && std::fs::canonicalize(&path).is_ok_and(|target| {
+                    grok_native_root(&target).as_deref() == Some(root) || binaries.contains(&target)
+                }) {
+                    launchers.push(path);
+                }
             }
         }
     }
@@ -2184,6 +2359,156 @@ mod tests {
         }
         assert!(std::fs::symlink_metadata(&foreign_agent).is_ok());
     }
+
+    #[test]
+    fn grok_unified_native_removal_recognizes_agent_host_layout() {
+        assert!(is_grok_binary_name(
+            "downloads",
+            "agent-host-2.0.31-windows-x86_64.exe"
+        ));
+        assert!(is_grok_binary_name(
+            "downloads",
+            "agent-host-2.0.31-macos-aarch64"
+        ));
+        assert!(is_grok_binary_name("bin", "grok"));
+        assert!(is_grok_binary_name("bin", "grok.exe"));
+        for bare_alias in [
+            "agent-host",
+            "agent-host.exe",
+            "agent",
+            "agent.exe",
+            "gork",
+            "gork.exe",
+        ] {
+            assert!(!is_grok_binary_name("bin", bare_alias), "{bare_alias}");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let root = home.join(".grok");
+        let bin = root.join("bin");
+        let downloads = root.join("downloads");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let unified_bytes = b"MZ\x90\x00unified-2.0.31";
+        let dl = downloads.join("agent-host-2.0.31-windows-x86_64.exe");
+        let agent_host = bin.join("agent-host.exe");
+        let grok = bin.join("grok.exe");
+        let agent = bin.join("agent.exe");
+        let gork = bin.join("gork.exe");
+        for path in [&dl, &agent_host, &grok, &agent] {
+            std::fs::write(path, unified_bytes).unwrap();
+        }
+        std::fs::write(&gork, b"MZ\x90\x00foreign-gork").unwrap();
+        assert_eq!(grok_native_root(&dl).as_deref(), Some(root.as_path()));
+        let inst = ToolInstallation {
+            path: grok.to_string_lossy().into_owned(),
+            ..installation(&dl)
+        };
+        assert!(known_native_install("grok", &inst));
+        let files = grok_installer_files(&root);
+        for expected in [&dl, &agent_host, &grok, &agent] {
+            assert!(files.contains(expected), "{}", expected.display());
+        }
+        assert!(!files.contains(&gork));
+
+        // Once gork.exe matches the verified unified binary, it is included in cleanup.
+        std::fs::write(&gork, unified_bytes).unwrap();
+        assert!(grok_installer_files(&root).contains(&gork));
+
+        // Legacy grok.exe coexisting with unrelated same-named executables only deletes grok.exe.
+        let legacy_temp = tempfile::tempdir().unwrap();
+        let legacy_root = std::fs::canonicalize(legacy_temp.path())
+            .unwrap()
+            .join(".grok");
+        let legacy_bin = legacy_root.join("bin");
+        std::fs::create_dir_all(&legacy_bin).unwrap();
+        let legacy_grok = legacy_bin.join("grok.exe");
+        let foreign_gork = legacy_bin.join("gork.exe");
+        let foreign_agent = legacy_bin.join("agent");
+        let foreign_host = legacy_bin.join("agent-host.exe");
+        std::fs::write(&legacy_grok, b"MZ\x90\x00legacy-1.0").unwrap();
+        std::fs::write(&foreign_gork, b"MZ\x90\x00other-gork").unwrap();
+        std::fs::write(&foreign_agent, b"\x7fELFother-agent").unwrap();
+        std::fs::write(&foreign_host, b"MZ\x90\x00other-host").unwrap();
+        let legacy_inst = installation(&legacy_grok);
+        let (_plan, removals) = plan_and_removals("grok", &legacy_inst).unwrap();
+        assert_eq!(removals, vec![legacy_grok.clone()]);
+        remove_native_files(&legacy_inst, &removals).unwrap();
+        assert!(!legacy_grok.exists());
+        for kept in [&foreign_gork, &foreign_agent, &foreign_host] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+
+        // channel-switch.json source stamp verifies agent-host.exe even without downloads/.
+        let stamp_meta = std::fs::metadata(&foreign_host).unwrap();
+        let stamp_dur = stamp_meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        std::fs::write(
+            legacy_root.join("channel-switch.json"),
+            serde_json::json!({
+                "binary": "agent-host",
+                "copied": {
+                    "source": {
+                        "len": stamp_meta.len(),
+                        "modified": {
+                            "secs_since_epoch": stamp_dur.as_secs(),
+                            "nanos_since_epoch": stamp_dur.subsec_nanos()
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let stamped_files = grok_installer_files(&legacy_root);
+        assert!(stamped_files.contains(&foreign_host));
+        assert!(!stamped_files.contains(&foreign_gork));
+        assert!(!stamped_files.contains(&foreign_agent));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            std::fs::write(
+                downloads.join("agent-host-2.0.31-macos-aarch64"),
+                [0xcf, 0xfa, 0xed, 0xfe],
+            )
+            .unwrap();
+            symlink(
+                "../downloads/agent-host-2.0.31-macos-aarch64",
+                bin.join("agent-host"),
+            )
+            .unwrap();
+            for name in ["grok", "agent", "gork"] {
+                symlink("agent-host", bin.join(name)).unwrap();
+            }
+            let local_bin = home.join(".local").join("bin");
+            std::fs::create_dir_all(&local_bin).unwrap();
+            for name in ["grok", "agent", "gork", "agent-host"] {
+                symlink(bin.join(name), local_bin.join(name)).unwrap();
+            }
+            symlink("agent-host", local_bin.join("cursor-agent")).unwrap();
+            let foreign = home.join("other").join("cursor-agent");
+            std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+            std::fs::write(&foreign, [0x7f, b'E', b'L', b'F']).unwrap();
+            let foreign_link = local_bin.join("cursor-agent-other");
+            symlink(&foreign, &foreign_link).unwrap();
+
+            let unix_files = grok_installer_files(&root);
+            for name in ["grok", "agent", "gork", "agent-host", "cursor-agent"] {
+                assert!(unix_files.contains(&local_bin.join(name)), "{name}");
+            }
+            assert!(!unix_files.contains(&foreign_link));
+            std::fs::remove_file(local_bin.join("cursor-agent")).unwrap();
+            symlink(&foreign, local_bin.join("cursor-agent")).unwrap();
+            let unix_files_with_foreign = grok_installer_files(&root);
+            assert!(!unix_files_with_foreign.contains(&local_bin.join("cursor-agent")));
+        }
+    }
     #[test]
     fn qoder_native_uninstall_removes_only_its_edition_binaries() {
         let directory = tempfile::tempdir().unwrap();
@@ -2549,5 +2874,103 @@ mod tests {
             "{}",
             scoop_plan.command
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn step_native_uninstall_default_and_custom_dir_removes_only_binary() {
+        struct SavedEnv(Option<std::ffi::OsString>);
+        impl Drop for SavedEnv {
+            fn drop(&mut self) {
+                if let Some(v) = &self.0 {
+                    std::env::set_var("STEP_INSTALL_DIR", v);
+                } else {
+                    std::env::remove_var("STEP_INSTALL_DIR");
+                }
+            }
+        }
+        let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
+        std::env::remove_var("STEP_INSTALL_DIR");
+
+        let (name, magic): (&str, &[u8]) = if cfg!(target_os = "windows") {
+            ("step.exe", b"MZ\x90\x00")
+        } else {
+            ("step", b"\x7fELF")
+        };
+        let reject = |i: &ToolInstallation| {
+            assert!(!known_native_install("step", i) && plan_for_install("step", i).is_err());
+        };
+        let uninstall_only = |bin: &Path, i: &ToolInstallation| {
+            assert!(known_native_install("step", i));
+            let (plan, rem) = plan_and_removals("step", i).unwrap();
+            let p = PathBuf::from(&i.path);
+            let exp = if p == i.real {
+                vec![p]
+            } else {
+                vec![p, i.real.clone()]
+            };
+            assert!(plan.native && rem == exp);
+            remove_native_files(i, &rem).unwrap();
+            assert!(!bin.exists());
+        };
+        let with_ver = |p: &Path, v: &str| ToolInstallation {
+            runnable: true,
+            version: Some(v.into()),
+            ..installation(p)
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(".stepcode/bin");
+        let agent = tmp.path().join(".stepcode/agent");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(agent.join("sessions")).unwrap();
+
+        // 1. Default `~/.stepcode/bin/step[.exe]` removes only binary and preserves user data.
+        let binary = bin.join(name);
+        std::fs::write(&binary, magic).unwrap();
+        let kept = [
+            "models.json",
+            "auth.json",
+            "settings.json",
+            "sessions/s1.jsonl",
+        ];
+        let kept = kept.map(|f| agent.join(f));
+        kept.iter().for_each(|p| std::fs::write(p, "{}\n").unwrap());
+        reject(&installation(&binary));
+        reject(&with_ver(&binary, "unrelated tool"));
+        uninstall_only(&binary, &with_ver(&binary, "0.4.2"));
+        assert!(kept.iter().all(|p| p.exists()));
+
+        // Foreign `step` outside `~/.stepcode/bin` and shell wrapper inside are rejected.
+        let foreign = tmp.path().join("usr/local/bin").join(name);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, magic).unwrap();
+        reject(&installation(&foreign));
+        std::fs::write(&binary, "#!/bin/sh\necho wrapper\n").unwrap();
+        reject(&installation(&binary));
+
+        // 2. Custom `STEP_INSTALL_DIR`: requires positive verification and removes only the binary.
+        let cdir = tmp.path().join("custom-step-bin");
+        std::fs::create_dir_all(&cdir).unwrap();
+        let (cbin, sibling) = (cdir.join(name), cdir.join("other-tool"));
+        std::fs::write(&cbin, magic).unwrap();
+        std::fs::write(&sibling, b"keep-me").unwrap();
+
+        let dir_os = Some(cdir.as_os_str());
+        let verified = with_ver(&cbin, "0.4.2");
+        assert!(!known_step_native_install(&installation(&cbin), dir_os));
+        assert!(!known_step_native_install(
+            &with_ver(&cbin, "Smallstep CLI/0.27.4"),
+            dir_os
+        ));
+        assert!(known_step_native_install(&verified, dir_os));
+        assert!(!known_step_native_install(&verified, None));
+
+        std::env::set_var("STEP_INSTALL_DIR", &cdir);
+        uninstall_only(&cbin, &verified);
+        assert!(sibling.exists() && kept[0].exists());
+
+        std::fs::write(&cbin, "#!/bin/sh\necho 0.4.2\n").unwrap();
+        reject(&with_ver(&cbin, "0.4.2"));
     }
 }

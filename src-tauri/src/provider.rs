@@ -131,6 +131,15 @@ impl Provider {
         ProviderKind::declared(self) == Some(ProviderKind::CodexOAuth)
     }
 
+    /// 供应商级代理地址。官方供应商（如 Claude Code 官方登录）只走全局代理，
+    /// 即使 meta 里残留了代理（同步、导入的旧数据）也不用；其余同 [`ProviderMeta::proxy_url`]。
+    pub fn proxy_url(&self) -> Option<&str> {
+        if self.category.as_deref() == Some("official") {
+            return None;
+        }
+        self.meta.as_ref().and_then(ProviderMeta::proxy_url)
+    }
+
     pub fn is_xai_oauth(&self) -> bool {
         ProviderKind::declared(self) == Some(ProviderKind::XaiOAuth)
     }
@@ -377,6 +386,10 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            AppType::StepCode => (
+                crate::stepcode_config::provider_base_url(settings).unwrap_or_default(),
+                crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
+            ),
         };
 
         // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)
@@ -408,7 +421,7 @@ pub struct UsageScript {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "baseUrl")]
     pub base_url: Option<String>,
-    /// 访问令牌（用于需要登录的接口，NewAPI 模板使用）
+    /// 访问令牌（用于需要登录的接口，NewAPI 模板使用；MiniMax 按量余额存 Admin Key）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "accessToken")]
     pub access_token: Option<String>,
@@ -745,6 +758,10 @@ pub struct ProviderMeta {
     /// Custom User-Agent for local proxy routing.
     #[serde(rename = "customUserAgent", skip_serializing_if = "Option::is_none")]
     pub custom_user_agent: Option<String>,
+    /// 供应商级出站代理（http/https/socks5/socks5h URL）。
+    /// 只在未启用全局代理时生效；全局代理优先。
+    #[serde(rename = "proxyUrl", skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
     /// Local proxy request overrides applied to the transformed upstream request.
     #[serde(
         rename = "localProxyRequestOverrides",
@@ -775,6 +792,15 @@ pub struct ProviderMeta {
     /// 用于多账号支持，关联到特定的 GitHub 账号
     #[serde(rename = "githubAccountId", skip_serializing_if = "Option::is_none")]
     pub github_account_id: Option<String>,
+    /// Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+    #[serde(
+        rename = "grokDesktopAccountId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_desktop_account_id: Option<String>,
+    /// Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+    #[serde(rename = "grokDesktopSync", skip_serializing_if = "Option::is_none")]
+    pub grok_desktop_sync: Option<bool>,
     /// Stack 模式下这家 Claude Code 供应商发布的模型（`mode::stack`）。`None` 是没配列表，
     /// 按模型映射（`ANTHROPIC_MODEL` 和各档）发布；空列表是用户清空了，什么都不发布。
     #[serde(
@@ -835,6 +861,14 @@ impl ProviderMeta {
         parse_custom_user_agent(self.custom_user_agent.as_deref())
     }
 
+    /// 供应商级代理地址，未设置或纯空白时为 None。
+    pub fn proxy_url(&self) -> Option<&str> {
+        self.proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     /// 解析指定托管认证供应商绑定的账号 ID。
     ///
     /// 新版优先读取 authBinding，旧版继续兼容 githubAccountId。
@@ -849,6 +883,9 @@ impl ProviderMeta {
 
         if auth_provider == "github_copilot" {
             return self.github_account_id.clone();
+        }
+        if auth_provider == "grokbuild_desktop_account" {
+            return self.grok_desktop_account_id.clone();
         }
 
         None
@@ -1382,6 +1419,19 @@ mod tests {
     };
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn official_provider_ignores_provider_proxy() {
+        let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+        provider.meta = Some(ProviderMeta {
+            proxy_url: Some(" http://127.0.0.1:7890 ".to_string()),
+            ..ProviderMeta::default()
+        });
+        assert_eq!(provider.proxy_url(), Some("http://127.0.0.1:7890"));
+
+        provider.category = Some("official".to_string());
+        assert_eq!(provider.proxy_url(), None);
+    }
 
     #[test]
     fn proxy_injected_oauth_excludes_codex_oauth() {

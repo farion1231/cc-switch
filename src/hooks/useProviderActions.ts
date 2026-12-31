@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -29,12 +30,15 @@ import {
   useDeleteProviderMutation,
   useSwitchProviderMutation,
 } from "@/lib/query";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import {
   routeSwitchNeedsRestart,
   routeSwitchNotification,
 } from "@/utils/routeSwitchNotification";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translatePiProviderMutationError,
+} from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
@@ -321,7 +325,7 @@ export function useProviderActions(
             defaultMessage = "切换成功，请重启 Gemini CLI 以生效";
           } else if (activeApp === "grokbuild") {
             messageKey = "notifications.grokBuildRestartRequired";
-            defaultMessage = "切换成功，请重启 Grok Build 以生效";
+            defaultMessage = "切换成功，请重启 Grok Build CLI 以生效";
           } else if (activeApp === "claude-desktop") {
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
@@ -360,7 +364,7 @@ export function useProviderActions(
               requireRunning: false,
             });
           } else {
-            toast.success(message, toastOptions);
+            showSuccessWithDesktopRestart(activeApp, message, t, toastOptions);
           }
         } else if (splitExtras?.description) {
           // 没弹「切换成功」时单独提醒一句，仍然只是一行
@@ -414,7 +418,7 @@ export function useProviderActions(
         // 🔧 保存用量脚本后，也应该失效该 provider 的用量查询缓存
         // 这样主页列表会使用新配置重新查询，而不是使用测试时的缓存
         await queryClient.invalidateQueries({
-          queryKey: usageKeys.script(provider.id, activeApp),
+          queryKey: providerUsageKeys.script(provider.id, activeApp),
         });
         await queryClient.invalidateQueries({
           queryKey: ["subscription", "quota", activeApp],
@@ -487,7 +491,7 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode / Qoder)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder / Step Code)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
@@ -505,8 +509,10 @@ export function useProviderActions(
             { closeButton: true },
           );
         } catch (error) {
+          const raw = extractErrorMessage(error);
           toast.error(
-            extractErrorMessage(error) ||
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
               t("notifications.openclawDefaultModelSetFailed", {
                 defaultValue: "设置默认模型失败",
               }),
@@ -516,6 +522,30 @@ export function useProviderActions(
             queryKey: ["providers", "qoder"],
           });
           await providersApi.updateTrayMenu().catch(() => {});
+        }
+        return;
+      }
+      if (activeApp === "stepcode") {
+        try {
+          await piApi.setStepcodeDefaultModel(provider.id, modelId ?? null);
+          await queryClient.invalidateQueries({
+            queryKey: ["stepcode", "currentState"],
+          });
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          const raw = extractErrorMessage(error);
+          toast.error(
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
         }
         return;
       }

@@ -812,7 +812,7 @@ fn shell_word(value: &str) -> String {
     if plain {
         value.to_string()
     } else {
-        format!("'{}'", value.replace('\'', r"'\''"))
+        crate::session_manager::terminal::shell_escape(value)
     }
 }
 
@@ -820,7 +820,8 @@ fn shell_word(value: &str) -> String {
 /// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口；同时禁用自动更新，避免后台跑出更新子进程。
 ///
 /// 设置里的全局代理只作用于进程内的 reqwest 客户端；agy（Go）只认 `HTTPS_PROXY` 这类环境变量、
-/// 不读系统代理，不传的话从桌面启动时 `/usage` 会直连 Google 超时（#10071）。
+/// 不读系统代理，不传的话从桌面启动时 `/usage` 会直连 Google 超时（#10071）。没配全局代理时
+/// 改传系统代理。
 pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(bin);
     #[cfg(windows)]
@@ -829,7 +830,9 @@ pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
-    if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+    if let Some(url) =
+        crate::proxy::http_client::subprocess_proxy_url("https://cloudcode-pa.googleapis.com/")
+    {
         let vars = crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
             std::env::var_os(key).is_some()
         });
@@ -1234,6 +1237,16 @@ mod legacy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resume_command_quotes_an_apostrophe_in_the_profile_path() {
+        let profile = Path::new("C:/Users/Taylor's profile");
+        assert_eq!(
+            resume_command(Some(profile), "session-1"),
+            "agy '--gemini_dir=C:/Users/Taylor''s profile' --conversation=session-1"
+        );
+    }
 
     #[test]
     fn windows_dirs_include_desktop_installer_bin_after_install_script_dir() {
@@ -2153,6 +2166,9 @@ mod integration_tests {
         }
 
         let _guard = ProxyGuard(crate::proxy::http_client::get_current_proxy_url());
+        // 环境变量里有代理时子进程直接继承，不读本机的系统代理设置
+        let _lock = crate::proxy::http_client::lock_proxy_env();
+        let _env = crate::test_support::EnvVars::new().set("HTTPS_PROXY", "http://127.0.0.1:7891");
         let env_map = |cmd: &tokio::process::Command| -> HashMap<OsString, Option<OsString>> {
             cmd.as_std()
                 .get_envs()

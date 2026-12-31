@@ -4,6 +4,7 @@
 //! 主要面向第三方聚合站（硅基流动、OpenRouter 等），以及把 Anthropic
 //! 协议挂在兼容子路径上的官方供应商（DeepSeek、Kimi、智谱 GLM 等）。
 
+use crate::proxy::providers::is_origin_only_url;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AGENT};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,7 @@ pub async fn fetch_models(
     api_format: Option<&str>,
     request_headers: Option<&BTreeMap<String, String>>,
     include_non_chat_models: bool,
+    proxy_url: Option<&str>,
 ) -> Result<Vec<FetchedModel>, String> {
     let candidates = if api_format == Some("google-generative-ai")
         && models_url_override.is_none()
@@ -208,7 +210,13 @@ pub async fn fetch_models(
             "[ModelFetch] Trying endpoint: {}",
             crate::url_for_log_with_secrets(url, &known_secrets)
         );
-        let request = crate::proxy::http_client::get_for_url(url)
+        // 重定向到其他主机时，reqwest 不会剥掉供应商自定义的凭据头。
+        let client = if request_headers.is_some_and(|headers| !headers.is_empty()) {
+            crate::proxy::http_client::no_redirect_for_provider(url, proxy_url)?
+        } else {
+            crate::proxy::http_client::get_for_provider(url, proxy_url)?
+        };
+        let request = client
             .get(url)
             .headers(headers.clone())
             .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS));
@@ -229,7 +237,8 @@ pub async fn fetch_models(
 
             if let Some(cursor) = resp.next_cursor() {
                 if let Some(data) = resp.data.as_mut() {
-                    append_remaining_pages(url, &headers, cursor, data, &known_secrets).await;
+                    append_remaining_pages(&client, url, &headers, cursor, data, &known_secrets)
+                        .await;
                 }
             }
 
@@ -267,6 +276,7 @@ pub async fn fetch_models(
 /// 第一页的请求保持原样，不分页的供应商不受影响。中途失败就保留已拿到的部分：
 /// 列表不全也比整个报错有用。
 async fn append_remaining_pages(
+    client: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
     mut cursor: String,
@@ -280,7 +290,7 @@ async fn append_remaining_pages(
 
     for _ in 0..MAX_EXTRA_PAGES {
         let page = loop {
-            match fetch_page(url, headers, &cursor, limit, deadline).await {
+            match fetch_page(client, url, headers, &cursor, limit, deadline).await {
                 Ok(page) => break page,
                 Err(PageError::Rejected(status)) => {
                     if let Some(smaller) = limits.next() {
@@ -330,6 +340,7 @@ enum PageError {
 }
 
 async fn fetch_page(
+    client: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
     after_id: &str,
@@ -338,7 +349,7 @@ async fn fetch_page(
 ) -> Result<ModelsResponse, PageError> {
     let page_url =
         build_page_url(url, after_id, limit).map_err(|e| PageError::Failed(e.to_string()))?;
-    let response = crate::proxy::http_client::get_for_url(url)
+    let response = client
         .get(page_url)
         .headers(headers.clone())
         .timeout(deadline.saturating_duration_since(Instant::now()))
@@ -467,7 +478,8 @@ fn build_model_fetch_headers(
 /// 2. baseURL 拼 `/v1/models`；若已以版本段 `/v{N}` 结尾（`/v1`、智谱
 ///    `/api/coding/paas/v4` 等），版本号已在路径里，改拼 `/models`
 /// 3. 版本段非 `/v1`（如 `/v4`）时再追加 `/v1/models` 作为兜底次候选
-/// 4. 若 baseURL 命中 [`KNOWN_COMPAT_SUFFIXES`]，剥离后缀再拼 `/v1/models`、`/models`
+/// 4. 若 baseURL 命中 [`KNOWN_COMPAT_SUFFIXES`]，剥离后缀再拼 `/v1/models`、`/models`；
+///    否则 baseURL 带自定义路径（如 `https://host/openai`）时追加 `{base}/models`
 ///
 /// 结果已去重且保持首次出现顺序。
 pub fn build_models_url_candidates(
@@ -528,6 +540,11 @@ pub fn build_models_url_candidates(
                 candidates.push(format!("{root}/compatible-mode/v1/models"));
             }
         }
+    } else if !is_origin_only_url(trimmed) {
+        // 自定义路径前缀：Codex 直连和本地路由都直接拼 `{base}/responses` 等、不补
+        // `/v1`，模型列表也可能就在 `{base}/models`（#11155）。纯域名不试：那里的
+        // `/models` 多半是网页。
+        candidates.push(format!("{trimmed}/models"));
     }
 
     // 候选最多 4 条，线性去重即可，不值得上 HashSet。
@@ -577,6 +594,79 @@ fn ends_with_version_segment(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn model_fetch_sends_custom_headers_only_to_the_configured_endpoint() {
+        let app = axum::Router::new().route(
+            "/gemini/v1beta/models",
+            axum::routing::get(|headers: HeaderMap| async move {
+                assert_eq!(headers["x-tenant-key"], "tenant-secret");
+                assert_eq!(headers["x-goog-api-key"], "test-key");
+                axum::response::Redirect::temporary("/login")
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let headers = BTreeMap::from([("X-Tenant-Key".into(), "tenant-secret".into())]);
+        let result = fetch_models(
+            &format!("http://{addr}/gemini"),
+            "test-key",
+            false,
+            None,
+            None,
+            Some("google-generative-ai"),
+            Some(&headers),
+            false,
+            None,
+        )
+        .await;
+        server.abort();
+        assert!(result.unwrap_err().starts_with("HTTP 307"));
+    }
+
+    #[tokio::test]
+    async fn paged_model_list_does_not_redirect_custom_headers() {
+        use axum::{http::Uri, response::IntoResponse, response::Redirect, routing::get, Json};
+        let app = axum::Router::new()
+            .route(
+                "/v1/models",
+                get(|uri: Uri, headers: HeaderMap| async move {
+                    assert_eq!(headers["x-tenant-key"], "tenant-secret");
+                    if uri.query().is_some() {
+                        return Redirect::temporary("/login").into_response();
+                    }
+                    Json(serde_json::json!({
+                        "data": [{"id": "first"}], "has_more": true, "last_id": "first"
+                    }))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/login",
+                get(|| async { Json(serde_json::json!({"data": [{"id": "redirected"}]})) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let headers = BTreeMap::from([("X-Tenant-Key".into(), "tenant-secret".into())]);
+        let models = fetch_models(
+            &base,
+            "key",
+            false,
+            None,
+            None,
+            None,
+            Some(&headers),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        server.abort();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "first");
+    }
 
     #[test]
     fn model_fetch_headers_follow_pi_api_format() {
@@ -893,7 +983,37 @@ mod tests {
     #[test]
     fn test_candidates_no_suffix_no_strip() {
         let c = build_models_url_candidates("https://openrouter.ai/api", false, None).unwrap();
-        assert_eq!(c, vec!["https://openrouter.ai/api/v1/models"]);
+        assert_eq!(
+            c,
+            vec![
+                "https://openrouter.ai/api/v1/models",
+                "https://openrouter.ai/api/models",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_path_base_falls_back_to_models_without_v1() {
+        use axum::{routing::get, Json, Router};
+        let list = |id: &'static str| {
+            get(move || async move { Json(serde_json::json!({"data": [{"id": id}]})) })
+        };
+        let app = Router::new()
+            .route("/openai/models", list("gateway-model"))
+            // 两个地址都有时仍以 /v1/models 为准
+            .route("/both/v1/models", list("v1-model"))
+            .route("/both/models", list("other-model"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        for path in ["/openai", "/openai/"] {
+            assert_eq!(
+                fetch_ids(&format!("{base}{path}"), None).await,
+                ["gateway-model"]
+            );
+        }
+        assert_eq!(fetch_ids(&format!("{base}/both"), None).await, ["v1-model"]);
     }
 
     #[test]
@@ -1113,12 +1233,14 @@ mod tests {
     }
 
     async fn fetch_ids(base: &str, models_url: Option<&str>) -> Vec<String> {
-        fetch_models(base, "key", false, models_url, None, None, None, false)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|m| m.id)
-            .collect()
+        fetch_models(
+            base, "key", false, models_url, None, None, None, false, None,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect()
     }
 
     #[tokio::test]

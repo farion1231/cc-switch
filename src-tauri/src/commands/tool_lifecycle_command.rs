@@ -92,7 +92,7 @@ const CLAUDE_INSTALL_UNIX: &str =
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 pub(super) const GROK_INSTALL_UNIX: &str =
-    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/unified/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 /// MiniMax Code 官方 installer：用 npm `--prefix` 装进 `~/.minimax-code`（`MCODE_INSTALL_DIR`
 /// 可改），系统 Node 不达标时自带隔离 Node；重跑即升级（已是最新则跳过），全程无交互提示。
 pub(super) const MCODE_INSTALL_UNIX: &str =
@@ -169,11 +169,37 @@ fn qoder_install_windows_command(tool: &str) -> String {
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
+const STEP_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://static-openapi.stepfun.com/stepcode/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
-#[cfg(target_os = "windows")]
-const GROK_INSTALL_WINDOWS_SCRIPT: &str = "irm https://x.ai/cli/install.ps1 | iex";
+#[cfg(any(target_os = "windows", test))]
+const GROK_INSTALL_WINDOWS_URL: &str = "https://grok.com/product/build/install.ps1";
+
+#[cfg(any(target_os = "windows", test))]
+fn grok_install_windows_bootstrap_script(url: &str) -> String {
+    format!(
+        "$env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; \
+         $ProgressPreference = 'SilentlyContinue'; \
+         $__cc_switch_ps1 = Join-Path ([IO.Path]::GetTempPath()) ('cc-switch-grok-install-' + [guid]::NewGuid().ToString('N') + '.ps1'); \
+         try {{ \
+           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; \
+           $__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; \
+           [IO.File]::WriteAllText($__cc_switch_ps1, $__cc_switch_script, (New-Object Text.UTF8Encoding $true)); \
+           $__cc_switch_ps_exe = Join-Path $PSHOME 'powershell.exe'; \
+           if (-not (Test-Path -LiteralPath $__cc_switch_ps_exe)) {{ $__cc_switch_ps_exe = (Get-Process -Id $PID).Path }}; \
+           & $__cc_switch_ps_exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $__cc_switch_ps1; \
+           if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }} \
+         }} catch {{ \
+           [Console]::Error.WriteLine($_.Exception.Message); \
+           exit 1 \
+         }} finally {{ \
+           Remove-Item -LiteralPath $__cc_switch_ps1 -Force -ErrorAction SilentlyContinue \
+         }}"
+    )
+}
 #[cfg(target_os = "windows")]
 const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
@@ -204,8 +230,10 @@ fn hermes_install_windows_command() -> String {
 #[cfg(target_os = "windows")]
 fn grok_install_windows_command() -> String {
     format!(
-        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
-        powershell_encoded_command(GROK_INSTALL_WINDOWS_SCRIPT)
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&grok_install_windows_bootstrap_script(
+            GROK_INSTALL_WINDOWS_URL
+        ))
     )
 }
 
@@ -793,6 +821,23 @@ fn tool_action_shell_command_for_shell(
         });
     }
 
+    // Step Code 无 npm 包且可能与 Smallstep CLI 撞名；更新须锚定到已校验二进制，绝不回退裸 `step update`。
+    if tool == "step" {
+        return match (action, shell) {
+            (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
+                Some(STEP_INSTALL_UNIX.to_string())
+            }
+            #[cfg(target_os = "windows")]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => Some(format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+                powershell_encoded_command(
+                    "irm https://static-openapi.stepfun.com/stepcode/install.ps1 | iex"
+                )
+            )),
+            _ => None,
+        };
+    }
+
     if tool == "hermes" {
         return Some(
             match (action, shell) {
@@ -840,7 +885,10 @@ fn tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<
 /// Windows PowerShell installer,但跨 `wsl.exe` 边界后跑的是 Linux。这个 wrapper
 /// 强制生成 POSIX 版命令。
 #[cfg(target_os = "windows")]
-fn wsl_tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<String> {
+pub(super) fn wsl_tool_action_shell_command(
+    tool: &str,
+    action: ToolLifecycleAction,
+) -> Option<String> {
     match action {
         ToolLifecycleAction::Install => {
             let command = posix_install_command_for(tool);
@@ -851,6 +899,15 @@ fn wsl_tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Opt
             }
         }
         ToolLifecycleAction::Update if tool == "opencode" => bare_official_update_command(tool),
+        ToolLifecycleAction::Update if tool == "grok" => Some(chain_update_commands(
+            format!(
+                "{}{}",
+                npm_scripts_env_prefix("@xai-official/grok"),
+                bare_official_update_command(tool)?
+            ),
+            GROK_INSTALL_UNIX.to_string(),
+            LifecycleCommandShell::Posix,
+        )),
         ToolLifecycleAction::Update => {
             tool_action_shell_command_for_shell(tool, action, LifecycleCommandShell::Posix)
         }
@@ -971,10 +1028,11 @@ fn build_tool_action_line(
         //    逐工具触发 lifecycle,batch 化会破坏"逐工具独立成败"的 UX。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
             }
         };
@@ -997,7 +1055,7 @@ fn build_tool_action_line(
         // （有 native installer 的工具如 claude/opencode/hermes），其余仍裸 npm。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 let command = checked_update_command(tool, &installs, confirmed_update)?;
                 if confirmed_update.is_some() {
                     let target = default_install(&installs)
@@ -1011,7 +1069,10 @@ fn build_tool_action_line(
                     command
                 }
             }
-            ToolLifecycleAction::Install => install_command_for(tool),
+            ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
+                install_command_for(tool)
+            }
         };
         if command.is_empty() {
             return Err(format!("Unsupported tool action target: {tool}"));
@@ -1231,15 +1292,19 @@ pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
 }
 
 /// xAI's native installer uses `~/.grok/bin` for its launchers and
-/// `~/.grok/downloads/grok-<platform>` for the downloaded binary. The launcher
-/// directory also covers the default Windows layout, where the executable is
-/// copied instead of symlinked. Checking the real target additionally supports
-/// a custom `$GROK_BIN_DIR` on POSIX, whose launcher still points into the
-/// standard downloads directory.
+/// `~/.grok/downloads/grok-<platform>` (legacy) or
+/// `~/.grok/downloads/agent-host-<version>-<platform>` (unified) for the
+/// downloaded binary. The launcher directory also covers the default Windows
+/// layout, where the executable is copied instead of symlinked. Checking the
+/// real target additionally supports `~/.local/bin/grok` and a custom
+/// `$GROK_BIN_DIR` on POSIX, whose launcher still points into the standard
+/// downloads directory.
 pub(super) fn is_grok_native_install(bin_path: &str, real_target: &str) -> bool {
     [bin_path, real_target].iter().any(|path| {
         let normalized = path.replace('\\', "/").to_ascii_lowercase();
-        normalized.contains("/.grok/bin/") || normalized.contains("/.grok/downloads/grok-")
+        normalized.contains("/.grok/bin/")
+            || normalized.contains("/.grok/downloads/grok-")
+            || normalized.contains("/.grok/downloads/agent-host-")
     })
 }
 
@@ -1660,7 +1725,7 @@ fn is_safe_unquoted_posix_path(p: &str) -> bool {
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
-fn quote_path_if_spaced(p: &str) -> String {
+pub(super) fn quote_path_if_spaced(p: &str) -> String {
     if is_safe_unquoted_posix_path(p) {
         p.to_string()
     } else {
@@ -2032,7 +2097,6 @@ fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
 
 /// POSIX 官方自升级内部再调 npm 时，用环境变量放行该包的 postinstall 与 optional
 /// dependency（含义同 `npm_install_extra_args`），只作用于紧随其后的那条命令。
-#[cfg(not(target_os = "windows"))]
 fn npm_scripts_env_prefix(pkg: &str) -> String {
     format!("npm_config_allow_scripts={pkg} npm_config_ignore_scripts=false npm_config_include=optional ")
 }
@@ -2304,6 +2368,56 @@ fn package_manager_anchored_command_from_paths(
 ///    Codex 的 self-update 只在部分 release 可用,所以保留 npm/brew/bun/volta fallback。
 /// ⑤ 不支持官方自升级的 npm 全局包(例如 Gemini CLI，以及非 native 的 Grok Build) → 锚定到
 ///    "那处 bin 目录的 npm"。
+fn step_binary_install_dir(bin_path: &str, real_target: &str) -> Option<String> {
+    let real = match real_target.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => real_target
+            .strip_prefix(r"\\?\")
+            .unwrap_or(real_target)
+            .to_string(),
+    };
+    let dir = parent_dir(&real);
+    let dir = if dir.is_empty() {
+        parent_dir(bin_path)
+    } else {
+        dir
+    };
+    (!dir.is_empty()).then_some(dir)
+}
+
+fn step_custom_install_dir(bin_path: &str, real_target: &str) -> Option<String> {
+    let dir = step_binary_install_dir(bin_path, real_target)?;
+    let norm = dir.replace('\\', "/").to_ascii_lowercase();
+    (!(norm.ends_with("/.stepcode/bin") || norm == ".stepcode/bin")).then_some(dir)
+}
+
+fn step_anchored_update_command_with_dir(
+    bin_path: &str,
+    install_dir: Option<&str>,
+) -> Option<String> {
+    let update = anchored_official_update_command("step", bin_path)?;
+    let Some(custom_dir) = install_dir.filter(|dir| !dir.is_empty()) else {
+        return Some(update);
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "$env:STEP_INSTALL_DIR = '{}'; & '{}' update; exit $LASTEXITCODE",
+            custom_dir.replace('\'', "''"),
+            bin_path.replace('\'', "''")
+        );
+        Some(format!(
+            "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+            powershell_encoded_command(&script)
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
+    Some(format!(
+        "STEP_INSTALL_DIR={} {update}",
+        shell_single_quote(custom_dir)
+    ))
+}
+
 #[cfg(not(target_os = "windows"))]
 pub(super) fn anchored_command_from_paths(
     tool: &str,
@@ -2319,6 +2433,12 @@ pub(super) fn anchored_command_from_paths(
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
+    }
+    if tool == "step" {
+        return step_anchored_update_command_with_dir(
+            bin_path,
+            step_custom_install_dir(bin_path, real_target).as_deref(),
+        );
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
@@ -2490,6 +2610,12 @@ pub(super) fn anchored_command_from_paths(
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
     }
+    if tool == "step" {
+        return step_anchored_update_command_with_dir(
+            bin_path,
+            step_custom_install_dir(bin_path, real_target).as_deref(),
+        );
+    }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
         && !real_target.replace('\\', "/").contains("/node_modules/")
@@ -2538,10 +2664,44 @@ pub(super) fn anchored_command_from_paths(
 ///
 /// 全平台共用——`anchored_command_from_paths` 自身是 cfg 二选一(POSIX 五分支 /
 /// Windows 三分支),这里只负责取默认那处 + 转发。
+fn step_anchored_command_for_installs(
+    installs: &[ToolInstallation],
+    env_dir: Option<&std::ffi::OsStr>,
+) -> Option<String> {
+    let eligible: Vec<&ToolInstallation> = installs
+        .iter()
+        .filter(|inst| inst.runnable && inst.version.as_deref().and_then(parse_semver).is_some())
+        .collect();
+    let env_path = env_dir.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let inst = env_path
+        .as_deref()
+        .and_then(|dir| {
+            let target = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            eligible.iter().copied().find(|i| {
+                [i.real.as_path(), Path::new(&i.path)]
+                    .into_iter()
+                    .filter_map(Path::parent)
+                    .any(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == target)
+            })
+        })
+        .or_else(|| eligible.iter().copied().find(|i| i.is_path_default))
+        .or_else(|| (eligible.len() == 1).then(|| eligible[0]))?;
+    let real = inst.real.to_string_lossy();
+    let install_dir = step_custom_install_dir(&inst.path, &real)
+        .or_else(|| env_path.and_then(|_| step_binary_install_dir(&inst.path, &real)));
+    step_anchored_update_command_with_dir(&inst.path, install_dir.as_deref())
+}
+
 pub(super) fn installs_anchored_command(
     tool: &str,
     installs: &[ToolInstallation],
 ) -> Option<String> {
+    if tool == "step" {
+        return step_anchored_command_for_installs(
+            installs,
+            std::env::var_os("STEP_INSTALL_DIR").as_deref(),
+        );
+    }
     let inst = default_install(installs)?;
     // The managed Pi launcher supplies its own release root and Node runtime.
     // A global npm fallback would install a second copy instead of updating it.
@@ -2663,7 +2823,12 @@ pub(super) fn plan_selected_tool_update_for_version(
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
-    let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+    let (source, command) = if tool == "step" {
+        (
+            "curl",
+            installs_anchored_command(tool, std::slice::from_ref(install))?,
+        )
+    } else if let Some(manager) = verified_volta_manager(launcher) {
         // Volta always installs @latest and cannot honor a pinned prerelease.
         if pinned_prerelease_update(install.version.as_deref(), target_version) {
             return None;
@@ -3502,6 +3667,10 @@ pub(super) fn is_standalone_mise_install(
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    if tool == "step" {
+        return installs_anchored_command(tool, installs)
+            .map_or(UpdateCommand::Unmanaged, UpdateCommand::Anchored);
+    }
     let default = default_install(installs);
     if default.is_some_and(|install| installation_update_is_manual(tool, install, None)) {
         return UpdateCommand::Unmanaged;
@@ -3675,6 +3844,9 @@ pub(super) fn is_native_executable(path: &Path) -> bool {
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
     let default = default_install(installs);
     let path = default.map(|inst| inst.path.as_str()).unwrap_or_default();
+    if tool == "step" && default.is_none() {
+        return "Cannot find a verified Step Code binary to update (a foreign 'step' CLI such as Smallstep CLI is not supported)".to_string();
+    }
     if tool == "opencode" && default.is_some_and(|inst| inst.source == "desktop") {
         return format!(
             "{} at {path} is bundled with OpenCode Desktop; update it with the Desktop app",
@@ -3730,6 +3902,7 @@ fn posix_install_command_for(tool: &str) -> String {
         "omp" => OMP_INSTALL_UNIX.to_string(),
         "agy" => AGY_INSTALL_UNIX.to_string(),
         "qoder" | "qodercn" => qoder_install_unix(tool),
+        "step" => STEP_INSTALL_UNIX.to_string(),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }
@@ -3758,8 +3931,8 @@ pub(super) fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (Up
     {
         if wsl_distro_for_tool(tool).is_some() {
             let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
-                .unwrap_or_default();
-            return (UpdateCommand::Static(cmd), false);
+                .map_or(UpdateCommand::Unmanaged, UpdateCommand::Static);
+            return (cmd, false);
         }
     }
     (resolve_update_command(tool, installs), installs.len() >= 2)
@@ -4840,7 +5013,14 @@ mod tests {
             );
 
             let update = static_fallback_command(id);
-            assert!(!update.is_empty(), "{id}: empty update fallback");
+            if id == "step" {
+                assert!(
+                    update.is_empty(),
+                    "step must not fall back to bare unverified update command: {update}"
+                );
+            } else {
+                assert!(!update.is_empty(), "{id}: empty update fallback");
+            }
             #[cfg(not(target_os = "windows"))]
             assert!(
                 !update.contains("pip"),
@@ -4852,7 +5032,7 @@ mod tests {
             #[cfg(target_os = "windows")]
             let shell = LifecycleCommandShell::WindowsBatch;
 
-            if !prefers_official_update(id, shell) && !matches!(id, "hermes" | "agy") {
+            if !prefers_official_update(id, shell) && !matches!(id, "hermes" | "agy" | "step") {
                 assert!(
                     !update.starts_with(&format!("{id} update"))
                         && !update.starts_with(&format!("{id} upgrade")),
@@ -4887,6 +5067,13 @@ mod tests {
                     }
                 }
                 for action in [ToolLifecycleAction::Install, ToolLifecycleAction::Update] {
+                    if id == "step" && matches!(action, ToolLifecycleAction::Update) {
+                        assert!(
+                            wsl_tool_action_shell_command(id, action).is_none(),
+                            "step must not expose a bare static WSL update fallback"
+                        );
+                        continue;
+                    }
                     let wsl = wsl_tool_action_shell_command(id, action)
                         .unwrap_or_else(|| panic!("{id}: missing WSL command"));
                     assert!(
@@ -5013,7 +5200,7 @@ mod tests {
         let requested = vec!["unsupported".to_string(), "codebuddy".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["codebuddy"]);
         let spec = tool_spec("codebuddy");
-        assert_eq!(spec.display_name, "CodeBuddy CLI");
+        assert_eq!(spec.display_name, "WorkBuddy Code");
         assert_eq!(spec.npm_package, Some("@tencent-ai/codebuddy-code"));
         let npm = "npm i -g @tencent-ai/codebuddy-code@latest";
         // No dependency runs an install script, so npm 12 needs no `--allow-scripts`.
@@ -5048,6 +5235,93 @@ mod tests {
             .as_deref(),
             Some(format!("codebuddy update || call {npm}").as_str())
         );
+    }
+
+    #[test]
+    fn step_lifecycle_commands_use_official_installer_and_preserve_custom_install_dir() {
+        assert_eq!(
+            normalize_requested_tools(&["unsupported".into(), "step".into()]),
+            vec!["step"]
+        );
+        let s = tool_spec("step");
+        assert_eq!(s.display_name, "Step Code");
+        assert_eq!((s.npm_package, s.npm_install_command()), (None, None));
+        assert_eq!(s.official_update_args, Some("update"));
+
+        let posix = posix_install_command_for("step");
+        assert_eq!(posix, STEP_INSTALL_UNIX);
+        assert!(posix.contains("static-openapi.stepfun.com/stepcode/install.sh"));
+        assert!(!posix.contains("npm"));
+
+        // Never fall back to bare unverified `step update`.
+        for sh in [
+            LifecycleCommandShell::Posix,
+            LifecycleCommandShell::WindowsBatch,
+        ] {
+            let cmd = tool_action_shell_command_for_shell("step", ToolLifecycleAction::Update, sh);
+            assert_eq!(cmd, None);
+        }
+        assert_eq!(
+            resolve_update_command("step", &[]),
+            UpdateCommand::Unmanaged
+        );
+
+        let inst = |p: &str, v: &str, d: bool| ToolInstallation {
+            path: p.into(),
+            version: Some(v.into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".into(),
+            is_path_default: d,
+            real: p.into(),
+        };
+        let resolve = |xs: &[ToolInstallation], env: Option<&str>| {
+            step_anchored_command_for_installs(xs, env.map(std::ffi::OsStr::new))
+        };
+        let (def, opt) = ("/Users/me/.stepcode/bin/step", "/opt/stepcode/bin/step");
+        let small = || inst("/usr/local/bin/step", "Smallstep CLI/0.27.4", true);
+        assert_eq!(resolve(&[small()], None), None);
+        assert!(plan_selected_tool_update("step", &small()).is_none());
+        let unknown = inst(opt, "unknown", true);
+        assert_eq!(resolve(std::slice::from_ref(&unknown), None), None);
+        assert!(plan_selected_tool_update("step", &unknown).is_none());
+
+        let win_def = r"C:\Users\me\.stepcode\bin\step.exe";
+        let win_opt = r"D:\tools\stepcode\step.exe";
+        let cases = [
+            (def, def, None),
+            ("/Users/me/.local/bin/step", def, None),
+            (win_def, r"\\?\C:\Users\me\.stepcode\bin\step.exe", None),
+            (opt, opt, Some("/opt/stepcode/bin")),
+            (
+                win_opt,
+                r"\\?\D:\tools\stepcode\step.exe",
+                Some(r"D:\tools\stepcode"),
+            ),
+        ];
+        for (bin, real, exp) in cases {
+            assert_eq!(step_custom_install_dir(bin, real).as_deref(), exp);
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let def_cmd = Some("/Users/me/.stepcode/bin/step update");
+            let opt_cmd =
+                Some("STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update");
+            let pin_def = Some(
+                "STEP_INSTALL_DIR='/Users/me/.stepcode/bin' /Users/me/.stepcode/bin/step update",
+            );
+            let d = || inst(def, "0.4.2", false);
+            let o = || inst(opt, "0.4.2", false);
+            // Mixed PATH skips Smallstep; STEP_INSTALL_DIR prefers matching binary and always injects dir.
+            assert_eq!(resolve(&[small(), d()], None).as_deref(), def_cmd);
+            assert_eq!(
+                resolve(&[d(), o()], Some("/opt/stepcode/bin")).as_deref(),
+                opt_cmd
+            );
+            assert_eq!(resolve(&[d()], Some("/opt/other/bin")).as_deref(), pin_def);
+        }
     }
 
     #[test]
@@ -5205,6 +5479,18 @@ mod tests {
         assert!(command.contains("npm_config_allow_scripts=@opencode/cli"));
         assert!(command.contains("npm i -g @opencode/cli@latest"));
         assert!(!command.contains("opencode-ai"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn step_anchored_update_quotes_posix_shell_metacharacters_without_spaces() {
+        let bin = "/Users/o'brien/$(false)/bin/step";
+        let cmd = step_anchored_update_command_with_dir(bin, Some("/Users/o'brien/$(false)/bin"))
+            .unwrap();
+        assert_eq!(
+            cmd,
+            "STEP_INSTALL_DIR='/Users/o'\"'\"'brien/$(false)/bin' '/Users/o'\"'\"'brien/$(false)/bin/step' update"
+        );
     }
 
     /// `.shim` 解析：scoop 复制的 shim.exe 与它同名同目录的那份文本文件。清单覆盖
@@ -5536,6 +5822,23 @@ mod tests {
                 Some(expected_codex.as_str())
             );
             assert!(!codex.contains("npm"), "{codex}");
+
+            let step_def = r"C:\Users\me\.stepcode\bin\step.exe";
+            assert_eq!(
+                anchored_command_from_paths("step", step_def, step_def).as_deref(),
+                Some(r"C:\Users\me\.stepcode\bin\step.exe update")
+            );
+            let step_custom = r"C:\Users\o'brien\step tools\step.exe";
+            let step_real = r"\\?\C:\Users\o'brien\step tools\step.exe";
+            let step_cmd = anchored_command_from_paths("step", step_custom, step_real).unwrap();
+            let exp_step = powershell_encoded_command(
+                "$env:STEP_INSTALL_DIR = 'C:\\Users\\o''brien\\step tools'; & 'C:\\Users\\o''brien\\step tools\\step.exe' update; exit $LASTEXITCODE",
+            );
+            assert_eq!(
+                step_cmd.split_once("-EncodedCommand ").map(|(_, e)| e),
+                Some(exp_step.as_str())
+            );
+            assert!(!step_cmd.contains("npm"), "{step_cmd}");
         }
 
         #[test]
@@ -6064,6 +6367,25 @@ mod tests {
                 "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+
+        #[test]
+        #[serial_test::serial]
+        fn step_wsl_override_resolves_distro_and_reports_unmanaged_update() {
+            let dir = tempfile::tempdir().unwrap();
+            let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+            let prev = crate::settings::get_settings();
+            let mut next = prev.clone();
+            next.stepcode_config_dir = Some(r"\\wsl$\Ubuntu\home\me\.stepcode".to_string());
+            crate::settings::update_settings(next).unwrap();
+
+            assert_eq!(wsl_distro_for_tool("step").as_deref(), Some("Ubuntu"));
+            assert_eq!(
+                plan_command_for("step", &[]),
+                (UpdateCommand::Unmanaged, false)
+            );
+
+            crate::settings::update_settings(prev).unwrap();
         }
     }
 
@@ -7140,6 +7462,87 @@ mod tests {
             ("/Users/测试/bin/npm", "'/Users/测试/bin/npm'"),
         ] {
             assert_eq!(quote_path_if_spaced(unsafe_path), expected, "{unsafe_path}");
+        }
+    }
+
+    #[test]
+    fn grok_unified_install_commands_and_detection() {
+        assert!(GROK_INSTALL_UNIX.contains("https://x.ai/cli/unified/install.sh"));
+        assert!(!GROK_INSTALL_UNIX.contains("https://x.ai/cli/install.sh"));
+        assert!(is_grok_native_install(
+            "/Users/me/.local/bin/grok",
+            "/Users/me/.grok/downloads/agent-host-2.0.31-macos-aarch64",
+        ));
+        let bootstrap = grok_install_windows_bootstrap_script(GROK_INSTALL_WINDOWS_URL);
+        assert!(bootstrap.contains(GROK_INSTALL_WINDOWS_URL), "{bootstrap}");
+        assert!(
+            bootstrap.contains(
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $__cc_switch_ps1"
+            ),
+            "{bootstrap}"
+        );
+        assert!(
+            bootstrap.contains("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"),
+            "{bootstrap}"
+        );
+        assert!(
+            !bootstrap.contains("Invoke-Expression") && !bootstrap.contains("| iex"),
+            "{bootstrap}"
+        );
+        #[cfg(target_os = "windows")]
+        {
+            use std::io::{Read, Write};
+            let wsl_install =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
+            let wsl_update =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Update).unwrap();
+            assert!(wsl_install.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(wsl_update.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(!wsl_update.contains("npm install -g"));
+
+            // Serve a script mimicking unified install.ps1: exits 1 only when run via -File.
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let body = "$failure = $true\nif ($PSCommandPath) { exit 1 }\n";
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut req = [0u8; 1024];
+                    let _ = stream.read(&mut req);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let url = format!("http://{addr}/install.ps1");
+            let encoded = powershell_encoded_command(&grok_install_windows_bootstrap_script(&url));
+
+            let direct = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    &encoded,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+
+            let chained = std::process::Command::new("cmd")
+                .args(["/D", "/S", "/C"])
+                .arg(format!(
+                    "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} || echo NPM_FALLBACK_OK"
+                ))
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            assert!(chained.status.success(), "{chained:?}");
+            let stdout = String::from_utf8_lossy(&chained.stdout);
+            assert!(stdout.contains("NPM_FALLBACK_OK"), "{stdout}");
         }
     }
 }

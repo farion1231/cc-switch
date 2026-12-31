@@ -421,9 +421,6 @@ fn extract_copilot_reasoning_effort(
 /// Copilot 认证错误
 #[derive(Debug, thiserror::Error)]
 pub enum CopilotAuthError {
-    #[error("设备码流程未启动")]
-    DeviceFlowNotStarted,
-
     #[error("等待用户授权中")]
     AuthorizationPending,
 
@@ -548,6 +545,9 @@ pub struct GitHubAccount {
     /// Codex：缺少持久化 id_token 的旧账号为 true；Copilot 恒为 false。
     #[serde(default)]
     pub reauth_required: bool,
+    /// Codex 专用：同一邮箱登录了多个 workspace 时用来区分的名称；Copilot 恒为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
 }
 
 impl From<&GitHubAccountData> for GitHubAccount {
@@ -559,6 +559,7 @@ impl From<&GitHubAccountData> for GitHubAccount {
             authenticated_at: data.authenticated_at,
             github_domain: data.github_domain.clone(),
             reauth_required: false,
+            workspace_name: None,
         }
     }
 }
@@ -2376,6 +2377,7 @@ mod tests {
                 authenticated_at: 1234567890,
                 github_domain: DEFAULT_GITHUB_DOMAIN.to_string(),
                 reauth_required: false,
+                workspace_name: None,
             }],
             default_account_id: Some("12345".to_string()),
             migration_error: None,

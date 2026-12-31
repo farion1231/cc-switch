@@ -20,14 +20,20 @@ vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   showFetchModelsError: vi.fn(),
 }));
 
+const draft = agyGatewayFromSettings({ gateway: { models: ["gemini-kept"] } });
+
 function Gateway({
   apiKey = "fixture",
   baseUrl = "https://relay.example",
   wireProtocol = "genai",
+  customHeaders = draft.headers,
+  proxyUrl = "",
 }: {
   apiKey?: string;
   baseUrl?: string;
   wireProtocol?: AgyWireProtocol;
+  customHeaders?: Record<string, string>;
+  proxyUrl?: string;
 }) {
   const form = useForm();
   return (
@@ -35,9 +41,11 @@ function Gateway({
       <AgyGatewayFields
         apiKey={apiKey}
         baseUrl={baseUrl}
-        value={agyGatewayFromSettings({
-          gateway: { wireProtocol, models: ["gemini-kept"] },
-        })}
+        upstreamStreamMode="auto"
+        onUpstreamStreamModeChange={vi.fn()}
+        proxyUrl={proxyUrl}
+        onProxyUrlChange={vi.fn()}
+        value={{ ...draft, wireProtocol, headers: customHeaders }}
         onChange={vi.fn()}
       />
     </Form>
@@ -52,6 +60,7 @@ describe("Antigravity model discovery", () => {
     { apiKey: "changed" },
     { baseUrl: "https://other.example" },
     { wireProtocol: "openai" as const },
+    { customHeaders: { "X-Tenant": "other" } },
   ])(
     "forgets the fetched list but keeps configured models after changing %o",
     async (props) => {
@@ -103,5 +112,25 @@ describe("Antigravity model discovery", () => {
     expect(showFetchModelsError).not.toHaveBeenCalled();
     expect(within(dialog).getByText("current")).toBeInTheDocument();
     expect(within(dialog).queryByText("stale")).not.toBeInTheDocument();
+  });
+
+  it("passes the trimmed provider proxy URL when fetching models", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValueOnce([
+      { id: "gemini-proxied", ownedBy: null },
+    ]);
+    render(<Gateway proxyUrl=" socks5://127.0.0.1:1080 " />);
+    fireEvent.click(fetchButton());
+    await screen.findByRole("dialog");
+    expect(fetchModelsForConfig).toHaveBeenLastCalledWith(
+      "https://relay.example",
+      "fixture",
+      false,
+      undefined,
+      undefined,
+      expect.objectContaining({
+        apiFormat: "google-generative-ai",
+        proxyUrl: "socks5://127.0.0.1:1080",
+      }),
+    );
   });
 });

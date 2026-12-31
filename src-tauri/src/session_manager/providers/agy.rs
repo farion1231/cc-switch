@@ -108,8 +108,9 @@ fn collect_t3_code_homes(home_dir: &Path, env_home: Option<PathBuf>) -> Vec<Path
     homes
 }
 
-/// Where Orca keeps its per-chat slots: `agy-sessions` in its Electron user data directory, or
-/// `~/.gemini/sessions` when that is on another Windows drive than `~/.gemini`.
+/// Where Orca keeps its per-chat slots: `agy-sessions` in its Electron user data directory,
+/// `~/.orca/agy-sessions` for Linux/WSL remote daemons, or `~/.gemini/sessions` when that is
+/// on another Windows drive than `~/.gemini`.
 fn orca_slot_roots() -> Vec<PathBuf> {
     let home = crate::config::get_home_dir();
     // `dirs` ignores CC_SWITCH_TEST_HOME, so tests use the platform default under their own home.
@@ -122,10 +123,39 @@ fn orca_slot_roots() -> Vec<PathBuf> {
         "windows" => home.join("AppData").join("Roaming"),
         _ => home.join(".config"),
     });
-    vec![
-        app_data.join("orca").join("agy-sessions"),
-        home.join(".gemini").join("sessions"),
-    ]
+    orca_slot_roots_for(
+        &home,
+        &app_data,
+        crate::agy_config::override_root_dir().as_deref(),
+    )
+}
+
+fn push_unique_root(roots: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !roots.contains(&candidate) {
+        roots.push(candidate);
+    }
+}
+
+fn orca_slot_roots_for(home: &Path, app_data: &Path, override_root: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    push_unique_root(&mut roots, app_data.join("orca").join("agy-sessions"));
+    push_unique_root(&mut roots, home.join(".gemini").join("sessions"));
+    #[cfg(target_os = "linux")]
+    push_unique_root(&mut roots, home.join(".orca").join("agy-sessions"));
+    #[cfg(windows)]
+    if let Some((root, wsl_home)) =
+        override_root.and_then(|r| crate::config::derive_wsl_home_dir(r).map(|h| (r, h)))
+    {
+        push_unique_root(&mut roots, wsl_home.join(".orca").join("agy-sessions"));
+        push_unique_root(
+            &mut roots,
+            wsl_home.join(".config").join("orca").join("agy-sessions"),
+        );
+        push_unique_root(&mut roots, root.join("sessions"));
+    }
+    #[cfg(not(windows))]
+    let _ = override_root;
+    roots
 }
 
 /// Orca names a slot after the first 32 hex digits of the chat id's SHA-256.
@@ -3903,7 +3933,9 @@ mod tests {
     #[serial_test::serial]
     fn agy_lists_orca_slots_once_and_prefers_them_over_a_left_behind_original() {
         let home = crate::test_support::TestHome::new();
-        let [slots, fallback] = <[PathBuf; 2]>::try_from(orca_slot_roots()).unwrap();
+        let roots = orca_slot_roots();
+        let slots = roots[0].clone();
+        let fallback = roots[1].clone();
         assert!(slots.starts_with(home.path()) && slots.ends_with("orca/agy-sessions"));
         let log = ".system_generated/logs/transcript_full.jsonl";
         let prompt = |text: &str| json!({"step_index": 0, "type": "USER_INPUT", "content": text});
@@ -3999,5 +4031,85 @@ mod tests {
         }
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[serial_test::serial]
+    fn agy_discovers_linux_dot_orca_agy_sessions_slots() {
+        let home = crate::test_support::TestHome::new();
+        let remote_slots = home.path().join(".orca/agy-sessions");
+        assert!(orca_slot_roots().contains(&remote_slots));
+
+        let log = ".system_generated/logs/transcript_full.jsonl";
+        let prompt = |text: &str| json!({"step_index": 0, "type": "USER_INPUT", "content": text});
+        let moved = remote_slots
+            .join("206cdec4d6da15e4bd18f3e4fe46476c/brain/wsl-orca")
+            .join(log);
+        write_jsonl(&moved, &[prompt("continued in remote Orca")]);
+        write_jsonl(
+            &home
+                .path()
+                .join(".gemini/antigravity-cli/brain/wsl-orca")
+                .join(log),
+            &[prompt("original")],
+        );
+
+        let sessions = scan_sessions();
+        let found = sessions
+            .iter()
+            .find(|s| s.session_id == "wsl-orca")
+            .expect("remote Orca slot session scanned");
+        assert_eq!(found.title.as_deref(), Some("continued in remote Orca"));
+        assert_eq!(found.resume_command, None);
+        assert_eq!(
+            found.source_path.as_deref().map(Path::new),
+            Some(moved.as_path())
+        );
+        assert!(crate::session_manager::content::validate_source(
+            "agy",
+            found.source_path.as_deref().unwrap()
+        )
+        .is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn orca_slot_roots_derives_wsl_home_slots_from_wsl_override_root() {
+        let home = Path::new(r"C:\Users\alice");
+        let app_data = Path::new(r"C:\Users\alice\AppData\Roaming");
+
+        let wsl_root = Path::new(r"\\wsl.localhost\Ubuntu\home\alice\.gemini");
+        let roots = orca_slot_roots_for(home, app_data, Some(wsl_root));
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from(r"C:\Users\alice\AppData\Roaming\orca\agy-sessions"),
+                PathBuf::from(r"C:\Users\alice\.gemini\sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.orca\agy-sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.config\orca\agy-sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.gemini\sessions"),
+            ]
+        );
+
+        let wsl_dollar_root = Path::new(r"\\wsl$\Ubuntu\root\.gemini");
+        let root_user_roots = orca_slot_roots_for(home, app_data, Some(wsl_dollar_root));
+        assert!(root_user_roots.contains(&PathBuf::from(r"\\wsl$\Ubuntu\root\.orca\agy-sessions")));
+        assert!(root_user_roots.contains(&PathBuf::from(
+            r"\\wsl$\Ubuntu\root\.config\orca\agy-sessions"
+        )));
+        assert!(root_user_roots.contains(&PathBuf::from(r"\\wsl$\Ubuntu\root\.gemini\sessions")));
+
+        // Non-WSL overrides and non-home WSL paths do not add WSL Orca roots.
+        let win_override = Path::new(r"D:\custom\.gemini");
+        assert_eq!(
+            orca_slot_roots_for(home, app_data, Some(win_override)).len(),
+            2
+        );
+        let non_home_wsl = Path::new(r"\\wsl.localhost\Ubuntu\etc\.gemini");
+        assert_eq!(
+            orca_slot_roots_for(home, app_data, Some(non_home_wsl)).len(),
+            2
+        );
     }
 }

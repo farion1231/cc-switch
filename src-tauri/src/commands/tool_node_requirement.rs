@@ -303,7 +303,7 @@ fn node_managed_install_package_and_bins(
 /// 升级默认那处时用到的 node 版本：与锚定升级同源，先找安装旁边的 node，再按 PATH 找。
 /// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun、volta）时返回 None。
 fn update_node_version(tool: &str) -> Option<String> {
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool).ok()?;
     let inst = default_install(&installs)?;
     update_node_version_for_install(tool, inst)
 }
@@ -835,5 +835,14 @@ mod tests {
         // 一侧认不出、另一侧满足时仍算满足。
         assert_eq!(node_range_satisfied("lts/* || >=18", "20.0.0"), Some(true));
         assert_eq!(node_range_satisfied(">=20", "not-a-version"), None);
+    }
+
+    #[tokio::test]
+    async fn step_skips_node_requirement_gate() {
+        assert!(ensure_update_node("step").await.is_ok());
+        assert_eq!(
+            tool_version::npm_package_for_version("step", Some("1.0.0")),
+            None
+        );
     }
 }

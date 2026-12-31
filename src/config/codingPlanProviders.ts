@@ -28,7 +28,8 @@ export interface CodingPlanProviderEntry {
     | "command_code"
     | "ollama_cloud"
     | "mimo"
-    | "openkodo";
+    | "openkodo"
+    | "stepfun";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -118,6 +119,12 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "OpenKodo",
     pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
+  {
+    // 阶跃星辰 Step Plan（国内 api.stepfun.com/step_plan，海外 api.stepfun.ai/step_plan）。
+    id: "stepfun",
+    label: "StepFun Step Plan",
+    pattern: urlHostPattern(String.raw`api\.stepfun\.(?:com|ai)`, "/step_plan"),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -129,6 +136,14 @@ export function detectCodingPlanProvider(
     if (cp.pattern?.test(baseUrl)) return cp.id;
   }
   return null;
+}
+
+/**
+ * MiniMax 按量付费 Key（`sk-api-`，套餐 Key 是 `sk-cp-`）。按量 Key 查套餐额度
+ * 也会得到「剩余 100%」，所以后端按前缀改查余额；与后端 `is_minimax_payg_key` 一致。
+ */
+export function isMinimaxPaygKey(apiKey: string | undefined | null): boolean {
+  return apiKey?.trim().startsWith("sk-api-") ?? false;
 }
 
 /**
@@ -183,6 +198,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

@@ -111,8 +111,7 @@ pub(super) fn codex_copilot_lookup_error(model_id: &str, error: CopilotAuthError
     let message =
         format!("Failed to resolve GitHub Copilot capabilities for model {model_id}: {error}");
     match error {
-        CopilotAuthError::DeviceFlowNotStarted
-        | CopilotAuthError::AuthorizationPending
+        CopilotAuthError::AuthorizationPending
         | CopilotAuthError::AccessDenied
         | CopilotAuthError::ExpiredToken
         | CopilotAuthError::ModelsUnauthorized
@@ -317,11 +316,25 @@ impl RequestForwarder {
             .min(std::time::Duration::from_secs(15));
         let snapshot = if self.session_client_provided {
             self.copilot_auto_sessions
-                .get_or_resolve(&key, &access_token, &prompt, has_image, timeout)
+                .get_or_resolve(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    provider.proxy_url(),
+                )
                 .await
         } else {
             self.copilot_auto_sessions
-                .resolve_uncached(&key, &access_token, &prompt, has_image, timeout)
+                .resolve_uncached(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    provider.proxy_url(),
+                )
                 .await
         };
         if matches!(snapshot, Err(ProxyError::UpstreamError { status: 401, .. })) {
