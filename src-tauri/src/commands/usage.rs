@@ -502,6 +502,19 @@ pub fn get_session_usage_last_sync() -> Option<i64> {
     crate::services::session_usage::last_sync_completed_at()
 }
 
+/// 命令、提交、构建测试、MCP、Skill、子代理的次数，范围是秒级时间戳
+#[tauri::command]
+pub async fn get_agent_activity_summary(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+) -> Result<crate::services::agent_activity::AgentActivitySummary, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_agent_activity_summary(start_date, end_date)
+    })
+    .await
+}
+
 /// Codex reset 成功后，无论重导是否导入新行或返回错误，都必须通知前端刷新。
 /// 调用方应只在 reset 成功后调用，避免把未发生的数据变更误报为重建完成。
 fn finish_codex_rebuild(

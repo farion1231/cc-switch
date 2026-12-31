@@ -437,6 +437,35 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // Agent Activity 表 (命令、提交、测试、MCP、Skill、子代理的次数，来自会话日志)
+        // 不存命令原文：daily 只有类别和名称，seen 只有调用 id 的哈希。
+        // sync 是这项扫描自己的游标，和用量同步的 session_log_sync 互不影响；
+        // parser_state 是还没等到结果的调用（类别、日期和哈希）。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_activity_daily (
+                date TEXT NOT NULL,
+                app_type TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                total INTEGER NOT NULL DEFAULT 0,
+                succeeded INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, app_type, kind, name)
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_seen (
+                call_key INTEGER PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_sync (
+                file_path TEXT PRIMARY KEY,
+                last_modified INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                byte_offset INTEGER NOT NULL,
+                tail_fingerprint INTEGER NOT NULL,
+                parser_state TEXT
+            );",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 19. Profiles 表（全应用共享的项目实体，payload 按 app 分槽快照
         //     供应商/MCP/Skills/Prompt；各应用分组的 current 标记在 settings 表）
         conn.execute(

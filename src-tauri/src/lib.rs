@@ -1806,6 +1806,7 @@ pub fn run() {
             commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
+            commands::get_agent_activity_summary,
             commands::fetch_exchange_rates,
             // Stream health check
             commands::stream_check_provider,

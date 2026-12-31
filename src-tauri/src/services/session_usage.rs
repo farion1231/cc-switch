@@ -243,6 +243,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
     let result = run_sync_steps(db, &steps);
     notify_sync_result(&result);
     record_sync_completed(chrono::Utc::now().timestamp_millis());
+    crate::services::agent_activity::sync(db);
     result
 }
 
