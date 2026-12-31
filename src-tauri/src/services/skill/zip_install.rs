@@ -21,8 +21,9 @@ impl SkillService {
         let temp_guard = Self::extract_local_zip(zip_path)?;
         let temp_dir = temp_guard.path();
 
-        // 扫描所有包含 SKILL.md 的目录
-        let skill_dirs = Self::scan_skills_in_dir(temp_dir)?;
+        // 扫描所有包含 SKILL.md 的目录（排序保证同名冲突跳过顺序跨平台一致）
+        let mut skill_dirs = Self::scan_skills_in_dir(temp_dir)?;
+        skill_dirs.sort();
 
         if skill_dirs.is_empty() {
             return Err(anyhow!(format_skill_error(
@@ -90,9 +91,10 @@ impl SkillService {
                 }
             };
 
-            // 检查是否已有同名 directory 的 skill
+            // 检查是否已有同名 directory 的 skill（包含本次 ZIP 内前面已安装的条目）
             let conflict = existing_skills
                 .values()
+                .chain(installed.iter())
                 .find(|s| s.directory.eq_ignore_ascii_case(&install_name));
 
             if let Some(existing) = conflict {

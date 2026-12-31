@@ -89,6 +89,28 @@ fn zip_install_does_not_replace_an_unregistered_directory() {
 
 #[test]
 #[serial_test::serial]
+fn zip_install_skips_duplicate_install_names_within_same_archive() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let db = Arc::new(Database::memory().unwrap());
+    let zip = home.path().join("dup.zip");
+    fs::write(&zip, build_skills_zip(&["a/demo", "b/Demo"])).unwrap();
+
+    let result = SkillService::install_from_zip(&db, &zip, &AppType::Claude).unwrap();
+    assert_eq!(result.installed.len(), 1);
+    assert_eq!(result.installed[0].directory, "demo");
+    assert_eq!(
+        result.skipped,
+        vec![ZipSkippedSkill {
+            directory: "Demo".to_string(),
+            existing_id: "local:demo".to_string(),
+            existing_name: "a/demo".to_string(),
+        }]
+    );
+}
+
+#[test]
+#[serial_test::serial]
 fn startup_cleans_interrupted_copy_but_keeps_the_only_rollback_copy() {
     const CHILD: &str = "CC_SWITCH_TEST_INTERRUPTED_SKILL_COPY";
     if let Some(app) = std::env::var_os(CHILD) {
