@@ -159,6 +159,44 @@ describe("ProviderProxyField", () => {
     expect(passwordInput()).toHaveValue("pw");
   });
 
+  it("preserves credentials when fixing a pasted address missing its scheme", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Harness initial="" onChange={onChange} />);
+    await user.click(urlInput());
+    await user.paste("demo:secret@proxy.example.com:7890");
+    expect(urlInput()).toHaveValue("proxy.example.com:7890");
+    expect(usernameInput()).toHaveValue("demo");
+    expect(passwordInput()).toHaveValue("secret");
+    expect(passwordInput()).toHaveAttribute("type", "password");
+
+    fireEvent.change(urlInput(), {
+      target: { value: "http://proxy.example.com:7890" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      "http://demo:secret@proxy.example.com:7890",
+    );
+  });
+
+  it("preserves credentials when fixing an invalid port after blur", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Harness initial="" onChange={onChange} />);
+    await user.type(urlInput(), "http://demo:secret@proxy.example.com:bad");
+    fireEvent.blur(urlInput());
+    expect(urlInput()).toHaveValue("http://proxy.example.com:bad");
+    expect(usernameInput()).toHaveValue("demo");
+    expect(passwordInput()).toHaveValue("secret");
+    expect(passwordInput()).toHaveAttribute("type", "password");
+
+    fireEvent.change(urlInput(), {
+      target: { value: "http://proxy.example.com:8080" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      "http://demo:secret@proxy.example.com:8080",
+    );
+  });
+
   it("masks a legacy global password containing a bare percent", () => {
     globalProxy.url = "http://demo:50%@127.0.0.1:7890";
     render(<Harness initial="" />);

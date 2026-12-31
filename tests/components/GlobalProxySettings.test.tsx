@@ -134,6 +134,34 @@ describe("GlobalProxySettings", () => {
     expect(password).toHaveValue("pw");
   });
 
+  it("preserves credentials when fixing a pasted address missing its scheme", async () => {
+    const user = userEvent.setup();
+    render(<GlobalProxySettings />);
+    const input = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await waitFor(() => expect(input).toHaveValue("http://127.0.0.1:7890/"));
+    await user.clear(input);
+    await user.paste("demo:secret@proxy.example.com:7890");
+    expect(input).toHaveValue("proxy.example.com:7890");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.username"),
+    ).toHaveValue("demo");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.password"),
+    ).toHaveValue("secret");
+
+    fireEvent.change(input, {
+      target: { value: "http://proxy.example.com:7890" },
+    });
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(mutateAsyncMock).toHaveBeenCalledWith(
+        "http://demo:secret@proxy.example.com:7890/",
+      ),
+    );
+  });
+
   it("clears proxy URL when clear button is clicked", async () => {
     render(<GlobalProxySettings />);
 

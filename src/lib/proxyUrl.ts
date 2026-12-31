@@ -43,9 +43,16 @@ export function extractProxyAuth(url: string): {
       password: decodeProxyCredential(password),
     };
   } catch {
-    // 地址或端口无效时也不能在明文输入框中回显认证信息。
-    const baseUrl = url.replace(/^([a-z][\w+.-]*:\/\/)?.*@/is, "$1");
-    return { baseUrl, username: "", password: "" };
+    // 地址或端口无效时也不能在明文输入框中回显认证信息，拆到用户名和密码两栏。
+    const match = url.match(/^([a-z][\w+.-]*:\/\/)?(.*)@(.*)$/is);
+    if (!match) return { baseUrl: url, username: "", password: "" };
+    const [, scheme = "", auth, host] = match;
+    const [username, ...rest] = auth.split(":");
+    return {
+      baseUrl: scheme + host,
+      username: decodeProxyCredential(username),
+      password: decodeProxyCredential(rest.join(":")),
+    };
   }
 }
 

@@ -59,16 +59,52 @@ describe("splitProxyUrl / joinProxyUrl", () => {
   });
 
   it.each([
-    ["http://demo:p%40ss50%@proxy.example.com", "http://proxy.example.com"],
-    ["http://demo:%FF@proxy.example.com", "http://proxy.example.com"],
-    ["demo:secret@proxy.example.com:7890", "proxy.example.com:7890"],
+    [
+      "http://demo:p%40ss50%@proxy.example.com",
+      {
+        baseUrl: "http://proxy.example.com",
+        username: "demo",
+        password: "p@ss50%",
+      },
+    ],
+    [
+      "http://demo:%FF@proxy.example.com",
+      {
+        baseUrl: "http://proxy.example.com",
+        username: "demo",
+        password: "%FF",
+      },
+    ],
+    [
+      "demo:secret@proxy.example.com:7890",
+      {
+        baseUrl: "proxy.example.com:7890",
+        username: "demo",
+        password: "secret",
+      },
+    ],
     [
       "http://demo:secret@proxy.example.com:bad",
-      "http://proxy.example.com:bad",
+      {
+        baseUrl: "http://proxy.example.com:bad",
+        username: "demo",
+        password: "secret",
+      },
     ],
-  ])("removes credentials even for malformed input %s", (url, address) => {
-    expect(splitProxyUrl(url).baseUrl).toBe(address);
-  });
+    [
+      "http://demo:p:a@ss@proxy.example.com:bad",
+      {
+        baseUrl: "http://proxy.example.com:bad",
+        username: "demo",
+        password: "p:a@ss",
+      },
+    ],
+  ])(
+    "moves credentials out of the address even for malformed input %s",
+    (url, expected) => {
+      expect(splitProxyUrl(url)).toEqual(expected);
+    },
+  );
 
   it("keeps the scheme separator intact when fallback leaves no host", () => {
     expect(splitProxyUrl("http://demo:secret@").baseUrl).toBe("http://");
