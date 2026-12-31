@@ -2969,31 +2969,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "Terminal AI'a emanet",
-              "detail": "AI senin için {{value}} terminal komutu çalıştırdı. Komut yazmak büyük ölçüde ona kaldı."
+              "detail": "AI senin için {{value}} terminal komutu çalıştırdı. Komut yazmak büyük ölçüde ona kaldı, değil mi?"
             },
             "roast": {
               "headline": "{{value}} komut, hiçbiri elle yazılmadı",
-              "detail": "AI {{value}} terminal komutu çalıştırdı. Enter tuşun işsiz kalmak üzere."
+              "detail": "AI {{value}} terminal komutu çalıştırdı. Enter tuşun işsiz kalmak üzere, değil mi?"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "Sık sık commit",
-              "detail": "{{value}} Git commit; her adım kayıt altında."
+              "detail": "{{value}} Git commit. Her adım kayıt altında, değil mi?"
             },
             "roast": {
               "headline": "{{value}} commit",
-              "detail": "{{value}} Git commit. Kayıtlar sosyal medyadan daha sık güncelleniyor."
+              "detail": "{{value}} Git commit. Kayıtlar sosyal medyadan daha sık güncelleniyor, değil mi?"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "İş dağıtmayı biliyor",
-              "detail": "Alt agent'lar {{value}} kez başlatıldı. Paralel yürüyebilen işler dağıtıldı."
+              "detail": "Alt agent'lar {{value}} kez başlatıldı. Paralel yürüyebilen işler dağıtıldı, değil mi?"
             },
             "roast": {
               "headline": "{{value}} alt agent görevi",
-              "detail": "{{value}} alt agent görevi. Burası artık küçük bir ekip."
+              "detail": "{{value}} alt agent görevi. Burası artık küçük bir ekip, değil mi?"
             }
           },
           "daysLogged": {

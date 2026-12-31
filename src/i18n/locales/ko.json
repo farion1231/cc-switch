@@ -3036,31 +3036,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "터미널은 AI에게",
-              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. 명령 입력은 거의 맡겼습니다."
+              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. 명령 입력은 거의 맡기셨죠?"
             },
             "roast": {
               "headline": "명령 {{value}}, 직접 친 건 없음",
-              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. Enter 키가 실직할 지경입니다."
+              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. Enter 키는 곧 실직하겠죠?"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "커밋을 자주",
-              "detail": "Git 커밋 {{value}}, 한 걸음마다 기록을 남겼습니다."
+              "detail": "Git 커밋 {{value}}, 한 걸음마다 기록을 남기셨죠?"
             },
             "roast": {
               "headline": "커밋 {{value}}",
-              "detail": "Git 커밋 {{value}}, SNS보다 자주 올라옵니다."
+              "detail": "Git 커밋 {{value}}, SNS보다 자주 올라오죠?"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "일을 잘 나눠 맡김",
-              "detail": "서브에이전트를 {{value}} 실행했습니다. 병렬로 할 수 있는 일은 나눠 맡겼습니다."
+              "detail": "서브에이전트를 {{value}} 실행했습니다. 병렬로 할 수 있는 일은 다 나눠 맡기셨죠?"
             },
             "roast": {
               "headline": "서브에이전트 출동 {{value}}",
-              "detail": "서브에이전트 출동 {{value}}, 이제 작은 팀입니다."
+              "detail": "서브에이전트 출동 {{value}}, 이제 작은 팀이죠?"
             }
           },
           "daysLogged": {

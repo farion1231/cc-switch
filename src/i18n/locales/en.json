@@ -3036,31 +3036,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "The terminal runs on AI",
-              "detail": "AI ran {{value}} terminal commands for you. Typing them is mostly off your plate."
+              "detail": "AI ran {{value}} terminal commands for you. Typing them is mostly off your plate, isn't it?"
             },
             "roast": {
               "headline": "{{value}} commands, none typed by hand",
-              "detail": "AI ran {{value}} terminal commands. Your Enter key is nearly out of a job."
+              "detail": "AI ran {{value}} terminal commands. Is your Enter key out of a job yet?"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "Commits come often",
-              "detail": "{{value}} Git commits, each step on record."
+              "detail": "{{value}} Git commits. Every step is on record, isn't it?"
             },
             "roast": {
               "headline": "{{value}} commits",
-              "detail": "{{value}} Git commits. The log updates more often than any social feed."
+              "detail": "{{value}} Git commits. Does the log update more often than your social feed?"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "Good at delegating",
-              "detail": "Subagents were dispatched {{value}} times. Whatever could run in parallel did."
+              "detail": "Subagents were dispatched {{value}} times. Everything that could run in parallel did, didn't it?"
             },
             "roast": {
               "headline": "{{value}} subagent runs",
-              "detail": "{{value}} subagent runs. That is a small team by now."
+              "detail": "{{value}} subagent runs. That is a small team by now, isn't it?"
             }
           },
           "daysLogged": {

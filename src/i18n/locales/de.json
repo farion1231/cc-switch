@@ -3036,31 +3036,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "Das Terminal läuft über die KI",
-              "detail": "Die KI hat {{value}} Terminal-Befehle ausgeführt. Tippen musst du sie kaum noch."
+              "detail": "Die KI hat {{value}} Terminal-Befehle ausgeführt. Tippen musst du sie kaum noch, oder?"
             },
             "roast": {
               "headline": "{{value}} Befehle, keiner selbst getippt",
-              "detail": "Die KI hat {{value}} Terminal-Befehle ausgeführt. Deine Enter-Taste ist fast arbeitslos."
+              "detail": "Die KI hat {{value}} Terminal-Befehle ausgeführt. Ist deine Enter-Taste schon arbeitslos?"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "Commits kommen oft",
-              "detail": "{{value}} Git-Commits, jeder Schritt ist festgehalten."
+              "detail": "{{value}} Git-Commits. Jeder Schritt ist festgehalten, oder?"
             },
             "roast": {
               "headline": "{{value}} Commits",
-              "detail": "{{value}} Git-Commits. Das Log wird öfter aktualisiert als jeder Social-Feed."
+              "detail": "{{value}} Git-Commits. Wird das Log öfter aktualisiert als dein Social-Feed?"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "Delegieren liegt dir",
-              "detail": "{{value}} Subagent-Starts. Was parallel laufen konnte, lief parallel."
+              "detail": "{{value}} Subagent-Starts. Was parallel laufen konnte, lief parallel, oder?"
             },
             "roast": {
               "headline": "{{value}} Subagent-Einsätze",
-              "detail": "{{value}} Subagent-Einsätze. Das ist inzwischen ein kleines Team."
+              "detail": "{{value}} Subagent-Einsätze. Das ist inzwischen ein kleines Team, oder?"
             }
           },
           "daysLogged": {

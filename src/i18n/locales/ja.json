@@ -3036,31 +3036,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "端末は AI におまかせ",
-              "detail": "AI が端末コマンドを {{value}}実行。コマンド入力はほぼ任せています。"
+              "detail": "AI が端末コマンドを {{value}}実行。コマンド入力はほぼ任せていますよね？"
             },
             "roast": {
               "headline": "コマンド {{value}}、自分では打たず",
-              "detail": "AI が端末コマンドを {{value}}実行。Enter キーが失業しそうです。"
+              "detail": "AI が端末コマンドを {{value}}実行。Enter キーはそろそろ失業でしょうか？"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "こまめにコミット",
-              "detail": "Git コミットは {{value}}。一歩ずつ記録を残しています。"
+              "detail": "Git コミットは {{value}}。一歩ずつ記録を残していますよね？"
             },
             "roast": {
               "headline": "コミット {{value}}",
-              "detail": "Git コミット {{value}}。SNS より更新が頻繁です。"
+              "detail": "Git コミット {{value}}。SNS より更新が頻繁では？"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "仕事の振り方が上手",
-              "detail": "サブエージェントを {{value}}起動。並行できる作業は任せています。"
+              "detail": "サブエージェントを {{value}}起動。並行できる作業は任せていますよね？"
             },
             "roast": {
               "headline": "サブエージェント出動 {{value}}",
-              "detail": "サブエージェント出動 {{value}}。もう小さなチームです。"
+              "detail": "サブエージェント出動 {{value}}。もう小さなチームでは？"
             }
           },
           "daysLogged": {

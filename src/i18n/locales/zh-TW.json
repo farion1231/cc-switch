@@ -3036,31 +3036,31 @@
           "manyCommands": {
             "neutral": {
               "headline": "終端機交給 AI",
-              "detail": "AI 替你跑了 {{value}}終端機命令，打命令的事基本交出去了。"
+              "detail": "AI 替你跑了 {{value}}終端機命令，打命令的事基本交出去了吧？"
             },
             "roast": {
               "headline": "{{value}}命令沒親手打",
-              "detail": "AI 跑了 {{value}}終端機命令，你的 Enter 鍵快失業了。"
+              "detail": "AI 跑了 {{value}}終端機命令，你的 Enter 鍵快失業了吧？"
             }
           },
           "manyCommits": {
             "neutral": {
               "headline": "提交很勤",
-              "detail": "Git 提交了 {{value}}，每一步都留了記錄。"
+              "detail": "Git 提交了 {{value}}，每一步都留了記錄吧？"
             },
             "roast": {
               "headline": "提交了 {{value}}",
-              "detail": "Git 提交 {{value}}，提交記錄比社群動態更新得勤。"
+              "detail": "Git 提交 {{value}}，提交記錄比社群動態更新得還勤吧？"
             }
           },
           "manySubagents": {
             "neutral": {
               "headline": "會派工",
-              "detail": "派出子 Agent {{value}}，能平行的工作都分了出去。"
+              "detail": "派出子 Agent {{value}}，能平行的工作都分出去了吧？"
             },
             "roast": {
               "headline": "子 Agent 出動 {{value}}",
-              "detail": "子 Agent 出動 {{value}}，你這邊已經是個小團隊了。"
+              "detail": "子 Agent 出動 {{value}}，你這邊已經是個小團隊了吧？"
             }
           },
           "daysLogged": {
