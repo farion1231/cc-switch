@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { McodeProviderForm } from "@/components/providers/forms/McodeProviderForm";
 import { mcodeProviderPresets } from "@/config/mcodeProviderPresets";
@@ -219,6 +220,7 @@ describe("McodeProviderForm", () => {
   });
 
   it("clears the previous proxy when switching to the MiniMax preset", async () => {
+    const user = userEvent.setup();
     const submit = vi.fn();
     render(
       <McodeProviderForm
@@ -233,9 +235,8 @@ describe("McodeProviderForm", () => {
         "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
       );
     await waitFor(() => expect(address()).toBeEnabled());
-    fireEvent.change(address(), {
-      target: { value: "http://demo:example@127.0.0.1:7891" },
-    });
+    await user.click(address());
+    await user.paste("http://demo:example@127.0.0.1:7891");
     expect(screen.getByDisplayValue("example")).toHaveAttribute(
       "type",
       "password",
