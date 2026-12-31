@@ -2903,6 +2903,134 @@
       "pricingSummary": "Per-model prices, with optional auto-sync",
       "exportSummary": "Save as an Excel or CSV file",
       "managePricing": "Manage pricing…"
+    },
+    "annualReport": {
+      "entryButton": "Wrapped",
+      "entryTip": "Open your Spotify Wrapped-style annual coding report",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} AI Coding Wrapped",
+      "subtitle": "Your Year in Code & Intelligence",
+      "startButton": "Start Wrapped →",
+      "progressLabel": "Annual report chapters",
+      "goToSlide": "Go to chapter {{index}} of {{total}}",
+      "pauseAutoplay": "Pause autoplay",
+      "resumeAutoplay": "Resume autoplay",
+      "close": "Close annual report",
+      "prev": "Previous chapter",
+      "next": "Next chapter",
+      "loading": "Mixing your annual report…",
+      "emptyTitle": "No usage records in {{year}}",
+      "emptyDescription": "Once your coding sessions or routed requests are recorded for this year, your wrapped story will light up here.",
+      "units": {
+        "days": "{{count}} days",
+        "requests": "{{count}} req"
+      },
+      "cover": {
+        "firstActive": "First active day",
+        "activeDays": "Active days",
+        "longestStreak": "Longest streak"
+      },
+      "scale": {
+        "chapter": "CHAPTER 01 · COMPUTE SCALE",
+        "subtitle": "Total Tokens Processed",
+        "yoyLabel": "YoY growth",
+        "booksEquivalent": "≈ {{count}} technical books written",
+        "totalRequests": "Total requests",
+        "outputTokens": "Generated output",
+        "cacheHitRate": "Cache hit rate",
+        "estimatedCost": "Estimated spend"
+      },
+      "rhythm": {
+        "chapter": "CHAPTER 02 · TEMPORAL RHYTHM",
+        "headline": "Your code hit peak resonance in {{month}}",
+        "emptyHeadline": "Your yearly coding rhythm",
+        "peakDay": "Peak Day",
+        "currentStreakPill": "Current {{count}}d",
+        "longestStreakPill": "Best streak {{count}}d",
+        "weeklyRhythm": "Weekly Rhythm",
+        "weekendShare": "Weekend {{percent}}"
+      },
+      "stack": {
+        "chapter": "CHAPTER 03 · TOP LINEUP",
+        "topModelBadge": "#1 TOP MODEL",
+        "shareLabel": "of yearly tokens",
+        "topModelsTitle": "Top 5 Models",
+        "topAppsTitle": "Top CLI Tools",
+        "providersCount": "{{count}} active providers"
+      },
+      "persona": {
+        "chapter": "CHAPTER 04 · AI ARCHETYPE",
+        "toPoster": "View Overview Poster →",
+        "traits": {
+          "cacheHit": "Cache Hit · {{value}}",
+          "modelVariety": "Models Used · {{value}}",
+          "streak": "Best Streak · {{value}}d"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "Cache Alchemist",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "RARE · HIGH EFFICIENCY",
+          "quote": "You turned context reuse into an art form — keeping long conversations crisp, fast, and effortlessly frugal."
+        },
+        "polyglotConductor": {
+          "title": "Polyglot Conductor",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "RARE · MULTI-MODEL",
+          "quote": "No single model holds all the answers. You orchestrate strengths across ecosystems like a seasoned maestro."
+        },
+        "marathonBuilder": {
+          "title": "Marathon Builder",
+          "en": "MARATHON BUILDER",
+          "rarity": "EPIC · RELENTLESS PACE",
+          "quote": "Great software is forged one steady day at a time. Your streak proves unstoppable momentum."
+        },
+        "weekendMaverick": {
+          "title": "Weekend Maverick",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "RARE · SIDE-PROJECT SPARK",
+          "quote": "When the calendar slows down, your imagination speeds up — shipping bold ideas while the world rests."
+        },
+        "hyperscaleArchitect": {
+          "title": "Hyperscale Architect",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "LEGENDARY · HEAVYWEIGHT",
+          "quote": "Millions of tokens bend to your blueprints. You think in systems, ship in sprints, and build at serious scale."
+        },
+        "sparkExplorer": {
+          "title": "Spark Explorer",
+          "en": "SPARK EXPLORER",
+          "rarity": "RISING · CURIOUS MIND",
+          "quote": "Every breakthrough starts with a single prompt. This year you set the foundation for something much bigger."
+        }
+      },
+      "poster": {
+        "title": "Your {{year}} Wrapped Poster",
+        "subtitle": "Pick a vibe, export high-res PNG, or share it instantly",
+        "themeLabel": "Poster Theme",
+        "themes": {
+          "ember": "Ember Pulse",
+          "acid": "Spotify Acid",
+          "aurora": "Aurora Violet"
+        },
+        "activeStreakLabel": "Active & Streak",
+        "activeStreakValue": "{{activeDays}}d active / {{streak}}d best",
+        "requestsCacheLabel": "Requests & Cache",
+        "requestsCacheValue": "{{requests}} req · {{hitRate}}",
+        "topModelLabel": "Top Model",
+        "topAppPeakLabel": "Top Tool & Peak Day",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEC",
+        "saveButton": "Save High-Res PNG",
+        "copyButton": "Copy Poster Image",
+        "replayButton": "Replay Wrapped",
+        "saveSuccess": "Poster saved to {{path}}",
+        "saveFailed": "Failed to save poster: {{error}}",
+        "copySuccess": "Poster image copied to clipboard",
+        "copyFailed": "Failed to copy poster: {{error}}",
+        "copyUnsupported": "Clipboard image copy is not supported in this environment"
+      }
     }
   },
   "usageScript": {

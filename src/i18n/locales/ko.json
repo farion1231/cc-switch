@@ -2903,6 +2903,134 @@
       "short": "DeepSeek 계정",
       "label": "{{app}} · DeepSeek 계정(OAuth)",
       "hint": "DeepSeek 계정으로 로그인하여 보낸 요청의 사용량을 세션 로그에서 읽습니다. Web과 Desktop이 로그인 정보를 공유하므로 사용량을 합산합니다"
+    },
+    "annualReport": {
+      "entryButton": "연간 리포트",
+      "entryTip": "Spotify Wrapped 스타일의 연간 코딩 리포트 열기",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} AI 코딩 연간 리포트",
+      "subtitle": "Your Year in Code & Intelligence",
+      "startButton": "리포트 시작하기 →",
+      "progressLabel": "연간 리포트 챕터",
+      "goToSlide": "{{total}}개 중 {{index}}번째 챕터로 이동",
+      "pauseAutoplay": "자동 재생 일시정지",
+      "resumeAutoplay": "자동 재생 재개",
+      "close": "연간 리포트 닫기",
+      "prev": "이전 챕터",
+      "next": "다음 챕터",
+      "loading": "연간 리포트를 구성하는 중…",
+      "emptyTitle": "{{year}}년 사용 기록이 없습니다",
+      "emptyDescription": "세션이나 라우팅 요청이 기록되면 이곳에 연간 스토리가 표시됩니다.",
+      "units": {
+        "days": "{{count}}일",
+        "requests": "{{count}} 요청"
+      },
+      "cover": {
+        "firstActive": "첫 활동일",
+        "activeDays": "활동 일수",
+        "longestStreak": "최장 연속 기록"
+      },
+      "scale": {
+        "chapter": "CHAPTER 01 · 연산 규모",
+        "subtitle": "연간 총 처리 Tokens",
+        "yoyLabel": "전년 대비",
+        "booksEquivalent": "≈ 기술서 {{count}}권 분량",
+        "totalRequests": "총 요청 수",
+        "outputTokens": "생성 출력",
+        "cacheHitRate": "캐시 적중률",
+        "estimatedCost": "연간 예상 비용"
+      },
+      "rhythm": {
+        "chapter": "CHAPTER 02 · 시간 리듬",
+        "headline": "{{month}}에 코딩 몰입도가 정점에 달했습니다",
+        "emptyHeadline": "연간 코딩 리듬",
+        "peakDay": "피크 데이",
+        "currentStreakPill": "현재 연속 {{count}}일",
+        "longestStreakPill": "최장 연속 {{count}}일",
+        "weeklyRhythm": "요일별 리듬",
+        "weekendShare": "주말 비중 {{percent}}"
+      },
+      "stack": {
+        "chapter": "CHAPTER 03 · 탑 라인업",
+        "topModelBadge": "#1 탑 모델",
+        "shareLabel": "연간 토큰 비중",
+        "topModelsTitle": "TOP 5 모델",
+        "topAppsTitle": "주요 CLI 도구",
+        "providersCount": "활성 공급자 {{count}}개"
+      },
+      "persona": {
+        "chapter": "CHAPTER 04 · AI 아키타입",
+        "toPoster": "요약 포스터 보기 →",
+        "traits": {
+          "cacheHit": "캐시 적중 · {{value}}",
+          "modelVariety": "사용 모델 · {{value}}개",
+          "streak": "최장 연속 · {{value}}일"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "캐시 연금술사",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "희귀 · 고효율",
+          "quote": "컨텍스트 재사용을 예술로 승화시켜 긴 대화도 빠르고 알뜰하게 이끌었습니다."
+        },
+        "polyglotConductor": {
+          "title": "멀티모델 지휘자",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "희귀 · 멀티 모델",
+          "quote": "여러 AI 모델의 강점을 적재적소에 조율하며 최고의 결과를 만들어냈습니다."
+        },
+        "marathonBuilder": {
+          "title": "마라톤 빌더",
+          "en": "MARATHON BUILDER",
+          "rarity": "에픽 · 꾸준한 페이스",
+          "quote": "위대한 소프트웨어는 매일의 꾸준함에서 완성됩니다. 연속 기록이 이를 증명합니다."
+        },
+        "weekendMaverick": {
+          "title": "주말 개척자",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "희귀 · 창의적 스파크",
+          "quote": "달력이 느려지는 주말마다 창의력이 폭발해 대담한 아이디어를 구현했습니다."
+        },
+        "hyperscaleArchitect": {
+          "title": "하이퍼스케일 설계자",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "전설 · 대규모 연산",
+          "quote": "수많은 토큰을 설계도대로 지휘하며 거대한 시스템을 완성했습니다."
+        },
+        "sparkExplorer": {
+          "title": "스파크 탐험가",
+          "en": "SPARK EXPLORER",
+          "rarity": "라이징 · 호기심",
+          "quote": "모든 돌파구는 첫 프롬프트에서 시작됩니다. 올해 더 큰 도약의 초석을 다졌습니다."
+        }
+      },
+      "poster": {
+        "title": "나의 {{year}} 요약 포스터",
+        "subtitle": "테마를 선택하고 고해상도 PNG로 저장하거나 바로 복사하세요",
+        "themeLabel": "포스터 테마",
+        "themes": {
+          "ember": "엠버 펄스",
+          "acid": "스포티파이 애시드",
+          "aurora": "오로라 바이올렛"
+        },
+        "activeStreakLabel": "활동 및 연속",
+        "activeStreakValue": "{{activeDays}}일 활동 / {{streak}}일 연속",
+        "requestsCacheLabel": "요청 및 캐시",
+        "requestsCacheValue": "{{requests}}건 · {{hitRate}}",
+        "topModelLabel": "탑 모델",
+        "topAppPeakLabel": "주력 도구 및 피크일",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEC",
+        "saveButton": "고해상도 PNG 저장",
+        "copyButton": "포스터 이미지 복사",
+        "replayButton": "다시 보기",
+        "saveSuccess": "포스터가 {{path}}에 저장되었습니다",
+        "saveFailed": "포스터 저장 실패: {{error}}",
+        "copySuccess": "포스터 이미지가 클립보드에 복사되었습니다",
+        "copyFailed": "포스터 복사 실패: {{error}}",
+        "copyUnsupported": "이 환경에서는 이미지 클립보드 복사를 지원하지 않습니다"
+      }
     }
   },
   "usageScript": {

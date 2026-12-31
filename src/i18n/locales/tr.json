@@ -2836,6 +2836,134 @@
       "pricingSummary": "Model başına fiyatlar; isteğe bağlı otomatik eşitleme",
       "exportSummary": "Excel veya CSV dosyası olarak kaydedin",
       "managePricing": "Fiyatlandırmayı yönet…"
+    },
+    "annualReport": {
+      "entryButton": "Yıllık Özet",
+      "entryTip": "Spotify Wrapped tarzı yıllık kodlama raporunu aç",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} Yapay Zekâ Kodlama Özeti",
+      "subtitle": "Kod ve Zekâ ile Geçen Yılın",
+      "startButton": "Özeti Başlat →",
+      "progressLabel": "Yıllık rapor bölümleri",
+      "goToSlide": "{{total}} bölümden {{index}}. bölüme git",
+      "pauseAutoplay": "Otomatik oynatmayı duraklat",
+      "resumeAutoplay": "Otomatik oynatmayı sürdür",
+      "close": "Yıllık özeti kapat",
+      "prev": "Önceki bölüm",
+      "next": "Sonraki bölüm",
+      "loading": "Yıllık özetin hazırlanıyor…",
+      "emptyTitle": "{{year}} yılı için kullanım kaydı yok",
+      "emptyDescription": "Bu yıl için oturum veya yönlendirme kayıtları oluştuğunda özetin burada görünecek.",
+      "units": {
+        "days": "{{count}} gün",
+        "requests": "{{count}} istek"
+      },
+      "cover": {
+        "firstActive": "İlk aktif gün",
+        "activeDays": "Aktif günler",
+        "longestStreak": "En uzun seri"
+      },
+      "scale": {
+        "chapter": "BÖLÜM 01 · İŞLEM ÖLÇEĞİ",
+        "subtitle": "İşlenen Toplam Token",
+        "yoyLabel": "yıllık artış",
+        "booksEquivalent": "≈ {{count}} teknik kitap hacmi",
+        "totalRequests": "Toplam istek",
+        "outputTokens": "Üretilen çıktı",
+        "cacheHitRate": "Önbellek isabet oranı",
+        "estimatedCost": "Tahmini harcama"
+      },
+      "rhythm": {
+        "chapter": "BÖLÜM 02 · ZAMAN RİTMİ",
+        "headline": "Kodun {{month}} ayında zirveye ulaştı",
+        "emptyHeadline": "Yıllık kodlama ritmin",
+        "peakDay": "Zirve Günü",
+        "currentStreakPill": "Mevcut {{count}}g",
+        "longestStreakPill": "En iyi seri {{count}}g",
+        "weeklyRhythm": "Haftalık Ritim",
+        "weekendShare": "Hafta sonu {{percent}}"
+      },
+      "stack": {
+        "chapter": "BÖLÜM 03 · ZİRVE KADROSU",
+        "topModelBadge": "#1 FAVORİ MODEL",
+        "shareLabel": "yıllık token payı",
+        "topModelsTitle": "İlk 5 Model",
+        "topAppsTitle": "Öne Çıkan CLI Araçları",
+        "providersCount": "{{count}} aktif sağlayıcı"
+      },
+      "persona": {
+        "chapter": "BÖLÜM 04 · AI ARKETİPİ",
+        "toPoster": "Özet Posterini Gör →",
+        "traits": {
+          "cacheHit": "Önbellek · {{value}}",
+          "modelVariety": "Model · {{value}}",
+          "streak": "En iyi seri · {{value}}g"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "Önbellek Simyacısı",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "NADİR · YÜKSEK VERİM",
+          "quote": "Bağlam kullanımını sanata dönüştürdün; uzun sohbetler hızlı ve verimli kaldı."
+        },
+        "polyglotConductor": {
+          "title": "Çoklu Model Şefi",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "NADİR · ÇOKLU MODEL",
+          "quote": "Farklı yapay zekâ ekosistemlerini usta bir orkestra şefi gibi yönettin."
+        },
+        "marathonBuilder": {
+          "title": "Maraton Geliştiricisi",
+          "en": "MARATHON BUILDER",
+          "rarity": "EPİK · KARARLI TEMPO",
+          "quote": "Harika yazılımlar her gün atılan kararlı adımlarla doğar; serin bunun kanıtı."
+        },
+        "weekendMaverick": {
+          "title": "Hafta Sonu Kaşifi",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "NADİR · YARATICI KIVILCIM",
+          "quote": "Takvim yavaşladığında yaratıcılığın hızlandı; dünya dinlenirken fikirler inşa ettin."
+        },
+        "hyperscaleArchitect": {
+          "title": "Hiper Ölçek Mimarı",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "EFSANEVİ · BÜYÜK ÖLÇEK",
+          "quote": "Milyonlarca token planlarına uydu; sistem ölçeğinde düşünüp güçlü ürünler çıkardın."
+        },
+        "sparkExplorer": {
+          "title": "Kıvılcım Kaşifi",
+          "en": "SPARK EXPLORER",
+          "rarity": "YÜKSELEN · MERAKLI",
+          "quote": "Her büyük atılım ilk istemle başlar. Bu yıl çok daha büyük bir şeyin temelini attın."
+        }
+      },
+      "poster": {
+        "title": "{{year}} Özet Posterin",
+        "subtitle": "Bir tema seç, yüksek çözünürlüklü PNG kaydet veya kopyala",
+        "themeLabel": "Poster Teması",
+        "themes": {
+          "ember": "Ember Pulse",
+          "acid": "Spotify Acid",
+          "aurora": "Aurora Violet"
+        },
+        "activeStreakLabel": "Aktiflik ve Seri",
+        "activeStreakValue": "{{activeDays}}g aktif / {{streak}}g seri",
+        "requestsCacheLabel": "İstek ve Önbellek",
+        "requestsCacheValue": "{{requests}} istek · {{hitRate}}",
+        "topModelLabel": "En İyi Model",
+        "topAppPeakLabel": "Ana Araç ve Zirve",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "OCA — ARA",
+        "saveButton": "Yüksek Çözünürlüklü PNG Kaydet",
+        "copyButton": "Poster Görselini Kopyala",
+        "replayButton": "Tekrar İzle",
+        "saveSuccess": "Poster şuraya kaydedildi: {{path}}",
+        "saveFailed": "Poster kaydedilemedi: {{error}}",
+        "copySuccess": "Poster görseli panoya kopyalandı",
+        "copyFailed": "Poster kopyalanamadı: {{error}}",
+        "copyUnsupported": "Bu ortamda panoya görsel kopyalama desteklenmiyor"
+      }
     }
   },
   "usageScript": {

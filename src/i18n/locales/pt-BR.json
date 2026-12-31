@@ -2903,6 +2903,134 @@
       "exporting": "Exportando…",
       "success": "{{count}} registros de solicitações exportados para {{path}}",
       "failed": "Falha na exportação: {{error}}"
+    },
+    "annualReport": {
+      "entryButton": "Retrospectiva",
+      "entryTip": "Abrir sua retrospectiva anual no estilo Spotify Wrapped",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "Retrospectiva IA {{year}}",
+      "subtitle": "Seu Ano em Código & Inteligência",
+      "startButton": "Começar →",
+      "progressLabel": "Capítulos da retrospectiva",
+      "goToSlide": "Ir para o capítulo {{index}} de {{total}}",
+      "pauseAutoplay": "Pausar reprodução automática",
+      "resumeAutoplay": "Retomar reprodução automática",
+      "close": "Fechar retrospectiva",
+      "prev": "Capítulo anterior",
+      "next": "Próximo capítulo",
+      "loading": "Preparando sua retrospectiva…",
+      "emptyTitle": "Sem registros de uso em {{year}}",
+      "emptyDescription": "Assim que suas sessões ou requisições forem registradas neste ano, sua história aparecerá aqui.",
+      "units": {
+        "days": "{{count}} dias",
+        "requests": "{{count}} req"
+      },
+      "cover": {
+        "firstActive": "Primeiro dia ativo",
+        "activeDays": "Dias ativos",
+        "longestStreak": "Maior sequência"
+      },
+      "scale": {
+        "chapter": "CAPÍTULO 01 · ESCALA",
+        "subtitle": "Total de Tokens Processados",
+        "yoyLabel": "ano contra ano",
+        "booksEquivalent": "≈ {{count}} livros técnicos escritos",
+        "totalRequests": "Total de requisições",
+        "outputTokens": "Saída gerada",
+        "cacheHitRate": "Taxa de cache",
+        "estimatedCost": "Gasto estimado"
+      },
+      "rhythm": {
+        "chapter": "CAPÍTULO 02 · RITMO",
+        "headline": "Seu código atingiu o pico em {{month}}",
+        "emptyHeadline": "Seu ritmo anual de código",
+        "peakDay": "Dia de Pico",
+        "currentStreakPill": "Atual {{count}}d",
+        "longestStreakPill": "Melhor sequência {{count}}d",
+        "weeklyRhythm": "Ritmo Semanal",
+        "weekendShare": "Fim de semana {{percent}}"
+      },
+      "stack": {
+        "chapter": "CAPÍTULO 03 · PRINCIPAIS",
+        "topModelBadge": "#1 MODELO TOP",
+        "shareLabel": "dos tokens do ano",
+        "topModelsTitle": "Top 5 Modelos",
+        "topAppsTitle": "Principais Ferramentas CLI",
+        "providersCount": "{{count}} provedores ativos"
+      },
+      "persona": {
+        "chapter": "CAPÍTULO 04 · ARQUÉTIPO IA",
+        "toPoster": "Ver Pôster Geral →",
+        "traits": {
+          "cacheHit": "Cache · {{value}}",
+          "modelVariety": "Modelos · {{value}}",
+          "streak": "Sequência · {{value}}d"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "Alquimista de Cache",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "RARO · ALTA EFICIÊNCIA",
+          "quote": "Você transformou o reaproveitamento de contexto em arte, mantendo conversas rápidas e eficientes."
+        },
+        "polyglotConductor": {
+          "title": "Maestro Multimodelo",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "RARO · MULTIMODELO",
+          "quote": "Você orquestra os pontos fortes de diferentes ecossistemas de IA com maestria."
+        },
+        "marathonBuilder": {
+          "title": "Construtor Maratonista",
+          "en": "MARATHON BUILDER",
+          "rarity": "ÉPICO · CONSISTÊNCIA",
+          "quote": "Grande software nasce um dia de cada vez. Sua sequência prova um ritmo imparável."
+        },
+        "weekendMaverick": {
+          "title": "Pioneiro de Fim de Semana",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "RARO · FAÍSCA CRIATIVA",
+          "quote": "Quando o calendário desacelera, sua criatividade acelera e transforma ideias em código."
+        },
+        "hyperscaleArchitect": {
+          "title": "Arquiteto Hiperescala",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "LENDÁRIO · ALTA ESCALA",
+          "quote": "Milhões de tokens seguem seus planos — você pensa em sistemas e entrega em escala."
+        },
+        "sparkExplorer": {
+          "title": "Explorador de Ideias",
+          "en": "SPARK EXPLORER",
+          "rarity": "INICIANTE · CURIOSO",
+          "quote": "Todo avanço começa no primeiro prompt. Neste ano você preparou a base para ir além."
+        }
+      },
+      "poster": {
+        "title": "Seu Pôster {{year}}",
+        "subtitle": "Escolha um tema, salve em PNG de alta resolução ou copie",
+        "themeLabel": "Tema do Pôster",
+        "themes": {
+          "ember": "Ember Pulse",
+          "acid": "Spotify Acid",
+          "aurora": "Aurora Violet"
+        },
+        "activeStreakLabel": "Atividade & Sequência",
+        "activeStreakValue": "{{activeDays}}d ativo / {{streak}}d seq.",
+        "requestsCacheLabel": "Requisições & Cache",
+        "requestsCacheValue": "{{requests}} req · {{hitRate}}",
+        "topModelLabel": "Top Modelo",
+        "topAppPeakLabel": "Ferramenta & Pico",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEZ",
+        "saveButton": "Salvar PNG em Alta Resolução",
+        "copyButton": "Copiar Imagem do Pôster",
+        "replayButton": "Rever Retrospectiva",
+        "saveSuccess": "Pôster salvo em {{path}}",
+        "saveFailed": "Falha ao salvar pôster: {{error}}",
+        "copySuccess": "Imagem do pôster copiada",
+        "copyFailed": "Falha ao copiar pôster: {{error}}",
+        "copyUnsupported": "Cópia de imagem não suportada neste ambiente"
+      }
     }
   },
   "usageScript": {

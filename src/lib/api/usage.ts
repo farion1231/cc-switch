@@ -179,6 +179,14 @@ export const usageApi = {
     return invoke("export_usage_data", { format, scope, filters });
   },
 
+  /** 弹出原生保存对话框并保存年度报告 PNG 海报；用户取消保存时返回 null。 */
+  saveUsagePoster: async (
+    defaultName: string,
+    pngBase64: string,
+  ): Promise<string | null> => {
+    return invoke("save_usage_poster", { defaultName, pngBase64 });
+  },
+
   getModelPricing: async (): Promise<ModelPricing[]> => {
     return invoke("get_model_pricing");
   },

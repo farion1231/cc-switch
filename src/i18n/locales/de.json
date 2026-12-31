@@ -2903,6 +2903,134 @@
       "pricingSummary": "Preise je Modell, auf Wunsch automatisch synchronisiert",
       "exportSummary": "Als Excel- oder CSV-Datei speichern",
       "managePricing": "Preise verwalten …"
+    },
+    "annualReport": {
+      "entryButton": "Jahresrückblick",
+      "entryTip": "Jahresrückblick im Spotify-Wrapped-Stil öffnen",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "KI-Coding-Jahresrückblick {{year}}",
+      "subtitle": "Dein Jahr in Code & Intelligenz",
+      "startButton": "Rückblick starten →",
+      "progressLabel": "Kapitel des Jahresrückblicks",
+      "goToSlide": "Zu Kapitel {{index}} von {{total}}",
+      "pauseAutoplay": "Automatische Wiedergabe pausieren",
+      "resumeAutoplay": "Automatische Wiedergabe fortsetzen",
+      "close": "Jahresrückblick schließen",
+      "prev": "Vorheriges Kapitel",
+      "next": "Nächstes Kapitel",
+      "loading": "Dein Jahresrückblick wird erstellt…",
+      "emptyTitle": "Keine Nutzungsdaten für {{year}}",
+      "emptyDescription": "Sobald Sitzungen oder Proxy-Anfragen für dieses Jahr erfasst werden, erscheint hier deine Geschichte.",
+      "units": {
+        "days": "{{count}} Tage",
+        "requests": "{{count}} Anfragen"
+      },
+      "cover": {
+        "firstActive": "Erster aktiver Tag",
+        "activeDays": "Aktive Tage",
+        "longestStreak": "Längste Serie"
+      },
+      "scale": {
+        "chapter": "KAPITEL 01 · RECHENLEISTUNG",
+        "subtitle": "Verarbeitete Tokens gesamt",
+        "yoyLabel": "zum Vorjahr",
+        "booksEquivalent": "≈ {{count}} Fachbücher geschrieben",
+        "totalRequests": "Anfragen gesamt",
+        "outputTokens": "Generierte Ausgabe",
+        "cacheHitRate": "Cache-Trefferquote",
+        "estimatedCost": "Geschätzte Ausgaben"
+      },
+      "rhythm": {
+        "chapter": "KAPITEL 02 · ZEITRHYTHMUS",
+        "headline": "Dein Code erreichte im {{month}} seinen Höhepunkt",
+        "emptyHeadline": "Dein jährlicher Coding-Rhythmus",
+        "peakDay": "Spitzentag",
+        "currentStreakPill": "Aktuell {{count}}T",
+        "longestStreakPill": "Beste Serie {{count}}T",
+        "weeklyRhythm": "Wochenrhythmus",
+        "weekendShare": "Wochenende {{percent}}"
+      },
+      "stack": {
+        "chapter": "KAPITEL 03 · TOP-AUSWAHL",
+        "topModelBadge": "#1 TOP-MODELL",
+        "shareLabel": "der Jahrestokens",
+        "topModelsTitle": "Top-5-Modelle",
+        "topAppsTitle": "Top-CLI-Tools",
+        "providersCount": "{{count}} aktive Anbieter"
+      },
+      "persona": {
+        "chapter": "KAPITEL 04 · KI-ARCHETYP",
+        "toPoster": "Übersichtsposter ansehen →",
+        "traits": {
+          "cacheHit": "Cache-Quote · {{value}}",
+          "modelVariety": "Modelle · {{value}}",
+          "streak": "Beste Serie · {{value}}T"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "Cache-Alchemist",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "SELTEN · HOHE EFFIZIENZ",
+          "quote": "Du hast Kontext-Wiederverwendung zur Kunst erhoben – schnell, präzise und bemerkenswert effizient."
+        },
+        "polyglotConductor": {
+          "title": "Modell-Dirigent",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "SELTEN · MULTI-MODELL",
+          "quote": "Du orchestrierst die Stärken mehrerer KI-Ökosysteme wie ein erfahrener Dirigent."
+        },
+        "marathonBuilder": {
+          "title": "Marathon-Entwickler",
+          "en": "MARATHON BUILDER",
+          "rarity": "EPISCH · AUSDAUER",
+          "quote": "Großartige Software entsteht Tag für Tag. Deine Serie beweist unaufhaltsame Dynamik."
+        },
+        "weekendMaverick": {
+          "title": "Wochenend-Pionier",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "SELTEN · KREATIVER FUNKE",
+          "quote": "Wenn der Kalender ruhiger wird, läuft deine Kreativität auf Hochtouren."
+        },
+        "hyperscaleArchitect": {
+          "title": "Hyperscale-Architekt",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "LEGENDÄR · MASSIVE SKALA",
+          "quote": "Millionen von Tokens folgen deinen Entwürfen – du denkst in Systemen und lieferst im großen Maßstab."
+        },
+        "sparkExplorer": {
+          "title": "Funken-Entdecker",
+          "en": "SPARK EXPLORER",
+          "rarity": "AUFSTEIGEND · NEUGIERIG",
+          "quote": "Jeder Durchbruch beginnt mit dem ersten Prompt. Dieses Jahr hast du den Grundstein gelegt."
+        }
+      },
+      "poster": {
+        "title": "Dein {{year}} Übersichtsposter",
+        "subtitle": "Wähle ein Theme, speichere als PNG oder kopiere es direkt",
+        "themeLabel": "Poster-Theme",
+        "themes": {
+          "ember": "Ember Pulse",
+          "acid": "Spotify Acid",
+          "aurora": "Aurora Violet"
+        },
+        "activeStreakLabel": "Aktivität & Serie",
+        "activeStreakValue": "{{activeDays}}T aktiv / {{streak}}T Serie",
+        "requestsCacheLabel": "Anfragen & Cache",
+        "requestsCacheValue": "{{requests}} · {{hitRate}}",
+        "topModelLabel": "Top-Modell",
+        "topAppPeakLabel": "Top-Tool & Spitzentag",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEZ",
+        "saveButton": "Hochauflösendes PNG speichern",
+        "copyButton": "Posterbild kopieren",
+        "replayButton": "Nochmal ansehen",
+        "saveSuccess": "Poster gespeichert unter {{path}}",
+        "saveFailed": "Speichern fehlgeschlagen: {{error}}",
+        "copySuccess": "Posterbild in die Zwischenablage kopiert",
+        "copyFailed": "Kopieren fehlgeschlagen: {{error}}",
+        "copyUnsupported": "Bild-Kopieren wird in dieser Umgebung nicht unterstützt"
+      }
     }
   },
   "usageScript": {

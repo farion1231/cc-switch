@@ -2903,6 +2903,134 @@
       "pricingSummary": "按模型设置单价，可自动同步",
       "exportSummary": "存成 Excel 或 CSV 文件",
       "managePricing": "管理定价…"
+    },
+    "annualReport": {
+      "entryButton": "年度报告",
+      "entryTip": "打开 Spotify Wrapped 风格的年度编程报告",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} AI 编程年度报告",
+      "subtitle": "Your Year in Code & Intelligence",
+      "startButton": "开启年度回顾 →",
+      "progressLabel": "年度报告章节",
+      "goToSlide": "跳转到第 {{index}} / {{total}} 章",
+      "pauseAutoplay": "暂停自动播放",
+      "resumeAutoplay": "继续自动播放",
+      "close": "关闭年度报告",
+      "prev": "上一章",
+      "next": "下一章",
+      "loading": "正在编排你的年度报告…",
+      "emptyTitle": "{{year}} 年暂无用量记录",
+      "emptyDescription": "当这一年记录了会话或路由请求后，你的年度报告故事就会在这里点亮。",
+      "units": {
+        "days": "{{count}} 天",
+        "requests": "{{count}} 请求"
+      },
+      "cover": {
+        "firstActive": "首次同行",
+        "activeDays": "活跃天数",
+        "longestStreak": "最长连击"
+      },
+      "scale": {
+        "chapter": "CHAPTER 01 · 算力洪流",
+        "subtitle": "全年总计吞吐 Tokens",
+        "yoyLabel": "较上年",
+        "booksEquivalent": "≈ 相当于重写 {{count}} 本技术专著",
+        "totalRequests": "总请求数",
+        "outputTokens": "生成输出",
+        "cacheHitRate": "缓存命中率",
+        "estimatedCost": "年度估算投入"
+      },
+      "rhythm": {
+        "chapter": "CHAPTER 02 · 时间节律",
+        "headline": "你的代码在 {{month}} 达到了年度共振峰值",
+        "emptyHeadline": "你的全年编程节律",
+        "peakDay": "巅峰之日",
+        "currentStreakPill": "当前连续 {{count}} 天",
+        "longestStreakPill": "最长连击 {{count}} 天",
+        "weeklyRhythm": "全年星期节律",
+        "weekendShare": "周末占比 {{percent}}"
+      },
+      "stack": {
+        "chapter": "CHAPTER 03 · 年度主力阵容",
+        "topModelBadge": "#1 年度挚爱模型",
+        "shareLabel": "年度调用占比",
+        "topModelsTitle": "TOP 5 模型榜",
+        "topAppsTitle": "主力 CLI 工具阵容",
+        "providersCount": "{{count}} 个活跃供应商"
+      },
+      "persona": {
+        "chapter": "CHAPTER 04 · 年度 AI 编程人格",
+        "toPoster": "查看年度总览海报 →",
+        "traits": {
+          "cacheHit": "缓存大师 · {{value}}",
+          "modelVariety": "多模协奏 · {{value}} 款",
+          "streak": "最长连击 · {{value}} 天"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "缓存炼金师",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "稀有 · 极致复用",
+          "quote": "你把上下文缓存玩成了艺术——在长对话与大规模重构中始终保持飞快响应与极致效率。"
+        },
+        "polyglotConductor": {
+          "title": "多模指挥家",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "稀有 · 跨模协同",
+          "quote": "没有哪个模型能独占全场。你像乐团指挥一样在多款 AI 之间游刃有余地调度灵感。"
+        },
+        "marathonBuilder": {
+          "title": "长程建造者",
+          "en": "MARATHON BUILDER",
+          "rarity": "史诗 · 持续势能",
+          "quote": "伟大的软件从不是一蹴而就，你用稳定的连续输出把灵感一砖一瓦变成现实。"
+        },
+        "weekendMaverick": {
+          "title": "周末极客",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "稀有 · 灵感突击",
+          "quote": "当日历放慢节奏，你的创造力却在周末全速狂飙——趁世界休息时悄然造出惊艳作品。"
+        },
+        "hyperscaleArchitect": {
+          "title": "超维架构师",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "传说 · 磅礴算力",
+          "quote": "海量 Tokens 在你的蓝图下井然流动，你以系统思维驾驭复杂度，交付真正重量级的工程。"
+        },
+        "sparkExplorer": {
+          "title": "星火探索者",
+          "en": "SPARK EXPLORER",
+          "rarity": "新锐 · 好奇驱动",
+          "quote": "每一次突破都始于第一次对话。这一年你已经点亮火种，下一段旅程将更加辽阔。"
+        }
+      },
+      "poster": {
+        "title": "你的 {{year}} 年度总览",
+        "subtitle": "选择喜欢的撞色主题，导出高清海报或一键复制分享",
+        "themeLabel": "海报主题",
+        "themes": {
+          "ember": "炽焰霓虹",
+          "acid": "电光酸绿",
+          "aurora": "赛博极光"
+        },
+        "activeStreakLabel": "活跃与连击",
+        "activeStreakValue": "{{activeDays}} 天活跃 / {{streak}} 天连击",
+        "requestsCacheLabel": "请求与缓存",
+        "requestsCacheValue": "{{requests}} 次 · {{hitRate}}",
+        "topModelLabel": "年度 #1 模型",
+        "topAppPeakLabel": "主力工具与巅峰日",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEC",
+        "saveButton": "保存高清海报 (PNG)",
+        "copyButton": "复制海报图片",
+        "replayButton": "重看一遍",
+        "saveSuccess": "海报已保存至 {{path}}",
+        "saveFailed": "保存海报失败：{{error}}",
+        "copySuccess": "海报图片已复制到剪贴板",
+        "copyFailed": "复制海报失败：{{error}}",
+        "copyUnsupported": "当前环境不支持复制图片到剪贴板"
+      }
     }
   },
   "usageScript": {

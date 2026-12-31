@@ -2903,6 +2903,134 @@
       "pricingSummary": "依模型設定單價，可自動同步",
       "exportSummary": "存成 Excel 或 CSV 檔案",
       "managePricing": "管理定價…"
+    },
+    "annualReport": {
+      "entryButton": "年度報告",
+      "entryTip": "開啟 Spotify Wrapped 風格的年度程式設計報告",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} AI 程式設計年度報告",
+      "subtitle": "Your Year in Code & Intelligence",
+      "startButton": "開啟年度回顧 →",
+      "progressLabel": "年度報告章節",
+      "goToSlide": "跳轉到第 {{index}} / {{total}} 章",
+      "pauseAutoplay": "暫停自動播放",
+      "resumeAutoplay": "繼續自動播放",
+      "close": "關閉年度報告",
+      "prev": "上一章",
+      "next": "下一章",
+      "loading": "正在編排你的年度報告…",
+      "emptyTitle": "{{year}} 年尚無用量紀錄",
+      "emptyDescription": "當這一年記錄了會話或路由請求後，你的年度報告故事就會在這裡點亮。",
+      "units": {
+        "days": "{{count}} 天",
+        "requests": "{{count}} 請求"
+      },
+      "cover": {
+        "firstActive": "首次同行",
+        "activeDays": "活躍天數",
+        "longestStreak": "最長連擊"
+      },
+      "scale": {
+        "chapter": "CHAPTER 01 · 算力洪流",
+        "subtitle": "全年總計吞吐 Tokens",
+        "yoyLabel": "較上年",
+        "booksEquivalent": "≈ 相當於重寫 {{count}} 本技術專著",
+        "totalRequests": "總請求數",
+        "outputTokens": "生成輸出",
+        "cacheHitRate": "快取命中率",
+        "estimatedCost": "年度估算投入"
+      },
+      "rhythm": {
+        "chapter": "CHAPTER 02 · 時間節律",
+        "headline": "你的程式碼在 {{month}} 達到了年度共振峰值",
+        "emptyHeadline": "你的全年程式設計節律",
+        "peakDay": "巔峰之日",
+        "currentStreakPill": "目前連續 {{count}} 天",
+        "longestStreakPill": "最長連擊 {{count}} 天",
+        "weeklyRhythm": "全年星期節律",
+        "weekendShare": "週末佔比 {{percent}}"
+      },
+      "stack": {
+        "chapter": "CHAPTER 03 · 年度主力陣容",
+        "topModelBadge": "#1 年度摯愛模型",
+        "shareLabel": "年度呼叫佔比",
+        "topModelsTitle": "TOP 5 模型榜",
+        "topAppsTitle": "主力 CLI 工具陣容",
+        "providersCount": "{{count}} 個活躍供應商"
+      },
+      "persona": {
+        "chapter": "CHAPTER 04 · 年度 AI 程式設計人格",
+        "toPoster": "檢視年度總覽海報 →",
+        "traits": {
+          "cacheHit": "快取大師 · {{value}}",
+          "modelVariety": "多模協奏 · {{value}} 款",
+          "streak": "最長連擊 · {{value}} 天"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "快取煉金師",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "稀有 · 極致複用",
+          "quote": "你把上下文快取玩成了藝術——在長對話與大規模重構中始終保持飛快回應與極致效率。"
+        },
+        "polyglotConductor": {
+          "title": "多模指揮家",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "稀有 · 跨模協同",
+          "quote": "沒有哪個模型能獨佔全場。你像樂團指揮一樣在多款 AI 之間游刃有餘地調度靈感。"
+        },
+        "marathonBuilder": {
+          "title": "長程建造者",
+          "en": "MARATHON BUILDER",
+          "rarity": "史詩 · 持續勢能",
+          "quote": "偉大的軟體從不是一蹴而就，你用穩定的連續輸出把靈感一磚一瓦變成現實。"
+        },
+        "weekendMaverick": {
+          "title": "週末極客",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "稀有 · 靈感突擊",
+          "quote": "當日曆放慢節奏，你的創造力卻在週末全速狂飆——趁世界休息時悄然造出驚豔作品。"
+        },
+        "hyperscaleArchitect": {
+          "title": "超維架構師",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "傳說 · 磅礴算力",
+          "quote": "海量 Tokens 在你的藍圖下井然流動，你以系統思維駕馭複雜度，交付真正重量級的工程。"
+        },
+        "sparkExplorer": {
+          "title": "星火探索者",
+          "en": "SPARK EXPLORER",
+          "rarity": "新銳 · 好奇驅動",
+          "quote": "每一次突破都始於第一次對話。這一年你已經點亮火種，下一段旅程將更加遼闊。"
+        }
+      },
+      "poster": {
+        "title": "你的 {{year}} 年度總覽",
+        "subtitle": "選擇喜歡的撞色主題，匯出高清海報或一鍵複製分享",
+        "themeLabel": "海報主題",
+        "themes": {
+          "ember": "熾焰霓虹",
+          "acid": "電光酸綠",
+          "aurora": "賽博極光"
+        },
+        "activeStreakLabel": "活躍與連擊",
+        "activeStreakValue": "{{activeDays}} 天活躍 / {{streak}} 天連擊",
+        "requestsCacheLabel": "請求與快取",
+        "requestsCacheValue": "{{requests}} 次 · {{hitRate}}",
+        "topModelLabel": "年度 #1 模型",
+        "topAppPeakLabel": "主力工具與巔峰日",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEC",
+        "saveButton": "儲存高清海報 (PNG)",
+        "copyButton": "複製海報圖片",
+        "replayButton": "重看一遍",
+        "saveSuccess": "海報已儲存至 {{path}}",
+        "saveFailed": "儲存海報失敗：{{error}}",
+        "copySuccess": "海報圖片已複製到剪貼簿",
+        "copyFailed": "複製海報失敗：{{error}}",
+        "copyUnsupported": "目前環境不支援複製圖片到剪貼簿"
+      }
     }
   },
   "usageScript": {

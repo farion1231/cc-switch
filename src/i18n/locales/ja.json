@@ -2903,6 +2903,134 @@
       "pricingSummary": "モデルごとの料金を設定。自動同期もできます",
       "exportSummary": "Excel または CSV ファイルに保存します",
       "managePricing": "料金を管理…"
+    },
+    "annualReport": {
+      "entryButton": "年間レポート",
+      "entryTip": "Spotify Wrapped 風の年間コーディングレポートを開く",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "{{year}} AI コーディング年間レポート",
+      "subtitle": "Your Year in Code & Intelligence",
+      "startButton": "振り返りを始める →",
+      "progressLabel": "年間レポートの章",
+      "goToSlide": "{{index}} / {{total}} 章へ移動",
+      "pauseAutoplay": "自動再生を一時停止",
+      "resumeAutoplay": "自動再生を再開",
+      "close": "年間レポートを閉じる",
+      "prev": "前の章",
+      "next": "次の章",
+      "loading": "年間レポートを作成中…",
+      "emptyTitle": "{{year}} 年の使用記録がありません",
+      "emptyDescription": "セッションやプロキシリクエストが記録されると、ここに年間ストーリーが表示されます。",
+      "units": {
+        "days": "{{count}} 日",
+        "requests": "{{count}} リクエスト"
+      },
+      "cover": {
+        "firstActive": "最初のアクティブ日",
+        "activeDays": "アクティブ日数",
+        "longestStreak": "最長連続記録"
+      },
+      "scale": {
+        "chapter": "CHAPTER 01 · 演算スケール",
+        "subtitle": "年間合計処理 Tokens",
+        "yoyLabel": "前年比",
+        "booksEquivalent": "≈ 技術書 {{count}} 冊分の規模",
+        "totalRequests": "総リクエスト数",
+        "outputTokens": "生成出力",
+        "cacheHitRate": "キャッシュヒット率",
+        "estimatedCost": "年間推定コスト"
+      },
+      "rhythm": {
+        "chapter": "CHAPTER 02 · タイムリズム",
+        "headline": "あなたのコードは {{month}} にピークを迎えました",
+        "emptyHeadline": "年間コーディングリズム",
+        "peakDay": "ピーク日",
+        "currentStreakPill": "現在連続 {{count}} 日",
+        "longestStreakPill": "最長連続 {{count}} 日",
+        "weeklyRhythm": "曜日別リズム",
+        "weekendShare": "週末比率 {{percent}}"
+      },
+      "stack": {
+        "chapter": "CHAPTER 03 · トップラインナップ",
+        "topModelBadge": "#1 トップモデル",
+        "shareLabel": "年間トークン比率",
+        "topModelsTitle": "TOP 5 モデル",
+        "topAppsTitle": "主要 CLI ツール",
+        "providersCount": "{{count}} プロバイダー"
+      },
+      "persona": {
+        "chapter": "CHAPTER 04 · AI アーキタイプ",
+        "toPoster": "ポスターを見る →",
+        "traits": {
+          "cacheHit": "キャッシュ率 · {{value}}",
+          "modelVariety": "使用モデル · {{value}}",
+          "streak": "最長連続 · {{value}} 日"
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "キャッシュ錬金術師",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "レア · 高効率",
+          "quote": "コンテキストの再利用を芸術へと昇華し、長い対話も軽快かつスマートに操りました。"
+        },
+        "polyglotConductor": {
+          "title": "マルチモデル指揮者",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "レア · 多彩な連携",
+          "quote": "複数の AI の強みを見極め、オーケストラのように自在に導き出しました。"
+        },
+        "marathonBuilder": {
+          "title": "マラソンビルダー",
+          "en": "MARATHON BUILDER",
+          "rarity": "エピック · 継続力",
+          "quote": "優れたソフトウェアは日々の積み重ねから生まれます。継続の記録がその証です。"
+        },
+        "weekendMaverick": {
+          "title": "週末イノベーター",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "レア · 閃き重視",
+          "quote": "週末に創造力が加速。世界が休んでいる間に大胆なアイデアを形にしました。"
+        },
+        "hyperscaleArchitect": {
+          "title": "ハイパースケール設計者",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "レジェンド · 大規模",
+          "quote": "膨大なトークンを設計図どおりに操り、複雑なシステムを着実に構築しました。"
+        },
+        "sparkExplorer": {
+          "title": "スパーク探求者",
+          "en": "SPARK EXPLORER",
+          "rarity": "ライジング · 好奇心",
+          "quote": "すべての革新は最初のプロンプトから。今年は次への確かな土台を築きました。"
+        }
+      },
+      "poster": {
+        "title": "あなたの {{year}} 年間ポスター",
+        "subtitle": "テーマを選んで高画質 PNG 保存やクリップボードコピーができます",
+        "themeLabel": "ポスターテーマ",
+        "themes": {
+          "ember": "エンバーネオン",
+          "acid": "アシッドライム",
+          "aurora": "オーロラバイオレット"
+        },
+        "activeStreakLabel": "アクティブ・連続",
+        "activeStreakValue": "{{activeDays}} 日 / 最長 {{streak}} 日",
+        "requestsCacheLabel": "リクエスト・キャッシュ",
+        "requestsCacheValue": "{{requests}} 件 · {{hitRate}}",
+        "topModelLabel": "#1 モデル",
+        "topAppPeakLabel": "主要ツール・ピーク日",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "JAN — DEC",
+        "saveButton": "高画質 PNG を保存",
+        "copyButton": "ポスター画像をコピー",
+        "replayButton": "もう一度見る",
+        "saveSuccess": "ポスターを {{path}} に保存しました",
+        "saveFailed": "ポスターの保存に失敗しました: {{error}}",
+        "copySuccess": "ポスター画像をクリップボードにコピーしました",
+        "copyFailed": "ポスターのコピーに失敗しました: {{error}}",
+        "copyUnsupported": "この環境では画像のクリップボードコピーに対応していません"
+      }
     }
   },
   "usageScript": {

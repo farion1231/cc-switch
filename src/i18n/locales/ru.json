@@ -2903,6 +2903,134 @@
       "pricingSummary": "Цены по моделям, с возможностью автосинхронизации",
       "exportSummary": "Сохранить в файл Excel или CSV",
       "managePricing": "Управлять ценами…"
+    },
+    "annualReport": {
+      "entryButton": "Итоги года",
+      "entryTip": "Открыть годовой отчёт в стиле Spotify Wrapped",
+      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
+      "coverTitle": "ИИ-кодинг: итоги {{year}}",
+      "subtitle": "Ваш год в коде и интеллекте",
+      "startButton": "Открыть итоги →",
+      "progressLabel": "Главы годового отчёта",
+      "goToSlide": "Перейти к главе {{index}} из {{total}}",
+      "pauseAutoplay": "Пауза автовоспроизведения",
+      "resumeAutoplay": "Продолжить автовоспроизведение",
+      "close": "Закрыть годовой отчёт",
+      "prev": "Предыдущая глава",
+      "next": "Следующая глава",
+      "loading": "Собираем ваши итоги года…",
+      "emptyTitle": "Нет данных за {{year}} год",
+      "emptyDescription": "Когда появятся сессии или прокси-запросы за этот год, здесь раскроется ваша история.",
+      "units": {
+        "days": "{{count}} дн.",
+        "requests": "{{count}} запр."
+      },
+      "cover": {
+        "firstActive": "Первый активный день",
+        "activeDays": "Активные дни",
+        "longestStreak": "Лучшая серия"
+      },
+      "scale": {
+        "chapter": "ГЛАВА 01 · МАСШТАБ",
+        "subtitle": "Всего обработано токенов",
+        "yoyLabel": "к прошлому году",
+        "booksEquivalent": "≈ {{count}} тех. книг написано",
+        "totalRequests": "Всего запросов",
+        "outputTokens": "Сгенерировано",
+        "cacheHitRate": "Попадание в кэш",
+        "estimatedCost": "Оценка затрат"
+      },
+      "rhythm": {
+        "chapter": "ГЛАВА 02 · РИТМ ВРЕМЕНИ",
+        "headline": "Ваш код достиг пика в {{month}}",
+        "emptyHeadline": "Ваш годовой ритм кодирования",
+        "peakDay": "Пиковый день",
+        "currentStreakPill": "Сейчас {{count}} дн.",
+        "longestStreakPill": "Серия {{count}} дн.",
+        "weeklyRhythm": "Недельный ритм",
+        "weekendShare": "Выходные {{percent}}"
+      },
+      "stack": {
+        "chapter": "ГЛАВА 03 · ГЛАВНЫЙ СТЕК",
+        "topModelBadge": "#1 МОДЕЛЬ ГОДА",
+        "shareLabel": "доля токенов года",
+        "topModelsTitle": "Топ-5 моделей",
+        "topAppsTitle": "Основные CLI-инструменты",
+        "providersCount": "{{count}} провайдеров"
+      },
+      "persona": {
+        "chapter": "ГЛАВА 04 · ИИ-АРХЕТИП",
+        "toPoster": "Смотреть постер →",
+        "traits": {
+          "cacheHit": "Кэш · {{value}}",
+          "modelVariety": "Модели · {{value}}",
+          "streak": "Серия · {{value}} дн."
+        }
+      },
+      "personas": {
+        "cacheAlchemist": {
+          "title": "Алхимик кэша",
+          "en": "CACHE ALCHEMIST",
+          "rarity": "РЕДКИЙ · ВЫСОКИЙ КПД",
+          "quote": "Вы превратили переиспользование контекста в искусство — быстро, чисто и бережно."
+        },
+        "polyglotConductor": {
+          "title": "Дирижёр моделей",
+          "en": "POLYGLOT CONDUCTOR",
+          "rarity": "РЕДКИЙ · МУЛЬТИМОДЕЛЬ",
+          "quote": "Вы мастерски сочетаете сильные стороны разных ИИ-экосистем в одном потоке."
+        },
+        "marathonBuilder": {
+          "title": "Марафонец кода",
+          "en": "MARATHON BUILDER",
+          "rarity": "ЭПИЧЕСКИЙ · УПОРСТВО",
+          "quote": "Сильный софт рождается шаг за шагом. Ваша серия доказывает неудержимый темп."
+        },
+        "weekendMaverick": {
+          "title": "Гений выходных",
+          "en": "WEEKEND MAVERICK",
+          "rarity": "РЕДКИЙ · ИСКРА ИДЕЙ",
+          "quote": "Когда календарь замедляется, ваша креативность набирает максимальную скорость."
+        },
+        "hyperscaleArchitect": {
+          "title": "Гипермасштабный архитектор",
+          "en": "HYPERSCALE ARCHITECT",
+          "rarity": "ЛЕГЕНДАРНЫЙ · МАСШТАБ",
+          "quote": "Миллионы токенов подчиняются вашим чертежам — вы строите системы всерьёз."
+        },
+        "sparkExplorer": {
+          "title": "Искатель искры",
+          "en": "SPARK EXPLORER",
+          "rarity": "НОВЫЙ · ЛЮБОЗНАТЕЛЬНОСТЬ",
+          "quote": "Любой прорыв начинается с первого запроса. В этом году вы заложили отличный фундамент."
+        }
+      },
+      "poster": {
+        "title": "Ваш постер за {{year}}",
+        "subtitle": "Выберите тему, сохраните PNG в высоком качестве или скопируйте",
+        "themeLabel": "Тема постера",
+        "themes": {
+          "ember": "Ember Pulse",
+          "acid": "Spotify Acid",
+          "aurora": "Aurora Violet"
+        },
+        "activeStreakLabel": "Активность и серия",
+        "activeStreakValue": "{{activeDays}} дн. / серия {{streak}} дн.",
+        "requestsCacheLabel": "Запросы и кэш",
+        "requestsCacheValue": "{{requests}} · {{hitRate}}",
+        "topModelLabel": "Модель года",
+        "topAppPeakLabel": "Инструмент и пик",
+        "topAppPeakValue": "{{app}} · {{date}}",
+        "periodRange": "ЯНВ — ДЕК",
+        "saveButton": "Сохранить PNG",
+        "copyButton": "Копировать постер",
+        "replayButton": "Посмотреть снова",
+        "saveSuccess": "Постер сохранён: {{path}}",
+        "saveFailed": "Не удалось сохранить постер: {{error}}",
+        "copySuccess": "Постер скопирован в буфер обмена",
+        "copyFailed": "Не удалось скопировать постер: {{error}}",
+        "copyUnsupported": "Копирование изображений не поддерживается в этой среде"
+      }
     }
   },
   "usageScript": {
