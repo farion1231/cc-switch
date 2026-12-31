@@ -3029,9 +3029,9 @@
         "title": "{{elapsed}} günün {{active}} günü etkin",
         "daysUnit": "gün",
         "longestStreak": "En uzun seri",
-        "streakEnd": "Bitiş: {{date}}",
+        "streakRange": "{{start}} – {{end}}",
         "peakLabel": "Zirve gün (çerçeveli)",
-        "tokens": "{{tokens}} token",
+        "spent": "{{tokens}} token harcandı",
         "busiestMonth": "En yoğun ay",
         "yearLabel": "{{year}} günlük kullanım: her satır bir ay, her hücre bir gün, nokta büyüdükçe kullanım artar. Etkin gün: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} token",
@@ -3059,7 +3059,7 @@
         "toolsLabel": "Araç payları: {{parts}}"
       },
       "clock": {
-        "title": "En yoğun saat {{time}}",
+        "title": "En yoğun saat {{time}}: günün {{share}} kadarı",
         "chartLabel": "Saatlere göre token dağılımı. Zirve {{hour}}:00, 0–5 arası {{share}}",
         "night": "Gece, 0–5",
         "nightHint": "oranında token bu beş saatte harcandı",
@@ -3087,7 +3087,7 @@
         "subagents": "Alt agent'lar",
         "subagentsHint": "İşin devredilme sayısı",
         "resultUnknown": "Bilinen sonuç yok",
-        "note": "{{date}} tarihinden itibaren, yalnızca Claude Code ve Codex. Zincirleme komutun çıkış kodu parçalarına yazılmaz; bilinmeyen sonuç başarı sayılmaz."
+        "note": "{{date}} tarihinden itibaren, yalnızca Claude Code ve Codex. Zincirleme komut bütün olarak başarılı ya da başarısız sayılır; bilinmeyen sonuç başarı sayılmaz."
       },
       "seals": {
         "title": "{{lit}} rozet, Lv.{{level}} {{title}}",

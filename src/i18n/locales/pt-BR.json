@@ -3096,9 +3096,9 @@
         "title": "Dias ativos: {{active}} de {{elapsed}}",
         "daysUnit": "dias",
         "longestStreak": "Maior sequência",
-        "streakEnd": "Até {{date}}",
+        "streakRange": "{{start}} – {{end}}",
         "peakLabel": "Dia de pico (contornado)",
-        "tokens": "{{tokens}} tokens",
+        "spent": "{{tokens}} tokens usados",
         "busiestMonth": "Mês mais intenso",
         "yearLabel": "Uso diário em {{year}}: uma linha por mês, um ponto por dia, pontos maiores são mais uso. Dias ativos: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} tokens",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "Participação por ferramenta: {{parts}}"
       },
       "clock": {
-        "title": "Horário mais intenso: {{time}}",
+        "title": "Horário mais intenso: {{time}}, {{share}} do dia",
         "chartLabel": "Tokens por hora do dia. O pico é às {{hour}}h, e das 0h às 5h ficam {{share}}",
         "night": "Madrugada, 0h–5h",
         "nightHint": "dos tokens foram usados nessas cinco horas",
@@ -3154,7 +3154,7 @@
         "subagents": "Subagentes",
         "subagentsHint": "Vezes em que receberam trabalho",
         "resultUnknown": "Sem resultados conhecidos",
-        "note": "Desde {{date}}, só Claude Code e Codex. O código de saída de comandos encadeados não vale para cada parte; resultado desconhecido não conta como êxito."
+        "note": "Desde {{date}}, só Claude Code e Codex. Comandos encadeados contam como êxito ou falha no conjunto; resultado desconhecido não conta como êxito."
       },
       "seals": {
         "title": "{{lit}} emblemas, Lv.{{level}} {{title}}",

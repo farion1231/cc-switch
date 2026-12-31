@@ -3096,9 +3096,9 @@
         "title": "{{elapsed}}일 중 {{active}}일 활동",
         "daysUnit": "일",
         "longestStreak": "최장 연속",
-        "streakEnd": "{{date}}까지",
+        "streakRange": "{{start}} ~ {{end}}",
         "peakLabel": "최고 기록일(테두리 표시)",
-        "tokens": "{{tokens}} 토큰",
+        "spent": "{{tokens}} 토큰 사용",
         "busiestMonth": "가장 바쁜 달",
         "yearLabel": "{{year}}년 일별 사용량: 한 줄은 한 달, 한 칸은 하루, 점이 클수록 많습니다. 활동한 날 {{count}}일.",
         "dayTokens": "{{date}} · {{tokens}} 토큰",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "도구별 비중: {{parts}}"
       },
       "clock": {
-        "title": "가장 바쁜 시간은 {{time}}",
+        "title": "가장 바쁜 시간은 {{time}}, 하루의 {{share}}",
         "chartLabel": "시간대별 Token 분포. {{hour}}시가 가장 높고 0~5시는 {{share}}",
         "night": "심야 0~5시",
         "nightHint": "의 Token을 이 다섯 시간에 사용",
@@ -3154,7 +3154,7 @@
         "subagents": "서브에이전트",
         "subagentsHint": "작업을 맡긴 횟수",
         "resultUnknown": "확인된 결과 없음",
-        "note": "{{date}}부터 누적, Claude Code와 Codex만 포함합니다. 연결된 명령의 종료 코드는 개별 명령에 배정하지 않고, 결과를 모르면 성공으로 세지 않습니다."
+        "note": "{{date}}부터 누적, Claude Code와 Codex만 포함합니다. 연결된 명령은 전체 결과로 성공 여부를 세고, 결과를 모르면 성공으로 세지 않습니다."
       },
       "seals": {
         "title": "배지 {{lit}}개, Lv.{{level}} {{title}}",

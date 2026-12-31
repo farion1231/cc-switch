@@ -3096,9 +3096,9 @@
         "title": "{{elapsed}} 日のうち {{active}} 日稼働",
         "daysUnit": "日",
         "longestStreak": "最長連続",
-        "streakEnd": "{{date}}まで",
+        "streakRange": "{{start}}〜{{end}}",
         "peakLabel": "ピークの日（囲んだマス）",
-        "tokens": "{{tokens}} トークン",
+        "spent": "{{tokens}} トークンを使用",
         "busiestMonth": "最も忙しい月",
         "yearLabel": "{{year}} 年の日別使用量：1 行が 1 か月、1 マスが 1 日、点が大きいほど多い。稼働 {{count}} 日。",
         "dayTokens": "{{date}} · {{tokens}} トークン",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "ツールの割合：{{parts}}"
       },
       "clock": {
-        "title": "いちばん忙しいのは {{time}}",
+        "title": "いちばん忙しいのは {{time}}、1 日の {{share}}",
         "chartLabel": "時間帯ごとの Token 分布。最多は {{hour}} 時、0〜5 時は {{share}}",
         "night": "深夜 0〜5 時",
         "nightHint": "の Token をこの 5 時間で消費",
@@ -3154,7 +3154,7 @@
         "subagents": "サブエージェント",
         "subagentsHint": "作業を任せた回数",
         "resultUnknown": "結果は不明",
-        "note": "{{date}}からの累計で、Claude Code と Codex のみ。連結コマンドの終了コードは個々に割り当てず、結果不明は成功に含めません。"
+        "note": "{{date}}からの累計で、Claude Code と Codex のみ。連結コマンドは全体の結果で成否を数え、結果不明は成功に含めません。"
       },
       "seals": {
         "title": "{{lit}} 個点灯、Lv.{{level}} {{title}}",

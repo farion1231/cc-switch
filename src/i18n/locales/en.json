@@ -3096,9 +3096,9 @@
         "title": "Active on {{active}} of {{elapsed}} days",
         "daysUnit": "days",
         "longestStreak": "Longest streak",
-        "streakEnd": "Until {{date}}",
+        "streakRange": "{{start}} – {{end}}",
         "peakLabel": "Peak day (circled)",
-        "tokens": "{{tokens}} tokens",
+        "spent": "{{tokens}} tokens used",
         "busiestMonth": "Busiest month",
         "yearLabel": "Daily usage in {{year}}: one row per month, one spot per day, bigger dots mean more. Active days: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} tokens",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "Share by tool: {{parts}}"
       },
       "clock": {
-        "title": "Busiest at {{time}}",
+        "title": "Busiest at {{time}}: {{share}} of the day",
         "chartLabel": "Tokens by hour of day. The peak is {{hour}}:00, and 0:00 to 5:00 holds {{share}}",
         "night": "Late night, 0–5",
         "nightHint": "of tokens went into these five hours",
@@ -3154,7 +3154,7 @@
         "subagents": "Subagents",
         "subagentsHint": "Times work was handed off",
         "resultUnknown": "No known results",
-        "note": "Counted from {{date}}, Claude Code and Codex only. A chained command's exit code isn't assigned to its parts; unknown results don't count as successes."
+        "note": "Counted from {{date}}, Claude Code and Codex only. A chained command succeeds or fails as a whole; unknown results don't count as successes."
       },
       "seals": {
         "title": "{{lit}} badges lit, Lv.{{level}} {{title}}",

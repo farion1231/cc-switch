@@ -3096,9 +3096,9 @@
         "title": "{{elapsed}} 天里，活跃 {{active}} 天",
         "daysUnit": "天",
         "longestStreak": "最长连续",
-        "streakEnd": "连到 {{date}}",
+        "streakRange": "{{start}} – {{end}}",
         "peakLabel": "巅峰一天（圈出的那格）",
-        "tokens": "{{tokens}} Token",
+        "spent": "花了 {{tokens}} Token",
         "busiestMonth": "最忙的月份",
         "yearLabel": "{{year}} 年每天的用量：一行一个月，一格一天，点越大用量越多；活跃 {{count}} 天。",
         "dayTokens": "{{date}} · {{tokens}} Token",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "工具占比：{{parts}}"
       },
       "clock": {
-        "title": "最忙的是{{time}} 点",
+        "title": "最忙的是{{time}} 点，占全天 {{share}}",
         "chartLabel": "一天 24 小时的 Token 分布，{{hour}} 点最高，0 到 5 点占 {{share}}",
         "night": "深夜 0–5 点",
         "nightHint": "的 Token 在这五个小时里花掉",
@@ -3154,7 +3154,7 @@
         "subagents": "子代理",
         "subagentsHint": "派出去干活的次数",
         "resultUnknown": "没有已知结果",
-        "note": "从 {{date}}起累计，只含 Claude Code 与 Codex。命令链的退出码不归到单个子命令；结果未知的不算成功。"
+        "note": "从 {{date}}起累计，只含 Claude Code 与 Codex。一条命令里串了几步时，成败按整条算；结果未知的不算成功。"
       },
       "seals": {
         "title": "点亮 {{lit}} 枚，Lv.{{level}} {{title}}",

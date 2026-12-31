@@ -30,6 +30,12 @@ const BRIEF_METRICS = new Set<AnnualMetricId>([
   "subagents",
 ]);
 
+/** 徽章名看不出数值指什么的指标：借用 `usage.annualReport.metrics.<metric>` 的说法 */
+const NAMED_METRICS = new Set<AnnualMetricId>([
+  "peakDayTokens",
+  "multiToolDays",
+]);
+
 function BadgeItem({ badge }: { badge: AnnualBadge }) {
   const { t } = useTranslation();
   const { compact, int, percent } = useAnnualFormat();
@@ -37,10 +43,13 @@ function BadgeItem({ badge }: { badge: AnnualBadge }) {
   const { current, next, tier } = badge;
   const tierText = (id: AnnualBadgeTier) => t(`usage.annualReport.tiers.${id}`);
 
-  /** 印章下面只有一行：徽章名已说明是什么，只写数值 */
+  /** 印章下面只有一行：徽章名已说明是什么的只写数值 */
   const brief = (item: AnnualMetricValue) => {
-    if (item.unit === "tokens") return compact(item.value);
-    const value = metricValue(item);
+    const value =
+      item.unit === "tokens" ? compact(item.value) : metricValue(item);
+    if (NAMED_METRICS.has(item.metric)) {
+      return t(`usage.annualReport.metrics.${item.metric}`, { value });
+    }
     return BRIEF_METRICS.has(item.metric)
       ? t(`usage.annualReport.seals.brief.${item.metric}`, { value })
       : value;

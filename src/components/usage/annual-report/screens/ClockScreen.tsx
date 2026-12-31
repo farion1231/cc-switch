@@ -125,6 +125,7 @@ export function ClockScreen({ report, headingId }: ClockScreenProps) {
       headingId={headingId}
       title={t("usage.annualReport.clock.title", {
         time: spokenHour(locale, busiest.hour),
+        share: percent(busiest.share, 1),
       })}
       note={t("usage.annualReport.clock.note", { date: fullDate(hours.from) })}
     >

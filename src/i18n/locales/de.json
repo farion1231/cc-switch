@@ -3096,9 +3096,9 @@
         "title": "An {{active}} von {{elapsed}} Tagen aktiv",
         "daysUnit": "Tage",
         "longestStreak": "Längste Serie",
-        "streakEnd": "Bis {{date}}",
+        "streakRange": "{{start}} – {{end}}",
         "peakLabel": "Spitzentag (umrandet)",
-        "tokens": "{{tokens}} Token",
+        "spent": "{{tokens}} Token verbraucht",
         "busiestMonth": "Stärkster Monat",
         "yearLabel": "Tägliche Nutzung {{year}}: eine Zeile pro Monat, ein Feld pro Tag, größere Punkte heißen mehr. Aktive Tage: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} Token",
@@ -3126,7 +3126,7 @@
         "toolsLabel": "Anteil nach Tool: {{parts}}"
       },
       "clock": {
-        "title": "Am meisten los um {{time}}",
+        "title": "Am meisten los um {{time}}: {{share}} des Tages",
         "chartLabel": "Token nach Tagesstunde. Spitze um {{hour}} Uhr, 0 bis 5 Uhr macht {{share}} aus",
         "night": "Nachts, 0–5 Uhr",
         "nightHint": "der Token fielen in diese fünf Stunden",
@@ -3154,7 +3154,7 @@
         "subagents": "Subagents",
         "subagentsHint": "So oft wurde Arbeit abgegeben",
         "resultUnknown": "Keine bekannten Ergebnisse",
-        "note": "Gezählt ab {{date}}, nur Claude Code und Codex. Der Exit-Code einer Befehlskette gilt nicht für Teilbefehle; Unbekanntes zählt nicht als Erfolg."
+        "note": "Gezählt ab {{date}}, nur Claude Code und Codex. Eine Befehlskette zählt als Ganzes als Erfolg oder Fehler; Unbekanntes zählt nicht als Erfolg."
       },
       "seals": {
         "title": "{{lit}} Abzeichen, Lv.{{level}} {{title}}",

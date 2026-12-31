@@ -24,9 +24,14 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
       id: "streak",
       label: t("usage.annualReport.calendar.longestStreak"),
       value: `${int(longestStreakRange.days)} ${t("usage.annualReport.calendar.daysUnit")}`,
-      detail: t("usage.annualReport.calendar.streakEnd", {
-        date: monthDay(longestStreakRange.endKey),
-      }),
+      // 只连了一天时起止是同一天，写一个日期就够
+      detail:
+        longestStreakRange.startKey === longestStreakRange.endKey
+          ? monthDay(longestStreakRange.endKey)
+          : t("usage.annualReport.calendar.streakRange", {
+              start: monthDay(longestStreakRange.startKey),
+              end: monthDay(longestStreakRange.endKey),
+            }),
     });
   }
   if (peakDay) {
@@ -34,7 +39,7 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
       id: "peak",
       label: t("usage.annualReport.calendar.peakLabel"),
       value: monthDayMedium(peakDay.dateKey),
-      detail: t("usage.annualReport.calendar.tokens", {
+      detail: t("usage.annualReport.calendar.spent", {
         tokens: compact(peakDay.tokens),
       }),
     });
@@ -44,7 +49,7 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
       id: "busiest",
       label: t("usage.annualReport.calendar.busiestMonth"),
       value: monthShort(peakMonth.monthIndex),
-      detail: t("usage.annualReport.calendar.tokens", {
+      detail: t("usage.annualReport.calendar.spent", {
         tokens: compact(peakMonth.tokens),
       }),
     });
