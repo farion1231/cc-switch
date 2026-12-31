@@ -5,7 +5,8 @@ use url::{Host, Url};
 
 use crate::error::AppError;
 
-/// 执行用量查询脚本
+/// 执行用量查询脚本（不指定供应商级代理，走全局/系统代理）
+#[allow(dead_code)]
 pub async fn execute_usage_script(
     script_code: &str,
     api_key: &str,
@@ -14,6 +15,31 @@ pub async fn execute_usage_script(
     access_token: Option<&str>,
     user_id: Option<&str>,
     template_type: Option<&str>,
+) -> Result<Value, AppError> {
+    execute_usage_script_with_proxy(
+        script_code,
+        api_key,
+        base_url,
+        timeout_secs,
+        access_token,
+        user_id,
+        template_type,
+        None,
+    )
+    .await
+}
+
+/// 执行用量查询脚本，并显式传入供应商级代理地址（`spawn_blocking` 不继承 `task_local!`）
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_usage_script_with_proxy(
+    script_code: &str,
+    api_key: &str,
+    base_url: &str,
+    timeout_secs: u64,
+    access_token: Option<&str>,
+    user_id: Option<&str>,
+    template_type: Option<&str>,
+    proxy_url: Option<&str>,
 ) -> Result<Value, AppError> {
     // 检测是否为自定义模板模式
     // 优先使用前端传递的 template_type
@@ -33,6 +59,7 @@ pub async fn execute_usage_script(
     // config across HTTP, which is still driven by the Tokio executor. The worker is
     // reserved for this query (HTTP is bounded to 30s); async workers remain available.
     let base_url = base_url.to_owned();
+    let proxy_url = proxy_url.map(str::to_owned);
     let executor = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let runtime = create_script_runtime()?;
@@ -100,7 +127,11 @@ pub async fn execute_usage_script(
             )
         })?;
         validate_request_url(&request.url, &base_url, is_custom_template)?;
-        let response_data = executor.block_on(send_http_request(&request, timeout_secs))?;
+        let response_data = executor.block_on(send_http_request(
+            &request,
+            timeout_secs,
+            proxy_url.as_deref(),
+        ))?;
 
         // Network latency does not consume the extractor's CPU time budget.
         reset_script_deadline(&runtime)?;
@@ -278,7 +309,11 @@ async fn read_response_text_limited(
 }
 
 /// 发送 HTTP 请求
-async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<String, AppError> {
+async fn send_http_request(
+    config: &RequestConfig,
+    timeout_secs: u64,
+    proxy_url: Option<&str>,
+) -> Result<String, AppError> {
     // 禁止用量脚本访问 CC Switch 自身的本地代理监听端口，防止回打消耗其他供应商额度
     for (listen_address, listen_port) in crate::proxy::http_client::active_proxy_listeners() {
         crate::proxy::upstream_guard::reject_self_forwarding(
@@ -296,16 +331,17 @@ async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<
         })?;
     }
 
-    // 使用不跟随重定向的客户端（本机地址直连，其余继承全局代理配置）：
+    // 使用不跟随重定向的客户端（本机地址直连 > 全局代理 > 供应商代理 > 系统代理）：
     // 1. 防止 301/302/307/308 重定向绕过 validate_request_url 的同源与 HTTPS 限制（SSRF）；
     // 2. 防止跨主机或降级重定向泄露自定义认证头（如 x-api-key）与 POST 请求体。
-    let client = crate::proxy::http_client::no_redirect_for_url(&config.url).map_err(|e| {
-        AppError::localized(
-            "usage_script.http_client_failed",
-            format!("创建 HTTP 客户端失败: {e}"),
-            format!("Failed to build HTTP client: {e}"),
-        )
-    })?;
+    let client = crate::proxy::http_client::no_redirect_for_provider(&config.url, proxy_url)
+        .map_err(|e| {
+            AppError::localized(
+                "usage_script.http_client_failed",
+                format!("创建 HTTP 客户端失败: {e}"),
+                format!("Failed to build HTTP client: {e}"),
+            )
+        })?;
     // 约束超时范围，防止异常配置导致长时间阻塞（最小 2 秒，最大 30 秒）
     let request_timeout = std::time::Duration::from_secs(timeout_secs.clamp(2, 30));
 
@@ -1210,5 +1246,73 @@ mod tests {
             0,
             "active proxy listener must never receive usage_script requests"
         );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn execute_usage_script_with_proxy_propagates_across_spawn_blocking() {
+        let _env = crate::proxy::http_client::test_support::SystemProxyEnv::enter();
+        crate::proxy::http_client::apply_proxy(None).expect("clear global proxy");
+
+        // 远端地址必须经过显式传入的 provider_proxy（非法协议应报客户端构建失败）
+        let remote_script = r#"({
+            request: { url: "https://api.example.com/usage", method: "GET" },
+            extractor: function(r) { return r; }
+        })"#;
+        let err = execute_usage_script_with_proxy(
+            remote_script,
+            "sk-test",
+            "https://api.example.com",
+            5,
+            None,
+            None,
+            None,
+            Some("ftp://127.0.0.1:1"),
+        )
+        .await
+        .expect_err("invalid provider proxy must be applied to remote usage script");
+        assert!(
+            err.to_string().contains("Invalid proxy scheme"),
+            "unexpected error: {err}"
+        );
+
+        // 本机地址始终直连，不受无效供应商代理影响
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                br#"HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 14
+Connection: close
+
+{"total":42.0}"#,
+            )
+            .await;
+        });
+        let local_script = format!(
+            r#"({{
+                request: {{ url: "http://{addr}/usage", method: "GET" }},
+                extractor: function(r) {{ return r; }}
+            }})"#
+        );
+        let result = execute_usage_script_with_proxy(
+            &local_script,
+            "sk-test",
+            &format!("http://{addr}"),
+            5,
+            None,
+            None,
+            None,
+            Some("ftp://127.0.0.1:1"),
+        )
+        .await
+        .expect("loopback usage script must bypass provider proxy");
+        server.await.unwrap();
+        assert_eq!(result["total"], 42.0);
     }
 }

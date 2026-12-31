@@ -228,6 +228,9 @@ describe("CodebuddyProviderForm", () => {
         "https://api.example.com/v1",
         "local-test-key",
         false,
+        undefined,
+        undefined,
+        { proxyUrl: undefined },
       ),
     );
   });

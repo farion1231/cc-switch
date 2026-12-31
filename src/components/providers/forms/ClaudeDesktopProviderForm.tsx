@@ -38,6 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
@@ -383,6 +384,9 @@ export function ClaudeDesktopProviderForm({
   const [codexFastMode, setCodexFastMode] = useState<boolean>(
     () => initialData?.meta?.codexFastMode ?? false,
   );
+  const [proxyUrl, setProxyUrl] = useState(
+    () => initialData?.meta?.proxyUrl ?? "",
+  );
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     "custom",
   );
@@ -643,6 +647,7 @@ export function ClaudeDesktopProviderForm({
     setSelectedPresetId(value);
     // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
     setCustomUserAgent("");
+    setProxyUrl("");
     setHeadersOverride("");
     setBodyOverride("");
 
@@ -882,6 +887,7 @@ export function ClaudeDesktopProviderForm({
           requestHeaders: supportsRequestOverrides
             ? modelFetchRequestHeaders(headersOverride)
             : undefined,
+          proxyUrl,
         },
       );
       setFetchedModels(models);
@@ -911,6 +917,7 @@ export function ClaudeDesktopProviderForm({
       delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
       delete meta.isFullUrl;
+      delete meta.proxyUrl;
       await onSubmit({
         ...values,
         name: values.name.trim(),
@@ -1085,6 +1092,8 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (proxyUrl.trim()) meta.proxyUrl = proxyUrl.trim();
+    else delete meta.proxyUrl;
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
       meta.billingMultiplier = billingMultiplier.trim() || undefined;
@@ -1671,6 +1680,13 @@ export function ClaudeDesktopProviderForm({
                 </div>
               )}
             </div>
+
+            <ProviderProxyField
+              id="claude-desktop-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly={effectiveMode !== "proxy"}
+            />
 
             {supportsRequestOverrides && (
               <Collapsible

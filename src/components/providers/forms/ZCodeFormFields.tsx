@@ -81,6 +81,9 @@ interface ZCodeFormFieldsProps {
 
   errorFor?: (field: string) => string | undefined;
   onModelIdIssue?: ComponentProps<typeof ModelIdInput>["onIssue"];
+
+  /** 供应商级代理，测速与获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 export function ZCodeFormFields({
@@ -109,6 +112,7 @@ export function ZCodeFormFields({
   onModelsChange,
   errorFor,
   onModelIdIssue,
+  proxyUrl,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -146,6 +150,7 @@ export function ZCodeFormFields({
     // Anthropic 协议的模型列表要用 x-api-key 认证，其余按默认的 Bearer
     fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
       apiFormat: kind === "anthropic" ? "anthropic-messages" : undefined,
+      proxyUrl: proxyUrl?.trim() || undefined,
     })
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -167,7 +172,7 @@ export function ZCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, kind, t]);
+  }, [baseUrl, apiKey, kind, proxyUrl, t]);
 
   // 预设不带窗口参数：只从 models.dev 补。手填的在 Model ID 提交（blur）那一刻补，
   // 从列表选的在加入时补。
@@ -386,6 +391,7 @@ export function ZCodeFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
 

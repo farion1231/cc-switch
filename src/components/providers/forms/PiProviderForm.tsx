@@ -36,6 +36,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ProviderFormProps, ProviderFormValues } from "./ProviderForm";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import JsonEditor from "@/components/JsonEditor";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
@@ -592,6 +594,7 @@ export function PiProviderForm({
     isOfficialAccountAdd,
     onAccountLoginChange,
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
   const { data: existingProviders } = useProvidersQuery(appId);
@@ -981,6 +984,7 @@ export function PiProviderForm({
   const selectPreset = (id: string) => {
     setFormError(null);
     setSelectedPresetId(id);
+    setProxyUrl("");
     invalidateFetchedModels();
     if (id === "custom") {
       setSelectedPreset(null);
@@ -1290,6 +1294,7 @@ export function PiProviderForm({
       {
         apiFormat: api,
         requestHeaders,
+        proxyUrl,
       },
     )
       .then((result) => {
@@ -1313,7 +1318,7 @@ export function PiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [api, apiKey, baseUrl, providerHeaders, t]);
+  }, [api, apiKey, baseUrl, providerHeaders, proxyUrl, t]);
 
   const handleApiChange = useCallback(
     (value: string) => {
@@ -1560,6 +1565,10 @@ export function PiProviderForm({
     try {
       const trimmedName = identity.name.trim();
       if (isStepcodeOfficial) {
+        const officialMeta = initialData?.meta
+          ? { ...initialData.meta }
+          : undefined;
+        if (officialMeta) delete officialMeta.proxyUrl;
         await onSubmit({
           ...identity,
           name: trimmedName,
@@ -1567,7 +1576,7 @@ export function PiProviderForm({
           providerKey: providerId,
           presetCategory: "official",
           settingsConfig: "{}",
-          meta: initialData?.meta,
+          meta: officialMeta,
         });
         return;
       }
@@ -1621,7 +1630,10 @@ export function PiProviderForm({
         providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
-        meta: initialData?.meta,
+        meta:
+          category === "official"
+            ? initialData?.meta
+            : withProviderProxy(initialData?.meta, proxyUrl),
       };
       await onSubmit(values);
     } catch (error) {
@@ -2392,6 +2404,17 @@ export function PiProviderForm({
             </Collapsible>
           </fieldset>
         )}
+
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          category !== "official" && (
+            <ProviderProxyField
+              id="pi-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly
+            />
+          )}
 
         {hasConfigurationSelection && !isStepcodeOfficial && isOmp && (
           <NativeConfigEditor

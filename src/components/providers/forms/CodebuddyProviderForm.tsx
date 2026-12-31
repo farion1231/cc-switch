@@ -29,9 +29,11 @@ import {
   type CodebuddyModelConfig,
 } from "@/config/codebuddyProviderPresets";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import { generateUUID } from "@/utils/uuid";
 import { codebuddyPresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { useFormIssues } from "./hooks";
 import {
   NAME_FIELD,
@@ -145,6 +147,7 @@ export function CodebuddyProviderForm({
     isOfficialAccountAdd,
     onAccountLoginChange,
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key is the model `id` in models.json and the value of `/model`, so it
@@ -218,6 +221,7 @@ export function CodebuddyProviderForm({
     update({ ...next });
     setModelId(selected?.providerKey ?? "");
     setOfficialAccountId(null);
+    setProxyUrl("");
     form.reset({
       // 官方登录卡在新增步走授权中心统一管理
       name:
@@ -259,7 +263,9 @@ export function CodebuddyProviderForm({
     const generation = ++fetchGeneration.current;
     setFetchedModels([]);
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, key, isFullUrl)
+    fetchModelsForConfig(baseUrl, key, isFullUrl, undefined, undefined, {
+      proxyUrl: proxyUrl.trim() || undefined,
+    })
       .then((models) => {
         if (generation !== fetchGeneration.current) return;
         setFetchedModels(models);
@@ -279,7 +285,7 @@ export function CodebuddyProviderForm({
       .finally(() => {
         if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
-  }, [url, apiKey, t]);
+  }, [url, apiKey, proxyUrl, t]);
 
   const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
@@ -337,6 +343,7 @@ export function CodebuddyProviderForm({
           try {
             if (isOfficial) {
               const meta = { ...(initialData?.meta ?? {}) };
+              delete meta.proxyUrl;
               if (officialAccountId) {
                 meta.authBinding = {
                   source: "managed_account",
@@ -372,7 +379,7 @@ export function CodebuddyProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta: withProviderProxy(initialData?.meta, proxyUrl),
               providerKey: isEdit ? providerId : trimmedId,
               presetCategory: category,
               settingsConfig: JSON.stringify(settings),
@@ -441,6 +448,12 @@ export function CodebuddyProviderForm({
                 placeholder="https://api.example.com/v1/chat/completions"
                 help={t("codebuddy.urlHint")}
                 error={errorFor("codebuddy-url")}
+              />
+              <ProviderProxyField
+                id="codebuddy-provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly
               />
               <div className="space-y-2">
                 <Label htmlFor="codebuddy-vendor">

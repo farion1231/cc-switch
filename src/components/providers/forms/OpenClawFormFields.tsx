@@ -68,6 +68,9 @@ interface OpenClawFormFieldsProps {
 
   /** 按元素 id 取要显示的红字 */
   errorFor?: (field: string) => string | undefined;
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 /** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
@@ -91,6 +94,7 @@ export function OpenClawFormFields({
   userAgent,
   onUserAgentChange,
   errorFor,
+  proxyUrl,
 }: OpenClawFormFieldsProps) {
   const { t } = useTranslation();
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -151,7 +155,9 @@ export function OpenClawFormFields({
       return;
     }
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey)
+    fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
+      proxyUrl,
+    })
       .then((models) => {
         setFetchedModels(models);
         if (models.length === 0) {
@@ -167,7 +173,7 @@ export function OpenClawFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, t]);
+  }, [baseUrl, apiKey, proxyUrl, t]);
 
   // Remove a model entry
   const handleRemoveModel = (index: number) => {
