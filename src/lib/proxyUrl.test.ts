@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasProxyCredentialsAndHost,
   isValidProxyUrl,
   joinProxyUrl,
   splitProxyUrl,
@@ -69,10 +70,33 @@ describe("splitProxyUrl / joinProxyUrl", () => {
     expect(splitProxyUrl(url).baseUrl).toBe(address);
   });
 
+  it("keeps the scheme separator intact when fallback leaves no host", () => {
+    expect(splitProxyUrl("http://demo:secret@").baseUrl).toBe("http://");
+  });
+
   it("round-trips", () => {
     const url = "http://user:secret@proxy.example.com:8080";
     const { baseUrl, username, password } = splitProxyUrl(url);
     expect(joinProxyUrl(baseUrl, username, password)).toBe(url);
+  });
+});
+
+describe("hasProxyCredentialsAndHost", () => {
+  it.each([
+    ["http://user:secret@proxy.example.com:8080", true],
+    ["http://user:secret@[::1]:8080", true],
+    ["demo:secret@proxy.example.com:7890", true],
+    ["http://demo:secret@proxy.example.com:bad", true],
+    ["http://user:secret@", false],
+    ["http://user:secret@   ", false],
+    ["http://user:secret@:8080", false],
+    ["http://user:secret@/", false],
+    ["http://user:secret@[", false],
+    ["http://user:pa@ss@", false],
+    ["http://proxy.example.com/foo@bar", false],
+    ["http://127.0.0.1:7890", false],
+  ])("%s -> %s", (url, expected) => {
+    expect(hasProxyCredentialsAndHost(url)).toBe(expected);
   });
 });
 

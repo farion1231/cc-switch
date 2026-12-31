@@ -78,6 +78,20 @@ export function mergeProxyAuth(
 }
 
 /**
+ * 地址的 authority 段是否同时包含 `@` 和非空主机部分。
+ * 区分输入中的 `http://user:pass@` 与已填写主机（含非法端口）的代理地址。
+ */
+export function hasProxyCredentialsAndHost(url: string): boolean {
+  const withoutScheme = url.replace(/^[a-z][\w+.-]*:\/\//i, "");
+  const authority = withoutScheme.split(/[/?#]/, 1)[0];
+  const atIndex = authority.lastIndexOf("@");
+  if (atIndex === -1) return false;
+  const host = authority.slice(atIndex + 1).trim();
+  if (host.startsWith("[")) return /^\[[^\]]+\]/.test(host);
+  return /^[^:\s]+/.test(host);
+}
+
+/**
  * 供应商代理表单用的拆分：同 {@link extractProxyAuth}，但用户没写根路径的「/」时不补上，
  * 输入框里看到的就是用户写的样子。
  */
@@ -87,7 +101,7 @@ export function splitProxyUrl(url: string): {
   password: string;
 } {
   const parts = extractProxyAuth(url);
-  if (!url.trim().endsWith("/")) {
+  if (!url.trim().endsWith("/") && !parts.baseUrl.endsWith("://")) {
     parts.baseUrl = parts.baseUrl.replace(/\/$/, "");
   }
   return parts;

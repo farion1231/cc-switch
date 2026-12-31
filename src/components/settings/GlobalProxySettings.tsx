@@ -17,7 +17,11 @@ import {
   useScanProxies,
   type DetectedProxy,
 } from "@/hooks/useGlobalProxy";
-import { extractProxyAuth, mergeProxyAuth } from "@/lib/proxyUrl";
+import {
+  extractProxyAuth,
+  hasProxyCredentialsAndHost,
+  mergeProxyAuth,
+} from "@/lib/proxyUrl";
 
 export function GlobalProxySettings() {
   const { t } = useTranslation();
@@ -79,6 +83,13 @@ export function GlobalProxySettings() {
     setDetected([]);
   };
 
+  const splitAddressCredentials = (next: string) => {
+    if (!hasProxyCredentialsAndHost(next)) return false;
+    setShowPassword(false);
+    handleSelect(next);
+    return true;
+  };
+
   const handleClear = () => {
     setUrl("");
     setUsername("");
@@ -112,14 +123,27 @@ export function GlobalProxySettings() {
           placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
           value={url}
           onChange={(e) => {
-            const next = e.target.value;
-            if (next.includes("@")) {
-              setShowPassword(false);
-              handleSelect(next);
-              return;
-            }
-            setUrl(next);
+            setUrl(e.target.value);
             setDirty(true);
+          }}
+          onPaste={(e) => {
+            const pasted = e.clipboardData
+              .getData("text")
+              .replace(/[\r\n]+/g, "");
+            const start =
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+            const end =
+              e.currentTarget.selectionEnd ?? e.currentTarget.value.length;
+            const next =
+              e.currentTarget.value.slice(0, start) +
+              pasted +
+              e.currentTarget.value.slice(end);
+            if (splitAddressCredentials(next)) {
+              e.preventDefault();
+            }
+          }}
+          onBlur={(e) => {
+            splitAddressCredentials(e.target.value);
           }}
           onKeyDown={handleKeyDown}
           className="font-mono text-sm flex-1"

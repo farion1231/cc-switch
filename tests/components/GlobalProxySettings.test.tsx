@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 
@@ -63,14 +64,15 @@ describe("GlobalProxySettings", () => {
     expect(mutateAsyncMock).toHaveBeenCalledWith("http://localhost:8080");
   });
 
-  it("moves pasted credentials into the separate masked input", () => {
+  it("moves pasted credentials into the separate masked input", async () => {
+    const user = userEvent.setup();
     render(<GlobalProxySettings />);
     const input = screen.getByPlaceholderText(
       "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
     );
-    fireEvent.change(input, {
-      target: { value: "http://demo:50%@localhost:7890" },
-    });
+    await waitFor(() => expect(input).toHaveValue("http://127.0.0.1:7890/"));
+    await user.clear(input);
+    await user.paste("http://demo:50%@localhost:7890");
     expect(input).toHaveValue("http://localhost:7890/");
     const password = screen.getByPlaceholderText(
       "settings.globalProxy.password",
@@ -81,6 +83,55 @@ describe("GlobalProxySettings", () => {
     expect(mutateAsyncMock).toHaveBeenCalledWith(
       "http://demo:50%25@localhost:7890/",
     );
+  });
+
+  it("preserves credentials when typing a proxy URL character by character", async () => {
+    const user = userEvent.setup();
+    render(<GlobalProxySettings />);
+    const input = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await waitFor(() => expect(input).toHaveValue("http://127.0.0.1:7890/"));
+    await user.clear(input);
+    await user.type(input, "http://user:secret@proxy.example.com:8080");
+    expect(input).toHaveValue("http://user:secret@proxy.example.com:8080");
+
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(mutateAsyncMock).toHaveBeenCalledWith(
+        "http://user:secret@proxy.example.com:8080/",
+      ),
+    );
+    expect(input).toHaveValue("http://proxy.example.com:8080/");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.username"),
+    ).toHaveValue("user");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.password"),
+    ).toHaveValue("secret");
+  });
+
+  it("keeps existing credentials when blurring an address without a host", async () => {
+    const user = userEvent.setup();
+    render(<GlobalProxySettings />);
+    const input = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    const username = screen.getByPlaceholderText(
+      "settings.globalProxy.username",
+    );
+    const password = screen.getByPlaceholderText(
+      "settings.globalProxy.password",
+    );
+    await waitFor(() => expect(input).toHaveValue("http://127.0.0.1:7890/"));
+    await user.type(username, "alice");
+    await user.type(password, "pw");
+    await user.clear(input);
+    await user.type(input, "http://user:secret@");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("http://user:secret@");
+    expect(username).toHaveValue("alice");
+    expect(password).toHaveValue("pw");
   });
 
   it("clears proxy URL when clear button is clicked", async () => {

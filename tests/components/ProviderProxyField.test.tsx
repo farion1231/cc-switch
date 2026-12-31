@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -111,12 +112,12 @@ describe("ProviderProxyField", () => {
     },
   );
 
-  it("splits pasted credentials and keeps them when editing the address", () => {
+  it("splits pasted credentials and keeps them when editing the address", async () => {
+    const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Harness initial="" onChange={onChange} />);
-    fireEvent.change(urlInput(), {
-      target: { value: "http://demo:p%40ss@127.0.0.1:7890" },
-    });
+    await user.click(urlInput());
+    await user.paste("http://demo:p%40ss@127.0.0.1:7890");
     expect(urlInput()).toHaveValue("http://127.0.0.1:7890");
     expect(usernameInput()).toHaveValue("demo");
     expect(passwordInput()).toHaveValue("p@ss");
@@ -126,6 +127,36 @@ describe("ProviderProxyField", () => {
     expect(onChange).toHaveBeenLastCalledWith(
       "http://demo:p%40ss@127.0.0.1:7891",
     );
+  });
+
+  it("preserves credentials when typing a proxy URL character by character", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Harness initial="" onChange={onChange} />);
+    await user.type(urlInput(), "http://user:secret@proxy.example.com:8080");
+    expect(urlInput()).toHaveValue("http://user:secret@proxy.example.com:8080");
+    expect(onChange).toHaveBeenLastCalledWith(
+      "http://user:secret@proxy.example.com:8080",
+    );
+
+    fireEvent.blur(urlInput());
+    expect(urlInput()).toHaveValue("http://proxy.example.com:8080");
+    expect(usernameInput()).toHaveValue("user");
+    expect(passwordInput()).toHaveValue("secret");
+    expect(onChange).toHaveBeenLastCalledWith(
+      "http://user:secret@proxy.example.com:8080",
+    );
+  });
+
+  it("keeps existing credentials when blurring an address without a host", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial="http://alice:pw@127.0.0.1:7890" />);
+    await user.clear(urlInput());
+    await user.type(urlInput(), "http://user:secret@");
+    fireEvent.blur(urlInput());
+    expect(urlInput()).toHaveValue("http://user:secret@");
+    expect(usernameInput()).toHaveValue("alice");
+    expect(passwordInput()).toHaveValue("pw");
   });
 
   it("masks a legacy global password containing a bare percent", () => {
