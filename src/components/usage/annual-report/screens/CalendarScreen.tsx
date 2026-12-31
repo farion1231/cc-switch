@@ -13,7 +13,7 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
   const { t } = useTranslation();
   const { int, compact, monthDay, monthDayMedium, monthShort, fullDate } =
     useAnnualFormat();
-  const { peakDay, longestStreakRange, quietestMonth, heatmap } = report;
+  const { peakDay, longestStreakRange, peakMonth, heatmap } = report;
   // 全年没有深夜用量时，红点就是当天总量，不提深夜
   const hasNight = heatmap.days.some((day) => day.nightTokens);
 
@@ -39,13 +39,13 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
       }),
     });
   }
-  if (quietestMonth) {
+  if (peakMonth) {
     facts.push({
-      id: "quietest",
-      label: t("usage.annualReport.calendar.quietestMonth"),
-      value: monthShort(quietestMonth.monthIndex),
+      id: "busiest",
+      label: t("usage.annualReport.calendar.busiestMonth"),
+      value: monthShort(peakMonth.monthIndex),
       detail: t("usage.annualReport.calendar.tokens", {
-        tokens: compact(quietestMonth.tokens),
+        tokens: compact(peakMonth.tokens),
       }),
     });
   }

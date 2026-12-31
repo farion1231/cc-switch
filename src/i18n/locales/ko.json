@@ -3095,7 +3095,7 @@
         "streakEnd": "{{date}}까지",
         "peakLabel": "최고 기록일(테두리 표시)",
         "tokens": "{{tokens}} 토큰",
-        "quietestMonth": "가장 조용한 달",
+        "busiestMonth": "가장 바쁜 달",
         "yearLabel": "{{year}}년 일별 사용량: 한 줄은 한 달, 한 칸은 하루, 점이 클수록 많습니다. 활동한 날 {{count}}일.",
         "dayTokens": "{{date}} · {{tokens}} 토큰",
         "dayNight": "그중 심야 0~5시 {{tokens}}",

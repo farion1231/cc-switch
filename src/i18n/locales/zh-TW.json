@@ -3095,7 +3095,7 @@
         "streakEnd": "連到 {{date}}",
         "peakLabel": "巔峰一天（圈出的那格）",
         "tokens": "{{tokens}} Token",
-        "quietestMonth": "最安靜的月份",
+        "busiestMonth": "最忙的月份",
         "yearLabel": "{{year}} 年每天的用量：一列一個月，一格一天，點越大用量越多；活躍 {{count}} 天。",
         "dayTokens": "{{date}} · {{tokens}} Token",
         "dayNight": "其中深夜 0–5 點 {{tokens}}",

@@ -404,8 +404,6 @@ export interface AnnualReportData {
   tokenParts: AnnualTokenPart[];
   /** 03 */
   longestStreakRange: AnnualStreakRange | null;
-  /** 03：从首次使用的月份起、已经过完的月份里用量最少的；不足两个月时为 null。activeDays 可能是 0 */
-  quietestMonth: AnnualMonthPoint | null;
   /** 04：没有数据时为 null，整屏不出现 */
   hours: AnnualHours | null;
   /** 05 */

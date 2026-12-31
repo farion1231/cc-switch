@@ -160,11 +160,10 @@ describe("CalendarScreen", () => {
     expect(document.querySelectorAll("[data-usage]")).toHaveLength(1);
     expect(dot("peak", "2026-06-15")).toBeInTheDocument();
     expect(screen.getByText("巅峰一天（圈出的那格）")).toBeInTheDocument();
-    // 完全没用的月份也写用量
-    expect(fact("最安静的月份")).toHaveTextContent(/月0 Token$/);
+    expect(fact("最忙的月份")).toHaveTextContent(/^最忙的月份6月20 Token$/);
   });
 
-  it("explains the quietest month by its tokens, not its active days", () => {
+  it("picks the busiest month by its tokens, not its active days", () => {
     renderScreen(
       <CalendarScreen
         report={makeReport({
@@ -180,9 +179,7 @@ describe("CalendarScreen", () => {
         headingId="h"
       />,
     );
-    expect(fact("最安静的月份")).toHaveTextContent(
-      /^最安静的月份2月300 Token$/,
-    );
+    expect(fact("最忙的月份")).toHaveTextContent(/^最忙的月份3月6,000 Token$/);
   });
 
   it("includes 29 February in a leap year and stops at today", () => {

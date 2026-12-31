@@ -3028,7 +3028,7 @@
         "streakEnd": "Bitiş: {{date}}",
         "peakLabel": "Zirve gün (çerçeveli)",
         "tokens": "{{tokens}} token",
-        "quietestMonth": "En sakin ay",
+        "busiestMonth": "En yoğun ay",
         "yearLabel": "{{year}} günlük kullanım: her satır bir ay, her hücre bir gün, nokta büyüdükçe kullanım artar. Etkin gün: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} token",
         "dayNight": "Gece payı, 0–5: {{tokens}}",

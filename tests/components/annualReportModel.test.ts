@@ -172,30 +172,6 @@ describe("annual calendar numbers", () => {
       endKey: "2026-04-01",
     });
   });
-
-  it("picks the quietest month between first use and the last finished month", () => {
-    const dailyTrends = [
-      day("2026-03-10", 400),
-      day("2026-04-10", 40),
-      day("2026-05-10", 400),
-      day("2026-06-02", 4),
-    ];
-    // 6 月还没过完，不参与比较；1、2 月还没开始用，也不算
-    const midYear = build({
-      dailyTrends,
-      nowMs: new Date(2026, 5, 10).getTime(),
-    });
-    expect(midYear.quietestMonth?.monthIndex).toBe(3);
-    // 全年过完：7 月起一天都没用，取最早的那个月
-    expect(build({ dailyTrends }).quietestMonth).toMatchObject({
-      monthIndex: 6,
-      activeDays: 0,
-    });
-    expect(
-      build({ dailyTrends, nowMs: new Date(2026, 2, 20).getTime() })
-        .quietestMonth,
-    ).toBeNull();
-  });
 });
 
 describe("annual nights", () => {

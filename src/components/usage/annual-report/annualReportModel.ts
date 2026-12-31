@@ -303,30 +303,6 @@ function buildHeatmap(
   };
 }
 
-/** 从首次使用的月份起、已经过完的月份里用量最少的；不足两个月时没有可比的 */
-function findQuietestMonth(
-  monthly: AnnualMonthPoint[],
-  year: number,
-  now: Date,
-): AnnualMonthPoint | null {
-  const first = monthly.findIndex((month) => month.activeDays > 0);
-  if (first === -1) return null;
-  let end = 12;
-  if (year === now.getFullYear()) {
-    const tomorrow = new Date(year, now.getMonth(), now.getDate() + 1);
-    const monthDone = tomorrow.getMonth() !== now.getMonth();
-    end = now.getMonth() + (monthDone ? 1 : 0);
-  }
-  const candidates = monthly.slice(first, end);
-  if (candidates.length < 2) return null;
-  return candidates.reduce((best, cur) =>
-    cur.tokens < best.tokens ||
-    (cur.tokens === best.tokens && cur.activeDays < best.activeDays)
-      ? cur
-      : best,
-  );
-}
-
 function buildHours(distribution: UsageHourDistribution): AnnualHours | null {
   const total = distribution.hours.reduce((sum, h) => sum + h.tokens, 0);
   if (!distribution.from || total <= 0) return null;
@@ -880,7 +856,6 @@ export function buildAnnualReportData(
     totalCostUsd,
     tokenParts,
     longestStreakRange,
-    quietestMonth: findQuietestMonth(monthly, year, nowDate),
     hours,
     toolRows: buildToolRows(topApps),
     lightModelShare,

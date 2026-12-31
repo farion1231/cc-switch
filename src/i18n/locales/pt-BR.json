@@ -3095,7 +3095,7 @@
         "streakEnd": "Até {{date}}",
         "peakLabel": "Dia de pico (contornado)",
         "tokens": "{{tokens}} tokens",
-        "quietestMonth": "Mês mais calmo",
+        "busiestMonth": "Mês mais intenso",
         "yearLabel": "Uso diário em {{year}}: uma linha por mês, um ponto por dia, pontos maiores são mais uso. Dias ativos: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} tokens",
         "dayNight": "Na madrugada, 0h–5h: {{tokens}}",
