@@ -3096,7 +3096,6 @@
         "peakLabel": "Spitzentag (umrandet)",
         "tokens": "{{tokens}} Token",
         "quietestMonth": "Ruhigster Monat",
-        "quietestDays": "Aktive Tage: {{count}}",
         "yearLabel": "Tägliche Nutzung {{year}}: eine Zeile pro Monat, ein Feld pro Tag, größere Punkte heißen mehr. Aktive Tage: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} Token",
         "dayNight": "Davon nachts, 0–5 Uhr: {{tokens}}",

@@ -3096,7 +3096,6 @@
         "peakLabel": "Peak day (circled)",
         "tokens": "{{tokens}} tokens",
         "quietestMonth": "Quietest month",
-        "quietestDays": "Active days: {{count}}",
         "yearLabel": "Daily usage in {{year}}: one row per month, one spot per day, bigger dots mean more. Active days: {{count}}.",
         "dayTokens": "{{date}} · {{tokens}} tokens",
         "dayNight": "Late night, 0–5: {{tokens}}",

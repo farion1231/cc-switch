@@ -88,6 +88,7 @@ const renderScreen = (element: ReactElement) =>
 
 const dot = (kind: "usage" | "night" | "peak", date: string) =>
   document.querySelector(`[data-${kind}="${date}"]`);
+const fact = (label: string) => screen.getByText(label).parentElement;
 const radius = (kind: "usage" | "night", date: string) =>
   Number(dot(kind, date)?.getAttribute("r"));
 
@@ -159,6 +160,29 @@ describe("CalendarScreen", () => {
     expect(document.querySelectorAll("[data-usage]")).toHaveLength(1);
     expect(dot("peak", "2026-06-15")).toBeInTheDocument();
     expect(screen.getByText("巅峰一天（圈出的那格）")).toBeInTheDocument();
+    // 完全没用的月份也写用量
+    expect(fact("最安静的月份")).toHaveTextContent(/月0 Token$/);
+  });
+
+  it("explains the quietest month by its tokens, not its active days", () => {
+    renderScreen(
+      <CalendarScreen
+        report={makeReport({
+          nowMs: new Date(2026, 3, 10, 12).getTime(),
+          dailyTrends: [
+            day("2026-01-10", 5_000),
+            day("2026-02-01", 100),
+            day("2026-02-02", 100),
+            day("2026-02-03", 100),
+            day("2026-03-10", 6_000),
+          ],
+        })}
+        headingId="h"
+      />,
+    );
+    expect(fact("最安静的月份")).toHaveTextContent(
+      /^最安静的月份2月300 Token$/,
+    );
   });
 
   it("includes 29 February in a leap year and stops at today", () => {

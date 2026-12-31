@@ -44,8 +44,8 @@ export function CalendarScreen({ report, headingId }: CalendarScreenProps) {
       id: "quietest",
       label: t("usage.annualReport.calendar.quietestMonth"),
       value: monthShort(quietestMonth.monthIndex),
-      detail: t("usage.annualReport.calendar.quietestDays", {
-        count: quietestMonth.activeDays,
+      detail: t("usage.annualReport.calendar.tokens", {
+        tokens: compact(quietestMonth.tokens),
       }),
     });
   }

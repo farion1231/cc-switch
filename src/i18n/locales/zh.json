@@ -3096,7 +3096,6 @@
         "peakLabel": "巅峰一天（圈出的那格）",
         "tokens": "{{tokens}} Token",
         "quietestMonth": "最安静的月份",
-        "quietestDays": "只开工 {{count}} 天",
         "yearLabel": "{{year}} 年每天的用量：一行一个月，一格一天，点越大用量越多；活跃 {{count}} 天。",
         "dayTokens": "{{date}} · {{tokens}} Token",
         "dayNight": "其中深夜 0–5 点 {{tokens}}",

@@ -3096,7 +3096,6 @@
         "peakLabel": "ピークの日（囲んだマス）",
         "tokens": "{{tokens}} トークン",
         "quietestMonth": "最も静かな月",
-        "quietestDays": "稼働 {{count}} 日",
         "yearLabel": "{{year}} 年の日別使用量：1 行が 1 か月、1 マスが 1 日、点が大きいほど多い。稼働 {{count}} 日。",
         "dayTokens": "{{date}} · {{tokens}} トークン",
         "dayNight": "うち深夜 0〜5 時 {{tokens}}",
