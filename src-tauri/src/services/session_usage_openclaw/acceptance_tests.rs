@@ -174,6 +174,15 @@ fn insert_plain_raw(conn: &Connection, session: &str, seq: i64, raw: &str) {
     .unwrap();
 }
 
+fn insert_plain_at(conn: &Connection, session: &str, seq: i64, event: &Value, created_at: i64) {
+    conn.execute(
+        "INSERT INTO transcript_events (session_id, seq, event_json, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![session, seq, event.to_string(), created_at],
+    )
+    .unwrap();
+}
+
 fn insert_zstd(conn: &Connection, session: &str, seq: i64, event: &Value) {
     let text = event.to_string();
     let bytes = zstd::stream::encode_all(text.as_bytes(), 3).expect("encode zstd");
@@ -2234,6 +2243,60 @@ fn ac23_fork_parent_scanned_before_lexicographically_smaller_child() -> Result<(
     Ok(())
 }
 
+/// 多个 fork 子会话之间按首条事件时间升序扫描；较早的子会话先占住共享历史。
+#[test]
+fn ac28_fork_children_ordered_by_created_at() -> Result<(), AppError> {
+    let root = TempDir::new().unwrap();
+    let (_path, conn) = create_store(root.path(), "a");
+    insert_plain(
+        &conn,
+        "z-parent",
+        0,
+        &json!({"type": "session", "id": "z-parent", "timestamp": TOP_TS}),
+    );
+    insert_plain_at(
+        &conn,
+        "a-child",
+        0,
+        &json!({
+            "type": "session",
+            "id": "a-child",
+            "parentSession": "z-parent",
+            "timestamp": TOP_TS,
+        }),
+        DONE_MS + 2_000,
+    );
+    insert_plain_at(
+        &conn,
+        "b-child",
+        0,
+        &json!({
+            "type": "session",
+            "id": "b-child",
+            "parentSession": "z-parent",
+            "timestamp": TOP_TS,
+        }),
+        DONE_MS + 1_000,
+    );
+    let shared = assistant_event("shared", "real", "m", usage(1, 1, 0, 0, 2), "stop", None);
+    insert_plain(&conn, "a-child", 1, &shared);
+    insert_plain(&conn, "b-child", 1, &shared);
+    drop(conn);
+
+    let db = Database::memory()?;
+    let result = sync(root.path(), &db, &empty_cursors())?;
+    assert_eq!(result.imported, 1);
+    assert_eq!(result.skipped, 1);
+    assert_eq!(
+        request_row(&db, "openclaw:shared")
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("b-child")
+    );
+    Ok(())
+}
+
 /// 单会话 seq 回退后从 0 重扫时，不能沿用旧游标里的强度：切档事件可能已被删除，
 /// 否则早期请求会被回填成已不存在的档位。
 #[test]
@@ -2354,18 +2417,6 @@ fn ac27_pricing_model_colon_suffix() -> Result<(), AppError> {
     drop(conn);
 
     let db = Database::memory()?;
-    {
-        let conn = db.conn.lock().unwrap();
-        // 只有不带 `:free` 的基础模型有定价。
-        conn.execute(
-            "INSERT OR REPLACE INTO model_pricing
-             (model_id, display_name, input_cost_per_million, output_cost_per_million,
-              cache_read_cost_per_million, cache_creation_cost_per_million)
-             VALUES ('openrouter/moonshot/kimi-k2-novel', 'Kimi K2 Novel', '1', '2', '0.5', '1')",
-            [],
-        )
-        .unwrap();
-    }
 
     let result = sync(root.path(), &db, &empty_cursors())?;
     assert_eq!(result.imported, 2);

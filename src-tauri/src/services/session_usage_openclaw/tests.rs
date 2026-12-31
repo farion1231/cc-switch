@@ -1018,14 +1018,16 @@ fn resolve_pricing_model_only_strips_priced_route_prefixes() {
     let db = Database::memory().expect("memory db");
     {
         let conn = conn(&db);
-        conn.execute(
-            "INSERT INTO model_pricing
-                (model_id, display_name, input_cost_per_million, output_cost_per_million,
-                 cache_read_cost_per_million, cache_creation_cost_per_million)
-             VALUES ('openclaw-bare-model', 'Test', '1', '2', '0.5', '1')",
-            [],
-        )
-        .expect("insert pricing");
+        for model in ["openclaw-bare-model", "bar"] {
+            conn.execute(
+                "INSERT INTO model_pricing
+                    (model_id, display_name, input_cost_per_million, output_cost_per_million,
+                     cache_read_cost_per_million, cache_creation_cost_per_million)
+                 VALUES (?1, 'Test', '1', '2', '0.5', '1')",
+                [model],
+            )
+            .expect("insert pricing");
+        }
     }
 
     let conn = conn(&db);
@@ -1034,6 +1036,7 @@ fn resolve_pricing_model_only_strips_priced_route_prefixes() {
         None
     );
     assert_eq!(resolve_pricing_model(&conn, "qwen3:32b"), None);
+    assert_eq!(resolve_pricing_model(&conn, "openrouter/foo:bar"), None);
     assert_eq!(
         resolve_pricing_model(&conn, "cc-router:openclaw-bare-model").as_deref(),
         Some("openclaw-bare-model")

@@ -33,7 +33,7 @@ use crate::services::session_usage::{
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::find_model_pricing;
 use crate::session_manager::content::MAX_TEXT_BYTES;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -733,23 +733,22 @@ fn current_session_max_seq(
     columns: &HashSet<String>,
 ) -> rusqlite::Result<Vec<SessionScanOrder>> {
     let mut stmt = conn.prepare(
-        "SELECT session_id, MAX(seq), MIN(seq), MIN(created_at)
-                      FROM transcript_events GROUP BY session_id",
+        "SELECT session_id, MAX(seq), MIN(seq)
+         FROM transcript_events GROUP BY session_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, Option<i64>>(2)?,
-            row.get::<_, Option<i64>>(3)?,
         ))
     })?;
     let mut sessions = Vec::new();
     for row in rows {
-        let (session_id, max_seq, min_seq, first_created_at) = row?;
-        let is_fork = match min_seq {
-            Some(min_seq) => session_first_event_is_fork(conn, columns, &session_id, min_seq)?,
-            None => false,
+        let (session_id, max_seq, min_seq) = row?;
+        let (is_fork, first_created_at) = match min_seq {
+            Some(min_seq) => session_first_event(conn, columns, &session_id, min_seq)?,
+            None => (false, None),
         };
         sessions.push(SessionScanOrder {
             session_id,
@@ -767,34 +766,44 @@ fn current_session_max_seq(
     Ok(sessions)
 }
 
-/// 读取 session 最小 seq 那一行的事件载荷，判断是否为 fork 会话头；
-/// 载荷缺失或解码失败按非 fork 处理。
-fn session_first_event_is_fork(
+/// 读取 session 最小 seq 那一行的事件载荷，返回是否为 fork 会话头及首条事件时间；
+/// 载荷缺失、行被并发删除或解码失败按非 fork 处理。
+fn session_first_event(
     conn: &Connection,
     columns: &HashSet<String>,
     session_id: &str,
     min_seq: i64,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<(bool, Option<i64>)> {
     let sql = format!(
         "SELECT {} FROM transcript_events
          WHERE session_id = ?1 AND seq = ?2 LIMIT 1",
         event_payload_select(columns)
     );
-    let (event_json, event_zstd, utf8_bytes) =
-        conn.query_row(&sql, params![session_id, min_seq], |row| {
+    let row = conn
+        .query_row(&sql, params![session_id, min_seq], |row| {
             let utf8_bytes: Option<i64> = if columns.contains("event_utf8_bytes") {
                 row.get(3)?
             } else {
                 None
             };
-            Ok((raw_column(row, 0)?, raw_column(row, 1)?, utf8_bytes))
-        })?;
+            Ok((
+                raw_column(row, 0)?,
+                raw_column(row, 1)?,
+                row.get(2)?,
+                utf8_bytes,
+            ))
+        })
+        .optional()?;
+    let Some((event_json, event_zstd, created_at, utf8_bytes)) = row else {
+        return Ok((false, None));
+    };
     let decoded = decode_event(
         event_json.as_deref().filter(|bytes| !bytes.is_empty()),
         event_zstd.as_deref().filter(|bytes| !bytes.is_empty()),
         utf8_bytes,
     );
-    Ok(matches!(decoded, Ok(DecodedEvent::Event(event, _)) if is_fork_header(&event)))
+    let is_fork = matches!(decoded, Ok(DecodedEvent::Event(event, _)) if is_fork_header(&event));
+    Ok((is_fork, created_at))
 }
 
 /// 首条事件是带 `parentSession` 或 `inheritedThrough` 的 `session` 头时视为 fork。
