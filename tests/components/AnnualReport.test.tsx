@@ -220,7 +220,7 @@ const sampleProviderStats: ProviderStats[] = [
 
 const noHabitData = {
   dailyTrendsByApp: [],
-  hourDistribution: { from: null, hours: [] },
+  hourDistribution: { from: null, hours: [], nights: [] },
   activitySummary: {
     from: null,
     totals: [],
@@ -422,6 +422,7 @@ const hourDistribution = {
     tokens: hour === 22 ? 900 : 100,
     requests: 1,
   })),
+  nights: [{ date: "2026-12-01", tokens: 500 }],
 };
 
 const activitySummary = {

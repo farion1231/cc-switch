@@ -53,6 +53,7 @@ describe("useAnnualReportData", () => {
         HttpResponse.json({
           from: "2025-03-01",
           hours: [{ hour: 3, tokens: 10, requests: 1 }],
+          nights: [{ date: "2025-03-01", tokens: 10 }],
         }),
       ),
       http.post(`${ENDPOINT}/get_agent_activity_summary`, () =>

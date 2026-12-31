@@ -70,6 +70,8 @@ export interface AnnualDayCell {
   tokens: number;
   requests: number;
   level: AnnualHeatLevel;
+  /** 0–5 点（不含 5 点）的 Token，不大于 tokens；null = 这天没有小时数据（早于 hourlyFrom，或还没到） */
+  nightTokens: number | null;
   /** 当年还没到的日子 */
   future: boolean;
 }
@@ -79,6 +81,8 @@ export interface AnnualHeatmap {
   days: AnnualDayCell[];
   /** 列数：53 或 54 */
   weekCount: number;
+  /** 这一年最早有小时数据的日期 YYYY-MM-DD；全年没有时为 null */
+  hourlyFrom: string | null;
   /** 每月 1 日所在的列，固定 12 项 */
   monthStarts: { monthIndex: number; weekIndex: number }[];
 }

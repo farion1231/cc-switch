@@ -258,7 +258,12 @@ function buildHeatmap(
   year: number,
   now: Date,
   activeDayMap: ReadonlyMap<string, { tokens: number; requests: number }>,
+  distribution: UsageHourDistribution,
 ): AnnualHeatmap {
+  const hourlyFrom = distribution.from;
+  const nightMap = new Map(
+    distribution.nights.map((night) => [night.date, night.tokens]),
+  );
   const leading = weekdayIndex(new Date(year, 0, 1));
   const todayKey = dayKeyOf(now);
   const thresholds = buildHeatThresholds(
@@ -271,6 +276,7 @@ function buildHeatmap(
     const dateKey = dayKeyOf(date);
     const day = activeDayMap.get(dateKey);
     const tokens = day?.tokens ?? 0;
+    const future = dateKey > todayKey;
     return {
       dateKey,
       monthIndex: date.getMonth(),
@@ -279,12 +285,18 @@ function buildHeatmap(
       tokens,
       requests: day?.requests ?? 0,
       level: heatLevelOf(tokens > 0 ? tokens : null, thresholds),
-      future: dateKey > todayKey,
+      // 两个接口分开查，之间可能又进了新用量，所以按当天总量封顶
+      nightTokens:
+        hourlyFrom !== null && dateKey >= hourlyFrom && !future
+          ? Math.min(nightMap.get(dateKey) ?? 0, tokens)
+          : null,
+      future,
     };
   });
   return {
     days,
     weekCount: days[days.length - 1].weekIndex + 1,
+    hourlyFrom,
     monthStarts: days
       .filter((day) => day.dateKey.endsWith("-01"))
       .map(({ monthIndex, weekIndex }) => ({ monthIndex, weekIndex })),
@@ -785,7 +797,7 @@ export function buildAnnualReportData(
   );
   const hours = buildHours(hourDistribution);
   const activity = buildActivity(activitySummary);
-  const heatmap = buildHeatmap(year, nowDate, activeDayMap);
+  const heatmap = buildHeatmap(year, nowDate, activeDayMap, hourDistribution);
   const activeWeeks = new Set(
     heatmap.days
       .filter((day) => activeDayMap.has(day.dateKey))

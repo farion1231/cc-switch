@@ -72,6 +72,7 @@ function hoursOf(tokensByHour: Record<number, number>): UsageHourDistribution {
       tokens: tokensByHour[hour] ?? 0,
       requests: 1,
     })),
+    nights: [],
   };
 }
 
@@ -94,7 +95,7 @@ function build(input: Partial<BuildAnnualReportInput> = {}) {
     modelStats: [],
     providerStats: [],
     dailyTrendsByApp: [],
-    hourDistribution: { from: null, hours: [] },
+    hourDistribution: { from: null, hours: [], nights: [] },
     activitySummary: noActivity,
     ...input,
   });
@@ -194,6 +195,41 @@ describe("annual calendar numbers", () => {
       build({ dailyTrends, nowMs: new Date(2026, 2, 20).getTime() })
         .quietestMonth,
     ).toBeNull();
+  });
+});
+
+describe("annual nights", () => {
+  it("gives null before the hourly data starts, zero or the night total after", () => {
+    const { heatmap } = build({
+      nowMs: new Date(2026, 11, 30, 12).getTime(),
+      dailyTrends: [
+        day("2026-11-30", 500),
+        day("2026-12-01", 100),
+        day("2026-12-02", 100),
+      ],
+      hourDistribution: {
+        ...hoursOf({}),
+        nights: [
+          { date: "2026-12-01", tokens: 40 },
+          // 超过当天总量时封顶
+          { date: "2026-12-02", tokens: 130 },
+        ],
+      },
+    });
+    const nightOf = (key: string) =>
+      heatmap.days.find((d) => d.dateKey === key)?.nightTokens;
+    expect(heatmap.hourlyFrom).toBe("2026-12-01");
+    expect(nightOf("2026-11-30")).toBeNull();
+    expect(nightOf("2026-12-01")).toBe(40);
+    expect(nightOf("2026-12-02")).toBe(100);
+    expect(nightOf("2026-12-03")).toBe(0);
+    expect(nightOf("2026-12-31")).toBeNull();
+  });
+
+  it("has no night data when the year has no hourly data", () => {
+    const { heatmap } = build({ dailyTrends: [day("2026-12-01", 100)] });
+    expect(heatmap.hourlyFrom).toBeNull();
+    expect(heatmap.days.every((d) => d.nightTokens === null)).toBe(true);
   });
 });
 

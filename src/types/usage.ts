@@ -135,6 +135,8 @@ export interface UsageHourDistribution {
   from: string | null;
   /** 固定 24 项，按小时升序；tokens 为四项 Token 之和 */
   hours: { hour: number; tokens: number; requests: number }[];
+  /** 每天 0–5 点（不含 5 点）的 Token，只列大于 0 的日子，按日期升序 */
+  nights: { date: string; tokens: number }[];
 }
 
 export type AgentActivityKind =

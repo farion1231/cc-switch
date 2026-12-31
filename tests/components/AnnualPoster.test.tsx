@@ -97,7 +97,7 @@ const report = buildAnnualReportData({
     },
   ],
   dailyTrendsByApp: [],
-  hourDistribution: { from: null, hours: [] },
+  hourDistribution: { from: null, hours: [], nights: [] },
   activitySummary: {
     from: null,
     totals: [],

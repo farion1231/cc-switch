@@ -2041,8 +2041,14 @@ fn test_usage_hour_distribution_survives_repeated_rollups() -> Result<(), AppErr
         .format("%Y-%m-%d")
         .to_string();
     let expected = vec![(9, 137, 2), (23, 350, 1)];
+    let night_day = |days_ago: i64| {
+        (Local::now().date_naive() - chrono::Duration::days(days_ago))
+            .format("%Y-%m-%d")
+            .to_string()
+    };
     let before = db.get_usage_hour_distribution(None, None)?;
     assert_eq!(busy_hours(&before), expected);
+    assert!(before.nights.is_empty());
     assert_eq!(before.from.as_deref(), Some(first_day.as_str()));
 
     assert_eq!(db.rollup_and_prune(30)?, 3);
@@ -2086,6 +2092,49 @@ fn test_usage_hour_distribution_survives_repeated_rollups() -> Result<(), AppErr
         merged.hours.iter().map(|slot| slot.tokens).sum::<u64>(),
         summary.real_total_tokens
     );
+
+    // 深夜行：已汇总的一天、同一天又来一条明细、仍是明细的一天
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+             VALUES (?1, 2, 'claude', 'p1', 1, 7)",
+            [night_day(41)],
+        )?;
+        for (id, days_ago, hour, input) in [("night-late", 41, 2, 3), ("night-new", 2, 4, 5)] {
+            insert_usage_log(
+                &conn,
+                id,
+                "claude",
+                "p1",
+                "claude-3",
+                "proxy",
+                ts_days_ago(days_ago, hour) + 600,
+                input,
+                0,
+                0,
+                0,
+                200,
+                "0",
+            )?;
+        }
+    }
+    let nights = vec![
+        NightUsage {
+            date: night_day(41),
+            tokens: 10,
+        },
+        NightUsage {
+            date: night_day(2),
+            tokens: 5,
+        },
+    ];
+    let mixed = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(mixed.nights, nights);
+    assert_eq!(db.rollup_and_prune(30)?, 1);
+    let rolled = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(rolled.nights, nights);
+    assert_eq!(rolled.hours, mixed.hours);
     Ok(())
 }
 
@@ -2131,6 +2180,56 @@ fn test_usage_hour_distribution_respects_date_range() -> Result<(), AppError> {
     )?;
     assert_eq!(earlier.from, None);
     assert!(busy_hours(&earlier).is_empty());
+    Ok(())
+}
+
+#[test]
+fn test_usage_hour_distribution_nights_cover_hours_0_to_4() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        // 聚合与明细各一天，0、4、5 点各一笔
+        conn.execute_batch(
+            "INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+             VALUES ('2026-01-01', 0, 'claude', 'p1', 1, 1),
+                    ('2026-01-01', 4, 'codex', 'p1', 1, 20),
+                    ('2026-01-01', 5, 'claude', 'p1', 1, 300),
+                    ('2026-01-02', 5, 'claude', 'p1', 1, 4000),
+                    ('2026-01-03', 3, 'claude', 'p1', 1, 0);",
+        )?;
+        let rows = [
+            ("h0", local_ts(2026, 3, 1, 0, 0, 0), 2),
+            ("h4", local_ts(2026, 3, 1, 4, 59, 59), 30),
+            ("h5", local_ts(2026, 3, 1, 5, 0, 0), 500),
+        ];
+        for (id, ts, input) in rows {
+            insert_usage_log(
+                &conn, id, "claude", "p1", "claude-3", "proxy", ts, input, 0, 0, 0, 200, "0",
+            )?;
+        }
+    }
+
+    let result = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(
+        result.nights,
+        vec![
+            NightUsage {
+                date: "2026-01-01".to_string(),
+                tokens: 21,
+            },
+            NightUsage {
+                date: "2026-03-01".to_string(),
+                tokens: 32,
+            },
+        ]
+    );
+    assert_eq!(
+        result.nights.iter().map(|night| night.tokens).sum::<u64>(),
+        result.hours[..5]
+            .iter()
+            .map(|slot| slot.tokens)
+            .sum::<u64>()
+    );
     Ok(())
 }
 
