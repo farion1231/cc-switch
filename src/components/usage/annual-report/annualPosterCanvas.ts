@@ -63,8 +63,7 @@ export interface AnnualPosterContent {
   seals: { text: string; tier: Exclude<AnnualBadgeTier, "locked"> }[];
   /** 一句一行 */
   persona: string[];
-  footerLeft: string;
-  footerRight: string;
+  footer: string;
 }
 
 export interface RenderAnnualPosterResult {
@@ -516,12 +515,8 @@ export async function renderAnnualPosterPng(args: {
   drawPersona(ctx, content, p);
 
   rule(ctx, LEFT, 1248, WIDTH, p.ink);
-  const footer = { size: 18, minSize: 14, color: p.ink, maxWidth: 456 };
-  drawText(ctx, content.footerLeft, LEFT, 1282, footer);
-  drawText(ctx, content.footerRight, RIGHT, 1282, {
-    ...footer,
-    align: "right",
-  });
+  const footer = { size: 18, minSize: 14, color: p.ink, maxWidth: WIDTH };
+  drawText(ctx, content.footer, RIGHT, 1282, { ...footer, align: "right" });
 
   const dataUrl = canvas.toDataURL("image/png");
   const blob = await new Promise<Blob>((resolve, reject) => {

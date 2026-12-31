@@ -2914,7 +2914,7 @@
       "entryTip": "開啟你的年度程式設計報告",
       "cover": {
         "title": "{{year}} AI 編碼年度總結",
-        "source": "資料只來自本機，不連網",
+        "source": "資料只來自本機，不上傳",
         "moreTools": "{{names}} 等 {{count}} 個工具"
       },
       "persona": {
@@ -3043,10 +3043,9 @@
         "previewFailed": "海報無法產生：{{error}}",
         "posterTitle": "AI 編碼年度總結",
         "tokens": "Token",
-        "activeDays": "有動靜",
+        "activeDays": "活躍",
         "cacheHit": "快取命中",
-        "footerSource": "由 CC Switch 產生",
-        "footerNote": "數據為大概統計"
+        "footerSource": "由 CC Switch 產生"
       },
       "shell": {
         "title": "{{year}} 年度總結",
@@ -3094,7 +3093,7 @@
         "note": "總 Token 含快取讀寫。花費按模型單價估算，不是帳單。"
       },
       "calendar": {
-        "title": "{{elapsed}} 天裡，{{active}} 天有動靜",
+        "title": "{{elapsed}} 天裡，活躍 {{active}} 天",
         "daysUnit": "天",
         "longestStreak": "最長連續",
         "streakEnd": "連到 {{date}}",
@@ -3114,7 +3113,7 @@
         "noteNight": "按本機時區統計。深夜用量從 {{date}}起累計，更早的日子只有全天總量。"
       },
       "lineup": {
-        "title": "主力是 {{tool}}，最常配 {{model}}",
+        "title": "主力是 {{tool}}，最常用 {{model}}",
         "titleToolOnly": "主力是 {{tool}}",
         "titleGeneric": "用過的工具和模型",
         "tools": "工具",

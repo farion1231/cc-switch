@@ -2914,7 +2914,7 @@
       "entryTip": "Open your annual coding report",
       "cover": {
         "title": "{{year}}: your year of coding with AI",
-        "source": "Local data only, nothing sent online",
+        "source": "Local data only, nothing uploaded",
         "moreTools": "{{names}} and more ({{count}} tools)"
       },
       "persona": {
@@ -3045,8 +3045,7 @@
         "tokens": "Tokens",
         "activeDays": "Active",
         "cacheHit": "Cache hits",
-        "footerSource": "Made with CC Switch",
-        "footerNote": "Figures are approximate"
+        "footerSource": "Made with CC Switch"
       },
       "shell": {
         "title": "{{year}} in review",
@@ -3114,7 +3113,7 @@
         "noteNight": "Counted in your local time zone. Late-night usage is counted from {{date}}; earlier days show the full day only."
       },
       "lineup": {
-        "title": "Mostly {{tool}}, usually with {{model}}",
+        "title": "Mostly {{tool}}; top model {{model}}",
         "titleToolOnly": "Mostly {{tool}}",
         "titleGeneric": "Tools and models you used",
         "tools": "Tools",

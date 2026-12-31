@@ -412,6 +412,8 @@ export interface AnnualReportData {
   lightModelShare: number;
   /** 06：没有数据时为 null，整屏不出现 */
   activity: AnnualActivity | null;
+  /** 会话日志还在扫描，activity 先当作没有；扫描完外壳会重新取数 */
+  activityPending: boolean;
   /** 07；level 也给 08 和海报 */
   badges: AnnualBadges;
   /** 08、海报 */

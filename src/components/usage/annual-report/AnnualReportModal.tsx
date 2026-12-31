@@ -19,6 +19,7 @@ import {
   Loader2,
   X,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import {
@@ -28,13 +29,18 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DRAG_REGION_ENABLED, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
+import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { cn } from "@/lib/utils";
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { resolveDefaultYear } from "./annualReportModel";
 import { resolveAnnualScreens } from "./screens";
 import { PosterPanel } from "./screens/PosterPanel";
-import { useAnnualReportData, useAnnualReportYears } from "./useAnnualReport";
+import {
+  annualReportKeys,
+  useAnnualReportData,
+  useAnnualReportYears,
+} from "./useAnnualReport";
 import "./annualReport.css";
 
 /** 可用区不小于这个尺寸时用设计稿的字号和间距，否则用紧凑版 */
@@ -93,6 +99,17 @@ export function AnnualReportModal({
     refetch,
   } = useAnnualReportData(selectedYear, open && !yearsLoading);
   const isLoading = yearsLoading || reportLoading;
+
+  // 升级后马上打开报告时，后台可能还在数命令和提交。取数时赶上扫描的那份报告，
+  // 扫描一结束就重取；其余只标记过期，开着的报告不必每轮同步都重查整年。
+  const queryClient = useQueryClient();
+  const activityPending = data?.activityPending ?? false;
+  useTauriEvent("agent-activity-scanned", () => {
+    void queryClient.invalidateQueries({
+      queryKey: annualReportKeys.all,
+      refetchType: open && activityPending ? "active" : "none",
+    });
+  });
   const report = data && !data.isEmpty ? data : null;
   const screens = useMemo(
     () => (report ? resolveAnnualScreens(report) : []),

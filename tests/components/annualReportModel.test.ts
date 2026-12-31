@@ -83,6 +83,7 @@ const noActivity: AgentActivitySummary = {
   mcpTotal: 0,
   skills: 0,
   skillsUsedOnceOrTwice: 0,
+  scanning: false,
 };
 
 function build(input: Partial<BuildAnnualReportInput> = {}) {
@@ -229,6 +230,22 @@ describe("annual hours and activity", () => {
     expect(collected).not.toContain("terminal_ninja");
   });
 
+  it("holds the activity back while the logs are still being scanned", () => {
+    const report = build({
+      activitySummary: {
+        from: "2026-12-01",
+        totals: [{ kind: "command", total: 40, succeeded: 30, failed: 5 }],
+        mcpServers: 0,
+        mcpTotal: 0,
+        skills: 0,
+        skillsUsedOnceOrTwice: 0,
+        scanning: true,
+      },
+    });
+    expect(report.activity).toBeNull();
+    expect(report.activityPending).toBe(true);
+  });
+
   it("leaves unknown results out of the success rate", () => {
     const { activity } = build({
       activitySummary: {
@@ -241,6 +258,7 @@ describe("annual hours and activity", () => {
         mcpTotal: 5,
         skills: 0,
         skillsUsedOnceOrTwice: 0,
+        scanning: false,
       },
     });
     expect(activity?.commands).toEqual({
@@ -318,6 +336,7 @@ describe("annual persona", () => {
         mcpTotal: 0,
         skills: 12,
         skillsUsedOnceOrTwice: 5,
+        scanning: false,
       },
     });
     expect(persona.clauses.map((c) => c.id)).toEqual([

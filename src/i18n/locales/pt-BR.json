@@ -2914,7 +2914,7 @@
       "entryTip": "Abrir sua retrospectiva anual",
       "cover": {
         "title": "{{year}}: seu ano programando com IA",
-        "source": "Só dados locais, nada vai para a rede",
+        "source": "Só dados locais, nada é enviado",
         "moreTools": "{{names}} e mais ({{count}} ferramentas)"
       },
       "persona": {
@@ -3045,8 +3045,7 @@
         "tokens": "Tokens",
         "activeDays": "De atividade",
         "cacheHit": "Acertos de cache",
-        "footerSource": "Feito com o CC Switch",
-        "footerNote": "Dados aproximados"
+        "footerSource": "Feito com o CC Switch"
       },
       "shell": {
         "title": "Retrospectiva {{year}}",
@@ -3114,7 +3113,7 @@
         "noteNight": "Contado no fuso local. A madrugada conta desde {{date}}; antes disso, só há o total do dia."
       },
       "lineup": {
-        "title": "Principal: {{tool}}, quase sempre com {{model}}",
+        "title": "Principal: {{tool}}; modelo mais usado: {{model}}",
         "titleToolOnly": "Principal: {{tool}}",
         "titleGeneric": "Ferramentas e modelos usados",
         "tools": "Ferramentas",

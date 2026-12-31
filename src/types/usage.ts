@@ -162,6 +162,8 @@ export interface AgentActivitySummary {
   mcpTotal: number;
   skills: number;
   skillsUsedOnceOrTwice: number;
+  /** 扫描还在进行，上面的次数不完整 */
+  scanning: boolean;
 }
 
 export interface ProviderStats {

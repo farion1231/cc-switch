@@ -111,6 +111,7 @@ export const handlers = [
       mcpTotal: 0,
       skills: 0,
       skillsUsedOnceOrTwice: 0,
+      scanning: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_usage_summary_by_app`, () => success([])),

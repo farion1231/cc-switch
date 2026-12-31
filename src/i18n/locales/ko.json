@@ -2914,7 +2914,7 @@
       "entryTip": "연간 코딩 리포트 열기",
       "cover": {
         "title": "{{year}}년 AI 코딩 결산",
-        "source": "이 기기의 데이터만 사용, 전송 없음",
+        "source": "이 기기의 데이터만 사용, 업로드 없음",
         "moreTools": "{{names}} 등 도구 {{count}}개"
       },
       "persona": {
@@ -3045,8 +3045,7 @@
         "tokens": "토큰",
         "activeDays": "활동 일수",
         "cacheHit": "캐시 적중",
-        "footerSource": "CC Switch로 제작",
-        "footerNote": "대략적인 집계입니다"
+        "footerSource": "CC Switch로 제작"
       },
       "shell": {
         "title": "{{year}}년 연말 결산",
@@ -3114,7 +3113,7 @@
         "noteNight": "기기 시간대 기준입니다. 심야 사용량은 {{date}}부터 집계하며, 그 전은 하루 합계만 있습니다."
       },
       "lineup": {
-        "title": "주력은 {{tool}}, 단짝은 {{model}}",
+        "title": "주력은 {{tool}}, 최다 모델은 {{model}}",
         "titleToolOnly": "주력은 {{tool}}",
         "titleGeneric": "사용한 도구와 모델",
         "tools": "도구",

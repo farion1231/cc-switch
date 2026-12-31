@@ -9,7 +9,7 @@ interface AnnualReportEntryButtonProps {
 }
 
 /**
- * 流动杂色（Flowing Multicolor Mesh + Film-Grain Noise）年度报告入口按钮。
+ * 年度报告入口按钮：主题橙的流动渐变加颗粒。
  */
 export function AnnualReportEntryButton({
   onClick,

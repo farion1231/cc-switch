@@ -331,7 +331,12 @@ function buildHours(distribution: UsageHourDistribution): AnnualHours | null {
 }
 
 function buildActivity(summary: AgentActivitySummary): AnnualActivity | null {
-  if (!summary.from || !summary.totals.some((row) => row.total > 0)) {
+  // 扫描到一半的次数不展示：数字会比真实的小，扫描完再取
+  if (
+    summary.scanning ||
+    !summary.from ||
+    !summary.totals.some((row) => row.total > 0)
+  ) {
     return null;
   }
   const countOf = (kind: AgentActivityKind): AnnualActivityCount => {
@@ -860,6 +865,7 @@ export function buildAnnualReportData(
     toolRows: buildToolRows(topApps),
     lightModelShare,
     activity,
+    activityPending: activitySummary.scanning,
     badges: summarizeBadges(badgeList),
     persona: buildAnnualPersona(facts, badgeList),
   };

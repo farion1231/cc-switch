@@ -16,6 +16,7 @@ import type {
   ProviderStats,
   UsageSummaryByApp,
 } from "@/types/usage";
+import { emitTauriEvent } from "../msw/tauriMocks";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const usageApiMock = vi.hoisted(() => ({
@@ -228,6 +229,7 @@ const noHabitData = {
     mcpTotal: 0,
     skills: 0,
     skillsUsedOnceOrTwice: 0,
+    scanning: false,
   },
 };
 
@@ -613,6 +615,27 @@ describe("AnnualReportModal", () => {
     expect(chapterNames()).toHaveLength(8);
     expect(chapterNames()[3]).toBe("04 usage.annualReport.shell.screens.clock");
     expect(chapterNames()[5]).toBe("06 usage.annualReport.shell.screens.craft");
+  });
+
+  it("adds the craft screen once the background scan finishes", async () => {
+    usageApiMock.getUsageHourDistribution.mockResolvedValue(hourDistribution);
+    usageApiMock.getAgentActivitySummary.mockResolvedValue({
+      ...activitySummary,
+      scanning: true,
+    });
+    renderModal();
+    await heading(TITLE.cover);
+    expect(chapterNames()).toHaveLength(7);
+
+    usageApiMock.getAgentActivitySummary.mockResolvedValue(activitySummary);
+    emitTauriEvent("agent-activity-scanned", null);
+    await vi.waitFor(() => expect(chapterNames()).toHaveLength(8));
+
+    // 取数时没赶上扫描的报告，之后每轮扫描结束都不再重查
+    const calls = usageApiMock.getAgentActivitySummary.mock.calls.length;
+    emitTauriEvent("agent-activity-scanned", null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(usageApiMock.getAgentActivitySummary).toHaveBeenCalledTimes(calls);
   });
 
   it("opens the poster from the last screen and returns to it", async () => {

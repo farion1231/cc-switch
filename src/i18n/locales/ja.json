@@ -2914,7 +2914,7 @@
       "entryTip": "年間コーディングレポートを開く",
       "cover": {
         "title": "{{year}} 年 AI コーディングのまとめ",
-        "source": "この端末のデータのみ、通信なし",
+        "source": "この端末のデータのみ、アップロードなし",
         "moreTools": "{{names}} など {{count}} 個のツール"
       },
       "persona": {
@@ -3045,8 +3045,7 @@
         "tokens": "トークン",
         "activeDays": "稼働日数",
         "cacheHit": "キャッシュヒット",
-        "footerSource": "CC Switch で作成",
-        "footerNote": "数値はおおよその集計です"
+        "footerSource": "CC Switch で作成"
       },
       "shell": {
         "title": "{{year}} 年のまとめ",
@@ -3114,7 +3113,7 @@
         "noteNight": "端末のタイムゾーンで集計。深夜の使用量は {{date}}から集計し、それ以前は 1 日の合計だけです。"
       },
       "lineup": {
-        "title": "主力は {{tool}}、相棒は {{model}}",
+        "title": "主力は {{tool}}、最多モデルは {{model}}",
         "titleToolOnly": "主力は {{tool}}",
         "titleGeneric": "使ったツールとモデル",
         "tools": "ツール",

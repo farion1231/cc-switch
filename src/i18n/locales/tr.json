@@ -2847,7 +2847,7 @@
       "entryTip": "Yıllık kodlama raporunu aç",
       "cover": {
         "title": "{{year}}: yapay zekâyla kodlama yılın",
-        "source": "Yalnızca yerel veri, ağa çıkmaz",
+        "source": "Yalnızca yerel veri, yüklenmez",
         "moreTools": "{{names}} ve diğerleri ({{count}} araç)"
       },
       "persona": {
@@ -2978,8 +2978,7 @@
         "tokens": "Token",
         "activeDays": "Aktif",
         "cacheHit": "Önbellek isabeti",
-        "footerSource": "CC Switch ile oluşturuldu",
-        "footerNote": "Veriler yaklaşıktır"
+        "footerSource": "CC Switch ile oluşturuldu"
       },
       "shell": {
         "title": "{{year}} özeti",
@@ -3047,7 +3046,7 @@
         "noteNight": "Yerel saat dilimine göre. Gece kullanımı şu tarihten beri sayılıyor: {{date}}. Önceki günlerde yalnızca gün toplamı var."
       },
       "lineup": {
-        "title": "Ağırlık {{tool}}, en çok {{model}} ile",
+        "title": "Ağırlık {{tool}}; en çok kullanılan model {{model}}",
         "titleToolOnly": "Ağırlık {{tool}}",
         "titleGeneric": "Kullanılan araçlar ve modeller",
         "tools": "Araçlar",

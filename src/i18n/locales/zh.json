@@ -2914,7 +2914,7 @@
       "entryTip": "打开你的年度编程报告",
       "cover": {
         "title": "{{year}} AI 编码年度总结",
-        "source": "数据只来自本机，不联网",
+        "source": "数据只来自本机，不上传",
         "moreTools": "{{names}} 等 {{count}} 个工具"
       },
       "persona": {
@@ -3043,10 +3043,9 @@
         "previewFailed": "海报没能生成：{{error}}",
         "posterTitle": "AI 编码年度总结",
         "tokens": "Token",
-        "activeDays": "有动静",
+        "activeDays": "活跃",
         "cacheHit": "缓存命中",
-        "footerSource": "由 CC Switch 生成",
-        "footerNote": "数据为大概统计"
+        "footerSource": "由 CC Switch 生成"
       },
       "shell": {
         "title": "{{year}} 年度总结",
@@ -3094,7 +3093,7 @@
         "note": "总 Token 含缓存读写。花费按模型单价估算，不是账单。"
       },
       "calendar": {
-        "title": "{{elapsed}} 天里，{{active}} 天有动静",
+        "title": "{{elapsed}} 天里，活跃 {{active}} 天",
         "daysUnit": "天",
         "longestStreak": "最长连续",
         "streakEnd": "连到 {{date}}",
@@ -3114,7 +3113,7 @@
         "noteNight": "按本机时区统计。深夜用量从 {{date}}起累计，更早的日子只有全天总量。"
       },
       "lineup": {
-        "title": "主力是 {{tool}}，最常配 {{model}}",
+        "title": "主力是 {{tool}}，最常用 {{model}}",
         "titleToolOnly": "主力是 {{tool}}",
         "titleGeneric": "用过的工具和模型",
         "tools": "工具",

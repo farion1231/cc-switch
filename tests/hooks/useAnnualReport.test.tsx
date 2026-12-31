@@ -64,6 +64,7 @@ describe("useAnnualReportData", () => {
           mcpTotal: 0,
           skills: 0,
           skillsUsedOnceOrTwice: 0,
+          scanning: false,
         }),
       ),
     );

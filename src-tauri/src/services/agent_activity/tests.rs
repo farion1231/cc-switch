@@ -587,9 +587,12 @@ fn summary_covers_only_the_requested_days() {
         .db
         .get_agent_activity_summary(at(2026, 1, 1, 0), at(2026, 12, 31, 23))
         .unwrap();
-    // 前端按这些字段名读取
+    // 前端按这些字段名读取。scanning 是进程级的标记，同一进程里别的测试正在扫描时会是 true
+    let mut fields = serde_json::to_value(&year).unwrap();
+    assert!(fields["scanning"].is_boolean());
+    fields["scanning"] = json!(false);
     assert_eq!(
-        serde_json::to_value(&year).unwrap(),
+        fields,
         json!({
             "from": "2026-01-01",
             "totals": [
@@ -601,6 +604,7 @@ fn summary_covers_only_the_requested_days() {
                 { "kind": "subagent", "total": 0, "succeeded": 0, "failed": 0 },
             ],
             "mcpServers": 2, "mcpTotal": 5, "skills": 2, "skillsUsedOnceOrTwice": 1,
+            "scanning": false,
         })
     );
     let empty = fx

@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
 use chrono::{Local, NaiveDate, TimeZone};
@@ -38,6 +39,9 @@ const MAX_PENDING: usize = 64;
 const FINGERPRINT_BYTES: u64 = 4096;
 /// 名称超过这个长度就不是正常的服务名或 Skill 名。
 const MAX_NAME_CHARS: usize = 128;
+
+/// 扫描正在进行。这期间库里的次数只算到一半，汇总带上这个标记，界面先不展示。
+static SCANNING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -352,9 +356,14 @@ pub(crate) fn sync(db: &Database) {
             parse: codex::process_line,
         });
     }
-    if let Err(error) = scan_sources(db, &sources) {
+    SCANNING.store(true, Ordering::Release);
+    let scanned = scan_sources(db, &sources);
+    SCANNING.store(false, Ordering::Release);
+    if let Err(error) = scanned {
         log::warn!("[AGENT-ACTIVITY] 活动扫描失败: {error}");
     }
+    // 每轮都发：扫描期间打开的年度报告靠它知道可以重新取数了
+    crate::usage_events::notify_agent_activity_scanned();
 }
 
 fn scan_sources(db: &Database, sources: &[Source]) -> Result<(), AppError> {
@@ -662,6 +671,8 @@ pub struct AgentActivitySummary {
     /// 用过的 Skill 种数，从没成功过的（例如名字写错）不算
     pub skills: i64,
     pub skills_used_once_or_twice: i64,
+    /// 扫描还在进行，上面的次数不完整
+    pub scanning: bool,
 }
 
 impl Database {
@@ -726,6 +737,7 @@ impl Database {
             mcp_total,
             skills,
             skills_used_once_or_twice,
+            scanning: SCANNING.load(Ordering::Acquire),
         })
     }
 }

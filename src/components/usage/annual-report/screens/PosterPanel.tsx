@@ -84,8 +84,7 @@ function usePosterContent(report: AnnualReportData) {
       persona: report.persona.clauses.map(({ headline }) =>
         copyText(headline.neutral),
       ),
-      footerLeft: t(`${POSTER_KEY}.footerSource`),
-      footerRight: t(`${POSTER_KEY}.footerNote`),
+      footer: t(`${POSTER_KEY}.footerSource`),
     };
 
     const alt = [

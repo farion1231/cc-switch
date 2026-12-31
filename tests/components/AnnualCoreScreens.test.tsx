@@ -68,6 +68,7 @@ function makeReport(overrides: Partial<BuildAnnualReportInput> = {}) {
       mcpTotal: 0,
       skills: 0,
       skillsUsedOnceOrTwice: 0,
+      scanning: false,
     },
     ...overrides,
   });
@@ -155,7 +156,7 @@ describe("CalendarScreen", () => {
       />,
     );
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      "365 天里，1 天有动静",
+      "365 天里，活跃 1 天",
     );
     expect(document.querySelectorAll("[data-usage]")).toHaveLength(1);
     expect(dot("peak", "2026-06-15")).toBeInTheDocument();

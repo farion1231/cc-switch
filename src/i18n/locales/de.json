@@ -2914,7 +2914,7 @@
       "entryTip": "Jahresrückblick öffnen",
       "cover": {
         "title": "{{year}}: dein Jahr mit KI-Coding",
-        "source": "Nur lokale Daten, nichts geht online",
+        "source": "Nur lokale Daten, kein Upload",
         "moreTools": "{{names}} u. a. ({{count}} Tools)"
       },
       "persona": {
@@ -3045,8 +3045,7 @@
         "tokens": "Token",
         "activeDays": "Aktiv",
         "cacheHit": "Cache-Treffer",
-        "footerSource": "Erstellt mit CC Switch",
-        "footerNote": "Angaben sind Näherungswerte"
+        "footerSource": "Erstellt mit CC Switch"
       },
       "shell": {
         "title": "Rückblick {{year}}",
@@ -3114,7 +3113,7 @@
         "noteNight": "In lokaler Zeitzone gezählt. Nachtnutzung zählt ab {{date}}; frühere Tage zeigen nur den ganzen Tag."
       },
       "lineup": {
-        "title": "Meist {{tool}}, oft mit {{model}}",
+        "title": "Meist {{tool}}; Top-Modell {{model}}",
         "titleToolOnly": "Meist {{tool}}",
         "titleGeneric": "Genutzte Tools und Modelle",
         "tools": "Tools",
