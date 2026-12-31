@@ -5960,7 +5960,7 @@ impl FakeClients {
         let (clock, rows) = (now_ms.clone(), table.clone());
         codex_client_catalog::set_test_env(codex_client_catalog::Env {
             process_table: Box::new(move || Some(rows.lock().unwrap().clone())),
-            daemon_started: Box::new(|| None),
+            daemon_started: Box::new(|| Ok(None)),
             now_ms: Box::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
             restart: Box::new(|_| Err("not in tests".to_string())),
         });
@@ -7605,6 +7605,39 @@ async fn codex_proxy_catalog_follows_an_upgraded_codex() {
     recheck_codex(&state).await;
     assert!(mirrors_official());
     assert!(mode(&AppType::Codex).attached);
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_fresh_import_routes_official_mirror_with_websockets_disabled() {
+    let _home = Home::new();
+    crate::settings::update_settings(crate::settings::AppSettings {
+        preserve_codex_official_auth_on_switch: true,
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed_codex(
+        r#"model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+"#,
+        Some(&chatgpt_login("acct")),
+    );
+    let state = state_without_providers().await;
+    assert!(ProviderService::import_default_config(&state, AppType::Codex).unwrap());
+    // Explicitly select the imported card in the routing dialog before any editor save.
+    enter_with_route(&state, &AppType::Codex, false, Some("default"))
+        .await
+        .unwrap();
+    exit(&state, &AppType::Codex).await.unwrap();
+    assert_eq!(
+        codex_doc()["model_providers"]["custom"]["supports_websockets"].as_bool(),
+        Some(false)
+    );
 }
 
 #[tokio::test]

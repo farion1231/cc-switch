@@ -941,6 +941,7 @@ describe("PiProviderForm", () => {
     expect(config.models.map((model: { id: string }) => model.id)).toEqual([
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed",
+      "kimi-k3.2-flash",
       "kimi-k3",
     ]);
     expect(
@@ -951,6 +952,7 @@ describe("PiProviderForm", () => {
     ).toEqual([
       { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
       { id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro HighSpeed" },
+      { id: "kimi-k3.2-flash", name: "Kimi K3.2 Flash" },
       { id: "kimi-k3", name: "Kimi K3" },
     ]);
     for (const model of config.models) {

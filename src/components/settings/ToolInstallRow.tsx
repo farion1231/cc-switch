@@ -42,6 +42,7 @@ export function ToolInstallRow({
   updateTarget,
   hidePath,
   badgeClassName,
+  unknownSourceLabel,
 }: {
   inst: ToolInstallation;
   packageVersion?: string | null;
@@ -49,6 +50,7 @@ export function ToolInstallRow({
   hidePath?: boolean;
   /** 来源徽章的底色默认是 surface；放在同色底上时用它换一个，否则徽章看不出来 */
   badgeClassName?: string;
+  unknownSourceLabel?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -62,6 +64,7 @@ export function ToolInstallRow({
         {inst.source === "desktop"
           ? t("appsPage.desktopInstallation")
           : (getToolInstallSourceLabel(inst.source) ??
+            unknownSourceLabel ??
             t("appsPage.installSourceUnknown"))}
       </span>
       {!hidePath && (

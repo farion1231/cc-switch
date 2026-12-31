@@ -758,9 +758,6 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
               </span>
             </HoverTip>
           )}
-          <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
-            {restartNote}
-          </span>
         </div>
         {rows.length === 0 ? (
           <CenteredState
@@ -998,24 +995,32 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
             <DialogTitle className="text-section">
               {t("pluginsPage.addMarketplaceTitle", { app: appName })}
             </DialogTitle>
-            <DialogDescription className="text-body text-fg-2">
+            <DialogDescription className="sr-only">
               {t("pluginsPage.addMarketplaceBody")}
             </DialogDescription>
           </div>
-          <label className="flex flex-col gap-1.5">
-            <span className={LABEL_CLASS}>{t("pluginsPage.sourceLabel")}</span>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1">
+              <label htmlFor="plugins-market-source" className={LABEL_CLASS}>
+                {t("pluginsPage.sourceLabel")}
+              </label>
+              <HelpTip title={t("pluginsPage.sourceLabel")}>
+                {t("pluginsPage.sourceHelp")}
+              </HelpTip>
+            </div>
             <input
+              id="plugins-market-source"
               autoFocus
               className={cn(FIELD_CLASS, "font-mono text-caption")}
               value={source}
-              placeholder="owner/repo"
+              placeholder={t("pluginsPage.sourcePlaceholder")}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
               disabled={Boolean(busy["market:+"])}
               onChange={(event) => setSource(event.target.value)}
             />
-          </label>
+          </div>
           {busy["market:+"] && (
             <p role="status" className="text-caption text-fg-2">
               {t("pluginsPage.addMarketplaceWaiting")}

@@ -148,6 +148,7 @@ mod copilot_cli_login_tests {
             authenticated_at: 0,
             github_domain: domain.into(),
             reauth_required: false,
+            workspace_name: None,
         }
     }
 

@@ -115,6 +115,10 @@ const BALANCE_URLS: &[&str] = &[
     "https://api.novita.ai/openai",
     "https://api.xiaomimimo.com/anthropic",
     "https://api.xiaomimimo.com/v1",
+    "https://api.minimax.io/anthropic",
+    "https://api.minimax.cn/v1",
+    "https://api.minimaxi.com/v1",
+    "https://api.minimax.io.example.com/v1",
     // 88API answers on 88api.ai and on its mainland China domain 88api.net,
     // over HTTPS only.
     "https://api.88api.ai",

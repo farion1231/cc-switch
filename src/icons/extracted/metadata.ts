@@ -374,7 +374,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
   },
   codebuddy: {
     name: "codebuddy",
-    displayName: "CodeBuddy",
+    displayName: "WorkBuddy Code",
     category: "ai-provider",
     keywords: ["codebuddy", "tencent", "cbc"],
     defaultColor: "currentColor",
@@ -582,7 +582,8 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "Kimi",
     category: "ai-provider",
     keywords: ["moonshot"],
-    defaultColor: "#1783FF",
+    defaultColor: "currentColor",
+    themeInk: true,
   },
   meta: {
     name: "meta",
@@ -875,6 +876,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     name: "wahoai",
     displayName: "WahoAI",
     category: "ai-provider",
+    shape: "tile",
     keywords: ["wahoai", "waho", "aggregator", "gateway", "claude", "codex"],
   },
   openmodel: {

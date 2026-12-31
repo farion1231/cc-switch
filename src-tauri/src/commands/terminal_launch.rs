@@ -2038,6 +2038,78 @@ fn build_windows_cwd_command_str(path: &str) -> (String, Option<String>) {
     (command, env_value)
 }
 
+/// Program and arguments that run a resume command in PowerShell from the session's directory.
+///
+/// Windows PowerShell defaults to the `Restricted` policy and resolves `codex.ps1` before
+/// `codex.cmd`, so npm-installed CLIs would be refused. `RemoteSigned` applies to this process
+/// only and is enough for shims npm generates locally; `Bypass` next to `-EncodedCommand` is
+/// what antivirus heuristics flag (#9170).
+#[cfg(target_os = "windows")]
+fn windows_session_powershell_command(
+    program: &str,
+    command_line: &str,
+    cwd: Option<&Path>,
+) -> Vec<String> {
+    use base64::Engine;
+    let prefix = cwd
+        .map(|path| {
+            format!(
+                "Set-Location -LiteralPath {}; if (-not $?) {{ exit 1 }}; ",
+                crate::session_manager::terminal::shell_escape(&path.to_string_lossy())
+            )
+        })
+        .unwrap_or_default();
+    let script = format!("{prefix}{command_line}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    [
+        program,
+        "-NoExit",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-EncodedCommand",
+        &encoded,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// Launch a session through PowerShell so Unicode paths and provider assignments share one syntax.
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_windows_session_command(
+    command_line: &str,
+    cwd: Option<&str>,
+    terminal: &str,
+) -> Result<(), String> {
+    let cwd = resolve_launch_cwd(cwd.map(str::to_owned))?;
+    let program = windows_powershell_program(&effective_path_string());
+    let command = windows_session_powershell_command(program, command_line, cwd.as_deref());
+    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    launch_preferred_windows_terminal(terminal, |target| match target {
+        "wt" => run_windows_start_command(&[&["wt"], args.as_slice()].concat(), "Windows Terminal"),
+        "powershell" => run_windows_start_command(&args, "PowerShell"),
+        _ => run_windows_start_command(&["cmd", "/K", &args.join(" ")], "cmd"),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn launch_preferred_windows_terminal(
+    terminal: &str,
+    mut launch: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let terminal = match terminal {
+        "wt" | "powershell" => terminal,
+        _ => "cmd",
+    };
+    match launch(terminal) {
+        Err(error) if terminal != "cmd" => {
+            log::warn!("首选终端 {terminal} 启动失败，回退到 cmd: {error}");
+            launch("cmd")
+        }
+        result => result,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn build_windows_cwd_command(cwd: Option<&Path>) -> (String, Option<String>) {
     cwd.map(|dir| build_windows_cwd_command_str(&dir.to_string_lossy()))
@@ -2444,7 +2516,7 @@ fn launch_windows_terminal_command(
         run_terminal_command(command, terminal_name, env_removals)
     };
 
-    let result = match terminal {
+    launch_preferred_windows_terminal(terminal, |target| match target {
         "powershell" => {
             let command = powershell_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "PowerShell")
@@ -2457,17 +2529,7 @@ fn launch_windows_terminal_command(
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
         }
-    };
-
-    if result.is_err() && terminal != "cmd" {
-        log::warn!(
-            "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
-            result.as_ref().err()
-        );
-        let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
-        return run(command, "cmd");
-    }
-    result
+    })
 }
 
 /// 在 Windows 首选终端里直接执行程序，并经本地命名管道监听程序退出码或终端关闭，
@@ -2752,8 +2814,75 @@ fn launch_terminal_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[cfg(target_os = "windows")]
     use crate::commands::misc::{decode_command_output, merge_path_segments_win};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn falls_back_to_cmd_when_the_preferred_terminal_fails() {
+        for terminal in ["wt", "powershell"] {
+            let mut attempted = Vec::new();
+            let result = launch_preferred_windows_terminal(terminal, |target| {
+                attempted.push(target.to_owned());
+                if target == "cmd" {
+                    Ok(())
+                } else {
+                    Err("terminal launch failed".to_string())
+                }
+            });
+            assert_eq!(result, Ok(()));
+            assert_eq!(attempted, [terminal, "cmd"]);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resumes_an_npm_cli_when_powershell_blocks_scripts_by_default() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let project = root.path().join("Taylor’s $(project) 项目");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            bin.join("cc-switch-fake-cli.ps1"),
+            "New-Item -ItemType File -Name $args[0] | Out-Null\r\n",
+        )
+        .unwrap();
+        let path = format!(
+            "{};{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let run = |marker: &str, skipped: &[&str]| {
+            let command = windows_session_powershell_command(
+                "powershell",
+                &format!("cc-switch-fake-cli {marker}"),
+                Some(&project),
+            );
+            std::process::Command::new(&command[0])
+                .args(
+                    command[1..]
+                        .iter()
+                        .filter(|arg| !skipped.contains(&arg.as_str())),
+                )
+                .env("PATH", &path)
+                // What a machine with the default policy resolves to
+                .env("PSExecutionPolicyPreference", "Restricted")
+                // Modules of the PowerShell 7 that CI runs cargo from do not load in 5.1
+                .env_remove("PSModulePath")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            project.join(marker).exists()
+        };
+
+        assert!(!run(
+            "blocked",
+            &["-NoExit", "-ExecutionPolicy", "RemoteSigned"]
+        ));
+        assert!(run("resumed", &["-NoExit"]));
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

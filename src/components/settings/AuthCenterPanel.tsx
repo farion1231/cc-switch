@@ -21,11 +21,6 @@ import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
   authScrollTarget?: AuthCenterTarget | null;
-  /**
-   * 页头没有「?」说明时（供应商表单里打开的全屏「授权中心」）在最上面写一行说明；
-   * 侧栏「授权中心」页的页头已经有了，就不再显示。
-   */
-  showIntro?: boolean;
 }
 
 /**
@@ -131,10 +126,7 @@ function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
  * 卡片的顺序和显示跟侧栏的应用设置走（见 `useOrderedAuthCards`）。
  * 侧栏的「授权中心」页和供应商表单里「管理账号」打开的全屏页共用。
  */
-export function AuthCenterPanel({
-  authScrollTarget,
-  showIntro = true,
-}: AuthCenterPanelProps) {
+export function AuthCenterPanel({ authScrollTarget }: AuthCenterPanelProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
@@ -219,11 +211,6 @@ export function AuthCenterPanel({
 
   return (
     <div ref={rootRef} className="flex flex-col gap-3">
-      {showIntro && (
-        <p className="m-0 max-w-[700px] text-caption text-fg-2">
-          {t("settings.authCenter.description")}
-        </p>
-      )}
       <div data-tour="auth-toggles" className="flex flex-col gap-3">
         <OpenBrowserToggle />
         <AutoQuotaToggle />

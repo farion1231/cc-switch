@@ -79,7 +79,7 @@ const EnvPanel: React.FC = () => {
       <p className="text-xs text-fg-2 mb-4">
         {t("openclaw.env.editorHint", {
           defaultValue:
-            "Edit the full env section as JSON. Nested objects such as env.vars and env.shellEnv are supported.",
+            "The env section of openclaw.json, as JSON. Nested objects such as env.vars and env.shellEnv work.",
         })}
       </p>
 

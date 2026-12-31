@@ -22,7 +22,7 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
   workbuddy: "WorkBuddy",
-  codebuddy: "CodeBuddy CLI",
+  codebuddy: "WorkBuddy Code",
   zcode: "ZCode",
   stepcode: "Step Code",
 };

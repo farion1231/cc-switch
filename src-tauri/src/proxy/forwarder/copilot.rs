@@ -316,11 +316,25 @@ impl RequestForwarder {
             .min(std::time::Duration::from_secs(15));
         let snapshot = if self.session_client_provided {
             self.copilot_auto_sessions
-                .get_or_resolve(&key, &access_token, &prompt, has_image, timeout)
+                .get_or_resolve(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    provider.proxy_url(),
+                )
                 .await
         } else {
             self.copilot_auto_sessions
-                .resolve_uncached(&key, &access_token, &prompt, has_image, timeout)
+                .resolve_uncached(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    provider.proxy_url(),
+                )
                 .await
         };
         if matches!(snapshot, Err(ProxyError::UpstreamError { status: 401, .. })) {

@@ -37,13 +37,16 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import {
   KNOWN_APP_TYPES,
+  normalizeModelCatalogSource,
   type AppTypeFilter,
   type UsageRangePreset,
   type UsageRangeSelection,
 } from "@/types/usage";
 import {
   usageKeys,
+  useModelPricing,
   useModelStats,
+  usePricingSyncConfig,
   useProviderStats,
   useRequestLogs,
   useSessionUsageLastSync,
@@ -63,6 +66,7 @@ import { RequestLogTable } from "./RequestLogTable";
 import { ProviderStatsTable } from "./ProviderStatsTable";
 import { ModelStatsTable } from "./ModelStatsTable";
 import { PricingConfigPanel } from "./PricingConfigPanel";
+import { PricingEditModal } from "./PricingEditModal";
 import { RequestDetailPanel } from "./RequestDetailPanel";
 import { UsageSettingsSheet } from "./UsageSettingsSheet";
 import { RequestLogColumnsMenu } from "./RequestLogColumnsMenu";
@@ -250,6 +254,52 @@ interface UsageDashboardProps {
   ) => Promise<boolean> | boolean | void;
 }
 
+function QuickAddPricingModal({
+  modelId,
+  onClose,
+}: {
+  modelId: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { data: pricing, isFetchedAfterMount, error } = useModelPricing();
+  const { data: syncState } = usePricingSyncConfig();
+  // 表单只在挂载时初始化，等本次读取完成，避免用旧缓存或全零覆盖已有单价。
+  if (!isFetchedAfterMount || !pricing || error) {
+    return (
+      <FullScreenPanel isOpen title={t("usage.addPricing")} onClose={onClose}>
+        {error ? (
+          t("usage.loadPricingError")
+        ) : (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        )}
+      </FullScreenPanel>
+    );
+  }
+  const existing = pricing.find(
+    (row) => row.modelId.toLowerCase() === modelId.toLowerCase(),
+  );
+  return (
+    <PricingEditModal
+      open
+      isNew={!existing}
+      model={
+        existing ?? {
+          modelId,
+          displayName: "",
+          inputCostPerMillion: "0",
+          outputCostPerMillion: "0",
+          cacheReadCostPerMillion: "0",
+          cacheCreationCostPerMillion: "0",
+        }
+      }
+      source={syncState && normalizeModelCatalogSource(syncState.config.source)}
+      importModelId={modelId}
+      onClose={onClose}
+    />
+  );
+}
+
 /**
  * 用量统计全局页：页头 → 范围栏 → 概览面板（指标条 + 趋势图 / 热力图）→ 明细面板（请求日志 / 供应商 / 模型）。
  */
@@ -313,6 +363,9 @@ export function UsageDashboard({
     normalizeRefreshInterval(savedRefreshIntervalMs),
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
+  const [quickAddPricingModelId, setQuickAddPricingModelId] = useState<
+    string | null
+  >(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
@@ -1018,8 +1071,17 @@ export function UsageDashboard({
 
       <RequestDetailPanel
         requestId={detailRequestId}
+        suspended={quickAddPricingModelId != null || pricingOpen}
         onClose={() => setDetailRequestId(null)}
+        onAddPricing={setQuickAddPricingModelId}
       />
+      {quickAddPricingModelId != null && (
+        <QuickAddPricingModal
+          key={quickAddPricingModelId}
+          modelId={quickAddPricingModelId}
+          onClose={() => setQuickAddPricingModelId(null)}
+        />
+      )}
       <UsageSettingsSheet
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

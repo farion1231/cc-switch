@@ -332,9 +332,12 @@ describe("WorkBuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText("provider.name"), {
       target: { value: "Mine" },
     });
-    fireEvent.change(screen.getByLabelText(/workbuddy.form.url/), {
-      target: { value: "https://api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: /workbuddy.form.url/ }),
+      {
+        target: { value: "https://api.example.com/v1/chat/completions" },
+      },
+    );
     await expectSaveBlocked(
       save,
       submit,
@@ -369,16 +372,22 @@ describe("WorkBuddyProviderForm", () => {
     );
     expect(document.querySelector("#workbuddy-api-format")).toBeNull();
     expect(screen.getByLabelText("API Key")).toHaveValue("local-test-key");
-    expect(screen.getByText("workbuddy.form.apiKeyHint")).toBeInTheDocument();
-    expect(screen.getByLabelText("workbuddy.form.url")).toHaveAttribute(
-      "aria-required",
-      "true",
+    expect(screen.getByLabelText("API Key")).toHaveAttribute(
+      "placeholder",
+      "codebuddy.apiKeyPlaceholder",
     );
-    expect(screen.getByLabelText("workbuddy.form.url")).toHaveAttribute(
+    expect(
+      screen.getByRole("textbox", { name: "workbuddy.form.url" }),
+    ).toHaveAttribute("aria-required", "true");
+    expect(
+      screen.getByRole("textbox", { name: "workbuddy.form.url" }),
+    ).toHaveAttribute(
       "placeholder",
       "https://api.example.com/v1/chat/completions",
     );
-    expect(screen.getByText("workbuddy.form.urlHint")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "workbuddy.form.url" }),
+    ).toHaveAccessibleDescription("workbuddy.form.urlHint");
   });
 
   it("keeps an existing api field untouched when saving", async () => {
@@ -535,9 +544,12 @@ describe("WorkBuddyProviderForm", () => {
     fireEvent.change(screen.getByLabelText("provider.name"), {
       target: { value: "Mine" },
     });
-    fireEvent.change(screen.getByLabelText("workbuddy.form.url"), {
-      target: { value: "api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "workbuddy.form.url" }),
+      {
+        target: { value: "api.example.com/v1/chat/completions" },
+      },
+    );
     fireEvent.click(screen.getByRole("button", { name: /opencode.addModel/ }));
     fireEvent.change(screen.getByLabelText("opencode.modelId"), {
       target: { value: "m" },
@@ -550,9 +562,12 @@ describe("WorkBuddyProviderForm", () => {
       "providerForm.validation.urlInvalid",
     );
 
-    fireEvent.change(screen.getByLabelText("workbuddy.form.url"), {
-      target: { value: "https://api.example.com/v1/chat/completions" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "workbuddy.form.url" }),
+      {
+        target: { value: "https://api.example.com/v1/chat/completions" },
+      },
+    );
     expect(
       screen.queryByText("providerForm.validation.urlInvalid"),
     ).not.toBeInTheDocument();

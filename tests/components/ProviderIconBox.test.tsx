@@ -41,6 +41,19 @@ describe("ProviderIconBox", () => {
     );
   });
 
+  it("keeps the Kimi K in the text color and its dot blue, ignoring a saved brand color", () => {
+    const { container } = render(
+      <ProviderIconBox icon="kimi" name="Kimi" color="#6366F1" />,
+    );
+    const icon = container.querySelector('[title="Kimi"]') as HTMLElement;
+    const fills = [...icon.querySelectorAll("path")].map((path) =>
+      path.getAttribute("fill"),
+    );
+
+    expect(icon.style.color).toBe("");
+    expect(fills.sort()).toEqual(["#1783FF", "currentColor"]);
+  });
+
   it("only marks icons that exist in the icon index", () => {
     const tiles = Object.keys(iconMetadata).filter(isTileIcon);
 

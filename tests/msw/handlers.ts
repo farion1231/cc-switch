@@ -488,6 +488,8 @@ export const handlers = [
     success(true),
   ),
 
+  // 默认未配置全局代理：供应商代理字段可编辑
+  http.post(`${TAURI_ENDPOINT}/get_global_proxy_url`, () => success(null)),
   // Proxy status (for SettingsPage / ProxyPanel hooks)
   http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
     success({
@@ -721,8 +723,23 @@ export const handlers = [
   // Read on mount by settings, provider and account components. Values are what
   // a fresh install with nothing signed in or configured returns.
   http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
-    success({ enabled: false, filterToolResults: false }),
+    success({
+      enabled: false,
+      filterToolResults: false,
+      customRules: [],
+      builtinOverrides: {},
+    }),
   ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_builtin_rules`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_privacy_filter`, async ({ request }) => {
+    const { sampleText = "" } = await withJson<{ sampleText?: string }>(
+      request,
+    );
+    return success({ redacted: sampleText, count: 0, errors: [] });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
     success(false),
   ),

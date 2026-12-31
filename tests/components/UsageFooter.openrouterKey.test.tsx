@@ -13,7 +13,7 @@ import ko from "@/i18n/locales/ko.json";
 import tr from "@/i18n/locales/tr.json";
 import UsageFooter from "@/components/UsageFooter";
 import type { UsageData } from "@/types";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 type SupportedLang = "en" | "de" | "ru" | "zh" | "zh-TW" | "ja" | "ko" | "tr";
@@ -112,7 +112,7 @@ async function renderFooter(
   const queryClient = createTestQueryClient();
   queryClient.setQueryDefaults(["settings"], { staleTime: Infinity });
   queryClient.setQueryData(["settings"], { quotaDisplay });
-  queryClient.setQueryData(usageKeys.script(providerId, "codex"), {
+  queryClient.setQueryData(providerUsageKeys.script(providerId, "codex"), {
     success: true,
     data,
   });

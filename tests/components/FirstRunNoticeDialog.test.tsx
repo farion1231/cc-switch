@@ -90,6 +90,15 @@ describe("FirstRunNoticeDialog", () => {
       .mockResolvedValue({ changed: true, exitedRouteMode: false });
     mocks.setFeatureEnabled.mockReset().mockResolvedValue(true);
     mocks.getAppsInUse.mockReset().mockResolvedValue([]);
+    // 检测已经有结果：全新安装跳过教程要等它
+    localStorage.setItem(
+      "cc-switch-cache:installed-apps",
+      JSON.stringify(Object.fromEntries(APP_IDS.map((id) => [id, false]))),
+    );
+  });
+
+  afterEach(() => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
   });
 
   it("walks through the tour and records it once finished", async () => {
@@ -1165,6 +1174,7 @@ describe("FirstRunNoticeDialog initial setup", () => {
     mocks.settings = { onboardingTourSeen: true };
     mocks.completeInitialSetup.mockResolvedValue(false);
     await goToAppChoices();
+    expect(screen.getByText("tutorial.setup.appsCallout")).toBeInTheDocument();
     fireEvent.click(app(/^Codex/));
     click("tutorial.skip");
     await finished();
@@ -1264,12 +1274,11 @@ describe("FirstRunNoticeDialog initial setup", () => {
     await goToFeatureChoices();
     screen.getByText("tutorial.setup.providersOnlyLeaves");
     goToModeChoices();
-    // 路由、聚合两行都写着，勾不勾都不变：卡片高度不能跟着点击变
-    const notes = () =>
-      screen.queryAllByText("settings.features.willLeaveRoute");
-    expect(notes()).toHaveLength(2);
+    // 路由、聚合共用面板下面的一句，勾不勾都不变：卡片高度不能跟着点击变
+    const notes = () => screen.queryAllByText("tutorial.setup.modesLeaveRoute");
+    expect(notes()).toHaveLength(1);
     fireEvent.click(routing());
-    expect(notes()).toHaveLength(2);
+    expect(notes()).toHaveLength(1);
   });
 
   it("requires at least one app", async () => {
@@ -1302,12 +1311,58 @@ describe("FirstRunNoticeDialog initial setup", () => {
     ).toBeDisabled();
   });
 
-  it("turns everything on when skipped before the apps are chosen", async () => {
+  it("turns on only the detected apps when a fresh install skips before choosing", async () => {
     await goToAppChoices();
+    expect(
+      screen.getByText("tutorial.setup.appsCalloutNewInstall"),
+    ).toBeInTheDocument();
+    // 这一步还没往下走，刚取消的不算
     fireEvent.click(app(/^Codex/));
     click("tutorial.skip");
     await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude", "codex"], []],
+    ]);
+  });
+
+  it("turns on only the detected apps when a fresh install skips on the first step", async () => {
+    render(withClient(<FirstRunNoticeDialog />));
+    click("tutorial.skip");
+    await finished();
+    expect(mocks.completeInitialSetup.mock.calls).toEqual([
+      [["claude", "codex"], []],
+    ]);
+  });
+
+  it("turns everything on when a fresh install skips and nothing was detected", async () => {
+    localStorage.setItem(
+      "cc-switch-cache:installed-apps",
+      JSON.stringify(Object.fromEntries(APP_IDS.map((id) => [id, false]))),
+    );
+    render(withClient(<FirstRunNoticeDialog />));
+    click("tutorial.skip");
+    await finished();
     expect(mocks.completeInitialSetup.mock.calls).toEqual([[[...APP_IDS], []]]);
+  });
+
+  it("waits for detection before saving a skipped fresh install", async () => {
+    // 检测一直没结果：等够 8 秒，没探到的都当没装，等于一个都没检测到
+    localStorage.removeItem("cc-switch-cache:installed-apps");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(withClient(<FirstRunNoticeDialog />));
+      click("tutorial.skip");
+      await act(() => vi.advanceTimersByTimeAsync(7000));
+      expect(mocks.completeInitialSetup).not.toHaveBeenCalled();
+      expect(mocks.save).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      await finished();
+      expect(mocks.completeInitialSetup.mock.calls).toEqual([
+        [[...APP_IDS], []],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the chosen apps when skipped on the features step", async () => {

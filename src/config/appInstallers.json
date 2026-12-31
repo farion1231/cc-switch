@@ -124,7 +124,7 @@
   "grok": {
     "curl": {
       "platforms": ["macos", "linux"],
-      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://x.ai/cli/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://x.ai/cli/unified/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
     },
     "npm": {
       "platforms": ["macos", "linux", "windows"],
@@ -144,7 +144,7 @@
     },
     "powershell": {
       "platforms": ["windows"],
-      "command": "irm https://x.ai/cli/install.ps1 | iex"
+      "command": "irm https://grok.com/product/build/install.ps1 | iex"
     }
   },
   "opencode": {
