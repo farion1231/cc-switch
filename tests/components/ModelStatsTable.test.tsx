@@ -1,10 +1,11 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelStatsTable } from "@/components/usage/ModelStatsTable";
 import type { ModelStats } from "@/types/usage";
 
 const useModelStatsMock = vi.hoisted(() => vi.fn());
+const useProviderStatsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -15,6 +16,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/lib/query/usage", () => ({
   useModelStats: (...args: unknown[]) => useModelStatsMock(...args),
+  useProviderStats: (...args: unknown[]) => useProviderStatsMock(...args),
 }));
 
 const stat = (overrides: Partial<ModelStats>): ModelStats => ({
@@ -43,6 +45,95 @@ const renderTable = () =>
   render(<ModelStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />);
 
 describe("ModelStatsTable", () => {
+  beforeEach(() => {
+    useProviderStatsMock.mockReset();
+  });
+
+  it("loads providers only for the expanded model and keeps the model total", () => {
+    const range = { preset: "7d" } as const;
+    useModelStatsMock.mockReturnValue({
+      data: [
+        stat({
+          model: "shared",
+          requestCount: 5,
+          totalCost: "3",
+          totalTokens: 2000,
+        }),
+      ],
+    });
+    useProviderStatsMock.mockReturnValue({
+      data: [
+        {
+          ...stat({ requestCount: 2 }),
+          providerId: "a",
+          providerName: "Alpha",
+          appType: "codex",
+        },
+        {
+          ...stat({ requestCount: 3, totalCost: "2" }),
+          providerId: "b",
+          providerName: "Beta",
+          appType: "codex",
+        },
+      ],
+    });
+    render(
+      <ModelStatsTable
+        range={range}
+        appType="codex"
+        refreshIntervalMs={15000}
+      />,
+    );
+    expect(useProviderStatsMock).not.toHaveBeenCalled();
+    const toggle = screen.getByRole("button", { name: /shared/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(useProviderStatsMock).toHaveBeenCalledWith(
+      range,
+      { appType: "codex", model: "shared" },
+      { refetchInterval: 15000 },
+    );
+    const [, total, beta, alpha] = screen.getAllByRole("row");
+    expect(total).toHaveTextContent("shared");
+    expect(within(total).getByText("5")).toBeInTheDocument();
+    expect(beta).toHaveTextContent("Beta");
+    expect(within(beta).getByText("$2.00")).toBeInTheDocument();
+    expect(alpha).toHaveTextContent("Alpha");
+    expect(within(alpha).getByText("2")).toBeInTheDocument();
+    fireEvent.click(sortButton("usage.requests"));
+    expect(screen.getAllByRole("row")[2]).toHaveTextContent("Alpha");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+  });
+
+  it("does not show the previous scope's providers while filters change", () => {
+    useModelStatsMock.mockReturnValue({ data: [stat({ model: "shared" })] });
+    const data = [
+      { ...stat({}), providerId: "a", providerName: "Alpha", appType: "codex" },
+    ];
+    useProviderStatsMock.mockReturnValue({ data });
+    const { rerender } = renderTable();
+    fireEvent.click(screen.getByRole("button", { name: /shared/ }));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+
+    useProviderStatsMock.mockReturnValue({ data, isPlaceholderData: true });
+    rerender(
+      <ModelStatsTable
+        range={{ preset: "7d" }}
+        providerName="Beta"
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(useProviderStatsMock).toHaveBeenLastCalledWith(
+      { preset: "7d" },
+      { providerName: "Beta", model: "shared" },
+      { refetchInterval: false },
+    );
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.getByText("common.loading")).toBeInTheDocument();
+  });
+
   it("sorts by requests, most first, by default", () => {
     useModelStatsMock.mockReturnValue({
       isLoading: false,
