@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}} sem quadrado vazio",
-              "detail": "Uma sequência de {{value}}, e os agentes sem folga."
+              "detail": "Uma sequência de {{value}}. A CLT não cobre os agentes e, pelo visto, nem você."
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "{{value}} modelos em rodízio",
-              "detail": "Cada um passou de 10 milhões de tokens. A reunião de escolha durou o ano todo."
+              "detail": "Cada um passou de 10 milhões de tokens. Indecisão também é um jeito de trabalhar."
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "Turno da noite: {{value}}",
-              "detail": "{{value}} dos tokens queimados entre 0h e 5h. Os agentes fazem plantão noturno?"
+              "detail": "{{value}} dos tokens queimados entre 0h e 5h. Dormir é para quem não tem prazo, né?"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "Turno da manhã: {{value}}",
-              "detail": "{{value}} dos tokens entre 5h e 9h. Os agentes acordam antes do despertador."
+              "detail": "{{value}} dos tokens entre 5h e 9h. Acordou cedo ou nem chegou a dormir?"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "Plantão de fim de semana: {{value}}",
-              "detail": "{{value}} dos tokens aos sábados e domingos. Os agentes nunca ouviram falar em folga."
+              "detail": "{{value}} dos tokens aos sábados e domingos. O que é fim de semana, e ele roda testes?"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}, tudo queimado",
-              "detail": "{{value}} queimados em um ano. Os modelos vão pedir hora extra."
+              "detail": "{{value}} queimados em um ano. A festa de fim de ano de algum fornecedor de modelos saiu do seu bolso."
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "{{value}} commits",
-              "detail": "{{value}} commits no Git. O histórico atualiza mais que qualquer rede social, não é?"
+              "detail": "{{value}} commits no Git. Quantos dizem só \"fix\"?"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "{{value}} acionamentos de subagentes",
-              "detail": "{{value}} acionamentos de subagentes. Já é uma pequena equipe, não é?"
+              "detail": "{{value}} acionamentos de subagentes. Então você virou o gestor que não programa mais?"
             }
           },
           "daysLogged": {

@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}}、カレンダーに空きなし",
-              "detail": "{{value}}連続の稼働で、Agent は代休も取れませんでした。"
+              "detail": "{{value}}連続の稼働。労働基準法は Agent にも、あなたにも届いていないようです。"
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "{{value}}のモデルが交代制",
-              "detail": "どれも 1000 万 Token 超え。モデル選定会議が 1 年続いたようです。"
+              "detail": "どれも 1000 万 Token 超え。優柔不断もひとつのワークフローです。"
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "夜勤が {{value}}",
-              "detail": "0〜5 時に Token の {{value}} を消費。Agent は夜勤契約でしたか？"
+              "detail": "0〜5 時に Token の {{value}} を消費。睡眠は締め切りのない人のものですか？"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "早番が {{value}}",
-              "detail": "5〜9 時に Token の {{value}} を消費。Agent は目覚ましより早起きです。"
+              "detail": "5〜9 時に Token の {{value}} を消費。早起きですか、それとも寝ていないだけ？"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "週末出勤が {{value}}",
-              "detail": "土日に Token の {{value}} を消費。Agent は週休二日を知りません。"
+              "detail": "土日に Token の {{value}} を消費。週末って何ですか、テストは通りますか？"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}、惜しみなく消費",
-              "detail": "年間 {{value}} を消費。モデルのほうが残業を申請しそうです。"
+              "detail": "年間 {{value}} を消費。モデル各社の忘年会はあなたのおごりです。"
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "コミット {{value}}",
-              "detail": "Git コミット {{value}}。SNS より更新が頻繁では？"
+              "detail": "Git コミット {{value}}。そのうち「fix」だけのものは何件？"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "サブエージェント出動 {{value}}",
-              "detail": "サブエージェント出動 {{value}}。もう小さなチームでは？"
+              "detail": "サブエージェント出動 {{value}}。もうコードを書かない管理職ですね？"
             }
           },
           "daysLogged": {

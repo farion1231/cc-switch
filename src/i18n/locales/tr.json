@@ -2883,7 +2883,7 @@
             },
             "roast": {
               "headline": "{{value}}, takvimde boşluk yok",
-              "detail": "{{value}} süren seri; agent'lara izin çıkmadı."
+              "detail": "{{value}} süren seri. İş kanunu agent'ları kapsamıyor, görünüşe göre seni de."
             }
           },
           "steadyCommands": {
@@ -2903,7 +2903,7 @@
             },
             "roast": {
               "headline": "Nöbette {{value}} model",
-              "detail": "Her biri 10 milyon token'ı aştı; model seçimi toplantısı yıl boyu sürdü."
+              "detail": "Her biri 10 milyon token'ı aştı; kararsızlık da bir çalışma biçimi."
             }
           },
           "manyTools": {
@@ -2923,7 +2923,7 @@
             },
             "roast": {
               "headline": "Gece vardiyası: {{value}}",
-              "detail": "Token'ların {{value}} kadarı 0–5 arasında yandı. Agent'lar gece vardiyasında mı?"
+              "detail": "Token'ların {{value}} kadarı 0–5 arasında yandı. Uyku, teslim tarihi olmayanlar için galiba?"
             }
           },
           "earlyBird": {
@@ -2933,7 +2933,7 @@
             },
             "roast": {
               "headline": "Sabah vardiyası: {{value}}",
-              "detail": "Token'ların {{value}} kadarı 5–9 arasında. Agent'lar alarmdan önce uyanıyor."
+              "detail": "Token'ların {{value}} kadarı 5–9 arasında. Erken mi kalktın, hiç mi uyumadın?"
             }
           },
           "weekendWorker": {
@@ -2943,7 +2943,7 @@
             },
             "roast": {
               "headline": "Hafta sonu mesaisi: {{value}}",
-              "detail": "Token'ların {{value}} kadarı cumartesi ve pazar. Agent'lar hafta sonunu hiç duymamış."
+              "detail": "Token'ların {{value}} kadarı cumartesi ve pazar. Hafta sonu nedir, test çalıştırır mı?"
             }
           },
           "tokenScale": {
@@ -2953,7 +2953,7 @@
             },
             "roast": {
               "headline": "{{value}}, hepsi yandı",
-              "detail": "Bir yılda {{value}} yandı. Modeller fazla mesai isteyecek."
+              "detail": "Bir yılda {{value}} yandı. Bir model şirketinin yılbaşı partisi senden."
             }
           },
           "manyDays": {
@@ -2983,7 +2983,7 @@
             },
             "roast": {
               "headline": "{{value}} commit",
-              "detail": "{{value}} Git commit. Kayıtlar sosyal medyadan daha sık güncelleniyor, değil mi?"
+              "detail": "{{value}} Git commit. Kaçında sadece \"fix\" yazıyor?"
             }
           },
           "manySubagents": {
@@ -2993,7 +2993,7 @@
             },
             "roast": {
               "headline": "{{value}} alt agent görevi",
-              "detail": "{{value}} alt agent görevi. Burası artık küçük bir ekip, değil mi?"
+              "detail": "{{value}} alt agent görevi. Artık kod yazmayan yönetici sen misin?"
             }
           },
           "daysLogged": {

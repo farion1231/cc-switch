@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}}，日曆沒留空格",
-              "detail": "連著 {{value}}開工，Agent 連補休都沒排上。"
+              "detail": "連著 {{value}}開工，勞基法管不到 Agent，好像也沒管到你。"
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "{{value}}模型輪著上",
-              "detail": "每個都用到千萬 Token 以上，選型會開了一整年。"
+              "detail": "每個都用到千萬 Token 以上，選擇困難也算一種工作方式。"
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "夜班占了 {{value}}",
-              "detail": "凌晨 0–5 點燒掉 {{value}} 的 Token，合著 Agent 上的是夜班？"
+              "detail": "凌晨 0–5 點燒掉 {{value}} 的 Token，頭髮和 Token 是一起掉的吧？"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "早班占了 {{value}}",
-              "detail": "5–9 點就用掉 {{value}} 的 Token，Agent 比鬧鐘先醒。"
+              "detail": "5–9 點就用掉 {{value}} 的 Token，是起得早，還是根本沒睡？"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "週末占了 {{value}}",
-              "detail": "週六、週日用掉 {{value}} 的 Token，Agent 沒聽說過週休二日。"
+              "detail": "週六、週日用掉 {{value}} 的 Token，週休二日是什麼，能跑測試嗎？"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}，說燒就燒",
-              "detail": "全年燒掉 {{value}}，模型見了你都得加班。"
+              "detail": "全年燒掉 {{value}}，模型廠商的尾牙，有你一份功勞。"
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "提交了 {{value}}",
-              "detail": "Git 提交 {{value}}，提交記錄比社群動態更新得還勤吧？"
+              "detail": "Git 提交 {{value}}，其中有多少條寫的是 fix？"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "子 Agent 出動 {{value}}",
-              "detail": "子 Agent 出動 {{value}}，你這邊已經是個小團隊了吧？"
+              "detail": "子 Agent 出動 {{value}}，你已經當上不寫程式的主管了吧？"
             }
           },
           "daysLogged": {

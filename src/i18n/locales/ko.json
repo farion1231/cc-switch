@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}}, 달력에 빈칸 없음",
-              "detail": "{{value}} 연속 가동이라 Agent는 대체 휴무도 못 썼습니다."
+              "detail": "{{value}} 연속 가동, 근로기준법은 Agent에게도 당신에게도 닿지 않았네요."
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "모델 {{value}} 교대 근무",
-              "detail": "모두 1000만 Token 이상, 모델 선정 회의가 1년 내내 열린 셈입니다."
+              "detail": "모두 1000만 Token 이상, 결정 장애도 일하는 방식이긴 합니다."
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "야간 근무 {{value}}",
-              "detail": "0~5시에 Token의 {{value}}를 태웠네요. Agent가 야간조였나요?"
+              "detail": "0~5시에 Token의 {{value}}를 태웠네요. 잠은 마감 없는 사람들이나 자는 거죠?"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "아침 근무 {{value}}",
-              "detail": "5~9시에 Token의 {{value}}를 썼습니다. Agent가 알람보다 먼저 깹니다."
+              "detail": "5~9시에 Token의 {{value}}를 썼습니다. 일찍 일어난 건가요, 아예 안 잔 건가요?"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "주말 근무 {{value}}",
-              "detail": "토·일요일에 Token의 {{value}}를 썼습니다. Agent는 주말을 모릅니다."
+              "detail": "토·일요일에 Token의 {{value}}를 썼습니다. 주말이 뭔가요, 테스트는 돌아가나요?"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}, 아낌없이 소비",
-              "detail": "1년에 {{value}}을 태웠습니다. 모델이 야근 수당을 청구할 판입니다."
+              "detail": "1년에 {{value}}을 태웠습니다. 모델 회사 송년회는 당신 덕분입니다."
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "커밋 {{value}}",
-              "detail": "Git 커밋 {{value}}, SNS보다 자주 올라오죠?"
+              "detail": "Git 커밋 {{value}}, 그중 'fix'라고만 쓴 건 몇 개죠?"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "서브에이전트 출동 {{value}}",
-              "detail": "서브에이전트 출동 {{value}}, 이제 작은 팀이죠?"
+              "detail": "서브에이전트 출동 {{value}}, 이제 코드는 안 짜는 관리자가 되셨죠?"
             }
           },
           "daysLogged": {

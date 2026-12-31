@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}} ohne leeres Kästchen",
-              "detail": "Eine Serie von {{value}}, und die Agents hatten nie frei."
+              "detail": "Eine Serie von {{value}}. Das Arbeitszeitgesetz gilt nicht für Agents, und für dich offenbar auch nicht."
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "{{value}} Modelle im Wechsel",
-              "detail": "Jedes über 10 Mio. Token. Die Modellauswahl tagte das ganze Jahr."
+              "detail": "Jedes über 10 Mio. Token. Unentschlossenheit ist auch ein Workflow."
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "Nachtschicht: {{value}}",
-              "detail": "{{value}} der Token zwischen 0 und 5 Uhr verbrannt. Haben die Agents Nachtdienst?"
+              "detail": "{{value}} der Token zwischen 0 und 5 Uhr verbrannt. Schlaf ist wohl etwas für Leute ohne Deadline?"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "Frühschicht: {{value}}",
-              "detail": "{{value}} der Token zwischen 5 und 9 Uhr. Die Agents sind vor dem Wecker wach."
+              "detail": "{{value}} der Token zwischen 5 und 9 Uhr. Früh aufgestanden oder gar nicht erst geschlafen?"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "Wochenendschicht: {{value}}",
-              "detail": "{{value}} der Token am Samstag und Sonntag. Von Wochenende haben die Agents nie gehört."
+              "detail": "{{value}} der Token am Samstag und Sonntag. Was ist ein Wochenende, und kann es Tests ausführen?"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}, einfach verheizt",
-              "detail": "{{value}} in einem Jahr verbrannt. Die Modelle beantragen Überstunden."
+              "detail": "{{value}} in einem Jahr verbrannt. Die Weihnachtsfeier eines Modellanbieters geht auf dich."
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "{{value}} Commits",
-              "detail": "{{value}} Git-Commits. Wird das Log öfter aktualisiert als dein Social-Feed?"
+              "detail": "{{value}} Git-Commits. Wie viele davon heißen einfach „fix“?"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "{{value}} Subagent-Einsätze",
-              "detail": "{{value}} Subagent-Einsätze. Das ist inzwischen ein kleines Team, oder?"
+              "detail": "{{value}} Subagent-Einsätze. Du bist also die Führungskraft, die nicht mehr selbst programmiert?"
             }
           },
           "daysLogged": {

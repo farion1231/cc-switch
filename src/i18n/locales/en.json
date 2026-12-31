@@ -2950,7 +2950,7 @@
             },
             "roast": {
               "headline": "{{value}}, not one blank square",
-              "detail": "A run of {{value}}, and the agents never got a day off."
+              "detail": "A run of {{value}}. Labor law does not cover agents, and apparently not you either."
             }
           },
           "steadyCommands": {
@@ -2970,7 +2970,7 @@
             },
             "roast": {
               "headline": "{{value}} models in rotation",
-              "detail": "Each passed 10M tokens. The model selection meeting ran all year."
+              "detail": "Each passed 10M tokens. Indecision is a workflow too."
             }
           },
           "manyTools": {
@@ -2990,7 +2990,7 @@
             },
             "roast": {
               "headline": "Night shift: {{value}}",
-              "detail": "{{value}} of tokens burned between 0:00 and 5:00. Did the agents sign up for nights?"
+              "detail": "{{value}} of tokens burned between 0:00 and 5:00. Sleep is for people without deadlines, right?"
             }
           },
           "earlyBird": {
@@ -3000,7 +3000,7 @@
             },
             "roast": {
               "headline": "Early shift: {{value}}",
-              "detail": "{{value}} of tokens between 5:00 and 9:00. The agents are up before the alarm."
+              "detail": "{{value}} of tokens between 5:00 and 9:00. Up early, or never went to bed?"
             }
           },
           "weekendWorker": {
@@ -3010,7 +3010,7 @@
             },
             "roast": {
               "headline": "Weekend shift: {{value}}",
-              "detail": "{{value}} of tokens on Saturdays and Sundays. The agents have never heard of a weekend."
+              "detail": "{{value}} of tokens on Saturdays and Sundays. What is a weekend, and can it run tests?"
             }
           },
           "tokenScale": {
@@ -3020,7 +3020,7 @@
             },
             "roast": {
               "headline": "{{value}}, up in smoke",
-              "detail": "{{value}} burned in a year. The models are filing for overtime."
+              "detail": "{{value}} burned in a year. Some model vendor's holiday party is on you."
             }
           },
           "manyDays": {
@@ -3050,7 +3050,7 @@
             },
             "roast": {
               "headline": "{{value}} commits",
-              "detail": "{{value}} Git commits. Does the log update more often than your social feed?"
+              "detail": "{{value}} Git commits. How many of them just say \"fix\"?"
             }
           },
           "manySubagents": {
@@ -3060,7 +3060,7 @@
             },
             "roast": {
               "headline": "{{value}} subagent runs",
-              "detail": "{{value}} subagent runs. That is a small team by now, isn't it?"
+              "detail": "{{value}} subagent runs. So you are the manager who no longer writes code?"
             }
           },
           "daysLogged": {
