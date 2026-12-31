@@ -17,6 +17,8 @@ const PERSONA_KEY = "usage.annualReport.persona";
 /** 设计稿的行数 */
 const MAX_DOS = 3;
 const MAX_DONTS = 2;
+/** 大标题只连前两句，海报同样；说明把每一句都写上 */
+export const PERSONA_HEADLINE_CLAUSES = 2;
 /** 徽章到这一档（银）才拿来下结论 */
 const CLAUSE_MIN_TIER = 2;
 
@@ -27,7 +29,7 @@ interface ClauseRule {
   unit: AnnualValueUnit;
 }
 
-/** 习惯一句、节奏一句，各取档位最高的；同档按这里的顺序 */
+/** 习惯、节奏、规模、手艺各一句，各取档位最高的；同档按这里的顺序 */
 const HABIT_RULES: readonly ClauseRule[] = [
   {
     id: "cacheSaver",
@@ -79,6 +81,42 @@ const RHYTHM_RULES: readonly ClauseRule[] = [
     badge: "weekend_warrior",
     metric: "weekendShare",
     unit: "ratio",
+  },
+];
+
+const SCALE_RULES: readonly ClauseRule[] = [
+  {
+    id: "tokenScale",
+    badge: "token_whale",
+    metric: "totalTokens",
+    unit: "tokens",
+  },
+  {
+    id: "manyDays",
+    badge: "active_days",
+    metric: "activeDays",
+    unit: "days",
+  },
+];
+
+const CRAFT_RULES: readonly ClauseRule[] = [
+  {
+    id: "manyCommands",
+    badge: "terminal_ninja",
+    metric: "commands",
+    unit: "count",
+  },
+  {
+    id: "manyCommits",
+    badge: "commit_crafter",
+    metric: "commits",
+    unit: "count",
+  },
+  {
+    id: "manySubagents",
+    badge: "hive_mind",
+    metric: "subagents",
+    unit: "count",
   },
 ];
 
@@ -243,6 +281,8 @@ export function buildAnnualPersona(
   const picked = [
     ...pickClause(HABIT_RULES, facts, badges),
     ...pickClause(RHYTHM_RULES, facts, badges),
+    ...pickClause(SCALE_RULES, facts, badges),
+    ...pickClause(CRAFT_RULES, facts, badges),
   ];
   if (picked.length === 0) {
     picked.push({

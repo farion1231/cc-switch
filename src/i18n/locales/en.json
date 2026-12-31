@@ -2936,7 +2936,7 @@
           "cacheSaver": {
             "neutral": {
               "headline": "The cache does the heavy lifting",
-              "detail": "{{value}} of input came from cache, so context is well reused."
+              "detail": "{{value}} of input came from cache, so repeated context cost far less."
             },
             "roast": {
               "headline": "{{value}} straight from cache",
@@ -2946,7 +2946,7 @@
           "longStreak": {
             "neutral": {
               "headline": "{{value}} without a break",
-              "detail": "The longest streak lasted {{value}}, a steady rhythm."
+              "detail": "The longest streak lasted {{value}}. It has become part of the day."
             },
             "roast": {
               "headline": "{{value}}, not one blank square",
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Commands run reliably",
-              "detail": "{{value}} of commands with a known result succeeded."
+              "detail": "{{value}} of terminal commands with a known result succeeded. Getting it right the first time is the norm."
             },
             "roast": {
               "headline": "{{value}} command success",
@@ -2966,7 +2966,7 @@
           "manyModels": {
             "neutral": {
               "headline": "A model for every job",
-              "detail": "Models with over 10M tokens each: {{value}}."
+              "detail": "{{value}} models passed 10M tokens each. Different jobs go to different models."
             },
             "roast": {
               "headline": "{{value}} models in rotation",
@@ -2976,7 +2976,7 @@
           "manyTools": {
             "neutral": {
               "headline": "At home in many tools",
-              "detail": "Tools with at least 20 requests: {{value}}."
+              "detail": "{{value}} coding tools saw at least 20 requests each. You pick whichever fits the job."
             },
             "roast": {
               "headline": "{{value}} tools on shift",
@@ -2986,7 +2986,7 @@
           "nightShift": {
             "neutral": {
               "headline": "Nights are prime time",
-              "detail": "{{value}} of tokens went into 0:00–5:00."
+              "detail": "{{value}} of tokens went into 0:00–5:00, when it is quiet enough to focus."
             },
             "roast": {
               "headline": "Night shift: {{value}}",
@@ -2996,7 +2996,7 @@
           "earlyBird": {
             "neutral": {
               "headline": "Mornings start early",
-              "detail": "{{value}} of tokens went into 5:00–9:00."
+              "detail": "{{value}} of tokens went into 5:00–9:00. A round is done before others log on."
             },
             "roast": {
               "headline": "Early shift: {{value}}",
@@ -3006,17 +3006,67 @@
           "weekendWorker": {
             "neutral": {
               "headline": "Weekends count too",
-              "detail": "{{value}} of tokens went into Saturdays and Sundays."
+              "detail": "{{value}} of tokens went into Saturdays and Sundays. The weekends were busy too."
             },
             "roast": {
               "headline": "Weekend shift: {{value}}",
               "detail": "{{value}} of tokens on Saturdays and Sundays. The agents have never heard of a weekend."
             }
           },
+          "tokenScale": {
+            "neutral": {
+              "headline": "{{value}} in a year",
+              "detail": "{{value}} went through in the year. That is heavy use."
+            },
+            "roast": {
+              "headline": "{{value}}, up in smoke",
+              "detail": "{{value}} burned in a year. The models are filing for overtime."
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}} of the year in use",
+              "detail": "In use for {{value}} of the year. It is an everyday tool by now."
+            },
+            "roast": {
+              "headline": "Clocked in for {{value}}",
+              "detail": "{{value}} of showing up. That beats any gym membership."
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "The terminal runs on AI",
+              "detail": "AI ran {{value}} terminal commands for you. Typing them is mostly off your plate."
+            },
+            "roast": {
+              "headline": "{{value}} commands, none typed by hand",
+              "detail": "AI ran {{value}} terminal commands. Your Enter key is nearly out of a job."
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "Commits come often",
+              "detail": "{{value}} Git commits, each step on record."
+            },
+            "roast": {
+              "headline": "{{value}} commits",
+              "detail": "{{value}} Git commits. The log updates more often than any social feed."
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "Good at delegating",
+              "detail": "Subagents were dispatched {{value}} times. Whatever could run in parallel did."
+            },
+            "roast": {
+              "headline": "{{value}} subagent runs",
+              "detail": "{{value}} subagent runs. That is a small team by now."
+            }
+          },
           "daysLogged": {
             "neutral": {
               "headline": "{{value}} on record this year",
-              "detail": "Total time with recorded usage: {{value}}."
+              "detail": "Total time with recorded usage: {{value}}. Every day counts."
             },
             "roast": {
               "headline": "{{value}} of screen time",

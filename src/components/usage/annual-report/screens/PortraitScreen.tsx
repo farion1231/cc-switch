@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { PERSONA_HEADLINE_CLAUSES } from "../annualPersona";
 import type {
   AnnualAdvice,
   AnnualReportData,
@@ -11,6 +12,8 @@ import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualMetrics } from "./shared/useAnnualMetrics";
 
 const TONES: AnnualTone[] = ["neutral", "roast"];
+/** 等级那一块至少留这么高，不够就少写一句说明 */
+const MIN_LEVEL_HEIGHT = 96;
 
 interface AdviceSectionProps {
   label: string;
@@ -64,7 +67,7 @@ interface PortraitScreenProps {
 }
 
 export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { copyText, metricText } = useAnnualMetrics();
   const [tone, setTone] = useState<AnnualTone>("neutral");
   const { clauses, evidence, dos, donts } = report.persona;
@@ -74,14 +77,51 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
   const leftColumn =
     hasAdvice && "pr-[564px] group-data-[density=compact]/report:pr-[456px]";
 
-  const join = (kind: "headline" | "detail") => {
-    const [first, second] = clauses.map((clause) =>
-      copyText(clause[kind][tone]),
+  const headlines = clauses
+    .slice(0, PERSONA_HEADLINE_CLAUSES)
+    .map((clause) => copyText(clause.headline[tone]));
+  const headline =
+    headlines.length > 1
+      ? t("usage.annualReport.portrait.headlineJoin", {
+          first: headlines[0],
+          second: headlines[1],
+        })
+      : headlines[0];
+  // 说明把每一句都接上；放不下时从后面一句一句地去掉，标题用到的两句留着
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(clauses.length);
+  // 窗口大小一变就从全部句子重新量起
+  const [measure, setMeasure] = useState(0);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setMeasure((n) => n + 1));
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    setShown(clauses.length);
+  }, [clauses.length, tone, i18n.language, measure]);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || shown <= PERSONA_HEADLINE_CLAUSES) return;
+    // 等级大字用的是剩下的高度：压得太矮就少写一句。jsdom 里量不出高度，不减
+    const level = body.lastElementChild;
+    if (!level || body.clientHeight === 0) return;
+    if (level.getBoundingClientRect().height < MIN_LEVEL_HEIGHT) {
+      setShown(shown - 1);
+    }
+  }, [shown, tone, i18n.language, measure]);
+  const detail = clauses
+    .slice(0, shown)
+    .map((clause) => copyText(clause.detail[tone]))
+    .reduce((first, second) =>
+      t("usage.annualReport.portrait.detailJoin", { first, second }),
     );
-    return second
-      ? t(`usage.annualReport.portrait.${kind}Join`, { first, second })
-      : first;
-  };
+  // 依据标签跟着留下的句子走，估算金额一直留着
+  const chips = evidence.filter(
+    (_, index) => index < shown || index >= clauses.length,
+  );
 
   return (
     <div className="relative h-full pt-16 group-data-[density=compact]/report:pt-14">
@@ -110,10 +150,11 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
       <ScreenLayout
         headingId={headingId}
         titleClassName={cn("leading-[1.25]", leftColumn)}
-        title={join("headline")}
+        title={headline}
         note={hasAdvice ? t("usage.annualReport.portrait.note") : null}
       >
         <div
+          ref={bodyRef}
           className={cn(
             "flex h-full flex-col gap-4 pt-3.5 group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:pt-2.5",
             leftColumn,
@@ -121,11 +162,11 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
         >
           <p className="max-w-[30em] text-[17px] leading-[1.7] group-data-[density=compact]/report:text-[15px] group-data-[density=compact]/report:leading-[1.5]">
             {/* 「0–5 点」整个不拆行 */}
-            {join("detail").replace(/(\d)–(\d+) /g, "$1–\u2060$2\u00a0")}
+            {detail.replace(/(\d)–(\d+) /g, "$1–\u2060$2\u00a0")}
           </p>
           {tone === "roast" && (
             <ul className="flex flex-wrap gap-2 group-data-[density=compact]/report:gap-1.5">
-              {evidence.map((item) => (
+              {chips.map((item) => (
                 <li
                   key={item.metric}
                   className="border border-[var(--ar-ink)] px-2 py-1 font-mono text-[13px] leading-[1.35] group-data-[density=compact]/report:px-[7px] group-data-[density=compact]/report:py-[3px] group-data-[density=compact]/report:text-[12px]"

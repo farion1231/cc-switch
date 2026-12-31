@@ -321,6 +321,24 @@ describe("PortraitScreen", () => {
     expect(heading).toHaveTextContent("缓存用得省，夜里开工多");
   });
 
+  it("keeps the heading to two clauses and puts every clause in the detail", () => {
+    const report = makeReport();
+    renderScreen(<PortraitScreen report={report} headingId="h" />);
+    expect(report.persona.clauses.map((clause) => clause.id)).toEqual([
+      "cacheSaver",
+      "nightShift",
+      "tokenScale",
+      "manyCommits",
+    ]);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      "缓存用得省，夜里开工多",
+    );
+    const detail = screen.getByText(/的输入来自缓存/).textContent ?? "";
+    expect(detail.split("。").filter(Boolean)).toHaveLength(4);
+    expect(detail).toContain("全年一共用了");
+    expect(detail).toContain("Git 提交了");
+  });
+
   it("drops the advice column and its footnote when there is no advice", () => {
     const report = makeReport();
     report.persona = { ...report.persona, dos: [], donts: [] };
@@ -384,6 +402,11 @@ describe("annual report copy looked up by id", () => {
     nightShift: true,
     earlyBird: true,
     weekendWorker: true,
+    tokenScale: true,
+    manyDays: true,
+    manyCommands: true,
+    manyCommits: true,
+    manySubagents: true,
     daysLogged: true,
   };
   const advice: Record<AnnualAdviceId, true> = {

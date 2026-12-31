@@ -2936,7 +2936,7 @@
           "cacheSaver": {
             "neutral": {
               "headline": "キャッシュを上手に活用",
-              "detail": "入力の {{value}} がキャッシュ由来で、コンテキストをよく再利用しています。"
+              "detail": "入力の {{value}} がキャッシュ由来で、同じコンテキストの費用をかなり抑えています。"
             },
             "roast": {
               "headline": "キャッシュ命中 {{value}}",
@@ -2946,7 +2946,7 @@
           "longStreak": {
             "neutral": {
               "headline": "{{value}}連続で稼働",
-              "detail": "最長の連続記録は {{value}}。安定したペースです。"
+              "detail": "最長の連続記録は {{value}}。すっかり日課になっています。"
             },
             "roast": {
               "headline": "{{value}}、カレンダーに空きなし",
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "コマンドが安定",
-              "detail": "結果のわかるコマンドの {{value}} が成功しました。"
+              "detail": "結果のわかる端末コマンドの {{value}} が成功。一度で通るのが普通です。"
             },
             "roast": {
               "headline": "コマンド成功率 {{value}}",
@@ -2966,7 +2966,7 @@
           "manyModels": {
             "neutral": {
               "headline": "モデルを使い分け",
-              "detail": "1000 万 Token を超えたモデルは {{value}}です。"
+              "detail": "1000 万 Token を超えたモデルは {{value}}。作業に合わせて使い分けています。"
             },
             "roast": {
               "headline": "{{value}}のモデルが交代制",
@@ -2976,7 +2976,7 @@
           "manyTools": {
             "neutral": {
               "headline": "ツールを使い分け",
-              "detail": "20 回以上リクエストしたツールは {{value}}です。"
+              "detail": "20 回以上リクエストしたコーディングツールは {{value}}。その場に合うものを選んでいます。"
             },
             "roast": {
               "headline": "{{value}}のツールが交代勤務",
@@ -2986,7 +2986,7 @@
           "nightShift": {
             "neutral": {
               "headline": "夜の稼働が多め",
-              "detail": "Token の {{value}} を 0〜5 時に使いました。"
+              "detail": "Token の {{value}} を 0〜5 時に使いました。静かで集中しやすい時間です。"
             },
             "roast": {
               "headline": "夜勤が {{value}}",
@@ -2996,7 +2996,7 @@
           "earlyBird": {
             "neutral": {
               "headline": "朝から始動",
-              "detail": "Token の {{value}} を 5〜9 時に使いました。"
+              "detail": "Token の {{value}} を 5〜9 時に使いました。周りが動き出す前にひと仕事終えています。"
             },
             "roast": {
               "headline": "早番が {{value}}",
@@ -3006,17 +3006,67 @@
           "weekendWorker": {
             "neutral": {
               "headline": "週末もよく稼働",
-              "detail": "Token の {{value}} を土日に使いました。"
+              "detail": "Token の {{value}} を土日に使いました。週末もしっかり動いています。"
             },
             "roast": {
               "headline": "週末出勤が {{value}}",
               "detail": "土日に Token の {{value}} を消費。Agent は週休二日を知りません。"
             }
           },
+          "tokenScale": {
+            "neutral": {
+              "headline": "1 年で {{value}}",
+              "detail": "年間で {{value}} を使いました。かなりのヘビーユーザーです。"
+            },
+            "roast": {
+              "headline": "{{value}}、惜しみなく消費",
+              "detail": "年間 {{value}} を消費。モデルのほうが残業を申請しそうです。"
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}}も利用",
+              "detail": "1 年のうち {{value}}使いました。もう毎日の道具です。"
+            },
+            "roast": {
+              "headline": "出勤 {{value}}",
+              "detail": "1 年で {{value}}出勤。ジムよりずっと通っています。"
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "端末は AI におまかせ",
+              "detail": "AI が端末コマンドを {{value}}実行。コマンド入力はほぼ任せています。"
+            },
+            "roast": {
+              "headline": "コマンド {{value}}、自分では打たず",
+              "detail": "AI が端末コマンドを {{value}}実行。Enter キーが失業しそうです。"
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "こまめにコミット",
+              "detail": "Git コミットは {{value}}。一歩ずつ記録を残しています。"
+            },
+            "roast": {
+              "headline": "コミット {{value}}",
+              "detail": "Git コミット {{value}}。SNS より更新が頻繁です。"
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "仕事の振り方が上手",
+              "detail": "サブエージェントを {{value}}起動。並行できる作業は任せています。"
+            },
+            "roast": {
+              "headline": "サブエージェント出動 {{value}}",
+              "detail": "サブエージェント出動 {{value}}。もう小さなチームです。"
+            }
+          },
           "daysLogged": {
             "neutral": {
               "headline": "この 1 年で {{value}}利用",
-              "detail": "利用記録があるのは合計 {{value}}です。"
+              "detail": "利用記録があるのは合計 {{value}}。その一日一日が積み重ねです。"
             },
             "roast": {
               "headline": "1 年で {{value}}だけ登場",

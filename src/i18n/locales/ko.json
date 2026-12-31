@@ -2936,7 +2936,7 @@
           "cacheSaver": {
             "neutral": {
               "headline": "캐시를 알뜰하게 활용",
-              "detail": "입력의 {{value}}가 캐시에서 나와 컨텍스트를 잘 재사용했습니다."
+              "detail": "입력의 {{value}}가 캐시에서 나와 반복되는 컨텍스트 비용을 크게 줄였습니다."
             },
             "roast": {
               "headline": "캐시 적중 {{value}}",
@@ -2946,7 +2946,7 @@
           "longStreak": {
             "neutral": {
               "headline": "{{value}} 연속 사용",
-              "detail": "가장 긴 연속 기록은 {{value}}, 꾸준한 흐름입니다."
+              "detail": "가장 긴 연속 기록은 {{value}}, 이제 일상이 되었습니다."
             },
             "roast": {
               "headline": "{{value}}, 달력에 빈칸 없음",
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "명령이 안정적",
-              "detail": "결과가 확인된 명령의 {{value}}가 성공했습니다."
+              "detail": "결과가 확인된 터미널 명령의 {{value}}가 성공했습니다. 한 번에 통과하는 게 보통입니다."
             },
             "roast": {
               "headline": "명령 성공률 {{value}}",
@@ -2966,7 +2966,7 @@
           "manyModels": {
             "neutral": {
               "headline": "모델을 골라서 사용",
-              "detail": "1000만 Token을 넘긴 모델은 {{value}}입니다."
+              "detail": "1000만 Token을 넘긴 모델은 {{value}}입니다. 일에 맞춰 모델을 골라 씁니다."
             },
             "roast": {
               "headline": "모델 {{value}} 교대 근무",
@@ -2976,7 +2976,7 @@
           "manyTools": {
             "neutral": {
               "headline": "도구를 바꿔 가며 사용",
-              "detail": "요청이 20회 이상인 도구는 {{value}}입니다."
+              "detail": "요청이 20회 이상인 코딩 도구는 {{value}}입니다. 그때그때 맞는 도구를 씁니다."
             },
             "roast": {
               "headline": "도구 {{value}} 교대 근무",
@@ -2986,7 +2986,7 @@
           "nightShift": {
             "neutral": {
               "headline": "밤에 많이 작업",
-              "detail": "Token의 {{value}}를 0~5시에 썼습니다."
+              "detail": "Token의 {{value}}를 0~5시에 썼습니다. 조용해서 집중하기 좋은 시간입니다."
             },
             "roast": {
               "headline": "야간 근무 {{value}}",
@@ -2996,7 +2996,7 @@
           "earlyBird": {
             "neutral": {
               "headline": "이른 아침부터 시작",
-              "detail": "Token의 {{value}}를 5~9시에 썼습니다."
+              "detail": "Token의 {{value}}를 5~9시에 썼습니다. 남들이 시작하기 전에 한 차례 끝냅니다."
             },
             "roast": {
               "headline": "아침 근무 {{value}}",
@@ -3006,17 +3006,67 @@
           "weekendWorker": {
             "neutral": {
               "headline": "주말에도 자주 작업",
-              "detail": "Token의 {{value}}를 토·일요일에 썼습니다."
+              "detail": "Token의 {{value}}를 토·일요일에 썼습니다. 주말에도 바쁘게 움직였습니다."
             },
             "roast": {
               "headline": "주말 근무 {{value}}",
               "detail": "토·일요일에 Token의 {{value}}를 썼습니다. Agent는 주말을 모릅니다."
             }
           },
+          "tokenScale": {
+            "neutral": {
+              "headline": "1년에 {{value}}",
+              "detail": "1년 동안 {{value}}을 썼습니다. 상당한 헤비 유저입니다."
+            },
+            "roast": {
+              "headline": "{{value}}, 아낌없이 소비",
+              "detail": "1년에 {{value}}을 태웠습니다. 모델이 야근 수당을 청구할 판입니다."
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "1년 중 {{value}} 사용",
+              "detail": "1년 중 {{value}} 동안 사용했습니다. 이미 매일 쓰는 도구입니다."
+            },
+            "roast": {
+              "headline": "출근 {{value}}",
+              "detail": "1년에 {{value}} 출근, 헬스장보다 훨씬 자주 나왔습니다."
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "터미널은 AI에게",
+              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. 명령 입력은 거의 맡겼습니다."
+            },
+            "roast": {
+              "headline": "명령 {{value}}, 직접 친 건 없음",
+              "detail": "AI가 터미널 명령을 {{value}} 실행했습니다. Enter 키가 실직할 지경입니다."
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "커밋을 자주",
+              "detail": "Git 커밋 {{value}}, 한 걸음마다 기록을 남겼습니다."
+            },
+            "roast": {
+              "headline": "커밋 {{value}}",
+              "detail": "Git 커밋 {{value}}, SNS보다 자주 올라옵니다."
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "일을 잘 나눠 맡김",
+              "detail": "서브에이전트를 {{value}} 실행했습니다. 병렬로 할 수 있는 일은 나눠 맡겼습니다."
+            },
+            "roast": {
+              "headline": "서브에이전트 출동 {{value}}",
+              "detail": "서브에이전트 출동 {{value}}, 이제 작은 팀입니다."
+            }
+          },
           "daysLogged": {
             "neutral": {
               "headline": "올해 {{value}} 사용",
-              "detail": "사용 기록이 있는 날은 모두 {{value}}입니다."
+              "detail": "사용 기록이 있는 날은 모두 {{value}}입니다. 하루하루가 다 쌓입니다."
             },
             "roast": {
               "headline": "1년에 {{value}} 출석",

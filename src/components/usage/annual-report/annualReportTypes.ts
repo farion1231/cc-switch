@@ -268,7 +268,7 @@ export interface AnnualBadges {
 
 export type AnnualTone = "neutral" | "roast";
 
-/** 前 5 个说习惯，中间 3 个说节奏，都不沾边时只用 daysLogged */
+/** 依次是习惯 5 个、节奏 3 个、规模 2 个、手艺 3 个；都不沾边时只用 daysLogged */
 export type AnnualPersonaClauseId =
   | "cacheSaver"
   | "longStreak"
@@ -278,6 +278,11 @@ export type AnnualPersonaClauseId =
   | "nightShift"
   | "earlyBird"
   | "weekendWorker"
+  | "tokenScale"
+  | "manyDays"
+  | "manyCommands"
+  | "manyCommits"
+  | "manySubagents"
   | "daysLogged";
 
 export type AnnualAdviceId =
@@ -299,7 +304,7 @@ export type AnnualAdviceId =
 /** 文案 key：`usage.annualReport.persona.clauses.<id>.<语气>.headline` / `.detail`，参数 value、cost */
 export interface AnnualPersonaClause {
   id: AnnualPersonaClauseId;
-  /** 大标题的一句，不带句末标点；两句由界面连接，海报上各占一行 */
+  /** 大标题的一句，不带句末标点；只用前两句，由界面连接，海报上各占一行 */
   headline: Record<AnnualTone, AnnualCopy>;
   /** 标题下的说明，一句完整的话 */
   detail: Record<AnnualTone, AnnualCopy>;
@@ -315,7 +320,7 @@ export interface AnnualAdvice {
 }
 
 export interface AnnualPersona {
-  /** 1–2 句 */
+  /** 1–4 句 */
   clauses: AnnualPersonaClause[];
   /** 锐评下面的依据标签 */
   evidence: AnnualMetricValue[];

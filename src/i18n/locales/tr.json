@@ -2869,7 +2869,7 @@
           "cacheSaver": {
             "neutral": {
               "headline": "Yükün çoğu önbellekte",
-              "detail": "Girdinin {{value}} kadarı önbellekten geldi; bağlam iyi yeniden kullanılıyor."
+              "detail": "Girdinin {{value}} kadarı önbellekten geldi; tekrarlanan bağlam çok daha ucuza mal oldu."
             },
             "roast": {
               "headline": "{{value}} doğrudan önbellekten",
@@ -2879,7 +2879,7 @@
           "longStreak": {
             "neutral": {
               "headline": "{{value}} ara vermeden",
-              "detail": "En uzun seri {{value}}; düzenli bir ritim."
+              "detail": "En uzun seri {{value}}; artık günlük rutinin parçası."
             },
             "roast": {
               "headline": "{{value}}, takvimde boşluk yok",
@@ -2889,7 +2889,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Komutlar sorunsuz çalışıyor",
-              "detail": "Sonucu bilinen komutların başarı oranı {{value}}."
+              "detail": "Sonucu bilinen terminal komutlarının başarı oranı {{value}}. Çoğu ilk denemede çalışıyor."
             },
             "roast": {
               "headline": "Komut başarısı {{value}}",
@@ -2899,7 +2899,7 @@
           "manyModels": {
             "neutral": {
               "headline": "Her işe ayrı model",
-              "detail": "10 milyon token'ı aşan model sayısı: {{value}}."
+              "detail": "10 milyon token'ı aşan model sayısı: {{value}}. Her iş kendine uygun modele gidiyor."
             },
             "roast": {
               "headline": "Nöbette {{value}} model",
@@ -2909,7 +2909,7 @@
           "manyTools": {
             "neutral": {
               "headline": "Birçok araç bir arada",
-              "detail": "En az 20 istek alan araç sayısı: {{value}}."
+              "detail": "En az 20 istek alan kodlama aracı sayısı: {{value}}. İşe hangisi uyuyorsa o kullanılıyor."
             },
             "roast": {
               "headline": "Vardiyada {{value}} araç",
@@ -2919,7 +2919,7 @@
           "nightShift": {
             "neutral": {
               "headline": "Geceler yoğun geçiyor",
-              "detail": "0–5 arasında harcanan token payı {{value}}."
+              "detail": "0–5 arasında harcanan token payı {{value}}. Odaklanmak için sessiz saatler."
             },
             "roast": {
               "headline": "Gece vardiyası: {{value}}",
@@ -2929,7 +2929,7 @@
           "earlyBird": {
             "neutral": {
               "headline": "Güne erken başlangıç",
-              "detail": "5–9 arasında harcanan token payı {{value}}."
+              "detail": "5–9 arasında harcanan token payı {{value}}. Başkaları başlamadan bir tur bitmiş oluyor."
             },
             "roast": {
               "headline": "Sabah vardiyası: {{value}}",
@@ -2939,17 +2939,67 @@
           "weekendWorker": {
             "neutral": {
               "headline": "Hafta sonu da çalışma var",
-              "detail": "Cumartesi ve pazar harcanan token payı {{value}}."
+              "detail": "Cumartesi ve pazar harcanan token payı {{value}}. Hafta sonları da dolu geçti."
             },
             "roast": {
               "headline": "Hafta sonu mesaisi: {{value}}",
               "detail": "Token'ların {{value}} kadarı cumartesi ve pazar. Agent'lar hafta sonunu hiç duymamış."
             }
           },
+          "tokenScale": {
+            "neutral": {
+              "headline": "Bir yılda {{value}}",
+              "detail": "Yıl boyunca {{value}} kullanıldı. Bu yoğun bir kullanım."
+            },
+            "roast": {
+              "headline": "{{value}}, hepsi yandı",
+              "detail": "Bir yılda {{value}} yandı. Modeller fazla mesai isteyecek."
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}} kullanımda",
+              "detail": "Yıl içinde kullanılan süre: {{value}}. Artık her günün aracı."
+            },
+            "roast": {
+              "headline": "{{value}} kart basıldı",
+              "detail": "{{value}} devam. Spor salonu üyeliğinden çok daha düzenli."
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "Terminal AI'a emanet",
+              "detail": "AI senin için {{value}} terminal komutu çalıştırdı. Komut yazmak büyük ölçüde ona kaldı."
+            },
+            "roast": {
+              "headline": "{{value}} komut, hiçbiri elle yazılmadı",
+              "detail": "AI {{value}} terminal komutu çalıştırdı. Enter tuşun işsiz kalmak üzere."
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "Sık sık commit",
+              "detail": "{{value}} Git commit; her adım kayıt altında."
+            },
+            "roast": {
+              "headline": "{{value}} commit",
+              "detail": "{{value}} Git commit. Kayıtlar sosyal medyadan daha sık güncelleniyor."
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "İş dağıtmayı biliyor",
+              "detail": "Alt agent'lar {{value}} kez başlatıldı. Paralel yürüyebilen işler dağıtıldı."
+            },
+            "roast": {
+              "headline": "{{value}} alt agent görevi",
+              "detail": "{{value}} alt agent görevi. Burası artık küçük bir ekip."
+            }
+          },
           "daysLogged": {
             "neutral": {
               "headline": "Bu yıl {{value}}",
-              "detail": "Kullanım kaydı olan toplam süre: {{value}}."
+              "detail": "Kullanım kaydı olan toplam süre: {{value}}. Her gün sayılır."
             },
             "roast": {
               "headline": "Yılda {{value}} mesai",

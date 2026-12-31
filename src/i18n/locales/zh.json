@@ -2936,7 +2936,7 @@
           "cacheSaver": {
             "neutral": {
               "headline": "缓存用得省",
-              "detail": "{{value}} 的输入来自缓存，上下文管得紧。"
+              "detail": "{{value}} 的输入来自缓存，重复的上下文省下不少。"
             },
             "roast": {
               "headline": "缓存省到 {{value}}",
@@ -2946,7 +2946,7 @@
           "longStreak": {
             "neutral": {
               "headline": "连着 {{value}}没停",
-              "detail": "最长一段连续用了 {{value}}，节奏很稳。"
+              "detail": "最长一段连着用了 {{value}}，几乎成了日常。"
             },
             "roast": {
               "headline": "{{value}}，日历没留空格",
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "命令跑得稳",
-              "detail": "已知结果的命令里，{{value}} 成功。"
+              "detail": "已知结果的终端命令里 {{value}} 成功，一次跑通是常态。"
             },
             "roast": {
               "headline": "命令成功率 {{value}}",
@@ -2966,7 +2966,7 @@
           "manyModels": {
             "neutral": {
               "headline": "模型挑着用",
-              "detail": "用量超过 1000 万 Token 的模型有 {{value}}。"
+              "detail": "用量超过 1000 万 Token 的模型有 {{value}}，不同的活交给不同的模型。"
             },
             "roast": {
               "headline": "{{value}}模型轮着上",
@@ -2976,7 +2976,7 @@
           "manyTools": {
             "neutral": {
               "headline": "工具换着用",
-              "detail": "请求不少于 20 次的工具有 {{value}}。"
+              "detail": "请求不少于 20 次的编程工具有 {{value}}，哪个顺手用哪个。"
             },
             "roast": {
               "headline": "{{value}}工具轮流上岗",
@@ -2986,7 +2986,7 @@
           "nightShift": {
             "neutral": {
               "headline": "夜里开工多",
-              "detail": "{{value}} 的 Token 花在 0–5 点。"
+              "detail": "{{value}} 的 Token 花在 0–5 点，夜深人静正好专心。"
             },
             "roast": {
               "headline": "夜班占了 {{value}}",
@@ -2996,7 +2996,7 @@
           "earlyBird": {
             "neutral": {
               "headline": "清早就开工",
-              "detail": "{{value}} 的 Token 花在 5–9 点。"
+              "detail": "{{value}} 的 Token 花在 5–9 点，别人还没上线，你已经干完一轮。"
             },
             "roast": {
               "headline": "早班占了 {{value}}",
@@ -3006,17 +3006,67 @@
           "weekendWorker": {
             "neutral": {
               "headline": "周末也常开工",
-              "detail": "{{value}} 的 Token 花在周六、周日。"
+              "detail": "{{value}} 的 Token 花在周六、周日，周末也没闲着。"
             },
             "roast": {
               "headline": "周末占了 {{value}}",
               "detail": "周六、周日用掉 {{value}} 的 Token，Agent 没听说过双休。"
             }
           },
+          "tokenScale": {
+            "neutral": {
+              "headline": "一年用掉 {{value}}",
+              "detail": "全年一共用了 {{value}}，是个重度用户。"
+            },
+            "roast": {
+              "headline": "{{value}}，说烧就烧",
+              "detail": "全年烧掉 {{value}}，模型见了你都得加班。"
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}}都在用",
+              "detail": "一年里有 {{value}}在用，早就是日常工具。"
+            },
+            "roast": {
+              "headline": "打卡 {{value}}",
+              "detail": "一年打卡 {{value}}，比健身房去得勤多了。"
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "终端交给 AI",
+              "detail": "AI 替你跑了 {{value}}终端命令，敲命令的事基本交出去了。"
+            },
+            "roast": {
+              "headline": "{{value}}命令没亲手敲",
+              "detail": "AI 跑了 {{value}}终端命令，你的回车键快失业了。"
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "提交很勤",
+              "detail": "Git 提交了 {{value}}，每一步都留了记录。"
+            },
+            "roast": {
+              "headline": "提交了 {{value}}",
+              "detail": "Git 提交 {{value}}，提交记录比朋友圈更新得勤。"
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "会派活",
+              "detail": "派出子 Agent {{value}}，能并行的活都分了出去。"
+            },
+            "roast": {
+              "headline": "子 Agent 出动 {{value}}",
+              "detail": "子 Agent 出动 {{value}}，你这边已经是个小团队了。"
+            }
+          },
           "daysLogged": {
             "neutral": {
               "headline": "这一年用了 {{value}}",
-              "detail": "有用量记录的日子一共 {{value}}。"
+              "detail": "有用量记录的日子一共 {{value}}，每一天都算数。"
             },
             "roast": {
               "headline": "一年露面 {{value}}",
