@@ -181,6 +181,7 @@ impl SkillService {
             return;
         }
         let mut candidates = Vec::new();
+        // 不看启用：主副本被云同步或更新替换前只读核对存量副本并记入本机状态文件，不改动客户端文件
         for app in AppType::all() {
             if !Self::is_sync_managed_app(&app) || !skill.apps.is_enabled_for(&app) {
                 continue;

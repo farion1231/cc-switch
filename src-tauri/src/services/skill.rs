@@ -1578,6 +1578,7 @@ impl SkillService {
                     AppType::WorkBuddy,
                     AppType::Codebuddy,
                     AppType::Qoder,
+                    AppType::StepCode,
                 ] {
                     if skill.apps.is_enabled_for(&app) {
                         let destination = Self::get_app_skills_dir(&app)?.join(&directory);

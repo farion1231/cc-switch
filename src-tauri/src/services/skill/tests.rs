@@ -6711,9 +6711,10 @@ fn sync_to_app_propagates_disabled_copy_removal_error() {
         #[cfg(windows)]
         let _lock = {
             use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ (1)：允许 is_own_deployment 读取算哈希，但不共享 DELETE，确保删除报错
             fs::OpenOptions::new()
                 .read(true)
-                .share_mode(0)
+                .share_mode(1)
                 .open(dest.join("SKILL.md"))
                 .unwrap()
         };

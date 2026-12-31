@@ -130,6 +130,7 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
+                | AppType::StepCode
         )
     }
 
@@ -682,6 +683,7 @@ impl SkillService {
         app: &AppType,
         recovery: &SkillCopyRecovery,
     ) -> Result<PathBuf> {
+        Feature::Skills.require_for(app)?;
         let _guard = skill_state_write_guard();
         let skill = db
             .get_installed_skill(&recovery.skill_id)?

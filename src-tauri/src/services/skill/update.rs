@@ -968,6 +968,9 @@ impl SkillService {
     /// 全局写锁（否则技能开关等同步命令会一直等扫描结束）；写回时再短持写锁，
     /// 重新读取并核对安装代次、目录与旧哈希，避免覆盖扫描期间的并发更新。
     pub fn refresh_local_skill_metadata(db: &Arc<Database>) -> Result<usize> {
+        if !Feature::Skills.enabled() {
+            return Ok(0);
+        }
         let ssot_dir = Self::get_ssot_dir()?;
         let skills = {
             let _state_guard = skill_state_read_guard();
@@ -1095,7 +1098,7 @@ impl SkillService {
             }
 
             let mut copy_targets = Vec::new();
-            for app in AppType::all() {
+            for app in Feature::Skills.apps() {
                 if matches!(app, AppType::ClaudeDesktop | AppType::OpenClaw) {
                     continue;
                 }
@@ -1215,6 +1218,9 @@ impl SkillService {
         candidates: Vec<CopyRefreshCandidate>,
     ) -> Result<()> {
         for candidate in candidates {
+            if !Feature::Skills.enabled_for(&candidate.app) {
+                continue;
+            }
             let Some(skill) = db.get_installed_skill(&candidate.skill_id)? else {
                 continue;
             };
