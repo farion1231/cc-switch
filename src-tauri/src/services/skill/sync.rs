@@ -108,6 +108,10 @@ impl SkillService {
         app_dir.join(directory).is_dir()
     }
 
+    pub(super) fn requires_verified_copy(app: &AppType) -> bool {
+        matches!(app, AppType::Pi | AppType::Omp) || MANAGED_COPY_APPS.contains(app)
+    }
+
     pub(super) fn preflight_install_destination(
         source: &Path,
         directory: &str,
@@ -115,19 +119,7 @@ impl SkillService {
     ) -> Result<()> {
         let ssot_dir = Self::get_ssot_dir()?;
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
-        if !matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-                | AppType::StepCode
-        ) {
+        if !Self::requires_verified_copy(app) {
             return Ok(());
         }
         let destination = app_dir.join(directory);
@@ -185,21 +177,18 @@ impl SkillService {
 
         if Self::is_symlink(destination) {
             let target = fs::read_link(destination)?;
-            let resolved = if target.is_absolute() {
-                target
-            } else {
-                destination
-                    .parent()
-                    .map(|parent| parent.join(&target))
-                    .unwrap_or(target)
-            };
+            let resolved = destination.parent().unwrap_or(Path::new("")).join(&target);
             if Self::link_points_to_managed_copy(&resolved, source) {
                 return Ok(Some(PiSkillDeployment::Symlink {
-                    expected_target: resolved,
+                    expected_target: target,
                 }));
             }
         } else if destination.is_dir() {
-            if let Ok(Some(expected_hash)) = Self::matching_copy_hash(source, destination) {
+            // Pi / Omp 没有显式启用记录，不能仅凭展开后的内容相同认领用户目录。
+            let allow_expanded = !matches!(app, AppType::Pi | AppType::Omp);
+            if let Ok(Some(expected_hash)) =
+                Self::matching_copy_hash(source, destination, allow_expanded)
+            {
                 return Ok(Some(PiSkillDeployment::Copy { expected_hash }));
             }
         }
@@ -210,22 +199,14 @@ impl SkillService {
         ))
     }
 
-    /// 应用目录里的这一项是不是 CC Switch 放的：指向主副本目录的链接，或者内容和主副本一样。
-    /// 没勾选的应用里可能有用户自己的同名 Skill，清理前先问这一句。
-    pub(super) fn is_own_deployment(
-        ssot_dir: &Path,
-        destination: &Path,
-        directory: &str,
-        app: &AppType,
-    ) -> bool {
-        Self::is_symlink_to_ssot(destination, ssot_dir)
-            || matches!(
-                Self::inspect_pi_skill_destination(
-                    &ssot_dir.join(directory),
-                    destination,
-                    directory,
-                    app,
-                ),
+    // 未勾选的应用可能有用户自己的同名 Skill。不能把指向外部同内容文件的链接当作托管副本。
+    pub(super) fn is_own_deployment(ssot_dir: &Path, destination: &Path, directory: &str) -> bool {
+        if Self::is_symlink(destination) {
+            return Self::is_symlink_to_ssot(destination, ssot_dir);
+        }
+        destination.is_dir()
+            && matches!(
+                Self::matching_copy_hash(&ssot_dir.join(directory), destination, false),
                 Ok(Some(_))
             )
     }
@@ -249,54 +230,37 @@ impl SkillService {
         deployment: &PiSkillDeployment,
         app: &AppType,
     ) -> Result<()> {
-        Self::validate_sync_source_dir(source, directory)?;
-        let label = app.display_name();
-
-        match deployment {
+        Self::validate_sync_source_dir(source)?;
+        let method = Self::deployment_method(deployment, app);
+        let staging = Self::stage_deployment(source, source, destination, method)?;
+        let unchanged = match deployment {
             PiSkillDeployment::Symlink { expected_target } => {
-                if !Self::is_symlink(destination) {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                let target = fs::read_link(destination)?;
-                let resolved = if target.is_absolute() {
-                    target
-                } else {
-                    destination
-                        .parent()
-                        .map(|parent| parent.join(&target))
-                        .unwrap_or(target)
-                };
-                if &resolved != expected_target {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                if Self::app_requires_copy_sync(app) {
-                    Self::replace_dest_with_copy(source, destination, directory)?;
-                } else {
-                    Self::remove_path(destination)?;
-                    Self::create_symlink(source, destination)?;
-                }
+                fs::read_link(destination).is_ok_and(|target| &target == expected_target)
             }
             PiSkillDeployment::Copy { expected_hash } => {
-                if Self::is_symlink(destination)
-                    || !destination.is_dir()
-                    || !matches!(
-                        Self::compute_pi_deployment_hash(destination),
-                        Ok(current_hash) if &current_hash == expected_hash
-                    )
-                {
-                    return Err(anyhow!(
-                        "{label} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}"
-                    ));
-                }
-                Self::replace_dest_with_copy(source, destination, directory)?;
+                !Self::is_symlink(destination)
+                    && destination.is_dir()
+                    && Self::compute_pi_deployment_hash(destination)
+                        .is_ok_and(|hash| &hash == expected_hash)
             }
+        };
+        if !unchanged {
+            return Err(anyhow!(
+                "{} 中的 Skill 已在操作期间发生变化，拒绝覆盖: {directory}",
+                app.display_name()
+            ));
         }
-
+        copy_staging::replace(staging, destination)?;
         Ok(())
+    }
+
+    pub(super) fn deployment_method(deployment: &PiSkillDeployment, app: &AppType) -> SyncMethod {
+        match deployment {
+            PiSkillDeployment::Symlink { .. } if !Self::app_requires_copy_sync(app) => {
+                SyncMethod::Symlink
+            }
+            _ => SyncMethod::Copy,
+        }
     }
 
     /// 获取当前同步方式配置
@@ -355,75 +319,21 @@ impl SkillService {
         let ssot_dir = Self::get_ssot_dir()?;
         let source = ssot_dir.join(&directory);
 
-        Self::validate_sync_source_dir(&source, &directory)?;
+        Self::validate_sync_source_dir(&source)?;
+        let dest = Self::get_distinct_app_skills_dir(&ssot_dir, app)?.join(&directory);
+        let mut method = Self::effective_sync_method(app, &dest);
+        if method == SyncMethod::Auto && dest.exists() && !Self::is_symlink(&dest) {
+            method = SyncMethod::Copy;
+        }
+        if method != SyncMethod::Copy && fs::read_link(&dest).is_ok_and(|target| target == source) {
+            return Ok(());
+        }
 
-        let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
-        fs::create_dir_all(&app_dir)?;
-
-        let dest = app_dir.join(&directory);
-
-        if matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-                | AppType::StepCode
-        ) && (dest.exists() || Self::is_symlink(&dest))
-        {
+        let staging = Self::stage_deployment(&source, &source, &dest, method)?;
+        if Self::requires_verified_copy(app) {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
         }
-
-        let sync_method = Self::effective_sync_method(app, &dest);
-
-        match sync_method {
-            SyncMethod::Auto => {
-                if dest.exists() && !Self::is_symlink(&dest) {
-                    Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                    log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-                    return Ok(());
-                }
-
-                if Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-
-                // 优先尝试 symlink
-                match Self::create_symlink(&source, &dest) {
-                    Ok(()) => {
-                        log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-                        return Ok(());
-                    }
-                    Err(err) => {
-                        log::warn!(
-                            "Symlink 创建失败，将回退到文件复制: {} -> {}. 错误: {err:#}",
-                            source.display(),
-                            dest.display()
-                        );
-                    }
-                }
-                // Fallback 到 copy
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-            SyncMethod::Symlink => {
-                if dest.exists() || Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-                Self::create_symlink(&source, &dest)?;
-                log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-            }
-            SyncMethod::Copy => {
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-        }
-
+        copy_staging::replace(staging, &dest)?;
         Ok(())
     }
 
@@ -445,9 +355,9 @@ impl SkillService {
         Ok(())
     }
 
-    pub(super) fn validate_sync_source_dir(source: &Path, directory: &str) -> Result<()> {
+    pub(super) fn validate_sync_source_dir(source: &Path) -> Result<()> {
         if !source.is_dir() {
-            return Err(anyhow!("Skill 不存在于 SSOT: {directory}"));
+            return Err(anyhow!("Skill 不存在于 SSOT: {}", source.display()));
         }
 
         if !Self::has_local_skill_manifest(source) {
@@ -460,16 +370,6 @@ impl SkillService {
         Ok(())
     }
 
-    pub(super) fn replace_dest_with_copy(
-        source: &Path,
-        dest: &Path,
-        directory: &str,
-    ) -> Result<()> {
-        Self::validate_sync_source_dir(source, directory)?;
-
-        Self::replace_dir_staged(source, dest)
-    }
-
     /// 启动和手动重新同步时各扫一次，避免每复制一个 Skill 就遍历整个应用目录。
     pub(crate) fn cleanup_stale_skill_copies() {
         let _state_guard = skill_state_read_guard();
@@ -480,26 +380,7 @@ impl SkillService {
         if apps.peek().is_none() {
             return;
         }
-        let ssot = Self::ssot_path();
-        let mut ssot_sources: HashMap<String, Vec<PathBuf>> = HashMap::new();
-        if let Ok(entries) = fs::read_dir(&ssot) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() || !Self::has_local_skill_manifest(&path) {
-                    continue;
-                }
-                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                    continue;
-                };
-                if name.starts_with('.') {
-                    continue;
-                }
-                ssot_sources
-                    .entry(Self::sanitize_backup_segment(&name))
-                    .or_default()
-                    .push(path);
-            }
-        }
+        let ssot = Self::ssot_path(crate::settings::get_skill_storage_location());
         copy_staging::cleanup(&ssot, |_, _| false);
         for app in apps {
             let Ok(dir) = Self::get_distinct_app_skills_dir(&ssot, &app) else {
@@ -511,16 +392,17 @@ impl SkillService {
                 let Some(slug) = prefix
                     .strip_prefix('.')
                     .and_then(|s| s.strip_suffix(".tmp"))
-                    .filter(|slug| {
-                        !slug.starts_with('.') && Self::sanitize_backup_segment(slug) == *slug
-                    })
                 else {
                     return false;
                 };
-                ssot_sources.get(slug).is_some_and(|sources| {
-                    sources
-                        .iter()
-                        .any(|source| copy_staging::is_partial_copy_of(candidate, source))
+                // 只有发现旧目录才查来源。多个名字可能被清理为同一个 slug。
+                fs::read_dir(&ssot).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry.file_name().to_str().is_some_and(|name| {
+                            !name.starts_with('.') && Self::sanitize_backup_segment(name) == slug
+                        }) && Self::has_local_skill_manifest(&entry.path())
+                            && copy_staging::is_partial_copy_of(candidate, &entry.path())
+                    })
                 })
             });
         }
@@ -584,19 +466,7 @@ impl SkillService {
         }
 
         if skill_path.exists() || Self::is_symlink(&skill_path) {
-            if matches!(
-                app,
-                AppType::Pi
-                    | AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Omp
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-                    | AppType::StepCode
-            ) {
+            if Self::requires_verified_copy(app) {
                 let source = ssot_dir.join(&directory);
                 Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
             }
@@ -673,21 +543,8 @@ impl SkillService {
             .map(|skill| (skill.directory.to_lowercase(), skill))
             .collect();
 
-        // Unselected MCode, Agy, Kimi, Copilot, WorkBuddy and CodeBuddy directories may have been installed outside CC Switch.
-        // Explicit disable/uninstall handles removal of managed deployments.
-        if app_dir.exists()
-            && !matches!(
-                app,
-                AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-                    | AppType::StepCode
-            )
-        {
+        // 受保护应用只在明确停用或卸载时删除副本。
+        if app_dir.exists() && !MANAGED_COPY_APPS.contains(app) {
             for entry in fs::read_dir(&app_dir)? {
                 let entry = entry?;
                 let path = entry.path();
@@ -699,7 +556,7 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
-                        if Self::is_own_deployment(&ssot_dir, &path, &skill.directory, app) {
+                        if Self::is_own_deployment(&ssot_dir, &path, &skill.directory) {
                             Self::remove_path(&path)?;
                         } else {
                             log::debug!(

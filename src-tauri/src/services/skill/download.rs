@@ -867,10 +867,16 @@ impl SkillService {
     }
 
     pub(super) fn copy_backup_for_restore(src: &Path, dest: &Path, original: &Path) -> Result<()> {
-        if original == dest || !original.is_absolute() || original.file_name() != dest.file_name() {
-            return Self::copy_dir_snapshot(src, dest);
-        }
-        Self::copy_dir(src, dest, LinkMode::Restore(original))
+        Self::install_dir_staged_new(src, dest, |src, staged| {
+            if original == dest
+                || !original.is_absolute()
+                || original.file_name() != dest.file_name()
+            {
+                Self::copy_dir_snapshot(src, staged)
+            } else {
+                Self::copy_dir(src, staged, LinkMode::Restore(original))
+            }
+        })
     }
 
     /// 允许用户选中的根目录本身是链接。只写入本次新建的目录，并清理失败的半成品。
@@ -883,8 +889,7 @@ impl SkillService {
             fs::create_dir_all(parent)?;
         }
         fs::create_dir(dest)?;
-        let result = if Self::paths_overlap(src, dest) || Self::paths_overlap(&canonical_root, dest)
-        {
+        let result = if Self::paths_overlap(src, dest) {
             Err(anyhow!("Skill 复制源和目标目录重叠: {}", dest.display()))
         } else {
             Self::copy_dir_contents(&canonical_root, &canonical_root, dest, &mut links)
@@ -910,6 +915,10 @@ impl SkillService {
             let kind = entry.file_type()?;
 
             if let LinkMode::Dependency(bytes) = links {
+                // 外部资料目录中的 .git、.env 等本机文件不属于导入内容。
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
                 if kind.is_file() {
                     Self::copy_dependency_file(&path, &dest_path, bytes)?;
                     continue;
@@ -1081,10 +1090,7 @@ impl SkillService {
         let Ok(rel_parent) = canonical_parent.strip_prefix(canonical_root) else {
             return false;
         };
-        let mut depth = rel_parent
-            .components()
-            .filter(|c| matches!(c, Component::Normal(_)))
-            .count();
+        let mut depth = rel_parent.components().count();
         for component in relative_target.components() {
             match component {
                 Component::CurDir => {}
@@ -1106,27 +1112,15 @@ impl SkillService {
         from_dir: &Path,
         to_path: &Path,
     ) -> Result<PathBuf> {
-        let from_components: Vec<_> = from_dir
-            .strip_prefix(canonical_root)
-            .context("symlink parent escaped canonical root")?
-            .components()
-            .collect();
-        let to_components: Vec<_> = to_path
-            .strip_prefix(canonical_root)
-            .context("symlink target escaped canonical root")?
-            .components()
-            .collect();
-        let common = from_components
-            .iter()
-            .zip(to_components.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let from = from_dir.strip_prefix(canonical_root)?;
+        let to = to_path.strip_prefix(canonical_root)?;
         let mut relative = PathBuf::new();
-        for _ in common..from_components.len() {
+        for ancestor in from.ancestors() {
+            if let Ok(suffix) = to.strip_prefix(ancestor) {
+                relative.push(suffix);
+                break;
+            }
             relative.push("..");
-        }
-        for component in &to_components[common..] {
-            relative.push(component.as_os_str());
         }
         Ok(relative)
     }

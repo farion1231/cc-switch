@@ -1,18 +1,18 @@
 //! 同盘复制的临时目录。正常返回由 TempDir 清理，进程中断后按目录名里的 PID 与归属标记回收。
 
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 const PREFIX: &str = ".cc-switch-copy";
 const RANDOM_LEN: usize = 12;
 const STAGING_MARKER: &str = ".cc-switch-copy-staging";
 const STAGING_MARKER_CONTENT: &[u8] = b"cc-switch-copy-staging\n";
-const COMPARE_CHUNK_BYTES: usize = 64 * 1024;
+const LEGACY_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 const MAX_PARTIAL_COPY_DEPTH: usize = 64;
 
-pub(super) fn create(parent: &Path) -> std::io::Result<tempfile::TempDir> {
+pub(super) fn create(parent: &Path) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::Builder::new()
         .prefix(&format!("{PREFIX}-{}-", std::process::id()))
         .rand_bytes(RANDOM_LEN)
@@ -22,18 +22,18 @@ pub(super) fn create(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 }
 
 /// 替换 Skill 或插件镜像。新副本就位前保留旧目录，回滚失败时把恢复路径留给用户。
-pub(super) fn replace(staging: tempfile::TempDir, dest: &Path) -> std::io::Result<()> {
+pub(super) fn replace(staging: tempfile::TempDir, dest: &Path) -> io::Result<()> {
     let previous = staging.path().join("old");
     let existed = match fs::rename(dest, &previous) {
         Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
     if let Err(error) = fs::rename(staging.path().join("new"), dest) {
         if existed {
             if let Err(restore_error) = fs::rename(&previous, dest) {
                 let kept = staging.keep();
-                return Err(std::io::Error::other(format!(
+                return Err(io::Error::other(format!(
                     "{error}; restoring the previous copy failed: {restore_error}; previous copy kept at {}",
                     kept.join("old").display()
                 )));
@@ -41,11 +41,15 @@ pub(super) fn replace(staging: tempfile::TempDir, dest: &Path) -> std::io::Resul
         }
         return Err(error);
     }
+    close(staging);
+    Ok(())
+}
+
+pub(super) fn close(staging: tempfile::TempDir) {
     let path = staging.path().to_path_buf();
     if let Err(error) = staging.close() {
         log::warn!("清理复制暂存目录失败 {}: {error}", path.display());
     }
-    Ok(())
 }
 
 fn has_staging_marker(dir: &Path) -> bool {
@@ -56,105 +60,71 @@ fn has_staging_marker(dir: &Path) -> bool {
         && fs::read(&marker).ok().as_deref() == Some(STAGING_MARKER_CONTENT)
 }
 
-/// 旧版用 Unix 纳秒时间戳作 nonce。不要把任意数字后缀当成临时目录。
+/// 旧版没有标记，仅接受至少一天前生成的 Unix 纳秒时间戳。
 fn is_legacy_nonce(nonce: &str) -> bool {
     nonce.len() == 19
-        && !nonce.starts_with('0')
-        && nonce.bytes().all(|b| b.is_ascii_digit())
-        && SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .is_ok_and(|now| nonce.parse::<u128>().is_ok_and(|n| n <= now.as_nanos()))
+        && !nonce.starts_with(['0', '+'])
+        && nonce.parse::<u64>().is_ok_and(|n| {
+            (UNIX_EPOCH + Duration::from_nanos(n))
+                .elapsed()
+                .is_ok_and(|age| age >= LEGACY_MIN_AGE)
+        })
 }
 
-/// 判断旧版临时目录是否确实是 `source` 的未完成副本（用于避免误删同名用户目录）。
-///
-/// 旧版 `copy_dir_recursive` 只写普通文件与目录、不创建软链接，因此要求 `candidate` 中：
-/// - 不能包含软链接或特殊文件；
-/// - 每个相对路径都存在于 `source` 内且类型匹配；
-/// - 每个普通文件的全部内容都必须是源文件的前缀，不能只比较文件头。
+// 无标记的旧副本必须逐项匹配来源。读取失败、越界链接或无法验证的条目一律保留。
 pub(super) fn is_partial_copy_of(candidate: &Path, source: &Path) -> bool {
-    let Ok(canonical_source) = fs::canonicalize(source) else {
+    let (Ok(root), Ok(copy)) = (source.canonicalize(), candidate.canonicalize()) else {
         return false;
     };
-    if !canonical_source.is_dir() {
-        return false;
-    }
-    is_partial_copy_inner(candidate, &canonical_source, &canonical_source, 0)
+    root.is_dir()
+        && !root.starts_with(&copy)
+        && !copy.starts_with(&root)
+        && matches!(matches_source(&copy, &root, &root, 0), Ok(true))
 }
 
-fn is_partial_copy_inner(
-    candidate: &Path,
-    source_root: &Path,
-    source_dir: &Path,
-    depth: usize,
-) -> bool {
+fn matches_source(copy: &Path, source: &Path, root: &Path, depth: usize) -> io::Result<bool> {
     if depth > MAX_PARTIAL_COPY_DEPTH {
-        return false;
+        return Ok(false);
     }
-    let Ok(entries) = fs::read_dir(candidate) else {
-        return false;
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return false;
-        };
-        let Ok(kind) = entry.file_type() else {
-            return false;
-        };
-        let src_entry = source_dir.join(entry.file_name());
-        let Ok(src_resolved) = fs::canonicalize(&src_entry) else {
-            return false;
-        };
-        if !src_resolved.starts_with(source_root) {
-            return false;
+    for entry in fs::read_dir(copy)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let src = source.join(entry.file_name()).canonicalize()?;
+        if !src.starts_with(root) {
+            return Ok(false);
         }
-        if kind.is_dir() {
-            if !src_resolved.is_dir()
-                || !is_partial_copy_inner(&entry.path(), source_root, &src_resolved, depth + 1)
-            {
-                return false;
-            }
-        } else if kind.is_file() {
-            if !file_is_prefix_of(&entry.path(), &src_resolved) {
-                return false;
-            }
+        let matches = if kind.is_dir() && src.is_dir() {
+            matches_source(&entry.path(), &src, root, depth + 1)?
+        } else if kind.is_file() && src.is_file() {
+            file_is_prefix_of(&entry.path(), &src)?
         } else {
-            return false;
+            false
+        };
+        if !matches {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
-fn file_is_prefix_of(candidate: &Path, source: &Path) -> bool {
-    let (Ok(cand_meta), Ok(src_meta)) = (fs::symlink_metadata(candidate), fs::metadata(source))
-    else {
-        return false;
-    };
-    if !cand_meta.is_file() || !src_meta.is_file() || cand_meta.len() > src_meta.len() {
-        return false;
+fn file_is_prefix_of(candidate: &Path, source: &Path) -> io::Result<bool> {
+    let mut copy = fs::File::open(candidate)?;
+    let mut original = fs::File::open(source)?;
+    if copy.metadata()?.len() > original.metadata()?.len() {
+        return Ok(false);
     }
-    let mut remaining = cand_meta.len();
-    if remaining == 0 {
-        return true;
-    }
-    let (Ok(mut cand_file), Ok(mut src_file)) = (fs::File::open(candidate), fs::File::open(source))
-    else {
-        return false;
-    };
-    let chunk_size = remaining.min(COMPARE_CHUNK_BYTES as u64) as usize;
-    let mut cand_buf = vec![0u8; chunk_size];
-    let mut src_buf = vec![0u8; chunk_size];
-    while remaining > 0 {
-        let len = remaining.min(chunk_size as u64) as usize;
-        if cand_file.read_exact(&mut cand_buf[..len]).is_err()
-            || src_file.read_exact(&mut src_buf[..len]).is_err()
-            || cand_buf[..len] != src_buf[..len]
-        {
-            return false;
+    let mut a = [0; 16 * 1024];
+    let mut b = [0; 16 * 1024];
+    loop {
+        let n = copy.read(&mut a)?;
+        if n == 0 {
+            return Ok(true);
         }
-        remaining -= len as u64;
+        original.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
     }
-    matches!(cand_file.read(&mut [0]), Ok(0))
 }
 
 /// 只看一层真实目录。调用者需为旧版目录提供归属校验，避免仅按命名误删用户目录。

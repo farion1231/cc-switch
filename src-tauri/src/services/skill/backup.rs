@@ -170,18 +170,7 @@ impl SkillService {
 
         // 不看启用：卸载前找这个 Skill 还在哪个目录里有一份可备份的，只读
         for app in AppType::all() {
-            if matches!(
-                app,
-                AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-                    | AppType::StepCode
-            ) && !skill.apps.is_enabled_for(&app)
-            {
+            if MANAGED_COPY_APPS.contains(&app) && !skill.apps.is_enabled_for(&app) {
                 continue;
             }
             let app_dir = match Self::get_app_skills_dir(&app) {

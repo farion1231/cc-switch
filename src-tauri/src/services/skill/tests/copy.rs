@@ -119,12 +119,9 @@ fn failed_copy_does_not_interrupt_import_or_migration_or_create_a_phantom_row() 
                 directory: name.into(),
                 apps: SkillApps::only(&AppType::Claude),
             });
-            assert_eq!(
-                SkillService::import_from_apps(&db, selections.into())
-                    .unwrap()
-                    .len(),
-                2
-            );
+            let error = SkillService::import_from_apps(&db, selections.into()).unwrap_err();
+            assert!(error.to_string().contains("Imported 2 Skills"));
+            assert!(error.to_string().contains("b:"));
         } else {
             if mode == "snapshot" {
                 let rows =
@@ -242,10 +239,10 @@ fn external_references_survive_import_copy_and_cloud_restore() {
     use std::os::unix::fs::symlink;
     let home = tempdir().unwrap();
     let _home = TestHomeGuard::set(home.path());
-    let _scope = crate::scope::enable_only_for_test(&[AppType::Claude, AppType::Codex]);
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Agy, AppType::Codex]);
     let _method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
     let db = Arc::new(Database::memory().unwrap());
-    let app = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    let app = SkillService::get_app_skills_dir(&AppType::Agy).unwrap();
     let source = app.join("demo");
     let shared = app.parent().unwrap().join("shared");
     let notes = home.path().join("notes");
@@ -256,6 +253,7 @@ fn external_references_survive_import_copy_and_cloud_restore() {
     fs::write(shared.join("ref.md"), "ref").unwrap();
     fs::write(app.join("_shared/common.md"), "common").unwrap();
     fs::write(notes.join("n.md"), "note").unwrap();
+    fs::write(notes.join(".env"), "private").unwrap();
     symlink("n.md", notes.join("intro.md")).unwrap();
     symlink("../../shared/ref.md", source.join("ref.md")).unwrap();
     symlink("../_shared/common.md", source.join("common.md")).unwrap();
@@ -265,7 +263,11 @@ fn external_references_survive_import_copy_and_cloud_restore() {
     symlink(&hidden, source.join("private.txt")).unwrap();
     let selection = ImportSkillSelection {
         directory: "demo".into(),
-        apps: SkillApps::only(&AppType::Codex),
+        apps: SkillApps {
+            agy: true,
+            codex: true,
+            ..Default::default()
+        },
     };
     let imported = SkillService::import_from_apps(&db, vec![selection]).unwrap();
     assert_eq!(imported.len(), 1);
@@ -274,6 +276,7 @@ fn external_references_survive_import_copy_and_cloud_restore() {
         .unwrap()
         .join("demo");
     let check = |dir: &Path| {
+        assert!(!dir.join("notes/.env").exists());
         for (name, value) in [
             ("ref.md", "ref"),
             ("common.md", "common"),
@@ -285,6 +288,8 @@ fn external_references_survive_import_copy_and_cloud_restore() {
     };
     check(&ssot);
     check(&native);
+    assert!(source.join("notes").is_symlink());
+    assert!(notes.join(".env").is_file());
     assert_eq!(fs::read_link(ssot.join("private.txt")).unwrap(), hidden);
     let zip = home.path().join("skills.zip");
     zip_skills_ssot(&zip).unwrap();
@@ -629,10 +634,8 @@ fn resync_reclaims_only_abandoned_skill_copies() {
     let dead = child.id();
     child.wait().unwrap();
     let live = std::process::id();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let now = UNIX_EPOCH.elapsed().unwrap();
+    let nonce = (now - Duration::from_secs(48 * 3600)).as_nanos();
     let ssot = SkillService::get_ssot_dir().unwrap();
     let ssot_skill = ssot.join("demo.v2");
     write_skill(&ssot_skill, "demo v2");
@@ -641,6 +644,9 @@ fn resync_reclaims_only_abandoned_skill_copies() {
     let orphan = app.join(&name);
     fs::create_dir_all(&orphan).unwrap();
     fs::write(orphan.join("partial"), b"interrupted").unwrap();
+    let recent = app.join(format!(".demo.v2.tmp-{dead}-{}", now.as_nanos()));
+    fs::create_dir_all(&recent).unwrap();
+    fs::write(recent.join("partial"), b"interrupted").unwrap();
     let keep = [
         disabled.join(&name),
         app.join(format!(".demo.tmp-{live}-{nonce}")),
@@ -663,6 +669,7 @@ fn resync_reclaims_only_abandoned_skill_copies() {
     let result = SkillService::resync_all_apps(&db);
     assert!(result.iter().all(|outcome| outcome.ok));
     assert!(!orphan.exists(), "orphan survived resync: {orphan:?}");
+    assert!(recent.join("partial").exists());
     for dir in keep {
         assert!(dir.join("SKILL.md").is_file(), "removed {dir:?}");
     }
@@ -682,7 +689,7 @@ fn copy_preserves_external_directory_links_and_rejects_cycles_before_replacement
     fs::create_dir(source.join("nested")).unwrap();
     SkillService::create_symlink(&external, &source.join("nested/link")).unwrap();
 
-    SkillService::replace_dest_with_copy(&source, &dest, "demo").unwrap();
+    SkillService::replace_dir_staged(&source, &dest).unwrap();
     assert!(SkillService::is_symlink(&dest.join("nested/link")));
     assert!(SkillService::paths_alias(
         &external,
@@ -691,7 +698,7 @@ fn copy_preserves_external_directory_links_and_rejects_cycles_before_replacement
     let old = fs::read(dest.join("SKILL.md")).unwrap();
     write_skill(&source, "next");
     SkillService::create_symlink(&source, &source.join("nested/cycle")).unwrap();
-    assert!(SkillService::replace_dest_with_copy(&source, &dest, "demo").is_err());
+    assert!(SkillService::replace_dir_staged(&source, &dest).is_err());
     assert_eq!(fs::read(dest.join("SKILL.md")).unwrap(), old);
     assert_eq!(fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
 }
@@ -755,4 +762,33 @@ fn recursive_skill_discovery_does_not_enter_directory_links() {
         .unwrap();
     assert_eq!(skills.len(), 1);
     assert_eq!(skills[0].directory, "local");
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn resync_keeps_a_disabled_apps_external_link_even_when_contents_match() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+    let db = Arc::new(Database::memory().unwrap());
+    let mut skill = poisoned_skill("local:demo", "demo");
+    skill.apps.claude = false;
+    db.save_skill(&skill).unwrap();
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    let native = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("demo");
+    let dotfiles = home.path().join("dotfiles");
+    write_skill(&source, "demo");
+    write_skill(&dotfiles, "demo");
+    fs::create_dir_all(&native).unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("SKILL.md"), native.join("SKILL.md")).unwrap();
+    SkillService::sync_to_app(&db, &AppType::Claude).unwrap();
+    assert!(native.join("SKILL.md").is_symlink());
+    for app in [AppType::Pi, AppType::Omp] {
+        assert!(
+            SkillService::inspect_pi_skill_destination(&source, &native, "demo", &app).is_err()
+        );
+    }
 }

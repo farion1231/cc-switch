@@ -312,9 +312,7 @@ fn scan_desktop_installed_excluding(
         if !is_name_segment(&dir_name) || !is_safe_local_plugin_dir(&local_root, &path) {
             continue;
         }
-        if cli_ids.contains(&dir_name)
-            || read_managed_marker(&path).is_some_and(|marker| cli_ids.contains(&marker.plugin_id))
-        {
+        if cli_ids.contains(&dir_name) {
             continue;
         }
         let manifest = read_desktop_manifest(&path);
@@ -1238,6 +1236,9 @@ mod tests {
         let manual = root.path().join("local/new");
         std::fs::rename(root.path().join("local/old"), &manual).unwrap();
         std::fs::write(manual.join("notes"), "manual").unwrap();
+        let entries = scan_desktop_installed_excluding(root.path(), &HashSet::from(["old".into()]));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "desktop-local:new");
         assert!(!remove_managed_desktop_mirror_in(root.path(), "new").unwrap());
         reconcile_desktop_mirrors_in(root.path(), &[], None, None);
         assert_eq!(
@@ -1250,7 +1251,9 @@ mod tests {
     fn reconcile_removes_interrupted_mirror_stages_only() {
         let root = tempfile::tempdir().unwrap();
         let local = root.path().join("local");
-        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let nonce = (std::time::UNIX_EPOCH.elapsed().unwrap()
+            - std::time::Duration::from_secs(48 * 3600))
+        .as_nanos();
         let abandoned = local.join(format!(".cc-switch-stage-demo-plugin-4194303-{nonce}"));
         let unowned_non_empty = local.join(format!(".cc-switch-stage-user-plugin-4194303-{nonce}"));
         let active = local.join(format!(

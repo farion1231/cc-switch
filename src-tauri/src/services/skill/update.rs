@@ -35,9 +35,9 @@ impl SkillService {
             let rel_str = relative.to_string_lossy().replace('\\', "/");
             hasher.update(rel_str.as_bytes());
             hasher.update(b"\0");
-            let content = fs::read(file_path)
+            let mut file = fs::File::open(file_path)
                 .with_context(|| format!("读取文件失败: {}", file_path.display()))?;
-            hasher.update(&content);
+            std::io::copy(&mut file, &mut hasher)?;
             hasher.update(b"\0");
         }
 
@@ -85,10 +85,16 @@ impl SkillService {
 
     /// 云端恢复会把别名展开成本地文件和目录。仅允许副本里的链接与主副本同名、
     /// 同内容的真实条目匹配。后续替换前的复查仍使用原始副本的严格哈希。
-    pub(super) fn matching_copy_hash(source: &Path, destination: &Path) -> Result<Option<String>> {
+    pub(super) fn matching_copy_hash(
+        source: &Path,
+        destination: &Path,
+        allow_expanded: bool,
+    ) -> Result<Option<String>> {
         let expected = Self::compute_pi_deployment_hash(source)?;
         let actual = Self::compute_pi_deployment_hash(destination)?;
-        if actual == expected || Self::deployment_hash(destination, Some(source))? == expected {
+        if actual == expected
+            || (allow_expanded && Self::deployment_hash(destination, Some(source))? == expected)
+        {
             return Ok(Some(actual));
         }
         Ok(None)
@@ -118,7 +124,18 @@ impl SkillService {
             hasher.update(b"\0");
 
             if file_type.is_symlink() {
-                let target = fs::canonicalize(&path).or_else(|_| fs::read_link(&path))?;
+                let mut target = fs::canonicalize(&path).or_else(|_| fs::read_link(&path))?;
+                if expanded.is_some() && !target.starts_with(&canonical_dir) {
+                    // 外部资料目录中的内部链接按导入后的别名比较，如 notes/intro -> n.md。
+                    for parent in path.ancestors().skip(1).take_while(|p| *p != canonical_dir) {
+                        if parent.is_symlink() {
+                            if let Ok(suffix) = target.strip_prefix(parent.canonicalize()?) {
+                                target = parent.join(suffix);
+                                break;
+                            }
+                        }
+                    }
+                }
                 if let Ok(relative) = target.strip_prefix(&canonical_dir) {
                     hasher.update(b"in-tree-link\0");
                     hasher.update(relative.as_os_str().as_encoded_bytes());
@@ -178,6 +195,13 @@ impl SkillService {
             // 仅当 `__pycache__` 是真实目录且内部只含普通 `*.pyc` 文件时忽略；
             // 若里面存在用户文件、子目录或符号链接，则保留整个目录参与归属校验。
             if file_type.is_dir() && name == "__pycache__" && Self::is_pure_pycache_dir(&path)? {
+                continue;
+            }
+            // 导入外部资料目录时跳过了隐藏条目。原生目录本身的隐藏文件仍参与校验。
+            if expanded.is_some()
+                && name.to_string_lossy().starts_with('.')
+                && !current.canonicalize()?.starts_with(root)
+            {
                 continue;
             }
             // 只沿主副本的真实目录逐层匹配，链接环或重复别名不能无限扩大遍历范围。
@@ -580,26 +604,22 @@ impl SkillService {
 
         let dest = ssot_dir.join(&skill.directory);
         let mut deployments = Vec::new();
-        for app in [
-            AppType::Pi,
-            AppType::Mcode,
-            AppType::Agy,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::Omp,
-            AppType::Copilot,
-            AppType::WorkBuddy,
-            AppType::Codebuddy,
-            AppType::StepCode,
-        ] {
-            if skill.apps.is_enabled_for(&app) {
-                let destination =
-                    Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
-                if let Some(deployment) =
-                    Self::inspect_update_destination(&app, &dest, &destination, &skill.directory)?
-                {
-                    deployments.push((destination, deployment, app));
-                }
+        let mut native_targets = Vec::new();
+        for app in skill
+            .apps
+            .enabled_apps()
+            .into_iter()
+            .filter(Self::requires_verified_copy)
+        {
+            let destination =
+                Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
+            if let Some(deployment) =
+                Self::inspect_update_destination(&app, &dest, &destination, &skill.directory)?
+            {
+                deployments.push((destination.clone(), deployment, app.clone()));
+            }
+            if MANAGED_COPY_APPS.contains(&app) {
+                native_targets.push((destination, app));
             }
         }
 
@@ -615,34 +635,9 @@ impl SkillService {
         Self::create_uninstall_backup(&skill)
             .map_err(|err| anyhow!("更新前备份 Skill {} 失败: {err:#}", skill.directory))?;
 
-        if !(skill.apps.mcode
-            || skill.apps.agy
-            || skill.apps.kimi
-            || skill.apps.dsh
-            || skill.apps.copilot
-            || skill.apps.workbuddy
-            || skill.apps.codebuddy
-            || skill.apps.stepcode)
-        {
-            Self::replace_dir_staged(&source, &dest)?;
-        }
-
-        // 计算新哈希 + 解析新元数据
-        let metadata_source = if skill.apps.mcode
-            || skill.apps.agy
-            || skill.apps.kimi
-            || skill.apps.dsh
-            || skill.apps.copilot
-            || skill.apps.workbuddy
-            || skill.apps.codebuddy
-            || skill.apps.stepcode
-        {
-            &source
-        } else {
-            &dest
-        };
-        let new_hash = Self::compute_dir_hash(metadata_source).ok();
-        let skill_md = metadata_source.join("SKILL.md");
+        // 读取即将安装的同一份内容，避免先替换旧目录再读取元数据。
+        let new_hash = Self::compute_dir_hash(&source).ok();
+        let skill_md = source.join("SKILL.md");
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 
         // 更新 readme_url
@@ -676,37 +671,13 @@ impl SkillService {
             updated_at: chrono::Utc::now().timestamp(),
         };
 
-        let mut updated_skill = if skill.apps.mcode
-            || skill.apps.agy
-            || skill.apps.kimi
-            || skill.apps.dsh
-            || skill.apps.copilot
-            || skill.apps.workbuddy
-            || skill.apps.codebuddy
-            || skill.apps.stepcode
-        {
+        let mut updated_skill = if !native_targets.is_empty() {
             Self::update_managed_skill_files(
                 &source,
                 &dest,
                 &skill.directory,
                 &deployments,
-                &[
-                    AppType::Mcode,
-                    AppType::Agy,
-                    AppType::Kimi,
-                    AppType::Dsh,
-                    AppType::Copilot,
-                    AppType::WorkBuddy,
-                    AppType::Codebuddy,
-                    AppType::StepCode,
-                ]
-                .iter()
-                .filter(|app| skill.apps.is_enabled_for(app))
-                .map(|app| {
-                    Self::get_app_skills_dir(app)
-                        .map(|dir| (dir.join(&skill.directory), app.clone()))
-                })
-                .collect::<Result<Vec<_>>>()?,
+                &native_targets,
                 || {
                     if !db.update_skill_metadata(&updated_metadata)? {
                         return Err(anyhow!("Skill no longer installed: {}", skill.id));
@@ -715,6 +686,7 @@ impl SkillService {
                 },
             )?
         } else {
+            Self::replace_dir_staged(&source, &dest)?;
             for (destination, deployment, app) in deployments {
                 Self::refresh_pi_skill_destination(
                     &dest,
@@ -731,19 +703,7 @@ impl SkillService {
 
         // 同步到所有已启用的应用目录
         for app in updated_skill.apps.enabled_apps() {
-            if matches!(
-                app,
-                AppType::Pi
-                    | AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Omp
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-                    | AppType::StepCode
-            ) {
+            if Self::requires_verified_copy(&app) {
                 continue;
             }
             if let Err(e) = Self::sync_to_app_dir(&updated_skill.directory, &app) {
@@ -778,53 +738,62 @@ impl SkillService {
         }
     }
 
-    /// Stage a new skill directory into a sibling staging dir and move it into
-    /// place only when `dest` does not already exist (including broken symlinks).
+    fn stage_dir(
+        source: &Path,
+        dest: &Path,
+        copy: impl FnOnce(&Path, &Path) -> Result<()>,
+    ) -> Result<tempfile::TempDir> {
+        let parent = dest.parent().context("Skill destination has no parent")?;
+        fs::create_dir_all(parent)?;
+        let staging = copy_staging::create(parent)?;
+        copy(source, &staging.path().join("new"))?;
+        Ok(staging)
+    }
+
+    // 更新时新文件还在下载目录中，链接必须指向最终的主副本。
+    pub(super) fn stage_deployment(
+        source: &Path,
+        ssot: &Path,
+        dest: &Path,
+        method: SyncMethod,
+    ) -> Result<tempfile::TempDir> {
+        Self::stage_dir(source, dest, |source, replacement| {
+            if method != SyncMethod::Copy {
+                match Self::create_symlink(ssot, replacement) {
+                    Ok(()) => return Ok(()),
+                    Err(error) if method == SyncMethod::Symlink => return Err(error),
+                    Err(error) => log::warn!("Skill 链接创建失败，回退到复制: {error:#}"),
+                }
+            }
+            Self::copy_dir_recursive(source, replacement)
+        })
+    }
+
     pub(super) fn install_dir_staged_new(
         source: &Path,
         dest: &Path,
-        copy: fn(&Path, &Path) -> Result<()>,
+        copy: impl FnOnce(&Path, &Path) -> Result<()>,
     ) -> Result<()> {
-        if dest.symlink_metadata().is_ok() {
-            return Err(anyhow!(
+        // 复制期间可能出现同名路径，包括失效的链接。
+        let ensure_vacant = || match dest.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => Err(anyhow!(
                 "SSOT 目录中已存在未登记的同名路径，拒绝覆盖: {}",
                 dest.display()
-            ));
-        }
-        let parent = dest.parent().context("Skill destination has no parent")?;
-        fs::create_dir_all(parent)?;
-        let staging = copy_staging::create(parent)?;
-        let replacement = staging.path().join("new");
-        copy(source, &replacement)?;
-
-        if dest.symlink_metadata().is_ok() {
-            return Err(anyhow!(
-                "SSOT 目录中已存在未登记的同名路径，拒绝覆盖: {}",
-                dest.display()
-            ));
-        }
-        fs::rename(&replacement, dest)?;
-
-        let staging_path = staging.path().to_path_buf();
-        if let Err(error) = staging.close() {
-            log::warn!(
-                "Skill installed, but removing staging dir {} failed: {error}",
-                staging_path.display()
-            );
-        }
+            )),
+        };
+        ensure_vacant()?;
+        let staging = Self::stage_dir(source, dest, copy)?;
+        ensure_vacant()?;
+        fs::rename(staging.path().join("new"), dest)?;
+        copy_staging::close(staging);
         Ok(())
     }
 
-    /// Copy `source` into a sibling staging directory first and only then swap it
-    /// in for `dest`, so a copy that fails part-way (I/O error, permissions, path
-    /// length) leaves the installed skill untouched instead of deleting it (#9521).
     pub(super) fn replace_dir_staged(source: &Path, dest: &Path) -> Result<()> {
-        let parent = dest.parent().context("Skill destination has no parent")?;
-        fs::create_dir_all(parent)?;
-        let staging = copy_staging::create(parent)?;
-        let replacement = staging.path().join("new");
-        Self::copy_dir_recursive(source, &replacement)?;
-
+        Self::validate_sync_source_dir(source)?;
+        let staging = Self::stage_dir(source, dest, Self::copy_dir_recursive)?;
         copy_staging::replace(staging, dest)?;
         Ok(())
     }
@@ -860,49 +829,34 @@ impl SkillService {
         native_targets: &[(PathBuf, AppType)],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        Self::validate_sync_source_dir(source, directory)?;
-        let mut targets = vec![(ssot.to_path_buf(), false, false)];
-        for (destination, deployment, app) in deployments {
-            Self::ensure_pi_skill_destination_matches(ssot, destination, directory, app)?;
-            let use_symlink = matches!(deployment, PiSkillDeployment::Symlink { .. })
-                && !Self::app_requires_copy_sync(app);
-            let strict_symlink = use_symlink
-                && (Self::effective_sync_method(app, destination) == SyncMethod::Symlink
-                    || Self::is_symlink(destination));
-            targets.push((destination.clone(), use_symlink, strict_symlink));
+        Self::validate_sync_source_dir(source)?;
+        let mut staged = vec![(
+            ssot,
+            Self::stage_dir(source, ssot, Self::copy_dir_recursive)?,
+        )];
+        for (dest, deployment, app) in deployments {
+            let method = Self::deployment_method(deployment, app);
+            staged.push((dest, Self::stage_deployment(source, ssot, dest, method)?));
         }
-        for (native, app) in native_targets {
-            if !native.exists() && !Self::is_symlink(native) {
-                let effective = Self::effective_sync_method(app, native);
-                targets.push((
-                    native.clone(),
-                    effective != SyncMethod::Copy,
-                    effective == SyncMethod::Symlink,
+        for (dest, app) in native_targets {
+            if !dest.exists() && !Self::is_symlink(dest) {
+                let method = Self::effective_sync_method(app, dest);
+                staged.push((dest, Self::stage_deployment(source, ssot, dest, method)?));
+            }
+        }
+
+        // 大目录复制可能耗时较长，替换前再确认原生副本仍属于主副本。
+        for (dest, _, app) in deployments {
+            Self::ensure_pi_skill_destination_matches(ssot, dest, directory, app)?;
+        }
+        for (dest, _) in staged.iter().skip(1 + deployments.len()) {
+            if dest.symlink_metadata().is_ok() {
+                return Err(anyhow!(
+                    "Skill 已在操作期间发生变化，拒绝覆盖: {}",
+                    dest.display()
                 ));
             }
         }
-
-        let mut staged = Vec::new();
-        for (destination, symlink, strict_symlink) in targets {
-            let parent = destination
-                .parent()
-                .context("Skill destination has no parent")?;
-            fs::create_dir_all(parent)?;
-            let staging = copy_staging::create(parent)?;
-            let replacement = staging.path().join("new");
-            if symlink {
-                if let Err(error) = Self::create_symlink(ssot, &replacement) {
-                    if strict_symlink {
-                        return Err(error);
-                    }
-                    Self::copy_dir_recursive(source, &replacement)?;
-                }
-            } else {
-                Self::copy_dir_recursive(source, &replacement)?;
-            }
-            staged.push((destination, staging));
-        }
-
         let mut changed = 0;
         let result = (|| {
             for (destination, staging) in &staged {
