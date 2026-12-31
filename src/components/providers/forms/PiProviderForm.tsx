@@ -36,6 +36,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ProviderFormProps, ProviderFormValues } from "./ProviderForm";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import JsonEditor from "@/components/JsonEditor";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
@@ -592,6 +594,7 @@ export function PiProviderForm({
     isOfficialAccountAdd,
     onAccountLoginChange,
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
   const { data: existingProviders } = useProvidersQuery(appId);
@@ -642,6 +645,7 @@ export function PiProviderForm({
   }, [initialConfig.models]);
   const [models, setModelsState] = useState<PiModelDraft[]>(initialModels);
   const modelsRef = useRef(initialModels);
+  const editedModelKey = useRef<string | null>(null);
   const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -980,6 +984,7 @@ export function PiProviderForm({
   const selectPreset = (id: string) => {
     setFormError(null);
     setSelectedPresetId(id);
+    setProxyUrl("");
     invalidateFetchedModels();
     if (id === "custom") {
       setSelectedPreset(null);
@@ -1119,13 +1124,18 @@ export function PiProviderForm({
   // 读最新的模型行，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) => {
     const row = modelsRef.current.find((model) => model.key === key);
+    if (!row || row.id !== id || !id.trim()) return;
     // 模型单独指向别的地址时，按它实际请求的地址查参数。
-    const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
+    const rowBaseUrl = piModelProtocol(row, protocolRef.current).baseUrl;
     fillModelMetadata(
       id,
       (metadata) => {
         const current = modelsRef.current.find((model) => model.key === key);
         if (current?.id !== id) return false;
+        if (
+          piModelProtocol(current, protocolRef.current).baseUrl !== rowBaseUrl
+        )
+          return false;
         const filled = fillPiModelDraft(
           current,
           metadata,
@@ -1284,6 +1294,7 @@ export function PiProviderForm({
       {
         apiFormat: api,
         requestHeaders,
+        proxyUrl,
       },
     )
       .then((result) => {
@@ -1307,7 +1318,7 @@ export function PiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [api, apiKey, baseUrl, providerHeaders, t]);
+  }, [api, apiKey, baseUrl, providerHeaders, proxyUrl, t]);
 
   const handleApiChange = useCallback(
     (value: string) => {
@@ -1554,6 +1565,10 @@ export function PiProviderForm({
     try {
       const trimmedName = identity.name.trim();
       if (isStepcodeOfficial) {
+        const officialMeta = initialData?.meta
+          ? { ...initialData.meta }
+          : undefined;
+        if (officialMeta) delete officialMeta.proxyUrl;
         await onSubmit({
           ...identity,
           name: trimmedName,
@@ -1561,7 +1576,7 @@ export function PiProviderForm({
           providerKey: providerId,
           presetCategory: "official",
           settingsConfig: "{}",
-          meta: initialData?.meta,
+          meta: officialMeta,
         });
         return;
       }
@@ -1615,7 +1630,10 @@ export function PiProviderForm({
         providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
-        meta: initialData?.meta,
+        meta:
+          category === "official"
+            ? initialData?.meta
+            : withProviderProxy(initialData?.meta, proxyUrl),
       };
       await onSubmit(values);
     } catch (error) {
@@ -1891,9 +1909,19 @@ export function PiProviderForm({
                               <ImeSafeInput
                                 id={idField}
                                 value={model.id}
-                                onValueChange={(next) =>
-                                  changeModelId(model.key, next)
-                                }
+                                onValueChange={(next) => {
+                                  editedModelKey.current = model.key;
+                                  changeModelId(model.key, next);
+                                }}
+                                onBlur={(event) => {
+                                  if (editedModelKey.current === model.key) {
+                                    fillModelMetadataFor(
+                                      model.key,
+                                      event.currentTarget.value,
+                                    );
+                                  }
+                                  editedModelKey.current = null;
+                                }}
                                 placeholder="model-id"
                                 aria-label={t("pi.form.modelId")}
                                 required
@@ -2376,6 +2404,17 @@ export function PiProviderForm({
             </Collapsible>
           </fieldset>
         )}
+
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          category !== "official" && (
+            <ProviderProxyField
+              id="pi-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly
+            />
+          )}
 
         {hasConfigurationSelection && !isStepcodeOfficial && isOmp && (
           <NativeConfigEditor

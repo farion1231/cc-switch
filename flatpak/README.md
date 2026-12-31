@@ -77,7 +77,7 @@ If you prefer minimal permissions (e.g., for Flathub submission or security conc
   # - --filesystem=~/.copilot:create             # GitHub Copilot CLI
   # - --filesystem=~/.workbuddy:create           # WorkBuddy (CN)
   # - --filesystem=~/.workbuddy-ai:create        # WorkBuddy (Global)
-  # - --filesystem=~/.codebuddy:create           # CodeBuddy CLI
+  # - --filesystem=~/.codebuddy:create           # WorkBuddy Code
   # - --filesystem=~/.zcode:create               # ZCode
   # - --filesystem=~/.qoder:create               # Qoder CLI (Global)
   # - --filesystem=~/.qoder-cn:create            # Qoder CLI (CN)

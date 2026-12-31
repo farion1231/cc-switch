@@ -90,6 +90,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ProviderProxyField } from "./ProviderProxyField";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
@@ -104,6 +105,7 @@ import { PeakPricingField } from "./PeakPricingField";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { codexPresetModelSources } from "@/config/presetModelMetadata";
 import {
   fillCodexCatalogModel,
@@ -248,6 +250,9 @@ interface CodexFormFieldsProps {
   /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
   peakPricing?: boolean;
   onPeakPricingChange?: (value: boolean | undefined) => void;
+  // Per-provider outbound proxy
+  proxyUrl: string;
+  onProxyUrlChange: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -512,6 +517,8 @@ export function CodexFormFields({
   onBillingMultiplierChange,
   peakPricing,
   onPeakPricingChange,
+  proxyUrl,
+  onProxyUrlChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -541,6 +548,7 @@ export function CodexFormFields({
     isFullUrl,
     codexApiKey,
     customUserAgent,
+    proxyUrl,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
@@ -586,6 +594,7 @@ export function CodexFormFields({
     !!customUserAgent ||
     !!billingMultiplier ||
     peakPricing !== undefined ||
+    !!proxyUrl.trim() ||
     hasRequestOverrides ||
     isAnthropicFormat ||
     isGeminiNativeFormat ||
@@ -609,13 +618,14 @@ export function CodexFormFields({
     }
   }, [hasAnyAdvancedValue, isXaiOauthPreset]);
 
-  // Stack 布局的高级区（思考能力、Anthropic 专有项、User-Agent、请求覆盖）：填了 UA 或请求
+  // Stack 布局的高级区（思考能力、Anthropic 专有项、代理、User-Agent、请求覆盖）：填了代理、UA 或请求
   // 覆盖才展开，其余多是预设自带的。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
       peakPricing !== undefined ||
+      !!proxyUrl.trim() ||
       hasRequestOverrides,
   );
 
@@ -899,6 +909,7 @@ export function CodexFormFields({
               ? "google-generative-ai"
               : undefined,
             requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
+            proxyUrl: proxyUrl.trim() || undefined,
           },
         ),
       receiveFetchedModels,
@@ -914,6 +925,7 @@ export function CodexFormFields({
     isFullUrl,
     isGeminiNativeFormat,
     customUserAgent,
+    proxyUrl,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
@@ -927,6 +939,7 @@ export function CodexFormFields({
     t,
   ]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: codexBaseUrl,
     presets: codexPresetModelSources,
@@ -1629,7 +1642,7 @@ export function CodexFormFields({
           onChange={onPeakPricingChange}
         />
       )}
-      <p className="text-xs leading-relaxed text-fg-2">
+      <p className="border-t border-border pt-3 text-xs leading-relaxed text-fg-2">
         {isGrokBuild
           ? t("grokBuild.routeOnlySettingsHint", {
               defaultValue: "以下设置只在路由模式下生效。",
@@ -1745,6 +1758,9 @@ export function CodexFormFields({
                           model: event.target.value,
                         })
                       }
+                      {...typedModelId((id) =>
+                        fillCatalogRowMetadata(row.rowId, id.trim()),
+                      )}
                       placeholder={t("codexConfig.catalogModelPlaceholder", {
                         defaultValue: "例如: deepseek-flash",
                       })}
@@ -1927,6 +1943,7 @@ export function CodexFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>
@@ -2164,12 +2181,6 @@ export function CodexFormFields({
   if (variant === "stack") {
     const showFormatFields = shouldShowSpeedTest && !isXaiOauthPreset;
     const showReasoning = isChatFormat && canEditReasoning;
-    // Copilot 不显示 UA 和请求覆盖，Responses 格式下高级区就空了。
-    const hasStackAdvancedContent =
-      showFullUrlToggle ||
-      (showFormatFields && isAnthropicFormat) ||
-      showReasoning ||
-      userAgentAndOverrides !== null;
     return (
       <>
         {oauthSections}
@@ -2226,69 +2237,70 @@ export function CodexFormFields({
         )}
         {defaultModelField}
 
-        {hasStackAdvancedContent && (
-          <Collapsible
-            open={stackAdvancedExpanded}
-            onOpenChange={setStackAdvancedExpanded}
-            className="rounded-lg border border-border p-4"
-          >
-            <CollapsibleTrigger asChild>
-              <Button
-                type="button"
-                variant={null}
-                size="sm"
-                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
-              >
-                {stackAdvancedExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
+        <Collapsible
+          open={stackAdvancedExpanded}
+          onOpenChange={setStackAdvancedExpanded}
+          className="rounded-lg border border-border p-4"
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant={null}
+              size="sm"
+              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+            >
+              {stackAdvancedExpanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+              {t("providerForm.advancedOptionsToggle", {
+                defaultValue: "高级选项",
+              })}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
+            {showFullUrlToggle && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={onFullUrlChange}
+                geminiNative={isGeminiNativeFormat}
+              />
+            )}
+            {showFormatFields &&
+              isAnthropicFormat &&
+              impersonateClaudeCodeToggle}
+            {showFormatFields && isAnthropicFormat && maxOutputTokensField}
+            {showReasoning && (
+              <div
+                className={cn(
+                  "space-y-3",
+                  showFormatFields &&
+                    isAnthropicFormat &&
+                    "border-t border-border pt-3",
                 )}
-                {t("providerForm.advancedOptionsToggle", {
-                  defaultValue: "高级选项",
-                })}
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-3 pt-3">
-              {showFullUrlToggle && (
-                <FullUrlToggle
-                  checked={isFullUrl}
-                  onCheckedChange={onFullUrlChange}
-                  geminiNative={isGeminiNativeFormat}
-                />
+              >
+                {reasoningFields}
+              </div>
+            )}
+            <div
+              className={cn(
+                "space-y-3",
+                (showFullUrlToggle ||
+                  (showFormatFields && isAnthropicFormat) ||
+                  showReasoning) &&
+                  "border-t border-border pt-3",
               )}
-              {showFormatFields &&
-                isAnthropicFormat &&
-                impersonateClaudeCodeToggle}
-              {showFormatFields && isAnthropicFormat && maxOutputTokensField}
-              {showReasoning && (
-                <div
-                  className={cn(
-                    "space-y-3",
-                    showFormatFields &&
-                      isAnthropicFormat &&
-                      "border-t border-border pt-3",
-                  )}
-                >
-                  {reasoningFields}
-                </div>
-              )}
-              {userAgentAndOverrides && (
-                <div
-                  className={cn(
-                    "space-y-3",
-                    (showFullUrlToggle ||
-                      (showFormatFields && isAnthropicFormat) ||
-                      showReasoning) &&
-                      "border-t border-border pt-3",
-                  )}
-                >
-                  {userAgentAndOverrides}
-                </div>
-              )}
-            </CollapsibleContent>
-          </Collapsible>
-        )}
+            >
+              <ProviderProxyField
+                id="codex-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
+              {userAgentAndOverrides}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
 
         {speedTestModal}
       </>
@@ -2556,17 +2568,22 @@ export function CodexFormFields({
               </div>
             )}
 
-            {userAgentAndOverrides && (
-              <div
-                className={cn(
-                  "space-y-3",
-                  (shouldShowSpeedTest || (isChatFormat && canEditReasoning)) &&
-                    "border-t border-border pt-3",
-                )}
-              >
-                {userAgentAndOverrides}
-              </div>
-            )}
+            <div
+              className={cn(
+                "space-y-3",
+                (shouldShowSpeedTest ||
+                  isCopilotPreset ||
+                  (isChatFormat && canEditReasoning)) &&
+                  "border-t border-border pt-3",
+              )}
+            >
+              <ProviderProxyField
+                id="codex-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
+              {userAgentAndOverrides}
+            </div>
           </CollapsibleContent>
         </Collapsible>
       )}

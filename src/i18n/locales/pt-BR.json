@@ -103,6 +103,7 @@
       "appsTitle": "Aplicativos para gerenciar",
       "appsBody": "Marque os aplicativos que você usa. Os demais ficam fora da barra lateral, e o CC Switch não lê nem grava a configuração deles.",
       "appsCallout": "Você pode alterar isso a qualquer momento na página Aplicativos. Pular o tutorial nesta etapa ativa todos os aplicativos e recursos.",
+      "appsCalloutNewInstall": "Você pode alterar isso a qualquer momento na página Aplicativos. Pular o tutorial nesta etapa ativa os aplicativos marcados por padrão e todos os recursos.",
       "featuresTitle": "Recursos a ativar",
       "featuresBody": "Desative o que não precisar: a entrada fica oculta e o CC Switch para de ler e gravar arquivos de aplicativos para ela (em Contas, apenas a entrada fica oculta).",
       "featuresCallout": "Você pode alterar isso a qualquer momento em Configurações → Geral. Pular o tutorial nesta etapa mantém os aplicativos que você acabou de escolher e ativa todos os recursos.",
@@ -526,7 +527,7 @@
       "confirmDesktopRestartHelp": "Quando desativado, clicar em \"Reiniciar aplicativo\" nas notificações pula o diálogo de confirmação e reinicia imediatamente os aplicativos de desktop em execução."
     },
     "authCenter": {
-      "description": "Gerencie assinaturas OAuth injetadas pelo serviço de roteamento (GitHub Copilot, ChatGPT e xAI — usadas como provedores no modo de Roteamento, exceto a vinculação de login oficial do Codex), a alternância oficial entre várias contas do Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy e Qoder (para a edição selecionada na página Aplicativos), bem como o login oficial do DeepSeek Harness (conta única).",
+      "description": "Gerencie assinaturas OAuth injetadas pelo serviço de roteamento (GitHub Copilot, ChatGPT e xAI — usadas como provedores no modo de Roteamento, exceto a vinculação de login oficial do Codex), a alternância oficial entre várias contas do Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, WorkBuddy Code e Qoder (para a edição selecionada na página Aplicativos), bem como o login oficial do DeepSeek Harness (conta única).",
       "beta": "Beta"
     },
     "advanced": {
@@ -620,7 +621,7 @@
           "addRule": "Adicionar regra",
           "addFirstRule": "Adicionar primeira regra",
           "resetAllBuiltin": "Restaurar todos os padrões",
-          "customHint": "Regras personalizadas têm prioridade sobre as regras integradas quando há correspondências sobrepostas. Deixe o marcador vazio para usar o marcador localizado padrão. Adicionar o nome de um projeto ou pasta como palavra-chave também censura caminhos de diretórios de trabalho nos prompts de sistema (por exemplo, /Users/me/[REDACTED]/src), o que pode afetar a busca de arquivos.",
+          "customHint": "Regras personalizadas têm prioridade sobre as regras integradas quando há correspondências sobrepostas. Deixe o marcador vazio para usar o marcador localizado padrão ou coloque marcadores personalizados entre colchetes, como [NAME]. Adicionar o nome de um projeto ou pasta como palavra-chave também censura caminhos de diretórios de trabalho nos prompts de sistema (por exemplo, /Users/me/[REDACTED]/src), o que pode afetar a busca de arquivos.",
           "emptyTitle": "Nenhuma regra personalizada ainda",
           "emptyDescription": "Adicione palavras-chave literais para nomes de projetos sensíveis ou expressões regulares para formatos de tokens internos.",
           "toggleCustomRule": "Ativar regra personalizada {{name}}",
@@ -1678,7 +1679,7 @@
     "selectSessionLabel": "Selecionar {{title}}",
     "agyDeleteHint": "Exclua esta sessão no Antigravity para remover também seu estado de execução",
     "mcodeDeleteHint": "Exclua-a no MiniMax Code",
-    "codebuddyDeleteHint": "Gerencie esta sessão no CodeBuddy: trabalhos em segundo plano, colegas e histórico de arquivos se referem à transcrição dela",
+    "codebuddyDeleteHint": "Gerencie esta sessão no WorkBuddy Code: trabalhos em segundo plano, colegas e histórico de arquivos se referem à transcrição dela",
     "zcodeDeleteHint": "Exclua esta sessão no ZCode para que seus registros de histórico e uso permaneçam consistentes",
     "openclawDeleteHint": "Exclua esta sessão no OpenClaw para que seu banco de dados e arquivos permaneçam consistentes",
     "groupMeta": "{{count}} sessões · {{time}}",
@@ -2097,6 +2098,11 @@
     "fetchModelsEndpointNotFound": "Nenhum endpoint de modelos acessível encontrado. Por favor, verifique a URL base ou confirme se o provedor expõe esta API.",
     "fetchModelsTimeout": "A requisição excedeu o tempo limite, verifique a conexão de rede",
     "customUserAgentHelp": "Substitui o User-Agent das solicitações encaminhadas ao provedor.",
+    "proxyUrl": "URL do proxy",
+    "proxyUrlHelp": "As solicitações para este provedor (encaminhamento, testes de velocidade, busca de modelos) passam por este proxy. Deixe vazio para seguir o proxy do sistema. O proxy global tem precedência quando ativado.",
+    "proxyUrlHelpDirect": "As solicitações que o CC Switch faz para este provedor (testes de velocidade, busca de modelos) passam por este proxy. O aplicativo em si se conecta diretamente ao provedor e não é afetado. Deixe vazio para seguir o proxy do sistema. O proxy global tem precedência quando ativado.",
+    "proxyUrlGlobalEnabled": "O proxy global está ativado, portanto esta configuração não tem efeito. Limpe o proxy global em Configurações para usar um proxy por provedor.",
+    "proxyUrlInvalid": "URL de proxy inválida. Esquemas suportados: http, https, socks5, socks5h.",
     "localProxyRequestOverridesHelp": "Aplica-se à solicitação upstream após a conversão de formato.",
     "upstreamStreamMode": "Streaming upstream",
     "upstreamStreamModeAuto": "Não alterar (padrão)",
@@ -2449,7 +2455,7 @@
     "loginWith": {
       "deepseek": "Entrar com uma conta DeepSeek",
       "workbuddy": "Entrar com uma conta WorkBuddy",
-      "codebuddy": "Entrar com uma conta CodeBuddy",
+      "codebuddy": "Entrar com uma conta WorkBuddy Code",
       "kimi": "Entrar com uma conta Kimi",
       "claude": "Entrar com uma conta Claude",
       "chatgpt": "Entrar com uma conta ChatGPT",
@@ -2941,6 +2947,7 @@
     "volcengineKeyConsoleLink": "Criar chaves em:",
     "zhipuTeamHint": "Os IDs da organização e do projeto estão na URL da página de uso da equipe. A chave de API vem deste provedor e deve ser uma chave de equipe.",
     "zhipuTeamConsoleLink": "Página de uso da equipe:",
+    "minimaxAdminKeyHint": "O MiniMax só informa o saldo de pagamento conforme o uso com uma Admin Key. Se ficar em branco, o cartão não mostra o saldo.",
     "organizationId": "ID da Organização",
     "organizationIdPlaceholder": "ex: org-xxxxxx",
     "projectId": "ID do Projeto",
@@ -3614,6 +3621,8 @@
     "parseError": "Falha ao analisar o link direto",
     "importSuccess": "Importação bem-sucedida",
     "importSuccessDescription": "O provedor \"{{name}}\" foi importado com sucesso",
+    "importedNotSwitched": "Provedor importado, mas não foi possível alternar para ele",
+    "promptImportedNotEnabled": "Prompt importado, mas não foi possível ativá-lo",
     "importError": "Falha ao importar",
     "configSource": "Origem da Configuração",
     "codexConfigScopeHint": "Apenas as configurações pertencentes a este provedor (endpoint, autenticação, modelo, esforço de raciocínio etc.) são importadas; configurações globais como [features], MCP e permissões são ignoradas.",
@@ -5027,7 +5036,7 @@
       "chatgptHelp": "Usado por predefinições do ChatGPT no Claude Code e Claude Desktop, e pelo vínculo de login oficial do Codex. Provedores sem conta escolhida usam a conta Padrão.",
       "xaiHelp": "Usado por predefinições da xAI no Claude Code, Claude Desktop e Codex, e pelo vínculo de login oficial do Grok Build CLI. Provedores sem conta escolhida usam a conta Padrão.",
       "agyHelp": "O login oficial compartilhado do Antigravity Desktop e da CLI (agy). Apenas uma conta pode estar conectada por vez. Ao alternar, o CC Switch grava a conta selecionada e limpa o estado obsoleto do escopo desktop para que, ao reabrir o Antigravity, ela seja usada. Adicionar conta obtém um link de login via agy para você autorizar no navegador (versões mais antigas do agy usam o terminal como alternativa; se o agy não estiver instalado mas o aplicativo Desktop estiver, ele abre o Desktop para você fazer login lá). A cota é consultada pelo /usage do próprio agy, então só é possível verificar a conta conectada no momento; as outras contas mostram a última cota em cache.",
-      "codebuddyHelp": "O login oficial do CodeBuddy (tanto do site chinês quanto do internacional). Para alternar de conta, escolha \"Alternar o CodeBuddy para esta conta\" no menu … da conta ou adicione o cartão \"Login oficial do CodeBuddy\", vinculado a ela, na lista de provedores. \"Adicionar conta\" abre um terminal executando o codebuddy e adiciona a conta aqui quando você terminar; se o CodeBuddy já estiver conectado, ele é desconectado por enquanto e pode ser restaurado se você desistir. O CodeBuddy atualiza os próprios tokens.",
+      "codebuddyHelp": "O login oficial do WorkBuddy Code (tanto do site chinês quanto do internacional). Para alternar de conta, escolha \"Alternar o WorkBuddy Code para esta conta\" no menu … da conta ou adicione o cartão \"Login oficial do WorkBuddy Code\", vinculado a ela, na lista de provedores. \"Adicionar conta\" abre um terminal executando o codebuddy e adiciona a conta aqui quando você terminar; se o WorkBuddy Code já estiver conectado, ele é desconectado por enquanto e pode ser restaurado se você desistir. O WorkBuddy Code atualiza os próprios tokens.",
       "qoderHelp": "O login oficial do {{app}}. As edições chinesa e internacional têm contas próprias cada uma. Para alternar de conta, escolha \"Alternar o {{app}} para esta conta\" no menu … da conta ou adicione o cartão oficial vinculado a ela na lista de provedores. \"Adicionar conta\" faz login pelo navegador e mantém a conta atual do {{app}} como está. Excluir uma conta remove apenas o login salvo no CC Switch; o {{app}} continua conectado.",
       "workbuddyHelp": "O login oficial do aplicativo desktop {{app}}. O CC Switch não consegue fazer login no {{app}} por você; ele só pode salvar a conta com que o {{app}} está conectado (um snapshot dos arquivos de login dele). Para alternar de conta, escolha “Alternar o {{app}} para esta conta” no menu … da conta ou adicione o cartão Login oficial do WorkBuddy, vinculado a ela, na lista de provedores (apenas um cartão oficial é adicionado por vez). Snapshots só funcionam neste computador e não são sincronizados.",
       "claudeHelpTerminal": "Contas oficiais de assinatura do Claude Code (Pro / Max / Team). A pasta de configuração do Claude foi substituída nas Configurações, então alternar cartões não altera o login do Claude Code. Escolha uma conta em um cartão oficial e use Abrir Terminal no cartão.",
@@ -5119,16 +5128,16 @@
       "expiredNote": "Login expirado, faça login novamente",
       "addedOn": "Adicionada em {{date}}",
       "imported": "{{login}} adicionada.",
-      "uncollected": "O CodeBuddy está conectado como {{login}}, que ainda não está nesta lista.",
+      "uncollected": "O WorkBuddy Code está conectado como {{login}}, que ainda não está nesta lista.",
       "importCurrent": "Adicionar conta atual",
-      "unrecognized": "O arquivo de login do CodeBuddy está em formato não reconhecido",
+      "unrecognized": "O arquivo de login do WorkBuddy Code está em formato não reconhecido",
       "unrecognizedNote": "Ele pode estar criptografado pelo WorkBuddy. O CC Switch não o altera e não consegue alternar contas.",
-      "statusLoadFailed": "Não foi possível ler as contas do CodeBuddy. Tente novamente.",
-      "empty": "Nenhuma conta do CodeBuddy ainda. Clique em Adicionar conta para fazer login ou adicione a conta com que o CodeBuddy está conectado.",
-      "current": "Em uso pelo CodeBuddy",
-      "pendingNote": "Codebuddy aberto em um terminal. Siga as instruções para fazer login (digite /login se nenhuma tela de login aparecer); a conta é adicionada aqui quando você terminar.",
+      "statusLoadFailed": "Não foi possível ler as contas do WorkBuddy Code. Tente novamente.",
+      "empty": "Nenhuma conta do WorkBuddy Code ainda. Clique em Adicionar conta para fazer login ou adicione a conta com que o WorkBuddy Code está conectado.",
+      "current": "Em uso pelo WorkBuddy Code",
+      "pendingNote": "codebuddy aberto em um terminal. Siga as instruções para fazer login (digite /login se nenhuma tela de login aparecer); a conta é adicionada aqui quando você terminar.",
       "reopenTerminal": "Reabrir terminal",
-      "removeNote": "Remove apenas a cópia do CC Switch. O CodeBuddy continua conectado.",
+      "removeNote": "Remove apenas a cópia do CC Switch. O WorkBuddy Code continua conectado.",
       "localOnly": "As cópias de conta ficam só neste computador e não são sincronizadas. Adicione as contas novamente em outro computador.",
       "quota": {
         "credits": "Créditos",
@@ -5136,7 +5145,7 @@
         "unlimited": "Ilimitado",
         "detail": "{{remaining}} de {{total}} créditos restantes, {{used}} usados",
         "usedDetail": "{{used}} créditos usados neste ciclo",
-        "refreshPending": "Token aguardando renovação pelo CodeBuddy. Alterne para esta conta e use-a uma vez, depois verifique novamente."
+        "refreshPending": "Token aguardando renovação pelo WorkBuddy Code. Alterne para esta conta e use-a uma vez, depois verifique novamente."
       }
     },
     "workbuddy": {
@@ -5342,7 +5351,7 @@
   "codebuddy": {
     "empty": {
       "title": "Nenhum modelo personalizado ainda",
-      "description": "Os modelos oficiais do CodeBuddy são gerenciados pelo próprio CodeBuddy. Para alternar contas oficiais, crie um cartão \"Login oficial do CodeBuddy\" para a conta e clique em Adicionar aqui. Modelos personalizados já presentes em ~/.codebuddy/models.json aparecem aqui automaticamente. Use o botão + no canto superior direito para adicionar uma predefinição ou um modelo personalizado."
+      "description": "Os modelos oficiais do WorkBuddy Code são gerenciados pelo próprio WorkBuddy Code. Para alternar contas oficiais, crie um cartão \"Login oficial do WorkBuddy Code\" para a conta e clique em Adicionar aqui. Modelos personalizados já presentes em ~/.codebuddy/models.json aparecem aqui automaticamente. Use o botão + no canto superior direito para adicionar uma predefinição ou um modelo personalizado."
     },
     "modelsHint": "O ID do modelo é o id gravado em models.json e o nome escolhido em /model, geralmente o nome do modelo do endpoint. Não pode ser alterado depois de adicionado. O nome de exibição é o mesmo valor do Nome acima.",
     "modelIdDuplicate": "Este ID de modelo já está em uso",
@@ -5352,30 +5361,30 @@
     "apiKeyPlaceholder": "Digite uma chave de API, ou referencie uma variável de ambiente como ${MY_API_KEY}",
     "maxInputTokens": "Máximo de tokens de entrada",
     "maxOutputTokens": "Tokens de saída máximos",
-    "jsonHint": "Uma entrada de modelo em models.json (o id vem do ID do modelo acima). O CodeBuddy recarrega o arquivo sozinho após você salvar.",
+    "jsonHint": "Uma entrada de modelo em models.json (o id vem do ID do modelo acima). O WorkBuddy Code recarrega o arquivo sozinho após você salvar.",
     "official": {
-      "presetName": "Login oficial do CodeBuddy",
+      "presetName": "Login oficial do WorkBuddy Code",
       "accountDeletedChip": "Conta removida",
       "unbound": "Nenhuma conta escolhida ainda. Edite o cartão para escolher uma.",
       "statusLoading": "Carregando contas…",
       "expired": "O login desta conta expirou. Faça login novamente na Central de Contas antes de adicioná-la.",
       "adding": "Adicionando…",
-      "added": "Adicionado {{name}}. O CodeBuddy agora está conectado a esta conta; um CodeBuddy em execução alterna automaticamente. Feche o CodeBuddy antes de alternar entre as versões China e Global. Se ele ainda estiver em execução, feche-o agora, alterne para outra conta e alterne de volta.",
+      "added": "Adicionado {{name}}. O WorkBuddy Code agora está conectado a esta conta; um WorkBuddy Code em execução alterna automaticamente. Feche o WorkBuddy Code antes de alternar entre as versões China e Global. Se ele ainda estiver em execução, feche-o agora, alterne para outra conta e alterne de volta.",
       "addFailed": "Não foi possível adicionar: {{error}}",
-      "switched": "O CodeBuddy agora está conectado a {{name}}; um CodeBuddy em execução alterna automaticamente. Feche o CodeBuddy antes de alternar entre as versões China e Global. Se ele ainda estiver em execução, feche-o agora, alterne para outra conta e alterne de volta.",
+      "switched": "O WorkBuddy Code agora está conectado a {{name}}; um WorkBuddy Code em execução alterna automaticamente. Feche o WorkBuddy Code antes de alternar entre as versões China e Global. Se ele ainda estiver em execução, feche-o agora, alterne para outra conta e alterne de volta.",
       "switchFailed": "Não foi possível alternar: {{error}}",
-      "removeHint": "O CodeBuddy só pode estar conectado a uma conta por vez. Adicione outro cartão oficial para alternar.",
+      "removeHint": "O WorkBuddy Code só pode estar conectado a uma conta por vez. Adicione outro cartão oficial para alternar.",
       "accountRemoved": "Esta conta foi removida da Central de Contas",
       "unboundManaged": "Nenhuma conta oficial vinculada. Faça login na Central de Contas"
     },
     "login": {
-      "confirmTitle": "Fazer login em outra conta do CodeBuddy",
-      "confirmMessage": "O CodeBuddy está conectado como {{login}} e só pode usar uma conta por vez. Ao continuar, essa conta primeiro é adicionada à Central de Contas, depois o CodeBuddy é desconectado por enquanto (o login é mantido e nenhum servidor é contatado), e um terminal é aberto para fazer login na nova conta.\n\nDepois disso, as sessões do CodeBuddy em execução aparecerão como desconectadas até você concluir o login. Se desistir, poderá restaurar o login original com um clique.",
+      "confirmTitle": "Fazer login em outra conta do WorkBuddy Code",
+      "confirmMessage": "O WorkBuddy Code está conectado como {{login}} e só pode usar uma conta por vez. Ao continuar, essa conta primeiro é adicionada à Central de Contas, depois o WorkBuddy Code é desconectado por enquanto (o login é mantido e nenhum servidor é contatado), e um terminal é aberto para fazer login na nova conta.\n\nDepois disso, as sessões do WorkBuddy Code em execução aparecerão como desconectadas até você concluir o login. Se desistir, poderá restaurar o login original com um clique.",
       "confirm": "Continuar",
-      "pendingReplacing": "Desconectou o CodeBuddy da conta atual por enquanto e abriu o codebuddy em um terminal. Siga as instruções para fazer login na nova conta; ela será adicionada aqui quando você concluir.",
+      "pendingReplacing": "Desconectou o WorkBuddy Code da conta atual por enquanto e abriu o codebuddy em um terminal. Siga as instruções para fazer login na nova conta; ela será adicionada aqui quando você concluir.",
       "restore": "Restaurar login original",
-      "restored": "Login original do CodeBuddy restaurado.",
-      "restoreFailed": "Não foi possível restaurar o login original (o CodeBuddy pode estar gravando seu arquivo de login). Faça login novamente pela Central de Contas ou por um terminal."
+      "restored": "Login original do WorkBuddy Code restaurado.",
+      "restoreFailed": "Não foi possível restaurar o login original (o WorkBuddy Code pode estar gravando seu arquivo de login). Faça login novamente pela Central de Contas ou por um terminal."
     }
   },
   "dsh": {

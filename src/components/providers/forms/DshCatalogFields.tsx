@@ -20,6 +20,7 @@ export function DshCatalogFields({
   inherited,
   onBaseURLChange,
   apiKey,
+  proxyUrl,
   onApiKeyChange,
   models,
   onModelsChange,
@@ -30,6 +31,7 @@ export function DshCatalogFields({
   inherited: boolean;
   onBaseURLChange: (value: string) => void;
   apiKey: string;
+  proxyUrl?: string;
   onApiKeyChange: (value: string) => void;
   models: DshModel[];
   onModelsChange: (value: DshModel[]) => void;
@@ -102,6 +104,7 @@ export function DshCatalogFields({
           key={providerKey}
           provider={providerKey}
           inherited={inherited}
+          proxyUrl={proxyUrl}
           apiKey={profile.baseURL?.trim() ? "" : apiKey}
           models={models}
           onChange={onModelsChange}

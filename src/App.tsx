@@ -32,10 +32,12 @@ import {
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
+import type { ManagedAuthProvider } from "@/lib/api/auth";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
@@ -750,6 +752,13 @@ function App() {
       );
     },
   );
+
+  // 后台查到了 ChatGPT workspace 名称，账号的显示名变了
+  useTauriEvent<ManagedAuthProvider>("managed-auth-updated", (provider) => {
+    void queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey(provider),
+    });
+  });
 
   // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
   useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {

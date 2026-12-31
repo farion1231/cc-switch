@@ -36,6 +36,7 @@ import { openclawApiProtocols } from "@/config/openclawProviderPresets";
 import type { ProviderCategory, OpenClawModel } from "@/types";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { openclawPresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenClawModel, metadataFilledAnything } from "./modelMetadataFill";
 
@@ -67,6 +68,9 @@ interface OpenClawFormFieldsProps {
 
   /** 按元素 id 取要显示的红字 */
   errorFor?: (field: string) => string | undefined;
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 /** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
@@ -90,6 +94,7 @@ export function OpenClawFormFields({
   userAgent,
   onUserAgentChange,
   errorFor,
+  proxyUrl,
 }: OpenClawFormFieldsProps) {
   const { t } = useTranslation();
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -150,7 +155,9 @@ export function OpenClawFormFields({
       return;
     }
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey)
+    fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
+      proxyUrl,
+    })
       .then((models) => {
         setFetchedModels(models);
         if (models.length === 0) {
@@ -166,7 +173,7 @@ export function OpenClawFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, t]);
+  }, [baseUrl, apiKey, proxyUrl, t]);
 
   // Remove a model entry
   const handleRemoveModel = (index: number) => {
@@ -195,20 +202,22 @@ export function OpenClawFormFields({
     onModelsChange(newModels);
   };
 
-  // 选中拉取到的模型：改 ID，再补上它已知的窗口、输出上限、推理、模态和价格。
+  // 选中拉取到的模型、或手打完模型 ID 后，补上它已知的窗口、输出上限、推理、模态和价格。
   // 补全可能晚到，要用最新的列表和回调提交。
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: openclawPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  const handleSelectFetchedModel = (index: number, id: string) => {
+  const changeModelId = (index: number, id: string) =>
     commitModels(
       modelsRef.current.map((model, i) =>
         i === index ? { ...model, id } : model,
       ),
     );
+  const fillModelMetadataFor = (index: number, id: string) => {
     // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
     const rowKey = modelKeysRef.current[index];
     fillModelMetadata(id, (metadata) => {
@@ -395,9 +404,10 @@ export function OpenClawFormFields({
                       <ImeSafeInput
                         id={idField}
                         value={model.id}
-                        onValueChange={(value) =>
-                          handleModelChange(index, "id", value)
-                        }
+                        onValueChange={(value) => changeModelId(index, value)}
+                        {...typedModelId((id) =>
+                          fillModelMetadataFor(index, id),
+                        )}
                         placeholder={t("openclaw.modelIdPlaceholder", {
                           defaultValue: "claude-sonnet-5-5",
                         })}
@@ -410,7 +420,10 @@ export function OpenClawFormFields({
                       {fetchedModels.length > 0 && (
                         <ModelDropdown
                           models={fetchedModels}
-                          onSelect={(id) => handleSelectFetchedModel(index, id)}
+                          onSelect={(id) => {
+                            changeModelId(index, id);
+                            fillModelMetadataFor(index, id);
+                          }}
                         />
                       )}
                     </div>

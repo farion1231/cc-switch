@@ -1397,3 +1397,69 @@ fn builtin_catalog_normalization_and_validation() {
     assert_eq!(regex_ci_preview.redacted, "projectfoo [已脱敏]");
     assert_eq!(regex_ci_preview.count, 1);
 }
+
+#[test]
+fn unbracketed_custom_placeholders_do_not_exempt_plain_words_in_source() {
+    use crate::proxy::types::{PrivacyFilterConfig, PrivacyRuleMatchType};
+    let en = Placeholders::for_language("en");
+
+    // 无括号普通词 `admin` 作为占位符时，原文里的 `password: admin` 不能被误当成已脱敏而放行
+    let plain_filter = Filter::from_config(&PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![custom_rule(
+            "alice-to-admin",
+            PrivacyRuleMatchType::Keyword,
+            "alice",
+            false,
+            "admin",
+        )],
+        builtin_overrides: BTreeMap::new(),
+    });
+    assert_eq!(
+        plain_filter
+            .redact("user: alice, password: admin", en)
+            .redacted,
+        "user: admin, password: [SECRET]"
+    );
+    assert_eq!(
+        plain_filter
+            .redact("user: alice, password: admin", ZH)
+            .redacted,
+        "user: admin, password: [密钥]"
+    );
+
+    // 带括号的占位符（如 `[NAME]` / `【姓名】`）在多遍过滤中正常豁免，但裸内部词仍照常脱敏
+    let bracketed_filter = Filter::from_config(&PrivacyFilterConfig {
+        enabled: true,
+        filter_tool_results: false,
+        custom_rules: vec![
+            custom_rule(
+                "alice-bracketed",
+                PrivacyRuleMatchType::Keyword,
+                "alice",
+                false,
+                "[NAME]",
+            ),
+            custom_rule(
+                "bob-fullwidth-bracketed",
+                PrivacyRuleMatchType::Keyword,
+                "bob",
+                false,
+                "【姓名】",
+            ),
+        ],
+        builtin_overrides: BTreeMap::new(),
+    });
+    let pass1 = bracketed_filter.redact("password: alice; token: bob", en);
+    assert_eq!(pass1.redacted, "password: [NAME]; token: 【姓名】");
+    for pass in 2..=4 {
+        let next = bracketed_filter.redact(&pass1.redacted, en);
+        assert_eq!(next.redacted, pass1.redacted, "pass {pass} mutated output");
+        assert_eq!(next.count, 0, "pass {pass} reported spurious hits");
+    }
+    assert_eq!(
+        bracketed_filter.redact("password: NAME", en).redacted,
+        "password: [SECRET]"
+    );
+}

@@ -103,6 +103,7 @@
       "appsTitle": "Zu verwaltende Apps",
       "appsBody": "Haken Sie die Apps an, die Sie nutzen. Die übrigen erscheinen nicht in der Seitenleiste, und CC Switch liest und schreibt ihre Konfiguration nicht.",
       "appsCallout": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden alle Apps und Funktionen eingeschaltet.",
+      "appsCalloutNewInstall": "Sie können das jederzeit auf der Seite „Apps“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, werden die standardmäßig ausgewählten Apps und alle Funktionen eingeschaltet.",
       "featuresTitle": "Einzuschaltende Funktionen",
       "featuresBody": "Schalten Sie aus, was Sie nicht brauchen: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
       "featuresCallout": "Sie können das jederzeit unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die gerade gewählten Apps erhalten und alle Funktionen werden eingeschaltet.",
@@ -526,7 +527,7 @@
       "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "authCenter": {
-      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, Grok Build Desktop, WorkBuddy, WorkBuddy Code und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
@@ -620,7 +621,7 @@
           "addRule": "Regel hinzufügen",
           "addFirstRule": "Erste Regel hinzufügen",
           "resetAllBuiltin": "Alle zurücksetzen",
-          "customHint": "Bei überlappenden Treffern haben eigene Regeln Vorrang vor integrierten Regeln. Leer lassen für den Standard-Platzhalter. Wenn ein Projekt- oder Ordnername als Schlüsselwort hinzugefügt wird, werden auch Arbeitsverzeichnispfade in System-Prompts (z. B. /Users/me/[REDACTED]/src) ersetzt, was die Dateisuche beeinträchtigen kann.",
+          "customHint": "Bei überlappenden Treffern haben eigene Regeln Vorrang vor integrierten Regeln. Leer lassen für den Standard-Platzhalter; eigene Platzhalter sollten in Klammern stehen (z. B. [NAME]). Wenn ein Projekt- oder Ordnername als Schlüsselwort hinzugefügt wird, werden auch Arbeitsverzeichnispfade in System-Prompts (z. B. /Users/me/[REDACTED]/src) ersetzt, was die Dateisuche beeinträchtigen kann.",
           "emptyTitle": "Noch keine eigenen Regeln",
           "emptyDescription": "Fügen Sie Schlüsselwörter für vertrauliche Projektnamen oder reguläre Ausdrücke für interne Token-Formate hinzu.",
           "toggleCustomRule": "Eigene Regel {{name}} aktivieren",
@@ -1678,7 +1679,7 @@
     "selectSessionLabel": "{{title}} auswählen",
     "agyDeleteHint": "Löschen Sie diese Sitzung in Antigravity, um auch ihren Laufzeitstatus zu entfernen",
     "mcodeDeleteHint": "In MiniMax Code löschen",
-    "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in CodeBuddy: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
+    "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in WorkBuddy Code: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
     "zcodeDeleteHint": "Löschen Sie diese Sitzung in ZCode, damit Verlauf und Nutzungsdaten konsistent bleiben",
     "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben",
     "groupMeta": "{{count}} Sitzungen · {{time}}",
@@ -2117,7 +2118,12 @@
       "maxOutputTokens": "Max. Ausgabe-Token",
       "contextPlaceholder": "z. B. 128000",
       "outputPlaceholder": "z. B. 32000"
-    }
+    },
+    "proxyUrl": "Proxy-URL",
+    "proxyUrlHelp": "Anfragen an diesen Anbieter (Weiterleitung, Geschwindigkeitstests, Modellabruf) laufen über diesen Proxy. Leer lassen, um dem System-Proxy zu folgen. Der globale Proxy hat Vorrang, wenn er aktiviert ist.",
+    "proxyUrlHelpDirect": "Anfragen, die CC Switch für diesen Anbieter stellt (Geschwindigkeitstests, Modellabruf), laufen über diesen Proxy. Die Anwendung selbst verbindet sich direkt mit dem Anbieter und wird nicht beeinflusst. Leer lassen, um dem System-Proxy zu folgen. Der globale Proxy hat Vorrang, wenn er aktiviert ist.",
+    "proxyUrlGlobalEnabled": "Der globale Proxy ist aktiviert, daher hat diese Einstellung keine Auswirkung. Löschen Sie den globalen Proxy in den Einstellungen, um einen anbieterspezifischen Proxy zu verwenden.",
+    "proxyUrlInvalid": "Ungültige Proxy-URL. Unterstützte Protokolle: http, https, socks5, socks5h."
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
@@ -2449,7 +2455,7 @@
     "loginWith": {
       "deepseek": "Mit einem DeepSeek-Konto anmelden",
       "workbuddy": "Mit einem WorkBuddy-Konto anmelden",
-      "codebuddy": "Mit einem CodeBuddy-Konto anmelden",
+      "codebuddy": "Mit einem WorkBuddy Code-Konto anmelden",
       "kimi": "Mit einem Kimi-Konto anmelden",
       "claude": "Mit einem Claude-Konto anmelden",
       "chatgpt": "Mit einem ChatGPT-Konto anmelden",
@@ -2941,6 +2947,7 @@
     "volcengineKeyConsoleLink": "Schlüssel erstellen unter:",
     "zhipuTeamHint": "Organisations- und Projekt-ID stehen in der URL der Team-Nutzungsseite. Der API-Schlüssel wird von diesem Anbieter übernommen und muss ein Team-Schlüssel sein.",
     "zhipuTeamConsoleLink": "Team-Nutzungsseite:",
+    "minimaxAdminKeyHint": "MiniMax gibt das nutzungsbasierte Guthaben nur mit einem Admin Key aus. Bleibt das Feld leer, zeigt die Karte kein Guthaben an.",
     "organizationId": "Organisations-ID",
     "organizationIdPlaceholder": "z. B. org-xxxxxx",
     "projectId": "Projekt-ID",
@@ -3614,6 +3621,8 @@
     "parseError": "Deep Link konnte nicht geparst werden",
     "importSuccess": "Import erfolgreich",
     "importSuccessDescription": "Anbieter „{{name}}“ wurde erfolgreich importiert",
+    "importedNotSwitched": "Anbieter importiert, aber der Wechsel ist fehlgeschlagen",
+    "promptImportedNotEnabled": "Prompt importiert, aber die Aktivierung ist fehlgeschlagen",
     "importError": "Import fehlgeschlagen",
     "configSource": "Konfigurationsquelle",
     "codexConfigScopeHint": "Es werden nur die Einstellungen importiert, die zu diesem Anbieter gehören (Endpunkt, Authentifizierung, Modell, Reasoning-Aufwand usw.); globale Einstellungen wie [features], MCP und Berechtigungen werden übersprungen.",
@@ -5027,7 +5036,7 @@
       "chatgptHelp": "Wird von ChatGPT-Vorlagen in Claude Code und Claude Desktop sowie von der Bindung an die offizielle Codex-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "xaiHelp": "Wird von xAI-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Anmeldung der Grok Build CLI verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "agyHelp": "Die gemeinsame offizielle Anmeldung für Antigravity Desktop und CLI (agy). Es kann nur ein Konto gleichzeitig angemeldet sein. „Wechseln“ schreibt das ausgewählte Konto und räumt den Zustand der Desktop-App auf; nach dem erneuten Öffnen von Antigravity ist es aktiv. „Konto hinzufügen“ ruft über agy einen Anmeldelink zur Autorisierung im Browser ab (ältere agy-Versionen öffnen ein Terminal; ist agy nicht installiert, aber die Desktop-App vorhanden, öffnet sich die Desktop-App zur Anmeldung). Das Kontingent wird über agys eigenes /usage abgefragt, sodass nur das aktuell angemeldete Konto geprüft werden kann; andere Konten zeigen das zuletzt zwischengespeicherte Kontingent.",
-      "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst.",
+      "codebuddyHelp": "Die offizielle Anmeldung für WorkBuddy Code (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „WorkBuddy Code auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Code-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist WorkBuddy Code bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. WorkBuddy Code erneuert seine Tokens selbst.",
       "qoderHelp": "Die offizielle Anmeldung für {{app}}. Die China- und die internationale Edition haben jeweils eigene Konten. Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte offizielle Karte hinzu. „Konto hinzufügen“ meldet Sie über den Browser an und lässt das aktuelle Konto von {{app}} unverändert. Beim Löschen eines Kontos wird nur die in CC Switch gespeicherte Anmeldung entfernt; {{app}} bleibt angemeldet.",
       "workbuddyHelp": "Die offizielle Anmeldung der {{app}}-Desktop-App. CC Switch kann sich nicht für Sie bei {{app}} anmelden; es kann nur das Konto speichern, mit dem {{app}} angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
@@ -5119,16 +5128,16 @@
       "expiredNote": "Anmeldung abgelaufen, bitte erneut anmelden",
       "addedOn": "Hinzugefügt am {{date}}",
       "imported": "{{login}} hinzugefügt.",
-      "uncollected": "CodeBuddy ist als {{login}} angemeldet; dieses Konto steht noch nicht in dieser Liste.",
+      "uncollected": "WorkBuddy Code ist als {{login}} angemeldet; dieses Konto steht noch nicht in dieser Liste.",
       "importCurrent": "Aktuelles Konto hinzufügen",
-      "unrecognized": "Die Anmeldedatei von CodeBuddy hat ein unbekanntes Format",
+      "unrecognized": "Die Anmeldedatei von WorkBuddy Code hat ein unbekanntes Format",
       "unrecognizedNote": "Sie ist möglicherweise von WorkBuddy verschlüsselt. CC Switch lässt sie unverändert und kann keine Konten wechseln.",
-      "statusLoadFailed": "CodeBuddy-Konten konnten nicht gelesen werden. Versuchen Sie es erneut.",
-      "empty": "Noch keine CodeBuddy-Konten. Klicken Sie auf „Konto hinzufügen“, um sich anzumelden, oder fügen Sie das Konto hinzu, mit dem CodeBuddy angemeldet ist.",
-      "current": "Von CodeBuddy verwendet",
+      "statusLoadFailed": "WorkBuddy Code-Konten konnten nicht gelesen werden. Versuchen Sie es erneut.",
+      "empty": "Noch keine WorkBuddy Code-Konten. Klicken Sie auf „Konto hinzufügen“, um sich anzumelden, oder fügen Sie das Konto hinzu, mit dem WorkBuddy Code angemeldet ist.",
+      "current": "Von WorkBuddy Code verwendet",
       "pendingNote": "codebuddy wurde in einem Terminal geöffnet. Folgen Sie den Anweisungen zur Anmeldung (geben Sie /login ein, falls kein Anmeldebildschirm erscheint); das Konto wird hier hinzugefügt, sobald Sie fertig sind.",
       "reopenTerminal": "Terminal erneut öffnen",
-      "removeNote": "Entfernt nur die Kopie in CC Switch. CodeBuddy bleibt angemeldet.",
+      "removeNote": "Entfernt nur die Kopie in CC Switch. WorkBuddy Code bleibt angemeldet.",
       "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "quota": {
         "credits": "Credits",
@@ -5136,7 +5145,7 @@
         "unlimited": "Unbegrenzt",
         "detail": "{{remaining}} von {{total}} Credits übrig, {{used}} verbraucht",
         "usedDetail": "{{used}} Credits in diesem Zeitraum verbraucht",
-        "refreshPending": "Das Token wartet auf die Erneuerung durch CodeBuddy. Wechseln Sie zu diesem Konto, verwenden Sie es einmal und prüfen Sie dann erneut."
+        "refreshPending": "Das Token wartet auf die Erneuerung durch WorkBuddy Code. Wechseln Sie zu diesem Konto, verwenden Sie es einmal und prüfen Sie dann erneut."
       }
     },
     "workbuddy": {
@@ -5342,7 +5351,7 @@
   "codebuddy": {
     "empty": {
       "title": "Noch keine benutzerdefinierten Modelle",
-      "description": "Die offiziellen Modelle von CodeBuddy verwaltet CodeBuddy selbst. Um offizielle Konten zu wechseln, legen Sie eine Karte „CodeBuddy-Offizielle-Anmeldung“ für das Konto an und klicken Sie hier auf „Hinzufügen“. Benutzerdefinierte Modelle, die bereits in ~/.codebuddy/models.json stehen, erscheinen hier automatisch. Mit der Schaltfläche + oben rechts fügen Sie eine Vorlage oder ein benutzerdefiniertes Modell hinzu."
+      "description": "Die offiziellen Modelle von WorkBuddy Code verwaltet WorkBuddy Code selbst. Um offizielle Konten zu wechseln, legen Sie eine Karte „WorkBuddy Code-Offizielle-Anmeldung“ für das Konto an und klicken Sie hier auf „Hinzufügen“. Benutzerdefinierte Modelle, die bereits in ~/.codebuddy/models.json stehen, erscheinen hier automatisch. Mit der Schaltfläche + oben rechts fügen Sie eine Vorlage oder ein benutzerdefiniertes Modell hinzu."
     },
     "modelsHint": "Die Modell-ID ist die id, die in models.json geschrieben wird, und der Name, den Sie in /model auswählen – meist der Modellname des Endpunkts. Sie lässt sich nach dem Hinzufügen nicht mehr ändern. Der Anzeigename entspricht dem Namen oben.",
     "modelIdDuplicate": "Diese Modell-ID wird bereits verwendet",
@@ -5352,30 +5361,30 @@
     "apiKeyPlaceholder": "API-Schlüssel eingeben oder eine Umgebungsvariable als ${MY_API_KEY} referenzieren",
     "maxInputTokens": "Max. Eingabe-Tokens",
     "maxOutputTokens": "Max. Ausgabe-Tokens",
-    "jsonHint": "Ein Modelleintrag in models.json (seine id stammt aus der Modell-ID oben). CodeBuddy lädt die Datei nach dem Speichern selbst neu.",
+    "jsonHint": "Ein Modelleintrag in models.json (seine id stammt aus der Modell-ID oben). WorkBuddy Code lädt die Datei nach dem Speichern selbst neu.",
     "official": {
-      "presetName": "CodeBuddy-Offizielle-Anmeldung",
+      "presetName": "WorkBuddy Code-Offizielle-Anmeldung",
       "accountDeletedChip": "Konto entfernt",
       "unbound": "Noch kein Konto ausgewählt. Bearbeiten Sie die Karte, um eines auszuwählen.",
       "statusLoading": "Konten werden geladen …",
       "expired": "Die Anmeldung dieses Kontos ist abgelaufen. Melden Sie sich in der Kontoverwaltung erneut an, bevor Sie es hinzufügen.",
       "adding": "Wird hinzugefügt …",
-      "added": "{{name}} hinzugefügt. CodeBuddy ist jetzt mit diesem Konto angemeldet; ein laufendes CodeBuddy wechselt automatisch. Beenden Sie CodeBuddy, bevor Sie zwischen der China- und der globalen Version wechseln. Falls es noch lief, beenden Sie es jetzt, wechseln Sie zu einem anderen Konto und dann wieder zurück.",
+      "added": "{{name}} hinzugefügt. WorkBuddy Code ist jetzt mit diesem Konto angemeldet; ein laufendes WorkBuddy Code wechselt automatisch. Beenden Sie WorkBuddy Code, bevor Sie zwischen der China- und der globalen Version wechseln. Falls es noch lief, beenden Sie es jetzt, wechseln Sie zu einem anderen Konto und dann wieder zurück.",
       "addFailed": "Hinzufügen fehlgeschlagen: {{error}}",
-      "switched": "CodeBuddy ist jetzt mit {{name}} angemeldet; ein laufendes CodeBuddy wechselt automatisch. Beenden Sie CodeBuddy, bevor Sie zwischen der China- und der globalen Version wechseln. Falls es noch lief, beenden Sie es jetzt, wechseln Sie zu einem anderen Konto und dann wieder zurück.",
+      "switched": "WorkBuddy Code ist jetzt mit {{name}} angemeldet; ein laufendes WorkBuddy Code wechselt automatisch. Beenden Sie WorkBuddy Code, bevor Sie zwischen der China- und der globalen Version wechseln. Falls es noch lief, beenden Sie es jetzt, wechseln Sie zu einem anderen Konto und dann wieder zurück.",
       "switchFailed": "Wechseln fehlgeschlagen: {{error}}",
-      "removeHint": "CodeBuddy kann nur mit einem Konto gleichzeitig angemeldet sein. Fügen Sie eine andere offizielle Karte hinzu, um zu wechseln.",
+      "removeHint": "WorkBuddy Code kann nur mit einem Konto gleichzeitig angemeldet sein. Fügen Sie eine andere offizielle Karte hinzu, um zu wechseln.",
       "accountRemoved": "Dieses Konto wurde aus dem Auth-Center entfernt",
       "unboundManaged": "Kein offizielles Konto verknüpft. Bitte im Auth-Center anmelden"
     },
     "login": {
-      "confirmTitle": "Mit einem anderen CodeBuddy-Konto anmelden",
-      "confirmMessage": "CodeBuddy ist als {{login}} angemeldet und kann nur ein Konto gleichzeitig verwenden. Wenn Sie fortfahren, wird dieses Konto zuerst zur Kontoverwaltung hinzugefügt, CodeBuddy dann vorübergehend abgemeldet (die Anmeldung bleibt erhalten, kein Server wird kontaktiert) und ein Terminal zur Anmeldung mit dem neuen Konto geöffnet.\n\nDanach erscheinen laufende CodeBuddy-Sitzungen als abgemeldet, bis Sie die Anmeldung abgeschlossen haben. Brechen Sie ab, können Sie die ursprüngliche Anmeldung mit einem Klick wiederherstellen.",
+      "confirmTitle": "Mit einem anderen WorkBuddy Code-Konto anmelden",
+      "confirmMessage": "WorkBuddy Code ist als {{login}} angemeldet und kann nur ein Konto gleichzeitig verwenden. Wenn Sie fortfahren, wird dieses Konto zuerst zur Kontoverwaltung hinzugefügt, WorkBuddy Code dann vorübergehend abgemeldet (die Anmeldung bleibt erhalten, kein Server wird kontaktiert) und ein Terminal zur Anmeldung mit dem neuen Konto geöffnet.\n\nDanach erscheinen laufende WorkBuddy Code-Sitzungen als abgemeldet, bis Sie die Anmeldung abgeschlossen haben. Brechen Sie ab, können Sie die ursprüngliche Anmeldung mit einem Klick wiederherstellen.",
       "confirm": "Fortfahren",
-      "pendingReplacing": "CodeBuddy wurde vorübergehend vom aktuellen Konto abgemeldet und codebuddy in einem Terminal geöffnet. Folgen Sie den Anweisungen, um sich mit dem neuen Konto anzumelden; es wird hier hinzugefügt, sobald Sie fertig sind.",
+      "pendingReplacing": "WorkBuddy Code wurde vorübergehend vom aktuellen Konto abgemeldet und codebuddy in einem Terminal geöffnet. Folgen Sie den Anweisungen, um sich mit dem neuen Konto anzumelden; es wird hier hinzugefügt, sobald Sie fertig sind.",
       "restore": "Ursprüngliche Anmeldung wiederherstellen",
-      "restored": "Die ursprüngliche CodeBuddy-Anmeldung wurde wiederhergestellt.",
-      "restoreFailed": "Die ursprüngliche Anmeldung konnte nicht wiederhergestellt werden (CodeBuddy schreibt möglicherweise gerade seine Anmeldedatei). Melden Sie sich in der Kontoverwaltung oder in einem Terminal erneut an."
+      "restored": "Die ursprüngliche WorkBuddy Code-Anmeldung wurde wiederhergestellt.",
+      "restoreFailed": "Die ursprüngliche Anmeldung konnte nicht wiederhergestellt werden (WorkBuddy Code schreibt möglicherweise gerade seine Anmeldedatei). Melden Sie sich in der Kontoverwaltung oder in einem Terminal erneut an."
     }
   },
   "dsh": {

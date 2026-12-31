@@ -433,7 +433,6 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "agy",
     "claude",
     "claude-desktop",
-    "codebuddy",
     "codex",
     "dsh",
     "gemini",
@@ -449,6 +448,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "qoder",
     "stepcode",
     "workbuddy",
+    "codebuddy",
     "zcode",
   ];
 
@@ -742,16 +742,18 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       view.container.querySelectorAll("[data-tool-row]"),
       (row) => row.textContent ?? "",
     );
-    const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
+    const codebuddy = names.findIndex((name) =>
+      name.includes("WorkBuddy Code"),
+    );
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
     expect(names[codebuddy + 3]).toContain("Step Code");
     expect(codebuddy + 3).toBe(names.length - 1);
-    expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
+    expect(card("WorkBuddy Code").getByText("1.0.0")).toBeInTheDocument();
 
-    fireEvent.click(updateButton("CodeBuddy CLI"));
-    await waitFor(() => expect(isReady("CodeBuddy CLI")).toBe(true));
+    fireEvent.click(updateButton("WorkBuddy Code"));
+    await waitFor(() => expect(isReady("WorkBuddy Code")).toBe(true));
     expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
@@ -762,12 +764,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     missing.add("codebuddy");
     await renderApps();
     expect(
-      card("CodeBuddy CLI").queryByRole("button", {
-        name: "CodeBuddy CLI",
+      card("WorkBuddy Code").queryByRole("button", {
+        name: "WorkBuddy Code",
       }),
     ).toBeNull();
     fireEvent.click(
-      card("CodeBuddy CLI").getByRole("button", {
+      card("WorkBuddy Code").getByRole("button", {
         name: "settings.toolInstall",
       }),
     );
@@ -1253,8 +1255,10 @@ describe("AppsPage visibility column", () => {
     mocks.setAppManaged.mockClear();
     mocks.success.mockClear();
     await renderApps();
-    expect(chooser("CodeBuddy CLI")).toHaveTextContent("appsPage.stateEnabled");
-    choose("CodeBuddy CLI", "Disabled");
+    expect(chooser("WorkBuddy Code")).toHaveTextContent(
+      "appsPage.stateEnabled",
+    );
+    choose("WorkBuddy Code", "Disabled");
     // 名单归后端管：停用前要先退出路由，整份保存带的名单会被忽略
     expect(mocks.setAppManaged).toHaveBeenCalledWith("codebuddy", false);
     expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
@@ -1294,7 +1298,7 @@ describe("AppsPage visibility column", () => {
     mocks.error.mockClear();
     mocks.setAppManaged.mockRejectedValueOnce(new Error("refused"));
     await renderApps();
-    choose("CodeBuddy CLI", "Disabled");
+    choose("WorkBuddy Code", "Disabled");
     await waitFor(() => expect(mocks.error).toHaveBeenCalled());
     expect(mocks.updateSettings).toHaveBeenLastCalledWith({
       managedApps: undefined,
@@ -1320,10 +1324,10 @@ describe("AppsPage visibility column", () => {
       const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
       try {
         await renderApps();
-        expect(chooser("CodeBuddy CLI")).toHaveTextContent(
+        expect(chooser("WorkBuddy Code")).toHaveTextContent(
           "appsPage.stateDisabled",
         );
-        choose("CodeBuddy CLI", target);
+        choose("WorkBuddy Code", target);
         expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
           visibleApps: expect.objectContaining({ codebuddy: visible }),
         });
@@ -1354,17 +1358,17 @@ describe("AppsPage visibility column", () => {
       mocks.settings = { visibleApps: { codebuddy: initiallyVisible } };
       try {
         await renderApps();
-        expect(chooser("CodeBuddy CLI")).toHaveTextContent(
+        expect(chooser("WorkBuddy Code")).toHaveTextContent(
           `appsPage.state${initialLabel}`,
         );
-        choose("CodeBuddy CLI", target);
+        choose("WorkBuddy Code", target);
         expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
           visibleApps: expect.objectContaining({
             codebuddy: !initiallyVisible,
             kimi: true,
           }),
         });
-        await waitFor(() => expect(chooser("CodeBuddy CLI")).toBeEnabled());
+        await waitFor(() => expect(chooser("WorkBuddy Code")).toBeEnabled());
         expect(mocks.setAppManaged).not.toHaveBeenCalled();
       } finally {
         mocks.settings = {};
@@ -1385,8 +1389,8 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      choose("CodeBuddy CLI", "Enabled");
-      await waitFor(() => expect(chooser("CodeBuddy CLI")).toBeEnabled());
+      choose("WorkBuddy Code", "Enabled");
+      await waitFor(() => expect(chooser("WorkBuddy Code")).toBeEnabled());
       expect(mocks.setAppManaged).not.toHaveBeenCalled();
       expect(mocks.updateSettings).toHaveBeenLastCalledWith({
         visibleApps: { codebuddy: false },
@@ -1407,7 +1411,7 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      const trigger = chooser("CodeBuddy CLI");
+      const trigger = chooser("WorkBuddy Code");
       expect(trigger).toHaveTextContent("appsPage.stateEnabled");
       fireEvent.keyDown(trigger, { key: "Enter" });
       for (const label of ["Hidden", "Disabled"]) {

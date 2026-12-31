@@ -351,6 +351,22 @@ describe("ProviderCard Codex Official account identity", () => {
     ).toHaveClass("truncate");
   });
 
+  // #11023：同一邮箱的两个 workspace，卡名一样时只能靠副标题区分
+  it("tells same-email accounts apart by workspace name", () => {
+    const status = authStatus("user@example.com");
+    status.accounts[0].workspace_name = "Acme";
+
+    const { unmount } = renderCard(managedProvider("Work"), { status });
+    expect(screen.getByText("user@example.com · Acme")).toBeInTheDocument();
+    unmount();
+
+    renderCard(managedProvider("user@example.com"), { status });
+    expect(screen.getByText("Acme")).toHaveAttribute(
+      "title",
+      "user@example.com · Acme",
+    );
+  });
+
   it("keeps the provider name on the native card without follow-login copy", () => {
     renderCard({
       id: "codex-official",

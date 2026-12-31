@@ -38,6 +38,10 @@ export interface InitialSetupDraft {
   detectionDone: boolean;
   /** 有东西可以给侧栏预览了：探到了应用，或者用户已经动过勾选 */
   ready: boolean;
+  /** 默认勾上的应用，不管用户有没有改过勾选；全新安装没选就跳过时按它启用 */
+  defaultApps: AppId[];
+  /** 默认勾选定下来了：探测有结果（或等够了），正在用的应用也读回来了 */
+  defaultsSettled: boolean;
   setAppChecked: (app: AppId, checked: boolean) => void;
   /** 选好应用往下走了：后到的检测结果不再改动 */
   confirmApps: () => void;
@@ -80,16 +84,16 @@ export function useInitialSetupDraft(
   const preselected = allApps.filter(
     (app) => detected.includes(app) || appsInUse?.includes(app),
   );
-  const defaultApps =
-    (settings?.managedApps ?? settings?.disabledFeatures)
-      ? allApps.filter((app) => isAppManaged(settings, app))
-      : loadingAppsInUse
-        ? []
-        : detected.length > 0
-          ? preselected
-          : detectionDone
-            ? allApps
-            : [];
+  const hasLists = Boolean(settings?.managedApps ?? settings?.disabledFeatures);
+  const defaultApps = hasLists
+    ? allApps.filter((app) => isAppManaged(settings, app))
+    : loadingAppsInUse
+      ? []
+      : detected.length > 0
+        ? preselected
+        : detectionDone
+          ? allApps
+          : [];
 
   const [picked, setPicked] = useState<AppId[] | null>(null);
   const [pickedDisabled, setPickedDisabled] = useState<FeatureId[] | null>(
@@ -107,6 +111,8 @@ export function useInitialSetupDraft(
     installed: installedStatus,
     detectionDone,
     ready: picked !== null || defaultApps.length > 0,
+    defaultApps,
+    defaultsSettled: hasLists || (detectionDone && !loadingAppsInUse),
     setAppChecked: (app, checked) =>
       setPicked(
         allApps.filter((candidate) =>

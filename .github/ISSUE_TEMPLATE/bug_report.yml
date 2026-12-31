@@ -59,7 +59,6 @@ body:
         - Antigravity
         - Claude Code
         - Claude Desktop
-        - CodeBuddy CLI
         - Codex
         - DeepSeek Harness
         - Gemini CLI
@@ -74,6 +73,7 @@ body:
         - Pi
         - Qoder CLI
         - WorkBuddy
+        - WorkBuddy Code
         - ZCode
         - General / 通用
         - Other / 其他

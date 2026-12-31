@@ -33,6 +33,8 @@ import {
   urlIssues,
 } from "./helpers/formIssues";
 import { normalizeProviderKey } from "./helpers/providerKey";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
@@ -186,6 +188,7 @@ export function McodeProviderForm({
   const [extraOptions, setExtraOptions] = useState(
     toOpencodeExtraOptions(config.options ?? {}),
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key becomes `custom_provider.<key>` and MCode's default-model
@@ -375,7 +378,10 @@ export function McodeProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta:
+                category === "official"
+                  ? initialData?.meta
+                  : withProviderProxy(initialData?.meta, proxyUrl),
               providerKey: isEdit ? providerId : providerKey,
               presetCategory: category,
               settingsConfig: JSON.stringify(
@@ -442,6 +448,7 @@ export function McodeProviderForm({
               key={providerKey}
               providerKey={providerKey}
               profile={profile}
+              proxyUrl={category === "official" ? undefined : proxyUrl}
               inherited={inherited}
               onBaseURLChange={(baseURL) =>
                 update({ ...config, profile: { ...profile, baseURL } })
@@ -484,6 +491,15 @@ export function McodeProviderForm({
               required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
               errorFor={errorFor}
               onModelIdIssue={onModelIdIssue}
+              proxyUrl={proxyUrl}
+            />
+          )}
+          {category !== "official" && (
+            <ProviderProxyField
+              id="mcode-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly
             />
           )}
         </fieldset>

@@ -47,8 +47,10 @@ export const subscriptionApi = {
     codingPlanProvider?: string,
     teamOrganizationId?: string,
     teamProjectId?: string,
+    // 所属供应商的代理；后端在启用全局代理时忽略
+    proxyUrl?: string,
     dshProviderId?: string,
-  ): Promise<SubscriptionQuota> =>
+  ): Promise<SubscriptionQuota | null> =>
     invoke("get_coding_plan_quota", {
       baseUrl,
       apiKey,
@@ -57,12 +59,20 @@ export const subscriptionApi = {
       codingPlanProvider,
       teamOrganizationId,
       teamProjectId,
+      proxyUrl: proxyUrl?.trim() || undefined,
       dshProviderId,
     }),
   getBalance: (
     baseUrl: string,
     apiKey: string,
+    // 所属供应商的代理；后端在启用全局代理时忽略
+    proxyUrl?: string,
     dshProviderId?: string,
   ): Promise<import("@/types").UsageResult> =>
-    invoke("get_balance", { baseUrl, apiKey, dshProviderId }),
+    invoke("get_balance", {
+      baseUrl,
+      apiKey,
+      dshProviderId,
+      proxyUrl: proxyUrl?.trim() || undefined,
+    }),
 };

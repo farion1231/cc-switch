@@ -48,6 +48,9 @@ pub struct ManagedAuthAccount {
     pub github_domain: String,
     /// Codex 专用：旧账号缺少写入原生 Codex auth.json 所需的 id_token。
     pub reauth_required: bool,
+    /// Codex 专用：同一邮箱登录了多个 workspace 时用来区分的名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
     /// xAI 专用：refresh token 已失效，账号不可再用于请求。
     pub requires_reauth: bool,
     /// WorkBuddy 专用：版型 / 套餐（明文画像的 `editionType`），没有时退回账号类型（`account.type`）
@@ -117,6 +120,7 @@ fn map_account(
     ManagedAuthAccount {
         is_default: default_account_id == Some(account.id.as_str()),
         reauth_required: account.reauth_required,
+        workspace_name: account.workspace_name,
         requires_reauth: false,
         login_expires_at: None,
         plan: None,
@@ -144,6 +148,7 @@ fn map_xai_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.github_domain,
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         account_kind: None,
         login_expires_at: None,
@@ -163,6 +168,7 @@ pub(crate) fn map_agy_account(
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         login_expires_at: None,
         plan: None,
@@ -187,6 +193,7 @@ pub(crate) fn map_workbuddy_account(
         authenticated_at: account.added_at,
         github_domain: account.edition.auth_domain().to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
         // 优先显示版型 / 套餐（editionType，如 free / pro），没有时退回账号类型（personal 等）。
@@ -212,6 +219,7 @@ pub(crate) fn map_codebuddy_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.domain.clone().unwrap_or_default(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.expired,
         login_expires_at: None,
         plan: None,
@@ -231,6 +239,7 @@ fn map_claude_account(account: ClaudeAccount) -> ManagedAuthAccount {
         authenticated_at: account.authenticated_at,
         github_domain: "claude.ai".to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         login_expires_at: account.login_expires_at,
         plan: account.plan.clone(),
@@ -252,6 +261,7 @@ pub(crate) fn map_grokbuild_desktop_account(
         authenticated_at: account.added_at,
         github_domain: "grokbuild-desktop".to_string(),
         reauth_required: false,
+        workspace_name: None,
         requires_reauth: false,
         provider: AUTH_PROVIDER_GROKBUILD_DESKTOP.to_string(),
         account_kind: account.sign_up_type,
@@ -276,6 +286,7 @@ pub(crate) fn map_stepcode_account(
         authenticated_at: account.authenticated_at,
         github_domain: account.profile.clone(),
         reauth_required: account.requires_reauth,
+        workspace_name: None,
         requires_reauth: account.requires_reauth,
         account_kind: Some(account.profile),
         login_expires_at: None,
@@ -1179,7 +1190,7 @@ pub async fn auth_logout(
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
         AUTH_PROVIDER_GROKBUILD_DESKTOP => Err("Grok Build Desktop 账号请逐个删除".to_string()),
         // CodeBuddy 账号只能逐个删除，没有「删除全部」
-        AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
+        AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("WorkBuddy Code 账号请逐个删除".to_string()),
         // Step Code 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_STEPCODE_OAUTH => Err("Step Code 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {

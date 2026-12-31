@@ -83,9 +83,8 @@ fn resume_command(source: &str) -> Result<String, String> {
         let value = std::env::var(variable).unwrap_or_default();
         variables.push((variable, value.into()));
     }
-    // One-click terminal launch is macOS/POSIX only; elsewhere the command is pasted
-    // into the user's shell. `VAR=value cmd` prefix assignments are POSIX-only syntax,
-    // so Windows targets PowerShell instead (the Windows Terminal default): single-
+    // `VAR=value cmd` prefix assignments are POSIX-only syntax, so Windows targets
+    // PowerShell instead (used by one-click resume and the Windows Terminal default): single-
     // quoted `$env:NAME='value'` assignments keep `\` and the verbatim `\\?\` prefix
     // literal, with a lone `'` escaped by doubling.
     #[cfg(windows)]

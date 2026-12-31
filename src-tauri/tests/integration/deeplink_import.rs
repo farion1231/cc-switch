@@ -29,7 +29,7 @@ fn deeplink_import_opencode_generates_editable_ids_and_preserves_display_names()
                 ("model", "example-model"),
             ]);
             let request = parse_deeplink_url(url.as_str()).unwrap();
-            let id = import_provider_from_deeplink(&state, request).unwrap();
+            let id = import_provider_from_deeplink(&state, request).unwrap().id;
             assert!(key_pattern.is_match(&id), "uneditable provider ID: {id}");
             assert!(ids.insert(id.clone()), "duplicate provider ID: {id}");
             let providers = db.get_all_providers(&AppType::OpenCode).unwrap();
@@ -61,7 +61,8 @@ fn deeplink_import_claude_provider_persists_to_db() {
     let state = AppState::new(db.clone());
 
     let provider_id = import_provider_from_deeplink(&state, request.clone())
-        .expect("import provider from deeplink");
+        .expect("import provider from deeplink")
+        .id;
 
     // Verify DB state
     let providers = db
@@ -99,7 +100,8 @@ fn deeplink_import_codex_provider_builds_auth_and_config() {
     let state = AppState::new(db.clone());
 
     let provider_id = import_provider_from_deeplink(&state, request.clone())
-        .expect("import provider from deeplink");
+        .expect("import provider from deeplink")
+        .id;
 
     let providers = db
         .get_all_providers(&AppType::Codex)
@@ -139,7 +141,7 @@ fn agy_deeplink_disabled_provider_does_not_write_native_files() {
     let request = parse_deeplink_url("ccswitch://v1/import?resource=provider&app=agy&name=Agy&endpoint=https://relay.example&apiKey=fixture&model=test-model&enabled=false").unwrap();
     let db = Arc::new(Database::memory().unwrap());
     let state = AppState::new(db.clone());
-    let id = import_provider_from_deeplink(&state, request).unwrap();
+    let id = import_provider_from_deeplink(&state, request).unwrap().id;
     let rows = db.get_all_providers(&AppType::Agy).unwrap();
     assert_eq!(
         rows[&id].settings_config["gateway"]["defaultModel"],
@@ -189,7 +191,9 @@ fn codex_deeplink_with_model_catalog_writes_live_catalog_on_switch() {
     let parsed = parse_deeplink_url(url.as_str()).expect("parse codex catalog deeplink");
     let db = Arc::new(Database::memory().expect("create memory db"));
     let state = AppState::new(db.clone());
-    let id = import_provider_from_deeplink(&state, parsed).expect("import codex provider");
+    let id = import_provider_from_deeplink(&state, parsed)
+        .expect("import codex provider")
+        .id;
 
     let providers = db.get_all_providers(&AppType::Codex).unwrap();
     assert_eq!(

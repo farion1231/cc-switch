@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### O Gerenciador Tudo-em-Um para Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI e Step Code
+### O Gerenciador Tudo-em-Um para Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI e Step Code
 
 **Alterne provedores de API com um clique e gerencie MCP, Skills e Prompts em um só lugar — chega de editar manualmente arquivos JSON / TOML / YAML.**
 
@@ -241,7 +241,7 @@ Ferramentas de codificação com IA como Claude Code, Codex e Gemini CLI têm ca
 
 O **CC Switch** reúne tudo isso em um único aplicativo desktop: escolha uma predefinição, insira sua chave e alterne com um clique. A alternância substitui apenas os dados de conexão — endpoint, chave e modelo —, então plugins, hooks, MCP e comentários que você adicionou continuam como estão.
 
-- **Um Aplicativo, Vinte Ferramentas** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI e Step Code
+- **Um Aplicativo, Vinte Ferramentas** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI e Step Code
 - **Chega de Edição Manual** — Mais de 90 predefinições de provedores, incluindo AWS Bedrock, NVIDIA NIM e retransmissões da comunidade
 - **Direto, Roteamento ou Agregação — Você Escolhe** — O modo Direto conecta a ferramenta diretamente ao provedor; o Roteamento encaminha as solicitações por sua máquina, convertendo formatos de API e fazendo failover automático, para que você use GPT no Claude Code e Claude no Codex; a Agregação coloca modelos de vários provedores em uma única lista de modelos no Claude Code, Claude Desktop, Codex ou Antigravity, e cada solicitação vai para o provedor do modelo escolhido
 - **MCP, Skills e Prompts Centralizados** — Adicione servidores MCP e Skills uma vez e escolha para quais ferramentas sincronizá-los; os prompts são mantidos separadamente para cada ferramenta
@@ -336,7 +336,7 @@ Baixe a versão mais recente para Linux na página de [Releases](https://github.
 - **Skills**: clique em "Skills" na barra lateral → "Descobrir Skills" → pesquise no skills.sh ou navegue pelos repositórios do GitHub → instale com um clique nas ferramentas suportadas
 - **Projetos**: primeiro ative "Mostrar seletor de projetos" em "Configurações → Geral" e, na página de Claude Code, Claude Desktop ou Codex, abra o seletor de projetos no topo → "Novo projeto" para salvar a configuração atual; depois, escolha-o no seletor para trocar toda a configuração de uma vez
 - **Sessões**: clique em "Sessões" na barra lateral → navegue e pesquise o histórico de conversas, abra a visualização de leitura ou restaure as sessões de cada ferramenta
-- **Contas**: clique em "Contas" na barra lateral para gerenciar logins de contas Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy e Qoder, e usar suas assinaturas como provedores. O Kimi Code suporta várias contas oficiais, cada uma com credenciais separadas e um provedor nativo; o primeiro login usa o slot de credencial padrão nativo do Kimi. Gerencie login, reautenticação e logout aqui. Nós oficiais de OAuth do Kimi ainda presentes na configuração nativa são protegidos na página do provedor; perfis salvos podem ser excluídos depois que seus nós nativos forem removidos.
+- **Contas**: clique em "Contas" na barra lateral para gerenciar logins de contas Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, WorkBuddy Code e Qoder, e usar suas assinaturas como provedores. O Kimi Code suporta várias contas oficiais, cada uma com credenciais separadas e um provedor nativo; o primeiro login usa o slot de credencial padrão nativo do Kimi. Gerencie login, reautenticação e logout aqui. Nós oficiais de OAuth do Kimi ainda presentes na configuração nativa são protegidos na página do provedor; perfis salvos podem ser excluídos depois que seus nós nativos forem removidos.
 
 > **Nota**: na primeira execução, o CC Switch importa automaticamente suas configurações existentes de Claude Code, Codex, Gemini CLI, Grok Build e Antigravity como um provedor chamado `default` e adiciona um provedor oficial para cada uma dessas ferramentas e para o Claude Desktop, para que nada do que você configurou seja perdido.
 
@@ -366,7 +366,7 @@ Para guias detalhados sobre cada recurso, consulte o **[Manual do Usuário](docs
 | Oh My Pi | Coexistência | – | – | Adicionar | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | GitHub Copilot CLI | Coexistência / Abrir terminal | – | – | Adicionar | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
 | WorkBuddy | Coexistência | – | – | Adicionar | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | Coexistência | – | – | Adicionar | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| WorkBuddy Code | Coexistência | – | – | Adicionar | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Coexistência | – | – | Adicionar | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Coexistência | – | – | Adicionar | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Step Code | Coexistência | – | – | Adicionar | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
@@ -384,7 +384,7 @@ Para guias detalhados sobre cada recurso, consulte o **[Manual do Usuário](docs
 - **Mais de 90 predefinições de provedores** — Escolha uma predefinição e insira sua chave para adicionar um provedor, ou crie uma configuração personalizada. O painel de adição permite pesquisar por nome (incluindo nomes em chinês) e domínio, e diferentes planos e regiões de um fornecedor são mesclados em uma linha
 - **Somente campos-chave** — A alternância substitui apenas os dados de conexão, como endpoint, chave e modelo; plugins, hooks, MCP, configurações que você adicionou e comentários permanecem como estão. O editor mostra como o arquivo de configuração ficará após a alternância, e o CC Switch faz backup automático de cada arquivo de configuração antes de reescrevê-lo pela primeira vez
 - **Projetos** — Salve o provedor atual, os servidores MCP, as Skills e os arquivos de prompt do Claude Code ou Codex como um projeto (para o Claude Desktop, apenas o provedor é salvo) e depois alterne toda a configuração com um clique no seletor de projetos no topo da página ou na bandeja; ao alternar para outro projeto, o estado atual é salvo automaticamente de volta no projeto anterior. O seletor de projetos fica oculto por padrão; ative "Mostrar seletor de projetos" em "Configurações → Geral"
-- **Contas (Beta)** — Faça login em várias contas de Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy e Qoder — além do login oficial do DeepSeek Harness (conta única) — em "Contas" na barra lateral e use essas assinaturas como provedores (cartões de assinatura de proxy reverso como Copilot, Codex OAuth e xAI OAuth no Claude Code / Claude Desktop / Codex exigem o modo Roteamento). Usar uma assinatura fora do cliente oficial pode violar os termos de serviço do fornecedor; avalie o risco por conta própria
+- **Contas (Beta)** — Faça login em várias contas de Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, WorkBuddy Code e Qoder — além do login oficial do DeepSeek Harness (conta única) — em "Contas" na barra lateral e use essas assinaturas como provedores (cartões de assinatura de proxy reverso como Copilot, Codex OAuth e xAI OAuth no Claude Code / Claude Desktop / Codex exigem o modo Roteamento). Usar uma assinatura fora do cliente oficial pode violar os termos de serviço do fornecedor; avalie o risco por conta própria
 - **Provedores de terceiros para Claude Desktop** — Conecte-se diretamente a endpoints compatíveis com Anthropic; para modelos não Claude, escolha "Mapeamento de Modelos" para mapear camadas como Sonnet, Opus e Haiku para os modelos reais do provedor por meio do roteamento local
 - **Provedores universais** — Uma configuração sincroniza para Claude Code, Codex e Gemini CLI
 - Alternância com um clique, alternância rápida pela bandeja do sistema (ferramentas em modo alternância trocam provedores, ferramentas em modo coexistência os adicionam), ordenação por arrastar e soltar, importação/exportação
@@ -440,7 +440,7 @@ Para guias detalhados sobre cada recurso, consulte o **[Manual do Usuário](docs
 <details>
 <summary><strong>Quais ferramentas de IA o CC Switch suporta?</strong></summary>
 
-O CC Switch suporta vinte ferramentas: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**, **Step Code**. Cada ferramenta tem predefinições de provedores e gerenciamento de configuração dedicados; veja [Recursos Suportados por Ferramenta](#recursos-suportados-por-ferramenta) para o que cada uma suporta.
+O CC Switch suporta vinte ferramentas: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **WorkBuddy Code**, **ZCode**, **Qoder CLI**, **Step Code**. Cada ferramenta tem predefinições de provedores e gerenciamento de configuração dedicados; veja [Recursos Suportados por Ferramenta](#recursos-suportados-por-ferramenta) para o que cada uma suporta.
 
 </details>
 

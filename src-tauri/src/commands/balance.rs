@@ -6,6 +6,7 @@ pub async fn get_balance(
     dsh_provider_id: Option<String>,
     base_url: String,
     api_key: String,
+    proxy_url: Option<String>,
 ) -> Result<UsageResult, String> {
     let (base_url, api_key) = super::provider::resolve_usage_preview(
         &state.db,
@@ -14,5 +15,9 @@ pub async fn get_balance(
         api_key,
         None,
     )?;
-    crate::services::balance::get_balance(&base_url, &api_key).await
+    crate::proxy::http_client::scope_provider_proxy(
+        proxy_url.as_deref(),
+        crate::services::balance::get_balance(&base_url, &api_key),
+    )
+    .await
 }

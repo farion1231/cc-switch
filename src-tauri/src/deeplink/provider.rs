@@ -5,7 +5,7 @@
 use super::codex_link::{self, CodexLinkConfig};
 use super::grok_link::GrokLinkProfile;
 use super::utils::{decode_base64_param, infer_homepage_from_endpoint};
-use super::DeepLinkImportRequest;
+use super::{DeepLinkImportRequest, DeepLinkImported};
 use crate::claude_desktop_config::{is_claude_safe_model_id, DEFAULT_PROXY_ROUTES};
 use crate::error::AppError;
 use crate::provider::{
@@ -24,11 +24,12 @@ use std::str::FromStr;
 /// 2. Merges config file if provided (v3.8+)
 /// 3. Converts it to a Provider structure
 /// 4. Delegates to ProviderService for actual import
-/// 5. Optionally sets as current provider if enabled=true
+/// 5. Optionally sets as current provider if enabled=true; the provider is already saved by
+///    then, so a failed switch is reported in `activation_error` instead of failing the import
 pub fn import_provider_from_deeplink(
     state: &AppState,
     request: DeepLinkImportRequest,
-) -> Result<String, AppError> {
+) -> Result<DeepLinkImported, AppError> {
     // Verify this is a provider request
     if request.resource != "provider" {
         return Err(AppError::InvalidInput(format!(
@@ -150,8 +151,9 @@ pub fn import_provider_from_deeplink(
 
     // `enabled` 是确认框里「导入后立即切换 / 添加到应用」开关的值（链接里的 `enabled` 只是它的
     // 初始值）。累加式应用（OpenCode、OpenClaw、Hermes、Pi）没有「切换」：开关决定这家要不要
-    // 写进应用的配置文件；旧链接没写时照旧写进去。切换式应用开关关闭时只存进列表：`add` 在
-    // 还没有当前供应商时会让这家直接生效，所以走不写客户端配置的路径。
+    // 写进应用的配置文件；旧链接没写时照旧写进去。切换式应用一律先只存进列表（`add` 在还没有
+    // 当前供应商时会让这家直接生效），开关打开时再单独切换：切换失败时供应商已经存好，要如实
+    // 告诉用户，否则重试会多出一张重复的卡（#10665）。
     let additive = app_type.spec().additive;
     let activate = if additive {
         merged_request.enabled.unwrap_or(true)
@@ -159,7 +161,7 @@ pub fn import_provider_from_deeplink(
         merged_request.enabled.unwrap_or(false)
     };
 
-    if activate || additive {
+    if additive {
         ProviderService::add(state, app_type.clone(), provider, activate)?;
     } else {
         ProviderService::add_without_switching(state, app_type.clone(), provider)?;
@@ -184,12 +186,19 @@ pub fn import_provider_from_deeplink(
     }
 
     // If enabled=true, set as current provider.
+    let mut activation_error = None;
     if !additive && activate {
-        ProviderService::switch(state, app_type.clone(), &provider_id)?;
-        log::info!("Provider '{provider_id}' set as current for {app_type:?}");
+        match ProviderService::switch(state, app_type.clone(), &provider_id) {
+            Ok(_) => log::info!("Provider '{provider_id}' set as current for {app_type:?}"),
+            // 失败原因 `switch` 已经记过日志
+            Err(error) => activation_error = Some(error.to_string()),
+        }
     }
 
-    Ok(provider_id)
+    Ok(DeepLinkImported {
+        id: provider_id,
+        activation_error,
+    })
 }
 
 /// Copilot CLI 的卡片 id 就是 `/model` 里 `<id>/<模型>` 的前缀，用户看得见：取名字的
@@ -479,7 +488,7 @@ pub(crate) fn build_provider_from_request(
         AppType::WorkBuddy => build_workbuddy_settings(request)?,
         AppType::Codebuddy => {
             return Err(AppError::InvalidInput(
-                "Add CodeBuddy models from the CodeBuddy page".into(),
+                "Add WorkBuddy Code models from the WorkBuddy Code page".into(),
             ))
         }
         AppType::Agy => build_agy_settings(request, api_format)?,

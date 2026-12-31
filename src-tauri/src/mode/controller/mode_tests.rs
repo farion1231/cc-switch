@@ -5960,7 +5960,7 @@ impl FakeClients {
         let (clock, rows) = (now_ms.clone(), table.clone());
         codex_client_catalog::set_test_env(codex_client_catalog::Env {
             process_table: Box::new(move || Some(rows.lock().unwrap().clone())),
-            daemon_started: Box::new(|| None),
+            daemon_started: Box::new(|| Ok(None)),
             now_ms: Box::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
             restart: Box::new(|_| Err("not in tests".to_string())),
         });

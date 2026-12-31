@@ -59,6 +59,110 @@ fn opencode_upstream_host_matching() {
     assert!(!is_opencode_upstream(None));
 }
 
+fn opencode_classifier_body() -> Value {
+    json!({
+        "model": "deepseek-v4.1-flash", "max_tokens": 2112,
+        "stop_sequences": ["</block>"],
+        "system": [
+            {"type": "text", "text": "Review the next tool call."},
+            {"type": "text", "text": "Return <block>yes</block> or <block>no</block>."}
+        ],
+        "messages": [{"role": "user", "content": "Review this tool call"}]
+    })
+}
+
+#[test]
+fn opencode_classifier_disables_thinking_and_allows_rectifier_replay() {
+    let fwd = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let original = opencode_classifier_body();
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/inference/go/anthropic"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        endpoint: "/v1/messages?beta=true",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let mut wire = wire_body(original.clone());
+    let mut body = wire.next().unwrap();
+    fwd.prepare_provider_body(&mut body, &attempt);
+    let mut expected = original.clone();
+    expected["thinking"] = json!({"type": "disabled"});
+    assert_eq!(body, expected);
+
+    let mut retry = RetryBody::new(&fwd, &wire, &attempt);
+    let replay = retry.get().unwrap();
+    assert!(rectify_thinking_disabled(replay).applied);
+    assert_eq!(*replay, original);
+
+    for settings in [
+        json!({"base_url": "https://api.anthropic.com"}),
+        json!({"base_url": "https://opencode.ai/zen/go", "api_format": "openai_chat"}),
+    ] {
+        let other = Attempt {
+            provider: &provider_with_settings(settings),
+            ..attempt
+        };
+        let mut body = wire.next().unwrap();
+        fwd.prepare_provider_body(&mut body, &other);
+        assert_eq!(body, original);
+    }
+}
+
+#[test]
+fn opencode_classifier_respects_request_shape_and_upstream_model() {
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go",
+        "ANTHROPIC_MODEL": "claude-sonnet-5.6"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        endpoint: "/v1/messages",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let body = json!({
+        "model": "glm-5.3", "max_tokens": 2112, "stop_sequences": ["</block>"],
+        "system": "Return <block>yes</block> or <block>no</block>.",
+        "stream": false, "tools": [], "thinking": null
+    });
+    // Only the stacked route keeps GLM instead of mapping it to Sonnet 5.6.
+    assert!(!should_disable_classifier_thinking(&attempt, &body, false));
+    assert!(should_disable_classifier_thinking(&attempt, &body, true));
+    for (field, value) in [
+        ("stream", json!(true)),
+        ("tools", json!([{"name": "Agent"}])),
+        (
+            "thinking",
+            json!({"type": "enabled", "budget_tokens": 1024}),
+        ),
+        ("thinking", json!({"type": "adaptive"})),
+        ("thinking", json!({"type": "disabled"})),
+        ("stop_sequences", json!(["</other>"])),
+        ("stop_sequences", json!(["other", "</block>"])),
+        ("max_tokens", json!(2048)),
+        ("max_tokens", json!(10240)),
+        ("output_config", json!({"effort": "high"})),
+        ("reasoning_effort", json!("high")),
+        ("system", json!("Proofread <block>no</block>.")),
+        ("model", json!("claude-fable-5")),
+    ] {
+        let mut other = body.clone();
+        other[field] = value;
+        assert!(
+            !should_disable_classifier_thinking(&attempt, &other, true),
+            "{other}"
+        );
+    }
+}
+
 #[test]
 fn command_code_upstream_host_matching() {
     for host in [
@@ -572,6 +676,7 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
             b"{}".to_vec(),
             true, // streaming
             true, // preserve_exact_header_case → hyper path
+            None,
             None,
         ),
     )
@@ -4564,6 +4669,57 @@ mod codex_stack {
         assert_eq!(input.last().unwrap()["content"][0]["text"], COMPACT_PROMPT);
     }
 
+    /// 同一压缩回合先被拒绝 tool_choice，再被拒绝历史里的压缩密文。
+    /// 第二次重试要保留第一次的改写，否则又会发出 tool_choice: "none"。
+    #[tokio::test]
+    async fn compaction_opaque_retry_preserves_tool_choice_removal() {
+        use crate::proxy::providers::codex_compaction::{COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE};
+
+        let upstream = scripted_upstream(vec![
+            (400, json!({ "error": { "message": "Invalid request Error" } })),
+            (
+                400,
+                json!({ "error": { "message": "input.0: item type \"compaction\" is not supported" } }),
+            ),
+            response_ok(),
+        ])
+        .await;
+        let mut request = body("listed", json!([{ "type": "function", "name": "shell" }]));
+        request["input"] = json!([
+            { "type": "compaction", "encrypted_content": "gAAAA-openai" },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "compaction_trigger" }
+        ]);
+        forwarder(true)
+            .forward_with_retry(
+                &AppType::Codex,
+                http::Method::POST,
+                "/responses",
+                wire_body(request),
+                chatgpt_headers(),
+                Extensions::new(),
+                &[provider(&upstream, "openai_responses")],
+            )
+            .await
+            .map_err(|error| error.error)
+            .expect("retried");
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].body["tool_choice"], "none");
+        assert!(seen[1].body.get("tool_choice").is_none());
+        assert_eq!(seen[1].body["input"][0]["type"], "compaction");
+        let last = &seen[2].body;
+        assert!(last.get("tool_choice").is_none());
+        assert_eq!(last["tools"], seen[0].body["tools"]);
+        assert_eq!(
+            last["input"][0]["content"][0]["text"],
+            OPAQUE_COMPACTION_NOTE
+        );
+        assert_eq!(last["input"][1], seen[0].body["input"][1]);
+        assert_eq!(last["input"][2]["content"][0]["text"], COMPACT_PROMPT);
+    }
+
     /// 去掉 `tool_choice` 的重试只给 Codex 原生 Responses 第三方的压缩回合、且只在 400 时。
     #[test]
     fn compaction_tool_choice_retry_is_limited_to_rejected_third_party_compactions() {
@@ -6460,6 +6616,91 @@ mod bookkeeping {
         }
     }
 
+    // Prepare against the real gateway host, then send through the normal mapping and
+    // override pipeline with just the destination redirected to the local recorder.
+    async fn capture_opencode_request(
+        fwd: &RequestForwarder,
+        mut card: Provider,
+        mut body: Value,
+    ) -> Value {
+        let up = upstream(vec![ok()]).await;
+        let mut local = card.clone();
+        local.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!(up.base_url);
+        card.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!("https://opencode.ai/zen/go");
+        let attempt = Attempt {
+            app_type: &AppType::Claude,
+            method: &http::Method::POST,
+            provider: &card,
+            endpoint: "/v1/messages",
+            headers: &HeaderMap::new(),
+            extensions: &Extensions::new(),
+            adapter: &ClaudeAdapter::new(),
+        };
+        fwd.prepare_provider_body(&mut body, &attempt);
+        fwd.forward(
+            &Attempt {
+                provider: &local,
+                ..attempt
+            },
+            body,
+            None,
+            &mut None,
+        )
+        .await
+        .expect("sent");
+        let mut requests = up.requests.lock().await;
+        requests.pop().expect("recorded request")
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_leaves_ordinary_xml_requests_unchanged() {
+        let fwd = forwarder(1, "provider-1");
+        let card = provider_with_settings(json!({"env": {"ANTHROPIC_AUTH_TOKEN": "sk-test"}}));
+        let xml = json!({
+            "model": "deepseek-v4.1-flash", "max_tokens": 2048, "stop_sequences": ["</block>"],
+            "messages": [{"role": "user", "content": "Proofread <block>no</block> and <block>yes</block>."}]
+        });
+        let mut translation = xml.clone();
+        translation["output_config"] = json!({"effort": "high"});
+        translation["stop_sequences"] = json!(["</block>", "</translation>"]);
+        let mut same_budget = xml.clone();
+        same_budget["max_tokens"] = json!(2112);
+        for body in [xml, translation, same_budget] {
+            let sent = capture_opencode_request(&fwd, card.clone(), body.clone()).await;
+            assert_eq!(sent, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_uses_final_model_override_on_both_routes() {
+        let deepseek = "deepseek-v4.1-flash";
+        let sonnet = "claude-sonnet-5-5";
+        for stack in [false, true] {
+            let fwd = forwarder(1, "provider-1").stack_request(stack);
+            for (mapped, target) in [(deepseek, sonnet), (sonnet, deepseek)] {
+                let mut card = provider_with_settings(json!({"env": {
+                    "ANTHROPIC_AUTH_TOKEN": "sk-test", "ANTHROPIC_MODEL": mapped
+                }}));
+                card.meta = Some(crate::provider::ProviderMeta {
+                    local_proxy_request_overrides: Some(LocalProxyRequestOverrides {
+                        headers: Default::default(),
+                        body: Some(json!({"model": target})),
+                    }),
+                    ..Default::default()
+                });
+                let mut body = opencode_classifier_body();
+                body["model"] = json!(if stack { mapped } else { "claude-sonnet-4-6" });
+                let sent = capture_opencode_request(&fwd, card, body).await;
+                let mut expected = opencode_classifier_body();
+                expected["model"] = json!(target);
+                if target == deepseek {
+                    expected["thinking"] = json!({"type": "disabled"});
+                }
+                assert_eq!(sent, expected, "stack={stack}, target={target}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn stacked_requests_keep_their_model() {
         let up = upstream(vec![ok(), ok()]).await;
@@ -6766,6 +7007,7 @@ mod system_proxy_quit {
                 streaming,
                 false, // preserve_exact_header_case → pooled reqwest path
                 None,
+                None,
             )
             .await
     }
@@ -6868,6 +7110,39 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+
+    /// 全局未配置代理、但供应商配置了代理且代理不通时，同样不能触发系统代理候选重试而静默直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_provider_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(None).expect("clear global proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = forwarder
+            .send_upstream(
+                &url,
+                "upstream",
+                &http::Method::POST,
+                http::HeaderMap::new(),
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                false,
+                false, // preserve_exact_header_case → pooled reqwest path
+                None,
+                Some("socks5://127.0.0.1:1"),
+            )
+            .await
+            .err()
+            .expect("provider proxy is unreachable");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the provider proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
 }
 
 /// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
@@ -6963,6 +7238,7 @@ mod request_compression {
                 body,
                 true,
                 false,
+                None,
                 None,
             )
             .await
@@ -7139,6 +7415,7 @@ mod request_compression {
                 large.clone(),
                 true,
                 false,
+                None,
                 None,
             )
             .await

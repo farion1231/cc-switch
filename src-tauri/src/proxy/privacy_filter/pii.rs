@@ -143,7 +143,6 @@ pub(super) struct PiiDetector {
     id_card: PiiRuleConfig,
     bank_card: PiiRuleConfig,
     ip: PiiRuleConfig,
-    custom_replacements: Vec<String>,
 }
 
 impl Default for PiiDetector {
@@ -160,30 +159,13 @@ impl PiiDetector {
         let bank_card = PiiRuleConfig::from_override(overrides.get(ID_BANK_CARD));
         let ip = PiiRuleConfig::from_override(overrides.get(ID_IP));
 
-        let mut custom_replacements = Vec::new();
-        for rule in [&email, &phone, &id_card, &bank_card, &ip] {
-            if !rule.enabled {
-                continue;
-            }
-            if let Some(ref rep) = rule.replacement {
-                if !custom_replacements.contains(rep) {
-                    custom_replacements.push(rep.clone());
-                }
-            }
-        }
-
         Self {
             email,
             phone,
             id_card,
             bank_card,
             ip,
-            custom_replacements,
         }
-    }
-
-    pub(super) fn custom_replacements(&self) -> &[String] {
-        &self.custom_replacements
     }
 
     pub(super) fn detect<'a>(

@@ -103,6 +103,7 @@
       "appsTitle": "管理哪些应用",
       "appsBody": "勾上你要用的。没勾的不会出现在侧栏，CC Switch 也不读写它的配置。",
       "appsCallout": "之后可以在「应用」页随时改。在这一步跳过教程会启用全部应用和功能。",
+      "appsCalloutNewInstall": "之后可以在「应用」页随时改。在这一步跳过教程会启用默认勾选的应用和全部功能。",
       "featuresTitle": "开启哪些功能",
       "featuresBody": "用不到的可以关掉：入口会隐藏，CC Switch 也不再为它读写各应用的文件（授权中心只隐藏入口）。",
       "featuresCallout": "之后可以在「设置 → 通用」里随时改。在这一步跳过教程会保留刚选的应用，并打开全部功能。",
@@ -526,7 +527,7 @@
       "confirmDesktopRestartHelp": "关闭后，点击提示中的「重启应用」将跳过确认框并直接重启正在运行的桌面应用。"
     },
     "authCenter": {
-      "description": "管理用于路由注入的 OAuth 订阅账号（GitHub Copilot、ChatGPT、xAI，相关供应商需在路由模式下使用，Codex 官方登录绑定除外），Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、CodeBuddy 与 Qoder 的官方多账号切换（Qoder 管理的是「应用」页所选的版本），以及 DeepSeek Harness 的官方登录（单账号）。",
+      "description": "管理用于路由注入的 OAuth 订阅账号（GitHub Copilot、ChatGPT、xAI，相关供应商需在路由模式下使用，Codex 官方登录绑定除外），Claude、Kimi Code、Antigravity、Grok Build Desktop、WorkBuddy、WorkBuddy Code 与 Qoder 的官方多账号切换（Qoder 管理的是「应用」页所选的版本），以及 DeepSeek Harness 的官方登录（单账号）。",
       "beta": "Beta"
     },
     "advanced": {
@@ -620,7 +621,7 @@
           "addRule": "添加规则",
           "addFirstRule": "添加第一条规则",
           "resetAllBuiltin": "全部恢复默认",
-          "customHint": "命中位置重叠时，自定义规则优先于内置规则；占位符留空则使用当前语言对应的默认占位符。注意：若将项目名或目录名设为关键词，系统提示中的工作目录路径（如 /Users/me/[已脱敏]/src）也会被一并替换，可能影响模型按路径查找文件。",
+          "customHint": "命中位置重叠时，自定义规则优先于内置规则；占位符留空则使用当前语言对应的默认占位符，自定义占位符建议带上括号（如 [NAME]）。注意：若将项目名或目录名设为关键词，系统提示中的工作目录路径（如 /Users/me/[已脱敏]/src）也会被一并替换，可能影响模型按路径查找文件。",
           "emptyTitle": "暂无自定义规则",
           "emptyDescription": "可添加关键词用于保护敏感项目名称，或添加正则匹配非常规格式密钥。",
           "toggleCustomRule": "启用自定义规则 {{name}}",
@@ -1678,7 +1679,7 @@
     "selectSessionLabel": "选择 {{title}}",
     "agyDeleteHint": "请在 Antigravity 中删除会话，以同步清理运行状态",
     "mcodeDeleteHint": "请在 MiniMax Code 中删除",
-    "codebuddyDeleteHint": "请在 CodeBuddy 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
+    "codebuddyDeleteHint": "请在 WorkBuddy Code 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
     "zcodeDeleteHint": "请在 ZCode 中删除此会话，以保持会话历史和用量记录一致",
     "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
     "groupMeta": "{{count}} 个会话 · {{time}}",
@@ -2098,6 +2099,11 @@
     "fetchModelsEndpointNotFound": "未找到可用的模型列表端点，请检查 Base URL 或确认供应商是否开放该接口",
     "fetchModelsTimeout": "请求超时，请检查网络连接",
     "customUserAgentHelp": "替换转发到供应商的请求里的 User-Agent。",
+    "proxyUrl": "代理地址",
+    "proxyUrlHelp": "这家供应商的请求（转发、测速、获取模型）走这个代理。留空则跟随系统代理。启用全局代理时以全局代理为准。",
+    "proxyUrlHelpDirect": "CC Switch 替这家供应商发的请求（测速、获取模型）走这个代理；应用本身直连供应商，不受影响。留空则跟随系统代理。启用全局代理时以全局代理为准。",
+    "proxyUrlGlobalEnabled": "已启用全局代理，此项不生效。如需为该供应商单独设置代理，请先在设置中清除全局代理。",
+    "proxyUrlInvalid": "代理地址格式无效，支持 http、https、socks5、socks5h。",
     "localProxyRequestOverridesHelp": "作用于格式转换后发给上游的请求。",
     "upstreamStreamMode": "上游流式",
     "upstreamStreamModeAuto": "不改（默认）",
@@ -2449,7 +2455,7 @@
     "loginWith": {
       "deepseek": "用 DeepSeek 账号登录",
       "workbuddy": "用 WorkBuddy 账号登录",
-      "codebuddy": "用 CodeBuddy 账号登录",
+      "codebuddy": "用 WorkBuddy Code 账号登录",
       "kimi": "使用 Kimi 账号登录",
       "claude": "用 Claude 账号登录",
       "chatgpt": "用 ChatGPT 账号登录",
@@ -2941,6 +2947,7 @@
     "volcengineKeyConsoleLink": "密钥创建地址：",
     "zhipuTeamHint": "组织 ID 和项目 ID 在团队用量页的网址里；API Key 沿用本供应商的，须是团队 Key。",
     "zhipuTeamConsoleLink": "团队用量页：",
+    "minimaxAdminKeyHint": "MiniMax 按量付费余额只能用 Admin Key 查询；不填则卡片不显示余额。",
     "organizationId": "组织 ID",
     "organizationIdPlaceholder": "例如：org-xxxxxx",
     "projectId": "项目 ID",
@@ -3614,6 +3621,8 @@
     "parseError": "深链接解析失败",
     "importSuccess": "导入成功",
     "importSuccessDescription": "供应商 \"{{name}}\" 已成功导入",
+    "importedNotSwitched": "供应商已导入，但没能切换过去",
+    "promptImportedNotEnabled": "提示词已导入，但没能启用",
     "importError": "导入失败",
     "configSource": "配置来源",
     "codexConfigScopeHint": "只导入其中属于这个供应商的设置（地址、鉴权、模型、推理强度等）；[features]、MCP、权限这类全局设置不会导入。",
@@ -5027,7 +5036,7 @@
       "chatgptHelp": "用于 Claude Code、Claude Desktop 的 ChatGPT 预设，以及 Codex 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "xaiHelp": "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设，以及 Grok Build CLI 官方登录绑定。没指定账号的供应商用「默认」账号。",
       "agyHelp": "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
-      "codebuddyHelp": "CodeBuddy 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 CodeBuddy 到这个账号」，或在供应商列表里添加绑定了它的「CodeBuddy 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 CodeBuddy 暂时退出原来的登录，放弃可恢复。令牌由 CodeBuddy 自己续期。",
+      "codebuddyHelp": "WorkBuddy Code 的官方登录（国内版、国际版都在这里）。要切换账号，在账号的「…」里选「切换 WorkBuddy Code 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy Code 官方登录」卡。「添加账号」会打开终端运行 codebuddy，登录后这里自动收录；已登录时会先让 WorkBuddy Code 暂时退出原来的登录，放弃可恢复。令牌由 WorkBuddy Code 自己续期。",
       "qoderHelp": "{{app}} 的官方登录，国内版和国际版各有一套账号。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的官方卡。「添加账号」在浏览器里完成登录，不影响 {{app}} 现在登着的号。删除账号只移除 CC Switch 保存的登录信息，不会让 {{app}} 退出登录。",
       "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
@@ -5119,16 +5128,16 @@
       "expiredNote": "登录已过期，需要重新登录",
       "addedOn": "{{date}}收录",
       "imported": "已收录 {{login}}。",
-      "uncollected": "CodeBuddy 现在登着 {{login}}，还没收录到这里。",
+      "uncollected": "WorkBuddy Code 现在登着 {{login}}，还没收录到这里。",
       "importCurrent": "收录当前账号",
-      "unrecognized": "CodeBuddy 的登录文件格式认不出",
+      "unrecognized": "WorkBuddy Code 的登录文件格式认不出",
       "unrecognizedNote": "可能由 WorkBuddy 加密托管。CC Switch 不会改动它，也不能切换账号。",
-      "statusLoadFailed": "无法读取 CodeBuddy 账号，请重试。",
-      "empty": "还没有 CodeBuddy 账号。点「添加账号」登录，或收录 CodeBuddy 当前登录的号。",
-      "current": "CodeBuddy 在用",
+      "statusLoadFailed": "无法读取 WorkBuddy Code 账号，请重试。",
+      "empty": "还没有 WorkBuddy Code 账号。点「添加账号」登录，或收录 WorkBuddy Code 当前登录的号。",
+      "current": "WorkBuddy Code 在用",
       "pendingNote": "已在终端打开 codebuddy，按提示登录（没有出现登录界面就输入 /login），完成后这里会自动收录。",
       "reopenTerminal": "重新打开终端",
-      "removeNote": "只删除 CC Switch 里的副本，不会让 CodeBuddy 退出登录。",
+      "removeNote": "只删除 CC Switch 里的副本，不会让 WorkBuddy Code 退出登录。",
       "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。",
       "quota": {
         "credits": "积分",
@@ -5136,7 +5145,7 @@
         "unlimited": "不限量",
         "detail": "积分剩余 {{remaining}} / 共 {{total}}，已用 {{used}}",
         "usedDetail": "本周期已用 {{used}} 积分",
-        "refreshPending": "令牌待 CodeBuddy 续期，切到这个号用一次后再查"
+        "refreshPending": "令牌待 WorkBuddy Code 续期，切到这个号用一次后再查"
       }
     },
     "workbuddy": {
@@ -5342,7 +5351,7 @@
   "codebuddy": {
     "empty": {
       "title": "还没有添加自定义模型",
-      "description": "CodeBuddy 官方模型由 CodeBuddy 自行管理；要切换官方账号，给账号建一张「CodeBuddy 官方登录」卡，在这里点「添加」。~/.codebuddy/models.json 里已有的自定义模型会自动显示在这里。点击右上角 +，从预设或自定义配置添加模型。"
+      "description": "官方模型由 WorkBuddy Code 自行管理。要切换官方账号，给账号建一张「WorkBuddy Code 官方登录」卡，在这里点「添加」。~/.codebuddy/models.json 里已有的自定义模型会自动显示在这里。点击右上角 +，从预设或自定义配置添加模型。"
     },
     "modelsHint": "模型 ID 写入 models.json 的 id，也是 /model 里选择的名称，通常就是接口的模型名，添加后不可修改。显示名称与上方的「名称」是同一个值。",
     "modelIdDuplicate": "此模型 ID 已被使用，请更换",
@@ -5352,30 +5361,30 @@
     "apiKeyPlaceholder": "输入 API Key，或写成 ${MY_API_KEY} 引用环境变量",
     "maxInputTokens": "最大输入 Token",
     "maxOutputTokens": "最大输出 Token",
-    "jsonHint": "对应 models.json 中的一条模型配置（id 由上方模型 ID 决定）。保存后 CodeBuddy 会自动重新加载。",
+    "jsonHint": "对应 models.json 中的一条模型配置（id 由上方模型 ID 决定）。保存后 WorkBuddy Code 会自动重新加载。",
     "official": {
-      "presetName": "CodeBuddy 官方登录",
+      "presetName": "WorkBuddy Code 官方登录",
       "accountDeletedChip": "账号已删除",
       "unbound": "还没有选择账号，请编辑卡片选择一个",
       "statusLoading": "正在读取账号…",
       "expired": "这个账号的登录已过期，请在授权中心重新登录后再添加",
       "adding": "正在添加…",
-      "added": "已添加 {{name}}，CodeBuddy 已登录这个账号，正在运行的 CodeBuddy 会自动换过去。国内版和国际版互切前要先退出 CodeBuddy；如果刚才没退出，请退出后切到另一个账号，再切回来。",
+      "added": "已添加 {{name}}，WorkBuddy Code 已登录这个账号，运行中的客户端会自动切换。在国内版和国际版之间切换前，请先退出客户端。若切换时未退出，请退出后切到另一个账号，再切回来。",
       "addFailed": "添加失败：{{error}}",
-      "switched": "CodeBuddy 已切换到 {{name}}，正在运行的 CodeBuddy 会自动换过去。国内版和国际版互切前要先退出 CodeBuddy；如果刚才没退出，请退出后切到另一个账号，再切回来。",
+      "switched": "WorkBuddy Code 已切换到 {{name}}，运行中的客户端会自动切换。在国内版和国际版之间切换前，请先退出客户端。若切换时未退出，请退出后切到另一个账号，再切回来。",
       "switchFailed": "切换失败：{{error}}",
-      "removeHint": "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+      "removeHint": "WorkBuddy Code 同时只能登录一个账号，添加另一张官方卡即可切换",
       "accountRemoved": "该账号已从授权中心移除",
       "unboundManaged": "未绑定官方账号，请前往授权中心登录"
     },
     "login": {
-      "confirmTitle": "登录新的 CodeBuddy 账号",
-      "confirmMessage": "CodeBuddy 现在登着 {{login}}，同一时间只能登录一个账号。继续后会先把它收录到授权中心，再让 CodeBuddy 暂时退出登录（不删除登录信息、不通知服务器），然后打开终端登录新账号。\n\n写入后，正在运行的 CodeBuddy 会话会暂时变为未登录，直到你登录完成。中途放弃可以一键恢复原来的登录。",
+      "confirmTitle": "登录新的 WorkBuddy Code 账号",
+      "confirmMessage": "WorkBuddy Code 现在登着 {{login}}，同一时间只能登录一个账号。继续后会先把它收录到授权中心，再让 WorkBuddy Code 暂时退出登录（不删除登录信息、不通知服务器），然后打开终端登录新账号。\n\n写入后，正在运行的 WorkBuddy Code 会话会暂时变为未登录，直到你登录完成。中途放弃可以一键恢复原来的登录。",
       "confirm": "继续登录",
-      "pendingReplacing": "已让 CodeBuddy 暂时退出原来的登录，并在终端打开了 codebuddy。按提示登录新账号，完成后这里会自动收录。",
+      "pendingReplacing": "已让 WorkBuddy Code 暂时退出原来的登录，并在终端打开了 codebuddy。按提示登录新账号，完成后这里会自动收录。",
       "restore": "恢复原来的登录",
-      "restored": "已恢复原来的 CodeBuddy 登录。",
-      "restoreFailed": "没能恢复原来的登录（CodeBuddy 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。"
+      "restored": "已恢复原来的 WorkBuddy Code 登录。",
+      "restoreFailed": "没能恢复原来的登录（WorkBuddy Code 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。"
     }
   },
   "dsh": {

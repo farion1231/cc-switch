@@ -374,7 +374,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
   },
   codebuddy: {
     name: "codebuddy",
-    displayName: "CodeBuddy",
+    displayName: "WorkBuddy Code",
     category: "ai-provider",
     keywords: ["codebuddy", "tencent", "cbc"],
     defaultColor: "currentColor",

@@ -98,6 +98,41 @@ describe("McodeProviderForm", () => {
     },
   );
 
+  it("saves the provider proxy into meta without touching settings", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        providerId="existing"
+        initialData={{
+          name: "Existing",
+          settingsConfig: original,
+          meta: { isPartner: true },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const proxyInput = await screen.findByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await waitFor(() => expect(proxyInput).toBeEnabled());
+    fireEvent.change(proxyInput, {
+      target: { value: "socks5://127.0.0.1:1080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].meta).toEqual({
+      isPartner: true,
+      proxyUrl: "socks5://127.0.0.1:1080",
+    });
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      ...original,
+      name: "Existing",
+    });
+  });
+
   it("keeps untouched extra option values verbatim when another option is edited", async () => {
     const submit = vi.fn();
     render(
@@ -1047,6 +1082,7 @@ describe("DSH catalog", () => {
         providerId="openai"
         initialData={{
           name: "OpenAI",
+          meta: { proxyUrl: "socks5://127.0.0.1:1080" },
           websiteUrl: "https://example.org",
           settingsConfig: {
             kind: "dsh-catalog",
@@ -1079,6 +1115,9 @@ describe("DSH catalog", () => {
     fireEvent.click(screen.getByText("providerForm.modelPicker.apply"));
     fireEvent.click(screen.getByText(/dsh.catalog.more/));
     expect(screen.getByDisplayValue("remote-only")).toBeInTheDocument();
+    expect(vi.mocked(fetchModelsForConfig).mock.calls[0][5]?.proxyUrl).toBe(
+      "socks5://127.0.0.1:1080",
+    );
     expect(vi.mocked(fetchModelsForConfig).mock.calls[0].slice(0, 2)).toEqual([
       "https://api.openai.com/v1",
       "test-only",

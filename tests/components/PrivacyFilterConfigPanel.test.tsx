@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -56,9 +57,11 @@ const BUILTIN_FIXTURES: PrivacyBuiltinRuleInfo[] = [
 
 function renderPanel() {
   return render(
-    <TooltipProvider delayDuration={0}>
-      <PrivacyFilterConfigPanel />
-    </TooltipProvider>,
+    <StrictMode>
+      <TooltipProvider delayDuration={0}>
+        <PrivacyFilterConfigPanel />
+      </TooltipProvider>
+    </StrictMode>,
   );
 }
 

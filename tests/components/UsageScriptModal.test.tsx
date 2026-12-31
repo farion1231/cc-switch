@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
+import * as copilot from "@/lib/api/copilot";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -705,6 +707,82 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
   });
 });
 
+describe("UsageScriptModal Copilot quota", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["bound", "default", "cli"] as const)(
+    "caches the tested quota for the %s account",
+    async (account) => {
+      const appId = account === "cli" ? "copilot" : "claude";
+      const premium = {
+        entitlement: 100,
+        remaining: 75,
+        percent_remaining: 75,
+        unlimited: false,
+      };
+      const unlimited = { ...premium, unlimited: true };
+      const usage = {
+        copilot_plan: "individual_pro",
+        quota_reset_date: "2026-12-01",
+        quota_snapshots: {
+          premium_interactions: premium,
+          completions: unlimited,
+          chat: unlimited,
+        },
+      };
+      vi.spyOn(copilot, "copilotCliSignedInAccount").mockResolvedValue({
+        login: "octocat",
+        githubDomain: "github.com",
+        accountId: "cli",
+      });
+      vi.spyOn(copilot, "copilotGetUsage").mockResolvedValue(usage);
+      vi.spyOn(copilot, "copilotGetUsageForAccount").mockResolvedValue(usage);
+
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={{
+              ...provider,
+              settingsConfig: {
+                env: { ANTHROPIC_BASE_URL: "https://api.githubcopilot.com" },
+              },
+              meta: {
+                ...provider.meta,
+                providerType: "github_copilot",
+                githubAccountId: account === "bound" ? account : undefined,
+              },
+            }}
+            appId={appId}
+            isOpen
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+
+      if (account === "default") {
+        expect(copilot.copilotGetUsage).toHaveBeenCalledOnce();
+      } else {
+        expect(copilot.copilotGetUsageForAccount).toHaveBeenCalledWith(account);
+      }
+      expect(client.getQueryData(["copilot", "quota", account])).toMatchObject({
+        plan: "Pro+",
+        resetDate: usage.quota_reset_date,
+        tiers: [{ name: "premium", utilization: 25, remaining: 75 }],
+      });
+      expect(
+        client.getQueryData(providerUsageKeys.script(provider.id, appId)),
+      ).toBeUndefined();
+    },
+  );
+});
+
 /**
  * Oh My Pi has its own `AppId` ("omp"), so it never matched the `pi` branch
  * and both built-in tests reported "API key is empty" on an omp card. The
@@ -714,8 +792,9 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
   afterEach(() => {
     vi.doUnmock("@/lib/api/subscription");
   });
-  it("passes the omp provider's key and base URL to the balance test", async () => {
-    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+  it("passes the omp provider's key, base URL and proxy to the balance test", async () => {
+    const balance = { success: true, data: [{ remaining: 12, unit: "USD" }] };
+    const getBalance = vi.fn().mockResolvedValue(balance);
     vi.doMock("@/lib/api/subscription", () => ({
       subscriptionApi: { getBalance },
     }));
@@ -734,6 +813,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
               apiKey: "sk-omp",
               api: "openai-completions",
             },
+            meta: { proxyUrl: "socks5://127.0.0.1:1080" },
           }}
           appId="omp"
           isOpen
@@ -755,7 +835,100 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
     expect(getBalance).toHaveBeenCalledWith(
       "https://api.deepseek.com/v1",
       "sk-omp",
+      "socks5://127.0.0.1:1080",
     );
+    expect(
+      client.getQueryData(providerUsageKeys.script("cc-switch-demo", "omp")),
+    ).toEqual(balance);
+  });
+});
+
+describe("UsageScriptModal MiniMax pay-as-you-go", () => {
+  function renderMinimax(apiKey: string) {
+    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+    const getCodingPlanQuota = vi
+      .fn()
+      .mockResolvedValue({ success: false, tiers: [] });
+    vi.doMock("@/lib/api/subscription", () => ({
+      subscriptionApi: { getBalance, getCodingPlanQuota },
+    }));
+    const onSave = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <UsageScriptModal
+          provider={{
+            id: "minimax",
+            name: "MiniMax",
+            settingsConfig: {
+              env: {
+                ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
+                ANTHROPIC_AUTH_TOKEN: apiKey,
+              },
+            },
+            meta: {
+              usage_script: {
+                enabled: true,
+                language: "javascript",
+                code: "",
+                templateType: "token_plan",
+                codingPlanProvider: "minimax",
+              },
+            },
+          }}
+          appId="claude"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+    return { getBalance, getCodingPlanQuota, onSave };
+  }
+  const clickTest = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "usageScript.testScript" }),
+    );
+
+  it("tests and saves the Admin Key instead of the plan quota", async () => {
+    const { getBalance, getCodingPlanQuota, onSave } =
+      renderMinimax("sk-api-test");
+
+    // Nothing to query until the Admin Key is filled in.
+    await clickTest();
+    expect(getBalance).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText(/^Admin Key/), "admin-test");
+    await clickTest();
+    expect(getBalance).toHaveBeenCalledWith(
+      "https://api.minimax.io/anthropic",
+      "admin-test",
+      undefined,
+    );
+    expect(getCodingPlanQuota).not.toHaveBeenCalled();
+
+    // Switching to the balance template keeps the key.
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.templateBalance" }),
+    );
+    expect(screen.getByLabelText(/^Admin Key/)).toHaveValue("admin-test");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "balance",
+        accessToken: "admin-test",
+      }),
+    );
+  });
+
+  it("keeps querying the plan quota for plan keys", async () => {
+    const { getBalance, getCodingPlanQuota } = renderMinimax("sk-cp-test");
+
+    expect(screen.queryByLabelText(/^Admin Key/)).not.toBeInTheDocument();
+    await clickTest();
+    expect(getCodingPlanQuota).toHaveBeenCalled();
+    expect(getBalance).not.toHaveBeenCalled();
   });
 });
 
@@ -813,7 +986,10 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       .spyOn(subscriptionApi, "getBalance")
       .mockResolvedValue({ success: true, data: [] });
     try {
-      renderDshModal(catalog);
+      renderDshModal({
+        ...catalog,
+        meta: { ...catalog.meta, proxyUrl: "http://127.0.0.1:8899" },
+      });
       expect(screen.getByText("usageScript.balanceHint")).toBeInTheDocument();
       await userEvent.click(
         screen.getByRole("button", { name: "usageScript.testScript" }),
@@ -821,6 +997,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       expect(balance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "",
+        "http://127.0.0.1:8899",
         "deepseek",
       );
       await userEvent.click(
@@ -834,6 +1011,63 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       balance.mockRestore();
     }
   });
+
+  it.each(["balance", "token_plan"] as const)(
+    "uses MiniMax Admin Key for DSH %s",
+    async (templateType) => {
+      const { subscriptionApi } = await import("@/lib/api/subscription");
+      const balance = vi
+        .spyOn(subscriptionApi, "getBalance")
+        .mockResolvedValue({ success: true, data: [] });
+      const plan = vi
+        .spyOn(subscriptionApi, "getCodingPlanQuota")
+        .mockResolvedValue(null);
+      try {
+        const baseURL = "https://api.minimax.io/anthropic";
+        renderDshModal({
+          ...catalog,
+          id: "minimax",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile: { baseURL, apiKeyEnv: "DSH_FIXTURE" },
+          },
+          meta: {
+            usage_script: {
+              ...catalog.meta!.usage_script!,
+              templateType,
+              codingPlanProvider: "minimax",
+            },
+          },
+        });
+        await userEvent.type(screen.getByLabelText(/^Admin Key/), "admin-test");
+        await userEvent.click(
+          screen.getByRole("button", { name: "usageScript.testScript" }),
+        );
+        expect(balance).toHaveBeenCalledWith(baseURL, "admin-test", undefined);
+        expect(plan).toHaveBeenCalledTimes(templateType === "balance" ? 0 : 1);
+        if (templateType === "token_plan") {
+          plan.mockResolvedValueOnce({
+            tool: "minimax",
+            credentialStatus: "valid",
+            credentialMessage: null,
+            success: true,
+            tiers: [],
+            extraUsage: null,
+            error: null,
+            queriedAt: null,
+          });
+          await userEvent.click(
+            screen.getByRole("button", { name: "usageScript.testScript" }),
+          );
+          expect(plan).toHaveBeenCalledTimes(2);
+          expect(balance).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        plan.mockRestore();
+        balance.mockRestore();
+      }
+    },
+  );
 
   it.each([
     ["kimi", "https://api.kimi.com/coding", undefined],
@@ -881,6 +1115,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
         plan,
         undefined,
         undefined,
+        undefined,
         catalog.id,
       );
     } finally {
@@ -916,6 +1151,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-dsh",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -991,6 +1227,7 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-workbuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -1051,6 +1288,7 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-codebuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -1132,6 +1370,7 @@ describe.each([
         expect(getBalance).toHaveBeenCalledWith(
           "https://api.deepseek.com/v1",
           apiKey,
+          undefined,
         );
       } finally {
         getBalance.mockRestore();

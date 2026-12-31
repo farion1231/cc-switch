@@ -45,8 +45,10 @@ interface FirstRunNoticeDialogProps {
  * 不沿用 firstRunNoticeConfirmed：关过旧欢迎弹窗的老用户也要看一次教程。
  *
  * 自动打开时，教程的「应用」「共用功能」「连接模式」三步带上勾选，走到最后一步点主按钮才一起保存。
- * 中途跳过：选好往下走过的几步照样保存，其余按默认（应用全启用、功能全开）。老用户也一样选，
- * 区别只在保存（`saveSetupChoices`）：全新安装要等保存时才从各应用导入。
+ * 中途跳过：选好往下走过的几步照样保存，其余保持原样（没有名单＝应用全启用、功能全开）。
+ * 全新安装没选应用就跳过是例外：等检测有结果，只启用默认勾选的（检测到的；一个都没检测到就全部启用），
+ * 免得侧栏里排着一串没装的应用。老用户也一样选，区别只在保存（`saveSetupChoices`）：
+ * 全新安装要等保存时才从各应用导入。
  */
 export function FirstRunNoticeDialog({
   onBeforeOpen,
@@ -69,7 +71,15 @@ export function FirstRunNoticeDialog({
   const [confirmed, setConfirmed] = useState<Partial<SetupChoices>>({});
   // 关掉教程到保存完之间，侧栏先按要保存的显示
   const [saving, setSaving] = useState<SetupChoices | null>(null);
-  const draft = useInitialSetupDraft(settings, firstRunPending);
+  // 全新安装没选应用就跳过了，在等检测结果（见 skip）
+  const [skipWaiting, setSkipWaiting] = useState(false);
+  const draft = useInitialSetupDraft(settings, firstRunPending || skipWaiting);
+  // 和后端 `awaits_initial_setup` 一样看
+  const freshInstall =
+    !settings?.onboardingTourSeen &&
+    !settings?.firstRunNoticeConfirmed &&
+    !settings?.managedApps &&
+    !settings?.disabledFeatures;
 
   const preview: SetupChoices | null =
     firstRunPending && draft.ready ? draft : saving;
@@ -157,13 +167,12 @@ export function FirstRunNoticeDialog({
     await acknowledgeFirstRun();
   };
 
-  const skip = async () => {
-    setClosed(true);
+  const saveSkipped = async (apps?: SetupChoices["apps"]) => {
     // 设置里已经有名单的，没选到的保持原样；没有就是全部启用
     const defaults: SetupChoices = settings
       ? currentChoices(settings)
       : { apps: [...APP_IDS], disabledFeatures: [] };
-    const choices = { ...defaults, ...confirmed };
+    const choices = { ...defaults, ...(apps && { apps }), ...confirmed };
     setSaving(choices);
     try {
       await saveChoices(choices);
@@ -175,9 +184,23 @@ export function FirstRunNoticeDialog({
     await acknowledgeFirstRun();
   };
 
+  const skip = () => {
+    setClosed(true);
+    if (freshInstall && !confirmed.apps) setSkipWaiting(true);
+    else void saveSkipped();
+  };
+
+  // 检测可能还没跑完（刚打开就点了跳过）：等默认勾选定下来再保存
+  useEffect(() => {
+    if (!skipWaiting || !draft.defaultsSettled) return;
+    setSkipWaiting(false);
+    void saveSkipped(draft.defaultApps);
+    // 只等这两个条件；saveSkipped、draft 每次渲染都是新的
+  }, [skipWaiting, draft.defaultsSettled]);
+
   const handleClose = () => {
     setReplaying(false);
-    if (firstRunPending) void skip();
+    if (firstRunPending) skip();
   };
 
   const confirmStep = (choice: TourChoice) => {
@@ -221,12 +244,7 @@ export function FirstRunNoticeDialog({
               ),
               confirmed: confirmedSteps,
               onConfirm: confirmStep,
-              // 和后端 `awaits_initial_setup` 一样看
-              importsOnFinish:
-                !settings?.onboardingTourSeen &&
-                !settings?.firstRunNoticeConfirmed &&
-                !settings?.managedApps &&
-                !settings?.disabledFeatures,
+              importsOnFinish: freshInstall,
               onFinish: finish,
             }
           : undefined

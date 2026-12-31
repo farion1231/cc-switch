@@ -66,6 +66,7 @@ export function DshModelEditor({
   onChange,
   errorFor,
   apiKey,
+  proxyUrl,
 }: {
   provider: string;
   inherited: boolean;
@@ -73,6 +74,7 @@ export function DshModelEditor({
   onChange: (models: DshModel[]) => void;
   errorFor: (field: string) => string | undefined;
   apiKey: string;
+  proxyUrl?: string;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState<string>();
@@ -92,7 +94,7 @@ export function DshModelEditor({
     return () => {
       generation.current++;
     };
-  }, [apiKey]);
+  }, [apiKey, proxyUrl]);
   const endpoint = apiKey.trim() && endpoints.get(provider);
   const fetchList = async () => {
     if (!endpoint) return;
@@ -106,6 +108,7 @@ export function DshModelEditor({
         undefined,
         undefined,
         {
+          proxyUrl,
           apiFormat:
             provider === "anthropic" ? "anthropic-messages" : undefined,
         },

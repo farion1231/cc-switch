@@ -203,12 +203,14 @@ fn expired_key_error(error: String) -> SubscriptionQuota {
 pub(crate) enum CodingPlanOutcome {
     Quota(SubscriptionQuota),
     ZhipuNoPlan(SubscriptionQuota),
+    /// MiniMax 按量付费 Key：没有套餐额度可查，调用方改查余额。
+    MiniMaxPayg(SubscriptionQuota),
 }
 
 impl CodingPlanOutcome {
     pub(crate) fn into_quota(self) -> SubscriptionQuota {
         match self {
-            Self::Quota(quota) | Self::ZhipuNoPlan(quota) => quota,
+            Self::Quota(quota) | Self::ZhipuNoPlan(quota) | Self::MiniMaxPayg(quota) => quota,
         }
     }
 }
@@ -241,7 +243,7 @@ pub(crate) async fn query_kimi_at(
     base_url: &str,
     token: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
     let api_key = token;
 
     let request = client
@@ -483,7 +485,7 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<CodingPlanOutcome,
 
 /// 拆出 url 参数便于用本地 server 测试鉴权失败 / 没有套餐两条路径。
 async fn query_zhipu_at(url: &str, api_key: &str) -> Result<CodingPlanOutcome, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(url);
     let request = client
         .get(url)
         .header("Authorization", api_key) // 注意：智谱不加 Bearer 前缀
@@ -585,8 +587,15 @@ fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
 
 // ── MiniMax ─────────────────────────────────────────────────
 
+/// MiniMax 按量付费 Key（`sk-api-`，套餐 Key 是 `sk-cp-`）。按量 Key 查套餐额度接口也返回
+/// 成功 + 剩余 100%，窗口起点就是查询那一刻（2026-12-29 国际站实测），响应里没有「无套餐」
+/// 标记，只能查之前按前缀分开。与前端 `isMinimaxPaygKey` 一致。
+fn is_minimax_payg_key(api_key: &str) -> bool {
+    api_key.trim().starts_with("sk-api-")
+}
+
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
 
     // 额度接口只在 api.minimaxi.com / api.minimax.io 有公开出处；国内新推理域名
     // api.minimax.cn 未见该接口文档，沿用旧域名（同一账号体系与 Key）
@@ -644,7 +653,7 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
 // ── ZenMux ──────────────────────────────────────────────────
 
 async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
 
     let request = client
         .get(base_url)
@@ -875,7 +884,7 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
 
     // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
@@ -969,7 +978,7 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_ollama_cloud(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     let request = client
         .get("https://ollama.com/api/balance")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1070,7 +1079,7 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     let request = client
         .get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1157,7 +1166,7 @@ async fn query_openkodo(api_key: &str) -> Result<SubscriptionQuota, String> {
 }
 
 async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(url);
     let request = client
         .get(url)
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1402,7 +1411,7 @@ fn parse_command_code_quota(
 }
 
 async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
 
     let whoami = match fetch_command_code_json(
         &client,
@@ -1690,7 +1699,7 @@ async fn volcengine_openapi_call(
     secret_access_key: &str,
     action: &str,
 ) -> VolcCall {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped();
     // canonical query 同时用于签名与实际 URL，确保两者逐字一致（否则签名不匹配）。
     let canonical_query = volcengine_canonical_query(action, region);
     let url = format!("https://{VOLCENGINE_OPENAPI_HOST}/?{canonical_query}");
@@ -2009,7 +2018,7 @@ async fn query_zhipu_team_at(
     organization_id: &str,
     project_id: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::provider_scoped_for_url(quota_url_base);
     let url = format!("{quota_url_base}?type=2");
 
     let request = client
@@ -2037,6 +2046,7 @@ async fn query_zhipu_team_at(
 ///
 /// `coding_plan_provider` 显式标识用于无法靠 base_url 区分的供应商（当前为智谱团队版
 /// `zhipu_team`——其 base_url 与个人版智谱相同）；其余情况走 `detect_provider`。
+#[cfg(test)]
 pub async fn get_coding_plan_quota(
     base_url: &str,
     api_key: &str,
@@ -2059,7 +2069,7 @@ pub async fn get_coding_plan_quota(
     .map(CodingPlanOutcome::into_quota)
 }
 
-/// 同 [`get_coding_plan_quota`]，但把「智谱账户没有 Coding Plan」单独返回，
+/// 同 `get_coding_plan_quota`，但把「没有套餐的智谱账户」和「MiniMax 按量 Key」单独返回，
 /// 供用量查询入口改查余额。
 pub(crate) async fn query_coding_plan(
     base_url: &str,
@@ -2114,6 +2124,16 @@ pub(crate) async fn query_coding_plan(
     // 与 balance::get_balance 一致：给出明确错误，避免 footer 显示无信息的失败
     if api_key.trim().is_empty() {
         return Ok(Quota(coding_plan_not_found("API key is empty")));
+    }
+
+    if matches!(
+        provider,
+        CodingPlanProvider::MiniMaxCn | CodingPlanProvider::MiniMaxEn
+    ) && is_minimax_payg_key(api_key)
+    {
+        return Ok(CodingPlanOutcome::MiniMaxPayg(coding_plan_not_found(
+            "MiniMax pay-as-you-go keys have no plan quota",
+        )));
     }
 
     let quota = match provider {
@@ -3323,6 +3343,23 @@ mod tests {
 
     // ── MiniMax ──
 
+    #[tokio::test]
+    async fn minimax_payg_key_skips_the_plan_query() {
+        for url in [
+            "https://api.minimax.io/anthropic",
+            "https://api.minimax.cn/v1",
+            "https://api.minimaxi.com/v1",
+        ] {
+            let outcome =
+                super::query_coding_plan(url, " sk-api-test", None, None, None, None, None)
+                    .await
+                    .unwrap();
+            assert!(matches!(outcome, CodingPlanOutcome::MiniMaxPayg(_)));
+        }
+        assert!(!super::is_minimax_payg_key("sk-cp-test"));
+        assert!(!super::is_minimax_payg_key("eyJhbGciOi"));
+    }
+
     #[test]
     fn minimax_general_two_tiers_from_remaining_percent() {
         // 主路径:general 桶 5h 剩 98% / weekly 剩 95% → 已用 2% / 5%
@@ -4046,7 +4083,7 @@ mod tests {
                 assert!(!quota.success);
                 assert!(quota.error.unwrap().contains("coding plan"));
             }
-            CodingPlanOutcome::Quota(_) => panic!("无套餐应单独返回"),
+            _ => panic!("无套餐应单独返回"),
         }
 
         for body in [
