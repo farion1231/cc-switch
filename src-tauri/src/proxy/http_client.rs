@@ -377,7 +377,7 @@ fn cached_no_redirect_provider_client(proxy: &str) -> Result<Client, String> {
 }
 
 tokio::task_local! {
-    /// 当前任务所属供应商的代理地址。用量 / 余额查询经过好几层通用函数才发请求，
+    /// 当前任务所属供应商的代理地址。用量、余额和模型目录查询经过多层调用才发请求，
     /// 不逐层传参，而是在入口用 [`scope_provider_proxy`] 设好，由 [`provider_scoped`] 读取。
     static SCOPED_PROVIDER_PROXY: Option<String>;
 }
@@ -397,27 +397,21 @@ pub async fn scope_provider_proxy<F: std::future::Future>(
 ///
 /// 启用了全局代理、或不在 [`scope_provider_proxy`] 里、或供应商没配代理时同 [`get`]；
 /// 否则走供应商代理。与 [`get`] 一样不区分本机地址。
-pub fn provider_scoped() -> Client {
+pub fn provider_scoped() -> Result<Client, String> {
     match scoped_provider_proxy() {
-        Some(proxy) if get_current_proxy_url().is_none() => cached_provider_client(&proxy)
-            .unwrap_or_else(|e| {
-                log::warn!(
-                    "[GlobalProxy] Provider proxy {} unusable, falling back: {e}",
-                    mask_url(&proxy)
-                );
-                get()
-            }),
-        _ => get(),
+        Some(proxy) if get_current_proxy_url().is_none() => cached_provider_client(&proxy),
+        _ => Ok(get()),
     }
 }
 
-/// 按目标地址和当前任务的供应商代理取客户端：本机地址直连，其余同 [`provider_scoped`]。
-pub fn provider_scoped_for_url(url: &str) -> Client {
-    if is_loopback_url(url) {
-        direct_client()
-    } else {
-        provider_scoped()
-    }
+/// 按目标地址和当前任务的供应商代理取客户端。本机直连，显式代理构建失败时返回错误。
+pub fn provider_scoped_for_url(url: &str) -> Result<Client, String> {
+    get_for_provider(url, scoped_provider_proxy().as_deref())
+}
+
+/// 与 [`provider_scoped_for_url`] 使用同一代理规则，但不跟随重定向。
+pub(crate) fn no_redirect_provider_scoped_for_url(url: &str) -> Result<Client, String> {
+    no_redirect_for_provider(url, scoped_provider_proxy().as_deref())
 }
 
 /// 当前任务的供应商代理；不在 [`scope_provider_proxy`] 里时为 None

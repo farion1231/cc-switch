@@ -865,7 +865,7 @@ async fn query_provider_usage_inner(
         .and_then(|s| s.template_type.as_deref())
         .unwrap_or("");
     // Coding Plan / 余额查询发往这家供应商：跟随它的代理（未配置时同全局）
-    let provider_proxy = provider.and_then(Provider::proxy_url);
+    let provider_proxy = provider.and_then(|p| p.proxy_url(&app_type));
 
     // ── GitHub Copilot 专用路径 ──
     // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。

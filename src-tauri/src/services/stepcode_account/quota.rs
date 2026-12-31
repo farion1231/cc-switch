@@ -111,7 +111,8 @@ pub(crate) async fn fetch_step_plan_quota_at(
     api_key: &str,
 ) -> Result<SubscriptionQuota, AppError> {
     let qerr = |s: CredentialStatus, m: String| Ok(SubscriptionQuota::error("stepcode", s, m));
-    let client = crate::proxy::http_client::no_redirect_for_url(url).map_err(AppError::Message)?;
+    let client = crate::proxy::http_client::no_redirect_provider_scoped_for_url(url)
+        .map_err(AppError::Message)?;
     let resp = client
         .get(url)
         .header("Authorization", format!("Bearer {}", api_key.trim()))

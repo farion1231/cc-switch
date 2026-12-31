@@ -63,6 +63,26 @@ describe("GlobalProxySettings", () => {
     expect(mutateAsyncMock).toHaveBeenCalledWith("http://localhost:8080");
   });
 
+  it("moves pasted credentials into the separate masked input", () => {
+    render(<GlobalProxySettings />);
+    const input = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    fireEvent.change(input, {
+      target: { value: "http://demo:50%@localhost:7890" },
+    });
+    expect(input).toHaveValue("http://localhost:7890/");
+    const password = screen.getByPlaceholderText(
+      "settings.globalProxy.password",
+    );
+    expect(password).toHaveValue("50%");
+    expect(password).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    expect(mutateAsyncMock).toHaveBeenCalledWith(
+      "http://demo:50%25@localhost:7890/",
+    );
+  });
+
   it("clears proxy URL when clear button is clicked", async () => {
     render(<GlobalProxySettings />);
 

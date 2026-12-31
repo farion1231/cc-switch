@@ -9431,7 +9431,7 @@ impl ProviderService {
             crate::provider::parse_billing_multiplier(raw).map_err(AppError::InvalidInput)?;
         }
         icon::validate_icon(provider.icon.as_deref())?;
-        if let Some(proxy_url) = provider.proxy_url() {
+        if let Some(proxy_url) = provider.proxy_url(app_type) {
             crate::proxy::http_client::validate_proxy(Some(proxy_url)).map_err(|e| {
                 AppError::localized(
                     "provider.proxy_url.invalid",

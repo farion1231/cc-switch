@@ -243,7 +243,7 @@ pub(crate) async fn query_kimi_at(
     base_url: &str,
     token: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url)?;
     let api_key = token;
 
     let request = client
@@ -485,7 +485,7 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<CodingPlanOutcome,
 
 /// 拆出 url 参数便于用本地 server 测试鉴权失败 / 没有套餐两条路径。
 async fn query_zhipu_at(url: &str, api_key: &str) -> Result<CodingPlanOutcome, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(url)?;
     let request = client
         .get(url)
         .header("Authorization", api_key) // 注意：智谱不加 Bearer 前缀
@@ -595,7 +595,7 @@ fn is_minimax_payg_key(api_key: &str) -> bool {
 }
 
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     // 额度接口只在 api.minimaxi.com / api.minimax.io 有公开出处；国内新推理域名
     // api.minimax.cn 未见该接口文档，沿用旧域名（同一账号体系与 Key）
@@ -653,7 +653,7 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
 // ── ZenMux ──────────────────────────────────────────────────
 
 async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url)?;
 
     let request = client
         .get(base_url)
@@ -884,7 +884,7 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
@@ -978,7 +978,7 @@ fn parse_ollama_cloud_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_ollama_cloud(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
     let request = client
         .get("https://ollama.com/api/balance")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1079,7 +1079,7 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 }
 
 async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
     let request = client
         .get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1166,7 +1166,7 @@ async fn query_openkodo(api_key: &str) -> Result<SubscriptionQuota, String> {
 }
 
 async fn query_openkodo_at(url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(url)?;
     let request = client
         .get(url)
         .header("Authorization", format!("Bearer {api_key}"))
@@ -1411,7 +1411,7 @@ fn parse_command_code_quota(
 }
 
 async fn query_command_code_at(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url)?;
 
     let whoami = match fetch_command_code_json(
         &client,
@@ -1699,7 +1699,10 @@ async fn volcengine_openapi_call(
     secret_access_key: &str,
     action: &str,
 ) -> VolcCall {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = match crate::proxy::http_client::provider_scoped() {
+        Ok(client) => client,
+        Err(error) => return VolcCall::Transient(error),
+    };
     // canonical query 同时用于签名与实际 URL，确保两者逐字一致（否则签名不匹配）。
     let canonical_query = volcengine_canonical_query(action, region);
     let url = format!("https://{VOLCENGINE_OPENAPI_HOST}/?{canonical_query}");
@@ -2018,7 +2021,7 @@ async fn query_zhipu_team_at(
     organization_id: &str,
     project_id: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(quota_url_base);
+    let client = crate::proxy::http_client::provider_scoped_for_url(quota_url_base)?;
     let url = format!("{quota_url_base}?type=2");
 
     let request = client
@@ -2171,6 +2174,44 @@ mod tests {
         TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
     };
     use serde_json::json;
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn invalid_provider_proxy_stops_quota_requests_before_sending() {
+        use crate::proxy::http_client::{self, test_support::SystemProxyEnv};
+        let _env = SystemProxyEnv::enter();
+        http_client::apply_proxy(None).unwrap();
+        let result = http_client::scope_provider_proxy(
+            Some("ftp://user:secret@127.0.0.1:1"),
+            super::query_zenmux("http://0.0.0.0:1/quota", "test"),
+        )
+        .await;
+        let error = result.expect_err("invalid proxy must block the quota request");
+        assert!(error.contains("Invalid proxy scheme"), "{error}");
+        assert!(!error.contains("secret"));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn step_plan_api_key_uses_provider_proxy_without_following_redirects() {
+        use crate::proxy::http_client::{self, test_support::SystemProxyEnv};
+        use crate::services::stepcode_account::quota::fetch_step_plan_quota_at;
+        let _env = SystemProxyEnv::enter();
+        http_client::apply_proxy(None).unwrap();
+        let response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (proxy, captured, server) = spawn_request_capturing_server(Some(response.into()));
+        let url = "http://0.0.0.0:1/step_plan/v1/usage";
+        let quota = http_client::scope_provider_proxy(
+            Some(proxy.trim_end_matches("/team")),
+            fetch_step_plan_quota_at(url, "test"),
+        )
+        .await
+        .unwrap();
+        assert!(quota.error.as_deref().unwrap_or_default().contains("302"));
+        server.join().unwrap();
+        let request = captured.lock().unwrap().clone().unwrap();
+        assert!(request.starts_with(&format!("GET {url} HTTP/1.1")));
+    }
 
     #[tokio::test]
     async fn kimi_global_monthly_tiers_do_not_invent_weekly_quota() {

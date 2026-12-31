@@ -88,4 +88,52 @@ describe("ProviderProxyField", () => {
     render(<Harness initial="ftp://127.0.0.1:21" />);
     expect(urlInput()).toHaveAttribute("aria-invalid", "true");
   });
+
+  it.each([
+    ["50%", "50%25"],
+    ["p%40ss", "p%2540ss"],
+  ])(
+    "round-trips the literal password %s without exposing it in the address",
+    (password, encoded) => {
+      const onChange = vi.fn();
+      const { unmount } = render(
+        <Harness initial="http://127.0.0.1:7890" onChange={onChange} />,
+      );
+      fireEvent.change(usernameInput(), { target: { value: "demo" } });
+      fireEvent.change(passwordInput(), { target: { value: password } });
+      const saved = onChange.mock.calls.at(-1)![0];
+      expect(saved).toBe(`http://demo:${encoded}@127.0.0.1:7890`);
+      unmount();
+      render(<Harness initial={saved} />);
+      expect(urlInput()).toHaveValue("http://127.0.0.1:7890");
+      expect(passwordInput()).toHaveValue(password);
+      expect(passwordInput()).toHaveAttribute("type", "password");
+    },
+  );
+
+  it("splits pasted credentials and keeps them when editing the address", () => {
+    const onChange = vi.fn();
+    render(<Harness initial="" onChange={onChange} />);
+    fireEvent.change(urlInput(), {
+      target: { value: "http://demo:p%40ss@127.0.0.1:7890" },
+    });
+    expect(urlInput()).toHaveValue("http://127.0.0.1:7890");
+    expect(usernameInput()).toHaveValue("demo");
+    expect(passwordInput()).toHaveValue("p@ss");
+    fireEvent.change(urlInput(), {
+      target: { value: "http://127.0.0.1:7891" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      "http://demo:p%40ss@127.0.0.1:7891",
+    );
+  });
+
+  it("masks a legacy global password containing a bare percent", () => {
+    globalProxy.url = "http://demo:50%@127.0.0.1:7890";
+    render(<Harness initial="" />);
+    expect(urlInput()).toBeDisabled();
+    expect(urlInput()).toHaveValue("http://127.0.0.1:7890");
+    expect(passwordInput()).toHaveValue("50%");
+    expect(passwordInput()).toHaveAttribute("type", "password");
+  });
 });

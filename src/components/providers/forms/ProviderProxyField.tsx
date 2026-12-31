@@ -49,6 +49,7 @@ export function ProviderProxyField({
     // 只在外部改了值（表单重置、切换供应商）时重新拆分
     if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value;
+      setShowPassword(false);
       setParts(splitProxyUrl(value));
     }
   }, [value]);
@@ -92,7 +93,15 @@ export function ProviderProxyField({
           id={id}
           type="text"
           value={shown.baseUrl}
-          onChange={(e) => updateParts({ baseUrl: e.target.value })}
+          onChange={(e) => {
+            const baseUrl = e.target.value;
+            if (baseUrl.includes("@")) {
+              setShowPassword(false);
+              updateParts(splitProxyUrl(baseUrl));
+            } else {
+              updateParts({ baseUrl });
+            }
+          }}
           placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
           autoComplete="off"
           disabled={globalEnabled}

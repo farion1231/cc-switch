@@ -349,6 +349,7 @@ export function GrokBuildProviderForm({
 
   const handlePresetChange = (presetId: string) => {
     setSelectedPresetId(presetId);
+    setProxyUrl("");
     if (presetId === "custom") {
       setCategory("custom");
       setIsPartner(false);

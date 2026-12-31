@@ -46,6 +46,29 @@ describe("splitProxyUrl / joinProxyUrl", () => {
     expect(joinProxyUrl("", "user", "pass")).toBe("");
   });
 
+  it("treats percent escapes in the two credential fields as literal input", () => {
+    const baseUrl = "socks5h://proxy.example.com:8080";
+    const username = "user%40name";
+    const password = "a@b:50%";
+    expect(splitProxyUrl(joinProxyUrl(baseUrl, username, password))).toEqual({
+      baseUrl,
+      username,
+      password,
+    });
+  });
+
+  it.each([
+    ["http://demo:p%40ss50%@proxy.example.com", "http://proxy.example.com"],
+    ["http://demo:%FF@proxy.example.com", "http://proxy.example.com"],
+    ["demo:secret@proxy.example.com:7890", "proxy.example.com:7890"],
+    [
+      "http://demo:secret@proxy.example.com:bad",
+      "http://proxy.example.com:bad",
+    ],
+  ])("removes credentials even for malformed input %s", (url, address) => {
+    expect(splitProxyUrl(url).baseUrl).toBe(address);
+  });
+
   it("round-trips", () => {
     const url = "http://user:secret@proxy.example.com:8080";
     const { baseUrl, username, password } = splitProxyUrl(url);

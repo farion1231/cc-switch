@@ -253,7 +253,7 @@ pub async fn query_usage(
             usage_script.access_token.clone(),
             usage_script.user_id.clone(),
             usage_script.template_type.clone(),
-            provider.proxy_url().map(str::to_owned),
+            provider.proxy_url(&app_type).map(str::to_owned),
         )
     };
 
@@ -296,7 +296,7 @@ pub async fn test_usage_script(
     // Resolve like the real query so testing matches what a saved script does:
     // explicit values win, empty ones fall back to the provider config.
     let (api_key, base_url) = resolve_script_credentials(&app_type, provider, api_key, base_url);
-    let proxy_url = provider.proxy_url();
+    let proxy_url = provider.proxy_url(&app_type);
 
     execute_and_format_usage_result(
         script_code,

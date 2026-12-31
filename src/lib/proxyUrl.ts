@@ -13,6 +13,15 @@ export function isValidProxyUrl(value: string): boolean {
   }
 }
 
+// 兼容旧配置中没有转义的 %。解码失败也只能保留该字段，不能把认证信息放回地址框。
+function decodeProxyCredential(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/%(?![\da-f]{2})/gi, "%25"));
+  } catch {
+    return value;
+  }
+}
+
 /** 从完整 URL 提取认证信息 */
 export function extractProxyAuth(url: string): {
   baseUrl: string;
@@ -23,14 +32,20 @@ export function extractProxyAuth(url: string): {
 
   try {
     const parsed = new URL(url);
-    const username = decodeURIComponent(parsed.username || "");
-    const password = decodeURIComponent(parsed.password || "");
-    // 移除认证信息，获取基础 URL
+    // 缺少协议时 "user:password@host" 也能被 URL 解析成不带主机的自定义协议。
+    if (!parsed.hostname) throw new Error("Missing proxy host");
+    const { username, password } = parsed;
     parsed.username = "";
     parsed.password = "";
-    return { baseUrl: parsed.toString(), username, password };
+    return {
+      baseUrl: parsed.toString(),
+      username: decodeProxyCredential(username),
+      password: decodeProxyCredential(password),
+    };
   } catch {
-    return { baseUrl: url, username: "", password: "" };
+    // 地址或端口无效时也不能在明文输入框中回显认证信息。
+    const baseUrl = url.replace(/^([a-z][\w+.-]*:\/\/)?.*@/is, "$1");
+    return { baseUrl, username: "", password: "" };
   }
 }
 
@@ -45,12 +60,9 @@ export function mergeProxyAuth(
 
   try {
     const parsed = new URL(baseUrl);
-    // URL 对象的 username/password setter 会自动进行 percent-encoding
-    // 不要使用 encodeURIComponent，否则会导致双重编码
-    parsed.username = username.trim();
-    if (password) {
-      parsed.password = password;
-    }
+    // URL setter 会转义 @、: 等字符，但把 % 视为已有的转义序列。
+    parsed.username = username.trim().replace(/%/g, "%25");
+    parsed.password = password.replace(/%/g, "%25");
     return parsed.toString();
   } catch {
     // URL 解析失败，尝试手动插入（此时需要手动编码）

@@ -2592,6 +2592,7 @@ function ProviderFormFull({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    setProxyUrl("");
     // Stack 模型是这家自己的：换预设后回到跟着新预设的模型映射。
     setClaudeStackRows(null);
     if (value === "custom") {
@@ -3329,6 +3330,7 @@ function ProviderFormFull({
             !isAnyOmoCategory &&
             !isNativeOpencode && (
               <ProviderProxyField
+                key={selectedPresetId}
                 id="provider-proxy-url"
                 value={proxyUrl}
                 onChange={setProxyUrl}

@@ -112,7 +112,13 @@ export function GlobalProxySettings() {
           placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
           value={url}
           onChange={(e) => {
-            setUrl(e.target.value);
+            const next = e.target.value;
+            if (next.includes("@")) {
+              setShowPassword(false);
+              handleSelect(next);
+              return;
+            }
+            setUrl(next);
             setDirty(true);
           }}
           onKeyDown={handleKeyDown}

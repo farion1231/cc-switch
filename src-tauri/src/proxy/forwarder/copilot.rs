@@ -269,20 +269,22 @@ impl RequestForwarder {
                 .map_err(|err| {
                     ProxyError::AuthError(format!("GitHub Copilot authentication failed: {err}"))
                 })?;
-            let catalogue = auth
-                .fetch_catalog_for_account(&account_id)
-                .await
-                .map_err(|err| {
-                    if matches!(err, CopilotAuthError::ModelsUnauthorized) {
-                        *retry_auto = true;
-                        ProxyError::UpstreamError {
-                            status: 401,
-                            body: Some(err.to_string()),
-                        }
-                    } else {
-                        ProxyError::ForwardFailed(format!("Copilot catalogue lookup failed: {err}"))
+            let catalogue = scope_provider_proxy(
+                attempt.provider_proxy,
+                auth.fetch_catalog_for_account(&account_id),
+            )
+            .await
+            .map_err(|err| {
+                if matches!(err, CopilotAuthError::ModelsUnauthorized) {
+                    *retry_auto = true;
+                    ProxyError::UpstreamError {
+                        status: 401,
+                        body: Some(err.to_string()),
                     }
-                })?;
+                } else {
+                    ProxyError::ForwardFailed(format!("Copilot catalogue lookup failed: {err}"))
+                }
+            })?;
             Ok::<_, ProxyError>((token, catalogue, auth.get_api_endpoint(&account_id).await))
         })
         .await
@@ -322,7 +324,7 @@ impl RequestForwarder {
                     &prompt,
                     has_image,
                     timeout,
-                    provider.proxy_url(),
+                    attempt.provider_proxy,
                 )
                 .await
         } else {
@@ -333,7 +335,7 @@ impl RequestForwarder {
                     &prompt,
                     has_image,
                     timeout,
-                    provider.proxy_url(),
+                    attempt.provider_proxy,
                 )
                 .await
         };
@@ -403,17 +405,21 @@ impl RequestForwarder {
 
     pub(super) async fn resolve_claude_api_format(
         &self,
-        provider: &Provider,
+        attempt: &Attempt<'_>,
         body: &Value,
         is_copilot: bool,
     ) -> String {
+        let provider = attempt.provider;
         if !is_copilot {
             return crate::proxy::providers::get_claude_api_format(provider).to_string();
         }
 
-        self.resolve_copilot_api_format(provider, body)
-            .await
-            .to_string()
+        scope_provider_proxy(
+            attempt.provider_proxy,
+            self.resolve_copilot_api_format(provider, body),
+        )
+        .await
+        .to_string()
     }
 
     pub(super) async fn resolve_copilot_api_format(

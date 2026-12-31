@@ -218,6 +218,40 @@ describe("McodeProviderForm", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("clears the previous proxy when switching to the MiniMax preset", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const address = () =>
+      screen.getByPlaceholderText(
+        "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      );
+    await waitFor(() => expect(address()).toBeEnabled());
+    fireEvent.change(address(), {
+      target: { value: "http://demo:example@127.0.0.1:7891" },
+    });
+    expect(screen.getByDisplayValue("example")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "MiniMax" }));
+    expect(address()).toHaveValue("");
+    expect(screen.queryByDisplayValue("example")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "test-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
+    expect(submit.mock.calls[0][0].meta?.proxyUrl).toBeUndefined();
+  });
+
   it("uses the shared preset and model editors and saves native API fields", async () => {
     const submit = vi.fn();
     render(
