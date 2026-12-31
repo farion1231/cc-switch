@@ -21,28 +21,21 @@
 }
 
 .annual-report[data-screen="volume"] {
-  --ar-paper: var(--ar-red);
-  --ar-muted: var(--ar-ink);
-  --ar-hero: var(--ar-cream);
+  --ar-paper: #f6e3e0;
 }
 
 .annual-report[data-screen="clock"] {
-  --ar-paper: var(--ar-blue);
-  --ar-ink: var(--ar-cream);
-  --ar-muted: var(--ar-ink);
+  --ar-paper: #e4e6f4;
 }
 
 .annual-report[data-screen="craft"] {
-  --ar-paper: var(--ar-black);
-  --ar-ink: var(--ar-cream);
-  --ar-muted: var(--ar-ink);
-  --ar-rule: rgb(238 235 227 / 0.35);
-  --ar-hero: var(--ar-yellow);
+  --ar-paper: #e2dfd9;
+  --ar-rule: rgb(23 20 15 / 0.25);
+  --ar-hero: var(--ar-ink);
 }
 
 .annual-report[data-screen="seals"] {
-  --ar-paper: var(--ar-yellow);
-  --ar-muted: var(--ar-ink);
+  --ar-paper: #f7e9c2;
 }
 
 .annual-report[data-screen="portrait"] {
@@ -74,6 +67,8 @@
 .dark .annual-report[data-screen="craft"] {
   --ar-paper: #2a2621;
   --ar-muted: var(--ar-ink);
+  --ar-rule: rgb(238 235 227 / 0.35);
+  --ar-hero: var(--ar-yellow);
 }
 
 .dark .annual-report[data-screen="seals"] {

@@ -24,8 +24,8 @@ function spokenHour(locale: string, hour: number): string {
 
 /** 深夜是 0–5 点，不含 5 点 */
 const isNight = (hour: number) => hour < 5;
-const NIGHT_BAR = "bg-[var(--ar-yellow)]";
-const REST_BAR = "bg-[var(--ar-cream)] dark:bg-[var(--ar-blue)]";
+const NIGHT_BAR = "bg-[var(--ar-red)] dark:bg-[var(--ar-yellow)]";
+const REST_BAR = "bg-[var(--ar-blue)]";
 
 function HourBars({ hours, label }: { hours: AnnualHours; label: string }) {
   const { t } = useTranslation();

@@ -14,7 +14,7 @@ function failedPer100({ succeeded, failed }: AnnualActivityCount): number {
   return Math.min(99, Math.max(1, rounded));
 }
 
-const SUCCEEDED = "bg-[var(--ar-cream)]";
+const SUCCEEDED = "bg-[var(--ar-ink)] dark:bg-[var(--ar-cream)]";
 const FAILED = "bg-[var(--ar-red)]";
 
 function ResultMatrix({ failed }: { failed: number }) {
