@@ -583,6 +583,42 @@ describe("McodeProviderForm", () => {
     ).toEqual(original);
   });
 
+  it.each([
+    ["mcode", true],
+    ["dsh", false],
+  ] as const)(
+    "offers extra options for %s only when the client keeps them (%s)",
+    async (appId, shown) => {
+      const submit = vi.fn();
+      const options = { ...original.options, timeout: 600000 };
+      render(
+        <McodeProviderForm
+          appId={appId}
+          providerId="existing"
+          initialData={{
+            name: "Existing",
+            settingsConfig: { ...original, options },
+          }}
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={() => {}}
+        />,
+      );
+      expect(screen.queryAllByText("Extra SDK Options")).toHaveLength(
+        shown ? 1 : 0,
+      );
+      expect(screen.queryAllByPlaceholderText("600000")).toHaveLength(
+        shown ? 1 : 0,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      // Hiding the editor must not drop an option that is already stored.
+      expect(
+        JSON.parse(submit.mock.calls[0][0].settingsConfig).options,
+      ).toEqual(options);
+    },
+  );
+
   it("borrows the MiniMax preset without changing Pi or copying Pi compatibility fields", () => {
     const pi = piProviderPresets.find((preset) => preset.name === "MiniMax")!;
     const mcode = mcodeProviderPresets.find(

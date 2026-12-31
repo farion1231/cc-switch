@@ -373,6 +373,7 @@ export function McodeProviderForm({
             onHeadersChange={(headers) => updateOptions({ headers })}
             models={(config.models ?? {}) as Record<string, OpenCodeModel>}
             onModelsChange={(models) => update({ ...config, models })}
+            showExtraOptions={appId !== "dsh"}
             extraOptions={extraOptions}
             onExtraOptionsChange={(draft) => {
               setExtraOptions(draft);
