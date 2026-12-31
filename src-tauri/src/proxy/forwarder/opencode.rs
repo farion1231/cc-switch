@@ -1,7 +1,10 @@
-//! Session ids for gateways that reject requests without one: OpenCode
-//! (`x-opencode-session`) and Command Code (`commandcode-session-id`).
+//! OpenCode gateway compatibility and Command Code session ids.
 
 use super::*;
+use crate::proxy::{
+    model_mapper::ModelMapping, providers::get_claude_api_format,
+    thinking_optimizer::thinking_cannot_be_disabled,
+};
 
 /// Whether the upstream belongs to the OpenCode gateway (`opencode.ai`).
 ///
@@ -13,6 +16,82 @@ use super::*;
 /// the gap (see the injection site in `forward`).
 pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
     host_is_in_domain(upstream_host, "opencode.ai")
+}
+
+// Ordinary XML requests can also stop at </block>. Check the classifier's two verdicts
+// in the system prompt, never in user messages.
+fn has_block_verdicts(system: &Value) -> bool {
+    let contains = |verdict: &str| match system {
+        Value::String(text) => text.contains(verdict),
+        Value::Array(blocks) => blocks.iter().any(|block| {
+            block["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(verdict))
+        }),
+        _ => false,
+    };
+    contains("<block>yes</block>") && contains("<block>no</block>")
+}
+
+/// Claude Code can omit `thinking` on Auto Mode's Stage-1 classifier (64 + 2048 tokens).
+/// OpenCode may then spend the budget or hit `</block>` before emitting a verdict.
+pub(super) fn should_disable_classifier_thinking(
+    attempt: &Attempt<'_>,
+    body: &Value,
+    keep_resolved_model: bool,
+) -> bool {
+    let stage_one = matches!(attempt.app_type, AppType::Claude)
+        && matches!(body.get("stream"), None | Some(Value::Bool(false)))
+        && body["thinking"].is_null()
+        && body["output_config"]["effort"].is_null()
+        && body["reasoning_effort"].is_null()
+        && body["max_tokens"] == 2112
+        && body["stop_sequences"]
+            .as_array()
+            .is_some_and(|stops| stops.as_slice() == ["</block>"])
+        && body
+            .get("tools")
+            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty));
+    if !stage_one
+        || !is_claude_messages_path(split_endpoint_and_query(attempt.endpoint).0)
+        || get_claude_api_format(attempt.provider) != "anthropic"
+    {
+        return false;
+    }
+
+    let Ok(base_url) = attempt.adapter.extract_base_url(attempt.provider) else {
+        return false;
+    };
+    if !base_url
+        .parse::<http::Uri>()
+        .is_ok_and(|uri| is_opencode_upstream(uri.host()))
+        || is_managed_copilot_request(attempt.app_type, attempt.provider, &base_url)
+        || !has_block_verdicts(&body["system"])
+    {
+        return false;
+    }
+
+    // Local body overrides are applied after both route mapping and Stack resolution.
+    if let Some(model) = attempt
+        .provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.local_proxy_request_overrides.as_ref())
+        .and_then(|overrides| overrides.body.as_ref())
+        .and_then(|patch| patch.get("model"))
+    {
+        return model
+            .as_str()
+            .is_some_and(|model| !thinking_cannot_be_disabled(model));
+    }
+
+    // Stack requests already carry the upstream model. Other routes map it later in forward_once.
+    let Some(model) = body["model"].as_str() else {
+        return false;
+    };
+    let mapped = (!keep_resolved_model)
+        .then(|| ModelMapping::from_provider(attempt.provider).map_model(model));
+    !thinking_cannot_be_disabled(mapped.as_deref().unwrap_or(model))
 }
 
 /// Whether the upstream is Command Code's Provider API (`commandcode.ai`).
