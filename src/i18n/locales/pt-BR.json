@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Comandos bem estáveis",
-              "detail": "{{value}} dos comandos de terminal com resultado conhecido deram certo. Acertar de primeira é o normal."
+              "detail": "{{value}} dos comandos de terminal rodados pela IA deram certo. Ela raramente trava em erros."
             },
             "roast": {
               "headline": "{{value}} de êxito nos comandos",

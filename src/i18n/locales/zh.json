@@ -2935,11 +2935,11 @@
         "clauses": {
           "cacheSaver": {
             "neutral": {
-              "headline": "缓存用得省",
+              "headline": "缓存命中高",
               "detail": "{{value}} 的输入来自缓存，重复的上下文省下不少。"
             },
             "roast": {
-              "headline": "缓存省到 {{value}}",
+              "headline": "缓存命中 {{value}}",
               "detail": "同一段上下文来回读，缓存都快背下来了。"
             }
           },
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "命令跑得稳",
-              "detail": "已知结果的终端命令里 {{value}} 成功，一次跑通是常态。"
+              "detail": "AI 跑的终端命令里 {{value}} 成功，很少卡在报错上。"
             },
             "roast": {
               "headline": "命令成功率 {{value}}",

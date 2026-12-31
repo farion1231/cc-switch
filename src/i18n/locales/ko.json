@@ -2935,7 +2935,7 @@
         "clauses": {
           "cacheSaver": {
             "neutral": {
-              "headline": "캐시를 알뜰하게 활용",
+              "headline": "캐시 적중률이 높음",
               "detail": "입력의 {{value}}가 캐시에서 나와 반복되는 컨텍스트 비용을 크게 줄였습니다."
             },
             "roast": {
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "명령이 안정적",
-              "detail": "결과가 확인된 터미널 명령의 {{value}}가 성공했습니다. 한 번에 통과하는 게 보통입니다."
+              "detail": "AI가 실행한 터미널 명령의 {{value}}가 성공했습니다. 오류에서 막히는 일이 드뭅니다."
             },
             "roast": {
               "headline": "명령 성공률 {{value}}",

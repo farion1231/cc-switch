@@ -2935,7 +2935,7 @@
         "clauses": {
           "cacheSaver": {
             "neutral": {
-              "headline": "キャッシュを上手に活用",
+              "headline": "キャッシュ命中率が高い",
               "detail": "入力の {{value}} がキャッシュ由来で、同じコンテキストの費用をかなり抑えています。"
             },
             "roast": {
@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "コマンドが安定",
-              "detail": "結果のわかる端末コマンドの {{value}} が成功。一度で通るのが普通です。"
+              "detail": "AI が実行した端末コマンドの {{value}} が成功。エラーで止まることはまれです。"
             },
             "roast": {
               "headline": "コマンド成功率 {{value}}",

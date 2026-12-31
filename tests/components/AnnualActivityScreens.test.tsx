@@ -307,16 +307,16 @@ describe("PortraitScreen", () => {
     const roast = screen.getByRole("button", { name: "锐评" });
 
     expect(neutral).toHaveAttribute("aria-pressed", "true");
-    expect(heading).toHaveTextContent("缓存用得省，夜里开工多");
+    expect(heading).toHaveTextContent("缓存命中高，夜里开工多");
 
     await user.click(roast);
     expect(roast).toHaveAttribute("aria-pressed", "true");
     expect(neutral).toHaveAttribute("aria-pressed", "false");
-    expect(heading).toHaveTextContent("缓存省到 92.8%，夜班占了 17.6%");
+    expect(heading).toHaveTextContent("缓存命中 92.8%，夜班占了 17.6%");
     expect(screen.queryByText("估算 $10441")).not.toBeInTheDocument();
 
     await user.click(neutral);
-    expect(heading).toHaveTextContent("缓存用得省，夜里开工多");
+    expect(heading).toHaveTextContent("缓存命中高，夜里开工多");
   });
 
   it("keeps the heading to two clauses and puts every clause in the detail", () => {
@@ -329,7 +329,7 @@ describe("PortraitScreen", () => {
       "manyCommits",
     ]);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
-      "缓存用得省，夜里开工多",
+      "缓存命中高，夜里开工多",
     );
     const detail = screen.getByText(/的输入来自缓存/).textContent ?? "";
     expect(detail.split("。").filter(Boolean)).toHaveLength(4);

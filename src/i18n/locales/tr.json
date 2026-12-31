@@ -2889,7 +2889,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Komutlar sorunsuz çalışıyor",
-              "detail": "Sonucu bilinen terminal komutlarının başarı oranı {{value}}. Çoğu ilk denemede çalışıyor."
+              "detail": "AI'ın çalıştırdığı terminal komutlarının başarı oranı {{value}}. Hatalara nadiren takılıyor."
             },
             "roast": {
               "headline": "Komut başarısı {{value}}",

@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Commands run reliably",
-              "detail": "{{value}} of terminal commands with a known result succeeded. Getting it right the first time is the norm."
+              "detail": "{{value}} of the terminal commands AI ran succeeded. It rarely gets stuck on errors."
             },
             "roast": {
               "headline": "{{value}} command success",

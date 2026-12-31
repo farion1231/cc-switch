@@ -2956,7 +2956,7 @@
           "steadyCommands": {
             "neutral": {
               "headline": "Befehle laufen zuverlässig",
-              "detail": "{{value}} der Terminal-Befehle mit bekanntem Ergebnis waren erfolgreich. Meist klappt es beim ersten Mal."
+              "detail": "{{value}} der von der KI ausgeführten Terminal-Befehle waren erfolgreich. An Fehlern bleibt sie selten hängen."
             },
             "roast": {
               "headline": "{{value}} Befehlserfolg",
