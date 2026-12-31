@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
+import i18next from "i18next";
+import zh from "@/i18n/locales/zh.json";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import {
   QuotaPaceBadge,
@@ -15,23 +16,13 @@ import {
 } from "@/components/quota/quotaPace";
 import { tierLine } from "@/components/quota/quotaRules";
 
-const t = ((key: string, options?: Record<string, unknown>) => {
-  const templates: Record<string, string> = {
-    "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
-    "quota.tierUsedUp": "{{labelSp}}已用完",
-    "quota.left": "剩余 {{value}}%",
-    "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
-    "quota.used": "已用 {{value}}%",
-    "quota.pace.behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
-    "quota.pace.ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
-    "quota.pace.fast": "时间进度 {{elapsed}}%（超出进度 {{diff}}%，消耗极快）",
-    "quota.pace.onPace": "时间进度 {{elapsed}}%（与进度持平）",
-  };
-  const template = templates[key] ?? key;
-  return template.replace(/\{\{(\w+)\}\}/g, (_, name) =>
-    String(options?.[name] ?? ""),
-  );
-}) as unknown as TFunction;
+const i18n = i18next.createInstance();
+void i18n.init({
+  lng: "zh",
+  resources: { zh: { translation: zh } },
+  initImmediate: false,
+});
+const t = i18n.getFixedT("zh");
 
 describe("quotaPace", () => {
   const now = Date.parse("2026-12-08T07:23:00Z");
@@ -56,7 +47,7 @@ describe("quotaPace", () => {
     expect(fiveHourPace.deltaPercent).toBe(-14);
     expect(fiveHourPace.status).toBe("behind");
     expect(formatQuotaPaceHint(t, fiveHourPace)).toBe(
-      "时间进度 19%（低于进度 14%）",
+      "时间进度 19%（消耗进度 5%）",
     );
 
     // 每周窗口还剩 4d20h（116h，已过 52h ≈ 30.95%），已用 24% → 低于进度 7%
@@ -104,9 +95,11 @@ describe("quotaPace", () => {
     expect(leftPace.status).toBe("fast");
     expect(usedPace.status).toBe("fast");
     expect(leftPace.deltaPercent).toBe(25);
-    expect(formatQuotaPaceHint(t, leftPace)).toBe(
-      "时间进度 20%（超出进度 25%，消耗极快）",
-    );
+    for (const pace of [leftPace, usedPace]) {
+      expect(formatQuotaPaceHint(t, pace)).toBe(
+        "时间进度 20%（消耗进度 45%，消耗极快）",
+      );
+    }
   });
 
   it("classifies ±2% as on_pace, +3%..+19% as ahead, and >=+20% as fast", () => {
@@ -124,21 +117,24 @@ describe("quotaPace", () => {
     expect(atUsed(20).status).toBe("on_pace");
     expect(atUsed(20).deltaPercent).toBe(0);
     expect(formatQuotaPaceHint(t, atUsed(20))).toBe(
-      "时间进度 20%（与进度持平）",
+      "时间进度 20%（消耗进度 20%）",
     );
     expect(atUsed(21).status).toBe("on_pace");
     expect(atUsed(22).status).toBe("on_pace");
+    expect(formatQuotaPaceHint(t, atUsed(22))).toBe(
+      "时间进度 20%（消耗进度 22%）",
+    );
     expect(atUsed(19).status).toBe("on_pace");
     expect(atUsed(18).status).toBe("on_pace");
     expect(atUsed(17).status).toBe("behind");
     expect(atUsed(23).status).toBe("ahead");
     expect(atUsed(39).status).toBe("ahead");
     expect(formatQuotaPaceHint(t, atUsed(39))).toBe(
-      "时间进度 20%（超出进度 19%）",
+      "时间进度 20%（消耗进度 39%）",
     );
     expect(atUsed(40).status).toBe("fast");
     expect(formatQuotaPaceHint(t, atUsed(40))).toBe(
-      "时间进度 20%（超出进度 20%，消耗极快）",
+      "时间进度 20%（消耗进度 40%，消耗极快）",
     );
   });
 
@@ -773,7 +769,7 @@ describe("quotaLinePace before the window starts", () => {
         notStarted: true,
         runsOutAt: null,
       });
-      expect(formatQuotaPaceHint(t, pace)).toBe("quota.pace.notStarted");
+      expect(formatQuotaPaceHint(t, pace)).toBe("周期还没开始，额度未使用");
 
       const { container, unmount } = render(
         <QuotaMeter percent={100} fillClassName="bg-chart-1" pace={pace} />,

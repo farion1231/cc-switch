@@ -4491,10 +4491,8 @@
       "showAll": "各枠の残量を表示"
     },
     "pace": {
-      "behind": "時間経過 {{elapsed}}%（ペースより {{diff}}% 余裕）",
-      "ahead": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過）",
-      "fast": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過・急消費）",
-      "onPace": "時間経過 {{elapsed}}%（ペース通り）",
+      "progress": "時間経過 {{elapsed}}%（使用済み {{used}}%）",
+      "fast": "時間経過 {{elapsed}}%（使用済み {{used}}%・急消費）",
       "notStarted": "期間はまだ始まっていません（未使用）",
       "badgeRoomy": "余裕",
       "badgeNormal": "適正",

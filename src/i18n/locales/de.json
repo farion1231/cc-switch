@@ -4491,10 +4491,8 @@
       "showAll": "Alle Limits anzeigen"
     },
     "pace": {
-      "behind": "{{elapsed}}% der Zeit vergangen ({{diff}}% unter Tempo)",
-      "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
-      "fast": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo, sehr schnell)",
-      "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)",
+      "progress": "{{elapsed}}% der Zeit vergangen ({{used}}% verbraucht)",
+      "fast": "{{elapsed}}% der Zeit vergangen ({{used}}% verbraucht, sehr schnell)",
       "notStarted": "Zeitraum noch nicht begonnen, nichts verbraucht",
       "badgeRoomy": "Locker",
       "badgeNormal": "OK",

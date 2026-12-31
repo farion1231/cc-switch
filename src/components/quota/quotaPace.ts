@@ -277,30 +277,15 @@ function notStartedPace(
   };
 }
 
-/** 生成主界面悬停提示中的时间进度说明 */
+/** 悬停提示始终显示已过时间和已用额度，两者都按整个周期的百分比展示 */
 export function formatQuotaPaceHint(
   t: TFunction,
   pace: QuotaPace | null,
 ): string | null {
   if (!pace) return null;
   if (pace.notStarted) return t("quota.pace.notStarted");
-  if (pace.status === "fast") {
-    return t("quota.pace.fast", {
-      elapsed: pace.elapsedRounded,
-      diff: pace.deltaPercent,
-    });
-  }
-  if (pace.status === "ahead") {
-    return t("quota.pace.ahead", {
-      elapsed: pace.elapsedRounded,
-      diff: pace.deltaPercent,
-    });
-  }
-  if (pace.status === "behind") {
-    return t("quota.pace.behind", {
-      elapsed: pace.elapsedRounded,
-      diff: Math.abs(pace.deltaPercent),
-    });
-  }
-  return t("quota.pace.onPace", { elapsed: pace.elapsedRounded });
+  return t(pace.status === "fast" ? "quota.pace.fast" : "quota.pace.progress", {
+    elapsed: pace.elapsedRounded,
+    used: pace.elapsedRounded + pace.deltaPercent,
+  });
 }

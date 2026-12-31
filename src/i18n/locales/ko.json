@@ -4491,10 +4491,8 @@
       "showAll": "모든 한도 표시"
     },
     "pace": {
-      "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
-      "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
-      "fast": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과, 과속)",
-      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
+      "progress": "시간 경과 {{elapsed}}% ({{used}}% 사용됨)",
+      "fast": "시간 경과 {{elapsed}}% ({{used}}% 사용됨, 과속)",
       "notStarted": "아직 기간이 시작되지 않았습니다(미사용)",
       "badgeRoomy": "여유",
       "badgeNormal": "적정",
