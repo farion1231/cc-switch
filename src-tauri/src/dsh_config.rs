@@ -679,6 +679,8 @@ fn read_providers(credentials: Option<&Yaml>) -> Result<IndexMap<String, Value>,
             merged.entry(id).or_insert(provider);
         }
     }
+    // Invalid entries still reserve their ID against lower-priority profiles.
+    merged.retain(|_, provider| !provider.is_null());
     Ok(merged)
 }
 
@@ -779,7 +781,14 @@ fn profile_providers(
                 normalize_catalog_efforts(&mut config);
                 let display = config["displayName"].as_str().unwrap_or(name);
                 let preset = json!({"kind":"dsh-catalog","name":display,"profile":config});
-                validate_provider(id, &preset)?;
+                if validate_provider(id, &preset).is_err() {
+                    log::warn!(
+                        "Skipping unsupported DSH catalog entry '{id}' in {}",
+                        path.display()
+                    );
+                    result.insert(id.into(), Value::Null);
+                    continue;
+                }
                 result.insert(id.into(), preset);
                 continue;
             }
@@ -2031,6 +2040,19 @@ mod tests {
         );
         config["options"] = json!({"apiKey":"fake"});
         assert!(validate_provider("openai-codex", &config).is_err());
+    }
+
+    #[test]
+    fn catalog_invalid_entry_does_not_hide_other_providers() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("cordis.patch.yml");
+        fs::write(&path, "- id: llm-pi-ai\n  config:\n    providers:\n      openai: {models: [{id: a}, {id: a}]}\n      gateway: {api: openai-completions, baseURL: 'https://example.org', models: [{id: b}]}\n").unwrap();
+        let providers = get_providers_from(&path, &temp.path().join(".credentials.yaml")).unwrap();
+        assert!(providers["openai"].is_null());
+        assert_eq!(
+            providers["gateway"]["options"]["baseURL"],
+            "https://example.org"
+        );
     }
 
     #[test]
