@@ -5814,3 +5814,55 @@ fn orphaned_copy_staging_is_swept_only_from_apps_that_get_skills() {
     }
     assert!(untouched.join(&name).join("SKILL.md").is_file());
 }
+
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn import_that_fails_midway_leaves_nothing_behind_and_does_not_stop_the_batch() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+    let db = Arc::new(Database::memory().unwrap());
+    let app = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    for name in ["a", "b", "c"] {
+        write_skill(&app.join(name), name);
+        fs::write(app.join(name).join("notes.md"), name).unwrap();
+    }
+    let broken = app.join("b/missing.md");
+    std::os::unix::fs::symlink(home.path().join("nowhere"), &broken).unwrap();
+    let import = || {
+        SkillService::import_from_apps(
+            &db,
+            ["a", "b", "c"]
+                .map(|name| ImportSkillSelection {
+                    directory: name.into(),
+                    apps: SkillApps::only(&AppType::Claude),
+                })
+                .into(),
+        )
+    };
+    let installed = |name: &str| {
+        db.get_installed_skill(&format!("local:{name}"))
+            .unwrap()
+            .is_some()
+    };
+
+    // 重试也一样：半份不能因为目录已存在而被当成导入成功
+    for _ in 0..2 {
+        let error = import().unwrap_err().to_string();
+        assert!(error.contains("Imported 2 Skills"), "{error}");
+        assert!(error.contains(&broken.display().to_string()), "{error}");
+        assert!(installed("a") && !installed("b") && installed("c"));
+        let mut managed: Vec<_> = fs::read_dir(&ssot)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        managed.sort();
+        assert_eq!(managed, ["a", "c"]);
+    }
+
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(import().unwrap().len(), 3);
+    assert_eq!(fs::read_to_string(ssot.join("b/notes.md")).unwrap(), "b");
+}
