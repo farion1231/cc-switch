@@ -31,6 +31,48 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage concurrent CLI upgrades", () => {
+  it.each([
+    ["agy", "Antigravity", "powershell", "C:/tools/agy.exe"],
+    ["codex", "Codex", "npm", "C:/tools/codex.cmd"],
+  ])(
+    "reports a busy %s update plan as ongoing, not failed",
+    async (tool, name, source, path) => {
+      outdated.clear();
+      outdated.add(tool);
+      const primary = candidate(null, { path, source });
+      const plan = {
+        tool,
+        path,
+        real_path: path,
+        version: primary.version,
+        source,
+        command: `${tool} update`,
+      };
+      mocks.probeToolInstallations.mockResolvedValue([
+        report(tool, { installs: [primary], update_plan: plan }),
+      ]);
+      mocks.runToolLifecycleAction.mockRejectedValueOnce(
+        "TOOL_ACTION_IN_PROGRESS",
+      );
+      await renderApps();
+      fireEvent.click(updateButton(name));
+      await waitFor(() =>
+        expect(mocks.info).toHaveBeenCalledWith(
+          "settings.toolActionInProgress",
+          {
+            description: "settings.toolActionInProgressDetail",
+            closeButton: true,
+          },
+        ),
+      );
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+      expect(mocks.runToolLifecycleAction.mock.calls[0][6]).toEqual(plan);
+      expect(mocks.error).not.toHaveBeenCalled();
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(mocks.success).not.toHaveBeenCalled();
+    },
+  );
+
   it("reports an unpublished Codex platform package without retrying the update", async () => {
     outdated.clear();
     outdated.add("codex");
@@ -69,6 +111,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it.each([
     { blocked: false, fail: false, mode: "ok" },
     { blocked: false, fail: false, mode: "coupled" },
+    { blocked: false, fail: false, mode: "busy" },
     { blocked: true, fail: false, mode: "ok" },
     { blocked: false, fail: true, mode: "ok" },
     { blocked: false, fail: false, mode: "missing" },
@@ -179,6 +222,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       );
       mocks.runToolLifecycleAction.mockImplementation(
         async (...args: unknown[]) => {
+          if (mode === "busy") throw new Error("TOOL_ACTION_IN_PROGRESS");
           if (fail)
             throw new Error(args[6] ? "secondary failed" : "default failed");
           if (!args[6]) defaultRan = true;
@@ -195,6 +239,21 @@ describe("AppsPage concurrent CLI upgrades", () => {
           name: "settings.toolUpgradeConfirmBtn",
         }),
       );
+      if (mode === "busy") {
+        await waitFor(() =>
+          expect(mocks.info).toHaveBeenCalledWith(
+            "settings.toolActionInProgress",
+            expect.anything(),
+          ),
+        );
+        expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+        expect(mocks.runToolLifecycleAction.mock.calls[0][4]).toBe(
+          "default-snapshot",
+        );
+        expect(mocks.error).not.toHaveBeenCalled();
+        expect(mocks.success).not.toHaveBeenCalled();
+        return;
+      }
       await waitFor(() =>
         expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(
           blocked ||
