@@ -3,6 +3,92 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
 #[serial_test::serial]
+fn cleanup_does_not_delete_unowned_directories_matching_the_naming_scheme() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Agy]);
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    let app = SkillService::get_app_skills_dir(&AppType::Agy).unwrap();
+    let nonce = (SystemTime::now() - Duration::from_secs(48 * 3600))
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let legacy = app.join(format!(".notes.tmp-4194303-{nonce}"));
+    let same_slug_different_content = app.join(format!(".shared.tmp-4194303-{nonce}"));
+    let unmarked = app.join(".cc-switch-copy-4194303-abcdef012345/new");
+    write_skill(&ssot.join("shared"), "official skill");
+    for path in [&legacy, &same_slug_different_content, &unmarked] {
+        write_skill(path, "my notes");
+    }
+    SkillService::cleanup_stale_skill_copies();
+    assert!(legacy.join("SKILL.md").is_file());
+    assert!(same_slug_different_content.join("SKILL.md").is_file());
+    assert!(unmarked.join("SKILL.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn copy_mode_supports_in_tree_links_on_resync_and_keeps_user_edits() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    let native = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo");
+    write_skill(&source, "demo");
+    fs::create_dir(source.join("assets")).unwrap();
+    fs::write(source.join("assets/example.txt"), "example").unwrap();
+    std::os::unix::fs::symlink("assets/example.txt", source.join("example.txt")).unwrap();
+    std::os::unix::fs::symlink(source.join("assets/example.txt"), source.join("abs.txt")).unwrap();
+    std::os::unix::fs::symlink("assets", source.join("docs")).unwrap();
+    for _ in 0..2 {
+        SkillService::sync_to_app_dir("demo", &AppType::Agy).unwrap();
+        for file in ["example.txt", "abs.txt", "docs/example.txt"] {
+            assert_eq!(fs::read_to_string(native.join(file)).unwrap(), "example");
+        }
+        assert!(fs::read_link(native.join("abs.txt")).unwrap().is_relative());
+    }
+    fs::write(native.join("example.txt"), "user edit").unwrap();
+    assert!(SkillService::sync_to_app_dir("demo", &AppType::Agy).is_err());
+    assert_eq!(
+        fs::read_to_string(native.join("example.txt")).unwrap(),
+        "user edit"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("assets/example.txt")).unwrap(),
+        "example"
+    );
+
+    // 跳出 Skill 根目录再绕回的相对链接必须被拒绝。
+    let bounce_dest = home.path().join("bounce-copy");
+    std::os::unix::fs::symlink("../demo/assets/example.txt", source.join("bounce.txt")).unwrap();
+    assert!(SkillService::copy_dir_recursive(&source, &bounce_dest).is_err());
+    assert!(!bounce_dest.exists());
+}
+
+#[test]
+#[serial_test::serial]
+fn zip_install_does_not_replace_an_unregistered_directory() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let db = Arc::new(Database::memory().unwrap());
+    let existing = SkillService::get_ssot_dir().unwrap().join("demo");
+    fs::create_dir_all(&existing).unwrap();
+    fs::write(existing.join("notes"), "my notes").unwrap();
+    let zip = home.path().join("demo.zip");
+    fs::write(&zip, build_skills_zip(&["demo"])).unwrap();
+    let result = SkillService::install_from_zip(&db, &zip, &AppType::Claude);
+    assert_eq!(
+        fs::read_to_string(existing.join("notes")).unwrap(),
+        "my notes"
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+#[serial_test::serial]
 fn startup_cleans_interrupted_copy_but_keeps_the_only_rollback_copy() {
     const CHILD: &str = "CC_SWITCH_TEST_INTERRUPTED_SKILL_COPY";
     if let Some(app) = std::env::var_os(CHILD) {
@@ -68,6 +154,10 @@ fn resync_reclaims_only_abandoned_skill_copies() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    let ssot_skill = ssot.join("demo.v2");
+    write_skill(&ssot_skill, "demo v2");
+    fs::write(ssot_skill.join("partial"), b"interrupted-full-content").unwrap();
     let name = format!(".demo.v2.tmp-{dead}-{nonce}");
     let orphan = app.join(&name);
     fs::create_dir_all(&orphan).unwrap();

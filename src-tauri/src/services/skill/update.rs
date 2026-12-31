@@ -90,6 +90,7 @@ impl SkillService {
     pub(super) fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
         use sha2::{Digest, Sha256};
 
+        let canonical_dir = fs::canonicalize(dir).ok();
         let mut entries = Vec::new();
         Self::collect_tree_entries(dir, &mut entries)?;
         entries.sort();
@@ -103,8 +104,18 @@ impl SkillService {
             let metadata = fs::symlink_metadata(&path)?;
             let file_type = metadata.file_type();
             if file_type.is_symlink() {
-                hasher.update(b"link\0");
-                hasher.update(fs::read_link(&path)?.to_string_lossy().as_bytes());
+                let in_tree_target = canonical_dir.as_deref().and_then(|root| {
+                    let resolved = fs::canonicalize(&path).ok()?;
+                    let rel = resolved.strip_prefix(root).ok()?;
+                    Some(rel.to_string_lossy().replace('\\', "/"))
+                });
+                if let Some(rel_target) = in_tree_target {
+                    hasher.update(b"in-tree-link\0");
+                    hasher.update(rel_target.as_bytes());
+                } else {
+                    hasher.update(b"link\0");
+                    hasher.update(fs::read_link(&path)?.to_string_lossy().as_bytes());
+                }
             } else if file_type.is_dir() {
                 hasher.update(b"dir\0");
             } else if file_type.is_file() {
@@ -720,6 +731,39 @@ impl SkillService {
             }
             other => other,
         }
+    }
+
+    /// Stage a new skill directory into a sibling staging dir and move it into
+    /// place only when `dest` does not already exist (including broken symlinks).
+    pub(super) fn install_dir_staged_new(source: &Path, dest: &Path) -> Result<()> {
+        if dest.symlink_metadata().is_ok() {
+            return Err(anyhow!(
+                "SSOT 目录中已存在未登记的同名路径，拒绝覆盖: {}",
+                dest.display()
+            ));
+        }
+        let parent = dest.parent().context("Skill destination has no parent")?;
+        fs::create_dir_all(parent)?;
+        let staging = copy_staging::create(parent)?;
+        let replacement = staging.path().join("new");
+        Self::copy_dir_recursive(source, &replacement)?;
+
+        if dest.symlink_metadata().is_ok() {
+            return Err(anyhow!(
+                "SSOT 目录中已存在未登记的同名路径，拒绝覆盖: {}",
+                dest.display()
+            ));
+        }
+        fs::rename(&replacement, dest)?;
+
+        let staging_path = staging.path().to_path_buf();
+        if let Err(error) = staging.close() {
+            log::warn!(
+                "Skill installed, but removing staging dir {} failed: {error}",
+                staging_path.display()
+            );
+        }
+        Ok(())
     }
 
     /// Copy `source` into a sibling staging directory first and only then swap it

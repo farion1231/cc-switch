@@ -489,19 +489,47 @@ impl SkillService {
             return;
         }
         let ssot = Self::ssot_path();
-        copy_staging::cleanup(&ssot, |_| false);
+        let mut ssot_sources: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        if let Ok(entries) = fs::read_dir(&ssot) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() || !Self::has_skill_manifest(&path) {
+                    continue;
+                }
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                ssot_sources
+                    .entry(Self::sanitize_backup_segment(&name))
+                    .or_default()
+                    .push(path);
+            }
+        }
+        copy_staging::cleanup(&ssot, |_, _| false);
         for app in apps {
             let Ok(dir) = Self::get_distinct_app_skills_dir(&ssot, &app) else {
                 continue;
             };
-            // 旧版 .<skill>.tmp-<pid>-<nonce> 只写在应用目录。
-            copy_staging::cleanup(&dir, |prefix| {
-                prefix
+            // 旧版 .<skill>.tmp-<pid>-<nonce> 只写在应用目录；需同时匹配 SSOT 里的源技能内容，
+            // 避免仅按命名误删用户的同名隐藏目录。
+            copy_staging::cleanup(&dir, |prefix, candidate| {
+                let Some(slug) = prefix
                     .strip_prefix('.')
                     .and_then(|s| s.strip_suffix(".tmp"))
-                    .is_some_and(|slug| {
-                        !slug.starts_with('.') && Self::sanitize_backup_segment(slug) == slug
+                    .filter(|slug| {
+                        !slug.starts_with('.') && Self::sanitize_backup_segment(slug) == *slug
                     })
+                else {
+                    return false;
+                };
+                ssot_sources.get(slug).is_some_and(|sources| {
+                    sources
+                        .iter()
+                        .any(|source| copy_staging::is_partial_copy_of(candidate, source))
+                })
             });
         }
     }

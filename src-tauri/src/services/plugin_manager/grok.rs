@@ -684,10 +684,20 @@ pub(super) fn reconcile_desktop_mirrors_in(
     }
 
     let local_root = plugins_root.join("local");
-    copy_staging::cleanup(&local_root, |prefix| {
-        prefix
+    copy_staging::cleanup(&local_root, |prefix, candidate| {
+        let Some(plugin_id) = prefix
             .strip_prefix(".cc-switch-stage-")
-            .is_some_and(is_name_segment)
+            .filter(|id| is_name_segment(id))
+        else {
+            return false;
+        };
+        let is_empty =
+            std::fs::read_dir(candidate).is_ok_and(|mut entries| entries.next().is_none());
+        is_empty
+            || read_managed_marker(candidate).is_some_and(|marker| marker.plugin_id == plugin_id)
+            || enabled_map.get(plugin_id).is_some_and(|(source_dir, _)| {
+                copy_staging::is_partial_copy_of(candidate, source_dir)
+            })
     });
     for (dir_name, path) in child_dirs(&local_root) {
         let Some(marker) = read_managed_marker(&path) else {
@@ -1192,16 +1202,19 @@ mod tests {
         let local = root.path().join("local");
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let abandoned = local.join(format!(".cc-switch-stage-demo-plugin-4194303-{nonce}"));
+        let unowned_non_empty = local.join(format!(".cc-switch-stage-user-plugin-4194303-{nonce}"));
         let active = local.join(format!(
             ".cc-switch-stage-demo-plugin-{}-{nonce}",
             std::process::id()
         ));
         let other = local.join(format!(".demo-plugin.tmp-4194303-{nonce}"));
-        for dir in [&abandoned, &active, &other] {
+        for dir in [&abandoned, &unowned_non_empty, &active, &other] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        std::fs::write(unowned_non_empty.join("notes.txt"), "user data").unwrap();
         reconcile_desktop_mirrors_in(root.path(), &[], None, None);
         assert!(!abandoned.exists());
+        assert!(unowned_non_empty.join("notes.txt").is_file());
         assert!(active.is_dir());
         assert!(other.is_dir());
     }

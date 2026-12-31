@@ -225,7 +225,8 @@ impl SkillService {
         #[cfg(test)]
         if let Some(fixture) = &self.repo_fixture {
             let temp_dir = tempfile::tempdir()?;
-            Self::copy_dir_contents(fixture, temp_dir.path())?;
+            let canonical_root = fs::canonicalize(fixture)?;
+            Self::copy_dir_contents(&canonical_root, &canonical_root, temp_dir.path())?;
             return Ok((temp_dir, repo.branch.clone()));
         }
 
@@ -834,15 +835,24 @@ impl SkillService {
     }
 
     /// 仅写入本次新建的目录。失败后清掉半成品，避免下次导入把它当成已安装的 Skill。
+    ///
+    /// 允许源目录本身是符号链接（从应用导入），以及目录内部指向同一 Skill 树内且不成环的
+    /// 符号链接（复制时规范化为指向目标树内部的相对链接，避免写副本时误改 SSOT）。
+    /// 指向 Skill 树外、悬空或形成环路的符号链接一律拒绝。
     pub(super) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+        let canonical_root = fs::canonicalize(src)?;
+        if !canonical_root.is_dir() {
+            return Err(anyhow!("Skill 源路径不是目录: {}", src.display()));
+        }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::create_dir(dest)?;
-        let result = if Self::paths_overlap(src, dest) {
+        let result = if Self::paths_overlap(src, dest) || Self::paths_overlap(&canonical_root, dest)
+        {
             Err(anyhow!("Skill 复制源和目标目录重叠: {}", dest.display()))
         } else {
-            Self::copy_dir_contents(src, dest)
+            Self::copy_dir_contents(&canonical_root, &canonical_root, dest)
         };
         if result.is_err() {
             if let Err(error) = fs::remove_dir_all(dest) {
@@ -852,20 +862,165 @@ impl SkillService {
         result
     }
 
-    fn copy_dir_contents(src: &Path, dest: &Path) -> Result<()> {
+    fn copy_dir_contents(canonical_root: &Path, src: &Path, dest: &Path) -> Result<()> {
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let path = entry.path();
             let dest_path = dest.join(entry.file_name());
+            let kind = entry.file_type()?;
 
-            if Self::copy_entry_type(&entry)?.is_dir() {
+            if kind.is_dir() {
                 fs::create_dir(&dest_path)?;
-                Self::copy_dir_contents(&path, &dest_path)?;
-            } else {
+                Self::copy_dir_contents(canonical_root, &path, &dest_path)?;
+            } else if kind.is_file() {
                 fs::copy(&path, &dest_path)?;
+            } else if kind.is_symlink() {
+                Self::copy_in_tree_symlink(canonical_root, &path, &dest_path)?;
+            } else {
+                return Err(anyhow!(
+                    "无法复制 Skill 中的符号链接或特殊文件: {}",
+                    path.display()
+                ));
             }
         }
 
         Ok(())
+    }
+
+    /// 校验并复制指向 Skill 自身目录树内部的符号链接。
+    ///
+    /// 拒绝：
+    /// - 目标跳出 `canonical_root`（包含先 `..` 跳出再绕回的相对路径）；
+    /// - 悬空或循环解析失败的链接；
+    /// - 指向自身或祖先目录的循环链接。
+    fn copy_in_tree_symlink(canonical_root: &Path, path: &Path, dest_path: &Path) -> Result<()> {
+        let raw_target = fs::read_link(path)?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow!("符号链接缺少父目录: {}", path.display()))?;
+        let canonical_parent = fs::canonicalize(parent)?;
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| anyhow!("符号链接缺少文件名: {}", path.display()))?;
+        let canonical_link = canonical_parent.join(file_name);
+
+        if raw_target.is_relative()
+            && !Self::lexical_target_stays_within(canonical_root, &canonical_parent, &raw_target)
+        {
+            return Err(anyhow!(
+                "无法复制 Skill 中的符号链接或特殊文件: {}",
+                path.display()
+            ));
+        }
+
+        let resolved = fs::canonicalize(path)
+            .map_err(|_| anyhow!("无法复制 Skill 中的符号链接或特殊文件: {}", path.display()))?;
+        if !resolved.starts_with(canonical_root) {
+            return Err(anyhow!(
+                "无法复制 Skill 中的符号链接或特殊文件: {}",
+                path.display()
+            ));
+        }
+        if canonical_link.starts_with(&resolved) {
+            return Err(anyhow!(
+                "无法复制 Skill 中的循环符号链接: {}",
+                path.display()
+            ));
+        }
+
+        let target_meta = fs::metadata(&resolved)?;
+        if !target_meta.is_file() && !target_meta.is_dir() {
+            return Err(anyhow!(
+                "无法复制 Skill 中的符号链接或特殊文件: {}",
+                path.display()
+            ));
+        }
+
+        let relative_target =
+            Self::relative_path_within(canonical_root, &canonical_parent, &resolved)?;
+
+        #[cfg(unix)]
+        {
+            let _ = target_meta;
+            std::os::unix::fs::symlink(&relative_target, dest_path)?;
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            let result = if target_meta.is_dir() {
+                std::os::windows::fs::symlink_dir(&relative_target, dest_path)
+            } else {
+                std::os::windows::fs::symlink_file(&relative_target, dest_path)
+            };
+            result.with_context(|| {
+                format!("无法复制 Skill 中的符号链接或特殊文件: {}", path.display())
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (relative_target, dest_path, target_meta);
+            Err(anyhow!(
+                "无法复制 Skill 中的符号链接或特殊文件: {}",
+                path.display()
+            ))
+        }
+    }
+
+    fn lexical_target_stays_within(
+        canonical_root: &Path,
+        canonical_parent: &Path,
+        relative_target: &Path,
+    ) -> bool {
+        let Ok(rel_parent) = canonical_parent.strip_prefix(canonical_root) else {
+            return false;
+        };
+        let mut depth = rel_parent
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .count();
+        for component in relative_target.components() {
+            match component {
+                Component::CurDir => {}
+                Component::Normal(_) => depth += 1,
+                Component::ParentDir => {
+                    let Some(next) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = next;
+                }
+                Component::RootDir | Component::Prefix(_) => return false,
+            }
+        }
+        true
+    }
+
+    fn relative_path_within(
+        canonical_root: &Path,
+        from_dir: &Path,
+        to_path: &Path,
+    ) -> Result<PathBuf> {
+        let from_components: Vec<_> = from_dir
+            .strip_prefix(canonical_root)
+            .context("symlink parent escaped canonical root")?
+            .components()
+            .collect();
+        let to_components: Vec<_> = to_path
+            .strip_prefix(canonical_root)
+            .context("symlink target escaped canonical root")?
+            .components()
+            .collect();
+        let common = from_components
+            .iter()
+            .zip(to_components.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut relative = PathBuf::new();
+        for _ in common..from_components.len() {
+            relative.push("..");
+        }
+        for component in &to_components[common..] {
+            relative.push(component.as_os_str());
+        }
+        Ok(relative)
     }
 }

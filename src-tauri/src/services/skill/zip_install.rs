@@ -119,9 +119,9 @@ impl SkillService {
 
             Self::preflight_install_destination(&skill_dir, &install_name, current_app)?;
 
-            // 复制到 SSOT
+            // 复制到 SSOT（绝不覆盖未在数据库登记的同名路径）
             let dest = ssot_dir.join(&install_name);
-            Self::replace_dir_staged(&skill_dir, &dest)?;
+            Self::install_dir_staged_new(&skill_dir, &dest)?;
 
             // 计算内容哈希
             let content_hash = Self::compute_dir_hash(&dest).ok();
@@ -143,7 +143,15 @@ impl SkillService {
                 updated_at: 0,
             };
 
-            Self::persist_and_sync_new_skill(db, &skill, current_app)?;
+            if let Err(error) = Self::persist_and_sync_new_skill(db, &skill, current_app) {
+                if let Err(cleanup_error) = Self::remove_path(&dest) {
+                    log::warn!(
+                        "回滚未完成安装的 ZIP Skill 目录失败 {}: {cleanup_error}",
+                        dest.display()
+                    );
+                }
+                return Err(error);
+            }
 
             log::info!(
                 "Skill {} installed from ZIP, enabled for {:?}",
