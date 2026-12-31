@@ -365,6 +365,9 @@ fn node_package_uninstall_command(tool: &str, inst: &ToolInstallation) -> Option
     {
         return None;
     }
+    if is_mise_tool_dir(&inst.path) {
+        return None;
+    }
     let (prefix, package) = npm_installation_for_layout(tool, inst, cfg!(target_os = "windows"))?;
     let npm = manager_next_to(&inst.path, "npm").or_else(|| {
         resolve_path_default(
@@ -1196,6 +1199,9 @@ fn wsl_uninstall_command(tool: &str, path: &str, real: &str) -> Result<String, S
         // A formula's libexec/node_modules must not fall through to npm.
         return Err("Use Homebrew to uninstall this WSL application.".into());
     }
+    if tool != "hermes" && is_mise_tool_dir(path) {
+        return Err("Use mise to uninstall this WSL application.".into());
+    }
     let removal = if tool == "hermes" {
         format!("{} uninstall --yes", shell_single_quote(path))
     } else {
@@ -1358,6 +1364,31 @@ mod tests {
         )
         .unwrap();
         assert!(package_uninstall_command("codex", &inst).unwrap().is_none());
+
+        // The same layout inside a mise tool directory is mise's to remove (#11194).
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+        for (dir, allowed) in [("npm-openai-codex/1.0.0", false), ("node/24.0.0", true)] {
+            let moved = temp.path().join("mise/installs").join(dir);
+            std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+            let from = if allowed {
+                temp.path().join("mise/installs/npm-openai-codex/1.0.0")
+            } else {
+                prefix.clone()
+            };
+            std::fs::rename(from, &moved).unwrap();
+            let entry = moved.join(entry.strip_prefix(&prefix).unwrap());
+            let real = if cfg!(target_os = "windows") {
+                entry.clone()
+            } else {
+                moved.join(executable.strip_prefix(&prefix).unwrap())
+            };
+            let inst = ToolInstallation {
+                real: std::fs::canonicalize(real).unwrap(),
+                source: "mise".into(),
+                ..installation(&entry)
+            };
+            assert_eq!(plan_for_install("codex", &inst).is_ok(), allowed, "{dir}");
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -1823,6 +1854,16 @@ mod tests {
             ),
         ] {
             assert!(wsl_uninstall_command("codex", path, real).is_err());
+        }
+        // mise owns the directories of its npm backend, not those of its Node (#11194).
+        for (dir, allowed) in [("npm-openai-codex/1.0.0", false), ("node/24.0.0", true)] {
+            let prefix = format!("/home/me/.local/share/mise/installs/{dir}");
+            let command = wsl_uninstall_command(
+                "codex",
+                &format!("{prefix}/bin/codex"),
+                &format!("{prefix}/lib/node_modules/@openai/codex/bin/codex.js"),
+            );
+            assert_eq!(command.is_ok(), allowed, "{dir}");
         }
 
         let hermes = wsl_uninstall_command(

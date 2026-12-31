@@ -2818,6 +2818,12 @@ pub(super) fn plan_selected_tool_update_for_version(
     }
     if installation_update_is_manual(tool, install, target_version)
         || is_unmanaged_external_source(&install.source)
+        || is_standalone_mise_install(
+            tool,
+            Path::new(&install.path),
+            &install.real,
+            &install.source,
+        )
     {
         return None;
     }
@@ -3542,7 +3548,7 @@ pub(super) fn verified_wsl_opencode_npm_owner<'a>(
 ) -> Option<(&'a str, &'static str)> {
     let prefix = entry
         .strip_suffix("/bin/opencode")
-        .filter(|prefix| prefix.starts_with('/'))?;
+        .filter(|prefix| prefix.starts_with('/') && !is_mise_tool_dir(entry))?;
     let package = ["opencode-ai", OPENCODE_V2_NPM_PACKAGE]
         .into_iter()
         .find(|package| real.starts_with(&format!("{prefix}/lib/node_modules/{package}/")))?;
@@ -3656,6 +3662,9 @@ pub(super) fn is_standalone_mise_install(
 ) -> bool {
     if source != "mise" {
         return false;
+    }
+    if is_mise_tool_dir(&launcher.to_string_lossy()) {
+        return true;
     }
     let real_in_node_modules = real
         .to_string_lossy()
@@ -7148,6 +7157,135 @@ mod tests {
                 "expected no plan for {tool} via {source}"
             );
         }
+    }
+
+    /// mise's npm backend lays each version out like an npm global prefix. Installing over
+    /// it would leave `mise ls` reporting a version whose files are gone (#11194).
+    #[test]
+    fn npm_packages_in_mise_tool_directories_are_left_to_mise() {
+        let install = |tool: &str, dir: &str| {
+            let temp = tempfile::tempdir().unwrap();
+            let package = tool_spec(tool).npm_package.unwrap();
+            let prefix = temp.path().join("mise/installs").join(dir);
+            let (bin, modules) = if cfg!(windows) {
+                (prefix.clone(), prefix.join("node_modules"))
+            } else {
+                (prefix.join("bin"), prefix.join("lib/node_modules"))
+            };
+            let package_dir = modules.join(package);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&package_dir).unwrap();
+            std::fs::write(
+                package_dir.join("package.json"),
+                serde_json::json!({"name": package, "version": "1.0.0"}).to_string(),
+            )
+            .unwrap();
+            let entry = package_dir.join("cli.js");
+            std::fs::write(&entry, "").unwrap();
+            let name = super::super::tool_executable(tool);
+            let launcher = bin.join(if cfg!(windows) {
+                format!("{name}.cmd")
+            } else {
+                name.to_string()
+            });
+            std::fs::write(
+                &launcher,
+                format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+                "fixture npm",
+            )
+            .unwrap();
+            let real = if cfg!(windows) { &launcher } else { &entry }
+                .canonicalize()
+                .unwrap();
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                source: infer_install_source_for_install(tool, &launcher, &real).into(),
+                real,
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                is_path_default: true,
+            };
+            (temp, inst)
+        };
+
+        for (tool, dir) in [
+            ("dsh", "npm-deepseek-ai-dsh/1.0.0"),
+            ("claude", "npm-anthropic-ai-claude-code/1.0.0"),
+            ("codex", "npm-openai-codex/1.0.0"),
+            // A registry shorthand keeps the npm layout under its own name.
+            ("gemini", "gemini-cli/1.0.0"),
+            ("opencode", "npm-opencode-ai/1.0.0"),
+            ("openclaw", "npm-openclaw/1.0.0"),
+            ("pi", "npm-earendil-works-pi-coding-agent/1.0.0"),
+        ] {
+            let (_temp, mut inst) = install(tool, dir);
+            assert_eq!(inst.source, "mise", "{tool}");
+            // A copy that cannot run still shows the version of its package.
+            assert_eq!(
+                global_node_package_version(tool, Path::new(&inst.path), &inst.real).as_deref(),
+                Some("1.0.0"),
+                "{tool}"
+            );
+            assert!(plan_selected_tool_update(tool, &inst).is_none(), "{tool}");
+            assert!(
+                plan_selected_tool_update_for_version(tool, &inst, Some("1.1.0")).is_none(),
+                "{tool}"
+            );
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "{tool}"
+            );
+            assert_eq!(
+                tool_version::installation_supports_update_check(
+                    tool,
+                    Path::new(&inst.path),
+                    &inst.real,
+                    Some("1.0.0"),
+                ),
+                tool_documents_install_channel(tool, "mise", current_install_platform()),
+                "{tool}"
+            );
+            // The Codex repair path must not reinstall into the directory either.
+            inst.runnable = false;
+            inst.exited_with_error = true;
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "{tool}"
+            );
+        }
+
+        // mise's default installer, aube, links into `<version>/node_modules` instead.
+        let (_temp, mut inst) = install("codex", "npm-openai-codex/1.0.0");
+        inst.real = Path::new(&inst.path)
+            .ancestors()
+            .nth(if cfg!(windows) { 1 } else { 2 })
+            .unwrap()
+            .join("node_modules/@openai/codex/bin/codex.js");
+        assert_eq!(
+            resolve_update_command("codex", std::slice::from_ref(&inst)),
+            UpdateCommand::Unmanaged
+        );
+
+        let wsl = "/home/me/.local/share/mise/installs/npm-opencode-ai/1.0.0";
+        assert!(verified_wsl_opencode_npm_owner(
+            &format!("{wsl}/bin/opencode"),
+            &format!("{wsl}/lib/node_modules/opencode-ai/bin/opencode"),
+        )
+        .is_none());
+
+        // Packages in a Node that mise manages still belong to that Node's npm.
+        let (_temp, inst) = install("dsh", "node/24.0.0");
+        assert_eq!(inst.source, "npm");
+        let plan = plan_selected_tool_update_for_version("dsh", &inst, Some("1.1.0")).unwrap();
+        assert!(plan.command.contains("--prefix"), "{}", plan.command);
     }
 
     #[cfg(not(target_os = "windows"))]
