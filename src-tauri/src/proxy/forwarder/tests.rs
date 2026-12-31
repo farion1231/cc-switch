@@ -7312,6 +7312,123 @@ mod request_compression {
         assert!(!is_compression_rejection(b""));
     }
 
+    #[tokio::test]
+    async fn responses_413_retries_losslessly_under_a_wire_size_limit() {
+        use base64::Engine;
+        const LIMIT: usize = 128 * 1024;
+        let mut seed = 1u32;
+        let samples: Vec<u8> = (0..110_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect();
+        let audio = base64::engine::general_purpose::STANDARD.encode(samples);
+        let plain = serde_json::to_vec(&json!({
+            "reasoning": {"effort":"disabled"},
+            "input": [{"type":"custom_tool_call_output", "output":[{
+                "type":"input_audio", "audio_url":format!("data:audio/wav;base64,{audio}")
+            }]}]
+        }))
+        .unwrap();
+        let expected = plain.clone();
+        let app = axum::Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
+            let status = if body.len() > LIMIT {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else if get_content_encoding(&headers) == zstd()
+                && zstd::stream::decode_all(body.as_ref()).unwrap() == expected
+            {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            async move { status }
+        });
+        let url = format!("{}/v1/responses?stream=true", serve_upstream(app).await);
+        let direct = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(&url)
+            .body(plain.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(direct.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let response = forwarder(None)
+            .send_upstream(
+                &url,
+                "upstream",
+                &http::Method::POST,
+                HeaderMap::new(),
+                &Extensions::new(),
+                plain,
+                true,
+                false,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn responses_413_keeps_the_gateway_error_if_encoding_is_rejected() {
+        let original = json!({"error":"request too large"});
+        for status in [400, 415, 422, 413] {
+            let mut server = upstream(vec![
+                (413, original.clone()),
+                (status, json!({"error":"retry"})),
+            ])
+            .await;
+            server.url = server
+                .url
+                .replace("/backend-api/codex/responses", "/responses/compact");
+            let response = send_with(
+                &forwarder(None),
+                &server,
+                false,
+                HeaderMap::new(),
+                body(100 * 1024),
+            )
+            .await;
+            assert_eq!(response.status(), 413);
+            assert_eq!(server.encodings(), [None, zstd()]);
+            if status != 413 {
+                assert_eq!(
+                    response.bytes_with_limit(1024).await.unwrap(),
+                    original.to_string()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn responses_recovery_does_not_replay_other_failures_or_endpoints() {
+        for (path, status) in [
+            ("/v1/messages", 413),
+            ("/responses", 429),
+            ("/responses", 200),
+            ("/responses", 500),
+        ] {
+            let mut server = upstream(vec![(status, json!({}))]).await;
+            server.url = server.url.replace("/backend-api/codex/responses", path);
+            let response = send_with(
+                &forwarder(None),
+                &server,
+                false,
+                HeaderMap::new(),
+                body(100 * 1024),
+            )
+            .await;
+            assert_eq!(response.status(), status);
+            assert_eq!(server.encodings(), [None]);
+        }
+    }
+
     /// 两个大小分别走当前线程和阻塞线程池。
     #[tokio::test]
     async fn compressed_body_decodes_to_the_same_bytes() {

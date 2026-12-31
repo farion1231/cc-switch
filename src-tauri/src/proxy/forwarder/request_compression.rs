@@ -1,10 +1,9 @@
-//! 发往 ChatGPT 官方上游的请求体 zstd 压缩。
+//! Responses 请求体的 zstd 压缩和上游 413 恢复。
 //!
 //! Codex 直连官方时自己会压缩请求体；经本地路由时入口要解压才能读写 JSON，出口再压回去，
 //! 否则每轮都把整段历史按明文上传。压缩只改传输形态，解压后逐字节不变。
 //!
-//! 请求压缩没有协商机制，所以按「域名 + 端点」放行，不看客户端发来时压没压：聚合里同一个
-//! Codex 的请求也可能发给不收压缩的第三方，Claude Code 用 ChatGPT 账号时发来的总是明文。
+//! 只有确认支持的上游首发压缩体。其余 Responses 端点先发原文，明确拒绝体积后才尝试压缩。
 
 use super::*;
 use std::collections::HashSet;
@@ -73,7 +72,7 @@ impl RequestForwarder {
         deadline: Option<tokio::time::Instant>,
         provider_proxy_url: Option<&str>,
     ) -> Result<ProxyResponse, ProxyError> {
-        let send = |headers: http::HeaderMap, body: Vec<u8>| {
+        let send = |headers: http::HeaderMap, body: Bytes| {
             self.send_once(
                 url,
                 target_for_log,
@@ -87,17 +86,38 @@ impl RequestForwarder {
                 provider_proxy_url,
             )
         };
-        if !compress
-            || body_bytes.len() < MIN_BODY_BYTES
-            || headers.contains_key(http::header::CONTENT_ENCODING)
-            || self.sends_plain_body()
-        {
-            return send(headers, body_bytes).await;
+        let plain = Bytes::from(body_bytes);
+        if plain.len() < MIN_BODY_BYTES || headers.contains_key(http::header::CONTENT_ENCODING) {
+            return send(headers, plain).await;
         }
 
-        let plain = Bytes::from(body_bytes);
+        // 第三方网关可能限制线上字节数。只对已明确拒绝的大请求尝试一次，
+        // 不重放超时或已经开始的流，也不在官方端点的原文回退后再次压缩。
+        let original = if !compress {
+            if method != http::Method::POST
+                || !url.parse::<http::Uri>().is_ok_and(|uri| {
+                    crate::proxy::providers::is_codex_responses_endpoint(uri.path())
+                })
+            {
+                return send(headers, plain).await;
+            }
+            let response = send(headers.clone(), plain.clone()).await?;
+            if response.status() != http::StatusCode::PAYLOAD_TOO_LARGE
+                || response.headers().contains_key(http::header::RETRY_AFTER)
+            {
+                return Ok(response);
+            }
+            Some(response)
+        } else if self.sends_plain_body() {
+            return send(headers, plain).await;
+        } else {
+            None
+        };
         let Some(compressed) = zstd_body(&plain).await else {
-            return send(headers, plain.into()).await;
+            return match original {
+                Some(response) => Ok(response),
+                None => send(headers, plain).await,
+            };
         };
         log::info!(
             "[Forwarder] 请求体已用 zstd 压缩: {} -> {} 字节",
@@ -105,11 +125,21 @@ impl RequestForwarder {
             compressed.len()
         );
         let mut zstd_headers = headers.clone();
+        zstd_headers.remove(http::header::CONTENT_LENGTH);
         zstd_headers.insert(
             http::header::CONTENT_ENCODING,
             http::HeaderValue::from_static("zstd"),
         );
-        let response = send(zstd_headers, compressed).await?;
+        let response = send(zstd_headers, compressed.into()).await?;
+        if let Some(original) = original {
+            // 没有协商编码的新端点可能把压缩体当成非法 JSON；保留原始 413 及其恢复指引。
+            return match response.status() {
+                http::StatusCode::BAD_REQUEST
+                | http::StatusCode::UNSUPPORTED_MEDIA_TYPE
+                | http::StatusCode::UNPROCESSABLE_ENTITY => Ok(original),
+                _ => Ok(response),
+            };
+        }
         let (response, rejected) = detect_compression_rejection(response).await;
         if !rejected {
             return Ok(response);
@@ -119,7 +149,7 @@ impl RequestForwarder {
             "[Forwarder] 上游拒绝了压缩的请求体（HTTP {}），改用原文重发一次",
             response.status().as_u16()
         );
-        let retried = send(headers, plain.into()).await?;
+        let retried = send(headers, plain).await?;
         // 原文也失败说明问题不在压缩，下一轮照常压。
         if retried.status().is_success() {
             self.remember_plain_body();

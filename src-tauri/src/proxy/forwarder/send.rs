@@ -15,7 +15,7 @@ impl RequestForwarder {
         method: &http::Method,
         headers: http::HeaderMap,
         extensions: &Extensions,
-        body_bytes: Vec<u8>,
+        body_bytes: Bytes,
         request_is_streaming: bool,
         preserve_exact_header_case: bool,
         deadline: Option<tokio::time::Instant>,
@@ -72,7 +72,6 @@ impl RequestForwarder {
             log::debug!(
                 "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
             );
-            let body = bytes::Bytes::from(body_bytes);
             // 最多发送两次。未配置显式代理时客户端按「跟随系统代理」构建，而系统代理只在
             // 构建时解析一次：系统代理在运行期退出或换端口后，全局客户端还往旧端口连、
             // 立刻被拒。连接被拒就换一个按当前系统代理状态新建的候选客户端再试一次，重试
@@ -104,7 +103,7 @@ impl RequestForwarder {
                 } else {
                     None
                 };
-                let send = request.body(body.clone()).send();
+                let send = request.body(body_bytes.clone()).send();
                 match send_awaiting_headers(send, header_deadline).await {
                     Ok(response) => break Ok(response),
                     Err(SendError::FirstByteTimeout) => {
@@ -154,7 +153,7 @@ impl RequestForwarder {
                 method.clone(),
                 headers,
                 extensions.clone(),
-                body_bytes,
+                body_bytes.into(),
                 send_timeout,
                 upstream_proxy_url.as_deref(),
             );

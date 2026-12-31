@@ -3175,8 +3175,9 @@ fn codex_proxy_error_json(
                 "The request body exceeds the upstream gateway's size limit; this is the ",
                 "provider's server-side limit, not a CC Switch limit. ",
                 "Provider: {provider}; model: {model}; endpoint: {endpoint}. ",
-                "To recover, shrink the request: run /compact, remove large pasted logs or ",
-                "inline images, or ask the provider to raise its request body limit ",
+                "Run /compact or start a new conversation if compaction also fails. ",
+                "Avoid replaying large tool outputs, inline audio, images or pasted logs, ",
+                "or ask the provider to raise its request body limit ",
                 "(e.g. nginx client_max_body_size)."
             ),
             provider = provider_name,
@@ -5936,6 +5937,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
         assert!(message.contains("413"));
         assert!(message.to_lowercase().contains("upstream"));
         assert!(message.contains("/compact"));
+        assert!(message.contains("inline audio"));
         // 关键：不把整段 nginx HTML 回显给用户
         assert!(!message.contains("<html>"));
         assert!(!message.contains("nginx/1.29.6"));
