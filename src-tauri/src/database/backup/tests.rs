@@ -2736,18 +2736,17 @@ fn failed_replacement_puts_the_damaged_database_and_its_wal_back() -> Result<(),
     let damaged_bytes = std::fs::read(&db_path).unwrap();
     let wal_path = db_path.with_extension("db-wal");
     std::fs::write(&wal_path, b"stale wal").unwrap();
-    // A directory cannot be renamed onto an existing file, so the last sidecar fails.
-    let shm_path = db_path.with_extension("db-shm");
-    let _ = std::fs::remove_file(&shm_path);
-    std::fs::create_dir(&shm_path).unwrap();
-    std::fs::write(shm_path.join("x"), b"x").unwrap();
+    // A file cannot be renamed onto a non-empty directory on any platform, so the last
+    // sidecar fails. (Windows does allow renaming a directory onto a file.)
+    std::fs::write(db_path.with_extension("db-shm"), b"stale shm").unwrap();
     let config_dir = db_path.parent().unwrap();
     let blocked = (0..5)
         .map(|s| chrono::Local::now() + chrono::Duration::seconds(s))
         .map(|t| format!("cc-switch.damaged-{}.db-shm", t.format("%Y%m%d_%H%M%S")))
         .collect::<Vec<_>>();
     for name in &blocked {
-        std::fs::write(config_dir.join(name), b"in the way").unwrap();
+        std::fs::create_dir(config_dir.join(name)).unwrap();
+        std::fs::write(config_dir.join(name).join("x"), b"in the way").unwrap();
     }
 
     assert!(Database::replace_damaged_db_with_backup(&good).is_err());
