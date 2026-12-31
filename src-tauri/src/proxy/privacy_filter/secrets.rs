@@ -1,7 +1,7 @@
 //! 密钥 / 凭证检测：gitleaks 规则（关键词预筛）+ 上下文口令 + 高熵兜底
 
 use super::custom::non_empty_replacement;
-use super::{is_already_replaced, Kind, Placeholders, Replacement, Span, SpanOrigin};
+use super::{Kind, Placeholders, RedactionMode, Replacement, Span, SpanOrigin};
 use crate::proxy::types::{PrivacyBuiltinCategory, PrivacyBuiltinOverride, PrivacyBuiltinRuleInfo};
 use aho_corasick::{AhoCorasick, MatchKind};
 use regex::Regex;
@@ -624,8 +624,8 @@ impl SecretDetector {
         }
     }
 
-    pub(super) fn detect(&self, text: &str) -> Vec<Span<'_>> {
-        self.detect_with_active(text, &self.gate.active_rules(&self.rules, text))
+    pub(super) fn detect(&self, text: &str, mode: RedactionMode<'_>) -> Vec<Span<'_>> {
+        self.detect_with_active(text, &self.gate.active_rules(&self.rules, text), mode)
     }
 
     /// 旧版预筛：整体小写后逐条 contains。只用于对拍测试，证明自动机预筛与它等价。
@@ -641,7 +641,11 @@ impl SecretDetector {
     /// 旧版预筛下的 Route 1–3 原始命中（测试用：和 [`Self::detect`] 逐个区间对拍）
     #[cfg(test)]
     pub(super) fn detect_naive(&self, text: &str) -> Vec<Span<'_>> {
-        self.detect_with_active(text, &self.active_rules_naive(text))
+        self.detect_with_active(
+            text,
+            &self.active_rules_naive(text),
+            RedactionMode::Labels(&super::PLACEHOLDERS_ZH),
+        )
     }
 
     /// 去掉自动机，强制走构建失败时的回退路径（测试用）
@@ -670,8 +674,14 @@ impl SecretDetector {
             || self.exempt_placeholders.iter().any(|p| p == value)
     }
 
-    fn detect_with_active<'a>(&'a self, text: &str, active: &[bool]) -> Vec<Span<'a>> {
+    fn detect_with_active<'a>(
+        &'a self,
+        text: &str,
+        active: &[bool],
+        mode: RedactionMode<'_>,
+    ) -> Vec<Span<'a>> {
         let mut spans = Vec::new();
+        let protect_labels = matches!(mode, RedactionMode::Labels(_));
         let push =
             |spans: &mut Vec<Span<'a>>, start: usize, end: usize, custom_rep: Option<&'a str>| {
                 if start >= end {
@@ -681,10 +691,8 @@ impl SecretDetector {
                     Some(rep) => Replacement::Custom(rep),
                     None => Replacement::Kind(Kind::Secret),
                 };
-                if let Some(rep) = custom_rep {
-                    if is_already_replaced(text, start, end, rep) {
-                        return;
-                    }
+                if custom_rep.is_some() && mode.protects_label(text, start, end, replacement) {
+                    return;
                 }
                 spans.push(Span {
                     start,
@@ -748,7 +756,7 @@ impl SecretDetector {
                 let value = m.as_str();
                 if is_template_var(value)
                     || is_context_placeholder(value)
-                    || self.is_exempt_custom_placeholder(value)
+                    || (protect_labels && self.is_exempt_custom_placeholder(value))
                 {
                     continue;
                 }
@@ -776,7 +784,7 @@ impl SecretDetector {
                     || is_hex_hash(cand)
                     || is_uuid(cand)
                     || is_business_id_assignment(whole.as_str())
-                    || self.is_exempt_custom_placeholder(cand)
+                    || (protect_labels && self.is_exempt_custom_placeholder(cand))
                 {
                     continue;
                 }

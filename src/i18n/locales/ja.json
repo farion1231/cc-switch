@@ -570,6 +570,8 @@
         "enabled": "プライバシーフィルターを有効化",
         "filterToolResults": "ツールの実行結果もフィルタする",
         "filterToolResultsDescription": "ファイル内容やコマンド出力などのツール実行結果も置き換えます。モデルにはプレースホルダーしか見えないため、Edit / apply_patch が元のテキストと一致せず失敗したり、ファイル全体の書き直しでプレースホルダーが実際のファイルに書き込まれたりすることがあります。これを許容できる場合のみオンにしてください。",
+        "replaceWithSpaces": "一致した文字をすべてスペースに置換",
+        "replaceWithSpacesDescription": "一致した文字を 1 文字ずつ半角スペースに置き換え、改行は保持します。オフにすると、各ルールに保存したプレースホルダーが再び使われます。",
         "rulesLabel": "フィルタールール",
         "rulesSummaryDefault": "組み込みルールを使用中（カスタムルールなし）",
         "rulesSummaryCustom": "有効なカスタムルール {{customCount}} 件・変更済み組み込みルール {{builtinCount}} 件",
