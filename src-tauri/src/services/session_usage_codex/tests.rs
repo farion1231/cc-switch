@@ -5710,6 +5710,180 @@ fn test_latency_does_not_inherit_the_start_of_an_aborted_request() {
     assert_eq!(parsed_latencies(&lines), vec![Some(30_090), Some(10_100)]);
 }
 
+fn openai_object_id(prefix: &str, unix_secs: i64) -> String {
+    format!("{prefix}_02b87e3f20983b2c01{unix_secs:08x}e0d087d286fe399ced682484")
+}
+
+fn raw_item_completed_with_id(
+    timestamp: &str,
+    item_type: &str,
+    item_id: &str,
+    started_at_ms: i64,
+    completed_at_ms: i64,
+) -> String {
+    raw_line(
+        timestamp,
+        "event_msg",
+        &format!(
+            r#"{{"type":"item_completed","thread_id":"t","turn_id":"u","item":{{"type":"{item_type}","id":"{item_id}","content":[]}},"started_at_ms":{started_at_ms},"completed_at_ms":{completed_at_ms}}}"#
+        ),
+    )
+}
+
+#[test]
+fn test_parse_openai_object_created_ms() {
+    let ts_secs = 1_798_713_305i64; // 2026-12-31T10:35:05Z
+    assert_eq!(
+        parse_openai_object_created_ms(&openai_object_id("resp", ts_secs), &["resp"]),
+        Some(ts_secs * 1_000)
+    );
+    assert_eq!(
+        parse_openai_object_created_ms(&openai_object_id("rs", ts_secs), &["rs", "msg"]),
+        Some(ts_secs * 1_000)
+    );
+    assert_eq!(
+        parse_openai_object_created_ms(&openai_object_id("msg", ts_secs), &["rs", "msg"]),
+        Some(ts_secs * 1_000)
+    );
+    // 前缀不匹配、第三方自造 ID、本地 UUID 或错误版本字节必须返回 None
+    assert_eq!(
+        parse_openai_object_created_ms(&openai_object_id("resp", ts_secs), &["rs", "msg"]),
+        None
+    );
+    assert_eq!(parse_openai_object_created_ms("i1", &["rs", "msg"]), None);
+    assert_eq!(
+        parse_openai_object_created_ms("msg_01a2cafd-e854-7131-a54b-c874c49860c9", &["rs", "msg"]),
+        None
+    );
+    assert_eq!(
+        parse_openai_object_created_ms(
+            "rs_02b87e3f20983b2c026b362fd9e0d087d286fe399ced682484",
+            &["rs", "msg"]
+        ),
+        None
+    );
+}
+
+#[test]
+fn test_first_token_clears_buffered_openai_response_independent_of_clock_skew() {
+    // 即使本机时钟比服务端偏移任意时长（这里模拟慢 10 分钟），两端均做同源时钟相减：
+    // 服务端首字 = 1s（rs_ - resp_），客户端首字 = 37.69s，额外滞后 36.69s >> 3 * 0.286s。
+    let local_base_ms = 1_790_910_000_000i64; // 2026-10-02T03:00:00Z
+    let server_base_s = (local_base_ms / 1_000) + 600;
+    let resp_id = openai_object_id("resp", server_base_s + 1);
+    let rs_id = openai_object_id("rs", server_base_s + 2);
+    let lines = vec![
+        raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
+        raw_item_completed_with_id(
+            "2026-10-02T03:00:38.703Z",
+            "Reasoning",
+            &rs_id,
+            local_base_ms + 38_694,
+            local_base_ms + 38_703,
+        ),
+        raw_item("2026-10-02T03:00:38.945Z", TOOL_CALL),
+        raw_line(
+            "2026-10-02T03:00:38.980Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","response_id":"{resp_id}","usage":{}}}"#,
+                raw_usage(100, 1772)
+            ),
+        ),
+        raw_token_count("2026-10-02T03:00:39.100Z", (100, 1772), (100, 1772)),
+    ];
+
+    assert_eq!(parsed_latencies(&lines), vec![Some(37_980)]);
+    assert_eq!(parsed_first_tokens(&lines), vec![None]);
+}
+
+#[test]
+fn test_first_token_preserves_ultrafast_streaming_and_skewed_normal_requests() {
+    let local_base_ms = 1_790_910_000_000i64; // 2026-10-02T03:00:00Z
+                                              // 故意让本机时钟比服务端快 30 秒，验证零时钟偏差
+    let server_base_s = (local_base_ms / 1_000) - 30;
+
+    // 1) 真实长 prefill（12s）+ Ultrafast 极速输出（500ms 出 300 token）：
+    //    服务端首字也是 12s，extra_delay = 0，必须保留首字。
+    let resp_ultrafast = openai_object_id("resp", server_base_s + 1);
+    let msg_ultrafast = openai_object_id("msg", server_base_s + 13);
+    let ultrafast_lines = vec![
+        raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
+        raw_item_completed_with_id(
+            "2026-10-02T03:00:13.500Z",
+            "AgentMessage",
+            &msg_ultrafast,
+            local_base_ms + 13_000,
+            local_base_ms + 13_500,
+        ),
+        raw_item("2026-10-02T03:00:13.501Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:13.505Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","response_id":"{resp_ultrafast}","usage":{}}}"#,
+                raw_usage(100, 300)
+            ),
+        ),
+        raw_token_count("2026-10-02T03:00:13.510Z", (100, 300), (100, 300)),
+    ];
+    assert_eq!(parsed_first_tokens(&ultrafast_lines), vec![Some(12_000)]);
+
+    // 2) 正常流式请求（服务端首字 2s，客户端首字 2.4s，生成 10s）：保留首字。
+    let resp_normal = openai_object_id("resp", server_base_s + 1);
+    let rs_normal = openai_object_id("rs", server_base_s + 3);
+    let normal_lines = vec![
+        raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
+        raw_item_completed_with_id(
+            "2026-10-02T03:00:05.400Z",
+            "Reasoning",
+            &rs_normal,
+            local_base_ms + 3_400,
+            local_base_ms + 5_400,
+        ),
+        raw_item("2026-10-02T03:00:13.400Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:13.405Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","response_id":"{resp_normal}","usage":{}}}"#,
+                raw_usage(100, 500)
+            ),
+        ),
+        raw_token_count("2026-10-02T03:00:13.410Z", (100, 500), (100, 500)),
+    ];
+    assert_eq!(parsed_first_tokens(&normal_lines), vec![Some(2_400)]);
+}
+
+#[test]
+fn test_first_token_leaves_third_party_non_openai_ids_untouched() {
+    // 第三方中转自造的 response_id / item.id 不带 OpenAI 服务端时间戳，完全保持原有行为
+    let local_base_ms = 1_790_910_000_000i64; // 2026-10-02T03:00:00Z
+    let lines = vec![
+        raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
+        raw_item_completed_with_id(
+            "2026-10-02T03:00:19.710Z",
+            "Reasoning",
+            "third-party-item-1",
+            local_base_ms + 19_700,
+            local_base_ms + 19_710,
+        ),
+        raw_item("2026-10-02T03:00:19.955Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:19.960Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","response_id":"chatcmpl-custom-123","usage":{}}}"#,
+                raw_usage(100, 950)
+            ),
+        ),
+        raw_token_count("2026-10-02T03:00:19.970Z", (100, 950), (100, 950)),
+    ];
+
+    assert_eq!(parsed_latencies(&lines), vec![Some(18_960)]);
+    assert_eq!(parsed_first_tokens(&lines), vec![Some(18_700)]);
+}
+
 #[test]
 #[serial_test::serial]
 fn test_prune_codex_replay_caches_drops_deleted_and_oversized_entries() {
