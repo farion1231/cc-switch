@@ -20,7 +20,7 @@ use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, OnceLock,
@@ -460,6 +460,15 @@ pub struct SseUsageCollector {
     inner: Arc<SseUsageCollectorInner>,
 }
 
+#[derive(Default)]
+struct ReasoningItemTracker {
+    first_output_is_reasoning: bool,
+    first_key: Option<String>,
+    first_duration_ms: Option<u64>,
+    open: HashMap<String, u64>,
+    total_duration_ms: u64,
+}
+
 struct SseUsageCollectorInner {
     events: Mutex<CollectedSseEvents>,
     first_output_time: OnceLock<std::time::Instant>,
@@ -469,6 +478,8 @@ struct SseUsageCollectorInner {
     /// 观察的流是不是转换层合成的（上游格式与客户端格式不同）。
     converted_stream: bool,
     finished: AtomicBool,
+    /// OpenAI Responses 透传流中首个输出项是否为 reasoning，及各 reasoning 项的起止跨度。
+    reasoning: std::sync::Mutex<ReasoningItemTracker>,
     /// Gemini streams only: what arrived so far, and whether the upstream then closed.
     thought_stream: Option<Arc<ThoughtOnlyStream>>,
 }
@@ -562,6 +573,7 @@ impl SseUsageCollector {
                 should_collect,
                 converted_stream,
                 finished: AtomicBool::new(false),
+                reasoning: std::sync::Mutex::new(ReasoningItemTracker::default()),
                 thought_stream: None,
             }),
         }
@@ -596,6 +608,61 @@ impl SseUsageCollector {
     pub fn observe_data(&self, event_name: Option<&str>, data: &str) {
         if let Some(stream) = &self.inner.thought_stream {
             stream.observe(data);
+        }
+        // 仅对非转换的 OpenAI Responses 透传流追踪 reasoning 项起止跨度：
+        // 转换流已沿用「首个非元数据事件」计时（不误伤 Chat → Responses）；
+        // 且必须在 first_output_time 早退之前追踪，因为 `output_item.done` 总在之后到达。
+        if !self.inner.converted_stream
+            && (data.contains("\"response.output_item.")
+                || event_name.is_some_and(|e| e.trim().starts_with("response.output_item.")))
+            && data.contains("\"reasoning\"")
+        {
+            if let Ok(value) = serde_json::from_str::<Value>(data.trim()) {
+                if value.pointer("/item/type").and_then(Value::as_str) == Some("reasoning") {
+                    let event_type = value
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .or_else(|| event_name.map(str::trim).filter(|name| !name.is_empty()));
+                    let key = value
+                        .pointer("/item/id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            value
+                                .get("output_index")
+                                .and_then(Value::as_u64)
+                                .map(|idx| format!("idx:{idx}"))
+                        });
+                    if let Some(key) = key {
+                        let now_ms = self.inner.start_time.elapsed().as_millis() as u64;
+                        if let Ok(mut tracker) = self.inner.reasoning.lock() {
+                            match event_type {
+                                Some("response.output_item.added") => {
+                                    if !tracker.first_output_is_reasoning
+                                        && self.inner.first_output_time.get().is_none()
+                                    {
+                                        tracker.first_output_is_reasoning = true;
+                                        tracker.first_key = Some(key.clone());
+                                    }
+                                    tracker.open.entry(key).or_insert(now_ms);
+                                }
+                                Some("response.output_item.done") => {
+                                    if let Some(started_ms) = tracker.open.remove(&key) {
+                                        let dur = now_ms.saturating_sub(started_ms);
+                                        tracker.total_duration_ms =
+                                            tracker.total_duration_ms.saturating_add(dur);
+                                        if tracker.first_key.as_deref() == Some(key.as_str()) {
+                                            tracker.first_duration_ms = Some(dur);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
         }
         if self.inner.first_output_time.get().is_some() {
             return;
@@ -636,11 +703,36 @@ impl SseUsageCollector {
         }
         let events = collected.into_vec();
 
-        let first_token_ms = self
+        let mut first_token_ms = self
             .inner
             .first_output_time
             .get()
             .map(|t| (*t - self.inner.start_time).as_millis() as u64);
+
+        if !self.inner.converted_stream {
+            let responses_reasoning_tokens = events.iter().rev().find_map(|event| {
+                event
+                    .pointer("/response/usage/output_tokens_details/reasoning_tokens")
+                    .or_else(|| event.pointer("/usage/output_tokens_details/reasoning_tokens"))
+                    .and_then(Value::as_u64)
+            });
+            if let Some(reasoning_tokens) = responses_reasoning_tokens.filter(|&t| t > 0) {
+                let min_gen_ms = crate::services::usage_stats::SPEED_MIN_GENERATION_MS as u64;
+                let max_tps = crate::services::usage_stats::SPEED_MAX_TPS as u64;
+                let covered = self.inner.reasoning.lock().is_ok_and(|tracker| {
+                    tracker.first_output_is_reasoning
+                        && tracker
+                            .first_duration_ms
+                            .is_some_and(|dur| dur >= min_gen_ms)
+                        && tracker.total_duration_ms >= min_gen_ms
+                        && u128::from(reasoning_tokens) * 1000
+                            <= u128::from(max_tps) * u128::from(tracker.total_duration_ms)
+                });
+                if !covered {
+                    first_token_ms = None;
+                }
+            }
+        }
 
         (self.inner.on_complete)(events, first_token_ms);
     }
@@ -2171,6 +2263,85 @@ mod tests {
             latency_ms >= first_token_ms + 50,
             "first_token_ms={first_token_ms}, latency_ms={latency_ms}"
         );
+    }
+
+    /// 回归：OpenAI Responses 透传流中，补发 reasoning 项（0ms 跨度）、省略
+    /// reasoning 项、或首个 reasoning 项仅 0ms 而后续项较长时，必须清空 first_token_ms；
+    /// 真实流式 reasoning 项（≥100ms 且不超过既有速度上限）则保留；
+    /// Chat → Responses 转换流沿用首个非元数据事件计时，不受此校验影响。
+    #[tokio::test]
+    async fn responses_passthrough_clears_first_token_on_post_hoc_reasoning() {
+        let run_stream = |reasoning_tokens: u64,
+                          reasoning_spans_ms: &'static [u64],
+                          converted: bool| async move {
+            let start = std::time::Instant::now();
+            let recorded = Arc::new(std::sync::Mutex::new(None));
+            let recorded_in_cb = recorded.clone();
+            let cb = move |_events, first_token_ms| {
+                *recorded_in_cb.lock().unwrap() = Some(first_token_ms);
+            };
+            let collector = if converted {
+                SseUsageCollector::new_for_converted_stream(
+                    start,
+                    Some(super::super::handler_config::codex_stream_usage_event_filter),
+                    cb,
+                )
+            } else {
+                SseUsageCollector::new(
+                    start,
+                    Some(super::super::handler_config::codex_stream_usage_event_filter),
+                    cb,
+                )
+            };
+            let upstream = async_stream::stream! {
+                yield Ok::<_, std::io::Error>(Bytes::from(
+                    "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{}}\n\n",
+                ));
+                for (idx, &sleep_ms) in reasoning_spans_ms.iter().enumerate() {
+                    yield Ok(Bytes::from(format!(
+                        "event: response.output_item.added\ndata: {{\"type\":\"response.output_item.added\",\"output_index\":{idx},\"item\":{{\"id\":\"rs_{idx}\",\"type\":\"reasoning\",\"summary\":[]}}}}\n\n"
+                    )));
+                    if sleep_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+                    }
+                    yield Ok(Bytes::from(format!(
+                        "event: response.output_item.done\ndata: {{\"type\":\"response.output_item.done\",\"output_index\":{idx},\"item\":{{\"id\":\"rs_{idx}\",\"type\":\"reasoning\",\"summary\":[]}}}}\n\n"
+                    )));
+                }
+                yield Ok(Bytes::from(
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+                ));
+                yield Ok(Bytes::from(format!(
+                    "event: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"usage\":{{\"input_tokens\":10,\"output_tokens\":300,\"output_tokens_details\":{{\"reasoning_tokens\":{reasoning_tokens}}}}}}}}}\n\n"
+                )));
+            };
+            let stream = create_logged_passthrough_stream_with_terminal_hook(
+                upstream,
+                "test",
+                Some(collector),
+                StreamingTimeoutConfig {
+                    first_byte_timeout: 0,
+                    idle_timeout: 0,
+                },
+                None,
+                None,
+            );
+            futures::pin_mut!(stream);
+            while stream.next().await.is_some() {}
+            let result = recorded.lock().unwrap().expect("collector finished");
+            result
+        };
+
+        // 1. 补发 reasoning 项（0ms 跨度 < 100ms）→ 清空
+        assert_eq!(run_stream(250, &[0], false).await, None);
+        // 2. 完全省略 reasoning 项但含 reasoning_tokens → 清空
+        assert_eq!(run_stream(250, &[], false).await, None);
+        // 3. 首个 reasoning 项仅 0ms，后续项 150ms 不能掩盖补发 → 清空
+        assert_eq!(run_stream(250, &[0, 150], false).await, None);
+        // 4. 真实流式 reasoning 项（120ms 跨度 >= 100ms）→ 保留
+        assert!(run_stream(50, &[120], false).await.is_some());
+        // 5. 转换流（如 Chat → Responses）不误清有效首字 → 保留
+        assert!(run_stream(10, &[0], true).await.is_some());
     }
 
     #[test]

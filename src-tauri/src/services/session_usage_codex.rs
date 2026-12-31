@@ -29,7 +29,8 @@ use crate::services::session_usage::{
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL;
 use crate::services::usage_stats::{
-    find_model_pricing, has_suspected_codex_session_duplicate, should_skip_session_insert, DedupKey,
+    find_model_pricing, has_suspected_codex_session_duplicate, should_skip_session_insert,
+    DedupKey, SPEED_MAX_TPS, SPEED_MIN_GENERATION_MS,
 };
 use crate::sync_utils::MutexExt;
 use chrono::{DateTime, Utc};
@@ -167,6 +168,7 @@ struct ParentTokenTimeline {
     max_timestamp: Option<DateTime<Utc>>,
     has_token_without_timestamp: bool,
     high_water: Option<CumulativeTokens>,
+    reasoning_high_water: Option<u64>,
     /// Every record decoded successfully and the file stamp stayed unchanged.
     /// Required before treating an archived, idle parent as a complete snapshot.
     verified_snapshot: bool,
@@ -276,8 +278,12 @@ enum TimingLine {
     /// 的那次请求到此作废
     TurnReset,
     /// 新版 Codex 的 `item_completed`，而且是模型输出的思考或回复：带这一项开始
-    /// 生成的时刻（`started_at_ms`，即上游开始输出这一项），一次响应里最早的那项就是首字
-    OutputItemStarted(i64),
+    /// 和结束生成的时刻（`started_at_ms` / `completed_at_ms`），一次响应里最早的那项就是首字
+    OutputItemTiming {
+        is_reasoning: bool,
+        started_at_ms: i64,
+        completed_at_ms: Option<i64>,
+    },
 }
 
 fn classify_timing_line(line: &str) -> Option<(i64, TimingLine)> {
@@ -316,13 +322,22 @@ fn classify_timing_line(line: &str) -> Option<(i64, TimingLine)> {
 /// 要解析整行；这类行很短（实测中位数约 400 字节）。
 fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine> {
     let item_at = find_bytes(payload_head, b"\"item\":{")?;
-    match head_str(&payload_head[item_at..], b"\"type\":\"")? {
-        "Reasoning" | "AgentMessage" => {}
+    let is_reasoning = match head_str(&payload_head[item_at..], b"\"type\":\"")? {
+        "Reasoning" => true,
+        "AgentMessage" => false,
         _ => return None,
-    }
+    };
     let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    let started_at_ms = value.get("payload")?.get("started_at_ms")?.as_i64()?;
-    Some(TimingLine::OutputItemStarted(started_at_ms))
+    let payload = value.get("payload")?;
+    let started_at_ms = payload.get("started_at_ms")?.as_i64()?;
+    let completed_at_ms = payload
+        .get("completed_at_ms")
+        .and_then(serde_json::Value::as_i64);
+    Some(TimingLine::OutputItemTiming {
+        is_reasoning,
+        started_at_ms,
+        completed_at_ms,
+    })
 }
 
 /// 按事件顺序估每次请求的耗时。Codex 日志没有请求级计时，而且各版本的
@@ -356,9 +371,12 @@ struct RequestTimer {
     last_model_output_ms: Option<i64>,
     /// 最后一个输出项之后出现的工具结果里最晚的一个；之后再有输出项就清空。
     tool_output_after_model_output_ms: Option<i64>,
-    usage_record: Option<(i64, CumulativeTokens)>,
+    usage_record: Option<(i64, CumulativeTokens, u64)>,
     /// 这次请求里最早开始生成的输出项的时刻，即首字。
     first_output_ms: Option<i64>,
+    earliest_reasoning_ms: Option<i64>,
+    earliest_reasoning_duration_ms: Option<i64>,
+    reasoning_duration_ms: i64,
 }
 
 /// 两行的时间戳相差不超过这个毫秒数，就算是同一批写出的（实测相差 0–1 毫秒，
@@ -399,18 +417,48 @@ impl RequestTimer {
                 let usage = serde_json::from_str::<serde_json::Value>(line)
                     .ok()
                     .and_then(|value| {
-                        value
-                            .get("payload")
-                            .and_then(|payload| payload.get("usage"))
-                            .and_then(parse_cumulative_tokens)
+                        let usage = value.get("payload")?.get("usage")?;
+                        let cumulative = parse_cumulative_tokens(usage)?;
+                        let reasoning_tokens = usage
+                            .get("reasoning_output_tokens")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0);
+                        Some((cumulative, reasoning_tokens))
                     });
-                self.usage_record = usage.map(|usage| (timestamp_ms, usage));
+                self.usage_record =
+                    usage.map(|(usage, reasoning_tokens)| (timestamp_ms, usage, reasoning_tokens));
             }
-            TimingLine::OutputItemStarted(started_at_ms) => {
+            TimingLine::OutputItemTiming {
+                is_reasoning,
+                started_at_ms,
+                completed_at_ms,
+            } => {
                 self.first_output_ms = Some(
                     self.first_output_ms
                         .map_or(started_at_ms, |at| at.min(started_at_ms)),
                 );
+                if is_reasoning {
+                    let end_ms = completed_at_ms.unwrap_or(timestamp_ms);
+                    let dur = (end_ms - started_at_ms).max(0);
+                    match self.earliest_reasoning_ms {
+                        None => {
+                            self.earliest_reasoning_ms = Some(started_at_ms);
+                            self.earliest_reasoning_duration_ms = Some(dur);
+                        }
+                        Some(at) if started_at_ms < at => {
+                            self.earliest_reasoning_ms = Some(started_at_ms);
+                            self.earliest_reasoning_duration_ms = Some(dur);
+                        }
+                        Some(at) if started_at_ms == at => {
+                            self.earliest_reasoning_duration_ms = Some(
+                                self.earliest_reasoning_duration_ms
+                                    .map_or(dur, |prev| prev.max(dur)),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    self.reasoning_duration_ms = self.reasoning_duration_ms.saturating_add(dur);
+                }
             }
             TimingLine::TurnReset => {
                 *self = RequestTimer {
@@ -429,20 +477,35 @@ impl RequestTimer {
         &mut self,
         token_count_ms: Option<i64>,
         last: Option<&CumulativeTokens>,
+        last_reasoning_tokens: u64,
     ) -> Option<EstimatedTiming> {
         let start_ms = self.request_start_ms.or(self.last_boundary_ms);
         let first_output_ms = self.first_output_ms;
-        let record_end_ms = self
-            .usage_record
-            .take()
-            .filter(|(_, usage)| {
-                last.is_none_or(|last| {
-                    usage.input == last.input
-                        && usage.cached_input == last.cached_input
-                        && usage.output == last.output
-                })
+        let earliest_reasoning_ms = self.earliest_reasoning_ms;
+        let earliest_reasoning_duration_ms = self.earliest_reasoning_duration_ms;
+        let reasoning_duration_ms = self.reasoning_duration_ms;
+        let matched_record = self.usage_record.take().filter(|(_, usage, _)| {
+            last.is_none_or(|last| {
+                usage.input == last.input
+                    && usage.cached_input == last.cached_input
+                    && usage.output == last.output
             })
-            .map(|(timestamp_ms, _)| timestamp_ms);
+        });
+        let record_end_ms = matched_record
+            .as_ref()
+            .map(|(timestamp_ms, _, _)| *timestamp_ms);
+        let record_reasoning_tokens = matched_record
+            .as_ref()
+            .map(|(_, _, reasoning_tokens)| *reasoning_tokens);
+        let reasoning_tokens = last_reasoning_tokens.max(record_reasoning_tokens.unwrap_or(0));
+        let reasoning_covered = reasoning_tokens == 0
+            || (earliest_reasoning_ms.is_some()
+                && earliest_reasoning_ms == first_output_ms
+                && earliest_reasoning_duration_ms
+                    .is_some_and(|dur| dur >= SPEED_MIN_GENERATION_MS)
+                && reasoning_duration_ms >= SPEED_MIN_GENERATION_MS
+                && i128::from(reasoning_tokens) * 1000
+                    <= i128::from(SPEED_MAX_TPS) * i128::from(reasoning_duration_ms));
         let token_count_waited_for_tools =
             match (self.tool_output_after_model_output_ms, token_count_ms) {
                 (Some(tool_output_ms), Some(token_count_ms)) => {
@@ -466,9 +529,9 @@ impl RequestTimer {
         let latency_ms = estimated_latency_ms(start_ms, end_ms?)?;
         Some(EstimatedTiming {
             latency_ms,
-            first_token_ms: first_output_ms.and_then(|first_output_ms| {
-                estimated_first_token_ms(start_ms, first_output_ms, latency_ms)
-            }),
+            first_token_ms: first_output_ms.filter(|_| reasoning_covered).and_then(
+                |first_output_ms| estimated_first_token_ms(start_ms, first_output_ms, latency_ms),
+            ),
         })
     }
 }
@@ -1283,7 +1346,7 @@ fn resolve_continuation_baseline(
     meta_thread_id: &str,
     history_base_id: Option<&str>,
     rollout_index: Option<&RolloutIndex>,
-) -> Result<Option<CumulativeTokens>, String> {
+) -> Result<Option<(CumulativeTokens, Option<u64>)>, String> {
     let Some(rollout_index) = rollout_index else {
         return Err("缺少 rollout_index 无法解析续写页基线".to_string());
     };
@@ -1302,7 +1365,7 @@ fn resolve_continuation_baseline(
                     )
                 })?;
                 if let Some(hw) = timeline.high_water.clone() {
-                    return Ok(Some(hw));
+                    return Ok(Some((hw, timeline.reasoning_high_water)));
                 }
             }
         }
@@ -1323,7 +1386,7 @@ fn resolve_continuation_baseline(
                             )
                         })?;
                         if let Some(hw) = timeline.high_water.clone() {
-                            return Ok(Some(hw));
+                            return Ok(Some((hw, timeline.reasoning_high_water)));
                         }
                     }
                 }
@@ -1460,6 +1523,7 @@ fn parse_codex_file_with_index(
     // rate-limit bucket changes. Divergent snapshots are handled by preferring
     // exact `last_token_usage`, not by splitting the cumulative baseline.
     let mut total_high_water = None;
+    let mut total_reasoning_high_water: Option<u64> = None;
     // Rate-limit refreshes can re-emit unchanged token info under another
     // `limit_id`. Same-source repeats are identified by that source's latest
     // full snapshot; cross-source repeats must match the immediately preceding
@@ -1772,13 +1836,15 @@ fn parse_codex_file_with_index(
                             history_base_thread_id.as_deref(),
                             rollout_index,
                         ) {
-                            Ok(Some(baseline)) => {
+                            Ok(Some((baseline, reasoning_hw))) => {
                                 if total.input < baseline.input {
                                     // 续写页计数器重置（从 0 或较小值起算），以当前快照为首轮基线
                                     total_high_water = None;
+                                    total_reasoning_high_water = Some(0);
                                 } else {
                                     // 继承上一分段截止高水位基线
                                     total_high_water = Some(baseline);
+                                    total_reasoning_high_water = reasoning_hw;
                                 }
                             }
                             Ok(None) => {
@@ -1825,10 +1891,26 @@ fn parse_codex_file_with_index(
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned);
                 // 重复快照（限额刷新时重发的）不是一次请求，不参与计时
+                let cumulative_reasoning =
+                    signature.total.as_ref().and_then(|c| c.reasoning_output);
+                let last_reasoning_tokens = signature
+                    .last
+                    .as_ref()
+                    .and_then(|c| c.reasoning_output)
+                    .or_else(|| {
+                        let prev = total_reasoning_high_water.or((!is_continuation).then_some(0))?;
+                        Some(cumulative_reasoning?.saturating_sub(prev))
+                    })
+                    .unwrap_or(0);
+                if let Some(r) = cumulative_reasoning {
+                    total_reasoning_high_water =
+                        Some(total_reasoning_high_water.map_or(r, |hw| hw.max(r)));
+                }
                 let timing = nonzero_index.and_then(|_| {
                     timer.finish_request(
                         timestamp.as_deref().and_then(parse_timestamp_millis),
                         request_usage.as_ref(),
+                        last_reasoning_tokens,
                     )
                 });
 
@@ -2125,6 +2207,7 @@ fn load_parent_timeline(
     let mut max_timestamp: Option<DateTime<Utc>> = None;
     let mut has_token_without_timestamp = false;
     let mut high_water: Option<CumulativeTokens> = None;
+    let mut reasoning_high_water: Option<u64> = None;
     let mut complete_records = true;
 
     // 必须扫描完整父文件，不能在首个未来时间戳处 break：rollout 写入顺序
@@ -2195,6 +2278,9 @@ fn load_parent_timeline(
             has_token_without_timestamp = true;
             continue;
         };
+        if let Some(r) = signature.total.as_ref().and_then(|c| c.reasoning_output) {
+            reasoning_high_water = Some(reasoning_high_water.map_or(r, |hw| hw.max(r)));
+        }
         events.push(TimestampedTokenSignature {
             timestamp,
             signature,
@@ -2220,6 +2306,7 @@ fn load_parent_timeline(
         max_timestamp,
         has_token_without_timestamp,
         high_water,
+        reasoning_high_water,
         verified_snapshot: complete_records && stamp.is_some() && stamp == after_stamp,
     });
     cache_parent_timeline(parent_path, stamp, after_stamp, &timeline);
@@ -2278,6 +2365,7 @@ fn resolve_parent_signatures(
         max_timestamp: None,
         has_token_without_timestamp: false,
         high_water: None,
+        reasoning_high_water: None,
         verified_snapshot: true,
     };
     let mut segments: Vec<ParentSegment> = Vec::new();
@@ -2932,14 +3020,15 @@ fn sync_single_codex_file(
         .cursors
         .get(&file_path_str)
         .and_then(|c| c.last_byte_offset);
-    let legacy = last_offset > 0
-        && pass
-            .cursors
-            .get(&file_path_str)
-            .is_none_or(|cursor| cursor.parser_state.is_none());
+    let cursor_state = pass
+        .cursors
+        .get(&file_path_str)
+        .and_then(|cursor| cursor.parser_state.as_deref());
+    let needs_reprice = last_offset > 0 && cursor_state.is_none();
+    let needs_repair = last_offset > 0 && cursor_state != Some(reprice::VERSION);
     let unchanged =
         file_modified == last_modified && last_byte_offset == i64::try_from(file_size).ok();
-    if unchanged && (!legacy || !reprice::has_retained_usage(db, file_path)?) {
+    if unchanged && (!needs_repair || !reprice::has_retained_usage(db, file_path, needs_reprice)?) {
         return Ok(CodexFileSyncResult::default());
     }
 
@@ -3120,15 +3209,18 @@ fn sync_single_codex_file(
     }
 
     let mut result = CodexFileSyncResult::default();
-    if legacy {
-        reprice::repair(
-            db,
-            &parsed,
-            root_thread_id,
-            replay_prefix,
-            last_offset,
-            &mut pass.pricing,
-        )?;
+    if needs_repair {
+        if needs_reprice {
+            reprice::repair(
+                db,
+                &parsed,
+                root_thread_id,
+                replay_prefix,
+                last_offset,
+                &mut pass.pricing,
+            )?;
+        }
+        reprice::repair_timings(db, &parsed, root_thread_id, replay_prefix, last_offset)?;
         if unchanged {
             reprice::mark_checked(db, &file_path_str)?;
             return Ok(result);

@@ -1210,6 +1210,7 @@ fn test_transient_final_parent_stamp_failure_does_not_poison_cache() -> Result<(
         max_timestamp: None,
         has_token_without_timestamp: false,
         high_water: None,
+        reasoning_high_water: None,
         verified_snapshot: false,
     });
     cache_parent_timeline(&parent, Some(stamp), None, &incomplete);
@@ -5471,6 +5472,312 @@ fn test_first_token_is_the_earliest_model_output_item_start() -> Result<(), AppE
     Ok(())
 }
 
+fn raw_usage_with_reasoning(input: u64, output: u64, reasoning: u64) -> String {
+    format!(
+        r#"{{"input_tokens":{input},"cached_input_tokens":0,"output_tokens":{output},"reasoning_output_tokens":{reasoning},"total_tokens":{}}}"#,
+        input + output
+    )
+}
+
+fn raw_token_count_with_reasoning(
+    timestamp: &str,
+    total: (u64, u64, u64),
+    last: (u64, u64, u64),
+) -> String {
+    raw_line(
+        timestamp,
+        "event_msg",
+        &format!(
+            r#"{{"type":"token_count","info":{{"total_token_usage":{},"last_token_usage":{}}},"rate_limits":{{"limit_id":"codex"}}}}"#,
+            raw_usage_with_reasoning(total.0, total.1, total.2),
+            raw_usage_with_reasoning(last.0, last.1, last.2)
+        ),
+    )
+}
+
+fn raw_item_completed_span(
+    timestamp: &str,
+    item_type: &str,
+    started_at_ms: i64,
+    completed_at_ms: i64,
+) -> String {
+    raw_line(
+        timestamp,
+        "event_msg",
+        &format!(
+            r#"{{"type":"item_completed","thread_id":"t","turn_id":"u","item":{{"type":"{item_type}","id":"i1","content":[]}},"started_at_ms":{started_at_ms},"completed_at_ms":{completed_at_ms}}}"#
+        ),
+    )
+}
+
+#[test]
+fn test_first_token_drops_post_hoc_and_unlogged_reasoning() -> Result<(), AppError> {
+    // 2026-10-02T03:00:00Z 的毫秒时间戳
+    let base = 1_790_910_000_000;
+    let lines = vec![
+        raw_line(
+            "2026-10-02T03:00:00.000Z",
+            "turn_context",
+            r#"{"model":"gpt-6.3-astra"}"#,
+        ),
+        raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
+        // 1. 加密隐藏推理：Reasoning 仅 35ms 跨度 (<100ms) 却含 850 reasoning tokens -> 首字不可信
+        raw_item_completed_span(
+            "2026-10-02T03:00:19.735Z",
+            "Reasoning",
+            base + 19_700,
+            base + 19_735,
+        ),
+        raw_item("2026-10-02T03:00:19.740Z", REASONING),
+        raw_item_completed_span(
+            "2026-10-02T03:00:19.990Z",
+            "AgentMessage",
+            base + 19_760,
+            base + 19_990,
+        ),
+        raw_item("2026-10-02T03:00:19.995Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:20.000Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","usage":{}}}"#,
+                raw_usage_with_reasoning(100, 950, 850)
+            ),
+        ),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:20.001Z",
+            (100, 950, 850),
+            (100, 950, 850),
+        ),
+        // 2. 有 reasoning_output_tokens 但没有任何 Reasoning item_completed -> 首字不可信
+        raw_item_completed_span(
+            "2026-10-02T03:00:30.000Z",
+            "AgentMessage",
+            base + 28_000,
+            base + 30_000,
+        ),
+        raw_item("2026-10-02T03:00:30.010Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:30.050Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","usage":{}}}"#,
+                raw_usage_with_reasoning(200, 500, 200)
+            ),
+        ),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:30.051Z",
+            (300, 1450, 1050),
+            (200, 500, 200),
+        ),
+        // 3. AgentMessage 早于后续 Reasoning 项（earliest_reasoning_ms != first_output_ms）-> 首字不可信
+        raw_item_completed_span(
+            "2026-10-02T03:00:40.000Z",
+            "AgentMessage",
+            base + 38_000,
+            base + 40_000,
+        ),
+        raw_item_completed_span(
+            "2026-10-02T03:00:49.000Z",
+            "Reasoning",
+            base + 47_000,
+            base + 49_000,
+        ),
+        raw_item("2026-10-02T03:00:49.020Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:49.030Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","usage":{}}}"#,
+                raw_usage_with_reasoning(300, 600, 200)
+            ),
+        ),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:49.031Z",
+            (600, 2050, 1250),
+            (300, 600, 200),
+        ),
+        // 4. 首个 Reasoning 项仅 5ms，后续 Reasoning 项 200ms 不能掩盖补发 -> 首字不可信
+        raw_item_completed_span(
+            "2026-10-02T03:00:50.005Z",
+            "Reasoning",
+            base + 50_000,
+            base + 50_005,
+        ),
+        raw_item_completed_span(
+            "2026-10-02T03:00:50.250Z",
+            "Reasoning",
+            base + 50_050,
+            base + 50_250,
+        ),
+        raw_item("2026-10-02T03:00:50.260Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:50.270Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","usage":{}}}"#,
+                raw_usage_with_reasoning(350, 900, 850)
+            ),
+        ),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:50.271Z",
+            (950, 2950, 2100),
+            (350, 900, 850),
+        ),
+        // 5. 正常流式推理：Reasoning 最早且跨度 2000ms (>=100ms)、200 reasoning tokens -> 保留首字
+        raw_item_completed_span(
+            "2026-10-02T03:00:54.000Z",
+            "Reasoning",
+            base + 52_000,
+            base + 54_000,
+        ),
+        raw_item("2026-10-02T03:00:54.010Z", REASONING),
+        raw_item_completed_span(
+            "2026-10-02T03:00:58.000Z",
+            "AgentMessage",
+            base + 54_050,
+            base + 58_000,
+        ),
+        raw_item("2026-10-02T03:00:58.010Z", ASSISTANT_MESSAGE),
+        raw_line(
+            "2026-10-02T03:00:58.031Z",
+            "token_usage_record",
+            &format!(
+                r#"{{"turn_id":"t1","usage":{}}}"#,
+                raw_usage_with_reasoning(400, 600, 200)
+            ),
+        ),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:58.032Z",
+            (1350, 3550, 2300),
+            (400, 600, 200),
+        ),
+    ];
+
+    assert_eq!(
+        parsed_latencies(&lines),
+        vec![
+            Some(19_000),
+            Some(10_049),
+            Some(18_979),
+            Some(1_239),
+            Some(7_760)
+        ]
+    );
+    assert_eq!(
+        parsed_first_tokens(&lines),
+        vec![None, None, None, None, Some(1_729)]
+    );
+
+    // 验证旧游标（codex-pricing-v1）会原地清理已入库的异常 first_token_ms，并保留有效行
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut contents = session_meta(PARENT_ID).to_string();
+    contents.push('\n');
+    contents.push_str(&(lines.join("\n") + "\n"));
+    fs::write(&file, contents).unwrap();
+
+    let db = Database::memory()?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute_batch(&format!(
+            "UPDATE session_log_sync SET parser_state = 'codex-pricing-v1';
+             UPDATE proxy_request_logs SET first_token_ms = 18770
+             WHERE request_id = '{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:1';
+             UPDATE proxy_request_logs SET first_token_ms = 7999
+             WHERE request_id = '{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:2';
+             UPDATE proxy_request_logs SET first_token_ms = 18749
+             WHERE request_id = '{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:3';
+             UPDATE proxy_request_logs SET first_token_ms = 969
+             WHERE request_id = '{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:4';"
+        ))?;
+    }
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    {
+        let conn = lock_conn!(db.conn);
+        let mut stmt =
+            conn.prepare("SELECT first_token_ms FROM proxy_request_logs ORDER BY request_id")?;
+        let stored: Vec<Option<i64>> = stmt
+            .query_map([], |row| row.get(0))?
+            .map(|row| row.unwrap())
+            .collect();
+        assert_eq!(stored, vec![None, None, None, None, Some(1_729)]);
+        let state: String =
+            conn.query_row("SELECT parser_state FROM session_log_sync", [], |row| {
+                row.get(0)
+            })?;
+        assert_eq!(state, reprice::VERSION);
+    }
+    assert_unchanged_codex_file_is_skipped(&db, &file)
+}
+
+#[test]
+fn test_continuation_page_inherits_reasoning_high_water_for_first_token() -> Result<(), AppError> {
+    let dir = tempdir().unwrap();
+    let page1 = dir
+        .path()
+        .join(format!("rollout-2026-10-02T03-00-00-{PARENT_ID}.jsonl"));
+    let page2_id = "00000000-0000-4000-8000-000000000099";
+    let page2 = dir.path().join(format!(
+        "rollout-2026-10-02T03-01-00-{PARENT_ID}_{page2_id}.jsonl"
+    ));
+    let base = 1_790_910_000_000;
+
+    let page1_lines = [
+        session_meta(PARENT_ID).to_string(),
+        raw_token_count_with_reasoning(
+            "2026-10-02T03:00:10.000Z",
+            (1_000, 1_200, 1_000),
+            (1_000, 1_200, 1_000),
+        ),
+    ];
+    fs::write(&page1, page1_lines.join("\n") + "\n").unwrap();
+
+    // 续写页首条记录仅含 total_token_usage（累计推理 1000 -> 1850，增量 850），Reasoning 仅 5ms
+    let page2_meta = serde_json::json!({
+        "timestamp": "2026-10-02T03:01:00.000Z",
+        "type": "session_meta",
+        "payload": {
+            "id": PARENT_ID,
+            "history_mode": "paginated"
+        }
+    })
+    .to_string();
+    let page2_lines = [
+        page2_meta,
+        raw_item("2026-10-02T03:01:01.000Z", USER_MESSAGE),
+        raw_item_completed_span(
+            "2026-10-02T03:01:10.005Z",
+            "Reasoning",
+            base + 70_000,
+            base + 70_005,
+        ),
+        raw_item("2026-10-02T03:01:10.010Z", REASONING),
+        raw_line(
+            "2026-10-02T03:01:10.020Z",
+            "event_msg",
+            &format!(
+                r#"{{"type":"token_count","info":{{"total_token_usage":{}}},"rate_limits":{{"limit_id":"codex"}}}}"#,
+                raw_usage_with_reasoning(1_500, 2_100, 1_850)
+            ),
+        ),
+    ];
+    fs::write(&page2, page2_lines.join("\n") + "\n").unwrap();
+
+    let index = build_rollout_index(&[page1, page2.clone()]);
+    let parsed = parse_codex_file_with_index(&page2, Some(page2_id.to_string()), Some(&index))?;
+    let timing = parsed
+        .token_events
+        .iter()
+        .find(|e| e.event_index.is_some())
+        .and_then(|e| e.timing)
+        .expect("timing exists");
+    assert_eq!(timing.latency_ms, 9_020);
+    assert_eq!(timing.first_token_ms, None);
+    Ok(())
+}
+
 #[test]
 fn test_latency_without_usage_record_stops_before_tool_execution() {
     let lines = vec![
@@ -5666,6 +5973,7 @@ fn test_prune_codex_replay_caches_drops_deleted_and_oversized_entries() {
                             max_timestamp: None,
                             has_token_without_timestamp: false,
                             high_water: None,
+                            reasoning_high_water: None,
                             verified_snapshot: false,
                         }),
                     },

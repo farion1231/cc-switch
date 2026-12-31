@@ -3,35 +3,88 @@
 
 use super::*;
 
-pub(super) const VERSION: &str = "codex-pricing-v1";
+pub(super) const VERSION: &str = "codex-timing-v2";
 
 pub(super) fn mark_checked(db: &Database, path: &str) -> Result<(), AppError> {
-    lock_conn!(db.conn).prepare_cached(
-        "UPDATE session_log_sync SET parser_state = ?1 WHERE file_path = ?2 AND parser_state IS NULL",
-    )?.execute([VERSION, path])?;
+    lock_conn!(db.conn)
+        .prepare_cached(
+            "UPDATE session_log_sync SET parser_state = ?1
+             WHERE file_path = ?2 AND (parser_state IS NULL OR parser_state <> ?1)",
+        )?
+        .execute([VERSION, path])?;
     Ok(())
 }
 
 // The Codex request ID prefix selects one rollout. An app_type or model index
 // scan here would revisit the entire retained history for every old file.
-pub(super) fn has_retained_usage(db: &Database, path: &Path) -> Result<bool, AppError> {
+pub(super) fn has_retained_usage(
+    db: &Database,
+    path: &Path,
+    needs_reprice: bool,
+) -> Result<bool, AppError> {
     let Some(id) = thread_id_from_filename(path) else {
         return Ok(false);
     };
-    let found: bool = lock_conn!(db.conn)
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM proxy_request_logs
-             WHERE request_id GLOB ?1 AND data_source = 'codex_session'
-               AND lower(model) GLOB 'gpt-6*')",
-        )?
-        .query_row(
-            [format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{id}:*")],
-            |row| row.get(0),
-        )?;
+    let sql = if needs_reprice {
+        "SELECT EXISTS(SELECT 1 FROM proxy_request_logs
+         WHERE request_id GLOB ?1 AND data_source = 'codex_session'
+           AND (lower(model) GLOB 'gpt-6*' OR first_token_ms IS NOT NULL))"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM proxy_request_logs
+         WHERE request_id GLOB ?1 AND data_source = 'codex_session'
+           AND first_token_ms IS NOT NULL)"
+    };
+    let found: bool = lock_conn!(db.conn).prepare_cached(sql)?.query_row(
+        [format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{id}:*")],
+        |row| row.get(0),
+    )?;
     if !found {
         mark_checked(db, &path.to_string_lossy())?;
     }
     Ok(found)
+}
+
+pub(super) fn repair_timings(
+    db: &Database,
+    parsed: &ParsedCodexFile,
+    id: &str,
+    replay_prefix: usize,
+    offset: i64,
+) -> Result<(), AppError> {
+    let request_ids: Vec<String> = parsed
+        .token_events
+        .iter()
+        .skip(replay_prefix)
+        .filter_map(|event| {
+            if event.line_offset > offset {
+                return None;
+            }
+            let index = event.event_index?;
+            if event.timing.and_then(|t| t.first_token_ms).is_some() {
+                return None;
+            }
+            Some(format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{id}:{index}"))
+        })
+        .collect();
+    let mut updated = 0usize;
+    for batch in request_ids.chunks(CODEX_INSERT_BATCH_SIZE) {
+        let conn = lock_conn!(db.conn);
+        let tx = conn.unchecked_transaction()?;
+        for request_id in batch {
+            updated += tx
+                .prepare_cached(
+                    "UPDATE proxy_request_logs SET first_token_ms = NULL
+                     WHERE request_id = ?1 AND data_source = 'codex_session'
+                       AND first_token_ms IS NOT NULL",
+                )?
+                .execute([request_id])?;
+        }
+        tx.commit()?;
+    }
+    if updated > 0 {
+        crate::usage_events::notify_log_recorded();
+    }
+    Ok(())
 }
 
 pub(super) fn repair(
