@@ -504,8 +504,33 @@ impl SkillService {
             .ok()
             .and_then(|source| Self::doc_path_for_source(&canonical_temp, &source));
 
-        // Downloads do not mutate local state, so acquire only now and hold the
-        // guard through the SSOT replacement, DB metadata update, and app sync.
+        // 旧目录的 `.gitignore` 决定哪些本地文件要带入新版副本。同步递归遍历和
+        // 复制放到阻塞线程池，避免占用 Tokio worker；此时只写私有的 `source`
+        // 临时副本，尚未触碰 SSOT，所以不需要持有全局写锁。
+        let source_for_preserve = source.clone();
+        let old_dir_for_preserve = ssot_dir.join(&skill.directory);
+        let (new_hash, preserved) = tokio::task::spawn_blocking(move || {
+            // 更新检测以纯净的上游内容为基线：哈希必须在补入本地忽略文件之前
+            // 计算，否则本地文件会污染 content_hash，导致反复误报有更新。
+            let upstream_hash = Self::compute_dir_hash(&source_for_preserve).ok();
+            let preserved =
+                Self::preserve_gitignored_files(&old_dir_for_preserve, &source_for_preserve)?;
+            Ok::<_, anyhow::Error>((upstream_hash, preserved))
+        })
+        .await
+        .context("保留 Skill 本地忽略文件的后台任务失败")??;
+        if !preserved.is_empty() {
+            log::info!(
+                "更新 Skill {} 时保留 {} 个被 .gitignore 忽略的本地文件: {}",
+                skill.directory,
+                preserved.len(),
+                preserved.join(", ")
+            );
+        }
+
+        // Downloads and local-file staging do not mutate the SSOT, so acquire only
+        // now and hold the guard through SSOT replacement, DB metadata update, and
+        // app sync.
         let _state_guard = skill_state_write_guard();
 
         // 下载和扫描期间用户可能已经卸载了该 Skill。必须在任何备份、删除或
@@ -584,7 +609,6 @@ impl SkillService {
         } else {
             &dest
         };
-        let new_hash = Self::compute_dir_hash(metadata_source).ok();
         let skill_md = metadata_source.join("SKILL.md");
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 

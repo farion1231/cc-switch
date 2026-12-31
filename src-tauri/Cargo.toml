@@ -73,6 +73,8 @@ webpki-roots = "0.26"
 rustls-native-certs = "0.8"
 regex = "1.10"
 aho-corasick = "1.1"
+# Skill 更新时按 .gitignore 语义保留本地忽略文件
+ignore = "0.4"
 rquickjs = { version = "0.8", features = ["array-buffer", "classes"] }
 thiserror = "2.0"
 anyhow = "1.0"
