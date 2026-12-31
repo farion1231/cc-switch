@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import {
@@ -21,6 +21,7 @@ import { toast } from "@/lib/toast";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const saveUsagePoster = vi.hoisted(() => vi.fn());
+const getUsageFirstDate = vi.hoisted(() => vi.fn());
 const renderPoster = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/toast", () => ({
@@ -28,7 +29,10 @@ vi.mock("@/lib/toast", () => ({
 }));
 vi.mock("@/lib/api/usage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/usage")>();
-  return { ...actual, usageApi: { ...actual.usageApi, saveUsagePoster } };
+  return {
+    ...actual,
+    usageApi: { ...actual.usageApi, saveUsagePoster, getUsageFirstDate },
+  };
 });
 // jsdom 没有 Canvas：只替换绘制，内容仍由面板生成
 vi.mock(
@@ -55,7 +59,7 @@ const day = (date: string, tokens: number) => ({
   totalCacheReadTokens: 0,
 });
 
-/** 2026-05-20 当天看的报告：3 月极少、5 月最多，6 月以后还没到 */
+/** 2026-05-20 当天看的报告，2 月 3 日才有第一条记录 */
 const report = buildAnnualReportData({
   year: 2026,
   nowMs: new Date(2026, 4, 20, 12).getTime(),
@@ -131,6 +135,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   renderPoster.mockResolvedValue(png);
+  getUsageFirstDate.mockResolvedValue("2026-02-03");
 });
 
 afterEach(() => {
@@ -231,12 +236,11 @@ describe("poster panel", () => {
 });
 
 describe("poster content", () => {
-  it("shows the year's figures and leaves months to come blank", async () => {
+  it("shows the year's figures and only the badges that are lit", async () => {
     renderPanel();
     const image = await screen.findByRole("img");
-    const { content, badgeIcons } = renderPoster.mock.lastCall![0];
+    const { content } = renderPoster.mock.lastCall![0];
     expect(content.period).toBe("01.01 – 05.20");
-    expect(content.peakDateKey).toBe("2026-05-18");
     expect(
       content.stats
         .slice(0, 3)
@@ -246,25 +250,31 @@ describe("poster content", () => {
       ["3", "天"],
       ["92.8", "%"],
     ]);
-    expect(
-      content.bars.map((bar: { valueText: string }) => bar.valueText),
-    ).toEqual([
-      "0.0",
-      "40.0",
-      "<0.1",
-      "0.0",
-      "60.0",
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
+    expect(content.seals).toEqual([
+      { text: "焰", tier: "prismatic" },
+      { text: "炼", tier: "gold" },
+      { text: "鲸", tier: "gold" },
     ]);
-    expect(content.badges).toHaveLength(6);
-    expect(badgeIcons).toHaveLength(6);
     expect(image).toHaveAccessibleName(expect.stringContaining("149 亿"));
+    expect(image).toHaveAccessibleName(expect.stringMatching(/徽章：.+。$/));
+  });
+
+  it("marks the days before the first use only for someone new", async () => {
+    getUsageFirstDate.mockResolvedValue("2026-02-03");
+    renderPanel();
+    await waitFor(() =>
+      expect(renderPoster.mock.lastCall?.[0].content.startedOn).toBe(
+        "2026-02-03",
+      ),
+    );
+    cleanup();
+
+    // 去年就在用的人，年初空着只是没用
+    getUsageFirstDate.mockResolvedValue("2025-08-01");
+    renderPanel();
+    await waitFor(() =>
+      expect(renderPoster.mock.lastCall?.[0].content.startedOn).toBeNull(),
+    );
   });
 
   it("never contains the cost or a provider name", async () => {
@@ -294,69 +304,43 @@ describe("poster content", () => {
 
 describe("poster palettes", () => {
   const css = readFileSync(
-    path.resolve(__dirname, "../../src/index.css"),
+    path.resolve(
+      __dirname,
+      "../../src/components/usage/annual-report/annualReport.css",
+    ),
     "utf8",
-  );
-  /** 深色只写了与浅色不同的变量，取不到时沿用浅色 */
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
   const tokensOf = (selector: string) =>
-    [...css.matchAll(/^ {2}(\S+) \{([^}]*)\}/gm)]
+    [...css.matchAll(/^([^\s{][^{]*) \{([^}]*)\}/gm)]
       .filter(([, name]) => name === selector)
       .flatMap(([, , body]) => [...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)])
       .map(([, name, value]) => [name, value] as const);
+  const light = tokensOf(".annual-report");
   const themes = {
-    light: new Map(tokensOf(":root")),
-    dark: new Map([...tokensOf(":root"), ...tokensOf(".dark")]),
+    light: new Map(light),
+    // 深色只写了与浅色不同的变量
+    dark: new Map([...light, ...tokensOf(".dark .annual-report")]),
   };
-  const rgb = (hex: string) =>
-    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-  function resolve(tokens: Map<string, string>, name: string): number[] {
+  function resolve(tokens: Map<string, string>, name: string): string {
     const value = tokens.get(name) ?? "";
-    const mix = /var\((--[\w-]+)\) (\d+)%, transparent/.exec(value);
-    if (mix) {
-      const base = resolve(tokens, "--bg-app");
-      const ratio = Number(mix[2]) / 100;
-      return resolve(tokens, mix[1]).map(
-        (channel, i) => channel * ratio + base[i] * (1 - ratio),
-      );
-    }
     const reference = /^var\((--[\w-]+)\)$/.exec(value);
-    return reference ? resolve(tokens, reference[1]) : rgb(value);
+    return reference ? resolve(tokens, reference[1]) : value;
   }
 
   it.each(["light", "dark"] as const)(
-    "matches the %s tokens in index.css",
+    "matches the %s colors of the report",
     (theme) => {
-      const palette = POSTER_PALETTES[theme];
-      const pairs: [string, string][] = [
-        [palette.background, "--bg-app"],
-        [palette.text1, "--text-1"],
-        [palette.text2, "--text-2"],
-        [palette.text3, "--text-3"],
-        [palette.year, theme === "light" ? "--action-hover" : "--action-text"],
-        [palette.line, "--border-strong"],
-        [palette.grid, "--chart-grid"],
-        [palette.bar, "--chart-usage"],
-        [palette.heat[0], "--bg-subtle"],
-        [palette.heat[1], "--heat-1"],
-        [palette.heat[2], "--heat-2"],
-        [palette.heat[3], "--heat-3"],
-        [palette.heat[4], "--heat-4"],
-        [palette.pipOff, "--bg-selected"],
-        [palette.accent, "--action-bg"],
-        [palette.inverse, "--inverse-bg"],
-        [palette.onInverse, "--inverse-fg"],
-      ];
-      for (const [color, token] of pairs) {
-        const expected = resolve(themes[theme], token);
-        rgb(color).forEach((channel, i) =>
-          // 半透明档位折算成实色时允许 1 的取整差
-          expect(
-            Math.abs(channel - expected[i]),
-            `${token} ${color}`,
-          ).toBeLessThanOrEqual(1),
-        );
-      }
+      const { paper, ink, red, blue, yellow, onYellow } =
+        POSTER_PALETTES[theme];
+      const color = (name: string) => resolve(themes[theme], name);
+      expect({ paper, ink, red, blue, yellow, onYellow }).toEqual({
+        paper: color("--ar-paper"),
+        ink: color("--ar-ink"),
+        red: color("--ar-red"),
+        blue: color("--ar-blue"),
+        yellow: color("--ar-yellow"),
+        onYellow: color("--ar-black"),
+      });
     },
   );
 });

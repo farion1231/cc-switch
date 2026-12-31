@@ -1,8 +1,4 @@
-import type {
-  AnnualBadge,
-  AnnualHeatLevel,
-  AnnualHeatmap,
-} from "./annualReportTypes";
+import type { AnnualBadgeTier, AnnualDayCell } from "./annualReportTypes";
 
 export const POSTER_WIDTH = 1080;
 export const POSTER_HEIGHT = 1350;
@@ -10,71 +6,40 @@ export const POSTER_HEIGHT = 1350;
 export type AnnualPosterTheme = "light" | "dark";
 
 interface PosterPalette {
-  background: string;
-  text1: string;
-  text2: string;
-  text3: string;
-  year: string;
-  line: string;
-  grid: string;
-  bar: string;
-  /** 0–4 档；半透明的档位已按底色算成实色 */
-  heat: Record<AnnualHeatLevel, string>;
-  pipOff: string;
-  accent: string;
-  onAccent: string;
-  inverse: string;
-  onInverse: string;
+  paper: string;
+  ink: string;
+  red: string;
+  blue: string;
+  yellow: string;
+  /** 铜章的底色 */
+  bronze: string;
+  /** 金章上的字 */
+  onYellow: string;
+  /** 两色重叠处怎么混 */
+  overlap: "multiply" | "screen";
 }
 
-/**
- * 取值照抄 src/index.css 的令牌：海报的深浅色可以和界面不同，浅色值在深色界面里读不到。
- * tests/components/AnnualPoster.test.tsx 会核对两边一致。
- */
+/** 与 annualReport.css 的 --ar-* 同值：海报的深浅色可以和界面不同，不能从页面上读 */
 export const POSTER_PALETTES: Record<AnnualPosterTheme, PosterPalette> = {
   light: {
-    background: "#ffffff", // --bg-app
-    text1: "#18181b", // --text-1
-    text2: "#52525b", // --text-2
-    text3: "#65656e", // --text-3
-    year: "#ea620a", // --action-hover
-    line: "#cfcfd6", // --border-strong
-    grid: "#ececf0", // --chart-grid
-    bar: "#0891b2", // --chart-usage
-    heat: {
-      0: "#efeff2", // --bg-subtle
-      1: "#b0dce6", // --heat-1
-      2: "#66bbcf", // --heat-2
-      3: "#0891b2", // --heat-3
-      4: "#0e7490", // --heat-4
-    },
-    pipOff: "#e4e4ea", // --bg-selected
-    accent: "#f97316", // --action-bg
-    onAccent: "#18181b",
-    inverse: "#18181b", // --inverse-bg
-    onInverse: "#ffffff", // --inverse-fg
+    paper: "#eeebe3",
+    ink: "#17140f",
+    red: "#e8412f",
+    blue: "#2438b8",
+    yellow: "#f4c23c",
+    bronze: "#ecbbb1",
+    onYellow: "#17140f",
+    overlap: "multiply",
   },
   dark: {
-    background: "#1c1c1e",
-    text1: "#e4e4e7",
-    text2: "#ababb3",
-    text3: "#9a9aa2",
-    year: "#fb923c", // --action-text
-    line: "#4a4a52",
-    grid: "#2c2c31",
-    bar: "#38bdf8",
-    heat: {
-      0: "#26262a",
-      1: "#244c5f",
-      2: "#2a6c8b",
-      3: "#3195c2",
-      4: "#38bdf8",
-    },
-    pipOff: "#313136",
-    accent: "#ea580c",
-    onAccent: "#18181b",
-    inverse: "#f4f4f5",
-    onInverse: "#18181b",
+    paper: "#14120e",
+    ink: "#eeebe3",
+    red: "#ff5a45",
+    blue: "#6f86ff",
+    yellow: "#f4c23c",
+    bronze: "#56261d",
+    onYellow: "#14120e",
+    overlap: "screen",
   },
 };
 
@@ -83,24 +48,19 @@ export interface AnnualPosterContent {
   title: string;
   period: string;
   year: string;
-  heatmap: AnnualHeatmap;
-  /** 圈出的那天（YYYY-MM-DD） */
-  peakDateKey: string | null;
-  peakLabel: string;
-  /** 周一到周日 */
-  weekdays: string[];
   /** 1 月到 12 月 */
   months: string[];
-  legendLess: string;
-  legendMore: string;
-  monthlyTitle: string;
-  /** 12 根柱子；share 是 0..1 */
-  bars: { share: number; valueText: string }[];
-  /** 从 0 起，最后一个是图的上沿 */
-  ticks: { share: number; label: string }[];
+  /** 全年每天一项 */
+  days: Pick<
+    AnnualDayCell,
+    "dateKey" | "monthIndex" | "tokens" | "nightTokens" | "future"
+  >[];
+  /** 第一次使用的日期（YYYY-MM-DD），之前的日子画空心点；以前年份就在用时为 null */
+  startedOn: string | null;
   /** 固定 4 项 */
   stats: { number: string; unit: string; label: string }[];
-  badges: Pick<AnnualBadge, "tier" | "tierIndex">[];
+  /** 点亮的徽章，最多 6 枚 */
+  seals: { text: string; tier: Exclude<AnnualBadgeTier, "locked"> }[];
   /** 一句一行 */
   persona: string[];
   footerLeft: string;
@@ -113,10 +73,13 @@ export interface RenderAnnualPosterResult {
   base64: string;
 }
 
-const FONT_STACK =
+const TEXT_FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, system-ui, sans-serif';
-const font = (weight: number, size: number) =>
-  `${weight} ${size}px ${FONT_STACK}`;
+/** 大数字，与 --ar-display 相同 */
+const DISPLAY_FONT =
+  '"Barlow Condensed", "Avenir Next Condensed", "Bahnschrift Condensed", "Arial Narrow", sans-serif';
+const MONO_FONT =
+  'ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace';
 
 const LEFT = 72;
 const RIGHT = POSTER_WIDTH - 72;
@@ -142,12 +105,18 @@ function roundRect(
   ctx.closePath();
 }
 
-function hLine(ctx: Ctx, x: number, y: number, w: number, color: string) {
+function rule(ctx: Ctx, x: number, y: number, w: number, color: string) {
   ctx.fillStyle = color;
-  ctx.fillRect(x, y, w, 1);
+  ctx.fillRect(x, y, w, 2);
+}
+
+function addCircle(path: Ctx | Path2D, x: number, y: number, r: number) {
+  path.moveTo(x + r, y);
+  path.arc(x, y, r, 0, Math.PI * 2);
 }
 
 interface TextStyle {
+  family?: string;
   weight?: number;
   size: number;
   /** 放不下时先缩到这个字号，还放不下才截断；默认不缩 */
@@ -178,12 +147,17 @@ function drawText(
   y: number,
   style: TextStyle,
 ): number {
-  const { weight = 400, minSize = style.size, maxWidth = Infinity } = style;
+  const {
+    family = TEXT_FONT,
+    weight = 400,
+    minSize = style.size,
+    maxWidth = Infinity,
+  } = style;
   let size = style.size;
-  ctx.font = font(weight, size);
+  ctx.font = `${weight} ${size}px ${family}`;
   while (size > minSize && ctx.measureText(text).width > maxWidth) {
     size -= 1;
-    ctx.font = font(weight, size);
+    ctx.font = `${weight} ${size}px ${family}`;
   }
   const shown = truncate(ctx, text, maxWidth);
   ctx.fillStyle = style.color;
@@ -194,23 +168,26 @@ function drawText(
 }
 
 /**
- * 年份大字：各系统字体宽窄不同，按墨迹缩到版心宽、固定高度以内，左边贴齐版心。
+ * 年份大字：各系统字体宽窄不同，按墨迹缩到固定的宽高以内，左边贴齐版心。
  * 墨迹从像素量：WebKit 的 actualBoundingBoxLeft 不含字形左侧的留白。
+ * 返回墨迹右边的位置。
  */
-function drawYear(ctx: Ctx, year: string, color: string) {
-  const top = 130;
-  const bottom = 404;
+function drawYear(ctx: Ctx, year: string, color: string): number {
+  const top = 152;
+  const bottom = 391;
+  // 再宽，右边的圆会碰到右上角的日期
+  const maxWidth = 640;
   const probe = 300;
   const digits = Array.from(year);
 
   const drawDigits = (target: Ctx) => {
     target.textAlign = "left";
     target.textBaseline = "alphabetic";
-    target.font = font(800, probe);
+    target.font = `700 ${probe}px ${DISPLAY_FONT}`;
     let x = 0;
     for (const digit of digits) {
       target.fillText(digit, x, 0);
-      x += target.measureText(digit).width - probe * 0.045;
+      x += target.measureText(digit).width - probe * 0.01;
     }
   };
 
@@ -219,7 +196,7 @@ function drawYear(ctx: Ctx, year: string, color: string) {
   canvas.width = digits.length * probe + pad * 2;
   canvas.height = probe + pad * 2;
   const scratch = canvas.getContext("2d");
-  if (!scratch) return;
+  if (!scratch) return LEFT;
   scratch.translate(pad, pad + probe);
   drawDigits(scratch);
   const { data } = scratch.getImageData(0, 0, canvas.width, canvas.height);
@@ -233,11 +210,11 @@ function drawYear(ctx: Ctx, year: string, color: string) {
       ink.bottom = Math.max(ink.bottom, y + 1);
     }
   }
-  if (ink.right === 0) return;
+  if (ink.right === 0) return LEFT;
 
   const inkHeight = ink.bottom - ink.top;
   const scale = Math.min(
-    WIDTH / (ink.right - ink.left),
+    maxWidth / (ink.right - ink.left),
     (bottom - top) / inkHeight,
   );
   ctx.save();
@@ -250,169 +227,84 @@ function drawYear(ctx: Ctx, year: string, color: string) {
   ctx.fillStyle = color;
   drawDigits(ctx);
   ctx.restore();
+  return LEFT + (ink.right - ink.left) * scale;
 }
 
-function drawHeatmap(ctx: Ctx, content: AnnualPosterContent, p: PosterPalette) {
-  const { heatmap, peakDateKey } = content;
-  const gridLeft = 109;
-  const gridTop = 484;
-  const gap = 3;
-  // 54 列的年份（闰年且 1 月 1 日是周日）格子略小
-  const cell = Math.min(
-    14,
-    (RIGHT - gridLeft - gap * (heatmap.weekCount - 1)) / heatmap.weekCount,
-  );
-  const pitch = cell + gap;
-
-  heatmap.monthStarts.forEach(({ monthIndex, weekIndex }) =>
-    drawText(
-      ctx,
-      content.months[monthIndex],
-      gridLeft + weekIndex * pitch,
-      472,
-      { weight: 500, size: 13, color: p.text3, maxWidth: pitch * 4 - gap },
-    ),
-  );
-  // 一、三、五、日四行标星期
-  [0, 2, 4, 6].forEach((row) =>
-    drawText(
-      ctx,
-      content.weekdays[row],
-      LEFT,
-      gridTop + row * pitch + cell / 2 + 0.5,
-      {
-        weight: 500,
-        size: 13,
-        minSize: 10,
-        color: p.text3,
-        maxWidth: gridLeft - LEFT - 4,
-      },
-    ),
-  );
-
-  let peakColor = p.heat[4];
-  for (const day of heatmap.days) {
-    const x = gridLeft + day.weekIndex * pitch;
-    const y = gridTop + day.weekdayIndex * pitch;
-    roundRect(ctx, x, y, cell, cell, 3);
-    ctx.fillStyle = p.heat[day.level];
+/** 蓝圆压住年份最后一位，黄圆压住蓝圆 */
+function drawYearCircles(ctx: Ctx, yearRight: number, p: PosterPalette) {
+  ctx.save();
+  ctx.globalCompositeOperation = p.overlap;
+  for (const [x, y, r, color] of [
+    [yearRight + 55, 204, 115, p.blue],
+    [yearRight + 166, 313, 60, p.yellow],
+  ] as const) {
+    ctx.beginPath();
+    addCircle(ctx, x, y, r);
+    ctx.fillStyle = color;
     ctx.fill();
-    if (day.dateKey === peakDateKey) {
-      peakColor = p.heat[day.level];
-      drawPeakRing(ctx, x, y, cell, p.year);
-    }
   }
-
-  const legendY = 622;
-  const swatch = 11;
-  if (peakDateKey) {
-    const y = legendY - swatch / 2;
-    roundRect(ctx, gridLeft, y, swatch, swatch, 2);
-    ctx.fillStyle = peakColor;
-    ctx.fill();
-    drawPeakRing(ctx, gridLeft, y, swatch, p.year);
-    drawText(ctx, content.peakLabel, gridLeft + swatch + 8, legendY, {
-      weight: 500,
-      size: 14,
-      color: p.text2,
-      maxWidth: 480,
-    });
-  }
-  const legendText = { weight: 500, size: 14, color: p.text3 } as const;
-  let x =
-    RIGHT -
-    drawText(ctx, content.legendMore, RIGHT, legendY, {
-      ...legendText,
-      align: "right",
-    });
-  ([4, 3, 2, 1, 0] as const).forEach((level) => {
-    x -= swatch + 6;
-    roundRect(ctx, x, legendY - swatch / 2, swatch, swatch, 2);
-    ctx.fillStyle = p.heat[level];
-    ctx.fill();
-  });
-  drawText(ctx, content.legendLess, x - 6, legendY, {
-    ...legendText,
-    align: "right",
-  });
+  ctx.restore();
 }
 
-function drawPeakRing(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  size: number,
-  color: string,
-) {
-  roundRect(ctx, x - 2, y - 2, size + 4, size + 4, 5);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-function drawMonthlyChart(
+/** 一行一个月、一格一天：红圆越大用量越多，叠上的蓝圆是 0–5 点的部分 */
+function drawCalendar(
   ctx: Ctx,
   content: AnnualPosterContent,
   p: PosterPalette,
 ) {
-  const plotLeft = 116;
-  const base = 844;
-  const height = 120;
-  const top = content.ticks[content.ticks.length - 1].share;
-  const heightOf = (share: number) => (share / top) * height;
+  const top = 465;
+  const rowHeight = 34;
+  const columnWidth = 28;
+  const firstColumn = 146;
+  content.months.forEach((month, i) =>
+    drawText(ctx, month, LEFT, top + i * rowHeight, {
+      family: MONO_FONT,
+      size: 17,
+      minSize: 12,
+      color: p.ink,
+      maxWidth: 54,
+    }),
+  );
 
-  // 柱顶数字高出图的上沿时，标题上移让开
-  const tallest = Math.max(0, ...content.bars.map((bar) => bar.share));
-  const overflow = Math.max(0, heightOf(tallest) + 19 - height);
-  drawText(ctx, content.monthlyTitle, LEFT, 700 - overflow, {
-    weight: 600,
-    size: 16,
-    color: p.text2,
-    maxWidth: WIDTH,
-  });
-
-  content.ticks.forEach((tick, i) => {
-    const y = base - heightOf(tick.share);
-    hLine(ctx, plotLeft, y, RIGHT - plotLeft, i === 0 ? p.line : p.grid);
-    drawText(ctx, tick.label, plotLeft - 10, y, {
-      size: 14,
-      minSize: 11,
-      color: p.text3,
-      align: "right",
-      maxWidth: plotLeft - 10 - LEFT,
-    });
-  });
-
-  const slot = (RIGHT - plotLeft) / content.bars.length;
-  content.bars.forEach((bar, i) => {
-    const center = plotLeft + slot * (i + 0.5);
-    const barHeight = bar.share > 0 ? Math.max(2, heightOf(bar.share)) : 0;
-    if (barHeight > 0) {
-      // 只圆上面两个角：下半截画在基线以下再裁掉
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(center - 18, base - barHeight, 36, barHeight);
-      ctx.clip();
-      roundRect(ctx, center - 18, base - barHeight, 36, barHeight + 6, 3);
-      ctx.fillStyle = p.bar;
-      ctx.fill();
-      ctx.restore();
+  const used = new Path2D();
+  const night = new Path2D();
+  const idle = new Path2D();
+  const notStarted = new Path2D();
+  const peak = Math.max(1, ...content.days.map((day) => day.tokens));
+  for (const day of content.days) {
+    if (day.future) continue;
+    const x = firstColumn + (Number(day.dateKey.slice(8)) - 1) * columnWidth;
+    const y = top + day.monthIndex * rowHeight;
+    if (content.startedOn && day.dateKey < content.startedOn) {
+      addCircle(notStarted, x, y, 4.5);
+      continue;
     }
-    drawText(ctx, bar.valueText, center, base - barHeight - 5, {
-      size: 14,
-      color: p.text2,
-      align: "center",
-      baseline: "alphabetic",
-      maxWidth: slot - 4,
-    });
-    drawText(ctx, content.months[i], center, 860, {
-      size: 14,
-      minSize: 11,
-      color: p.text3,
-      align: "center",
-      maxWidth: slot - 4,
-    });
-  });
+    if (day.tokens <= 0) {
+      addCircle(idle, x, y, 1.2);
+      continue;
+    }
+    // 面积对应用量；半径加一点底数，用得很少的日子也看得见
+    const nightShare = (day.nightTokens ?? 0) / peak;
+    const restShare = Math.max(0, day.tokens / peak - nightShare);
+    addCircle(used, x, y, 2 + 11 * Math.sqrt(restShare));
+    if (nightShare > 0.004) {
+      addCircle(night, x + 2.5, y + 2.5, 1.5 + 11 * Math.sqrt(nightShare));
+    }
+  }
+  ctx.save();
+  ctx.fillStyle = ctx.strokeStyle = p.ink;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.4;
+  ctx.fill(idle);
+  ctx.globalAlpha = 0.45;
+  ctx.stroke(notStarted);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = p.red;
+  ctx.fill(used);
+  ctx.globalCompositeOperation = p.overlap;
+  ctx.fillStyle = p.blue;
+  ctx.fill(night);
+  ctx.restore();
 }
 
 function drawStats(ctx: Ctx, content: AnnualPosterContent, p: PosterPalette) {
@@ -420,170 +312,87 @@ function drawStats(ctx: Ctx, content: AnnualPosterContent, p: PosterPalette) {
   const column = (WIDTH - gap * 3) / 4;
   content.stats.forEach((stat, i) => {
     const x = LEFT + i * (column + gap);
-    hLine(ctx, x, 926, column, p.line);
+    rule(ctx, x, 918, column, p.ink);
 
     const measure = (scale: number) => {
-      ctx.font = font(700, 68 * scale);
+      ctx.font = `700 ${76 * scale}px ${DISPLAY_FONT}`;
       const number = ctx.measureText(stat.number).width;
-      ctx.font = font(700, 24 * scale);
+      ctx.font = `700 ${24 * scale}px ${TEXT_FONT}`;
       const unit = stat.unit ? ctx.measureText(stat.unit).width + 6 * scale : 0;
       return number + unit;
     };
     const scale = Math.min(1, column / measure(1));
     const numberWidth = drawText(ctx, stat.number, x, 1000, {
+      family: DISPLAY_FONT,
       weight: 700,
-      size: 68 * scale,
-      color: p.text1,
+      size: 76 * scale,
+      color: p.ink,
       baseline: "alphabetic",
     });
     if (stat.unit) {
       drawText(ctx, stat.unit, x + numberWidth + 6 * scale, 1000, {
         weight: 700,
         size: 24 * scale,
-        color: p.text1,
+        color: p.ink,
         baseline: "alphabetic",
       });
     }
     drawText(ctx, stat.label, x, 1028, {
       size: 20,
       minSize: 15,
-      color: p.text2,
+      color: p.ink,
       maxWidth: column,
     });
   });
 }
 
-/** 把 lucide 图标的 SVG 子元素画到 24×24 的坐标系里 */
-function drawSvgIcon(ctx: Ctx, svg: SVGElement) {
-  for (const el of Array.from(svg.children)) {
-    const num = (name: string) => Number(el.getAttribute(name) ?? 0);
-    ctx.beginPath();
-    switch (el.tagName.toLowerCase()) {
-      case "path":
-        ctx.stroke(new Path2D(el.getAttribute("d") ?? ""));
-        continue;
-      case "circle":
-        ctx.arc(num("cx"), num("cy"), num("r"), 0, Math.PI * 2);
-        break;
-      case "ellipse":
-        ctx.ellipse(
-          num("cx"),
-          num("cy"),
-          num("rx"),
-          num("ry"),
-          0,
-          0,
-          Math.PI * 2,
-        );
-        break;
-      case "rect":
-        roundRect(
-          ctx,
-          num("x"),
-          num("y"),
-          num("width"),
-          num("height"),
-          num("rx"),
-        );
-        break;
-      case "line":
-        ctx.moveTo(num("x1"), num("y1"));
-        ctx.lineTo(num("x2"), num("y2"));
-        break;
-      case "polyline":
-      case "polygon": {
-        const values = (el.getAttribute("points") ?? "")
-          .trim()
-          .split(/[\s,]+/)
-          .map(Number);
-        for (let i = 0; i + 1 < values.length; i += 2) {
-          ctx.lineTo(values[i], values[i + 1]);
-        }
-        if (el.tagName.toLowerCase() === "polygon") ctx.closePath();
-        break;
-      }
-    }
-    ctx.stroke();
-  }
-}
+const SEAL_SIZE = 92;
+const SEAL_PITCH = SEAL_SIZE + 18;
 
-/** 档位除颜色外还有外形区别：虚线框、单线框、双线框、实心块、实心块加外环 */
-function drawBadges(
-  ctx: Ctx,
-  content: AnnualPosterContent,
-  icons: readonly (SVGElement | null)[],
-  p: PosterPalette,
-) {
-  const size = 76;
-  const radius = 21;
-  const top = 1101;
-  const outline = (x: number, inset: number, color: string, width = 1.5) => {
-    roundRect(
-      ctx,
-      x + inset,
-      top + inset,
-      size - inset * 2,
-      size - inset * 2,
-      radius - inset,
-    );
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke();
-  };
-  const block = (x: number, color: string) => {
-    roundRect(ctx, x, top, size, size, radius);
-    ctx.fillStyle = color;
-    ctx.fill();
-  };
-
-  content.badges.forEach((badge, i) => {
-    const x = LEFT + 5 + i * (size + 22);
-    let iconColor = p.text1;
-    switch (badge.tier) {
-      case "locked":
-        ctx.save();
-        ctx.setLineDash([4.5, 4]);
-        outline(x, 0.75, p.line);
-        ctx.restore();
-        iconColor = p.text3;
-        break;
-      case "bronze":
-        outline(x, 0.75, p.text2);
-        break;
-      case "silver":
-        outline(x, 0.75, p.text1);
-        outline(x, 5.25, p.text1);
+function drawSeals(ctx: Ctx, content: AnnualPosterContent, p: PosterPalette) {
+  const top = 1099;
+  const radius = 14;
+  content.seals.forEach(({ text, tier }, i) => {
+    const x = LEFT + i * SEAL_PITCH;
+    const block = (color: string, offset = 0) => {
+      roundRect(ctx, x + offset, top + offset, SEAL_SIZE, SEAL_SIZE, radius);
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+    let color = p.ink;
+    switch (tier) {
+      case "prismatic":
+        block(p.blue, 6);
+        block(p.red);
+        color = p.paper;
         break;
       case "gold":
-        block(x, p.inverse);
-        iconColor = p.onInverse;
+        block(p.yellow);
+        color = p.onYellow;
         break;
-      case "prismatic":
-        block(x, p.accent);
-        outline(x, -4, p.accent, 2);
-        iconColor = p.onAccent;
+      case "silver":
+        roundRect(
+          ctx,
+          x + 1.5,
+          top + 1.5,
+          SEAL_SIZE - 3,
+          SEAL_SIZE - 3,
+          radius - 1.5,
+        );
+        ctx.strokeStyle = p.ink;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        break;
+      case "bronze":
+        block(p.bronze);
         break;
     }
-
-    const icon = icons[i];
-    if (icon) {
-      const iconSize = 35;
-      ctx.save();
-      ctx.translate(x + (size - iconSize) / 2, top + (size - iconSize) / 2);
-      ctx.scale(iconSize / 24, iconSize / 24);
-      ctx.strokeStyle = iconColor;
-      ctx.lineWidth = 1.75;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      drawSvgIcon(ctx, icon);
-      ctx.restore();
-    }
-
-    for (let step = 0; step < 4; step++) {
-      roundRect(ctx, x + 9.5 + step * 15, top + size + 12, 12, 4, 2);
-      ctx.fillStyle = step < badge.tierIndex ? p.text1 : p.pipOff;
-      ctx.fill();
-    }
+    drawText(ctx, text, x + SEAL_SIZE / 2, top + SEAL_SIZE / 2, {
+      weight: 700,
+      size: 52,
+      color,
+      align: "center",
+    });
   });
 }
 
@@ -611,8 +420,12 @@ function splitInTwo(ctx: Ctx, text: string): string[] {
   return best;
 }
 
-function drawPersona(ctx: Ctx, persona: string[], p: PosterPalette) {
-  const maxWidth = 333;
+function drawPersona(
+  ctx: Ctx,
+  { persona, seals }: AnnualPosterContent,
+  p: PosterPalette,
+) {
+  const maxWidth = Math.min(400, WIDTH - seals.length * SEAL_PITCH - 14);
   const maxHeight = 124;
   const lineHeight = 1.3;
   // 折行后两句之间多空半行，看得出哪几行是一句
@@ -623,7 +436,7 @@ function drawPersona(ctx: Ctx, persona: string[], p: PosterPalette) {
   let height = 0;
   const attempt = (nextSize: number, split: boolean) => {
     size = nextSize;
-    ctx.font = font(700, size);
+    ctx.font = `700 ${size}px ${TEXT_FONT}`;
     clauses = persona.map((line) =>
       split && ctx.measureText(line).width > maxWidth
         ? splitInTwo(ctx, line)
@@ -650,13 +463,13 @@ function drawPersona(ctx: Ctx, persona: string[], p: PosterPalette) {
   const extraGap = clauses.some((lines) => lines.length > 1)
     ? clauseGap * size
     : 0;
-  let y = 1148 - height / 2 + (size * lineHeight) / 2;
+  let y = 1145 - height / 2 + (size * lineHeight) / 2;
   for (const lines of clauses) {
     for (const line of lines) {
       drawText(ctx, line, RIGHT, y, {
         weight: 700,
         size,
-        color: p.text1,
+        color: p.ink,
         align: "right",
         maxWidth,
       });
@@ -669,10 +482,8 @@ function drawPersona(ctx: Ctx, persona: string[], p: PosterPalette) {
 export async function renderAnnualPosterPng(args: {
   content: AnnualPosterContent;
   theme: AnnualPosterTheme;
-  /** 与 content.badges 一一对应的图标 */
-  badgeIcons: readonly (SVGElement | null)[];
 }): Promise<RenderAnnualPosterResult> {
-  const { content, theme, badgeIcons } = args;
+  const { content, theme } = args;
   const p = POSTER_PALETTES[theme];
   const canvas = document.createElement("canvas");
   canvas.width = POSTER_WIDTH;
@@ -680,32 +491,32 @@ export async function renderAnnualPosterPng(args: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context is unavailable");
 
-  ctx.fillStyle = p.background;
+  ctx.fillStyle = p.paper;
   ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
 
-  const periodWidth = drawText(ctx, content.period, RIGHT, 95, {
+  const periodWidth = drawText(ctx, content.period, RIGHT, 96, {
+    family: MONO_FONT,
     size: 20,
-    color: p.text2,
+    color: p.ink,
     align: "right",
     baseline: "alphabetic",
   });
-  drawText(ctx, content.title, LEFT, 95, {
+  drawText(ctx, content.title, LEFT, 96, {
     weight: 700,
     size: 32,
     minSize: 24,
-    color: p.text1,
+    color: p.ink,
     baseline: "alphabetic",
     maxWidth: WIDTH - periodWidth - 32,
   });
-  drawYear(ctx, content.year, p.year);
-  drawHeatmap(ctx, content, p);
-  drawMonthlyChart(ctx, content, p);
+  drawYearCircles(ctx, drawYear(ctx, content.year, p.red), p);
+  drawCalendar(ctx, content, p);
   drawStats(ctx, content, p);
-  drawBadges(ctx, content, badgeIcons, p);
-  drawPersona(ctx, content.persona, p);
+  drawSeals(ctx, content, p);
+  drawPersona(ctx, content, p);
 
-  hLine(ctx, LEFT, 1250, WIDTH, p.line);
-  const footer = { size: 18, minSize: 14, color: p.text2, maxWidth: 456 };
+  rule(ctx, LEFT, 1248, WIDTH, p.ink);
+  const footer = { size: 18, minSize: 14, color: p.ink, maxWidth: 456 };
   drawText(ctx, content.footerLeft, LEFT, 1282, footer);
   drawText(ctx, content.footerRight, RIGHT, 1282, {
     ...footer,
