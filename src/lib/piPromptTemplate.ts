@@ -36,8 +36,36 @@ const parseFrontmatter = (content: string): FrontmatterDocument | null => {
   };
 };
 
+/**
+ * 去掉 YAML 行内注释：未加引号时，空白后的 `#` 起注释（`foo#bar` 里的 `#`
+ * 是值的一部分）；加引号时只认闭合引号之后的注释，引号内的 `#` 保留。
+ */
+const stripInlineComment = (value: string) => {
+  const quote = value[0];
+  if (quote === '"' || quote === "'") {
+    for (let index = 1; index < value.length; index += 1) {
+      if (quote === '"' && value[index] === "\\") {
+        index += 1;
+      } else if (value[index] === quote) {
+        if (quote === "'" && value[index + 1] === "'") {
+          index += 1;
+          continue;
+        }
+        const rest = value.slice(index + 1).trim();
+        return rest === "" || rest.startsWith("#")
+          ? value.slice(0, index + 1)
+          : value;
+      }
+    }
+    return value;
+  }
+  if (value.startsWith("#")) return "";
+  const comment = value.search(/\s#/);
+  return comment < 0 ? value : value.slice(0, comment).trimEnd();
+};
+
 const cleanFrontmatterValue = (value: string) => {
-  const trimmed = value.trim();
+  const trimmed = stripInlineComment(value.trim());
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
     try {
       const parsed = JSON.parse(trimmed);

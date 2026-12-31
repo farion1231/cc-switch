@@ -34,4 +34,21 @@ describe("Pi prompt template metadata", () => {
       '---\ndescription: "Updated note"\nargument-hint: "<target>"\ncustom: keep\n---\nReview $1',
     );
   });
+
+  it("does not show YAML inline comments as part of the value", () => {
+    expect(
+      getPiPromptTemplateSummary(
+        "---\ndescription: Review changes # shown in the list\nargument-hint: \"<target> #1\" # required\n---\nBody",
+      ),
+    ).toEqual({
+      description: "Review changes",
+      argumentHint: "<target> #1",
+    });
+    // `#` 紧贴文字时是值的一部分，不是注释
+    expect(
+      getPiPromptTemplateDescription(
+        "---\ndescription: Fix issue#42\n---\nBody",
+      ),
+    ).toBe("Fix issue#42");
+  });
 });
