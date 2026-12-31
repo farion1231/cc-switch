@@ -4,6 +4,7 @@ import {
   connectionOf,
   jsonTextOf,
   parseJsonText,
+  recognizeEndpoint,
   recognizePaste,
   SECRET_MASK,
   specOf,
@@ -186,6 +187,32 @@ describe("mcpDraft paste recognition", () => {
     expect(result && result.ok && result.items[0].spec.type).toBe("http");
     expect(recognizePaste("not json")).toEqual({ ok: false });
     expect(recognizePaste("   ")).toBeNull();
+  });
+});
+
+describe("mcpDraft single address", () => {
+  it.each(["https://mcp.example.com/mcp?a=1", "http://localhost:3000/mcp"])(
+    "turns %s into an unnamed HTTP server",
+    (url) => {
+      expect(recognizeEndpoint(`  ${url}\n`)).toEqual({
+        ok: true,
+        format: "single",
+        items: [{ name: "", spec: { type: "http", url } }],
+      });
+    },
+  );
+
+  it.each([
+    "",
+    "https://",
+    "mcp.example.com/mcp",
+    "ftp://mcp.example.com/mcp",
+    "see https://mcp.example.com/mcp",
+    "https://a.example.com/mcp\nhttps://b.example.com/mcp",
+    'https://mcp.example.com/mcp"',
+    '{"url": "https://mcp.example.com/mcp"}',
+  ])("ignores %j", (text) => {
+    expect(recognizeEndpoint(text)).toBeNull();
   });
 });
 

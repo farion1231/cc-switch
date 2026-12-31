@@ -38,6 +38,7 @@ import {
   ignoredAuthFieldsOf,
   jsonTextOf,
   parseJsonText,
+  recognizeEndpoint,
   recognizePaste,
   secretCountOf,
   specOf,
@@ -237,8 +238,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     setAttempted(false);
   };
 
-  const handlePaste = (text: string) => {
-    const result = recognizePaste(text);
+  const handlePaste = (text: string, inputType?: string) => {
+    // 单个地址只认粘贴 / 拖入：手动输入时打到一半就是合法地址，会被提前收走
+    const inserted =
+      inputType === "insertFromPaste" || inputType === "insertFromDrop";
+    const result =
+      (inserted ? recognizeEndpoint(text) : null) ?? recognizePaste(text);
     if (!result) {
       setPasteText(text);
       setPaste(null);
@@ -702,7 +707,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                   id="mcp-paste"
                   disabled={saving}
                   value={pasteText}
-                  onChange={(event) => handlePaste(event.target.value)}
+                  onChange={(event) =>
+                    handlePaste(
+                      event.target.value,
+                      (event.nativeEvent as InputEvent).inputType,
+                    )
+                  }
                   placeholder={t("mcpPage.drawer.pastePlaceholder")}
                   aria-invalid={paste?.ok === false}
                   aria-describedby={paste ? "mcp-paste-hint" : undefined}
