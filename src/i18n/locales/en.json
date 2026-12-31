@@ -3109,6 +3109,8 @@
         "makePoster": "Make poster",
         "poster": "Poster",
         "loading": "Adding up your year…",
+        "loadingActivity": "Counting commands and commits. The first time takes a while…",
+        "activityPending": "Still counting commands and commits. Badges and level will update shortly",
         "emptyTitle": "No usage recorded in {{year}}",
         "emptyDescription": "Once CC Switch records sessions or routed requests, your year in review appears here.",
         "errorTitle": "Couldn't load the annual report",

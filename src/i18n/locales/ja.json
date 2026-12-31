@@ -3109,6 +3109,8 @@
         "makePoster": "ポスターを作成",
         "poster": "ポスター",
         "loading": "1 年分の使用量を集計中…",
+        "loadingActivity": "コマンドとコミットの回数を集計中。初回は少し時間がかかります…",
+        "activityPending": "コマンドとコミットの回数を集計中。バッジとレベルはまもなく更新されます",
         "emptyTitle": "{{year}} 年の使用記録はありません",
         "emptyDescription": "CC Switch がセッションやルーティングのリクエストを記録すると、ここにまとめが表示されます。",
         "errorTitle": "年間レポートを読み込めませんでした",

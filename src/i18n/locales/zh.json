@@ -3109,6 +3109,8 @@
         "makePoster": "生成海报",
         "poster": "海报",
         "loading": "正在统计这一年的用量…",
+        "loadingActivity": "正在统计命令和提交次数，第一次需要一会儿…",
+        "activityPending": "还在统计命令和提交次数，徽章和等级稍后更新",
         "emptyTitle": "{{year}} 年没有用量记录",
         "emptyDescription": "用 CC Switch 记录到会话或路由请求后，这里会生成年度总结。",
         "errorTitle": "年度报告加载失败",

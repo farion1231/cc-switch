@@ -3109,6 +3109,8 @@
         "makePoster": "포스터 만들기",
         "poster": "포스터",
         "loading": "한 해 사용량을 집계하는 중…",
+        "loadingActivity": "명령과 커밋 횟수를 집계하는 중입니다. 처음에는 시간이 조금 걸립니다…",
+        "activityPending": "명령과 커밋 횟수를 아직 집계 중입니다. 배지와 레벨은 곧 업데이트됩니다",
         "emptyTitle": "{{year}}년 사용 기록이 없습니다",
         "emptyDescription": "CC Switch가 세션이나 라우팅 요청을 기록하면 여기에 연말 결산이 표시됩니다.",
         "errorTitle": "연간 리포트를 불러오지 못했습니다",

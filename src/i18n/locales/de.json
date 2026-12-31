@@ -3109,6 +3109,8 @@
         "makePoster": "Poster erstellen",
         "poster": "Poster",
         "loading": "Nutzung des Jahres wird ausgewertet…",
+        "loadingActivity": "Befehle und Commits werden gezählt. Beim ersten Mal dauert das etwas…",
+        "activityPending": "Befehle und Commits werden noch gezählt. Abzeichen und Level folgen gleich",
         "emptyTitle": "Keine Nutzung in {{year}} erfasst",
         "emptyDescription": "Sobald CC Switch Sitzungen oder geroutete Anfragen erfasst, erscheint hier dein Rückblick.",
         "errorTitle": "Jahresrückblick konnte nicht geladen werden",

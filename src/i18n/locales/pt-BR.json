@@ -3109,6 +3109,8 @@
         "makePoster": "Criar pôster",
         "poster": "Pôster",
         "loading": "Somando o uso do ano…",
+        "loadingActivity": "Contando comandos e commits. Na primeira vez demora um pouco…",
+        "activityPending": "Ainda contando comandos e commits. Medalhas e nível serão atualizados em breve",
         "emptyTitle": "Nenhum uso registrado em {{year}}",
         "emptyDescription": "Quando o CC Switch registrar sessões ou requisições roteadas, sua retrospectiva aparecerá aqui.",
         "errorTitle": "Não foi possível carregar a retrospectiva",

@@ -3042,6 +3042,8 @@
         "makePoster": "Poster oluştur",
         "poster": "Poster",
         "loading": "Yılın kullanımı hesaplanıyor…",
+        "loadingActivity": "Komutlar ve commit'ler sayılıyor. İlk seferde biraz sürer…",
+        "activityPending": "Komutlar ve commit'ler hâlâ sayılıyor. Rozetler ve seviye birazdan güncellenecek",
         "emptyTitle": "{{year}} için kullanım kaydı yok",
         "emptyDescription": "CC Switch oturumları veya yönlendirilen istekleri kaydettiğinde yıl özetin burada görünür.",
         "errorTitle": "Yıllık özet yüklenemedi",
