@@ -3,6 +3,13 @@
 use super::*;
 
 impl SkillService {
+    /// 归档声明的合法链接在解压时已物化，扫描磁盘时只认普通文件。
+    pub(super) fn has_skill_manifest(dir: &Path) -> bool {
+        dir.join("SKILL.md")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+    }
+
     /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
     ///
     /// 用于 skills.sh 安装回退：API 只返回 skillId（如 "find-skills"），
@@ -19,7 +26,7 @@ impl SkillService {
             let entries = fs::read_dir(dir).ok()?;
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_dir() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     continue;
                 }
                 let name = entry.file_name();
@@ -27,7 +34,8 @@ impl SkillService {
                 if name_str.starts_with('.') && (!include_hidden || name_str == ".git") {
                     continue;
                 }
-                if name_str.eq_ignore_ascii_case(target) && path.join("SKILL.md").exists() {
+                if name_str.eq_ignore_ascii_case(target) && SkillService::has_skill_manifest(&path)
+                {
                     return Some(path);
                 }
                 if let Some(found) = walk(&path, target, depth + 1, include_hidden) {
@@ -93,8 +101,12 @@ impl SkillService {
 
         // 1. 直接相对路径命中（明确路径优先）——必须校验 SKILL.md，否则同名空壳目录
         //    （如 ast-grep/agent-skill 根下的 plugin 包目录 ast-grep/）会被误判为源目录。
-        let direct = root.join(&source_rel);
-        if direct.is_dir() && direct.join("SKILL.md").is_file() {
+        let mut direct = root.to_path_buf();
+        let real_dirs = source_rel.iter().all(|segment| {
+            direct.push(segment);
+            direct.symlink_metadata().is_ok_and(|m| m.is_dir())
+        });
+        if real_dirs && Self::has_skill_manifest(&direct) {
             return Some(direct);
         }
 
@@ -135,7 +147,7 @@ impl SkillService {
         }
 
         // 4. 兜底：仓库根本身是 skill
-        if root.join("SKILL.md").is_file() {
+        if Self::has_skill_manifest(root) {
             log::info!(
                 "Skill directory '{}' not found, but SKILL.md exists at root, using repo root",
                 install_name,
@@ -213,7 +225,7 @@ impl SkillService {
         #[cfg(test)]
         if let Some(fixture) = &self.repo_fixture {
             let temp_dir = tempfile::tempdir()?;
-            Self::copy_dir_recursive(fixture, temp_dir.path())?;
+            Self::copy_dir_contents(fixture, temp_dir.path())?;
             return Ok((temp_dir, repo.branch.clone()));
         }
 
@@ -787,7 +799,7 @@ impl SkillService {
             let path = entry.path();
             let dest_path = dest.join(entry.file_name());
 
-            if path.is_dir() {
+            if Self::copy_entry_type(&entry)?.is_dir() {
                 Self::copy_dir_within_budget(&path, &dest_path, total_bytes)?;
             } else {
                 Self::copy_file_within_budget(&path, &dest_path, total_bytes)?;
@@ -808,17 +820,47 @@ impl SkillService {
         Self::write_file_within_budget(&mut reader, dest, total_bytes)
     }
 
-    /// 递归复制目录
-    pub(super) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
-        fs::create_dir_all(dest)?;
+    /// 允许用户选中的 Skill 根目录本身是链接（从应用导入），但不展开内容里的链接。
+    /// 迁移和备份后可能删除源目录，不能静默跳过条目并把残缺副本当作成功。
+    fn copy_entry_type(entry: &fs::DirEntry) -> Result<fs::FileType> {
+        let kind = entry.file_type()?;
+        if !kind.is_dir() && !kind.is_file() {
+            return Err(anyhow!(
+                "无法复制 Skill 中的符号链接或特殊文件: {}",
+                entry.path().display()
+            ));
+        }
+        Ok(kind)
+    }
 
+    /// 仅写入本次新建的目录。失败后清掉半成品，避免下次导入把它当成已安装的 Skill。
+    pub(super) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::create_dir(dest)?;
+        let result = if Self::paths_overlap(src, dest) {
+            Err(anyhow!("Skill 复制源和目标目录重叠: {}", dest.display()))
+        } else {
+            Self::copy_dir_contents(src, dest)
+        };
+        if result.is_err() {
+            if let Err(error) = fs::remove_dir_all(dest) {
+                log::warn!("清理未完成的 Skill 副本失败 {}: {error}", dest.display());
+            }
+        }
+        result
+    }
+
+    fn copy_dir_contents(src: &Path, dest: &Path) -> Result<()> {
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let path = entry.path();
             let dest_path = dest.join(entry.file_name());
 
-            if path.is_dir() {
-                Self::copy_dir_recursive(&path, &dest_path)?;
+            if Self::copy_entry_type(&entry)?.is_dir() {
+                fs::create_dir(&dest_path)?;
+                Self::copy_dir_contents(&path, &dest_path)?;
             } else {
                 fs::copy(&path, &dest_path)?;
             }

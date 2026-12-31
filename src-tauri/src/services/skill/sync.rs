@@ -475,42 +475,35 @@ impl SkillService {
     ) -> Result<()> {
         Self::validate_sync_source_dir(source, directory)?;
 
-        let parent = dest
-            .parent()
-            .ok_or_else(|| anyhow!("Invalid skill destination: {}", dest.display()))?;
-        fs::create_dir_all(parent)?;
+        Self::replace_dir_staged(source, dest)
+    }
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let tmp_name = Self::sanitize_backup_segment(directory);
-        let tmp = parent.join(format!(".{tmp_name}.tmp-{}-{nonce}", std::process::id()));
-
-        if tmp.exists() || Self::is_symlink(&tmp) {
-            Self::remove_path(&tmp)?;
+    /// 启动和手动重新同步时各扫一次，避免每复制一个 Skill 就遍历整个应用目录。
+    pub(crate) fn cleanup_stale_skill_copies() {
+        let _state_guard = skill_state_read_guard();
+        let mut apps = Feature::Skills
+            .apps()
+            .filter(|app| !matches!(app, AppType::ClaudeDesktop | AppType::OpenClaw))
+            .peekable();
+        if apps.peek().is_none() {
+            return;
         }
-
-        let copy_result = Self::copy_dir_recursive(source, &tmp);
-        if let Err(err) = copy_result {
-            let _ = Self::remove_path(&tmp);
-            return Err(err);
+        let ssot = Self::ssot_path();
+        copy_staging::cleanup(&ssot, |_| false);
+        for app in apps {
+            let Ok(dir) = Self::get_distinct_app_skills_dir(&ssot, &app) else {
+                continue;
+            };
+            // 旧版 .<skill>.tmp-<pid>-<nonce> 只写在应用目录。
+            copy_staging::cleanup(&dir, |prefix| {
+                prefix
+                    .strip_prefix('.')
+                    .and_then(|s| s.strip_suffix(".tmp"))
+                    .is_some_and(|slug| {
+                        !slug.starts_with('.') && Self::sanitize_backup_segment(slug) == slug
+                    })
+            });
         }
-
-        if dest.exists() || Self::is_symlink(dest) {
-            Self::remove_path(dest)?;
-        }
-
-        fs::rename(&tmp, dest).with_context(|| {
-            let _ = Self::remove_path(&tmp);
-            format!(
-                "替换 Skill 目录失败: {} -> {}",
-                tmp.display(),
-                dest.display()
-            )
-        })?;
-
-        Ok(())
     }
 
     /// 判断路径是否为指向 SSOT 目录内的符号链接。
@@ -617,6 +610,7 @@ impl SkillService {
     /// 「立即重新同步」：按数据库里的开关和当前同步方式，把 Skill 重新投影到各应用目录，
     /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp 不由这里同步，不在结果里）。
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
+        Self::cleanup_stale_skill_copies();
         let _state_guard = skill_state_read_guard();
         Feature::Skills
             .apps()

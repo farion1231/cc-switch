@@ -121,10 +121,7 @@ impl SkillService {
 
             // 复制到 SSOT
             let dest = ssot_dir.join(&install_name);
-            if dest.exists() {
-                let _ = fs::remove_dir_all(&dest);
-            }
-            Self::copy_dir_recursive(&skill_dir, &dest)?;
+            Self::replace_dir_staged(&skill_dir, &dest)?;
 
             // 计算内容哈希
             let content_hash = Self::compute_dir_hash(&dest).ok();
@@ -264,8 +261,7 @@ impl SkillService {
     /// 递归扫描辅助函数
     pub(super) fn scan_skills_recursive(current: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
         // 检查当前目录是否包含 SKILL.md
-        let skill_md = current.join("SKILL.md");
-        if skill_md.exists() {
+        if Self::has_skill_manifest(current) {
             results.push(current.to_path_buf());
             // 找到后不再递归子目录（一个 skill 目录）
             return Ok(());
@@ -275,7 +271,7 @@ impl SkillService {
         if let Ok(entries) = fs::read_dir(current) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     // 跳过隐藏目录
                     let dir_name = entry.file_name().to_string_lossy().to_string();
                     if dir_name.starts_with('.') {

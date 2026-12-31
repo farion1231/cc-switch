@@ -1343,6 +1343,7 @@ pub fn run() {
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
+                        crate::services::SkillService::cleanup_stale_skill_copies();
                         match crate::services::SkillService::repair_agy_skill_links(
                             &db_for_agy_skills,
                         ) {

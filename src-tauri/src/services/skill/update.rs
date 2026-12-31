@@ -66,12 +66,13 @@ impl SkillService {
                 continue;
             }
             let path = entry.path();
-            if path.is_dir() {
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
                 if skip_bytecode && name == "__pycache__" {
                     continue;
                 }
                 Self::collect_files_for_hash(base, &path, skip_bytecode, files)?;
-            } else {
+            } else if kind.is_file() {
                 if skip_bytecode && name.ends_with(".pyc") {
                     continue;
                 }
@@ -727,9 +728,7 @@ impl SkillService {
     pub(super) fn replace_dir_staged(source: &Path, dest: &Path) -> Result<()> {
         let parent = dest.parent().context("Skill destination has no parent")?;
         fs::create_dir_all(parent)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".skill-update-")
-            .tempdir_in(parent)?;
+        let staging = copy_staging::create(parent)?;
         let replacement = staging.path().join("new");
         Self::copy_dir_recursive(source, &replacement)?;
 
@@ -821,9 +820,7 @@ impl SkillService {
                 .parent()
                 .context("Skill destination has no parent")?;
             fs::create_dir_all(parent)?;
-            let staging = tempfile::Builder::new()
-                .prefix(".managed-skill-update-")
-                .tempdir_in(parent)?;
+            let staging = copy_staging::create(parent)?;
             let replacement = staging.path().join("new");
             if symlink {
                 if let Err(error) = Self::create_symlink(ssot, &replacement) {

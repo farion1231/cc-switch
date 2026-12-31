@@ -1,5 +1,50 @@
 use std::sync::{Mutex, MutexGuard};
 
+/// 清理残留锁和复制临时目录时，只有确认进程已经退出才允许回收。
+#[cfg(unix)]
+pub(crate) fn process_is_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    // SAFETY: 信号 0 只检查进程是否存在。无权限等错误不能证明进程已退出。
+    pid == 0
+        || unsafe { libc::kill(pid, 0) } == 0
+        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// Windows：按 pid 打开进程；只有系统明确回答“没有这个进程”（`ERROR_INVALID_PARAMETER`）
+/// 或进程已退出才算不在，拒绝访问等其它失败一律按活着处理。
+#[cfg(windows)]
+pub(crate) fn process_is_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid == 0 {
+        return true;
+    }
+    // SAFETY: 只查询；句柄在下面关掉。
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // SAFETY: 紧跟在失败的 OpenProcess 之后读取本线程的错误码。
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
+    }
+    let mut exit_code = 0u32;
+    // SAFETY: 句柄有效，输出参数指向本地变量。
+    let queried = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0;
+    // SAFETY: OpenProcess 返回的句柄只关这一次。
+    unsafe { CloseHandle(handle) };
+    !queried || exit_code == STILL_ACTIVE as u32
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn process_is_alive(_pid: u32) -> bool {
+    true
+}
+
 /// Finish an interrupted operation's rollback before resuming its original
 /// panic. Callers keep their operation lock outside catch_unwind, so the lock
 /// is still held during cleanup and is poisoned when the panic resumes.

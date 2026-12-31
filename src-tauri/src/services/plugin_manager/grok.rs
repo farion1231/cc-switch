@@ -12,8 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::services::copy_staging;
 use serde_json::Value;
 
 use super::{
@@ -583,16 +583,6 @@ fn ensure_desktop_manifest_compat(stage: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct StageCleanupGuard(PathBuf);
-
-impl Drop for StageCleanupGuard {
-    fn drop(&mut self) {
-        if self.0.exists() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 pub(super) fn mirror_cli_plugin_to_desktop_in(
     plugins_root: &Path,
     plugin_id: &str,
@@ -622,15 +612,9 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
     std::fs::create_dir_all(&local_root)
         .map_err(|err| format!("Failed to create {}: {err}", local_root.display()))?;
 
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let stage = local_root.join(format!(
-        ".cc-switch-stage-{plugin_id}-{}-{nonce}",
-        std::process::id()
-    ));
-    let _guard = StageCleanupGuard(stage.clone());
+    let staging = copy_staging::create(&local_root)
+        .map_err(|err| format!("Failed to stage Desktop plugin '{plugin_id}': {err}"))?;
+    let stage = staging.path().join("new");
 
     copy_dir_no_git(source_dir, &stage)?;
     ensure_desktop_manifest_compat(&stage)?;
@@ -700,6 +684,11 @@ pub(super) fn reconcile_desktop_mirrors_in(
     }
 
     let local_root = plugins_root.join("local");
+    copy_staging::cleanup(&local_root, |prefix| {
+        prefix
+            .strip_prefix(".cc-switch-stage-")
+            .is_some_and(is_name_segment)
+    });
     for (dir_name, path) in child_dirs(&local_root) {
         let Some(marker) = read_managed_marker(&path) else {
             continue;
@@ -1195,6 +1184,26 @@ mod tests {
             install_path: Some(path.to_string_lossy().to_string()),
             updated_at: None,
         }
+    }
+
+    #[test]
+    fn reconcile_removes_interrupted_mirror_stages_only() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let abandoned = local.join(format!(".cc-switch-stage-demo-plugin-4194303-{nonce}"));
+        let active = local.join(format!(
+            ".cc-switch-stage-demo-plugin-{}-{nonce}",
+            std::process::id()
+        ));
+        let other = local.join(format!(".demo-plugin.tmp-4194303-{nonce}"));
+        for dir in [&abandoned, &active, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert!(!abandoned.exists());
+        assert!(active.is_dir());
+        assert!(other.is_dir());
     }
 
     #[test]

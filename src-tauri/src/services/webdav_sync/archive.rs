@@ -512,18 +512,19 @@ fn regular_file_zip_options(
 }
 
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), AppError> {
-    let mut visited = HashSet::new();
-    copy_dir_recursive_inner(src, dest, &mut visited)
+    if !src.exists() {
+        return Ok(());
+    }
+    let root = fs::canonicalize(src).map_err(|e| AppError::io(src, e))?;
+    copy_dir_recursive_inner(&root, &root, dest, &mut HashSet::new())
 }
 
 fn copy_dir_recursive_inner(
+    root: &Path,
     src: &Path,
     dest: &Path,
     visited: &mut HashSet<PathBuf>,
 ) -> Result<(), AppError> {
-    if !src.exists() {
-        return Ok(());
-    }
     if !mark_visited_dir(src, visited)? {
         log::warn!(
             "[WebDAV] Skipping already visited copy path: {}",
@@ -536,22 +537,30 @@ fn copy_dir_recursive_inner(
         let entry = entry.map_err(|e| AppError::io(src, e))?;
         let path = entry.path();
         let dest_path = dest.join(entry.file_name());
-        // Same entries zip_dir_recursive leaves out: there is nothing to copy, and
-        // failing here would fail every download at the pre-import backup.
-        if is_link(&path) {
-            if let Err(error) = fs::canonicalize(&path) {
-                log::warn!(
-                    "[WebDAV] Skipping unresolvable link in skills: {}: {error}",
-                    path.display()
-                );
-                continue;
+        let kind = entry.file_type().map_err(|e| AppError::io(&path, e))?;
+        if kind.is_dir() {
+            copy_dir_recursive_inner(root, &path, &dest_path, visited)?;
+            continue;
+        }
+        // As in the ZIP writer, keep aliases to files within the root. Walk
+        // directories under their real names so an alias cannot displace one.
+        let file = if kind.is_symlink() {
+            match fs::canonicalize(&path) {
+                Ok(target) if target.starts_with(root) && target.is_file() => target,
+                _ => {
+                    log::debug!(
+                        "[WebDAV] Skipping link in skills backup: {}",
+                        path.display()
+                    );
+                    continue;
+                }
             }
-        }
-        if path.is_dir() {
-            copy_dir_recursive_inner(&path, &dest_path, visited)?;
+        } else if kind.is_file() {
+            path
         } else {
-            fs::copy(&path, &dest_path).map_err(|e| AppError::io(&dest_path, e))?;
-        }
+            continue;
+        };
+        fs::copy(&file, &dest_path).map_err(|e| AppError::io(&dest_path, e))?;
     }
     Ok(())
 }
@@ -711,6 +720,33 @@ mod tests {
                 .map(|index| archive.by_index(index).unwrap().name().to_string())
                 .collect();
             assert_eq!(names, ["example/", "example/SKILL.md"]);
+        }
+
+        #[test]
+        fn copy_skips_links_outside_the_skills_root() {
+            let temp = tempdir().unwrap();
+            let source = temp.path().join("skills");
+            let skill = source.join("demo");
+            let external = temp.path().join("external");
+            fs::create_dir_all(&skill).unwrap();
+            fs::create_dir(&external).unwrap();
+            fs::write(external.join("data"), "outside").unwrap();
+            fs::write(skill.join("SKILL.md"), "keep").unwrap();
+            symlink(&external, skill.join("dir")).unwrap();
+            symlink(external.join("data"), skill.join("file")).unwrap();
+            symlink("SKILL.md", skill.join("alias")).unwrap();
+            symlink("demo", source.join("dir-alias")).unwrap();
+            symlink("..", skill.join("loop")).unwrap();
+            let backup = temp.path().join("backup");
+            super::super::copy_dir_recursive(&source, &backup).unwrap();
+            assert!(!backup.join("demo/dir").exists());
+            assert!(!backup.join("demo/file").exists());
+            assert!(!backup.join("dir-alias").exists());
+            assert!(!backup.join("demo/loop").exists());
+            assert_eq!(
+                fs::read_to_string(backup.join("demo/alias")).unwrap(),
+                "keep"
+            );
         }
 
         #[test]

@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
 
+mod copy;
 mod update_fetch;
 
 #[test]
