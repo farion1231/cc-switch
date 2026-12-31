@@ -80,10 +80,16 @@
   --ar-rule: rgb(238 235 227 / 0.28);
 }
 
-/* tabindex="-1" 的是换屏后接焦点的标题，不画框 */
+/* tabindex="-1" 的是弹窗本身和换屏后接焦点的标题，不画框；
+   必须显式覆盖 index.css 里未分层的 *:focus-visible，Tailwind 的 outline-none 压不过它 */
 .annual-report :focus-visible:not([tabindex="-1"]) {
   outline: 3px solid var(--ar-ink);
   outline-offset: 3px;
+}
+
+.annual-report[tabindex="-1"]:focus-visible,
+.annual-report [tabindex="-1"]:focus-visible {
+  outline: none;
 }
 
 /* 软件自绘的窗口按钮用的是主题灰，在彩色底上看不清 */
