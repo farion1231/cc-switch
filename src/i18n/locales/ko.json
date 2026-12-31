@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "가장 바쁜 시간은 {{time}}",
         "chartLabel": "시간대별 Token 분포. {{hour}}시가 가장 높고 0~5시는 {{share}}",
-        "peakTag": "{{hour}}시 · 최다",
         "night": "심야 0~5시",
         "nightHint": "의 Token을 이 다섯 시간에 사용",
         "weekend": "주말 · 연간",
         "weekendHint": "의 Token을 토·일요일에 사용",
         "weekday": "가장 바쁜 요일 · 연간",
         "weekdayHint": "연간 Token의 {{share}}",
-        "note": "시간대 분포는 {{date}}부터 누적(기기 시간 기준), 주말과 요일은 연간 기준입니다. 세로축은 시간대별 Token 비율입니다."
+        "note": "시간대 분포는 {{date}}부터 누적(기기 시간 기준), 주말과 요일은 연간 기준입니다. 막대 높이는 시간대별 Token 비율입니다.",
+        "rest": "그 외 시간"
       },
       "craft": {
-        "title": "Agent가 대신 실행한 명령",
-        "commandsUnit": "회",
+        "title": "Agent가 대신 실행한 명령 {{commands}}회",
         "matrixLabel": "결과가 확인된 명령 100회 중 약 {{succeeded}}회 성공, {{failed}}회 실패",
-        "succeeded": "100회 중 {{succeeded}}회 성공",
+        "succeeded": "결과가 있는 100회 중 {{succeeded}}회 성공",
         "failed": "{{failed}}회 실패",
         "commits": "git 커밋",
         "commitsHint": "성공한 git commit만 집계",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "배지 {{lit}}개, Lv.{{level}} {{title}}",
-        "hint": "네 칸은 브론즈, 실버, 골드, 프리즘. 채워진 만큼 다음 등급에 가깝습니다",
         "maxed": "최고 등급 달성",
         "toNext": "{{tier}}까지 {{gap}} 남음",
         "toNextCondition": "{{tier}}: {{target}}, {{gap}} 남음",
         "noData": "아직 데이터 없음",
-        "progress": "{{tier}}, {{next}}까지 {{percent}} 달성",
         "brief": {
           "commands": "{{value}}",
           "buildTests": "{{value}}",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}}",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}}",
-          "cacheHitRate": "적중 {{value}}",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}}",
-          "regularTools": "{{value}}",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}}"
         },
-        "shown": "전체 {{total}}개 중 {{shown}}개 표시. 브론즈 10, 실버 25, 골드 50, 프리즘 100 XP.",
+        "shown": "여기에 {{shown}}개 표시. 브론즈 10, 실버 25, 골드 50, 프리즘 100 XP.",
         "levelUp": "Lv.{{level}} {{title}}까지 {{xp}} XP",
         "levelProgress": "레벨 진행도",
-        "note": "등급은 재미로 정한 기준이며 순위나 실력을 뜻하지 않습니다."
+        "note": "등급은 재미로 정한 기준이며 순위나 실력을 뜻하지 않습니다.",
+        "summary": "전체 {{total}}개: {{tiers}}",
+        "lockedGap": "{{value}}, {{gap}} 남음"
       },
       "portrait": {
         "tone": "말투",

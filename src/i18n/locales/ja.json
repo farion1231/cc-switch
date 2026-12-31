@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "いちばん忙しいのは {{time}}",
         "chartLabel": "時間帯ごとの Token 分布。最多は {{hour}} 時、0〜5 時は {{share}}",
-        "peakTag": "{{hour}} 時 · 最多",
         "night": "深夜 0〜5 時",
         "nightHint": "の Token をこの 5 時間で消費",
         "weekend": "週末・年間",
         "weekendHint": "の Token を土日に消費",
         "weekday": "最も忙しい曜日・年間",
         "weekdayHint": "年間 Token の {{share}}",
-        "note": "時間帯は {{date}}からの累計（端末の時刻）。週末と曜日は年間で集計。縦軸は各時間帯の Token 比率です。"
+        "note": "時間帯は {{date}}からの累計（端末の時刻）。週末と曜日は年間で集計。棒の高さは各時間帯の Token 比率です。",
+        "rest": "その他の時間帯"
       },
       "craft": {
-        "title": "Agent が代わりに実行",
-        "commandsUnit": "コマンド",
+        "title": "Agent が {{commands}} 件のコマンドを実行",
         "matrixLabel": "結果のわかるコマンド 100 件のうち、約 {{succeeded}} 件が成功、{{failed}} 件が失敗",
-        "succeeded": "100 件中 {{succeeded}} 件成功",
+        "succeeded": "結果が分かる 100 件中 {{succeeded}} 件成功",
         "failed": "{{failed}} 件失敗",
         "commits": "git コミット",
         "commitsHint": "成功した git commit のみ",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "{{lit}} 個点灯、Lv.{{level}} {{title}}",
-        "hint": "4 区切りはブロンズ、シルバー、ゴールド、プリズム。塗りは次のランクまでの進み具合",
         "maxed": "最高ランク達成",
         "toNext": "{{tier}}まであと {{gap}}",
         "toNextCondition": "{{tier}}：{{target}}、あと {{gap}}",
         "noData": "データなし",
-        "progress": "{{tier}}、{{next}}まで {{percent}} 達成",
         "brief": {
           "commands": "{{value}}",
           "buildTests": "{{value}}",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}}",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}}",
-          "cacheHitRate": "命中 {{value}}",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}}",
-          "regularTools": "{{value}}",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}}"
         },
-        "shown": "全 {{total}} 個のうち {{shown}} 個を表示。ブロンズ 10、シルバー 25、ゴールド 50、プリズム 100 XP。",
+        "shown": "{{shown}} 個を表示。ブロンズ 10、シルバー 25、ゴールド 50、プリズム 100 XP。",
         "levelUp": "あと {{xp}} XP で Lv.{{level}} {{title}}",
         "levelProgress": "レベルの進み具合",
-        "note": "ランクは遊びの目安で、順位や能力を示すものではありません。"
+        "note": "ランクは遊びの目安で、順位や能力を示すものではありません。",
+        "summary": "全 {{total}} 個：{{tiers}}",
+        "lockedGap": "{{value}}、あと {{gap}}"
       },
       "portrait": {
         "tone": "トーン",

@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "Самый загруженный час — {{time}}",
         "chartLabel": "Токены по часам суток. Пик в {{hour}}:00, на 0–5 ч приходится {{share}}",
-        "peakTag": "{{hour}}:00 · пик",
         "night": "Ночь, 0–5 ч",
         "nightHint": "токенов ушло за эти пять часов",
         "weekend": "Выходные, за год",
         "weekendHint": "токенов ушло в субботу и воскресенье",
         "weekday": "Самый загруженный день, за год",
         "weekdayHint": "{{share}} токенов за год",
-        "note": "Данные по часам — с {{date}}, местное время; выходные и день недели — за весь год. По вертикали: доля токенов за час."
+        "note": "Данные по часам — с {{date}}, местное время; выходные и день недели — за весь год. Высота столбца: доля токенов за час.",
+        "rest": "Остальные часы"
       },
       "craft": {
-        "title": "Агенты выполнили команд",
-        "commandsUnit": "за вас",
+        "title": "Агенты выполнили команд: {{commands}}",
         "matrixLabel": "Из 100 команд с известным результатом успешны около {{succeeded}}, с ошибкой — {{failed}}",
-        "succeeded": "{{succeeded}} из 100 успешны",
+        "succeeded": "Из 100 с известным итогом: {{succeeded}} успешны",
         "failed": "ошибок: {{failed}}",
         "commits": "Коммиты git",
         "commitsHint": "Только успешные git commit",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "Значков: {{lit}}, Lv.{{level}} {{title}}",
-        "hint": "Четыре деления: бронза, серебро, золото, призма. Заливка — путь до следующего уровня",
         "maxed": "Высший уровень",
         "toNext": "{{tier}}: ещё {{gap}}",
         "toNextCondition": "{{tier}}: {{target}}, ещё {{gap}}",
         "noData": "Пока нет данных",
-        "progress": "{{tier}}, до уровня «{{next}}» пройдено {{percent}}",
         "brief": {
           "commands": "{{value}} ком.",
           "buildTests": "{{value}} зап.",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}} выз.",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}} выз.",
-          "cacheHitRate": "{{value}}",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}}",
-          "regularTools": "{{value}}",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}}"
         },
-        "shown": "Показано {{shown}} из {{total}}. Бронза 10, серебро 25, золото 50, призма 100 XP.",
+        "shown": "Показано: {{shown}}. Бронза 10, серебро 25, золото 50, призма 100 XP.",
         "levelUp": "{{xp}} XP до Lv.{{level}} {{title}}",
         "levelProgress": "Прогресс уровня",
-        "note": "Уровни — для развлечения, это не рейтинг и не оценка навыков."
+        "note": "Уровни — для развлечения, это не рейтинг и не оценка навыков.",
+        "summary": "Всего {{total}}: {{tiers}}",
+        "lockedGap": "{{value}}, ещё {{gap}}"
       },
       "portrait": {
         "tone": "Тон",

@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "Busiest at {{time}}",
         "chartLabel": "Tokens by hour of day. The peak is {{hour}}:00, and 0:00 to 5:00 holds {{share}}",
-        "peakTag": "{{hour}}:00 · busiest",
         "night": "Late night, 0–5",
         "nightHint": "of tokens went into these five hours",
         "weekend": "Weekends, full year",
         "weekendHint": "of tokens went into Saturdays and Sundays",
         "weekday": "Busiest weekday, full year",
         "weekdayHint": "{{share}} of the year's tokens",
-        "note": "Hourly data counts from {{date}}, local time; weekend and weekday cover the full year. The vertical axis is each hour's share of tokens."
+        "note": "Hourly data counts from {{date}}, local time; weekend and weekday cover the full year. Bar height is the hour's share of tokens.",
+        "rest": "Other hours"
       },
       "craft": {
-        "title": "Your agents ran",
-        "commandsUnit": "commands",
+        "title": "Your agents ran {{commands}} commands",
         "matrixLabel": "Out of 100 commands with a known result, about {{succeeded}} succeeded and {{failed}} failed",
-        "succeeded": "{{succeeded}} of 100 succeeded",
+        "succeeded": "Of 100 with a known result, {{succeeded}} succeeded",
         "failed": "{{failed}} failed",
         "commits": "Git commits",
         "commitsHint": "Successful git commits only",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "{{lit}} badges lit, Lv.{{level}} {{title}}",
-        "hint": "Four segments: bronze, silver, gold, prismatic. The fill shows how close the next tier is",
         "maxed": "Top tier reached",
         "toNext": "{{tier}}: {{gap}} to go",
         "toNextCondition": "{{tier}}: {{target}}, {{gap}} to go",
         "noData": "No data yet",
-        "progress": "{{tier}}, {{percent}} of the way to {{next}}",
         "brief": {
           "commands": "{{value}} cmds",
           "buildTests": "{{value}} runs",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}} calls",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}} calls",
-          "cacheHitRate": "{{value}} hits",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}} runs",
           "regularModels": "{{value}} models",
-          "regularTools": "{{value}} tools",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}} tools"
         },
-        "shown": "{{total}} badges in total, {{shown}} shown. Bronze 10, silver 25, gold 50, prismatic 100 XP each.",
+        "shown": "{{shown}} shown here. Bronze 10, silver 25, gold 50, prismatic 100 XP each.",
         "levelUp": "{{xp}} XP to Lv.{{level}} {{title}}",
         "levelProgress": "Level progress",
-        "note": "Tiers are for fun. They don't rank you or measure skill."
+        "note": "Tiers are for fun. They don't rank you or measure skill.",
+        "summary": "{{total}} badges: {{tiers}}",
+        "lockedGap": "{{value}}, {{gap}} to go"
       },
       "portrait": {
         "tone": "Tone",

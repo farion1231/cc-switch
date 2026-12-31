@@ -6,6 +6,7 @@ import type {
   AnnualReportData,
   AnnualTone,
 } from "../annualReportTypes";
+import { HeroNumber } from "./shared/HeroNumber";
 import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualMetrics } from "./shared/useAnnualMetrics";
 
@@ -14,41 +15,40 @@ const TONES: AnnualTone[] = ["neutral", "roast"];
 interface AdviceSectionProps {
   label: string;
   items: AnnualAdvice[];
-  /** 宜是实底，忌是线框 */
-  solid?: boolean;
+  /** 圆章的底色和字色 */
+  markClassName: string;
 }
 
-function AdviceSection({ label, items, solid }: AdviceSectionProps) {
+function AdviceSection({ label, items, markClassName }: AdviceSectionProps) {
   const { copyText, metricText } = useAnnualMetrics();
   if (items.length === 0) return null;
   return (
-    <section className="grid grid-cols-[64px_minmax(0,1fr)] gap-[22px] group-data-[density=compact]/report:grid-cols-[52px_minmax(0,1fr)] group-data-[density=compact]/report:gap-4">
+    <section className="flex min-h-0 gap-5 group-data-[density=compact]/report:gap-4">
       <h3
         className={cn(
-          "mt-1.5 flex h-16 w-16 items-center justify-center rounded-[17px] font-bold leading-none group-data-[density=compact]/report:h-[52px] group-data-[density=compact]/report:w-[52px] group-data-[density=compact]/report:rounded-[14px]",
+          "flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-full font-bold leading-none group-data-[density=compact]/report:h-16 group-data-[density=compact]/report:w-16",
           // 中文是一个字，其他语言是一个词
           label.length === 1
-            ? "text-[30px] group-data-[density=compact]/report:text-[24px]"
+            ? "text-[38px] group-data-[density=compact]/report:text-[34px]"
             : label.length <= 3
-              ? "text-[20px] group-data-[density=compact]/report:text-[17px]"
-              : "text-[15px] group-data-[density=compact]/report:text-[13px]",
-          solid
-            ? "bg-inverse text-inverse-fg"
-            : "border-[1.5px] border-fg-1 text-fg-1",
+              ? "text-[22px] group-data-[density=compact]/report:text-[20px]"
+              : "text-[15px] group-data-[density=compact]/report:text-[14px]",
+          markClassName,
         )}
       >
         {label}
       </h3>
-      <ul className="border-b border-border">
+      <ul className="flex min-w-0 flex-1 flex-col border-b border-[var(--ar-rule)]">
         {items.map((item) => (
+          // 行高照设计稿；窗口矮或文字长时，各行一起让出留白
           <li
             key={item.id}
-            className="flex flex-col gap-1 border-t border-border py-[13px] group-data-[density=compact]/report:gap-0.5 group-data-[density=compact]/report:py-2"
+            className="flex shrink basis-[70px] flex-col justify-center gap-1 border-t border-[var(--ar-rule)] py-1.5 group-data-[density=compact]/report:basis-[81px]"
           >
-            <span className="text-[19px] font-semibold leading-[1.35] text-fg-1 group-data-[density=compact]/report:text-[14px]">
+            <span className="text-[17px] font-bold leading-[1.4] group-data-[density=compact]/report:text-[16px] group-data-[density=compact]/report:leading-[1.35]">
               {copyText(item.text)}
             </span>
-            <span className="text-[13px] leading-[1.4] tabular-nums text-fg-2 group-data-[density=compact]/report:text-[12px]">
+            <span className="font-mono text-[13px] leading-[1.35] text-[color:var(--ar-muted)]">
               {item.evidence.map(metricText).join(" · ")}
             </span>
           </li>
@@ -70,6 +70,9 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
   const { clauses, evidence, dos, donts } = report.persona;
   const { level } = report.badges;
   const hasAdvice = dos.length + donts.length > 0;
+  // 右侧的宜 / 忌占 500 / 420 宽，左列让开
+  const leftColumn =
+    hasAdvice && "pr-[564px] group-data-[density=compact]/report:pr-[456px]";
 
   const join = (kind: "headline" | "detail") => {
     const [first, second] = clauses.map((clause) =>
@@ -81,11 +84,11 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
   };
 
   return (
-    <div className="relative h-full pt-[64px] group-data-[density=compact]/report:pt-[46px]">
+    <div className="relative h-full pt-16 group-data-[density=compact]/report:pt-14">
       <div
         role="group"
         aria-label={t("usage.annualReport.portrait.tone")}
-        className="absolute left-0 top-0 flex gap-[3px] rounded-panel bg-subtle p-[3px]"
+        className="absolute left-0 top-0 flex"
       >
         {TONES.map((value) => (
           <button
@@ -94,10 +97,10 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
             aria-pressed={tone === value}
             onClick={() => setTone(value)}
             className={cn(
-              "h-11 rounded-[7px] px-[22px] text-[15px] font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring group-data-[density=compact]/report:h-8 group-data-[density=compact]/report:px-4 group-data-[density=compact]/report:text-[13px]",
-              tone === value
-                ? "bg-inverse text-inverse-fg"
-                : "text-fg-2 hover:text-fg-1",
+              // 焦点框要压在相邻按钮上面
+              "h-11 border-2 border-[var(--ar-ink)] px-[18px] text-[15px] font-bold underline-offset-4 hover:underline focus-visible:relative [&+&]:-ml-0.5 group-data-[density=compact]/report:h-[38px]",
+              tone === value &&
+                "bg-[var(--ar-ink)] text-[color:var(--ar-paper)]",
             )}
           >
             {t(`usage.annualReport.portrait.${value}`)}
@@ -106,63 +109,64 @@ export function PortraitScreen({ report, headingId }: PortraitScreenProps) {
       </div>
       <ScreenLayout
         headingId={headingId}
-        titleClassName={cn(
-          "leading-[1.25]",
-          hasAdvice &&
-            "pr-[564px] group-data-[density=compact]/report:pr-[404px]",
-        )}
+        titleClassName={cn("leading-[1.25]", leftColumn)}
         title={join("headline")}
-        note={t("usage.annualReport.portrait.note")}
+        note={hasAdvice ? t("usage.annualReport.portrait.note") : null}
       >
         <div
           className={cn(
-            "flex h-full flex-col justify-between gap-4 pt-3 group-data-[density=compact]/report:pt-2",
-            hasAdvice &&
-              "pr-[564px] group-data-[density=compact]/report:pr-[404px]",
+            "flex h-full flex-col gap-4 pt-3.5 group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:pt-2.5",
+            leftColumn,
           )}
         >
-          <div className="flex flex-col items-start gap-3.5 group-data-[density=compact]/report:gap-2.5">
-            <p className="max-w-[30em] text-balance text-[17px] leading-[1.55] text-fg-2 group-data-[density=compact]/report:text-[14px]">
-              {/* 「0–5 点」中间不换行 */}
-              {join("detail").replace(/(\d)–(?=\d)/g, "$1–\u2060")}
-            </p>
-            {tone === "roast" && (
-              <ul className="flex flex-wrap gap-2 group-data-[density=compact]/report:gap-1.5">
-                {evidence.map((item) => (
-                  <li
-                    key={item.metric}
-                    className="rounded-control border border-border-strong px-2.5 py-1 text-[13px] leading-[1.4] tabular-nums text-fg-2 group-data-[density=compact]/report:px-2 group-data-[density=compact]/report:py-0.5 group-data-[density=compact]/report:text-[12px]"
-                  >
-                    {metricText(item)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="flex flex-col gap-3 group-data-[density=compact]/report:gap-2">
-            <div className="flex items-baseline gap-5 whitespace-nowrap group-data-[density=compact]/report:gap-3.5">
-              <span className="-ml-1 text-[116px] font-extrabold leading-[0.8] tracking-[-0.045em] text-action-hover dark:text-action-text group-data-[density=compact]/report:text-[84px]">
-                Lv.{level.level}
+          <p className="max-w-[30em] text-[17px] leading-[1.7] group-data-[density=compact]/report:text-[15px] group-data-[density=compact]/report:leading-[1.5]">
+            {/* 「0–5 点」整个不拆行 */}
+            {join("detail").replace(/(\d)–(\d+) /g, "$1–\u2060$2\u00a0")}
+          </p>
+          {tone === "roast" && (
+            <ul className="flex flex-wrap gap-2 group-data-[density=compact]/report:gap-1.5">
+              {evidence.map((item) => (
+                <li
+                  key={item.metric}
+                  className="border border-[var(--ar-ink)] px-2 py-1 font-mono text-[13px] leading-[1.35] group-data-[density=compact]/report:px-[7px] group-data-[density=compact]/report:py-[3px] group-data-[density=compact]/report:text-[12px]"
+                >
+                  {metricText(item)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* 等级的大字用掉剩下的高度，文案越长字越小 */}
+          <div className="flex min-h-[72px] flex-1 items-end gap-6 [container-type:size] group-data-[density=compact]/report:gap-[18px]">
+            <div className="flex shrink-0 items-baseline gap-2 font-bold text-[color:var(--ar-hero)]">
+              <span className="text-[min(64px,45cqh)] leading-[0.8] [font-family:var(--ar-display)]">
+                Lv.
               </span>
-              <span className="text-[34px] font-bold leading-none tracking-[-0.02em] text-fg-1 group-data-[density=compact]/report:text-[24px]">
-                {t(`usage.annualReport.titles.${level.titleId}`)}
-              </span>
+              <HeroNumber
+                value={String(level.level)}
+                className="[--hero-size:min(220px,120cqh)] [--hero-width:190px] group-data-[density=compact]/report:[--hero-size:min(250px,120cqh)] group-data-[density=compact]/report:[--hero-width:110px]"
+              />
             </div>
-            <p className="text-[13px] leading-[1.5] text-fg-2 group-data-[density=compact]/report:text-[12px]">
-              {t("usage.annualReport.portrait.levelHint")}
-            </p>
+            <div className="flex min-w-0 flex-col gap-1.5 pb-1 group-data-[density=compact]/report:gap-1">
+              <p className="text-[28px] font-bold leading-[1.3] group-data-[density=compact]/report:text-[26px]">
+                {t(`usage.annualReport.titles.${level.titleId}`)}
+              </p>
+              <p className="max-w-[19em] text-balance text-[14px] leading-[1.5] text-[color:var(--ar-muted)] group-data-[density=compact]/report:text-[13px] group-data-[density=compact]/report:leading-[1.4]">
+                {t("usage.annualReport.portrait.levelHint")}
+              </p>
+            </div>
           </div>
         </div>
         {hasAdvice && (
-          <div className="absolute bottom-[68px] right-0 top-0 flex w-[500px] flex-col justify-center gap-8 group-data-[density=compact]/report:bottom-[52px] group-data-[density=compact]/report:w-[376px] group-data-[density=compact]/report:gap-5">
+          <div className="absolute bottom-[68px] right-0 top-0 flex w-[500px] flex-col gap-[22px] group-data-[density=compact]/report:bottom-[54px] group-data-[density=compact]/report:w-[420px] group-data-[density=compact]/report:justify-between group-data-[density=compact]/report:gap-3">
             <AdviceSection
-              solid
               label={t("usage.annualReport.portrait.do")}
               items={dos}
+              markClassName="bg-[var(--ar-red)] text-[color:var(--ar-cream)] dark:text-[color:var(--ar-black)]"
             />
             <AdviceSection
               label={t("usage.annualReport.portrait.dont")}
               items={donts}
+              markClassName="bg-[var(--ar-ink)] text-[color:var(--ar-paper)]"
             />
           </div>
         )}

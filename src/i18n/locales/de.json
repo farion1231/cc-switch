@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "Am meisten los um {{time}}",
         "chartLabel": "Token nach Tagesstunde. Spitze um {{hour}} Uhr, 0 bis 5 Uhr macht {{share}} aus",
-        "peakTag": "{{hour}} Uhr · Spitze",
         "night": "Nachts, 0–5 Uhr",
         "nightHint": "der Token fielen in diese fünf Stunden",
         "weekend": "Wochenende, ganzes Jahr",
         "weekendHint": "der Token fielen auf Samstag und Sonntag",
         "weekday": "Stärkster Wochentag, ganzes Jahr",
         "weekdayHint": "{{share}} der Token des Jahres",
-        "note": "Stundenwerte zählen ab {{date}}, Ortszeit; Wochenende und Wochentag gelten fürs ganze Jahr. Senkrecht: Token-Anteil der Stunde."
+        "note": "Stundenwerte zählen ab {{date}}, Ortszeit; Wochenende und Wochentag gelten fürs ganze Jahr. Balkenhöhe: Token-Anteil der Stunde.",
+        "rest": "Übrige Stunden"
       },
       "craft": {
-        "title": "Deine Agents führten aus",
-        "commandsUnit": "Befehle",
+        "title": "Deine Agents führten {{commands}} Befehle aus",
         "matrixLabel": "Von 100 Befehlen mit bekanntem Ergebnis gelangen etwa {{succeeded}}, {{failed}} schlugen fehl",
-        "succeeded": "{{succeeded}} von 100 geglückt",
+        "succeeded": "Von 100 mit Ergebnis: {{succeeded}} geglückt",
         "failed": "{{failed}} Fehler",
         "commits": "Git-Commits",
         "commitsHint": "Nur erfolgreiche git commits",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "{{lit}} Abzeichen, Lv.{{level}} {{title}}",
-        "hint": "Vier Abschnitte: Bronze, Silber, Gold, Prisma. Die Füllung zeigt den Weg zur nächsten Stufe",
         "maxed": "Höchste Stufe erreicht",
         "toNext": "{{tier}}: noch {{gap}}",
         "toNextCondition": "{{tier}}: {{target}}, noch {{gap}}",
         "noData": "Noch keine Daten",
-        "progress": "{{tier}}, {{percent}} bis {{next}} geschafft",
         "brief": {
           "commands": "{{value}} Bef.",
           "buildTests": "{{value}} Läufe",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}} Aufr.",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}} Aufr.",
-          "cacheHitRate": "{{value}} Treffer",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}} Modelle",
-          "regularTools": "{{value}} Tools",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}} Tools"
         },
-        "shown": "{{total}} Abzeichen insgesamt, {{shown}} davon hier. Bronze 10, Silber 25, Gold 50, Prisma 100 XP.",
+        "shown": "{{shown}} davon hier. Bronze 10, Silber 25, Gold 50, Prisma 100 XP.",
         "levelUp": "{{xp}} XP bis Lv.{{level}} {{title}}",
         "levelProgress": "Levelfortschritt",
-        "note": "Die Stufen sind ein Spaß, keine Rangliste und kein Können."
+        "note": "Die Stufen sind ein Spaß, keine Rangliste und kein Können.",
+        "summary": "{{total}} Abzeichen: {{tiers}}",
+        "lockedGap": "{{value}}, noch {{gap}}"
       },
       "portrait": {
         "tone": "Tonfall",

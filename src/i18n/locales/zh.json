@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "最忙的是{{time}} 点",
         "chartLabel": "一天 24 小时的 Token 分布，{{hour}} 点最高，0 到 5 点占 {{share}}",
-        "peakTag": "{{hour}} 点 · 最忙",
         "night": "深夜 0–5 点",
         "nightHint": "的 Token 在这五个小时里花掉",
         "weekend": "周末 · 全年",
         "weekendHint": "的 Token 花在周六、周日",
         "weekday": "最忙的星期几 · 全年",
         "weekdayHint": "占全年 Token 的 {{share}}",
-        "note": "小时分布从 {{date}}起累计，按本机时区；周末和星期几按全年算。纵轴是该小时占全天 Token 的比例。"
+        "note": "小时分布从 {{date}}起累计，按本机时区；周末和星期几按全年算。柱高是该小时占全天 Token 的比例。",
+        "rest": "其余时段"
       },
       "craft": {
-        "title": "Agent 替你敲了",
-        "commandsUnit": "条命令",
+        "title": "Agent 替你敲了 {{commands}} 条命令",
         "matrixLabel": "每 100 条已知结果的命令里，约 {{succeeded}} 条成功，{{failed}} 条失败",
-        "succeeded": "每 100 条里 {{succeeded}} 条成功",
+        "succeeded": "每 100 条有结果的命令里 {{succeeded}} 条成功",
         "failed": "{{failed}} 条失败",
         "commits": "git 提交",
         "commitsHint": "只算成功的 git commit",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "点亮 {{lit}} 枚，Lv.{{level}} {{title}}",
-        "hint": "四段进度条 = 铜、银、金、炫彩；填到哪一段，就是离下一档还有多远",
         "maxed": "已达最高档",
         "toNext": "距{{tier}}还差 {{gap}}",
         "toNextCondition": "升{{tier}}：{{target}}，还差 {{gap}}",
         "noData": "暂无数据",
-        "progress": "{{tier}}，到{{next}}已完成 {{percent}}",
         "brief": {
           "commands": "{{value}}",
           "buildTests": "{{value}}",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}}",
           "mcpServers": "{{value}}服务",
-          "mcpCalls": "{{value}}",
-          "cacheHitRate": "命中 {{value}}",
-          "weekendShare": "周末占 {{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}}模型",
-          "regularTools": "{{value}}工具",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}}工具"
         },
-        "shown": "共 {{total}} 枚徽章，这里展示 {{shown}} 枚。每枚铜 10、银 25、金 50、炫彩 100 XP。",
+        "shown": "这里展示 {{shown}} 枚。每枚铜 10、银 25、金 50、炫彩 100 XP。",
         "levelUp": "再 {{xp}} XP 升 Lv.{{level}} {{title}}",
         "levelProgress": "等级进度",
-        "note": "档位是趣味门槛，不代表排名或能力。"
+        "note": "档位是趣味门槛，不代表排名或能力。",
+        "summary": "共 {{total}} 枚：{{tiers}}",
+        "lockedGap": "{{value}}，差 {{gap}}"
       },
       "portrait": {
         "tone": "语气",

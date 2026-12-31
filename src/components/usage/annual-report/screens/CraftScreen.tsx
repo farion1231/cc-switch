@@ -1,11 +1,8 @@
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import type {
   AnnualActivityCount,
   AnnualReportData,
 } from "../annualReportTypes";
-import { HeroNumber } from "./shared/HeroNumber";
 import { ScreenLayout } from "./shared/ScreenLayout";
 import { useAnnualFormat } from "./shared/useAnnualFormat";
 
@@ -17,57 +14,47 @@ function failedPer100({ succeeded, failed }: AnnualActivityCount): number {
   return Math.min(99, Math.max(1, rounded));
 }
 
-// 反色卡片上的红：往卡片文字色靠，浅色、深色下都看得清
-const FAILED_ON_INVERSE =
-  "border-[1.5px] border-current text-[color-mix(in_srgb,var(--danger)_65%,var(--inverse-fg))]";
+const SUCCEEDED = "bg-[var(--ar-cream)]";
+const FAILED = "bg-[var(--ar-red)]";
 
 function ResultMatrix({ failed }: { failed: number }) {
   const { t } = useTranslation();
   const succeeded = 100 - failed;
+  const legend = [
+    {
+      color: SUCCEEDED,
+      text: t("usage.annualReport.craft.succeeded", { succeeded }),
+    },
+    { color: FAILED, text: t("usage.annualReport.craft.failed", { failed }) },
+  ];
   return (
-    <div className="flex w-[296px] shrink-0 flex-col gap-3.5 rounded-dialog bg-inverse p-5 text-inverse-fg">
+    <div className="flex w-[var(--matrix)] shrink-0 flex-col gap-3.5 group-data-[density=compact]/report:gap-3">
       <div
         role="img"
         aria-label={t("usage.annualReport.craft.matrixLabel", {
           succeeded,
           failed,
         })}
-        className="grid grid-cols-10 gap-1"
+        className="grid h-[var(--matrix)] grid-cols-10 grid-rows-10 gap-1.5 group-data-[density=compact]/report:gap-[5px]"
       >
-        {Array.from({ length: 100 }, (_, index) =>
-          index < succeeded ? (
-            <span
-              key={index}
-              className="aspect-square rounded-[4px] bg-inverse-fg"
-            />
-          ) : (
-            <span
-              key={index}
-              className={cn(
-                "flex aspect-square items-center justify-center rounded-[4px]",
-                FAILED_ON_INVERSE,
-              )}
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={3} />
-            </span>
-          ),
-        )}
+        {Array.from({ length: 100 }, (_, index) => (
+          <span
+            key={index}
+            className={index < succeeded ? SUCCEEDED : FAILED}
+          />
+        ))}
       </div>
-      <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-[13px] font-medium leading-4">
-        <span className="flex items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className="h-3 w-3 rounded-[3px] bg-inverse-fg"
-          />
-          {t("usage.annualReport.craft.succeeded", { succeeded })}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className={cn("h-3 w-3 rounded-[3px]", FAILED_ON_INVERSE)}
-          />
-          {t("usage.annualReport.craft.failed", { failed })}
-        </span>
+      {/* 比 100 格宽时伸到右侧列表下面，不换行：矮窗口里换行会挤到页脚 */}
+      <div className="flex w-max gap-x-6 text-[14px] leading-5 group-data-[density=compact]/report:gap-x-5 group-data-[density=compact]/report:text-[13px] group-data-[density=compact]/report:leading-[18px]">
+        {legend.map(({ color, text }) => (
+          <span key={color} className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 shrink-0 ${color}`}
+            />
+            {text}
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -131,54 +118,40 @@ export function CraftScreen({ report, headingId }: CraftScreenProps) {
   ];
 
   return (
-    <div className="relative h-full">
-      <ScreenLayout
-        headingId={headingId}
-        // 宽版：标题和大数字占左上，与右上角的卡片等高；紧凑版：排成一行
-        titleClassName="flex h-[328px] flex-col justify-between pb-2 group-data-[density=compact]/report:h-auto group-data-[density=compact]/report:flex-row group-data-[density=compact]/report:items-baseline group-data-[density=compact]/report:justify-start group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:pb-0"
-        title={
-          <>
-            <span>{t("usage.annualReport.craft.title")} </span>
-            <HeroNumber
-              value={int(commands.total)}
-              className="gap-4 [--hero-size:178px] [--hero-width:590px] group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:[--hero-size:36px] group-data-[density=compact]/report:[--hero-width:300px]"
+    <ScreenLayout
+      headingId={headingId}
+      title={t("usage.annualReport.craft.title", {
+        commands: int(commands.total),
+      })}
+      note={t("usage.annualReport.craft.note", {
+        date: fullDate(activity.from),
+      })}
+    >
+      {/* --matrix 是 100 格的边长，右侧五行和它等高。1200×750 时 394、900×600 时 340，
+          随窗口伸缩，留出图例和页脚的高度 */}
+      <div className="flex items-start gap-16 pt-7 [--matrix:min(calc(min(100vh,900px)-356px),480px)] group-data-[density=compact]/report:gap-9 group-data-[density=compact]/report:pt-4 group-data-[density=compact]/report:[--matrix:min(calc(100vh-260px),calc(100vw-545px),440px)]">
+        {commands.successRate != null && (
+          <ResultMatrix failed={failedPer100(commands)} />
+        )}
+        <dl className="grid h-[var(--matrix)] min-w-0 flex-1 grid-rows-5 border-b border-[var(--ar-rule)]">
+          {stats.map((stat) => (
+            <div
+              key={stat.label}
+              className="grid grid-cols-[128px_144px_minmax(0,1fr)] items-center gap-x-4 border-t border-[var(--ar-rule)] group-data-[density=compact]/report:grid-cols-[minmax(0,1fr)_auto] group-data-[density=compact]/report:content-center group-data-[density=compact]/report:gap-y-[3px]"
             >
-              <span> {t("usage.annualReport.craft.commandsUnit")}</span>
-            </HeroNumber>
-          </>
-        }
-        note={t("usage.annualReport.craft.note", {
-          date: fullDate(activity.from),
-        })}
-      >
-        <div className="flex h-full flex-col justify-end pt-6 group-data-[density=compact]/report:flex-row group-data-[density=compact]/report:items-start group-data-[density=compact]/report:gap-8 group-data-[density=compact]/report:pt-4">
-          {commands.successRate != null && (
-            <div className="absolute right-0 top-0 group-data-[density=compact]/report:static">
-              <ResultMatrix failed={failedPer100(commands)} />
+              <dt className="text-[16px] font-bold leading-[1.3] group-data-[density=compact]/report:leading-[1.4]">
+                {stat.label}
+              </dt>
+              <dd className="whitespace-nowrap text-[40px] font-bold leading-none text-[color:var(--ar-hero)] [font-family:var(--ar-display)] group-data-[density=compact]/report:col-start-2 group-data-[density=compact]/report:row-span-2 group-data-[density=compact]/report:row-start-1 group-data-[density=compact]/report:text-[44px]">
+                {stat.value < 1_000_000 ? int(stat.value) : compact(stat.value)}
+              </dd>
+              <dd className="text-[14px] leading-[1.5] group-data-[density=compact]/report:col-start-1 group-data-[density=compact]/report:text-[13px] group-data-[density=compact]/report:leading-[1.35]">
+                {stat.hint}
+              </dd>
             </div>
-          )}
-          <dl className="grid grid-cols-5 border-t border-border pt-5 group-data-[density=compact]/report:min-w-0 group-data-[density=compact]/report:flex-1 group-data-[density=compact]/report:grid-cols-1 group-data-[density=compact]/report:border-b group-data-[density=compact]/report:border-t-0 group-data-[density=compact]/report:pt-0">
-            {stats.map((stat) => (
-              <div
-                key={stat.label}
-                className="flex min-w-0 flex-col gap-1.5 border-l border-border px-4 first:border-l-0 first:pl-0 last:pr-0 group-data-[density=compact]/report:grid group-data-[density=compact]/report:h-[65px] group-data-[density=compact]/report:grid-cols-[minmax(0,1fr)_auto] group-data-[density=compact]/report:content-center group-data-[density=compact]/report:items-center group-data-[density=compact]/report:gap-x-4 group-data-[density=compact]/report:gap-y-0.5 group-data-[density=compact]/report:border-l-0 group-data-[density=compact]/report:border-t group-data-[density=compact]/report:px-0"
-              >
-                <dt className="text-[14px] leading-5 text-fg-2 group-data-[density=compact]/report:font-semibold group-data-[density=compact]/report:text-fg-1">
-                  {stat.label}
-                </dt>
-                <dd className="text-[44px] font-bold leading-none tracking-[-0.02em] tabular-nums text-fg-1 group-data-[density=compact]/report:col-start-2 group-data-[density=compact]/report:row-span-2 group-data-[density=compact]/report:row-start-1 group-data-[density=compact]/report:text-[30px]">
-                  {stat.value < 1_000_000
-                    ? int(stat.value)
-                    : compact(stat.value)}
-                </dd>
-                <dd className="text-[13px] leading-[1.45] text-fg-2 group-data-[density=compact]/report:text-[12px] group-data-[density=compact]/report:leading-[1.35]">
-                  {stat.hint}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </ScreenLayout>
-    </div>
+          ))}
+        </dl>
+      </div>
+    </ScreenLayout>
   );
 }

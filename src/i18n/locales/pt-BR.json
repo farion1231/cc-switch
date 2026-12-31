@@ -3125,20 +3125,19 @@
       "clock": {
         "title": "Horário mais intenso: {{time}}",
         "chartLabel": "Tokens por hora do dia. O pico é às {{hour}}h, e das 0h às 5h ficam {{share}}",
-        "peakTag": "{{hour}}h · pico",
         "night": "Madrugada, 0h–5h",
         "nightHint": "dos tokens foram usados nessas cinco horas",
         "weekend": "Fins de semana, ano todo",
         "weekendHint": "dos tokens foram usados aos sábados e domingos",
         "weekday": "Dia mais intenso, ano todo",
         "weekdayHint": "{{share}} dos tokens do ano",
-        "note": "Dados por hora desde {{date}}, no fuso local; fim de semana e dia da semana cobrem o ano todo. Eixo vertical: parcela de tokens da hora."
+        "note": "Dados por hora desde {{date}}, no fuso local; fim de semana e dia da semana cobrem o ano todo. Altura da barra: parcela de tokens da hora.",
+        "rest": "Demais horas"
       },
       "craft": {
-        "title": "Seus agentes executaram",
-        "commandsUnit": "comandos",
+        "title": "Seus agentes executaram {{commands}} comandos",
         "matrixLabel": "De cada 100 comandos com resultado conhecido, cerca de {{succeeded}} deram certo e {{failed}} falharam",
-        "succeeded": "{{succeeded}} de 100 com êxito",
+        "succeeded": "De 100 com resultado: {{succeeded}} com êxito",
         "failed": "{{failed}} falhas",
         "commits": "Commits git",
         "commitsHint": "Só os git commit com êxito",
@@ -3156,32 +3155,24 @@
       },
       "seals": {
         "title": "{{lit}} emblemas, Lv.{{level}} {{title}}",
-        "hint": "Quatro partes: bronze, prata, ouro, prisma. O preenchimento mostra quanto falta para o próximo nível",
         "maxed": "Nível máximo",
         "toNext": "{{tier}}: faltam {{gap}}",
         "toNextCondition": "{{tier}}: {{target}}, faltam {{gap}}",
         "noData": "Ainda sem dados",
-        "progress": "{{tier}}, {{percent}} do caminho até {{next}}",
         "brief": {
           "commands": "{{value}} cmd.",
           "buildTests": "{{value}} exec.",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}} cham.",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}} cham.",
-          "cacheHitRate": "{{value}}",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}}",
-          "regularTools": "{{value}}",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}}"
         },
-        "shown": "{{shown}} de {{total}} emblemas aqui. Bronze 10, prata 25, ouro 50, prisma 100 XP.",
+        "shown": "{{shown}} deles aqui. Bronze 10, prata 25, ouro 50, prisma 100 XP.",
         "levelUp": "{{xp}} XP até Lv.{{level}} {{title}}",
         "levelProgress": "Progresso do nível",
-        "note": "Os níveis são só diversão, não medem posição nem habilidade."
+        "note": "Os níveis são só diversão, não medem posição nem habilidade.",
+        "summary": "{{total}} emblemas: {{tiers}}",
+        "lockedGap": "{{value}}, faltam {{gap}}"
       },
       "portrait": {
         "tone": "Tom",

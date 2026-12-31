@@ -1,45 +1,39 @@
 import { cn } from "@/lib/utils";
 import type { AnnualBadgeId, AnnualBadgeTier } from "../../annualReportTypes";
-import { BADGE_ICONS } from "./badgeIcons";
+import { BADGE_SEALS } from "./badgeSeals";
 
-/** 档位靠外形区分，不只靠颜色：外圈、实底、双线框、单线框、虚线框 */
-const TIER_SHAPE: Record<AnnualBadgeTier, string> = {
+/** 档位靠底色和边框一起区分：错位双色、实底、白底框、空心框、虚线框 */
+const TIER_STYLE: Record<AnnualBadgeTier, string> = {
   prismatic:
-    "bg-action text-fg-1 shadow-[0_0_0_3px_var(--bg-app),0_0_0_5px_var(--action-bg)] dark:text-inverse-fg",
-  gold: "bg-inverse text-inverse-fg",
+    "bg-[var(--ar-red)] text-[color:var(--ar-cream)] shadow-[6px_6px_0_var(--ar-blue)] dark:text-[color:var(--ar-black)] dark:shadow-[0_0_0_2px_var(--ar-paper),7px_7px_0_var(--ar-blue)]",
+  gold: "bg-[var(--ar-black)] text-[color:var(--ar-yellow)] dark:bg-[var(--ar-yellow)] dark:text-[color:var(--ar-black)]",
   silver:
-    "border-[1.5px] border-fg-1 text-fg-1 shadow-[inset_0_0_0_3px_var(--bg-app),inset_0_0_0_4.5px_var(--text-1)]",
-  bronze: "border-[1.5px] border-fg-2 text-fg-1",
-  locked: "border-[1.5px] border-dashed border-border-strong text-fg-3",
+    "border-[3px] border-[var(--ar-black)] bg-[var(--ar-cream)] text-[color:var(--ar-black)] dark:border-0 dark:shadow-[inset_0_0_0_5px_var(--ar-cream),inset_0_0_0_8px_var(--ar-black)]",
+  bronze: "border-[3px] border-[var(--ar-ink)]",
+  locked:
+    "border-2 border-dashed border-[var(--ar-ink)] text-[color:color-mix(in_srgb,var(--ar-ink)_40%,transparent)] dark:border-[color-mix(in_srgb,var(--ar-ink)_50%,var(--ar-paper))] dark:text-[color:color-mix(in_srgb,var(--ar-ink)_50%,var(--ar-paper))]",
 };
 
 interface BadgeGlyphProps {
+  id: AnnualBadgeId;
   tier: AnnualBadgeTier;
-  /** 不传就只画档位外形，图例用 */
-  id?: AnnualBadgeId;
+  /** 用 --seal 定边长，字号和圆角按比例跟着变 */
   className?: string;
 }
 
-export function BadgeGlyph({ tier, id, className }: BadgeGlyphProps) {
-  const Icon = id ? BADGE_ICONS[id] : null;
+/** 徽章印章。汉字只作装饰，名称和档位要另外写成文字 */
+export function BadgeGlyph({ id, tier, className }: BadgeGlyphProps) {
   return (
     <span
       aria-hidden="true"
+      lang="zh-Hans"
       className={cn(
-        "flex shrink-0 items-center justify-center",
-        Icon
-          ? "h-[54px] w-[54px] rounded-[15px] group-data-[density=compact]/report:h-11 group-data-[density=compact]/report:w-11 group-data-[density=compact]/report:rounded-[12px]"
-          : "h-5 w-5 rounded-[5px]",
-        TIER_SHAPE[tier],
+        "flex h-[var(--seal)] w-[var(--seal)] shrink-0 items-center justify-center rounded-[calc(var(--seal)*0.154)] text-[length:calc(var(--seal)*0.577)] font-bold leading-none",
+        TIER_STYLE[tier],
         className,
       )}
     >
-      {Icon && (
-        <Icon
-          strokeWidth={1.75}
-          className="h-[25px] w-[25px] group-data-[density=compact]/report:h-5 group-data-[density=compact]/report:w-5"
-        />
-      )}
+      {BADGE_SEALS[id]}
     </span>
   );
 }

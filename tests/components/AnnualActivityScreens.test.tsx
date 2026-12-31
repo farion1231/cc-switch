@@ -150,6 +150,9 @@ describe("ClockScreen", () => {
     );
     expect(screen.getByText(/从 2026年12月1日起累计/)).toBeInTheDocument();
     expect(screen.getByText("星期三")).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: /22 点最高，0 到 5 点占 10%/ }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -159,6 +162,9 @@ describe("CraftScreen", () => {
     expect(
       screen.getByText(/从 2026年12月1日起累计，只含 Claude Code 与 Codex/),
     ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Agent 替你敲了 31,480 条命令",
+    );
     expect(screen.getByText("1,204")).toBeInTheDocument();
     expect(
       screen.getByRole("img", { name: /约 94 条成功，6 条失败/ }),
@@ -173,6 +179,20 @@ describe("CraftScreen", () => {
     expect(
       screen.getByRole("img", { name: /约 99 条成功，1 条失败/ }),
     ).toBeInTheDocument();
+  });
+
+  it("scales a handful of commands to 100 and leaves unknown results out", () => {
+    const report = makeReport({
+      activity: { ...activity, commands: count(5, 2, 1) },
+    });
+    renderScreen(<CraftScreen report={report} headingId="h" />);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Agent 替你敲了 5 条命令",
+    );
+    expect(
+      screen.getByText("每 100 条有结果的命令里 67 条成功"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("33 条失败")).toBeInTheDocument();
   });
 
   it("claims no success rate when no result is known", () => {
@@ -192,21 +212,19 @@ describe("CraftScreen", () => {
 });
 
 describe("SealsScreen", () => {
-  it("writes the tier, the gap and the progress as text", () => {
+  it("writes the tier and the value under each badge, and the gap for screen readers", () => {
     renderScreen(<SealsScreen report={makeReport()} headingId="h" />);
     // 金档，升炫彩要 96% 且 100 亿：差的是命中率
-    const card = within(badgeCard("缓存炼金"));
-    expect(card.getByText("金")).toBeInTheDocument();
+    const card = badgeCard("缓存炼金");
+    expect(card).toHaveTextContent("金 ·92.8%");
     expect(
-      card.getByText("升炫彩：缓存命中 96%，还差 3.2 个百分点"),
+      within(card).getByText("升炫彩：缓存命中 96%，还差 3.2 个百分点"),
     ).toBeInTheDocument();
-    expect(card.getByRole("progressbar")).toHaveAttribute(
-      "aria-valuetext",
-      "金，到炫彩已完成 95%",
-    );
     expect(
       within(badgeCard("全勤打卡")).getByText("距炫彩还差 26 天"),
     ).toBeInTheDocument();
+    // 印章上的汉字只是装饰
+    expect(within(card).getByText("炼")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("says there is no data instead of showing zero for badges not counted yet", () => {
@@ -219,6 +237,75 @@ describe("SealsScreen", () => {
     const card = badgeCard("终端忍者");
     expect(within(card).getByText("暂无数据")).toBeInTheDocument();
     expect(card).not.toHaveTextContent("0");
+  });
+
+  const tiersShown = () =>
+    screen
+      .getAllByRole("listitem")
+      .map((item) => within(item).getByText(/ ·$/).textContent);
+
+  it("shows every badge at the top tier when all are maxed", () => {
+    const report = makeReport(
+      {},
+      {
+        totalTokens: 30_000_000_000,
+        outputTokens: 500_000_000,
+        peakDayTokens: 900_000_000,
+        activeDays: 361,
+        longestStreak: 200,
+        activeWeeks: 53,
+        cacheHitRate: 0.97,
+        regularModels: 18,
+        usedModels: 61,
+        regularTools: 9,
+        multiToolDays: 140,
+        lightModelShare: 0.4,
+        weekendShare: 0.45,
+        nightShare: 0.33,
+        morningShare: 0.27,
+        commands: 250_000,
+        commandSuccessRate: 0.98,
+        commits: 4_200,
+        buildTests: 16_000,
+        buildTestPassRate: 0.88,
+        subagents: 2_600,
+        skills: 91,
+        skillCalls: 5_200,
+        mcpServers: 23,
+        mcpCalls: 26_000,
+        mcpSuccessRate: 0.99,
+      },
+    );
+    renderScreen(<SealsScreen report={report} headingId="h" />);
+    expect(tiersShown()).toEqual(Array(12).fill("炫彩 ·"));
+    expect(screen.getAllByText("已达最高档")).toHaveLength(12);
+    expect(
+      screen.getByText("共 23 枚：炫彩 23 · 金 0 · 银 0 · 铜 0 · 待点亮 0"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows how far away each badge is when none is lit", () => {
+    const none = Object.fromEntries(
+      Object.keys(facts).map((id) => [id, 0]),
+    ) as unknown as AnnualFacts;
+    const report = makeReport(
+      {},
+      { ...none, activeDays: 1, cacheHitRate: 0.3 },
+    );
+    renderScreen(<SealsScreen report={report} headingId="h" />);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "点亮 0 枚，Lv.1 见习生",
+    );
+    expect(tiersShown()).toEqual(Array(12).fill("待点亮 ·"));
+    expect(
+      within(badgeCard("缓存炼金")).getByText("30%，差 40%"),
+    ).toBeInTheDocument();
+    expect(
+      within(badgeCard("全勤打卡")).getByText("1，差 59"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "等级进度" }),
+    ).toHaveAttribute("aria-valuenow", "0");
   });
 });
 
@@ -242,6 +329,16 @@ describe("PortraitScreen", () => {
 
     await user.click(neutral);
     expect(heading).toHaveTextContent("缓存用得省，夜里开工多");
+  });
+
+  it("drops the advice column and its footnote when there is no advice", () => {
+    const report = makeReport();
+    report.persona = { ...report.persona, dos: [], donts: [] };
+    renderScreen(<PortraitScreen report={report} headingId="h" />);
+    expect(screen.getByText("专家")).toBeInTheDocument();
+    expect(screen.queryByText("宜")).not.toBeInTheDocument();
+    expect(screen.queryByText("忌")).not.toBeInTheDocument();
+    expect(screen.queryByText(/每条建议下面/)).not.toBeInTheDocument();
   });
 });
 

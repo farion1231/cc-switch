@@ -3058,20 +3058,19 @@
       "clock": {
         "title": "En yoğun saat {{time}}",
         "chartLabel": "Saatlere göre token dağılımı. Zirve {{hour}}:00, 0–5 arası {{share}}",
-        "peakTag": "{{hour}}:00 · zirve",
         "night": "Gece, 0–5",
         "nightHint": "oranında token bu beş saatte harcandı",
         "weekend": "Hafta sonu, tüm yıl",
         "weekendHint": "oranında token cumartesi ve pazar harcandı",
         "weekday": "En yoğun gün, tüm yıl",
         "weekdayHint": "Yılın token toplamında payı {{share}}",
-        "note": "Saatlik veriler {{date}} tarihinden itibaren, yerel saatle; hafta sonu ve gün tüm yılı kapsar. Dikey eksen: saatin token payı."
+        "note": "Saatlik veriler {{date}} tarihinden itibaren, yerel saatle; hafta sonu ve gün tüm yılı kapsar. Sütun yüksekliği: saatin token payı.",
+        "rest": "Diğer saatler"
       },
       "craft": {
-        "title": "Agent'ların çalıştırdığı",
-        "commandsUnit": "komut",
+        "title": "Agent'ların {{commands}} komut çalıştırdı",
         "matrixLabel": "Sonucu bilinen her 100 komuttan yaklaşık {{succeeded}} tanesi başarılı, {{failed}} tanesi başarısız",
-        "succeeded": "100'de {{succeeded}} başarılı",
+        "succeeded": "Sonucu bilinen 100'de {{succeeded}} başarılı",
         "failed": "{{failed}} hatalı",
         "commits": "Git commit'leri",
         "commitsHint": "Yalnızca başarılı git commit'ler",
@@ -3089,32 +3088,24 @@
       },
       "seals": {
         "title": "{{lit}} rozet, Lv.{{level}} {{title}}",
-        "hint": "Dört bölüm: bronz, gümüş, altın, prizma. Dolgu, sonraki kademeye yakınlığı gösterir",
         "maxed": "En üst kademe",
         "toNext": "{{tier}}: {{gap}} kaldı",
         "toNextCondition": "{{tier}}: {{target}}, {{gap}} kaldı",
         "noData": "Henüz veri yok",
-        "progress": "{{tier}}, {{next}} için {{percent}} tamamlandı",
         "brief": {
           "commands": "{{value}} komut",
           "buildTests": "{{value}} kez",
-          "skills": "{{value}}",
-          "skillCalls": "{{value}} çağrı",
           "mcpServers": "{{value}}",
-          "mcpCalls": "{{value}} çağrı",
-          "cacheHitRate": "{{value}}",
-          "weekendShare": "{{value}}",
-          "activeWeeks": "{{value}}",
-          "outputTokens": "{{value}}",
           "subagents": "{{value}}",
           "regularModels": "{{value}} model",
-          "regularTools": "{{value}} araç",
-          "multiToolDays": "{{value}}"
+          "regularTools": "{{value}} araç"
         },
-        "shown": "Toplam {{total}} rozetten {{shown}} tanesi burada. Bronz 10, gümüş 25, altın 50, prizma 100 XP.",
+        "shown": "Burada {{shown}} tanesi var. Bronz 10, gümüş 25, altın 50, prizma 100 XP.",
         "levelUp": "Lv.{{level}} {{title}} için {{xp}} XP",
         "levelProgress": "Seviye ilerlemesi",
-        "note": "Kademeler eğlence içindir; sıralama ya da yetenek ölçüsü değildir."
+        "note": "Kademeler eğlence içindir; sıralama ya da yetenek ölçüsü değildir.",
+        "summary": "Toplam {{total}} rozet: {{tiers}}",
+        "lockedGap": "{{value}}, {{gap}} kaldı"
       },
       "portrait": {
         "tone": "Üslup",
