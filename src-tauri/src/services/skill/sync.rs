@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// 复制暂存目录放了这么久才算残留。一次复制不可能跑一整天；不看进程号是否还在，因为命令行、
+/// Flatpak、WSL 里的进程可能写同一个目录，它们的进程号在这里查不准。
+const COPY_STAGING_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// 2025-01-01，早于用这种暂存目录名的第一个版本。时间更早的名字不是我们起的。
+const COPY_STAGING_EPOCH: Duration = Duration::from_secs(1_735_689_600);
+
 impl SkillService {
     // ========== 文件同步方法 ==========
 
@@ -484,8 +491,11 @@ impl SkillService {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let tmp_name = Self::sanitize_backup_segment(directory);
-        let tmp = parent.join(format!(".{tmp_name}.tmp-{}-{nonce}", std::process::id()));
+        let tmp = parent.join(Self::copy_staging_name(
+            directory,
+            std::process::id(),
+            nonce,
+        ));
 
         if tmp.exists() || Self::is_symlink(&tmp) {
             Self::remove_path(&tmp)?;
@@ -511,6 +521,78 @@ impl SkillService {
         })?;
 
         Ok(())
+    }
+
+    /// `replace_dest_with_copy` 的暂存目录名：`.<技能>.tmp-<进程号>-<创建时的 Unix 纳秒>`。
+    pub(super) fn copy_staging_name(directory: &str, pid: u32, nonce: u128) -> String {
+        let name = Self::sanitize_backup_segment(directory);
+        format!(".{name}.tmp-{pid}-{nonce}")
+    }
+
+    /// 从暂存目录名里取出创建时间（Unix 纳秒）。用取出的值重新拼一遍，和原名逐字相同才认，
+    /// 别的程序或用户自己起的相近名字不会被当成我们的。
+    pub(super) fn parse_copy_staging_name(name: &str) -> Option<u128> {
+        let (directory, owner) = name.strip_prefix('.')?.rsplit_once(".tmp-")?;
+        let (pid, nonce) = owner.split_once('-')?;
+        let (pid, nonce) = (pid.parse().ok()?, nonce.parse().ok()?);
+        (nonce >= COPY_STAGING_EPOCH.as_nanos()
+            && Self::copy_staging_name(directory, pid, nonce) == name)
+            .then_some(nonce)
+    }
+
+    /// 启动清理：复制到一半时退出（如更新后重启），`replace_dest_with_copy` 的暂存目录会留在
+    /// 应用的 skills 目录里，没有别的地方会再碰它。里面只有主副本的拷贝，删掉不丢内容。
+    pub fn remove_orphaned_copy_staging() -> usize {
+        if !Feature::Skills.enabled() {
+            return 0;
+        }
+        let Ok(ssot_dir) = Self::get_ssot_dir() else {
+            return 0;
+        };
+        Feature::Skills
+            .apps()
+            // 这两个应用从不部署 Skill，目录里不会有我们的东西
+            .filter(|app| !matches!(app, AppType::ClaudeDesktop | AppType::OpenClaw))
+            .filter_map(|app| Self::get_distinct_app_skills_dir(&ssot_dir, &app).ok())
+            .map(|app_dir| Self::remove_orphaned_copy_staging_in(&app_dir, SystemTime::now()))
+            .sum()
+    }
+
+    /// 只删名字完全符合 `copy_staging_name`、创建超过 `COPY_STAGING_MAX_AGE` 的真实目录；
+    /// 链接和普通文件一律不动。
+    pub(super) fn remove_orphaned_copy_staging_in(app_dir: &Path, now: SystemTime) -> usize {
+        let Ok(entries) = fs::read_dir(app_dir) else {
+            return 0;
+        };
+        let now = now
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let expired = entry
+                .file_name()
+                .to_str()
+                .and_then(Self::parse_copy_staging_name)
+                .is_some_and(|created| {
+                    now.saturating_sub(created) > COPY_STAGING_MAX_AGE.as_nanos()
+                });
+            // DirEntry::file_type 不跟随链接；Windows 的目录联接也算链接。
+            if !expired || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            match fs::remove_dir_all(&path) {
+                Ok(()) => {
+                    removed += 1;
+                    log::info!("已清理中断的 Skill 复制残留: {}", path.display());
+                }
+                Err(err) => {
+                    log::warn!("清理 Skill 复制残留失败 {}: {err}", path.display());
+                }
+            }
+        }
+        removed
     }
 
     /// 判断路径是否为指向 SSOT 目录内的符号链接。

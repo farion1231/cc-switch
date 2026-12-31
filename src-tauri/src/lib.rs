@@ -1352,6 +1352,8 @@ pub fn run() {
                             Ok(_) => {}
                             Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
+                        // 上次复制 Skill 时中途退出留下的暂存目录
+                        crate::services::SkillService::remove_orphaned_copy_staging();
                     });
                 }
                 // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
