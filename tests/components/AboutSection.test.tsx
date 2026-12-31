@@ -150,8 +150,8 @@ describe("AboutSection update button", () => {
 
     await userEvent.click(entryButton);
     expect(
-      await screen.findByRole("tablist", {
-        name: "usage.annualReport.progressLabel",
+      await screen.findByRole("dialog", {
+        name: /^usage\.annualReport\.shell\.title/,
       }),
     ).toBeInTheDocument();
     client.clear();

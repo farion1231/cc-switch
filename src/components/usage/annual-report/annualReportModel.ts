@@ -19,8 +19,6 @@ import type {
   AnnualHours,
   AnnualMonthPoint,
   AnnualPeakDay,
-  AnnualPersonaId,
-  AnnualPersonaTrait,
   AnnualReportData,
   AnnualStreakRange,
   AnnualTokenPart,
@@ -38,13 +36,6 @@ import type {
   UsageHourDistribution,
   UsageSummaryByApp,
 } from "@/types/usage";
-
-// 旧界面从这里取类型，T04、T06 换掉后删
-export type {
-  AnnualPersonaId,
-  AnnualPosterThemeId,
-  AnnualReportData,
-} from "./annualReportTypes";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKENS_PER_BOOK = 400_000;
@@ -224,41 +215,6 @@ function dailyTokensOf(stat: DailyStats): number {
     (stat.totalCacheCreationTokens || 0) +
     (stat.totalCacheReadTokens || 0)
   );
-}
-
-export function deriveAnnualPersona(params: {
-  cacheHitRate: number;
-  distinctModelCount: number;
-  longestStreak: number;
-  weekendShare: number;
-  totalTokens: number;
-  activeDays: number;
-}): AnnualPersonaId {
-  const {
-    cacheHitRate,
-    distinctModelCount,
-    longestStreak,
-    weekendShare,
-    totalTokens,
-    activeDays,
-  } = params;
-
-  if (cacheHitRate >= 0.72 && totalTokens >= 1_000_000) {
-    return "cacheAlchemist";
-  }
-  if (weekendShare >= 0.34 && activeDays >= 10) {
-    return "weekendMaverick";
-  }
-  if (longestStreak >= 21) {
-    return "marathonBuilder";
-  }
-  if (distinctModelCount >= 5) {
-    return "polyglotConductor";
-  }
-  if (totalTokens >= 50_000_000) {
-    return "hyperscaleArchitect";
-  }
-  return "sparkExplorer";
 }
 
 const shareOf = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
@@ -460,11 +416,6 @@ function countMultiToolDays(year: number, byApp: DailyStats[][]): number {
   return Array.from(toolsPerDay.values()).filter(
     (count) => count >= MULTI_TOOL_DAY_MIN_TOOLS,
   ).length;
-}
-
-function formatCompactPercent(ratio: number): string {
-  const pct = Math.max(0, Math.min(100, ratio * 100));
-  return `${pct.toFixed(pct >= 99.95 ? 0 : 1)}%`;
 }
 
 export function buildAnnualReportData(
@@ -812,30 +763,6 @@ export function buildAnnualReportData(
     Array.from(providerTotals.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ??
     null;
 
-  const personaId = deriveAnnualPersona({
-    cacheHitRate: summary.cacheHitRate,
-    distinctModelCount,
-    longestStreak,
-    weekendShare,
-    totalTokens: summary.realTotalTokens,
-    activeDays,
-  });
-
-  const personaTraits: AnnualPersonaTrait[] = [
-    {
-      key: "cacheHit",
-      value: formatCompactPercent(summary.cacheHitRate),
-    },
-    {
-      key: "modelVariety",
-      value: String(distinctModelCount),
-    },
-    {
-      key: "streak",
-      value: String(longestStreak),
-    },
-  ];
-
   const elapsedDays = elapsedDaysOf(year, nowDate);
   const totalCostUsd = parseFiniteNumber(summary.totalCost) ?? 0;
   const tokenParts: AnnualTokenPart[] = (
@@ -935,8 +862,6 @@ export function buildAnnualReportData(
     topApps,
     distinctProviderCount,
     topProviderName,
-    personaId,
-    personaTraits,
     heatmap,
     elapsedDays,
     outputPerDay: summary.totalOutputTokens / elapsedDays,

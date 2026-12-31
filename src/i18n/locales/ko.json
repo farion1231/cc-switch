@@ -2907,129 +2907,376 @@
     "annualReport": {
       "entryButton": "연간 리포트",
       "entryTip": "연간 코딩 리포트 열기",
-      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
-      "coverTitle": "{{year}} AI 코딩 연간 리포트",
-      "subtitle": "Your Year in Code & Intelligence",
-      "startButton": "리포트 시작하기 →",
-      "progressLabel": "연간 리포트 챕터",
-      "goToSlide": "{{total}}개 중 {{index}}번째 챕터로 이동",
-      "pauseAutoplay": "자동 재생 일시정지",
-      "resumeAutoplay": "자동 재생 재개",
-      "close": "연간 리포트 닫기",
-      "prev": "이전 챕터",
-      "next": "다음 챕터",
-      "loading": "연간 리포트를 구성하는 중…",
-      "emptyTitle": "{{year}}년 사용 기록이 없습니다",
-      "emptyDescription": "세션이나 라우팅 요청이 기록되면 이곳에 연간 스토리가 표시됩니다.",
-      "units": {
-        "days": "{{count}}일",
-        "requests": "{{count}} 요청"
-      },
       "cover": {
-        "firstActive": "첫 활동일",
-        "activeDays": "활동 일수",
-        "longestStreak": "최장 연속 기록"
-      },
-      "scale": {
-        "chapter": "CHAPTER 01 · 연산 규모",
-        "subtitle": "연간 총 처리 Tokens",
-        "yoyLabel": "전년 대비",
-        "booksEquivalent": "≈ 기술서 {{count}}권 분량",
-        "totalRequests": "총 요청 수",
-        "outputTokens": "생성 출력",
-        "cacheHitRate": "캐시 적중률",
-        "estimatedCost": "연간 예상 비용"
-      },
-      "rhythm": {
-        "chapter": "CHAPTER 02 · 시간 리듬",
-        "headline": "{{month}}에 코딩 몰입도가 정점에 달했습니다",
-        "emptyHeadline": "연간 코딩 리듬",
-        "peakDay": "피크 데이",
-        "currentStreakPill": "현재 연속 {{count}}일",
-        "longestStreakPill": "최장 연속 {{count}}일",
-        "weeklyRhythm": "요일별 리듬",
-        "weekendShare": "주말 비중 {{percent}}"
-      },
-      "stack": {
-        "chapter": "CHAPTER 03 · 탑 라인업",
-        "topModelBadge": "#1 탑 모델",
-        "shareLabel": "연간 토큰 비중",
-        "topModelsTitle": "TOP 5 모델",
-        "topAppsTitle": "주요 CLI 도구",
-        "providersCount": "활성 공급자 {{count}}개"
+        "title": "{{year}}년 AI 코딩 결산",
+        "source": "이 기기의 데이터만 사용, 전송 없음",
+        "moreTools": "{{names}} 등 도구 {{count}}개",
+        "heatmapCaption": "한 칸이 하루 · 활동한 날 {{count}}일",
+        "heatmapLabel": "{{year}}년 일별 사용량 히트맵, 활동한 날 {{count}}일"
       },
       "persona": {
-        "chapter": "CHAPTER 04 · AI 아키타입",
-        "toPoster": "요약 포스터 보기 →",
-        "traits": {
-          "cacheHit": "캐시 적중 · {{value}}",
-          "modelVariety": "사용 모델 · {{value}}개",
-          "streak": "최장 연속 · {{value}}일"
-        }
-      },
-      "personas": {
-        "cacheAlchemist": {
-          "title": "캐시 연금술사",
-          "en": "CACHE ALCHEMIST",
-          "rarity": "희귀 · 고효율",
-          "quote": "컨텍스트 재사용을 예술로 승화시켜 긴 대화도 빠르고 알뜰하게 이끌었습니다."
+        "advice": {
+          "minimalTestCommand": "통과하는 최소 테스트 명령을 AGENTS.md에 적기",
+          "lightModelForSmallTasks": "한 줄 질문은 경량 모델에 맡기기",
+          "nightIdeasToTodo": "밤에 떠오른 생각은 todo에 적고 낮에 맡기기",
+          "reuseSession": "한 가지 일은 한 세션에서 끝내기",
+          "commitSmallSteps": "작은 단계마다 커밋하기",
+          "splitToSubagents": "서로 무관한 일은 서브에이전트에 나누기",
+          "retryWithoutReading": "오류를 읽지 않고 같은 명령 다시 실행하기",
+          "hoardSkills": "한두 번 쓰고 마는 Skill 쌓아 두기",
+          "keepFlakyMcp": "자주 실패하는 MCP 서버 방치하기",
+          "cramIntoOneDay": "일주일 치 일을 하루에 몰아넣기",
+          "fillWeekends": "주말까지 일로 채우기",
+          "oneModelForAll": "크고 작은 일을 모두 한 모델에 맡기기"
         },
-        "polyglotConductor": {
-          "title": "멀티모델 지휘자",
-          "en": "POLYGLOT CONDUCTOR",
-          "rarity": "희귀 · 멀티 모델",
-          "quote": "여러 AI 모델의 강점을 적재적소에 조율하며 최고의 결과를 만들어냈습니다."
-        },
-        "marathonBuilder": {
-          "title": "마라톤 빌더",
-          "en": "MARATHON BUILDER",
-          "rarity": "에픽 · 꾸준한 페이스",
-          "quote": "위대한 소프트웨어는 매일의 꾸준함에서 완성됩니다. 연속 기록이 이를 증명합니다."
-        },
-        "weekendMaverick": {
-          "title": "주말 개척자",
-          "en": "WEEKEND MAVERICK",
-          "rarity": "희귀 · 창의적 스파크",
-          "quote": "달력이 느려지는 주말마다 창의력이 폭발해 대담한 아이디어를 구현했습니다."
-        },
-        "hyperscaleArchitect": {
-          "title": "하이퍼스케일 설계자",
-          "en": "HYPERSCALE ARCHITECT",
-          "rarity": "전설 · 대규모 연산",
-          "quote": "수많은 토큰을 설계도대로 지휘하며 거대한 시스템을 완성했습니다."
-        },
-        "sparkExplorer": {
-          "title": "스파크 탐험가",
-          "en": "SPARK EXPLORER",
-          "rarity": "라이징 · 호기심",
-          "quote": "모든 돌파구는 첫 프롬프트에서 시작됩니다. 올해 더 큰 도약의 초석을 다졌습니다."
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "캐시를 알뜰하게 활용",
+              "detail": "입력의 {{value}}가 캐시에서 나와 컨텍스트를 잘 재사용했습니다."
+            },
+            "roast": {
+              "headline": "캐시 적중 {{value}}",
+              "detail": "같은 컨텍스트를 하도 읽어서 캐시가 외울 지경입니다."
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}} 연속 사용",
+              "detail": "가장 긴 연속 기록은 {{value}}, 꾸준한 흐름입니다."
+            },
+            "roast": {
+              "headline": "{{value}}, 달력에 빈칸 없음",
+              "detail": "{{value}} 연속 가동이라 Agent는 대체 휴무도 못 썼습니다."
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "명령이 안정적",
+              "detail": "결과가 확인된 명령의 {{value}}가 성공했습니다."
+            },
+            "roast": {
+              "headline": "명령 성공률 {{value}}",
+              "detail": "남은 실패는 오류 메시지에게도 할 일을 준 셈입니다."
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "모델을 골라서 사용",
+              "detail": "1000만 Token을 넘긴 모델은 {{value}}입니다."
+            },
+            "roast": {
+              "headline": "모델 {{value}} 교대 근무",
+              "detail": "모두 1000만 Token 이상, 모델 선정 회의가 1년 내내 열린 셈입니다."
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "도구를 바꿔 가며 사용",
+              "detail": "요청이 20회 이상인 도구는 {{value}}입니다."
+            },
+            "roast": {
+              "headline": "도구 {{value}} 교대 근무",
+              "detail": "어느 창에서 뭐가 돌아가는지 기억하는 것만도 일입니다."
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "밤에 많이 작업",
+              "detail": "Token의 {{value}}를 0~5시에 썼습니다."
+            },
+            "roast": {
+              "headline": "야간 근무 {{value}}",
+              "detail": "0~5시에 Token의 {{value}}를 태웠네요. Agent가 야간조였나요?"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "이른 아침부터 시작",
+              "detail": "Token의 {{value}}를 5~9시에 썼습니다."
+            },
+            "roast": {
+              "headline": "아침 근무 {{value}}",
+              "detail": "5~9시에 Token의 {{value}}를 썼습니다. Agent가 알람보다 먼저 깹니다."
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "주말에도 자주 작업",
+              "detail": "Token의 {{value}}를 토·일요일에 썼습니다."
+            },
+            "roast": {
+              "headline": "주말 근무 {{value}}",
+              "detail": "토·일요일에 Token의 {{value}}를 썼습니다. Agent는 주말을 모릅니다."
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "올해 {{value}} 사용",
+              "detail": "사용 기록이 있는 날은 모두 {{value}}입니다."
+            },
+            "roast": {
+              "headline": "1년에 {{value}} 출석",
+              "detail": "아직 습관이 안 보여서 놀릴 거리가 없습니다."
+            }
+          }
         }
       },
       "poster": {
-        "title": "나의 {{year}} 요약 포스터",
-        "subtitle": "테마를 선택하고 고해상도 PNG로 저장하거나 바로 복사하세요",
-        "themeLabel": "포스터 테마",
-        "themes": {
-          "ember": "엠버 펄스",
-          "acid": "애시드 라임",
-          "aurora": "오로라 바이올렛"
-        },
-        "activeStreakLabel": "활동 및 연속",
-        "activeStreakValue": "{{activeDays}}일 활동 / {{streak}}일 연속",
-        "requestsCacheLabel": "요청 및 캐시",
-        "requestsCacheValue": "{{requests}}건 · {{hitRate}}",
-        "topModelLabel": "탑 모델",
-        "topAppPeakLabel": "주력 도구 및 피크일",
-        "topAppPeakValue": "{{app}} · {{date}}",
-        "periodRange": "JAN — DEC",
-        "saveButton": "고해상도 PNG 저장",
-        "copyButton": "포스터 이미지 복사",
-        "replayButton": "다시 보기",
+        "title": "{{year}}년 공유 포스터",
+        "themeLabel": "포스터 색상",
+        "saveButton": "PNG 저장",
+        "copyButton": "이미지 복사",
         "saveSuccess": "포스터가 {{path}}에 저장되었습니다",
         "saveFailed": "포스터 저장 실패: {{error}}",
         "copySuccess": "포스터 이미지가 클립보드에 복사되었습니다",
         "copyFailed": "포스터 복사 실패: {{error}}",
-        "copyUnsupported": "이 환경에서는 이미지 클립보드 복사를 지원하지 않습니다"
+        "copyUnsupported": "이 환경에서는 이미지 클립보드 복사를 지원하지 않습니다",
+        "themeLight": "라이트",
+        "themeDark": "다크",
+        "back": "리포트로 돌아가기",
+        "previewAlt": "{{year}}년 공유 포스터: {{tokens}} 토큰, 활동 {{days}}, 캐시 적중 {{hitRate}}, Lv.{{level}} {{levelTitle}}, 배지: {{badges}}",
+        "previewFailed": "포스터를 만들지 못했습니다: {{error}}",
+        "posterTitle": "AI 코딩 연간 결산",
+        "peakDay": "최고 사용일 {{date}}",
+        "monthlyShare": "월별 사용량의 연간 비중 (%)",
+        "tokens": "토큰",
+        "activeDays": "활동 일수",
+        "cacheHit": "캐시 적중",
+        "footerSource": "CC Switch로 제작",
+        "footerNote": "대략적인 집계입니다"
+      },
+      "shell": {
+        "title": "{{year}}년 연말 결산",
+        "chapters": "챕터",
+        "close": "연간 리포트 닫기",
+        "pickYear": "연도 선택, 현재 {{year}}",
+        "start": "돌아보기 시작",
+        "next": "다음: {{name}}",
+        "previous": "이전: {{name}}",
+        "makePoster": "포스터 만들기",
+        "poster": "포스터",
+        "loading": "한 해 사용량을 집계하는 중…",
+        "emptyTitle": "{{year}}년 사용 기록이 없습니다",
+        "emptyDescription": "CC Switch가 세션이나 라우팅 요청을 기록하면 여기에 연말 결산이 표시됩니다.",
+        "errorTitle": "연간 리포트를 불러오지 못했습니다",
+        "errorUnknown": "구체적인 원인이 전달되지 않았습니다",
+        "retry": "다시 시도",
+        "screens": {
+          "cover": "표지",
+          "volume": "총량",
+          "calendar": "달력",
+          "clock": "시간대",
+          "lineup": "라인업",
+          "craft": "솜씨",
+          "seals": "배지",
+          "portrait": "초상"
+        }
+      },
+      "volume": {
+        "title": "한 해 동안 흘러간 토큰",
+        "headline": "토큰 100개 중 {{cached}}개는 캐시에서 다시 읽었고, 새로 쓴 것은 {{output}}개입니다.",
+        "headlineUnderOne": "토큰 100개 중 {{cached}}개는 캐시에서 다시 읽었고, 새로 쓴 것은 1개도 안 됩니다.",
+        "requests": "요청",
+        "requestsValue": "{{value}}회",
+        "output": "출력",
+        "outputValue": "{{value}}, 하루 평균 {{perDay}}",
+        "cost": "예상 비용",
+        "compositionLabel": "토큰 구성: {{parts}}",
+        "parts": {
+          "cacheRead": "캐시 읽기",
+          "cacheWrite": "캐시 쓰기",
+          "input": "입력",
+          "output": "출력"
+        },
+        "note": "총 토큰에는 캐시 읽기와 쓰기가 포함됩니다. 비용은 모델 단가로 추정한 값이며 청구 금액이 아닙니다."
+      },
+      "calendar": {
+        "title": "{{elapsed}}일 중 <1>{{active}}</1>일 활동",
+        "heatmapLabel": "{{year}}년 일별 사용량: 한 열은 한 주, 한 칸은 하루, 색이 진할수록 많습니다. 활동한 날 {{count}}일.",
+        "peakDay": "최고 기록일 {{date}} · {{tokens}} 토큰",
+        "less": "적음",
+        "more": "많음",
+        "monthlyTitle": "월별 연간 비중(%)",
+        "monthlyLabel": "월별 연간 비중: {{months}}",
+        "activeRow": "활동",
+        "daysShort": "{{count}}일",
+        "daysUnit": "일",
+        "longestStreak": "최장 연속",
+        "streakEnd": "{{date}}까지",
+        "peakLabel": "최고 기록일(테두리 표시)",
+        "tokens": "{{tokens}} 토큰",
+        "quietestMonth": "가장 조용한 달",
+        "quietestDays": "활동 {{count}}일",
+        "note": "기기 시간대 기준입니다. 색은 활동한 날을 사분위로 나눈 4단계입니다."
+      },
+      "lineup": {
+        "title": "주력은 {{tool}}, 단짝은 {{model}}",
+        "titleToolOnly": "주력은 {{tool}}",
+        "titleGeneric": "사용한 도구와 모델",
+        "tools": "도구",
+        "models": "모델",
+        "topToolShare": "의 토큰이 {{tool}}을(를) 거쳤습니다",
+        "otherTools": "기타 {{count}}개",
+        "lightNone": "경량 모델은 쓰지 않았습니다. 한 줄 질문도 큰 모델이 답했습니다.",
+        "lightLow": "경량 모델은 {{share}}뿐입니다. 한 줄 질문도 자주 큰 모델이 답했습니다.",
+        "lightHigh": "경량 모델은 {{share}}입니다. 작은 질문까지 모두 큰 모델에 맡기지는 않았습니다.",
+        "note": "비중은 캐시를 포함한 총 토큰 기준입니다."
+      },
+      "clock": {
+        "title": "가장 바쁜 시간은 {{time}}",
+        "chartLabel": "시간대별 Token 분포. {{hour}}시가 가장 높고 0~5시는 {{share}}",
+        "peakTag": "{{hour}}시 · 최다",
+        "night": "심야 0~5시",
+        "nightHint": "의 Token을 이 다섯 시간에 사용",
+        "weekend": "주말 · 연간",
+        "weekendHint": "의 Token을 토·일요일에 사용",
+        "weekday": "가장 바쁜 요일 · 연간",
+        "weekdayHint": "연간 Token의 {{share}}",
+        "note": "시간대 분포는 {{date}}부터 누적(기기 시간 기준), 주말과 요일은 연간 기준입니다. 세로축은 시간대별 Token 비율입니다."
+      },
+      "craft": {
+        "title": "Agent가 대신 실행한 명령",
+        "commandsUnit": "회",
+        "matrixLabel": "결과가 확인된 명령 100회 중 약 {{succeeded}}회 성공, {{failed}}회 실패",
+        "succeeded": "100회 중 {{succeeded}}회 성공",
+        "failed": "{{failed}}회 실패",
+        "commits": "git 커밋",
+        "commitsHint": "성공한 git commit만 집계",
+        "buildTests": "빌드와 테스트",
+        "buildTestsHint": "통과율 {{rate}}, 테스트를 먼저 쓸 때의 실패도 포함",
+        "mcp": "MCP 호출",
+        "mcpHint": "서버 {{servers}}개, 확인된 결과 중 {{rate}} 성공",
+        "mcpHintUnknown": "서버 {{servers}}개, 결과 알 수 없음",
+        "skills": "Skill 호출",
+        "skillsHint": "{{skills}}종 사용, 그중 {{rare}}종은 한두 번만",
+        "subagents": "서브에이전트",
+        "subagentsHint": "작업을 맡긴 횟수",
+        "resultUnknown": "확인된 결과 없음",
+        "note": "{{date}}부터 누적, Claude Code와 Codex만 포함합니다. 연결된 명령의 종료 코드는 개별 명령에 배정하지 않고, 결과를 모르면 성공으로 세지 않습니다."
+      },
+      "seals": {
+        "title": "배지 {{lit}}개, Lv.{{level}} {{title}}",
+        "hint": "네 칸은 브론즈, 실버, 골드, 프리즘. 채워진 만큼 다음 등급에 가깝습니다",
+        "maxed": "최고 등급 달성",
+        "toNext": "{{tier}}까지 {{gap}} 남음",
+        "toNextCondition": "{{tier}}: {{target}}, {{gap}} 남음",
+        "noData": "아직 데이터 없음",
+        "progress": "{{tier}}, {{next}}까지 {{percent}} 달성",
+        "brief": {
+          "commands": "{{value}}",
+          "buildTests": "{{value}}",
+          "skills": "{{value}}",
+          "skillCalls": "{{value}}",
+          "mcpServers": "{{value}}",
+          "mcpCalls": "{{value}}",
+          "cacheHitRate": "적중 {{value}}",
+          "weekendShare": "{{value}}",
+          "activeWeeks": "{{value}}",
+          "outputTokens": "{{value}}",
+          "subagents": "{{value}}",
+          "regularModels": "{{value}}",
+          "regularTools": "{{value}}",
+          "multiToolDays": "{{value}}"
+        },
+        "shown": "전체 {{total}}개 중 {{shown}}개 표시. 브론즈 10, 실버 25, 골드 50, 프리즘 100 XP.",
+        "levelUp": "Lv.{{level}} {{title}}까지 {{xp}} XP",
+        "levelProgress": "레벨 진행도",
+        "note": "등급은 재미로 정한 기준이며 순위나 실력을 뜻하지 않습니다."
+      },
+      "portrait": {
+        "tone": "말투",
+        "neutral": "담백하게",
+        "roast": "따끔하게",
+        "headlineJoin": "{{first}}, {{second}}",
+        "detailJoin": "{{first}} {{second}}",
+        "levelHint": "사용 습관만 보며 실력이나 순위가 아닙니다. 말투를 바꿔도 같습니다.",
+        "do": "추천",
+        "dont": "주의",
+        "note": "각 제안 아래의 숫자는 같은 통계에서 가져온 근거입니다."
+      },
+      "tiers": {
+        "locked": "미획득",
+        "bronze": "브론즈",
+        "silver": "실버",
+        "gold": "골드",
+        "prismatic": "프리즘"
+      },
+      "titles": {
+        "trainee": "견습생",
+        "apprentice": "수습생",
+        "artisan": "장인",
+        "expert": "전문가",
+        "master": "마스터",
+        "grandmaster": "그랜드마스터",
+        "legend": "전설"
+      },
+      "badges": {
+        "token_whale": "Token 고래",
+        "active_days": "개근",
+        "daily_streak": "연속 출석",
+        "week_regular": "매주 단골",
+        "output_master": "출력 장인",
+        "cache_master": "캐시 연금술",
+        "peak_day": "전력 질주",
+        "model_sommelier": "모델 소믈리에",
+        "model_taster": "모델 시식",
+        "tool_hopper": "도구 여행자",
+        "multi_tool_day": "삼도류",
+        "frugal_mix": "알뜰 지갑",
+        "weekend_warrior": "주말 전사",
+        "night_owl": "올빼미",
+        "early_bird": "아침형",
+        "terminal_ninja": "터미널 닌자",
+        "commit_crafter": "커밋 장인",
+        "test_runner": "테스트 러너",
+        "steady_hand": "안정된 손",
+        "green_build": "초록불",
+        "hive_mind": "그림자 분신",
+        "skill_collector": "스킬 도감",
+        "mcp_conductor": "MCP 지휘자"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} Token",
+          "commands": "{{value}}회",
+          "calls": "{{value}}회",
+          "kinds": "{{value}}종",
+          "items": "{{value}}개",
+          "times": "{{value}}배",
+          "points": "{{value}}%p"
+        },
+        "totalTokens": "총 {{value}}",
+        "outputTokens": "출력 {{value}}",
+        "peakDayTokens": "하루 {{value}}",
+        "activeDays": "활동 {{value}}",
+        "longestStreak": "연속 {{value}}",
+        "activeWeeks": "활동 {{value}}",
+        "cacheHitRate": "캐시 적중 {{value}}",
+        "regularModels": "자주 쓴 모델 {{value}}",
+        "usedModels": "써 본 모델 {{value}}",
+        "regularTools": "자주 쓴 도구 {{value}}",
+        "multiToolDays": "3개 이상 도구 {{value}}",
+        "lightModelShare": "경량 모델 {{value}}",
+        "topModelShare": "가장 많이 쓴 모델 {{value}}",
+        "weekendShare": "주말 {{value}}",
+        "nightShare": "0~5시 {{value}}",
+        "morningShare": "5~9시 {{value}}",
+        "commands": "명령 {{value}}",
+        "commandFailures": "실패한 명령 {{value}}",
+        "commandSuccessRate": "명령 성공률 {{value}}",
+        "commits": "커밋 {{value}}",
+        "buildTests": "빌드와 테스트 {{value}}",
+        "buildTestPassRate": "빌드와 테스트 통과율 {{value}}",
+        "subagents": "서브에이전트 {{value}}",
+        "skills": "Skill {{value}}",
+        "skillCalls": "Skill 호출 {{value}}",
+        "rarelyUsedSkills": "한두 번만 사용 {{value}}",
+        "mcpServers": "MCP 서버 {{value}}",
+        "mcpCalls": "MCP 호출 {{value}}",
+        "mcpSuccessRate": "MCP 성공률 {{value}}",
+        "peakToAverage": "최고일은 평균의 {{value}}",
+        "cost": "추정 {{value}}"
       }
     }
   },

@@ -339,30 +339,6 @@ export interface AnnualPersona {
   donts: AnnualAdvice[];
 }
 
-// ── 旧界面仍在用，T04、T06 换掉后删 ───────────────────────────────
-
-export type AnnualPersonaId =
-  | "cacheAlchemist"
-  | "polyglotConductor"
-  | "marathonBuilder"
-  | "weekendMaverick"
-  | "hyperscaleArchitect"
-  | "sparkExplorer";
-
-export type AnnualPosterThemeId = "ember" | "acid" | "aurora";
-
-export interface AnnualPersonaTrait {
-  key:
-    | "cacheHit"
-    | "modelVariety"
-    | "streak"
-    | "weekend"
-    | "scale"
-    | "activeDays"
-    | "topApp";
-  value: string;
-}
-
 // ── 汇总 ─────────────────────────────────────────────────────────
 
 export interface AnnualPeakDay {
@@ -411,8 +387,6 @@ export interface AnnualReportData {
   topApps: AnnualTopApp[];
   distinctProviderCount: number;
   topProviderName: string | null;
-  personaId: AnnualPersonaId;
-  personaTraits: AnnualPersonaTrait[];
 
   /** 01、03、海报 */
   heatmap: AnnualHeatmap;

@@ -2907,129 +2907,376 @@
     "annualReport": {
       "entryButton": "Wrapped",
       "entryTip": "Open your annual coding report",
-      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
-      "coverTitle": "{{year}} AI Coding Wrapped",
-      "subtitle": "Your Year in Code & Intelligence",
-      "startButton": "Start Wrapped →",
-      "progressLabel": "Annual report chapters",
-      "goToSlide": "Go to chapter {{index}} of {{total}}",
-      "pauseAutoplay": "Pause autoplay",
-      "resumeAutoplay": "Resume autoplay",
-      "close": "Close annual report",
-      "prev": "Previous chapter",
-      "next": "Next chapter",
-      "loading": "Mixing your annual report…",
-      "emptyTitle": "No usage records in {{year}}",
-      "emptyDescription": "Once your coding sessions or routed requests are recorded for this year, your wrapped story will light up here.",
-      "units": {
-        "days": "{{count}} days",
-        "requests": "{{count}} req"
-      },
       "cover": {
-        "firstActive": "First active day",
-        "activeDays": "Active days",
-        "longestStreak": "Longest streak"
-      },
-      "scale": {
-        "chapter": "CHAPTER 01 · COMPUTE SCALE",
-        "subtitle": "Total Tokens Processed",
-        "yoyLabel": "YoY growth",
-        "booksEquivalent": "≈ {{count}} technical books written",
-        "totalRequests": "Total requests",
-        "outputTokens": "Generated output",
-        "cacheHitRate": "Cache hit rate",
-        "estimatedCost": "Estimated spend"
-      },
-      "rhythm": {
-        "chapter": "CHAPTER 02 · TEMPORAL RHYTHM",
-        "headline": "Your code hit peak resonance in {{month}}",
-        "emptyHeadline": "Your yearly coding rhythm",
-        "peakDay": "Peak Day",
-        "currentStreakPill": "Current {{count}}d",
-        "longestStreakPill": "Best streak {{count}}d",
-        "weeklyRhythm": "Weekly Rhythm",
-        "weekendShare": "Weekend {{percent}}"
-      },
-      "stack": {
-        "chapter": "CHAPTER 03 · TOP LINEUP",
-        "topModelBadge": "#1 TOP MODEL",
-        "shareLabel": "of yearly tokens",
-        "topModelsTitle": "Top 5 Models",
-        "topAppsTitle": "Top CLI Tools",
-        "providersCount": "{{count}} active providers"
+        "title": "{{year}}: your year of coding with AI",
+        "source": "Local data only, nothing sent online",
+        "moreTools": "{{names}} and more ({{count}} tools)",
+        "heatmapCaption": "One square per day · active days: {{count}}",
+        "heatmapLabel": "Heatmap of daily usage in {{year}}, active days: {{count}}"
       },
       "persona": {
-        "chapter": "CHAPTER 04 · AI ARCHETYPE",
-        "toPoster": "View Overview Poster →",
-        "traits": {
-          "cacheHit": "Cache Hit · {{value}}",
-          "modelVariety": "Models Used · {{value}}",
-          "streak": "Best Streak · {{value}}d"
-        }
-      },
-      "personas": {
-        "cacheAlchemist": {
-          "title": "Cache Alchemist",
-          "en": "CACHE ALCHEMIST",
-          "rarity": "RARE · HIGH EFFICIENCY",
-          "quote": "You turned context reuse into an art form — keeping long conversations crisp, fast, and effortlessly frugal."
+        "advice": {
+          "minimalTestCommand": "Put the smallest working test command in AGENTS.md",
+          "lightModelForSmallTasks": "Send one-line questions to a light model",
+          "nightIdeasToTodo": "Note late-night ideas, hand them off by day",
+          "reuseSession": "Finish one task in one session",
+          "commitSmallSteps": "Commit after every small step",
+          "splitToSubagents": "Split unrelated work across subagents",
+          "retryWithoutReading": "Rerun a command before reading the error",
+          "hoardSkills": "Collect Skills you use once or twice",
+          "keepFlakyMcp": "Leave a flaky MCP server unfixed",
+          "cramIntoOneDay": "Cram a week of work into one day",
+          "fillWeekends": "Fill up every weekend",
+          "oneModelForAll": "Use one model for every size of task"
         },
-        "polyglotConductor": {
-          "title": "Polyglot Conductor",
-          "en": "POLYGLOT CONDUCTOR",
-          "rarity": "RARE · MULTI-MODEL",
-          "quote": "No single model holds all the answers. You orchestrate strengths across ecosystems like a seasoned maestro."
-        },
-        "marathonBuilder": {
-          "title": "Marathon Builder",
-          "en": "MARATHON BUILDER",
-          "rarity": "EPIC · RELENTLESS PACE",
-          "quote": "Great software is forged one steady day at a time. Your streak proves unstoppable momentum."
-        },
-        "weekendMaverick": {
-          "title": "Weekend Maverick",
-          "en": "WEEKEND MAVERICK",
-          "rarity": "RARE · SIDE-PROJECT SPARK",
-          "quote": "When the calendar slows down, your imagination speeds up — shipping bold ideas while the world rests."
-        },
-        "hyperscaleArchitect": {
-          "title": "Hyperscale Architect",
-          "en": "HYPERSCALE ARCHITECT",
-          "rarity": "LEGENDARY · HEAVYWEIGHT",
-          "quote": "Millions of tokens bend to your blueprints. You think in systems, ship in sprints, and build at serious scale."
-        },
-        "sparkExplorer": {
-          "title": "Spark Explorer",
-          "en": "SPARK EXPLORER",
-          "rarity": "RISING · CURIOUS MIND",
-          "quote": "Every breakthrough starts with a single prompt. This year you set the foundation for something much bigger."
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "The cache does the heavy lifting",
+              "detail": "{{value}} of input came from cache, so context is well reused."
+            },
+            "roast": {
+              "headline": "{{value}} straight from cache",
+              "detail": "The same context got read so often, the cache knows it by heart."
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}} without a break",
+              "detail": "The longest streak lasted {{value}}, a steady rhythm."
+            },
+            "roast": {
+              "headline": "{{value}}, not one blank square",
+              "detail": "A run of {{value}}, and the agents never got a day off."
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "Commands run reliably",
+              "detail": "{{value}} of commands with a known result succeeded."
+            },
+            "roast": {
+              "headline": "{{value}} command success",
+              "detail": "The few failures are there so error messages don't feel left out."
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "A model for every job",
+              "detail": "Models with over 10M tokens each: {{value}}."
+            },
+            "roast": {
+              "headline": "{{value}} models in rotation",
+              "detail": "Each passed 10M tokens. The model selection meeting ran all year."
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "At home in many tools",
+              "detail": "Tools with at least 20 requests: {{value}}."
+            },
+            "roast": {
+              "headline": "{{value}} tools on shift",
+              "detail": "Remembering which window runs what is a job in itself."
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "Nights are prime time",
+              "detail": "{{value}} of tokens went into 0:00–5:00."
+            },
+            "roast": {
+              "headline": "Night shift: {{value}}",
+              "detail": "{{value}} of tokens burned between 0:00 and 5:00. Did the agents sign up for nights?"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "Mornings start early",
+              "detail": "{{value}} of tokens went into 5:00–9:00."
+            },
+            "roast": {
+              "headline": "Early shift: {{value}}",
+              "detail": "{{value}} of tokens between 5:00 and 9:00. The agents are up before the alarm."
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "Weekends count too",
+              "detail": "{{value}} of tokens went into Saturdays and Sundays."
+            },
+            "roast": {
+              "headline": "Weekend shift: {{value}}",
+              "detail": "{{value}} of tokens on Saturdays and Sundays. The agents have never heard of a weekend."
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "{{value}} on record this year",
+              "detail": "Total time with recorded usage: {{value}}."
+            },
+            "roast": {
+              "headline": "{{value}} of screen time",
+              "detail": "No habits have formed yet, so there is nothing to roast."
+            }
+          }
         }
       },
       "poster": {
-        "title": "Your {{year}} Wrapped Poster",
-        "subtitle": "Pick a vibe, export high-res PNG, or share it instantly",
-        "themeLabel": "Poster Theme",
-        "themes": {
-          "ember": "Ember Pulse",
-          "acid": "Acid Lime",
-          "aurora": "Aurora Violet"
-        },
-        "activeStreakLabel": "Active & Streak",
-        "activeStreakValue": "{{activeDays}}d active / {{streak}}d best",
-        "requestsCacheLabel": "Requests & Cache",
-        "requestsCacheValue": "{{requests}} req · {{hitRate}}",
-        "topModelLabel": "Top Model",
-        "topAppPeakLabel": "Top Tool & Peak Day",
-        "topAppPeakValue": "{{app}} · {{date}}",
-        "periodRange": "JAN — DEC",
-        "saveButton": "Save High-Res PNG",
-        "copyButton": "Copy Poster Image",
-        "replayButton": "Replay Wrapped",
+        "title": "{{year}} share poster",
+        "themeLabel": "Poster colors",
+        "saveButton": "Save PNG",
+        "copyButton": "Copy image",
         "saveSuccess": "Poster saved to {{path}}",
         "saveFailed": "Failed to save poster: {{error}}",
         "copySuccess": "Poster image copied to clipboard",
         "copyFailed": "Failed to copy poster: {{error}}",
-        "copyUnsupported": "Clipboard image copy is not supported in this environment"
+        "copyUnsupported": "Clipboard image copy is not supported in this environment",
+        "themeLight": "Light",
+        "themeDark": "Dark",
+        "back": "Back to report",
+        "previewAlt": "{{year}} share poster: {{tokens}} tokens, {{days}} active, {{hitRate}} cache hits, Lv.{{level}} {{levelTitle}}; badges: {{badges}}",
+        "previewFailed": "Couldn't create the poster: {{error}}",
+        "posterTitle": "My year in AI coding",
+        "peakDay": "Peak day: {{date}}",
+        "monthlyShare": "Share of the year's usage by month (%)",
+        "tokens": "Tokens",
+        "activeDays": "Active",
+        "cacheHit": "Cache hits",
+        "footerSource": "Made with CC Switch",
+        "footerNote": "Figures are approximate"
+      },
+      "shell": {
+        "title": "{{year}} in review",
+        "chapters": "Chapters",
+        "close": "Close annual report",
+        "pickYear": "Choose year, currently {{year}}",
+        "start": "Start",
+        "next": "Next: {{name}}",
+        "previous": "Previous: {{name}}",
+        "makePoster": "Make poster",
+        "poster": "Poster",
+        "loading": "Adding up your year…",
+        "emptyTitle": "No usage recorded in {{year}}",
+        "emptyDescription": "Once CC Switch records sessions or routed requests, your year in review appears here.",
+        "errorTitle": "Couldn't load the annual report",
+        "errorUnknown": "No reason was given",
+        "retry": "Retry",
+        "screens": {
+          "cover": "Cover",
+          "volume": "Total",
+          "calendar": "Calendar",
+          "clock": "Hours",
+          "lineup": "Lineup",
+          "craft": "Craft",
+          "seals": "Badges",
+          "portrait": "Portrait"
+        }
+      },
+      "volume": {
+        "title": "Tokens that flowed this year",
+        "headline": "Out of every 100 tokens, {{cached}} were re-read from cache and {{output}} were newly written.",
+        "headlineUnderOne": "Out of every 100 tokens, {{cached}} were re-read from cache and fewer than 1 was newly written.",
+        "requests": "Requests",
+        "requestsValue": "{{value}}",
+        "output": "Output",
+        "outputValue": "{{value}}, {{perDay}} a day",
+        "cost": "Estimated cost",
+        "compositionLabel": "Token breakdown: {{parts}}",
+        "parts": {
+          "cacheRead": "Cache read",
+          "cacheWrite": "Cache write",
+          "input": "Input",
+          "output": "Output"
+        },
+        "note": "Total tokens include cache reads and writes. Cost is estimated from model prices, not a bill."
+      },
+      "calendar": {
+        "title": "Active on <1>{{active}}</1> of {{elapsed}} days",
+        "heatmapLabel": "Daily usage in {{year}}: one column per week, one square per day, stronger color means more. Active days: {{count}}.",
+        "peakDay": "Peak day {{date}} · {{tokens}} tokens",
+        "less": "Less",
+        "more": "More",
+        "monthlyTitle": "Share of the year by month (%)",
+        "monthlyLabel": "Share of the year by month: {{months}}",
+        "activeRow": "Active",
+        "daysShort": "{{count}} d",
+        "daysUnit": "days",
+        "longestStreak": "Longest streak",
+        "streakEnd": "Until {{date}}",
+        "peakLabel": "Peak day (circled)",
+        "tokens": "{{tokens}} tokens",
+        "quietestMonth": "Quietest month",
+        "quietestDays": "Active days: {{count}}",
+        "note": "Counted in your local time zone. Colors split active days into quartiles."
+      },
+      "lineup": {
+        "title": "Mostly {{tool}}, usually with {{model}}",
+        "titleToolOnly": "Mostly {{tool}}",
+        "titleGeneric": "Tools and models you used",
+        "tools": "Tools",
+        "models": "Models",
+        "topToolShare": "of tokens went through {{tool}}",
+        "otherTools": "Others ({{count}})",
+        "lightNone": "No light models: even one-line questions went to a larger one.",
+        "lightLow": "Light models: only {{share}}. Even one-line questions often went to a larger one.",
+        "lightHigh": "Light models: {{share}}. Not every small question went to a larger one.",
+        "note": "Shares are of total tokens, including cache."
+      },
+      "clock": {
+        "title": "Busiest at {{time}}",
+        "chartLabel": "Tokens by hour of day. The peak is {{hour}}:00, and 0:00 to 5:00 holds {{share}}",
+        "peakTag": "{{hour}}:00 · busiest",
+        "night": "Late night, 0–5",
+        "nightHint": "of tokens went into these five hours",
+        "weekend": "Weekends, full year",
+        "weekendHint": "of tokens went into Saturdays and Sundays",
+        "weekday": "Busiest weekday, full year",
+        "weekdayHint": "{{share}} of the year's tokens",
+        "note": "Hourly data counts from {{date}}, local time; weekend and weekday cover the full year. The vertical axis is each hour's share of tokens."
+      },
+      "craft": {
+        "title": "Your agents ran",
+        "commandsUnit": "commands",
+        "matrixLabel": "Out of 100 commands with a known result, about {{succeeded}} succeeded and {{failed}} failed",
+        "succeeded": "{{succeeded}} of 100 succeeded",
+        "failed": "{{failed}} failed",
+        "commits": "Git commits",
+        "commitsHint": "Successful git commits only",
+        "buildTests": "Builds and tests",
+        "buildTestsHint": "{{rate}} passed, test-first red runs included",
+        "mcp": "MCP calls",
+        "mcpHint": "Servers: {{servers}}. {{rate}} of known results succeeded",
+        "mcpHintUnknown": "Servers: {{servers}}. Results unknown",
+        "skills": "Skill calls",
+        "skillsHint": "Skills used: {{skills}}. Only once or twice: {{rare}}",
+        "subagents": "Subagents",
+        "subagentsHint": "Times work was handed off",
+        "resultUnknown": "No known results",
+        "note": "Counted from {{date}}, Claude Code and Codex only. A chained command's exit code isn't assigned to its parts; unknown results don't count as successes."
+      },
+      "seals": {
+        "title": "{{lit}} badges lit, Lv.{{level}} {{title}}",
+        "hint": "Four segments: bronze, silver, gold, prismatic. The fill shows how close the next tier is",
+        "maxed": "Top tier reached",
+        "toNext": "{{tier}}: {{gap}} to go",
+        "toNextCondition": "{{tier}}: {{target}}, {{gap}} to go",
+        "noData": "No data yet",
+        "progress": "{{tier}}, {{percent}} of the way to {{next}}",
+        "brief": {
+          "commands": "{{value}} cmds",
+          "buildTests": "{{value}} runs",
+          "skills": "{{value}}",
+          "skillCalls": "{{value}} calls",
+          "mcpServers": "{{value}}",
+          "mcpCalls": "{{value}} calls",
+          "cacheHitRate": "{{value}} hits",
+          "weekendShare": "{{value}}",
+          "activeWeeks": "{{value}}",
+          "outputTokens": "{{value}}",
+          "subagents": "{{value}} runs",
+          "regularModels": "{{value}} models",
+          "regularTools": "{{value}} tools",
+          "multiToolDays": "{{value}}"
+        },
+        "shown": "{{total}} badges in total, {{shown}} shown. Bronze 10, silver 25, gold 50, prismatic 100 XP each.",
+        "levelUp": "{{xp}} XP to Lv.{{level}} {{title}}",
+        "levelProgress": "Level progress",
+        "note": "Tiers are for fun. They don't rank you or measure skill."
+      },
+      "portrait": {
+        "tone": "Tone",
+        "neutral": "Neutral",
+        "roast": "Roast",
+        "headlineJoin": "{{first}}. {{second}}.",
+        "detailJoin": "{{first}} {{second}}",
+        "levelHint": "Based on habits, not skill or rank. The tone does not affect the level.",
+        "do": "Do",
+        "dont": "Don't",
+        "note": "The number under each tip is its evidence, from the same data."
+      },
+      "tiers": {
+        "locked": "Unlit",
+        "bronze": "Bronze",
+        "silver": "Silver",
+        "gold": "Gold",
+        "prismatic": "Prismatic"
+      },
+      "titles": {
+        "trainee": "Trainee",
+        "apprentice": "Apprentice",
+        "artisan": "Artisan",
+        "expert": "Expert",
+        "master": "Master",
+        "grandmaster": "Grandmaster",
+        "legend": "Legend"
+      },
+      "badges": {
+        "token_whale": "Token Whale",
+        "active_days": "Regular",
+        "daily_streak": "On a Streak",
+        "week_regular": "Weekly Habit",
+        "output_master": "Wordsmith",
+        "cache_master": "Cache Alchemist",
+        "peak_day": "Full Throttle",
+        "model_sommelier": "Model Sommelier",
+        "model_taster": "Model Taster",
+        "tool_hopper": "Tool Hopper",
+        "multi_tool_day": "Triple Wield",
+        "frugal_mix": "Frugal Mix",
+        "weekend_warrior": "Weekend Warrior",
+        "night_owl": "Night Owl",
+        "early_bird": "Early Bird",
+        "terminal_ninja": "Terminal Ninja",
+        "commit_crafter": "Commit Crafter",
+        "test_runner": "Test Runner",
+        "steady_hand": "Steady Hand",
+        "green_build": "Green Build",
+        "hive_mind": "Shadow Clones",
+        "skill_collector": "Skill Collector",
+        "mcp_conductor": "MCP Conductor"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} tokens",
+          "commands": "{{value}}",
+          "calls": "{{value}}",
+          "kinds": "{{value}}",
+          "items": "{{value}}",
+          "times": "{{value}}×",
+          "points": "{{value}} pp"
+        },
+        "totalTokens": "{{value}}",
+        "outputTokens": "{{value}} output",
+        "peakDayTokens": "{{value}} in a day",
+        "activeDays": "Active: {{value}}",
+        "longestStreak": "Streak: {{value}}",
+        "activeWeeks": "Active: {{value}}",
+        "cacheHitRate": "Cache hits {{value}}",
+        "regularModels": "Regular models: {{value}}",
+        "usedModels": "Models used: {{value}}",
+        "regularTools": "Regular tools: {{value}}",
+        "multiToolDays": "3+ tools: {{value}}",
+        "lightModelShare": "Light models {{value}}",
+        "topModelShare": "Top model {{value}}",
+        "weekendShare": "Weekends {{value}}",
+        "nightShare": "0:00–5:00 {{value}}",
+        "morningShare": "5:00–9:00 {{value}}",
+        "commands": "Commands: {{value}}",
+        "commandFailures": "Failed commands: {{value}}",
+        "commandSuccessRate": "Command success {{value}}",
+        "commits": "Commits: {{value}}",
+        "buildTests": "Builds and tests: {{value}}",
+        "buildTestPassRate": "Builds and tests passed {{value}}",
+        "subagents": "Subagent runs: {{value}}",
+        "skills": "Skills: {{value}}",
+        "skillCalls": "Skill calls: {{value}}",
+        "rarelyUsedSkills": "Used once or twice: {{value}}",
+        "mcpServers": "MCP servers: {{value}}",
+        "mcpCalls": "MCP calls: {{value}}",
+        "mcpSuccessRate": "MCP success {{value}}",
+        "peakToAverage": "Peak day vs. average: {{value}}",
+        "cost": "Est. {{value}}"
       }
     }
   },

@@ -1,17 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
 import {
   buildAnnualReportData,
-  deriveAnnualPersona,
   getPreviousYearTimestampBounds,
   getYearTimestampBounds,
   resolveDefaultYear,
@@ -33,10 +26,7 @@ const usageApiMock = vi.hoisted(() => ({
   getProviderStats: vi.fn(),
   getUsageHourDistribution: vi.fn(),
   getAgentActivitySummary: vi.fn(),
-  saveUsagePoster: vi.fn(),
 }));
-
-const renderPosterMock = vi.hoisted(() => vi.fn());
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -61,8 +51,18 @@ vi.mock("@/lib/toast", () => ({
 
 vi.mock("@/lib/api/usage", () => ({ usageApi: usageApiMock }));
 
-vi.mock("@/components/usage/annual-report/annualPosterCanvas", () => ({
-  renderAnnualPosterPng: (...args: unknown[]) => renderPosterMock(...args),
+// 海报面板有自己的测试，这里只看能不能打开和返回
+vi.mock("@/components/usage/annual-report/screens/PosterPanel", () => ({
+  PosterPanel: (props: { headingId: string; onBack: () => void }) => (
+    <>
+      <h2 id={props.headingId} tabIndex={-1}>
+        poster
+      </h2>
+      <button type="button" onClick={props.onBack}>
+        back
+      </button>
+    </>
+  ),
 }));
 
 vi.mock("@/hooks/useMoneyFormat", () => ({
@@ -413,79 +413,38 @@ describe("annualReportModel", () => {
     });
     expect(staleReport.currentStreak).toBe(0);
   });
-
-  it("derives all six coding personas cleanly", () => {
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.85,
-        distinctModelCount: 3,
-        longestStreak: 10,
-        weekendShare: 0.1,
-        totalTokens: 2_000_000,
-        activeDays: 20,
-      }),
-    ).toBe("cacheAlchemist");
-
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.4,
-        distinctModelCount: 2,
-        longestStreak: 5,
-        weekendShare: 0.4,
-        totalTokens: 500_000,
-        activeDays: 12,
-      }),
-    ).toBe("weekendMaverick");
-
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.5,
-        distinctModelCount: 2,
-        longestStreak: 25,
-        weekendShare: 0.1,
-        totalTokens: 500_000,
-        activeDays: 30,
-      }),
-    ).toBe("marathonBuilder");
-
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.5,
-        distinctModelCount: 6,
-        longestStreak: 5,
-        weekendShare: 0.1,
-        totalTokens: 500_000,
-        activeDays: 8,
-      }),
-    ).toBe("polyglotConductor");
-
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.5,
-        distinctModelCount: 2,
-        longestStreak: 5,
-        weekendShare: 0.1,
-        totalTokens: 60_000_000,
-        activeDays: 8,
-      }),
-    ).toBe("hyperscaleArchitect");
-
-    expect(
-      deriveAnnualPersona({
-        cacheHitRate: 0.2,
-        distinctModelCount: 1,
-        longestStreak: 2,
-        weekendShare: 0.1,
-        totalTokens: 50_000,
-        activeDays: 3,
-      }),
-    ).toBe("sparkExplorer");
-  });
 });
+
+const hourDistribution = {
+  from: "2026-12-01",
+  hours: Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    tokens: hour === 22 ? 900 : 100,
+    requests: 1,
+  })),
+};
+
+const activitySummary = {
+  ...noHabitData.activitySummary,
+  from: "2026-12-01",
+  totals: [
+    { kind: "command" as const, total: 100, succeeded: 94, failed: 6 },
+    { kind: "git_commit" as const, total: 10, succeeded: 9, failed: 1 },
+  ],
+};
+
+const TITLE = {
+  cover: /^usage\.annualReport\.cover\.title/,
+  volume: /^usage\.annualReport\.volume\.title/,
+  calendar: /^usage\.annualReport\.calendar\.title/,
+  lineup: /^usage\.annualReport\.lineup\.title/,
+};
 
 describe("AnnualReportModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
     usageApiMock.getUsageFirstDate.mockResolvedValue("2025-02-01");
     usageApiMock.getUsageSummaryByApp.mockResolvedValue(sampleSummaryByApp);
     usageApiMock.getUsageTrends.mockResolvedValue(sampleDailyTrends);
@@ -497,216 +456,175 @@ describe("AnnualReportModal", () => {
     usageApiMock.getAgentActivitySummary.mockResolvedValue(
       noHabitData.activitySummary,
     );
-    usageApiMock.saveUsagePoster.mockResolvedValue("/tmp/wrapped.png");
-    renderPosterMock.mockResolvedValue({
-      blob: new Blob(["png"], { type: "image/png" }),
-      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
-      base64: "iVBORw0KGgo=",
-    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("does not fetch any usage data while closed", () => {
-    const client = createTestQueryClient();
+  function renderModal(open = true) {
+    const onOpenChange = vi.fn();
     render(
-      <QueryClientProvider client={client}>
-        <AnnualReportModal open={false} onOpenChange={() => {}} />
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AnnualReportModal open={open} onOpenChange={onOpenChange} />
       </QueryClientProvider>,
     );
+    return { user: userEvent.setup(), onOpenChange };
+  }
+
+  const heading = (name: string | RegExp) =>
+    screen.findByRole("heading", { level: 2, name });
+
+  const chapterNames = () =>
+    within(screen.getByRole("navigation"))
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+
+  it("does not fetch any usage data while closed", () => {
+    renderModal(false);
     expect(usageApiMock.getUsageFirstDate).not.toHaveBeenCalled();
     expect(usageApiMock.getUsageSummaryByApp).not.toHaveBeenCalled();
     expect(usageApiMock.getUsageTrends).not.toHaveBeenCalled();
-    client.clear();
   });
 
-  it("navigates across all 6 slides, switches poster theme, and saves PNG", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
-    const user = userEvent.setup();
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <AnnualReportModal open={true} onOpenChange={() => {}} />
-      </QueryClientProvider>,
-    );
+  it("pages with buttons and arrow keys, stops at the first screen, and moves focus to each title", async () => {
+    const { user } = renderModal();
+    expect(await heading(TITLE.cover)).toHaveFocus();
 
-    // Slide 01: Cover
-    expect(
-      await screen.findByText("usage.annualReport.startButton"),
-    ).toBeInTheDocument();
+    await user.keyboard("{ArrowLeft}");
+    expect(await heading(TITLE.cover)).toHaveFocus();
 
-    // Go to Slide 02 via start button
-    await user.click(screen.getByText("usage.annualReport.startButton"));
-    expect(
-      await screen.findByText("usage.annualReport.scale.chapter"),
-    ).toBeInTheDocument();
-
-    // Go to Slide 03 via ArrowRight
-    await user.keyboard("{ArrowRight}");
-    expect(
-      await screen.findByText("usage.annualReport.rhythm.chapter"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("usage.annualReport.rhythm.weeklyRhythm"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("2026.08.19")).toBeInTheDocument();
-
-    // Jump to Slide 04 via progress tab
     await user.click(
-      screen.getByRole("tab", {
-        name: "usage.annualReport.goToSlide:index=4,total=6",
-      }),
+      screen.getByRole("button", { name: "usage.annualReport.shell.start" }),
     );
-    expect(
-      await screen.findByText("usage.annualReport.stack.chapter"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getAllByText("claude-sonnet-4-5").length,
-    ).toBeGreaterThanOrEqual(1);
+    expect(await heading(TITLE.volume)).toHaveFocus();
 
-    // Slide 05: Persona
     await user.keyboard("{ArrowRight}");
-    expect(
-      await screen.findByText("usage.annualReport.persona.chapter"),
-    ).toBeInTheDocument();
+    expect(await heading(TITLE.calendar)).toHaveFocus();
 
-    // Slide 06: Poster Studio
-    await user.click(screen.getByText("usage.annualReport.persona.toPoster"));
-    expect(
-      await screen.findByText("usage.annualReport.poster.saveButton"),
-    ).toBeInTheDocument();
-
-    // Switch theme to Spotify Acid and save poster
     await user.click(
       screen.getByRole("button", {
-        name: /usage\.annualReport\.poster\.themes\.acid/,
+        name: /^usage\.annualReport\.shell\.previous/,
       }),
     );
-    await user.click(
-      screen.getByRole("button", {
-        name: "usage.annualReport.poster.saveButton",
-      }),
-    );
-
-    await waitFor(() => {
-      expect(renderPosterMock).toHaveBeenCalledWith(
-        expect.objectContaining({ theme: "acid" }),
-      );
-      expect(usageApiMock.saveUsagePoster).toHaveBeenCalledWith(
-        expect.stringMatching(/^cc-switch-\d{4}-wrapped\.png$/),
-        "iVBORw0KGgo=",
-      );
-    });
-
-    client.clear();
+    expect(await heading(TITLE.volume)).toHaveFocus();
   });
 
-  it("calls clipboard.write synchronously with a PNG blob promise before poster rendering resolves", async () => {
-    let resolvePoster!: (value: {
-      blob: Blob;
-      dataUrl: string;
-      base64: string;
-    }) => void;
-    renderPosterMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolvePoster = resolve;
-        }),
+  it("jumps with number keys and chapter buttons and marks the current chapter", async () => {
+    const { user } = renderModal();
+    await heading(TITLE.cover);
+
+    await user.keyboard("3");
+    expect(await heading(TITLE.calendar)).toHaveFocus();
+    expect(
+      screen.getByRole("button", {
+        name: "03 usage.annualReport.shell.screens.calendar",
+      }),
+    ).toHaveAttribute("aria-current", "page");
+
+    // 只有 6 屏：超出的数字不动
+    await user.keyboard("8");
+    expect(await heading(TITLE.calendar)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "04 usage.annualReport.shell.screens.lineup",
+      }),
     );
+    expect(await heading(TITLE.lineup)).toHaveFocus();
+  });
 
-    const capturedItems: Record<string, unknown>[] = [];
-    const originalClipboardItem = globalThis.ClipboardItem;
-    const originalClipboard = navigator.clipboard;
-    class MockClipboardItem {
-      constructor(public data: Record<string, unknown>) {
-        capturedItems.push(data);
-      }
-    }
-    const writeMock = vi.fn(async (items: MockClipboardItem[]) => {
-      const pngEntry = items[0]?.data?.["image/png"];
-      expect(pngEntry).toBeInstanceOf(Promise);
-      return undefined;
-    });
-    try {
-      const user = userEvent.setup();
-      Object.defineProperty(globalThis, "ClipboardItem", {
-        value: MockClipboardItem,
-        configurable: true,
-      });
-      Object.defineProperty(navigator, "clipboard", {
-        value: { write: writeMock },
-        configurable: true,
-      });
+  it("leaves out screens without data and numbers the rest in order", async () => {
+    renderModal();
+    await heading(TITLE.cover);
+    expect(chapterNames()).toEqual([
+      "01 usage.annualReport.shell.screens.cover",
+      "02 usage.annualReport.shell.screens.volume",
+      "03 usage.annualReport.shell.screens.calendar",
+      "04 usage.annualReport.shell.screens.lineup",
+      "05 usage.annualReport.shell.screens.seals",
+      "06 usage.annualReport.shell.screens.portrait",
+    ]);
+  });
 
-      const client = createTestQueryClient();
-      render(
-        <QueryClientProvider client={client}>
-          <AnnualReportModal open={true} onOpenChange={() => {}} />
-        </QueryClientProvider>,
-      );
+  it("shows all eight screens once hour and activity data exist", async () => {
+    usageApiMock.getUsageHourDistribution.mockResolvedValue(hourDistribution);
+    usageApiMock.getAgentActivitySummary.mockResolvedValue(activitySummary);
+    renderModal();
+    await heading(TITLE.cover);
+    expect(chapterNames()).toHaveLength(8);
+    expect(chapterNames()[3]).toBe("04 usage.annualReport.shell.screens.clock");
+    expect(chapterNames()[5]).toBe("06 usage.annualReport.shell.screens.craft");
+  });
 
-      expect(
-        await screen.findByText("usage.annualReport.startButton"),
-      ).toBeInTheDocument();
-      await user.click(
-        screen.getByRole("tab", {
-          name: "usage.annualReport.goToSlide:index=6,total=6",
-        }),
-      );
-      await user.click(
-        await screen.findByRole("button", {
-          name: "usage.annualReport.poster.copyButton",
-        }),
-      );
+  it("opens the poster from the last screen and returns to it", async () => {
+    const { user } = renderModal();
+    await heading(TITLE.cover);
+    await user.keyboard("6");
+    await user.click(
+      screen.getByRole("button", {
+        name: "usage.annualReport.shell.makePoster",
+      }),
+    );
+    expect(await heading("poster")).toHaveFocus();
 
-      // clipboard.write 必须在 renderAnnualPosterPng Promise resolve 之前就已调用
-      expect(renderPosterMock).toHaveBeenCalledTimes(1);
-      expect(writeMock).toHaveBeenCalledTimes(1);
-      expect(capturedItems[0]?.["image/png"]).toBeInstanceOf(Promise);
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "usage.annualReport.shell.makePoster",
+      }),
+    ).toBeInTheDocument();
+    expect(document.activeElement?.tagName).toBe("H2");
+  });
 
-      const expectedBlob = new Blob(["png"], { type: "image/png" });
-      resolvePoster({
-        blob: expectedBlob,
-        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
-        base64: "iVBORw0KGgo=",
-      });
-      await expect(capturedItems[0]?.["image/png"]).resolves.toBe(expectedBlob);
-      client.clear();
-    } finally {
-      Object.defineProperty(globalThis, "ClipboardItem", {
-        value: originalClipboardItem,
-        configurable: true,
-      });
-      Object.defineProperty(navigator, "clipboard", {
-        value: originalClipboard,
-        configurable: true,
-      });
-    }
+  it("closes with Escape and with the close button", async () => {
+    const { user, onOpenChange } = renderModal();
+    await heading(TITLE.cover);
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    onOpenChange.mockClear();
+    await user.click(
+      screen.getByRole("button", { name: "usage.annualReport.shell.close" }),
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("switches year from the cover and keeps focus on the year button", async () => {
+    const { user, onOpenChange } = renderModal();
+    await heading(TITLE.cover);
+
+    await user.click(
+      screen.getByRole("button", { name: /shell\.pickYear:year=2026/ }),
+    );
+    // 菜单开着时方向键归菜单
+    await screen.findByRole("menu");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByText(TITLE.cover)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "2025" }));
+    await heading("usage.annualReport.cover.title:year=2025");
+    const { startDate, endDate } = getYearTimestampBounds(2025);
+    expect(usageApiMock.getUsageTrends).toHaveBeenCalledWith(
+      startDate,
+      endDate,
+    );
+    expect(
+      screen.getByRole("button", { name: /shell\.pickYear:year=2025/ }),
+    ).toHaveFocus();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("opens on last year in January without fetching the new year first", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2027, 0, 3, 9, 0, 0));
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <AnnualReportModal open={true} onOpenChange={() => {}} />
-      </QueryClientProvider>,
-    );
-
-    expect(
-      await screen.findByText("usage.annualReport.startButton"),
-    ).toBeInTheDocument();
+    renderModal();
+    await heading("usage.annualReport.cover.title:year=2026");
     const { startDate, endDate } = getYearTimestampBounds(2026);
     expect(usageApiMock.getUsageTrends).toHaveBeenCalledTimes(1);
     expect(usageApiMock.getUsageTrends).toHaveBeenCalledWith(
       startDate,
       endDate,
     );
-    client.clear();
   });
 
   it("renders empty state when the selected year has no usage", async () => {
@@ -714,75 +632,29 @@ describe("AnnualReportModal", () => {
     usageApiMock.getUsageTrends.mockResolvedValue([]);
     usageApiMock.getModelStats.mockResolvedValue([]);
     usageApiMock.getProviderStats.mockResolvedValue([]);
-
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <AnnualReportModal open={true} onOpenChange={() => {}} />
-      </QueryClientProvider>,
-    );
+    renderModal();
 
     expect(
-      await screen.findByText(/usage\.annualReport\.emptyTitle/),
+      await heading("usage.annualReport.shell.emptyTitle:year=2026"),
     ).toBeInTheDocument();
-    client.clear();
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    // 别的年份可能有记录，仍能换
+    expect(
+      screen.getByRole("button", { name: /shell\.pickYear/ }),
+    ).toBeInTheDocument();
   });
 
-  it("progresses the top bar gradually from 0% to 100%, auto-advances, and supports pause/resume", async () => {
-    vi.useFakeTimers();
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <AnnualReportModal open={true} onOpenChange={() => {}} />
-      </QueryClientProvider>,
-    );
+  it("shows why loading failed and recovers on retry", async () => {
+    usageApiMock.getModelStats.mockRejectedValueOnce("database is locked");
+    const { user } = renderModal();
 
-    await act(async () => {
-      await Promise.resolve();
-      await vi.advanceTimersByTimeAsync(10);
-    });
-    // 可选年份先查到，报告随后才取：再等一轮，报告才算加载完
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    const bar0 = screen.getByTestId("annual-progress-fill-0");
-    expect(parseFloat(bar0.style.width)).toBe(0);
-
-    // 即使鼠标进入模态框内也不会把进度锁死在 100%
-    fireEvent.mouseEnter(screen.getByRole("dialog"));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3750);
-    });
-    const midWidth = parseFloat(
-      screen.getByTestId("annual-progress-fill-0").style.width,
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "database is locked",
     );
-    expect(midWidth).toBeGreaterThan(40);
-    expect(midWidth).toBeLessThan(60);
-
-    // 暂停后进度冻结在当前百分比，不会跳满
-    fireEvent.click(
-      screen.getByRole("button", { name: "usage.annualReport.pauseAutoplay" }),
+    await user.click(
+      screen.getByRole("button", { name: "usage.annualReport.shell.retry" }),
     );
-    const pausedWidth = parseFloat(
-      screen.getByTestId("annual-progress-fill-0").style.width,
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(
-      parseFloat(screen.getByTestId("annual-progress-fill-0").style.width),
-    ).toBe(pausedWidth);
-
-    // 恢复播放后继续推进直至自动翻到第 2 章，且新章节进度从 0% 开始
-    fireEvent.click(
-      screen.getByRole("button", { name: "usage.annualReport.resumeAutoplay" }),
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
-    });
-    const bar1 = screen.getByTestId("annual-progress-fill-1");
-    expect(parseFloat(bar1.style.width)).toBeLessThan(20);
-    client.clear();
+    expect(await heading(TITLE.cover)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

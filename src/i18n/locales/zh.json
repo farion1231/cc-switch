@@ -2907,129 +2907,376 @@
     "annualReport": {
       "entryButton": "年度报告",
       "entryTip": "打开你的年度编程报告",
-      "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
-      "coverTitle": "{{year}} AI 编程年度报告",
-      "subtitle": "Your Year in Code & Intelligence",
-      "startButton": "开启年度回顾 →",
-      "progressLabel": "年度报告章节",
-      "goToSlide": "跳转到第 {{index}} / {{total}} 章",
-      "pauseAutoplay": "暂停自动播放",
-      "resumeAutoplay": "继续自动播放",
-      "close": "关闭年度报告",
-      "prev": "上一章",
-      "next": "下一章",
-      "loading": "正在编排你的年度报告…",
-      "emptyTitle": "{{year}} 年暂无用量记录",
-      "emptyDescription": "当这一年记录了会话或路由请求后，你的年度报告故事就会在这里点亮。",
-      "units": {
-        "days": "{{count}} 天",
-        "requests": "{{count}} 请求"
-      },
       "cover": {
-        "firstActive": "首次同行",
-        "activeDays": "活跃天数",
-        "longestStreak": "最长连击"
-      },
-      "scale": {
-        "chapter": "CHAPTER 01 · 算力洪流",
-        "subtitle": "全年总计吞吐 Tokens",
-        "yoyLabel": "较上年",
-        "booksEquivalent": "≈ 相当于重写 {{count}} 本技术专著",
-        "totalRequests": "总请求数",
-        "outputTokens": "生成输出",
-        "cacheHitRate": "缓存命中率",
-        "estimatedCost": "年度估算投入"
-      },
-      "rhythm": {
-        "chapter": "CHAPTER 02 · 时间节律",
-        "headline": "你的代码在 {{month}} 达到了年度共振峰值",
-        "emptyHeadline": "你的全年编程节律",
-        "peakDay": "巅峰之日",
-        "currentStreakPill": "当前连续 {{count}} 天",
-        "longestStreakPill": "最长连击 {{count}} 天",
-        "weeklyRhythm": "全年星期节律",
-        "weekendShare": "周末占比 {{percent}}"
-      },
-      "stack": {
-        "chapter": "CHAPTER 03 · 年度主力阵容",
-        "topModelBadge": "#1 年度挚爱模型",
-        "shareLabel": "年度调用占比",
-        "topModelsTitle": "TOP 5 模型榜",
-        "topAppsTitle": "主力 CLI 工具阵容",
-        "providersCount": "{{count}} 个活跃供应商"
+        "title": "{{year}} AI 编码年度总结",
+        "source": "数据只来自本机，不联网",
+        "moreTools": "{{names}} 等 {{count}} 个工具",
+        "heatmapCaption": "一格一天 · 全年 {{count}} 天有动静",
+        "heatmapLabel": "{{year}} 年每天的用量热力图，活跃 {{count}} 天"
       },
       "persona": {
-        "chapter": "CHAPTER 04 · 年度 AI 编程人格",
-        "toPoster": "查看年度总览海报 →",
-        "traits": {
-          "cacheHit": "缓存大师 · {{value}}",
-          "modelVariety": "多模协奏 · {{value}} 款",
-          "streak": "最长连击 · {{value}} 天"
-        }
-      },
-      "personas": {
-        "cacheAlchemist": {
-          "title": "缓存炼金师",
-          "en": "CACHE ALCHEMIST",
-          "rarity": "稀有 · 极致复用",
-          "quote": "你把上下文缓存玩成了艺术——在长对话与大规模重构中始终保持飞快响应与极致效率。"
+        "advice": {
+          "minimalTestCommand": "把能跑通的最小测试命令写进 AGENTS.md",
+          "lightModelForSmallTasks": "一句话的问题交给轻量模型",
+          "nightIdeasToTodo": "深夜的想法先记进 todo，白天再派活",
+          "reuseSession": "同一件事留在同一个会话里做完",
+          "commitSmallSteps": "每做完一小步就提交一次",
+          "splitToSubagents": "互不相干的活拆给子代理并行做",
+          "retryWithoutReading": "没看报错就重跑同一条命令",
+          "hoardSkills": "装一堆只用一两回的 Skill",
+          "keepFlakyMcp": "留着总出错的 MCP 服务不修",
+          "cramIntoOneDay": "把一周的活挤在一天",
+          "fillWeekends": "把周末排满",
+          "oneModelForAll": "大小活都交给同一个模型"
         },
-        "polyglotConductor": {
-          "title": "多模指挥家",
-          "en": "POLYGLOT CONDUCTOR",
-          "rarity": "稀有 · 跨模协同",
-          "quote": "没有哪个模型能独占全场。你像乐团指挥一样在多款 AI 之间游刃有余地调度灵感。"
-        },
-        "marathonBuilder": {
-          "title": "长程建造者",
-          "en": "MARATHON BUILDER",
-          "rarity": "史诗 · 持续势能",
-          "quote": "伟大的软件从不是一蹴而就，你用稳定的连续输出把灵感一砖一瓦变成现实。"
-        },
-        "weekendMaverick": {
-          "title": "周末极客",
-          "en": "WEEKEND MAVERICK",
-          "rarity": "稀有 · 灵感突击",
-          "quote": "当日历放慢节奏，你的创造力却在周末全速狂飙——趁世界休息时悄然造出惊艳作品。"
-        },
-        "hyperscaleArchitect": {
-          "title": "超维架构师",
-          "en": "HYPERSCALE ARCHITECT",
-          "rarity": "传说 · 磅礴算力",
-          "quote": "海量 Tokens 在你的蓝图下井然流动，你以系统思维驾驭复杂度，交付真正重量级的工程。"
-        },
-        "sparkExplorer": {
-          "title": "星火探索者",
-          "en": "SPARK EXPLORER",
-          "rarity": "新锐 · 好奇驱动",
-          "quote": "每一次突破都始于第一次对话。这一年你已经点亮火种，下一段旅程将更加辽阔。"
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "缓存用得省",
+              "detail": "{{value}} 的输入来自缓存，上下文管得紧。"
+            },
+            "roast": {
+              "headline": "缓存省到 {{value}}",
+              "detail": "同一段上下文来回读，缓存都快背下来了。"
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "连着 {{value}}没停",
+              "detail": "最长一段连续用了 {{value}}，节奏很稳。"
+            },
+            "roast": {
+              "headline": "{{value}}，日历没留空格",
+              "detail": "连着 {{value}}开工，Agent 连调休都没排上。"
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "命令跑得稳",
+              "detail": "已知结果的命令里，{{value}} 成功。"
+            },
+            "roast": {
+              "headline": "命令成功率 {{value}}",
+              "detail": "剩下那点失败，大概是留给报错信息刷存在感的。"
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "模型挑着用",
+              "detail": "用量超过 1000 万 Token 的模型有 {{value}}。"
+            },
+            "roast": {
+              "headline": "{{value}}模型轮着上",
+              "detail": "每个都用到千万 Token 以上，选型会开了一整年。"
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "工具换着用",
+              "detail": "请求不少于 20 次的工具有 {{value}}。"
+            },
+            "roast": {
+              "headline": "{{value}}工具轮流上岗",
+              "detail": "光记住哪个窗口在跑什么，就够忙一阵了。"
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "夜里开工多",
+              "detail": "{{value}} 的 Token 花在 0–5 点。"
+            },
+            "roast": {
+              "headline": "夜班占了 {{value}}",
+              "detail": "凌晨 0–5 点烧掉 {{value}} 的 Token，合着 Agent 上的是夜班？"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "清早就开工",
+              "detail": "{{value}} 的 Token 花在 5–9 点。"
+            },
+            "roast": {
+              "headline": "早班占了 {{value}}",
+              "detail": "5–9 点就用掉 {{value}} 的 Token，Agent 比闹钟先醒。"
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "周末也常开工",
+              "detail": "{{value}} 的 Token 花在周六、周日。"
+            },
+            "roast": {
+              "headline": "周末占了 {{value}}",
+              "detail": "周六、周日用掉 {{value}} 的 Token，Agent 没听说过双休。"
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "这一年用了 {{value}}",
+              "detail": "有用量记录的日子一共 {{value}}。"
+            },
+            "roast": {
+              "headline": "一年露面 {{value}}",
+              "detail": "习惯还没成形，想吐槽都找不到把柄。"
+            }
+          }
         }
       },
       "poster": {
-        "title": "你的 {{year}} 年度总览",
-        "subtitle": "选择喜欢的撞色主题，导出高清海报或一键复制分享",
-        "themeLabel": "海报主题",
-        "themes": {
-          "ember": "炽焰霓虹",
-          "acid": "电光酸绿",
-          "aurora": "赛博极光"
-        },
-        "activeStreakLabel": "活跃与连击",
-        "activeStreakValue": "{{activeDays}} 天活跃 / {{streak}} 天连击",
-        "requestsCacheLabel": "请求与缓存",
-        "requestsCacheValue": "{{requests}} 次 · {{hitRate}}",
-        "topModelLabel": "年度 #1 模型",
-        "topAppPeakLabel": "主力工具与巅峰日",
-        "topAppPeakValue": "{{app}} · {{date}}",
-        "periodRange": "JAN — DEC",
-        "saveButton": "保存高清海报 (PNG)",
-        "copyButton": "复制海报图片",
-        "replayButton": "重看一遍",
+        "title": "{{year}} 年分享海报",
+        "themeLabel": "海报配色",
+        "saveButton": "保存 PNG",
+        "copyButton": "复制图片",
         "saveSuccess": "海报已保存至 {{path}}",
         "saveFailed": "保存海报失败：{{error}}",
         "copySuccess": "海报图片已复制到剪贴板",
         "copyFailed": "复制海报失败：{{error}}",
-        "copyUnsupported": "当前环境不支持复制图片到剪贴板"
+        "copyUnsupported": "当前环境不支持复制图片到剪贴板",
+        "themeLight": "浅色",
+        "themeDark": "深色",
+        "back": "返回报告",
+        "previewAlt": "{{year}} 年分享海报：{{tokens}} Token，活跃 {{days}}，缓存命中 {{hitRate}}，Lv.{{level}} {{levelTitle}}；徽章：{{badges}}",
+        "previewFailed": "海报没能生成：{{error}}",
+        "posterTitle": "AI 编码年度总结",
+        "peakDay": "巅峰日 {{date}}",
+        "monthlyShare": "各月用量占全年的比例（%）",
+        "tokens": "Token",
+        "activeDays": "有动静",
+        "cacheHit": "缓存命中",
+        "footerSource": "由 CC Switch 生成",
+        "footerNote": "数据为大概统计"
+      },
+      "shell": {
+        "title": "{{year}} 年度总结",
+        "chapters": "章节",
+        "close": "关闭年度报告",
+        "pickYear": "选择年份，当前 {{year}}",
+        "start": "开始回顾",
+        "next": "下一屏：{{name}}",
+        "previous": "上一屏：{{name}}",
+        "makePoster": "生成海报",
+        "poster": "海报",
+        "loading": "正在统计这一年的用量…",
+        "emptyTitle": "{{year}} 年没有用量记录",
+        "emptyDescription": "用 CC Switch 记录到会话或路由请求后，这里会生成年度总结。",
+        "errorTitle": "年度报告加载失败",
+        "errorUnknown": "没有返回具体原因",
+        "retry": "重试",
+        "screens": {
+          "cover": "封面",
+          "volume": "总量",
+          "calendar": "年历",
+          "clock": "作息",
+          "lineup": "阵容",
+          "craft": "手艺",
+          "seals": "徽章",
+          "portrait": "画像"
+        }
+      },
+      "volume": {
+        "title": "这一年流过的 Token",
+        "headline": "每 100 个 Token 里，{{cached}} 个是缓存重读，新写出来的有 {{output}} 个。",
+        "headlineUnderOne": "每 100 个 Token 里，{{cached}} 个是缓存重读，新写出来的不到 1 个。",
+        "requests": "请求",
+        "requestsValue": "{{value}} 次",
+        "output": "输出",
+        "outputValue": "{{value}}，平均每天 {{perDay}}",
+        "cost": "估算花费",
+        "compositionLabel": "Token 构成：{{parts}}",
+        "parts": {
+          "cacheRead": "缓存读",
+          "cacheWrite": "缓存写",
+          "input": "输入",
+          "output": "输出"
+        },
+        "note": "总 Token 含缓存读写。花费按模型单价估算，不是账单。"
+      },
+      "calendar": {
+        "title": "{{elapsed}} 天里，<1>{{active}}</1> 天有动静",
+        "heatmapLabel": "{{year}} 年每天的用量：一列一周，一格一天，颜色越深用量越多；活跃 {{count}} 天。",
+        "peakDay": "巅峰日 {{date}} · {{tokens}} Token",
+        "less": "少",
+        "more": "多",
+        "monthlyTitle": "各月用量占全年的比例（%）",
+        "monthlyLabel": "各月用量占全年的比例：{{months}}",
+        "activeRow": "活跃",
+        "daysShort": "{{count}} 天",
+        "daysUnit": "天",
+        "longestStreak": "最长连续",
+        "streakEnd": "连到 {{date}}",
+        "peakLabel": "巅峰一天（圈出的那格）",
+        "tokens": "{{tokens}} Token",
+        "quietestMonth": "最安静的月份",
+        "quietestDays": "只开工 {{count}} 天",
+        "note": "按本机时区统计。颜色按有记录的天的四分位分四档。"
+      },
+      "lineup": {
+        "title": "主力是 {{tool}}，最常配 {{model}}",
+        "titleToolOnly": "主力是 {{tool}}",
+        "titleGeneric": "用过的工具和模型",
+        "tools": "工具",
+        "models": "模型",
+        "topToolShare": "的 Token 走的是 {{tool}}",
+        "otherTools": "其他 {{count}} 个",
+        "lightNone": "没用过轻量模型，一句话的问题也由大模型回答。",
+        "lightLow": "轻量模型只占 {{share}}，一句话的问题也常由大模型回答。",
+        "lightHigh": "轻量模型占 {{share}}，小问题没有都交给大模型。",
+        "note": "占比按总 Token 算，含缓存读写。"
+      },
+      "clock": {
+        "title": "最忙的是{{time}} 点",
+        "chartLabel": "一天 24 小时的 Token 分布，{{hour}} 点最高，0 到 5 点占 {{share}}",
+        "peakTag": "{{hour}} 点 · 最忙",
+        "night": "深夜 0–5 点",
+        "nightHint": "的 Token 在这五个小时里花掉",
+        "weekend": "周末 · 全年",
+        "weekendHint": "的 Token 花在周六、周日",
+        "weekday": "最忙的星期几 · 全年",
+        "weekdayHint": "占全年 Token 的 {{share}}",
+        "note": "小时分布从 {{date}}起累计，按本机时区；周末和星期几按全年算。纵轴是该小时占全天 Token 的比例。"
+      },
+      "craft": {
+        "title": "Agent 替你敲了",
+        "commandsUnit": "条命令",
+        "matrixLabel": "每 100 条已知结果的命令里，约 {{succeeded}} 条成功，{{failed}} 条失败",
+        "succeeded": "每 100 条里 {{succeeded}} 条成功",
+        "failed": "{{failed}} 条失败",
+        "commits": "git 提交",
+        "commitsHint": "只算成功的 git commit",
+        "buildTests": "构建与测试",
+        "buildTestsHint": "通过率 {{rate}}，先写测试时的红灯也算在里面",
+        "mcp": "MCP 调用",
+        "mcpHint": "{{servers}} 个服务，已知结果里 {{rate}} 成功",
+        "mcpHintUnknown": "{{servers}} 个服务，结果都未知",
+        "skills": "Skill 调用",
+        "skillsHint": "用过 {{skills}} 种，其中 {{rare}} 种只用过一两回",
+        "subagents": "子代理",
+        "subagentsHint": "派出去干活的次数",
+        "resultUnknown": "没有已知结果",
+        "note": "从 {{date}}起累计，只含 Claude Code 与 Codex。命令链的退出码不归到单个子命令；结果未知的不算成功。"
+      },
+      "seals": {
+        "title": "点亮 {{lit}} 枚，Lv.{{level}} {{title}}",
+        "hint": "四段进度条 = 铜、银、金、炫彩；填到哪一段，就是离下一档还有多远",
+        "maxed": "已达最高档",
+        "toNext": "距{{tier}}还差 {{gap}}",
+        "toNextCondition": "升{{tier}}：{{target}}，还差 {{gap}}",
+        "noData": "暂无数据",
+        "progress": "{{tier}}，到{{next}}已完成 {{percent}}",
+        "brief": {
+          "commands": "{{value}}",
+          "buildTests": "{{value}}",
+          "skills": "{{value}}",
+          "skillCalls": "{{value}}",
+          "mcpServers": "{{value}}服务",
+          "mcpCalls": "{{value}}",
+          "cacheHitRate": "命中 {{value}}",
+          "weekendShare": "周末占 {{value}}",
+          "activeWeeks": "{{value}}",
+          "outputTokens": "{{value}}",
+          "subagents": "{{value}}",
+          "regularModels": "{{value}}模型",
+          "regularTools": "{{value}}工具",
+          "multiToolDays": "{{value}}"
+        },
+        "shown": "共 {{total}} 枚徽章，这里展示 {{shown}} 枚。每枚铜 10、银 25、金 50、炫彩 100 XP。",
+        "levelUp": "再 {{xp}} XP 升 Lv.{{level}} {{title}}",
+        "levelProgress": "等级进度",
+        "note": "档位是趣味门槛，不代表排名或能力。"
+      },
+      "portrait": {
+        "tone": "语气",
+        "neutral": "中性",
+        "roast": "锐评",
+        "headlineJoin": "{{first}}，{{second}}",
+        "detailJoin": "{{first}}{{second}}",
+        "levelHint": "只看使用习惯，不评能力，不做排名。换成锐评，等级不变。",
+        "do": "宜",
+        "dont": "忌",
+        "note": "每条建议下面是它的依据，取自同一份统计。"
+      },
+      "tiers": {
+        "locked": "待点亮",
+        "bronze": "铜",
+        "silver": "银",
+        "gold": "金",
+        "prismatic": "炫彩"
+      },
+      "titles": {
+        "trainee": "见习生",
+        "apprentice": "学徒",
+        "artisan": "工匠",
+        "expert": "专家",
+        "master": "大师",
+        "grandmaster": "宗师",
+        "legend": "传奇"
+      },
+      "badges": {
+        "token_whale": "Token 巨鲸",
+        "active_days": "全勤打卡",
+        "daily_streak": "连日不断",
+        "week_regular": "每周常客",
+        "output_master": "输出大户",
+        "cache_master": "缓存炼金",
+        "peak_day": "火力全开",
+        "model_sommelier": "模型品鉴师",
+        "model_taster": "模型尝鲜",
+        "tool_hopper": "工具旅人",
+        "multi_tool_day": "三刀流",
+        "frugal_mix": "精算小钱包",
+        "weekend_warrior": "周末战士",
+        "night_owl": "夜猫子",
+        "early_bird": "早起的鸟",
+        "terminal_ninja": "终端忍者",
+        "commit_crafter": "提交狂魔",
+        "test_runner": "测试跑者",
+        "steady_hand": "稳如老手",
+        "green_build": "一路绿灯",
+        "hive_mind": "影分身术",
+        "skill_collector": "技能图鉴",
+        "mcp_conductor": "插头指挥家"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} Token",
+          "commands": "{{value}} 条",
+          "calls": "{{value}} 次",
+          "kinds": "{{value}} 种",
+          "items": "{{value}} 个",
+          "times": "{{value}} 倍",
+          "points": "{{value}} 个百分点"
+        },
+        "totalTokens": "共 {{value}}",
+        "outputTokens": "输出 {{value}}",
+        "peakDayTokens": "单日 {{value}}",
+        "activeDays": "活跃 {{value}}",
+        "longestStreak": "连续 {{value}}",
+        "activeWeeks": "用了 {{value}}",
+        "cacheHitRate": "缓存命中 {{value}}",
+        "regularModels": "常用 {{value}}模型",
+        "usedModels": "用过 {{value}}模型",
+        "regularTools": "常用 {{value}}工具",
+        "multiToolDays": "多工具日 {{value}}",
+        "lightModelShare": "轻量模型占 {{value}}",
+        "topModelShare": "最常用的模型占 {{value}}",
+        "weekendShare": "周末占 {{value}}",
+        "nightShare": "0–5 点占 {{value}}",
+        "morningShare": "5–9 点占 {{value}}",
+        "commands": "{{value}}命令",
+        "commandFailures": "失败 {{value}}命令",
+        "commandSuccessRate": "命令成功率 {{value}}",
+        "commits": "{{value}}提交",
+        "buildTests": "{{value}}构建与测试",
+        "buildTestPassRate": "构建与测试通过率 {{value}}",
+        "subagents": "派出 {{value}}",
+        "skills": "用过 {{value}} Skill",
+        "skillCalls": "调用 Skill {{value}}",
+        "rarelyUsedSkills": "{{value}}只用过一两回",
+        "mcpServers": "{{value}} MCP 服务",
+        "mcpCalls": "调用 MCP {{value}}",
+        "mcpSuccessRate": "MCP 成功率 {{value}}",
+        "peakToAverage": "巅峰日是日均的 {{value}}",
+        "cost": "估算 {{value}}"
       }
     }
   },
