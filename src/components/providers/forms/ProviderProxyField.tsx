@@ -8,7 +8,12 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
 import { useGlobalProxyUrl, useTestProxy } from "@/hooks/useGlobalProxy";
-import { isValidProxyUrl, joinProxyUrl, splitProxyUrl } from "@/lib/proxyUrl";
+import {
+  hasProxyCredentialsAndHost,
+  isValidProxyUrl,
+  joinProxyUrl,
+  splitProxyUrl,
+} from "@/lib/proxyUrl";
 
 interface ProviderProxyFieldProps {
   /** 输入框的 id（用于 label htmlFor）；各表单需传入各自唯一值。 */
@@ -49,6 +54,7 @@ export function ProviderProxyField({
     // 只在外部改了值（表单重置、切换供应商）时重新拆分
     if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value;
+      setShowPassword(false);
       setParts(splitProxyUrl(value));
     }
   }, [value]);
@@ -59,6 +65,13 @@ export function ProviderProxyField({
     const joined = joinProxyUrl(next.baseUrl, next.username, next.password);
     lastEmittedRef.current = joined;
     onChange(joined);
+  };
+
+  const splitAddressCredentials = (baseUrl: string) => {
+    if (!hasProxyCredentialsAndHost(baseUrl)) return false;
+    setShowPassword(false);
+    updateParts(splitProxyUrl(baseUrl));
+    return true;
   };
 
   const globalEnabled = !!globalProxyUrl?.trim();
@@ -93,6 +106,25 @@ export function ProviderProxyField({
           type="text"
           value={shown.baseUrl}
           onChange={(e) => updateParts({ baseUrl: e.target.value })}
+          onPaste={(e) => {
+            const pasted = e.clipboardData
+              .getData("text")
+              .replace(/[\r\n]+/g, "");
+            const start =
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+            const end =
+              e.currentTarget.selectionEnd ?? e.currentTarget.value.length;
+            const next =
+              e.currentTarget.value.slice(0, start) +
+              pasted +
+              e.currentTarget.value.slice(end);
+            if (splitAddressCredentials(next)) {
+              e.preventDefault();
+            }
+          }}
+          onBlur={(e) => {
+            splitAddressCredentials(e.target.value);
+          }}
           placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
           autoComplete="off"
           disabled={globalEnabled}

@@ -133,11 +133,15 @@ impl Provider {
 
     /// 供应商级代理地址。官方供应商（如 Claude Code 官方登录）只走全局代理，
     /// 即使 meta 里残留了代理（同步、导入的旧数据）也不用；其余同 [`ProviderMeta::proxy_url`]。
-    pub fn proxy_url(&self) -> Option<&str> {
-        if self.category.as_deref() == Some("official") {
+    pub fn proxy_url(&self, app_type: &crate::app_config::AppType) -> Option<&str> {
+        use crate::services::provider::official_account_cards::is_official_for_app;
+
+        let proxy = self.meta.as_ref()?.proxy_url()?;
+        // 旧版托管账号卡可能没有 category，按所属应用的路由规则识别。
+        if self.has_official_category() || is_official_for_app(app_type, self) {
             return None;
         }
-        self.meta.as_ref().and_then(ProviderMeta::proxy_url)
+        Some(proxy)
     }
 
     pub fn is_xai_oauth(&self) -> bool {
@@ -1422,15 +1426,41 @@ mod tests {
 
     #[test]
     fn official_provider_ignores_provider_proxy() {
+        use crate::app_config::AppType;
         let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
         provider.meta = Some(ProviderMeta {
             proxy_url: Some(" http://127.0.0.1:7890 ".to_string()),
             ..ProviderMeta::default()
         });
-        assert_eq!(provider.proxy_url(), Some("http://127.0.0.1:7890"));
+        assert_eq!(
+            provider.proxy_url(&AppType::Claude),
+            Some("http://127.0.0.1:7890")
+        );
 
         provider.category = Some("official".to_string());
-        assert_eq!(provider.proxy_url(), None);
+        assert_eq!(provider.proxy_url(&AppType::Claude), None);
+    }
+
+    #[test]
+    fn legacy_codex_official_card_ignores_residual_proxy_only_in_its_own_app() {
+        use crate::app_config::AppType;
+        let mut provider = Provider::with_id(
+            "legacy".into(),
+            "Legacy".into(),
+            json!({"auth": {}, "config": ""}),
+            None,
+        );
+        let proxy = "http://127.0.0.1:7890";
+        provider.meta = Some(serde_json::from_value(json!({
+            "authBinding": {"source":"managed_account","authProvider":"codex_oauth","accountId":"test"},
+            "proxyUrl":proxy
+        })).unwrap());
+        assert!(provider.category.is_none());
+        assert!(crate::proxy::providers::is_codex_official_provider(
+            &provider
+        ));
+        assert_eq!(provider.proxy_url(&AppType::Codex), None);
+        assert_eq!(provider.proxy_url(&AppType::Claude), Some(proxy));
     }
 
     #[test]

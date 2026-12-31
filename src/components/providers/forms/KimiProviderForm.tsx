@@ -445,6 +445,7 @@ export function KimiProviderForm({
       presetEntries={PRESETS}
       onPresetChange={(id) => {
         setPresetId(id);
+        setProxyUrl("");
         if (id === KIMI_ACCOUNT_PRESET_ID) return;
         const preset =
           id === "custom" ? undefined : kimiProviderPresets[Number(id)];
@@ -879,6 +880,7 @@ export function KimiProviderForm({
         </fieldset>
         {category !== "official" && (
           <ProviderProxyField
+            key={presetId}
             id="kimi-provider-proxy-url"
             value={proxyUrl}
             onChange={setProxyUrl}

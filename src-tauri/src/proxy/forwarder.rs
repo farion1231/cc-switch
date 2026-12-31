@@ -19,6 +19,7 @@ use super::{
     content_encoding::{decompress_body_with_limit, get_content_encoding},
     error::*,
     failover_switch::FailoverSwitchManager,
+    http_client::scope_provider_proxy,
     json_canonical::{canonicalize_value, short_value_hash},
     log_codes::fwd as log_fwd,
     opaque_state_rectifier::{
@@ -163,6 +164,7 @@ struct Attempt<'a> {
     app_type: &'a AppType,
     method: &'a http::Method,
     provider: &'a Provider,
+    provider_proxy: Option<&'a str>,
     endpoint: &'a str,
     headers: &'a axum::http::HeaderMap,
     extensions: &'a Extensions,
@@ -925,6 +927,7 @@ impl RequestForwarder {
                 app_type,
                 method: &method,
                 provider,
+                provider_proxy: provider.proxy_url(app_type),
                 endpoint,
                 headers: &headers,
                 extensions: &extensions,
@@ -1539,6 +1542,7 @@ impl RequestForwarder {
             app_type,
             method,
             provider,
+            provider_proxy,
             endpoint,
             headers,
             extensions,
@@ -1777,8 +1781,11 @@ impl RequestForwarder {
                     super::providers::copilot_model_map::apply_copilot_model_normalization(
                         mapped_body,
                     );
-                self.apply_copilot_live_model_resolution(provider, &mut mapped_body)
-                    .await;
+                scope_provider_proxy(
+                    provider_proxy,
+                    self.apply_copilot_live_model_resolution(provider, &mut mapped_body),
+                )
+                .await;
             }
             // Keep the local [1M] marker until the Codex transport resolves the model.
             if is_copilot_claude_body
@@ -1885,9 +1892,11 @@ impl RequestForwarder {
             let transport = if let Some(route) = &auto_route {
                 route.transport.clone()
             } else {
-                let resolved = self
-                    .resolve_codex_copilot_model(provider, &mapped_body, api_format)
-                    .await?;
+                let resolved = scope_provider_proxy(
+                    provider_proxy,
+                    self.resolve_codex_copilot_model(provider, &mapped_body, api_format),
+                )
+                .await?;
                 apply_codex_copilot_model(&mut mapped_body, resolved, api_format)?
             };
             copilot_endpoint_override = Some(transport.endpoint);
@@ -1954,7 +1963,7 @@ impl RequestForwarder {
             )
         } else {
             Some(
-                self.resolve_claude_api_format(provider, &mapped_body, is_copilot)
+                self.resolve_claude_api_format(attempt, &mapped_body, is_copilot)
                     .await,
             )
         };
@@ -2812,7 +2821,7 @@ impl RequestForwarder {
                 request_is_streaming,
                 preserve_exact_header_case,
                 auto_deadline,
-                provider.proxy_url(),
+                provider_proxy,
             )
             .await?;
 
@@ -2860,7 +2869,7 @@ impl RequestForwarder {
                             request_is_streaming,
                             preserve_exact_header_case,
                             auto_deadline,
-                            provider.proxy_url(),
+                            provider_proxy,
                         )
                         .await?;
                 }
@@ -2916,7 +2925,7 @@ impl RequestForwarder {
                         request_is_streaming,
                         preserve_exact_header_case,
                         auto_deadline,
-                        provider.proxy_url(),
+                        provider_proxy,
                     )
                     .await?;
             }

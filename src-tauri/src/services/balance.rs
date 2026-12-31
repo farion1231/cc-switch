@@ -127,7 +127,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
 // Response: { balance_infos: [{ currency, total_balance, granted_balance, topped_up_balance }], is_available }
 
 async fn query_deepseek(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let request = client
         .get("https://api.deepseek.com/user/balance")
@@ -189,7 +189,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
 // Response: { object, type, balance, total_cash_balance, total_voucher_balance }
 
 async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let request = client
         .get("https://api.stepfun.com/v1/accounts")
@@ -227,7 +227,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
 // Response: { code, data: { balance, chargeBalance, totalBalance, status } }
 
 async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let domain = if is_cn {
         "api.siliconflow.cn"
@@ -296,7 +296,7 @@ async fn query_openrouter(api_key: &str) -> Result<UsageResult, String> {
 
 async fn query_openrouter_at(base_url: &str, api_key: &str) -> Result<UsageResult, String> {
     let base_url = base_url.trim_end_matches('/');
-    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url)?;
     let request = client
         .get(format!("{base_url}/credits"))
         .header("Authorization", format!("Bearer {api_key}"))
@@ -314,7 +314,7 @@ async fn query_openrouter_at(base_url: &str, api_key: &str) -> Result<UsageResul
 }
 
 async fn query_openrouter_key(base_url: &str, api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(base_url);
+    let client = crate::proxy::http_client::provider_scoped_for_url(base_url)?;
 
     let request = client
         .get(format!("{}/key", base_url.trim_end_matches('/')))
@@ -423,7 +423,7 @@ fn parse_openrouter_key_balance(body: &serde_json::Value) -> UsageResult {
 // 金额单位：0.0001 USD
 
 async fn query_novita(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let request = client
         .get("https://api.novita.ai/v3/user/balance")
@@ -480,7 +480,7 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
 const API88_QUOTA_PER_CNY: f64 = 500000.0;
 
 async fn query_88api(origin: &str, api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped_for_url(origin);
+    let client = crate::proxy::http_client::provider_scoped_for_url(origin)?;
 
     let request = client
         .get(format!("{origin}/api/usage/token/"))
@@ -580,7 +580,7 @@ pub(crate) async fn query_zhipu_balance(
     } else {
         "https://api.z.ai"
     };
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let request = client
         .get(format!(
@@ -641,7 +641,7 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
 //   frozen_balance, credit_limit, credit_available, total_available }] }，金额都是两位小数的字符串
 
 async fn query_mimo(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::provider_scoped();
+    let client = crate::proxy::http_client::provider_scoped()?;
 
     let request = client
         .get("https://api.xiaomimimo.com/v1/platform/balance")
@@ -734,7 +734,7 @@ async fn query_minimax(admin_key: &str, is_cn: bool) -> Result<UsageResult, Stri
     } else {
         "https://api.minimax.io"
     };
-    let request = crate::proxy::http_client::provider_scoped()
+    let request = crate::proxy::http_client::provider_scoped()?
         .get(format!("{host}/v1/admin/balance"))
         .header("Authorization", format!("Bearer {}", admin_key.trim()))
         .header("Accept", "application/json")
@@ -827,6 +827,28 @@ mod tests {
     use serde_json::json;
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex, Once};
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn invalid_provider_proxy_stops_balance_but_not_loopback_requests() {
+        use crate::proxy::http_client::{self, test_support::SystemProxyEnv};
+        let _env = SystemProxyEnv::enter();
+        http_client::apply_proxy(None).unwrap();
+        http_client::scope_provider_proxy(Some("ftp://127.0.0.1:1"), async {
+            assert!(http_client::provider_scoped().is_err());
+            let error = query_openrouter_at("http://0.0.0.0:1", "test")
+                .await
+                .unwrap_err();
+            assert!(error.contains("Invalid proxy scheme"), "{error}");
+            let (base, _, server) = spawn_capture_server(vec![Some(http_response(
+                "200 OK",
+                r#"{"data":{"total_credits":12,"total_usage":2}}"#,
+            ))]);
+            assert!(query_openrouter_at(&base, "test").await.unwrap().success);
+            server.join().unwrap();
+        })
+        .await;
+    }
 
     fn ensure_no_proxy_for_loopback() {
         static ONCE: Once = Once::new();
