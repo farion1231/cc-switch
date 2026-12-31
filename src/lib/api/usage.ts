@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgentActivitySummary,
   UsageSummary,
+  UsageHourDistribution,
   UsageSummaryByApp,
   DailyStats,
   GrokDesktopUsageStatus,
@@ -117,6 +119,22 @@ export const usageApi = {
       providerName,
       model,
     });
+  },
+
+  /** 用量按小时（本机时区）的分布；没有小时数据时 `from` 为 null，24 项全为 0 */
+  getUsageHourDistribution: async (
+    startDate?: number,
+    endDate?: number,
+  ): Promise<UsageHourDistribution> => {
+    return invoke("get_usage_hour_distribution", { startDate, endDate });
+  },
+
+  /** 会话里的命令、提交、测试、MCP、Skill、子代理汇总；没有记录时 `from` 为 null */
+  getAgentActivitySummary: async (
+    startDate?: number,
+    endDate?: number,
+  ): Promise<AgentActivitySummary> => {
+    return invoke("get_agent_activity_summary", { startDate, endDate });
   },
 
   getProviderStats: async (

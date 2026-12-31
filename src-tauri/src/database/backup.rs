@@ -148,6 +148,7 @@ const SYNC_SKIP_TABLES: &[&str] = &[
     "provider_health",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "usage_hourly_rollups",
     "session_log_sync",
     "session_usage_dedup",
 ];
@@ -159,6 +160,7 @@ const SYNC_PRESERVE_TABLES: &[&str] = &[
     "stream_check_logs",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "usage_hourly_rollups",
     "session_log_sync",
     "session_usage_dedup",
 ];

@@ -117,6 +117,19 @@ pub async fn get_usage_first_date(
     .await
 }
 
+/// 获取用量按小时（本机时区）的分布，固定 24 项
+#[tauri::command]
+pub async fn get_usage_hour_distribution(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+) -> Result<UsageHourDistribution, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_usage_hour_distribution(start_date, end_date)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn get_provider_stats(
     state: State<'_, AppState>,

@@ -31,6 +31,8 @@ const usageApiMock = vi.hoisted(() => ({
   getUsageTrends: vi.fn(),
   getModelStats: vi.fn(),
   getProviderStats: vi.fn(),
+  getUsageHourDistribution: vi.fn(),
+  getAgentActivitySummary: vi.fn(),
   saveUsagePoster: vi.fn(),
 }));
 
@@ -216,6 +218,19 @@ const sampleProviderStats: ProviderStats[] = [
   },
 ];
 
+const noHabitData = {
+  dailyTrendsByApp: [],
+  hourDistribution: { from: null, hours: [] },
+  activitySummary: {
+    from: null,
+    totals: [],
+    mcpServers: 0,
+    mcpTotal: 0,
+    skills: 0,
+    skillsUsedOnceOrTwice: 0,
+  },
+};
+
 describe("annualReportModel", () => {
   it("resolves selectable years descending from current year", () => {
     const nowMs = new Date(2026, 11, 31, 12, 0, 0).getTime();
@@ -242,6 +257,7 @@ describe("annualReportModel", () => {
   it("aggregates monthly peaks, weekday rhythm, YoY, streaks, and merges empty model names", () => {
     const nowMs = new Date(2026, 11, 31, 12, 0, 0).getTime();
     const report = buildAnnualReportData({
+      ...noHabitData,
       year: 2026,
       nowMs,
       summaryByApp: sampleSummaryByApp,
@@ -282,6 +298,7 @@ describe("annualReportModel", () => {
   it("includes cache tokens when picking peak day and summing monthly totals", () => {
     const nowMs = new Date(2026, 11, 31, 12, 0, 0).getTime();
     const report = buildAnnualReportData({
+      ...noHabitData,
       year: 2026,
       nowMs,
       summaryByApp: [
@@ -350,6 +367,7 @@ describe("annualReportModel", () => {
 
   it("resets currentStreak to 0 for past years or stale activity", () => {
     const pastReport = buildAnnualReportData({
+      ...noHabitData,
       year: 2025,
       nowMs: new Date(2026, 11, 31, 12, 0, 0).getTime(),
       summaryByApp: sampleSummaryByApp,
@@ -373,6 +391,7 @@ describe("annualReportModel", () => {
     expect(pastReport.longestStreak).toBe(1);
 
     const staleReport = buildAnnualReportData({
+      ...noHabitData,
       year: 2026,
       nowMs: new Date(2026, 11, 31, 12, 0, 0).getTime(),
       summaryByApp: sampleSummaryByApp,
@@ -472,6 +491,12 @@ describe("AnnualReportModal", () => {
     usageApiMock.getUsageTrends.mockResolvedValue(sampleDailyTrends);
     usageApiMock.getModelStats.mockResolvedValue(sampleModelStats);
     usageApiMock.getProviderStats.mockResolvedValue(sampleProviderStats);
+    usageApiMock.getUsageHourDistribution.mockResolvedValue(
+      noHabitData.hourDistribution,
+    );
+    usageApiMock.getAgentActivitySummary.mockResolvedValue(
+      noHabitData.activitySummary,
+    );
     usageApiMock.saveUsagePoster.mockResolvedValue("/tmp/wrapped.png");
     renderPosterMock.mockResolvedValue({
       blob: new Blob(["png"], { type: "image/png" }),

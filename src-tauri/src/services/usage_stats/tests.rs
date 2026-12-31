@@ -1968,6 +1968,172 @@ fn test_get_first_usage_date_spans_rollups_and_logs() -> Result<(), AppError> {
     Ok(())
 }
 
+/// `days_ago` 天前某个整点的本地时间戳
+fn ts_days_ago(days_ago: i64, hour: u32) -> i64 {
+    use chrono::Datelike;
+    let day = Local::now().date_naive() - chrono::Duration::days(days_ago);
+    local_ts(day.year(), day.month(), day.day(), hour, 0, 0)
+}
+
+/// 只列出有用量的小时：(小时, Token, 请求数)
+fn busy_hours(distribution: &UsageHourDistribution) -> Vec<(u32, u64, u64)> {
+    distribution
+        .hours
+        .iter()
+        .filter(|slot| slot.requests > 0)
+        .map(|slot| (slot.hour, slot.tokens, slot.requests))
+        .collect()
+}
+
+#[test]
+fn test_usage_hour_distribution_survives_repeated_rollups() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let empty = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(empty.from, None);
+    assert_eq!(
+        empty.hours.iter().map(|slot| slot.hour).collect::<Vec<_>>(),
+        (0..24).collect::<Vec<_>>()
+    );
+    assert!(busy_hours(&empty).is_empty());
+
+    {
+        let conn = lock_conn!(db.conn);
+        let rows = [
+            // Claude 的 input 不含缓存：10 + 5 + 100 + 20 = 135
+            ("claude-old", "claude", "proxy", 41, 9, 0, 10, 5, 100, 20),
+            // Codex 的 input 含缓存读：(300 - 200) + 50 + 200 = 350
+            ("codex-old", "codex", "proxy", 40, 23, 0, 300, 50, 200, 0),
+            // 上一行的会话副本，去重后不计
+            (
+                "codex-dup",
+                "codex",
+                "codex_session",
+                40,
+                23,
+                60,
+                300,
+                50,
+                200,
+                0,
+            ),
+            ("claude-new", "claude", "proxy", 2, 9, 0, 1, 1, 0, 0),
+        ];
+        for (id, app, source, days_ago, hour, offset, input, output, read, write) in rows {
+            insert_usage_log(
+                &conn,
+                id,
+                app,
+                "p1",
+                "gpt-5.5",
+                source,
+                ts_days_ago(days_ago, hour) + offset,
+                input,
+                output,
+                read,
+                write,
+                200,
+                "0",
+            )?;
+        }
+    }
+
+    let first_day = (Local::now().date_naive() - chrono::Duration::days(41))
+        .format("%Y-%m-%d")
+        .to_string();
+    let expected = vec![(9, 137, 2), (23, 350, 1)];
+    let before = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(busy_hours(&before), expected);
+    assert_eq!(before.from.as_deref(), Some(first_day.as_str()));
+
+    assert_eq!(db.rollup_and_prune(30)?, 3);
+    let after = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(after.hours, before.hours);
+    assert_eq!(after.from, before.from);
+
+    // 再汇总一次没有新明细，次数不变
+    assert_eq!(db.rollup_and_prune(30)?, 0);
+    assert_eq!(
+        db.get_usage_hour_distribution(None, None)?.hours,
+        before.hours
+    );
+
+    // 迟到的旧明细落进已汇总的同一小时：累加，不覆盖
+    {
+        let conn = lock_conn!(db.conn);
+        insert_usage_log(
+            &conn,
+            "claude-late",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            ts_days_ago(41, 9) + 300,
+            2,
+            1,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+    assert_eq!(db.rollup_and_prune(30)?, 1);
+    let merged = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(busy_hours(&merged), vec![(9, 140, 3), (23, 350, 1)]);
+
+    // 与年度总量同口径
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(
+        merged.hours.iter().map(|slot| slot.tokens).sum::<u64>(),
+        summary.real_total_tokens
+    );
+    Ok(())
+}
+
+#[test]
+fn test_usage_hour_distribution_respects_date_range() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute_batch(
+            "INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+             VALUES ('2025-12-31', 8, 'claude', 'p1', 1, 1),
+                    ('2026-01-01', 8, 'claude', 'p1', 2, 20),
+                    ('2026-12-31', 8, 'codex', 'p1', 3, 300),
+                    ('2027-01-01', 8, 'claude', 'p1', 4, 4000);",
+        )?;
+        insert_usage_log(
+            &conn,
+            "next-year",
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            local_ts(2027, 1, 1, 0, 0, 0),
+            10,
+            5,
+            0,
+            0,
+            200,
+            "0",
+        )?;
+    }
+
+    let year = db.get_usage_hour_distribution(
+        Some(local_ts(2026, 1, 1, 0, 0, 0)),
+        Some(local_ts(2026, 12, 31, 23, 59, 59)),
+    )?;
+    assert_eq!(year.from.as_deref(), Some("2026-01-01"));
+    assert_eq!(busy_hours(&year), vec![(8, 320, 5)]);
+
+    let earlier = db.get_usage_hour_distribution(
+        Some(local_ts(2024, 1, 1, 0, 0, 0)),
+        Some(local_ts(2024, 12, 31, 23, 59, 59)),
+    )?;
+    assert_eq!(earlier.from, None);
+    assert!(busy_hours(&earlier).is_empty());
+    Ok(())
+}
+
 #[test]
 fn test_get_usage_summary_excludes_partial_rollup_boundary_days() -> Result<(), AppError> {
     let db = Database::memory()?;

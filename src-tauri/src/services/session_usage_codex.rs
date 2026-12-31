@@ -700,6 +700,13 @@ pub(crate) fn reset_codex_usage_on_conn(
         )
         .map_err(|error| AppError::Database(format!("清理 Codex 用量汇总失败: {error}")))?;
     }
+    if sqlite_table_exists(conn, "usage_hourly_rollups")? {
+        conn.execute(
+            "DELETE FROM usage_hourly_rollups WHERE provider_id = '_codex_session'",
+            [],
+        )
+        .map_err(|error| AppError::Database(format!("清理 Codex 小时用量失败: {error}")))?;
+    }
     if sqlite_table_exists(conn, "session_log_sync")?
         && sqlite_column_exists(conn, "session_log_sync", "file_path")?
     {

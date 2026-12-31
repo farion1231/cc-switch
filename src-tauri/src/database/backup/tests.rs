@@ -1474,6 +1474,8 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
                      input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                      total_cost_usd, avg_latency_ms
                  ) VALUES ('2099-01-01', 'claude', 'remote-provider', 'remote-model', 1, 1, 1, 1, 0, 0, '1', 1);
+                 INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+                 VALUES ('2099-01-01', 23, 'claude', 'remote-provider', 1, 2);
                  INSERT INTO stream_check_logs (
                      provider_id, provider_name, app_type, status, success, message,
                      response_time_ms, http_status, model_used, retry_count, tested_at
@@ -1512,6 +1514,11 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
         },
     )?;
     assert_eq!(skipped_counts, (0, 0, 0, 0, 0, 0));
+    let exported_hourly: i64 =
+        exported.query_row("SELECT COUNT(*) FROM usage_hourly_rollups", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(exported_hourly, 0, "小时用量不能进入同步 payload");
 
     let local_db = Database::memory()?;
     {
@@ -1529,6 +1536,8 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
                      input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                      total_cost_usd, avg_latency_ms
                  ) VALUES ('2026-03-01', 'claude', 'local-provider', 'claude-3', 7, 7, 700, 350, 0, 0, '0.07', 120);
+                 INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+                 VALUES ('2026-03-01', 14, 'claude', 'local-provider', 7, 1050);
                  INSERT INTO stream_check_logs (
                      provider_id, provider_name, app_type, status, success, message,
                      response_time_ms, http_status, model_used, retry_count, tested_at
@@ -1610,6 +1619,26 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
             "local-ok".into(),
             42,
         )
+    );
+
+    let hourly = conn
+        .prepare(
+            "SELECT date, hour, app_type, request_count, total_tokens FROM usage_hourly_rollups",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        hourly,
+        vec![("2026-03-01".into(), 14, "claude".into(), 7, 1050)],
+        "同步导入必须保留本机的小时用量"
     );
 
     let live_backup: (String, String) = conn.query_row(

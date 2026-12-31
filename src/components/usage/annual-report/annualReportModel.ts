@@ -4,105 +4,56 @@ import {
   parseFiniteNumber,
   formatTokensPerSecond,
 } from "../format";
+import { buildHeatThresholds, heatLevelOf, weekdayIndex } from "../heatLevels";
+import {
+  evaluateBadges,
+  summarizeBadges,
+  type AnnualFacts,
+} from "./annualBadges";
+import { buildAnnualPersona } from "./annualPersona";
 import type {
+  AnnualActivity,
+  AnnualActivityCount,
+  AnnualHeatmap,
+  AnnualHourPoint,
+  AnnualHours,
+  AnnualMonthPoint,
+  AnnualPeakDay,
+  AnnualPersonaId,
+  AnnualPersonaTrait,
+  AnnualReportData,
+  AnnualStreakRange,
+  AnnualTokenPart,
+  AnnualToolRow,
+  AnnualTopApp,
+  AnnualTopModel,
+  AnnualWeekdayPoint,
+} from "./annualReportTypes";
+import type {
+  AgentActivityKind,
+  AgentActivitySummary,
   DailyStats,
   ModelStats,
   ProviderStats,
-  UsageSummary,
+  UsageHourDistribution,
   UsageSummaryByApp,
 } from "@/types/usage";
 
+// 旧界面从这里取类型，T04、T06 换掉后删
+export type {
+  AnnualPersonaId,
+  AnnualPosterThemeId,
+  AnnualReportData,
+} from "./annualReportTypes";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKENS_PER_BOOK = 400_000;
-
-export type AnnualPersonaId =
-  | "cacheAlchemist"
-  | "polyglotConductor"
-  | "marathonBuilder"
-  | "weekendMaverick"
-  | "hyperscaleArchitect"
-  | "sparkExplorer";
-
-export type AnnualPosterThemeId = "ember" | "acid" | "aurora";
-
-export interface AnnualMonthPoint {
-  monthIndex: number; // 0..11
-  tokens: number;
-  requests: number;
-  costUsd: number;
-  activeDays: number;
-  ratio: number; // 0..1 relative to peak month
-}
-
-export interface AnnualWeekdayPoint {
-  weekdayIndex: number; // 0 = Monday .. 6 = Sunday
-  tokens: number;
-  requests: number;
-  activeDays: number;
-  ratio: number; // 0..1 relative to peak weekday
-}
-
-export interface AnnualPeakDay {
-  dateKey: string; // YYYY-MM-DD
-  dateLabel: string; // YYYY.MM.DD
-  shortDateLabel: string; // MM.DD
-  tokens: number;
-  requests: number;
-}
-
-export interface AnnualTopModel {
-  model: string;
-  tokens: number;
-  requests: number;
-  share: number; // 0..1 share of total model tokens
-  barRatio: number; // 0..1 relative to #1 model
-  tps: string | null;
-}
-
-export interface AnnualTopApp {
-  appType: string;
-  tokens: number;
-  requests: number;
-  share: number; // 0..1 share of total app tokens
-}
-
-export interface AnnualPersonaTrait {
-  key:
-    | "cacheHit"
-    | "modelVariety"
-    | "streak"
-    | "weekend"
-    | "scale"
-    | "activeDays"
-    | "topApp";
-  value: string;
-}
-
-export interface AnnualReportData {
-  year: number;
-  isEmpty: boolean;
-  summary: UsageSummary;
-  prevSummary: UsageSummary;
-  yoyTokensPercent: number | null;
-  equivalentBooks: number;
-  firstActiveDate: string | null; // YYYY.MM.DD
-  activeDays: number;
-  longestStreak: number;
-  currentStreak: number;
-  monthly: AnnualMonthPoint[];
-  peakMonth: AnnualMonthPoint | null;
-  peakDay: AnnualPeakDay | null;
-  weekdays: AnnualWeekdayPoint[];
-  peakWeekday: AnnualWeekdayPoint | null;
-  weekendShare: number; // 0..1
-  topModels: AnnualTopModel[];
-  distinctModelCount: number;
-  topApps: AnnualTopApp[];
-  distinctProviderCount: number;
-  topProviderName: string | null;
-  personaId: AnnualPersonaId;
-  personaTraits: AnnualPersonaTrait[];
-}
+const REGULAR_MODEL_MIN_TOKENS = 10_000_000;
+const REGULAR_TOOL_MIN_REQUESTS = 20;
+/** 一天用到这么多个工具才算「多工具日」 */
+export const MULTI_TOOL_DAY_MIN_TOOLS = 3;
+const MAX_TOOL_ROWS = 4;
+const UNKNOWN_MODEL = "unknown";
 
 export interface BuildAnnualReportInput {
   year: number;
@@ -112,6 +63,10 @@ export interface BuildAnnualReportInput {
   dailyTrends: DailyStats[];
   modelStats: ModelStats[];
   providerStats: ProviderStats[];
+  /** 每个工具各自的按天数据，用来数多工具日；工具不足 3 个时可以为空 */
+  dailyTrendsByApp: DailyStats[][];
+  hourDistribution: UsageHourDistribution;
+  activitySummary: AgentActivitySummary;
 }
 
 interface ParsedLocalDate {
@@ -163,7 +118,7 @@ function parseDailyDate(raw: string): ParsedLocalDate | null {
     key: `${year}-${mm}-${dd}`,
     label: `${year}.${mm}.${dd}`,
     shortLabel: `${mm}.${dd}`,
-    weekdayIndex: (localDate.getDay() + 6) % 7,
+    weekdayIndex: weekdayIndex(localDate),
     utcMidnightMs: Date.UTC(year, month - 1, day),
   };
 }
@@ -306,6 +261,207 @@ export function deriveAnnualPersona(params: {
   return "sparkExplorer";
 }
 
+const shareOf = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
+
+/** 换成一位小数的百分比；最大余数法分配尾差，合计正好 100 */
+function toPercentsSummingTo100(shares: number[]): number[] {
+  const exact = shares.map((share) => share * 1000);
+  const units = exact.map(Math.floor);
+  const total = Math.round(exact.reduce((sum, v) => sum + v, 0));
+  const missing = total - units.reduce((sum, v) => sum + v, 0);
+  exact
+    .map((value, index) => ({ index, rest: value - units[index] }))
+    .sort((a, b) => b.rest - a.rest)
+    .slice(0, missing)
+    .forEach(({ index }) => {
+      units[index] += 1;
+    });
+  return units.map((unit) => unit / 10);
+}
+
+function dayKeyOf(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function daysInYear(year: number): number {
+  return new Date(year, 1, 29).getMonth() === 1 ? 366 : 365;
+}
+
+/** 这一年到 now 为止过了几天（含今天）；往年是全年 */
+function elapsedDaysOf(year: number, now: Date): number {
+  if (year !== now.getFullYear()) return daysInYear(year);
+  return (
+    utcDaysBetween(
+      Date.UTC(year, 0, 1),
+      Date.UTC(year, now.getMonth(), now.getDate()),
+    ) + 1
+  );
+}
+
+function buildHeatmap(
+  year: number,
+  now: Date,
+  activeDayMap: ReadonlyMap<string, { tokens: number; requests: number }>,
+): AnnualHeatmap {
+  const leading = weekdayIndex(new Date(year, 0, 1));
+  const todayKey = dayKeyOf(now);
+  const thresholds = buildHeatThresholds(
+    Array.from(activeDayMap.values(), (day) =>
+      day.tokens > 0 ? day.tokens : null,
+    ),
+  );
+  const days = Array.from({ length: daysInYear(year) }, (_, index) => {
+    const date = new Date(year, 0, 1 + index);
+    const dateKey = dayKeyOf(date);
+    const day = activeDayMap.get(dateKey);
+    const tokens = day?.tokens ?? 0;
+    return {
+      dateKey,
+      monthIndex: date.getMonth(),
+      weekIndex: Math.floor((leading + index) / 7),
+      weekdayIndex: weekdayIndex(date),
+      tokens,
+      requests: day?.requests ?? 0,
+      level: heatLevelOf(tokens > 0 ? tokens : null, thresholds),
+      future: dateKey > todayKey,
+    };
+  });
+  return {
+    days,
+    weekCount: days[days.length - 1].weekIndex + 1,
+    monthStarts: days
+      .filter((day) => day.dateKey.endsWith("-01"))
+      .map(({ monthIndex, weekIndex }) => ({ monthIndex, weekIndex })),
+  };
+}
+
+/** 从首次使用的月份起、已经过完的月份里用量最少的；不足两个月时没有可比的 */
+function findQuietestMonth(
+  monthly: AnnualMonthPoint[],
+  year: number,
+  now: Date,
+): AnnualMonthPoint | null {
+  const first = monthly.findIndex((month) => month.activeDays > 0);
+  if (first === -1) return null;
+  let end = 12;
+  if (year === now.getFullYear()) {
+    const tomorrow = new Date(year, now.getMonth(), now.getDate() + 1);
+    const monthDone = tomorrow.getMonth() !== now.getMonth();
+    end = now.getMonth() + (monthDone ? 1 : 0);
+  }
+  const candidates = monthly.slice(first, end);
+  if (candidates.length < 2) return null;
+  return candidates.reduce((best, cur) =>
+    cur.tokens < best.tokens ||
+    (cur.tokens === best.tokens && cur.activeDays < best.activeDays)
+      ? cur
+      : best,
+  );
+}
+
+function buildHours(distribution: UsageHourDistribution): AnnualHours | null {
+  const total = distribution.hours.reduce((sum, h) => sum + h.tokens, 0);
+  if (!distribution.from || total <= 0) return null;
+  const points: AnnualHourPoint[] = Array.from({ length: 24 }, (_, hour) => {
+    const row = distribution.hours.find((h) => h.hour === hour);
+    const tokens = row?.tokens ?? 0;
+    return {
+      hour,
+      tokens,
+      requests: row?.requests ?? 0,
+      share: tokens / total,
+    };
+  });
+  // 含起点、不含终点
+  const shareBetween = (from: number, to: number) =>
+    points.slice(from, to).reduce((sum, p) => sum + p.tokens, 0) / total;
+  return {
+    from: distribution.from,
+    points,
+    busiest: points.reduce((best, cur) =>
+      cur.tokens > best.tokens ? cur : best,
+    ),
+    nightShare: shareBetween(0, 5),
+    morningShare: shareBetween(5, 9),
+  };
+}
+
+function buildActivity(summary: AgentActivitySummary): AnnualActivity | null {
+  if (!summary.from || !summary.totals.some((row) => row.total > 0)) {
+    return null;
+  }
+  const countOf = (kind: AgentActivityKind): AnnualActivityCount => {
+    const row = summary.totals.find((item) => item.kind === kind);
+    const succeeded = row?.succeeded ?? 0;
+    const failed = row?.failed ?? 0;
+    const known = succeeded + failed;
+    return {
+      total: row?.total ?? 0,
+      succeeded,
+      failed,
+      successRate: known > 0 ? succeeded / known : null,
+    };
+  };
+  return {
+    from: summary.from,
+    commands: countOf("command"),
+    commits: countOf("git_commit"),
+    buildTests: countOf("build_test"),
+    mcp: countOf("mcp"),
+    mcpServers: summary.mcpServers,
+    skill: countOf("skill"),
+    skills: summary.skills,
+    skillsUsedOnceOrTwice: summary.skillsUsedOnceOrTwice,
+    subagents: countOf("subagent"),
+  };
+}
+
+/** 轻量模型：名字含 haiku、mini、flash、lite、nano；gemini、minimax 里的 mini 不算 */
+export function isLightModel(model: string): boolean {
+  return /haiku|mini|flash|lite|nano/.test(
+    model.toLowerCase().replace(/gemini|minimax/g, ""),
+  );
+}
+
+function buildToolRows(topApps: AnnualTopApp[]): AnnualToolRow[] {
+  const toRow = (app: AnnualTopApp): AnnualToolRow => ({
+    ...app,
+    toolCount: 1,
+  });
+  if (topApps.length <= MAX_TOOL_ROWS) return topApps.map(toRow);
+  const rest = topApps.slice(MAX_TOOL_ROWS - 1);
+  const restTokens = rest.reduce((sum, app) => sum + app.tokens, 0);
+  const totalTokens = topApps.reduce((sum, app) => sum + app.tokens, 0);
+  return [
+    ...topApps.slice(0, MAX_TOOL_ROWS - 1).map(toRow),
+    {
+      appType: null,
+      toolCount: rest.length,
+      tokens: restTokens,
+      requests: rest.reduce((sum, app) => sum + app.requests, 0),
+      share: shareOf(restTokens, totalTokens),
+    },
+  ];
+}
+
+function countMultiToolDays(year: number, byApp: DailyStats[][]): number {
+  const toolsPerDay = new Map<string, number>();
+  for (const trends of byApp) {
+    const used = new Set<string>();
+    for (const row of trends) {
+      const date = parseDailyDate(row.date);
+      if (!date || date.year !== year) continue;
+      if (dailyTokensOf(row) > 0 || row.requestCount > 0) used.add(date.key);
+    }
+    for (const key of used) {
+      toolsPerDay.set(key, (toolsPerDay.get(key) ?? 0) + 1);
+    }
+  }
+  return Array.from(toolsPerDay.values()).filter(
+    (count) => count >= MULTI_TOOL_DAY_MIN_TOOLS,
+  ).length;
+}
+
 function formatCompactPercent(ratio: number): string {
   const pct = Math.max(0, Math.min(100, ratio * 100));
   return `${pct.toFixed(pct >= 99.95 ? 0 : 1)}%`;
@@ -322,6 +478,9 @@ export function buildAnnualReportData(
     dailyTrends,
     modelStats,
     providerStats,
+    dailyTrendsByApp,
+    hourDistribution,
+    activitySummary,
   } = input;
 
   const summary = aggregateSummaries(summaryByApp.map((item) => item.summary));
@@ -387,7 +546,9 @@ export function buildAnnualReportData(
 
   // 计算最长连续天数
   let longestStreak = 0;
+  let longestStreakRange: AnnualStreakRange | null = null;
   let runningStreak = 0;
+  let runningStartKey = "";
   let prevUtcMs: number | null = null;
   for (const day of activeDaysSorted) {
     if (
@@ -397,8 +558,16 @@ export function buildAnnualReportData(
       runningStreak += 1;
     } else {
       runningStreak = 1;
+      runningStartKey = day.date.key;
     }
-    if (runningStreak > longestStreak) longestStreak = runningStreak;
+    if (runningStreak > longestStreak) {
+      longestStreak = runningStreak;
+      longestStreakRange = {
+        days: runningStreak,
+        startKey: runningStartKey,
+        endKey: day.date.key,
+      };
+    }
     prevUtcMs = day.date.utcMidnightMs;
   }
 
@@ -477,8 +646,13 @@ export function buildAnnualReportData(
 
   const maxMonthTokens = Math.max(0, ...monthlyRaw.map((m) => m.tokens));
   const maxMonthRequests = Math.max(0, ...monthlyRaw.map((m) => m.requests));
+  const monthPercents = toPercentsSummingTo100(
+    monthlyRaw.map((m) => shareOf(m.tokens, totalDailyTokens)),
+  );
   const monthly: AnnualMonthPoint[] = monthlyRaw.map((m) => ({
     ...m,
+    share: shareOf(m.tokens, totalDailyTokens),
+    sharePercent: monthPercents[m.monthIndex],
     ratio:
       maxMonthTokens > 0
         ? m.tokens / maxMonthTokens
@@ -502,6 +676,7 @@ export function buildAnnualReportData(
   const maxWeekdayRequests = Math.max(0, ...weekdaysRaw.map((w) => w.requests));
   const weekdays: AnnualWeekdayPoint[] = weekdaysRaw.map((w) => ({
     ...w,
+    share: shareOf(w.tokens, totalDailyTokens),
     ratio:
       maxWeekdayTokens > 0
         ? w.tokens / maxWeekdayTokens
@@ -549,7 +724,7 @@ export function buildAnnualReportData(
   >();
 
   for (const row of modelStats) {
-    const normalized = row.model.trim() || "unknown";
+    const normalized = row.model.trim() || UNKNOWN_MODEL;
     if (row.requestCount <= 0 && row.totalTokens <= 0) continue;
     const existing = modelMap.get(normalized);
     if (existing) {
@@ -661,6 +836,78 @@ export function buildAnnualReportData(
     },
   ];
 
+  const elapsedDays = elapsedDaysOf(year, nowDate);
+  const totalCostUsd = parseFiniteNumber(summary.totalCost) ?? 0;
+  const tokenParts: AnnualTokenPart[] = (
+    [
+      ["cacheRead", summary.totalCacheReadTokens],
+      ["cacheWrite", summary.totalCacheCreationTokens],
+      ["input", summary.totalInputTokens],
+      ["output", summary.totalOutputTokens],
+    ] as const
+  ).map(([id, tokens]) => ({
+    id,
+    tokens,
+    share: shareOf(tokens, summary.realTotalTokens),
+  }));
+  const lightModelShare = shareOf(
+    modelsSorted
+      .filter((m) => isLightModel(m.model))
+      .reduce((sum, m) => sum + m.tokens, 0),
+    totalModelTokens,
+  );
+  const hours = buildHours(hourDistribution);
+  const activity = buildActivity(activitySummary);
+  const heatmap = buildHeatmap(year, nowDate, activeDayMap);
+  const activeWeeks = new Set(
+    heatmap.days
+      .filter((day) => activeDayMap.has(day.dateKey))
+      .map((day) => day.weekIndex),
+  ).size;
+  const namedModels = modelsSorted.filter((m) => m.model !== UNKNOWN_MODEL);
+
+  const facts: AnnualFacts = {
+    totalTokens: summary.realTotalTokens,
+    outputTokens: summary.totalOutputTokens,
+    peakDayTokens: peakDay?.tokens ?? 0,
+    activeDays,
+    longestStreak,
+    activeWeeks,
+    cacheHitRate: summary.cacheHitRate,
+    regularModels: namedModels.filter(
+      (m) => m.tokens >= REGULAR_MODEL_MIN_TOKENS,
+    ).length,
+    usedModels: namedModels.length,
+    regularTools: topApps.filter(
+      (app) => app.requests >= REGULAR_TOOL_MIN_REQUESTS,
+    ).length,
+    multiToolDays: countMultiToolDays(year, dailyTrendsByApp),
+    lightModelShare,
+    topModelShare: topModels[0]?.share ?? 0,
+    weekendShare,
+    nightShare: hours?.nightShare ?? null,
+    morningShare: hours?.morningShare ?? null,
+    commands: activity?.commands.total ?? null,
+    commandFailures: activity?.commands.failed ?? null,
+    commandSuccessRate: activity?.commands.successRate ?? null,
+    commits: activity?.commits.succeeded ?? null,
+    buildTests: activity?.buildTests.total ?? null,
+    buildTestPassRate: activity?.buildTests.successRate ?? null,
+    subagents: activity?.subagents.total ?? null,
+    skills: activity?.skills ?? null,
+    skillCalls: activity?.skill.total ?? null,
+    rarelyUsedSkills: activity?.skillsUsedOnceOrTwice ?? null,
+    mcpServers: activity?.mcpServers ?? null,
+    mcpCalls: activity?.mcp.total ?? null,
+    mcpSuccessRate: activity?.mcp.successRate ?? null,
+    peakToAverage: shareOf(
+      (peakDay?.tokens ?? 0) * activeDays,
+      totalDailyTokens,
+    ),
+    cost: totalCostUsd,
+  };
+  const badgeList = evaluateBadges(facts);
+
   const isEmpty =
     summary.totalRequests === 0 &&
     summary.realTotalTokens === 0 &&
@@ -690,5 +937,18 @@ export function buildAnnualReportData(
     topProviderName,
     personaId,
     personaTraits,
+    heatmap,
+    elapsedDays,
+    outputPerDay: summary.totalOutputTokens / elapsedDays,
+    totalCostUsd,
+    tokenParts,
+    longestStreakRange,
+    quietestMonth: findQuietestMonth(monthly, year, nowDate),
+    hours,
+    toolRows: buildToolRows(topApps),
+    lightModelShare,
+    activity,
+    badges: summarizeBadges(badgeList),
+    persona: buildAnnualPersona(facts, badgeList),
   };
 }

@@ -5,6 +5,7 @@ import {
   buildAnnualReportData,
   getPreviousYearTimestampBounds,
   getYearTimestampBounds,
+  MULTI_TOOL_DAY_MIN_TOOLS,
   resolveSelectableYears,
 } from "./annualReportModel";
 
@@ -49,13 +50,27 @@ export function useAnnualReportData(year: number, open: boolean) {
         dailyTrends,
         modelStats,
         providerStats,
+        hourDistribution,
+        activitySummary,
       ] = await Promise.all([
         usageApi.getUsageSummaryByApp(startDate, endDate),
         usageApi.getUsageSummaryByApp(prevBounds.startDate, prevBounds.endDate),
         usageApi.getUsageTrends(startDate, endDate),
         usageApi.getModelStats(startDate, endDate),
         usageApi.getProviderStats(startDate, endDate),
+        usageApi.getUsageHourDistribution(startDate, endDate),
+        usageApi.getAgentActivitySummary(startDate, endDate),
       ]);
+
+      // 只有「同一天用 ≥ 3 个工具」要按工具分开的数据；工具不够就不用查
+      const dailyTrendsByApp =
+        summaryByApp.length >= MULTI_TOOL_DAY_MIN_TOOLS
+          ? await Promise.all(
+              summaryByApp.map(({ appType }) =>
+                usageApi.getUsageTrends(startDate, endDate, appType),
+              ),
+            )
+          : [];
 
       return buildAnnualReportData({
         year,
@@ -65,6 +80,9 @@ export function useAnnualReportData(year: number, open: boolean) {
         dailyTrends,
         modelStats,
         providerStats,
+        dailyTrendsByApp,
+        hourDistribution,
+        activitySummary,
       });
     },
     enabled: open,
