@@ -60,6 +60,96 @@ fn opencode_upstream_host_matching() {
 }
 
 #[test]
+fn opencode_classifier_disables_thinking_and_allows_rectifier_replay() {
+    let fwd = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let original = json!({
+        "model": "deepseek-v4.1-flash", "max_tokens": 2112,
+        "stop_sequences": ["</block>"],
+        "messages": [{"role": "user", "content": "Review this tool call"}]
+    });
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/inference/go/anthropic"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        endpoint: "/v1/messages?beta=true",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let mut wire = wire_body(original.clone());
+    let mut body = wire.next().unwrap();
+    fwd.prepare_provider_body(&mut body, &attempt);
+    let mut expected = original.clone();
+    expected["thinking"] = json!({"type": "disabled"});
+    assert_eq!(body, expected);
+
+    let mut retry = RetryBody::new(&fwd, &wire, &attempt);
+    let replay = retry.get().unwrap();
+    assert!(rectify_thinking_disabled(replay).applied);
+    assert_eq!(*replay, original);
+
+    for settings in [
+        json!({"base_url": "https://api.anthropic.com"}),
+        json!({"base_url": "https://opencode.ai/zen/go", "api_format": "openai_chat"}),
+    ] {
+        let other = Attempt {
+            provider: &provider_with_settings(settings),
+            ..attempt
+        };
+        let mut body = wire.next().unwrap();
+        fwd.prepare_provider_body(&mut body, &other);
+        assert_eq!(body, original);
+    }
+}
+
+#[test]
+fn opencode_classifier_respects_request_shape_and_upstream_model() {
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go",
+        "ANTHROPIC_MODEL": "claude-sonnet-5.6"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        endpoint: "/v1/messages",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let body = json!({
+        "model": "glm-5.3", "max_tokens": 2112, "stop_sequences": ["other", "</block>"],
+        "stream": false, "tools": [], "thinking": null
+    });
+    // Only the stacked route keeps GLM instead of mapping it to Sonnet 5.6.
+    assert!(!should_disable_classifier_thinking(&attempt, &body, false));
+    assert!(should_disable_classifier_thinking(&attempt, &body, true));
+    for (field, value) in [
+        ("stream", json!(true)),
+        ("tools", json!([{"name": "Agent"}])),
+        (
+            "thinking",
+            json!({"type": "enabled", "budget_tokens": 1024}),
+        ),
+        ("thinking", json!({"type": "adaptive"})),
+        ("thinking", json!({"type": "disabled"})),
+        ("stop_sequences", json!(["</other>"])),
+        ("max_tokens", json!(10240)),
+        ("model", json!("claude-fable-5")),
+    ] {
+        let mut other = body.clone();
+        other[field] = value;
+        assert!(
+            !should_disable_classifier_thinking(&attempt, &other, true),
+            "{other}"
+        );
+    }
+}
+
+#[test]
 fn command_code_upstream_host_matching() {
     for host in [
         "commandcode.ai",
