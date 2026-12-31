@@ -362,6 +362,24 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // 17b. Usage Hourly Rollups 表 (小时聚合统计，本机时区)
+        // 日聚合不含小时，明细剪枝后年度报告的「作息」只能靠这张表。
+        // total_tokens 是四项 Token 之和，与年度总量同口径。
+        // provider_id 用来区分会话日志行和代理行，重建 Codex 用量时只删前者。
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS usage_hourly_rollups (
+                date TEXT NOT NULL,
+                hour INTEGER NOT NULL,
+                app_type TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, hour, app_type, provider_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 18. Session Log Sync 表 (会话日志同步状态)
         //
         // last_byte_offset：Claude 路径的字节游标（seek 增量读）；NULL 表示
@@ -416,6 +434,35 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_session_usage_dedup_semantic
              ON session_usage_dedup(data_source, semantic_id, has_entry_id)",
             [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // Agent Activity 表 (命令、提交、测试、MCP、Skill、子代理的次数，来自会话日志)
+        // 不存命令原文：daily 只有类别和名称，seen 只有调用 id 的哈希。
+        // sync 是这项扫描自己的游标，和用量同步的 session_log_sync 互不影响；
+        // parser_state 是还没等到结果的调用（类别、日期和哈希）。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_activity_daily (
+                date TEXT NOT NULL,
+                app_type TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                total INTEGER NOT NULL DEFAULT 0,
+                succeeded INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, app_type, kind, name)
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_seen (
+                call_key INTEGER PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_sync (
+                file_path TEXT PRIMARY KEY,
+                last_modified INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                byte_offset INTEGER NOT NULL,
+                tail_fingerprint INTEGER NOT NULL,
+                parser_state TEXT
+            );",
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 

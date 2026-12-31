@@ -5057,6 +5057,70 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
     Ok(())
 }
 
+/// 重建只清会话来源的小时数据：代理行保留，重读会话后总量不翻倍。
+#[test]
+#[serial_test::serial]
+fn rebuilding_codex_usage_keeps_hourly_rollups_consistent() -> Result<(), AppError> {
+    fn hourly_rows(db: &Database) -> Result<Vec<(String, i64, i64)>, AppError> {
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT provider_id, SUM(request_count), SUM(total_tokens)
+             FROM usage_hourly_rollups GROUP BY provider_id ORDER BY provider_id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let sessions = temp.path().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let rollout = rollout_path(&sessions, CHILD_A_ID);
+    write_jsonl(
+        &rollout,
+        &[
+            session_meta_at(CHILD_A_ID, None, None, "2025-07-10T03:00:00Z"),
+            turn_context_at("2025-07-10T03:00:01Z"),
+            token_count_at(100, 40, 10, "2025-07-10T03:00:02Z"),
+        ],
+    );
+    let proxy_ts = chrono::DateTime::parse_from_rfc3339("2025-07-10T03:00:30Z")
+        .unwrap()
+        .timestamp();
+    lock_conn!(db.conn).execute(
+        "INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, input_tokens, output_tokens,
+            cache_read_tokens, latency_ms, status_code, created_at, data_source
+         ) VALUES ('proxy-row', 'openai', 'codex', 'gpt-5.6-sol', 700, 70, 0, 0, 200, ?1, 'proxy')",
+        [proxy_ts],
+    )?;
+
+    assert_eq!(sync_test_file(&db, &rollout, &[&rollout])?.imported, 1);
+    assert_eq!(db.rollup_and_prune(30)?, 2);
+    let expected = vec![
+        ("_codex_session".to_string(), 1, 110),
+        ("openai".to_string(), 1, 770),
+    ];
+    assert_eq!(hourly_rows(&db)?, expected);
+    let before = db.get_usage_hour_distribution(None, None)?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        reset_codex_usage_on_conn(&conn, temp.path())?;
+    }
+    assert_eq!(hourly_rows(&db)?, vec![expected[1].clone()]);
+
+    assert_eq!(sync_test_file(&db, &rollout, &[&rollout])?.imported, 1);
+    assert_eq!(db.rollup_and_prune(30)?, 1);
+    assert_eq!(hourly_rows(&db)?, expected);
+    let after = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(after.hours, before.hours);
+    assert_eq!(after.from, before.from);
+    Ok(())
+}
+
 // ── 模型名归一化测试 ──
 
 #[test]

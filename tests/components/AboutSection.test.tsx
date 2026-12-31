@@ -1,7 +1,9 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AboutSection } from "@/components/settings/AboutSection";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const update = vi.hoisted(() => ({
   hasUpdate: false,
@@ -30,6 +32,10 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, options?: { version?: string }) =>
       options?.version !== undefined ? `${key}:${options.version}` : key,
+    i18n: {
+      resolvedLanguage: "en",
+      language: "en",
+    },
   }),
 }));
 
@@ -126,5 +132,49 @@ describe("AboutSection update button", () => {
       screen.getByRole("button", { name: "settings.checkForUpdates" }),
     );
     expect(update.checkUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the flowing-noise annual report entry button and opens the modal", async () => {
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AboutSection isPortable={false} autoUpdateEnabled={false} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("common.version v4.0.59");
+
+    const entryButton = screen.getByRole("button", {
+      name: "usage.annualReport.entryButton",
+    });
+    expect(entryButton).toHaveClass("annual-flow-btn");
+
+    await userEvent.click(entryButton);
+    expect(
+      await screen.findByRole("dialog", {
+        name: /^usage\.annualReport\.shell\.title/,
+      }),
+    ).toBeInTheDocument();
+    client.clear();
+  });
+
+  it("hides the annual report entry button when usage feature is disabled", async () => {
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AboutSection
+          isPortable={false}
+          autoUpdateEnabled={false}
+          usageEnabled={false}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("common.version v4.0.59");
+
+    expect(
+      screen.queryByRole("button", {
+        name: "usage.annualReport.entryButton",
+      }),
+    ).not.toBeInTheDocument();
+    client.clear();
   });
 });

@@ -2908,6 +2908,370 @@
       "pricingSummary": "モデルごとの料金を設定。自動同期もできます",
       "exportSummary": "Excel または CSV ファイルに保存します",
       "managePricing": "料金を管理…"
+    },
+    "annualReport": {
+      "entryButton": "年間レポート",
+      "entryTip": "年間コーディングレポートを開く",
+      "cover": {
+        "title": "{{year}} 年 AI コーディングのまとめ",
+        "source": "この端末のデータのみ、通信なし",
+        "moreTools": "{{names}} など {{count}} 個のツール"
+      },
+      "persona": {
+        "advice": {
+          "minimalTestCommand": "動く最小のテストコマンドを AGENTS.md に書く",
+          "lightModelForSmallTasks": "ひと言の質問は軽量モデルに任せる",
+          "nightIdeasToTodo": "深夜のアイデアは todo に書き、昼に任せる",
+          "reuseSession": "ひとつの作業はひとつのセッションで終える",
+          "commitSmallSteps": "小さな区切りごとにコミットする",
+          "splitToSubagents": "独立した作業はサブエージェントに分ける",
+          "retryWithoutReading": "エラーを読まずに同じコマンドを再実行する",
+          "hoardSkills": "1〜2 回しか使わない Skill をため込む",
+          "keepFlakyMcp": "失敗の多い MCP サーバーを放置する",
+          "cramIntoOneDay": "1 週間分の作業を 1 日に詰め込む",
+          "fillWeekends": "週末まで予定で埋める",
+          "oneModelForAll": "大小すべての作業を同じモデルに任せる"
+        },
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "キャッシュを上手に活用",
+              "detail": "入力の {{value}} がキャッシュ由来で、コンテキストをよく再利用しています。"
+            },
+            "roast": {
+              "headline": "キャッシュ命中 {{value}}",
+              "detail": "同じコンテキストを読みすぎて、キャッシュがそろそろ暗記しそうです。"
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}}連続で稼働",
+              "detail": "最長の連続記録は {{value}}。安定したペースです。"
+            },
+            "roast": {
+              "headline": "{{value}}、カレンダーに空きなし",
+              "detail": "{{value}}連続の稼働で、Agent は代休も取れませんでした。"
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "コマンドが安定",
+              "detail": "結果のわかるコマンドの {{value}} が成功しました。"
+            },
+            "roast": {
+              "headline": "コマンド成功率 {{value}}",
+              "detail": "残りの失敗は、エラーメッセージの出番を残すためでしょう。"
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "モデルを使い分け",
+              "detail": "1000 万 Token を超えたモデルは {{value}}です。"
+            },
+            "roast": {
+              "headline": "{{value}}のモデルが交代制",
+              "detail": "どれも 1000 万 Token 超え。モデル選定会議が 1 年続いたようです。"
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "ツールを使い分け",
+              "detail": "20 回以上リクエストしたツールは {{value}}です。"
+            },
+            "roast": {
+              "headline": "{{value}}のツールが交代勤務",
+              "detail": "どのウィンドウで何が動いているか、覚えるだけでひと仕事です。"
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "夜の稼働が多め",
+              "detail": "Token の {{value}} を 0〜5 時に使いました。"
+            },
+            "roast": {
+              "headline": "夜勤が {{value}}",
+              "detail": "0〜5 時に Token の {{value}} を消費。Agent は夜勤契約でしたか？"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "朝から始動",
+              "detail": "Token の {{value}} を 5〜9 時に使いました。"
+            },
+            "roast": {
+              "headline": "早番が {{value}}",
+              "detail": "5〜9 時に Token の {{value}} を消費。Agent は目覚ましより早起きです。"
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "週末もよく稼働",
+              "detail": "Token の {{value}} を土日に使いました。"
+            },
+            "roast": {
+              "headline": "週末出勤が {{value}}",
+              "detail": "土日に Token の {{value}} を消費。Agent は週休二日を知りません。"
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "この 1 年で {{value}}利用",
+              "detail": "利用記録があるのは合計 {{value}}です。"
+            },
+            "roast": {
+              "headline": "1 年で {{value}}だけ登場",
+              "detail": "まだ癖が見えず、ツッコミどころがありません。"
+            }
+          }
+        }
+      },
+      "poster": {
+        "title": "{{year}} 年のシェア用ポスター",
+        "themeLabel": "ポスターの配色",
+        "saveButton": "PNG を保存",
+        "copyButton": "画像をコピー",
+        "saveSuccess": "ポスターを {{path}} に保存しました",
+        "saveFailed": "ポスターの保存に失敗しました: {{error}}",
+        "copySuccess": "ポスター画像をクリップボードにコピーしました",
+        "copyFailed": "ポスターのコピーに失敗しました: {{error}}",
+        "copyUnsupported": "この環境では画像のクリップボードコピーに対応していません",
+        "themeLight": "ライト",
+        "themeDark": "ダーク",
+        "back": "レポートに戻る",
+        "previewAlt": "{{year}} 年のシェア用ポスター：{{tokens}} トークン、稼働 {{days}}、キャッシュヒット {{hitRate}}、Lv.{{level}} {{levelTitle}}。",
+        "previewBadges": "バッジ：{{badges}}。",
+        "previewFailed": "ポスターを作成できませんでした：{{error}}",
+        "posterTitle": "AI コーディングの一年",
+        "tokens": "トークン",
+        "activeDays": "稼働日数",
+        "cacheHit": "キャッシュヒット",
+        "footerSource": "CC Switch で作成",
+        "footerNote": "数値はおおよその集計です"
+      },
+      "shell": {
+        "title": "{{year}} 年のまとめ",
+        "chapters": "チャプター",
+        "close": "年間レポートを閉じる",
+        "pickYear": "年を選択、現在 {{year}}",
+        "start": "振り返りを始める",
+        "next": "次へ：{{name}}",
+        "previous": "前へ：{{name}}",
+        "makePoster": "ポスターを作成",
+        "poster": "ポスター",
+        "loading": "1 年分の使用量を集計中…",
+        "emptyTitle": "{{year}} 年の使用記録はありません",
+        "emptyDescription": "CC Switch がセッションやルーティングのリクエストを記録すると、ここにまとめが表示されます。",
+        "errorTitle": "年間レポートを読み込めませんでした",
+        "errorUnknown": "理由は返されませんでした",
+        "retry": "再試行",
+        "screens": {
+          "cover": "表紙",
+          "volume": "総量",
+          "calendar": "カレンダー",
+          "clock": "時間帯",
+          "lineup": "ラインナップ",
+          "craft": "手仕事",
+          "seals": "バッジ",
+          "portrait": "人物像"
+        }
+      },
+      "volume": {
+        "title": "この 1 年に流れたトークン",
+        "headline": "100 トークンのうち {{cached}} はキャッシュの読み直し、新しく書かれたのは {{output}}。",
+        "headlineUnderOne": "100 トークンのうち {{cached}} はキャッシュの読み直し、新しく書かれたのは 1 未満。",
+        "requests": "リクエスト",
+        "requestsValue": "{{value}} 回",
+        "output": "出力",
+        "outputValue": "{{value}}、1 日平均 {{perDay}}",
+        "cost": "推定コスト",
+        "compositionLabel": "トークンの内訳：{{parts}}",
+        "parts": {
+          "cacheRead": "キャッシュ読取",
+          "cacheWrite": "キャッシュ書込",
+          "input": "入力",
+          "output": "出力"
+        },
+        "note": "総トークンはキャッシュの読み書きを含みます。コストはモデル単価からの推定で、請求額ではありません。"
+      },
+      "calendar": {
+        "title": "{{elapsed}} 日のうち {{active}} 日稼働",
+        "daysUnit": "日",
+        "longestStreak": "最長連続",
+        "streakEnd": "{{date}}まで",
+        "peakLabel": "ピークの日（囲んだマス）",
+        "tokens": "{{tokens}} トークン",
+        "busiestMonth": "最も忙しい月",
+        "yearLabel": "{{year}} 年の日別使用量：1 行が 1 か月、1 マスが 1 日、点が大きいほど多い。稼働 {{count}} 日。",
+        "dayTokens": "{{date}} · {{tokens}} トークン",
+        "dayNight": "うち深夜 0〜5 時 {{tokens}}",
+        "dayEmpty": "{{date}} · 記録なし",
+        "daytime": "日中",
+        "wholeDay": "その日の使用量",
+        "night": "うち深夜 0〜5 時",
+        "noRecord": "記録なし",
+        "sizeHint": "点が大きいほど使用量が多い",
+        "note": "端末のタイムゾーンで集計。",
+        "noteNight": "端末のタイムゾーンで集計。深夜の使用量は {{date}}から集計し、それ以前は 1 日の合計だけです。"
+      },
+      "lineup": {
+        "title": "主力は {{tool}}、相棒は {{model}}",
+        "titleToolOnly": "主力は {{tool}}",
+        "titleGeneric": "使ったツールとモデル",
+        "tools": "ツール",
+        "models": "モデル",
+        "otherTools": "その他（{{count}}）",
+        "lightNone": "軽量モデルの使用なし。ひと言の質問も大きなモデルが回答。",
+        "lightLow": "軽量モデルは {{share}} だけ。ひと言の質問も大きなモデルが回答しがち。",
+        "lightHigh": "軽量モデルは {{share}}。小さな質問をすべて大きなモデルに任せてはいません。",
+        "note": "比率は総トークン基準（キャッシュを含む）。",
+        "toolsLabel": "ツールの割合：{{parts}}"
+      },
+      "clock": {
+        "title": "いちばん忙しいのは {{time}}",
+        "chartLabel": "時間帯ごとの Token 分布。最多は {{hour}} 時、0〜5 時は {{share}}",
+        "night": "深夜 0〜5 時",
+        "nightHint": "の Token をこの 5 時間で消費",
+        "weekend": "週末・年間",
+        "weekendHint": "の Token を土日に消費",
+        "weekday": "最も忙しい曜日・年間",
+        "weekdayHint": "年間 Token の {{share}}",
+        "note": "時間帯は {{date}}からの累計（端末の時刻）。週末と曜日は年間で集計。棒の高さは各時間帯の Token 比率です。",
+        "rest": "その他の時間帯"
+      },
+      "craft": {
+        "title": "Agent が {{commands}} 件のコマンドを実行",
+        "matrixLabel": "結果のわかるコマンド 100 件のうち、約 {{succeeded}} 件が成功、{{failed}} 件が失敗",
+        "succeeded": "結果が分かる 100 件中 {{succeeded}} 件成功",
+        "failed": "{{failed}} 件失敗",
+        "commits": "git コミット",
+        "commitsHint": "成功した git commit のみ",
+        "buildTests": "ビルドとテスト",
+        "buildTestsHint": "成功率 {{rate}}。先にテストを書いたときの失敗も含む",
+        "mcp": "MCP 呼び出し",
+        "mcpHint": "サーバー {{servers}} 個。結果のわかる分の {{rate}} が成功",
+        "mcpHintUnknown": "サーバー {{servers}} 個。結果は不明",
+        "skills": "Skill 呼び出し",
+        "skillsHint": "{{skills}} 種類を使用。うち {{rare}} 種類は 1〜2 回だけ",
+        "subagents": "サブエージェント",
+        "subagentsHint": "作業を任せた回数",
+        "resultUnknown": "結果は不明",
+        "note": "{{date}}からの累計で、Claude Code と Codex のみ。連結コマンドの終了コードは個々に割り当てず、結果不明は成功に含めません。"
+      },
+      "seals": {
+        "title": "{{lit}} 個点灯、Lv.{{level}} {{title}}",
+        "maxed": "最高ランク達成",
+        "toNext": "{{tier}}まであと {{gap}}",
+        "toNextCondition": "{{tier}}：{{target}}、あと {{gap}}",
+        "noData": "データなし",
+        "brief": {
+          "commands": "{{value}}",
+          "buildTests": "{{value}}",
+          "mcpServers": "{{value}}",
+          "subagents": "{{value}}",
+          "regularModels": "{{value}}",
+          "regularTools": "{{value}}"
+        },
+        "shown": "{{shown}} 個を表示。ブロンズ 10、シルバー 25、ゴールド 50、プリズム 100 XP。",
+        "levelUp": "あと {{xp}} XP で Lv.{{level}} {{title}}",
+        "levelProgress": "レベルの進み具合",
+        "note": "ランクは遊びの目安で、順位や能力を示すものではありません。",
+        "summary": "全 {{total}} 個：{{tiers}}",
+        "lockedGap": "{{value}}、あと {{gap}}"
+      },
+      "portrait": {
+        "tone": "トーン",
+        "neutral": "標準",
+        "roast": "辛口",
+        "headlineJoin": "{{first}}、{{second}}",
+        "detailJoin": "{{first}}{{second}}",
+        "levelHint": "見ているのは習慣だけで、能力や順位ではありません。辛口でも同じです。",
+        "do": "推奨",
+        "dont": "注意",
+        "note": "各項目の下は根拠の数字で、同じ集計から取っています。"
+      },
+      "tiers": {
+        "locked": "未点灯",
+        "bronze": "ブロンズ",
+        "silver": "シルバー",
+        "gold": "ゴールド",
+        "prismatic": "プリズム"
+      },
+      "titles": {
+        "trainee": "見習い",
+        "apprentice": "弟子",
+        "artisan": "職人",
+        "expert": "エキスパート",
+        "master": "マスター",
+        "grandmaster": "グランドマスター",
+        "legend": "レジェンド"
+      },
+      "badges": {
+        "token_whale": "Token クジラ",
+        "active_days": "皆勤",
+        "daily_streak": "連日稼働",
+        "week_regular": "毎週の常連",
+        "output_master": "出力の達人",
+        "cache_master": "キャッシュ錬金",
+        "peak_day": "フルスロットル",
+        "model_sommelier": "モデルソムリエ",
+        "model_taster": "モデル試食",
+        "tool_hopper": "ツールの旅人",
+        "multi_tool_day": "三刀流",
+        "frugal_mix": "やりくり上手",
+        "weekend_warrior": "週末戦士",
+        "night_owl": "夜ふかし",
+        "early_bird": "早起き",
+        "terminal_ninja": "端末忍者",
+        "commit_crafter": "コミット職人",
+        "test_runner": "テスト走者",
+        "steady_hand": "安定の手つき",
+        "green_build": "オールグリーン",
+        "hive_mind": "影分身",
+        "skill_collector": "スキル図鑑",
+        "mcp_conductor": "MCP 指揮者"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} Token",
+          "commands": "{{value}} 件",
+          "calls": "{{value}} 回",
+          "kinds": "{{value}} 種類",
+          "items": "{{value}} 個",
+          "times": "{{value}} 倍",
+          "points": "{{value}} ポイント"
+        },
+        "totalTokens": "計 {{value}}",
+        "outputTokens": "出力 {{value}}",
+        "peakDayTokens": "1 日 {{value}}",
+        "activeDays": "稼働 {{value}}",
+        "longestStreak": "連続 {{value}}",
+        "activeWeeks": "稼働 {{value}}",
+        "cacheHitRate": "キャッシュ命中 {{value}}",
+        "regularModels": "常用モデル {{value}}",
+        "usedModels": "使ったモデル {{value}}",
+        "regularTools": "常用ツール {{value}}",
+        "multiToolDays": "3 ツール以上 {{value}}",
+        "lightModelShare": "軽量モデル {{value}}",
+        "topModelShare": "最多モデル {{value}}",
+        "weekendShare": "週末 {{value}}",
+        "nightShare": "0〜5 時 {{value}}",
+        "morningShare": "5〜9 時 {{value}}",
+        "commands": "コマンド {{value}}",
+        "commandFailures": "失敗したコマンド {{value}}",
+        "commandSuccessRate": "コマンド成功率 {{value}}",
+        "commits": "コミット {{value}}",
+        "buildTests": "ビルドとテスト {{value}}",
+        "buildTestPassRate": "ビルドとテストの成功率 {{value}}",
+        "subagents": "サブエージェント {{value}}",
+        "skills": "Skill {{value}}",
+        "skillCalls": "Skill 呼び出し {{value}}",
+        "rarelyUsedSkills": "1〜2 回だけ使用 {{value}}",
+        "mcpServers": "MCP サーバー {{value}}",
+        "mcpCalls": "MCP 呼び出し {{value}}",
+        "mcpSuccessRate": "MCP 成功率 {{value}}",
+        "peakToAverage": "最多の日は平均の {{value}}",
+        "cost": "推定 {{value}}"
+      }
     }
   },
   "usageScript": {

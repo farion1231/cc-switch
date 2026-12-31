@@ -2841,6 +2841,370 @@
       "pricingSummary": "Model başına fiyatlar; isteğe bağlı otomatik eşitleme",
       "exportSummary": "Excel veya CSV dosyası olarak kaydedin",
       "managePricing": "Fiyatlandırmayı yönet…"
+    },
+    "annualReport": {
+      "entryButton": "Yıllık Özet",
+      "entryTip": "Yıllık kodlama raporunu aç",
+      "cover": {
+        "title": "{{year}}: yapay zekâyla kodlama yılın",
+        "source": "Yalnızca yerel veri, ağa çıkmaz",
+        "moreTools": "{{names}} ve diğerleri ({{count}} araç)"
+      },
+      "persona": {
+        "advice": {
+          "minimalTestCommand": "Çalışan en küçük test komutunu AGENTS.md'ye yazmak",
+          "lightModelForSmallTasks": "Tek satırlık soruları hafif modele sormak",
+          "nightIdeasToTodo": "Gece fikirlerini todo'ya yazıp gündüz devretmek",
+          "reuseSession": "Bir işi tek oturumda bitirmek",
+          "commitSmallSteps": "Her küçük adımdan sonra commit atmak",
+          "splitToSubagents": "Bağımsız işleri alt agent'lara bölmek",
+          "retryWithoutReading": "Hatayı okumadan aynı komutu yinelemek",
+          "hoardSkills": "Bir iki kez kullanılan Skill'leri biriktirmek",
+          "keepFlakyMcp": "Sık hata veren MCP sunucusunu öylece bırakmak",
+          "cramIntoOneDay": "Bir haftalık işi tek güne sıkıştırmak",
+          "fillWeekends": "Hafta sonlarını doldurmak",
+          "oneModelForAll": "Büyük küçük her işi aynı modele vermek"
+        },
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "Yükün çoğu önbellekte",
+              "detail": "Girdinin {{value}} kadarı önbellekten geldi; bağlam iyi yeniden kullanılıyor."
+            },
+            "roast": {
+              "headline": "{{value}} doğrudan önbellekten",
+              "detail": "Aynı bağlam o kadar çok okundu ki önbellek ezberledi."
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}} ara vermeden",
+              "detail": "En uzun seri {{value}}; düzenli bir ritim."
+            },
+            "roast": {
+              "headline": "{{value}}, takvimde boşluk yok",
+              "detail": "{{value}} süren seri; agent'lara izin çıkmadı."
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "Komutlar sorunsuz çalışıyor",
+              "detail": "Sonucu bilinen komutların başarı oranı {{value}}."
+            },
+            "roast": {
+              "headline": "Komut başarısı {{value}}",
+              "detail": "Kalan hatalar, hata mesajları boş kalmasın diye olmalı."
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "Her işe ayrı model",
+              "detail": "10 milyon token'ı aşan model sayısı: {{value}}."
+            },
+            "roast": {
+              "headline": "Nöbette {{value}} model",
+              "detail": "Her biri 10 milyon token'ı aştı; model seçimi toplantısı yıl boyu sürdü."
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "Birçok araç bir arada",
+              "detail": "En az 20 istek alan araç sayısı: {{value}}."
+            },
+            "roast": {
+              "headline": "Vardiyada {{value}} araç",
+              "detail": "Hangi pencerede ne çalıştığını hatırlamak başlı başına bir iş."
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "Geceler yoğun geçiyor",
+              "detail": "0–5 arasında harcanan token payı {{value}}."
+            },
+            "roast": {
+              "headline": "Gece vardiyası: {{value}}",
+              "detail": "Token'ların {{value}} kadarı 0–5 arasında yandı. Agent'lar gece vardiyasında mı?"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "Güne erken başlangıç",
+              "detail": "5–9 arasında harcanan token payı {{value}}."
+            },
+            "roast": {
+              "headline": "Sabah vardiyası: {{value}}",
+              "detail": "Token'ların {{value}} kadarı 5–9 arasında. Agent'lar alarmdan önce uyanıyor."
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "Hafta sonu da çalışma var",
+              "detail": "Cumartesi ve pazar harcanan token payı {{value}}."
+            },
+            "roast": {
+              "headline": "Hafta sonu mesaisi: {{value}}",
+              "detail": "Token'ların {{value}} kadarı cumartesi ve pazar. Agent'lar hafta sonunu hiç duymamış."
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "Bu yıl {{value}}",
+              "detail": "Kullanım kaydı olan toplam süre: {{value}}."
+            },
+            "roast": {
+              "headline": "Yılda {{value}} mesai",
+              "detail": "Henüz alışkanlık oluşmamış, takılacak bir şey yok."
+            }
+          }
+        }
+      },
+      "poster": {
+        "title": "{{year}} paylaşım posteri",
+        "themeLabel": "Poster renkleri",
+        "saveButton": "PNG kaydet",
+        "copyButton": "Görseli kopyala",
+        "saveSuccess": "Poster şuraya kaydedildi: {{path}}",
+        "saveFailed": "Poster kaydedilemedi: {{error}}",
+        "copySuccess": "Poster görseli panoya kopyalandı",
+        "copyFailed": "Poster kopyalanamadı: {{error}}",
+        "copyUnsupported": "Bu ortamda panoya görsel kopyalama desteklenmiyor",
+        "themeLight": "Açık",
+        "themeDark": "Koyu",
+        "back": "Rapora dön",
+        "previewAlt": "{{year}} paylaşım posteri: {{tokens}} token, {{days}} aktif, önbellek isabeti {{hitRate}}, Lv.{{level}} {{levelTitle}}.",
+        "previewBadges": "Rozetler: {{badges}}.",
+        "previewFailed": "Poster oluşturulamadı: {{error}}",
+        "posterTitle": "Yapay zekâyla kodlama yılım",
+        "tokens": "Token",
+        "activeDays": "Aktif",
+        "cacheHit": "Önbellek isabeti",
+        "footerSource": "CC Switch ile oluşturuldu",
+        "footerNote": "Veriler yaklaşıktır"
+      },
+      "shell": {
+        "title": "{{year}} özeti",
+        "chapters": "Bölümler",
+        "close": "Yıllık özeti kapat",
+        "pickYear": "Yıl seç, şu an {{year}}",
+        "start": "Başla",
+        "next": "Sonraki: {{name}}",
+        "previous": "Önceki: {{name}}",
+        "makePoster": "Poster oluştur",
+        "poster": "Poster",
+        "loading": "Yılın kullanımı hesaplanıyor…",
+        "emptyTitle": "{{year}} için kullanım kaydı yok",
+        "emptyDescription": "CC Switch oturumları veya yönlendirilen istekleri kaydettiğinde yıl özetin burada görünür.",
+        "errorTitle": "Yıllık özet yüklenemedi",
+        "errorUnknown": "Bir neden bildirilmedi",
+        "retry": "Yeniden dene",
+        "screens": {
+          "cover": "Kapak",
+          "volume": "Toplam",
+          "calendar": "Takvim",
+          "clock": "Saatler",
+          "lineup": "Kadro",
+          "craft": "Ustalık",
+          "seals": "Rozetler",
+          "portrait": "Portre"
+        }
+      },
+      "volume": {
+        "title": "Bu yıl akan token'lar",
+        "headline": "Her 100 token'ın {{cached}} tanesi önbellekten okundu, {{output}} tanesi yeni yazıldı.",
+        "headlineUnderOne": "Her 100 token'ın {{cached}} tanesi önbellekten okundu, 1'den azı yeni yazıldı.",
+        "requests": "İstekler",
+        "requestsValue": "{{value}}",
+        "output": "Çıktı",
+        "outputValue": "{{value}}, günde {{perDay}}",
+        "cost": "Tahmini maliyet",
+        "compositionLabel": "Token dağılımı: {{parts}}",
+        "parts": {
+          "cacheRead": "Önbellek okuma",
+          "cacheWrite": "Önbellek yazma",
+          "input": "Girdi",
+          "output": "Çıktı"
+        },
+        "note": "Toplama önbellek okuma ve yazma dahildir. Maliyet model fiyatlarından tahmindir, fatura değildir."
+      },
+      "calendar": {
+        "title": "{{elapsed}} günün {{active}} günü etkin",
+        "daysUnit": "gün",
+        "longestStreak": "En uzun seri",
+        "streakEnd": "Bitiş: {{date}}",
+        "peakLabel": "Zirve gün (çerçeveli)",
+        "tokens": "{{tokens}} token",
+        "busiestMonth": "En yoğun ay",
+        "yearLabel": "{{year}} günlük kullanım: her satır bir ay, her hücre bir gün, nokta büyüdükçe kullanım artar. Etkin gün: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} token",
+        "dayNight": "Gece payı, 0–5: {{tokens}}",
+        "dayEmpty": "{{date}} · kayıt yok",
+        "daytime": "Gündüz",
+        "wholeDay": "O günkü kullanım",
+        "night": "Gece payı, 0–5",
+        "noRecord": "Kayıt yok",
+        "sizeHint": "Büyük nokta, çok kullanım",
+        "note": "Yerel saat dilimine göre.",
+        "noteNight": "Yerel saat dilimine göre. Gece kullanımı şu tarihten beri sayılıyor: {{date}}. Önceki günlerde yalnızca gün toplamı var."
+      },
+      "lineup": {
+        "title": "Ağırlık {{tool}}, en çok {{model}} ile",
+        "titleToolOnly": "Ağırlık {{tool}}",
+        "titleGeneric": "Kullanılan araçlar ve modeller",
+        "tools": "Araçlar",
+        "models": "Modeller",
+        "otherTools": "Diğer ({{count}})",
+        "lightNone": "Hafif model yok: tek satırlık sorular bile büyük modele gitti.",
+        "lightLow": "Hafif modeller yalnızca {{share}}. Tek satırlık sorular bile çoğu kez büyük modele gitti.",
+        "lightHigh": "Hafif modeller {{share}}. Her küçük soru büyük modele gitmedi.",
+        "note": "Paylar önbellek dahil toplam token üzerinden.",
+        "toolsLabel": "Araç payları: {{parts}}"
+      },
+      "clock": {
+        "title": "En yoğun saat {{time}}",
+        "chartLabel": "Saatlere göre token dağılımı. Zirve {{hour}}:00, 0–5 arası {{share}}",
+        "night": "Gece, 0–5",
+        "nightHint": "oranında token bu beş saatte harcandı",
+        "weekend": "Hafta sonu, tüm yıl",
+        "weekendHint": "oranında token cumartesi ve pazar harcandı",
+        "weekday": "En yoğun gün, tüm yıl",
+        "weekdayHint": "Yılın token toplamında payı {{share}}",
+        "note": "Saatlik veriler {{date}} tarihinden itibaren, yerel saatle; hafta sonu ve gün tüm yılı kapsar. Sütun yüksekliği: saatin token payı.",
+        "rest": "Diğer saatler"
+      },
+      "craft": {
+        "title": "Agent'ların {{commands}} komut çalıştırdı",
+        "matrixLabel": "Sonucu bilinen her 100 komuttan yaklaşık {{succeeded}} tanesi başarılı, {{failed}} tanesi başarısız",
+        "succeeded": "Sonucu bilinen 100'de {{succeeded}} başarılı",
+        "failed": "{{failed}} hatalı",
+        "commits": "Git commit'leri",
+        "commitsHint": "Yalnızca başarılı git commit'ler",
+        "buildTests": "Derleme ve test",
+        "buildTestsHint": "Geçme oranı {{rate}}; önce test yazarkenki kırmızılar dahil",
+        "mcp": "MCP çağrıları",
+        "mcpHint": "Sunucu: {{servers}}. Bilinen sonuçlarda başarı {{rate}}",
+        "mcpHintUnknown": "Sunucu: {{servers}}. Sonuçlar bilinmiyor",
+        "skills": "Skill çağrıları",
+        "skillsHint": "Kullanılan: {{skills}}. Yalnızca bir iki kez: {{rare}}",
+        "subagents": "Alt agent'lar",
+        "subagentsHint": "İşin devredilme sayısı",
+        "resultUnknown": "Bilinen sonuç yok",
+        "note": "{{date}} tarihinden itibaren, yalnızca Claude Code ve Codex. Zincirleme komutun çıkış kodu parçalarına yazılmaz; bilinmeyen sonuç başarı sayılmaz."
+      },
+      "seals": {
+        "title": "{{lit}} rozet, Lv.{{level}} {{title}}",
+        "maxed": "En üst kademe",
+        "toNext": "{{tier}}: {{gap}} kaldı",
+        "toNextCondition": "{{tier}}: {{target}}, {{gap}} kaldı",
+        "noData": "Henüz veri yok",
+        "brief": {
+          "commands": "{{value}} komut",
+          "buildTests": "{{value}} kez",
+          "mcpServers": "{{value}}",
+          "subagents": "{{value}}",
+          "regularModels": "{{value}} model",
+          "regularTools": "{{value}} araç"
+        },
+        "shown": "Burada {{shown}} tanesi var. Bronz 10, gümüş 25, altın 50, prizma 100 XP.",
+        "levelUp": "Lv.{{level}} {{title}} için {{xp}} XP",
+        "levelProgress": "Seviye ilerlemesi",
+        "note": "Kademeler eğlence içindir; sıralama ya da yetenek ölçüsü değildir.",
+        "summary": "Toplam {{total}} rozet: {{tiers}}",
+        "lockedGap": "{{value}}, {{gap}} kaldı"
+      },
+      "portrait": {
+        "tone": "Üslup",
+        "neutral": "Nötr",
+        "roast": "İğneleyici",
+        "headlineJoin": "{{first}}. {{second}}.",
+        "detailJoin": "{{first}} {{second}}",
+        "levelHint": "Yalnızca alışkanlıklara bakar, yeteneğe değil. Üslup seviyeyi değiştirmez.",
+        "do": "Yap",
+        "dont": "Yapma",
+        "note": "Her önerinin altında, aynı verilerden alınan dayanağı yer alır."
+      },
+      "tiers": {
+        "locked": "Kapalı",
+        "bronze": "Bronz",
+        "silver": "Gümüş",
+        "gold": "Altın",
+        "prismatic": "Prizma"
+      },
+      "titles": {
+        "trainee": "Çaylak",
+        "apprentice": "Çırak",
+        "artisan": "Zanaatkâr",
+        "expert": "Uzman",
+        "master": "Usta",
+        "grandmaster": "Büyük usta",
+        "legend": "Efsane"
+      },
+      "badges": {
+        "token_whale": "Token Balinası",
+        "active_days": "Müdavim",
+        "daily_streak": "Kesintisiz",
+        "week_regular": "Haftalık Ritim",
+        "output_master": "Söz Ustası",
+        "cache_master": "Önbellek Simyası",
+        "peak_day": "Tam Gaz",
+        "model_sommelier": "Model Uzmanı",
+        "model_taster": "Model Tadımcısı",
+        "tool_hopper": "Araç Gezgini",
+        "multi_tool_day": "Üç Koldan",
+        "frugal_mix": "Tutumlu",
+        "weekend_warrior": "Hafta Sonu",
+        "night_owl": "Gece Kuşu",
+        "early_bird": "Erkenci Kuş",
+        "terminal_ninja": "Terminal Ninjası",
+        "commit_crafter": "Commit Ustası",
+        "test_runner": "Test Koşucusu",
+        "steady_hand": "Sağlam El",
+        "green_build": "Yeşil Işık",
+        "hive_mind": "Gölge Klonlar",
+        "skill_collector": "Skill Avcısı",
+        "mcp_conductor": "MCP Şefi"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} token",
+          "commands": "{{value}}",
+          "calls": "{{value}}",
+          "kinds": "{{value}}",
+          "items": "{{value}}",
+          "times": "{{value}} kat",
+          "points": "{{value}} puan"
+        },
+        "totalTokens": "{{value}}",
+        "outputTokens": "Çıktı: {{value}}",
+        "peakDayTokens": "Günde {{value}}",
+        "activeDays": "Aktif: {{value}}",
+        "longestStreak": "Seri: {{value}}",
+        "activeWeeks": "Aktif: {{value}}",
+        "cacheHitRate": "Önbellek isabeti {{value}}",
+        "regularModels": "Sık kullanılan model: {{value}}",
+        "usedModels": "Model: {{value}}",
+        "regularTools": "Sık kullanılan araç: {{value}}",
+        "multiToolDays": "3+ araç: {{value}}",
+        "lightModelShare": "Hafif modeller {{value}}",
+        "topModelShare": "En çok kullanılan model {{value}}",
+        "weekendShare": "Hafta sonu {{value}}",
+        "nightShare": "0–5 arası {{value}}",
+        "morningShare": "5–9 arası {{value}}",
+        "commands": "Komut: {{value}}",
+        "commandFailures": "Başarısız komut: {{value}}",
+        "commandSuccessRate": "Komut başarısı {{value}}",
+        "commits": "Commit: {{value}}",
+        "buildTests": "Derleme ve test: {{value}}",
+        "buildTestPassRate": "Derleme ve test geçme oranı {{value}}",
+        "subagents": "Alt agent: {{value}}",
+        "skills": "Skill: {{value}}",
+        "skillCalls": "Skill çağrısı: {{value}}",
+        "rarelyUsedSkills": "Bir iki kez kullanılan: {{value}}",
+        "mcpServers": "MCP sunucusu: {{value}}",
+        "mcpCalls": "MCP çağrısı: {{value}}",
+        "mcpSuccessRate": "MCP başarısı {{value}}",
+        "peakToAverage": "Zirve günü / ortalama: {{value}}",
+        "cost": "Tahmini {{value}}"
+      }
     }
   },
   "usageScript": {

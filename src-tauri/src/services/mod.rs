@@ -1,3 +1,4 @@
+pub mod agent_activity;
 pub mod agy_account;
 pub mod auto_sync;
 pub mod backup_storage;
