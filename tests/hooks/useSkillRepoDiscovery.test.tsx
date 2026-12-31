@@ -1,6 +1,10 @@
 import type { PropsWithChildren } from "react";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   replaceRepoDiscovery,
@@ -14,6 +18,9 @@ import {
   useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
   useSkillRepoTokenActions,
+  useSkillRepos,
+  useInstalledSkills,
+  useScanUnmanagedSkills,
 } from "@/hooks/useSkills";
 import type {
   DiscoverableSkill,
@@ -23,6 +30,8 @@ import type {
 
 const apiMocks = vi.hoisted(() => ({
   getRepos: vi.fn(),
+  getInstalled: vi.fn(),
+  scanUnmanaged: vi.fn(),
   addRepo: vi.fn(),
   removeRepo: vi.fn(),
   discoverRepo: vi.fn(),
@@ -78,6 +87,30 @@ function setup() {
   );
   return { queryClient, wrapper };
 }
+
+it("reads repositories and local Skills even when the webview reports offline", async () => {
+  const { wrapper } = setup();
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    apiMocks.getInstalled.mockResolvedValue([]);
+    apiMocks.scanUnmanaged.mockResolvedValue([]);
+    const { result } = renderHook(
+      () => {
+        useInstalledSkills();
+        useScanUnmanagedSkills({ enabled: true });
+        return useSkillRepos();
+      },
+      { wrapper },
+    );
+    expect(apiMocks.getInstalled).toHaveBeenCalled();
+    expect(apiMocks.scanUnmanaged).toHaveBeenCalled();
+    expect(result.current.fetchStatus).not.toBe("paused");
+    expect(apiMocks.getRepos).toHaveBeenCalled();
+  } finally {
+    onlineManager.setOnline(online);
+  }
+});
 
 describe("replaceRepoDiscovery", () => {
   it("replaces only the target repo's skills and failures, sorted by name", () => {

@@ -37,6 +37,7 @@ import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
  */
 export function useInstalledSkills() {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "installed"],
     queryFn: () => skillsApi.getInstalled(),
     staleTime: Infinity,
@@ -272,6 +273,13 @@ export function useDiscoverableSkillsFailures() {
   return useDiscoverableQuery(selectDiscoveryFailures);
 }
 
+function refreshSkillLists(client: QueryClient) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["skills", "installed"] }),
+    client.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
+  ]);
+}
+
 /**
  * 安装 Skill
  * 成功后先合并缓存，并在结束后刷新权威列表
@@ -294,17 +302,15 @@ export function useInstallSkill() {
     },
     // The backend can persist the installation before live-config sync fails.
     // Always refresh the authoritative list, including rejected mutations.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
-        queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+    onSettled: () => refreshSkillLists(queryClient),
   });
 }
 
 export function useInstallRepoSkills() {
   const client = useQueryClient();
   return useMutation({
+    // Let the native command finish or fail instead of pausing a locked dialog offline.
+    networkMode: "always",
     mutationFn: ({
       skills,
       currentApp,
@@ -312,11 +318,7 @@ export function useInstallRepoSkills() {
       skills: DiscoverableSkill[];
       currentApp: AppId;
     }) => skillsApi.installRepoSkills(skills, currentApp),
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: ["skills", "installed"] }),
-        client.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+    onSettled: () => refreshSkillLists(client),
   });
 }
 
@@ -433,6 +435,7 @@ export function useRestoreSkillBackup() {
 export function useToggleSkillApp() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       id,
       app,
@@ -486,6 +489,7 @@ function setInstalledSkillApp(
 export function useBulkToggleSkillApp() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       ids,
       app,
@@ -513,6 +517,7 @@ export function useBulkToggleSkillApp() {
  */
 export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "unmanaged"],
     queryFn: () => skillsApi.scanUnmanaged(),
     enabled: options?.enabled ?? false,
@@ -563,6 +568,7 @@ export function useImportSkillsFromApps() {
  */
 export function useSkillRepos() {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "repos"],
     queryFn: () => skillsApi.getRepos(),
   });
@@ -571,6 +577,7 @@ export function useSkillRepos() {
 export function useDiscoverAndAddSkillRepo() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: skillsApi.discoverAndAddRepo,
     onMutate: nextRepoMutation,
     onSuccess: async ([, discovery], repo, ctx) => {
@@ -590,6 +597,7 @@ const latestPreview = new Map<string, symbol>();
 export function useDiscoverSkillRepo() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: async ({
       repo,
       branch,

@@ -403,6 +403,9 @@ describe("Git repository picker", () => {
     ]);
     fetchRepo("https://github.com/team/skills");
     fireEvent.click(await screen.findByText("skills.github.selectAll"));
+    fireEvent.change(screen.getByLabelText("skills.github.search"), {
+      target: { value: "one/demo" },
+    });
     fireEvent.click(screen.getByText("skills.github.install"));
     expect(
       await screen.findByText("skillsPage.discover.installed"),
@@ -461,7 +464,7 @@ describe("Git repository picker", () => {
         url + "/" + marker + "/" + branch + "/" + folder + "/demo/SKILL.md";
       mocks.installed = [
         {
-          id: "team/skills:demo",
+          id: "team/skills:" + other + "/demo",
           directory: "demo",
           repoHost: host,
           repoOwner: "team",

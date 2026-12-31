@@ -98,18 +98,17 @@ export function GitSkillsDialog({
       (skill.repoHost || GITHUB_HOST).toLowerCase()
     )
       return false;
-    if (existing?.id === skill.key) return true;
+    if (!existing) return false;
     if (
-      existing?.repoOwner?.toLowerCase() !== skill.repoOwner.toLowerCase() ||
-      existing?.repoName?.toLowerCase() !== skill.repoName.toLowerCase()
+      existing.repoOwner?.toLowerCase() !== skill.repoOwner.toLowerCase() ||
+      existing.repoName?.toLowerCase() !== skill.repoName.toLowerCase()
     )
       return false;
     const source = sourceDocumentPath(skill);
-    return (
-      source !== null &&
-      (existing.readmeUrl === skill.readmeUrl ||
-        source === sourceDocumentPath(existing))
-    );
+    const installedSource = sourceDocumentPath(existing);
+    return source !== null && installedSource !== null
+      ? source === installedSource
+      : existing.id === skill.key;
   };
   const installedBadge = (skill: DiscoverableSkill) => {
     if (!isInstalled(skill)) return null;
@@ -130,9 +129,10 @@ export function GitSkillsDialog({
     completed.has(skill.key) || !!existingFor(skill);
   const selectedRepo = repos.find((repo) => url === repoWebUrl(repo));
   const ambiguousKeys = useAmbiguousSkillKeys(skills);
+  const search = query.trim().toLowerCase();
   const visible = (skills ?? []).filter((skill) =>
     [skill.name, skill.description, skill.directory].some((value) =>
-      value.toLowerCase().includes(query.trim().toLowerCase()),
+      value.toLowerCase().includes(search),
     ),
   );
   // Selection persists across searches. Only Select All is scoped to visible rows.
@@ -285,6 +285,8 @@ export function GitSkillsDialog({
         const key = installedKeys.get(failure.id);
         if (key) (failedApps[key] ??= []).push(failure);
       }
+      // Selected rows can be outside the current search, including retry actions.
+      if (Object.keys(errors).length || result.failures.length) setQuery("");
       setEnableFailures((previous) => ({ ...previous, ...failedApps }));
       setFailures((previous) => {
         const next = { ...previous };

@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { AppId } from "@/lib/api/types";
-import { useToggleSkillApp } from "@/hooks/useSkills";
+import { useBulkToggleSkillApp } from "@/hooks/useSkills";
 import { APP_IDS_WITH, appHas } from "@/config/appSpecs";
 
 const STORAGE_KEY = "cc-switch:skills:install-to";
@@ -35,7 +35,7 @@ export function useSkillInstallTargets(visibleAppIds: readonly AppId[]) {
   const [stored, setStored] = useState<AppId[]>(
     () => readStored() ?? DEFAULT_TARGETS,
   );
-  const toggleMutation = useToggleSkillApp();
+  const toggleMutation = useBulkToggleSkillApp();
 
   // 只算看得见的应用；一个都不剩时退回第一个可见应用
   const targets = APP_IDS_WITH.skills.filter(
@@ -60,18 +60,16 @@ export function useSkillInstallTargets(visibleAppIds: readonly AppId[]) {
     const [first, ...rest] = apps;
     const installed = await install(first ?? "claude");
     const failures: Array<{ id: string; app: AppId; error: unknown }> = [];
-    for (const skill of installed) {
-      for (const app of rest) {
-        try {
-          await toggleMutation.mutateAsync({
-            id: skill.id,
-            app,
-            enabled: true,
-          });
-        } catch (error) {
-          failures.push({ id: skill.id, app, error });
-        }
-      }
+    const ids = installed.map((skill) => skill.id);
+    if (!ids.length) return { installed, failures };
+    for (const app of rest) {
+      const { failed } = await toggleMutation.mutateAsync({
+        ids,
+        app,
+        enabled: true,
+      });
+      for (const { item: id, error } of failed)
+        failures.push({ id, app, error });
     }
     return { installed, failures };
   };
