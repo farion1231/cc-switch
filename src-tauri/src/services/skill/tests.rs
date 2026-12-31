@@ -1,3 +1,5 @@
+//! Skill 服务的单元测试。
+
 use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
@@ -5707,4 +5709,393 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         );
         SkillService::remove_path(&pyc_junction).unwrap();
     }
+}
+
+/// 验证仅复制被旧目录 `.gitignore` 忽略的文件，且新版上游同路径优先。
+#[test]
+fn preserve_gitignored_files_copies_only_ignored_files_and_upstream_wins() {
+    let temp = tempdir().expect("tempdir");
+    let old = temp.path().join("old");
+    let new = temp.path().join("new");
+    fs::create_dir_all(old.join("secrets/nested")).unwrap();
+    fs::create_dir_all(old.join("nested")).unwrap();
+    fs::write(
+        old.join(".gitignore"),
+        "local.env\nsecrets/\n*.log\n!keep.log\nnested/*.tmp\n",
+    )
+    .unwrap();
+    fs::write(old.join("local.env"), "secret=old").unwrap();
+    fs::write(old.join("secrets/token.txt"), "token").unwrap();
+    fs::write(old.join("secrets/nested/deep.bin"), "deep").unwrap();
+    fs::write(old.join("app.log"), "log").unwrap();
+    fs::write(old.join("keep.log"), "keep").unwrap();
+    fs::write(old.join("nested/a.tmp"), "tmp").unwrap();
+    fs::write(old.join("nested/keep.txt"), "old nested").unwrap();
+    fs::write(old.join("old-only.txt"), "old").unwrap();
+
+    fs::create_dir_all(&new).unwrap();
+    fs::create_dir_all(new.join("nested")).unwrap();
+    fs::write(new.join("local.env"), "upstream").unwrap();
+    fs::write(new.join("nested/keep.txt"), "new nested").unwrap();
+
+    let preserved = SkillService::preserve_gitignored_files(&old, &new).unwrap();
+
+    assert_eq!(
+        preserved,
+        vec![
+            "app.log".to_string(),
+            "nested/a.tmp".to_string(),
+            "secrets/nested/deep.bin".to_string(),
+            "secrets/token.txt".to_string(),
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("local.env")).unwrap(),
+        "upstream"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("nested/keep.txt")).unwrap(),
+        "new nested"
+    );
+    assert_eq!(fs::read_to_string(new.join("app.log")).unwrap(), "log");
+    assert_eq!(
+        fs::read_to_string(new.join("secrets/nested/deep.bin")).unwrap(),
+        "deep"
+    );
+    assert!(!new.join("keep.log").exists());
+    assert!(!new.join("old-only.txt").exists());
+}
+
+/// 验证嵌套 `.gitignore` 的优先级、`!` 反选与整目录忽略的复制行为。
+#[test]
+fn preserve_gitignored_files_respects_nested_rules_and_ignored_directories() {
+    let temp = tempdir().expect("tempdir");
+    let old = temp.path().join("old");
+    let new = temp.path().join("new");
+    fs::create_dir_all(old.join("build/nested")).unwrap();
+    fs::create_dir_all(old.join("data")).unwrap();
+    fs::create_dir_all(old.join("pkg")).unwrap();
+    fs::write(old.join(".gitignore"), "build/\n*.tmp\ndata/\n").unwrap();
+    fs::write(old.join("pkg/.gitignore"), "!special.tmp\nlocal.txt\n").unwrap();
+    fs::write(old.join("build/tracked.txt"), "build").unwrap();
+    fs::write(old.join("build/nested/keep.tmp"), "nested build").unwrap();
+    fs::write(old.join("data/config.json"), "config").unwrap();
+    fs::write(old.join("root.tmp"), "root tmp").unwrap();
+    fs::write(old.join("pkg/special.tmp"), "special").unwrap();
+    fs::write(old.join("pkg/other.tmp"), "other").unwrap();
+    fs::write(old.join("pkg/local.txt"), "local").unwrap();
+    fs::write(old.join("pkg/keep.txt"), "keep").unwrap();
+    fs::create_dir_all(&new).unwrap();
+
+    let preserved = SkillService::preserve_gitignored_files(&old, &new).unwrap();
+
+    assert_eq!(
+        preserved,
+        vec![
+            "build/nested/keep.tmp".to_string(),
+            "build/tracked.txt".to_string(),
+            "data/config.json".to_string(),
+            "pkg/local.txt".to_string(),
+            "pkg/other.tmp".to_string(),
+            "root.tmp".to_string(),
+        ]
+    );
+    assert!(!new.join("pkg/special.tmp").exists());
+    assert!(!new.join("pkg/keep.txt").exists());
+}
+
+/// 验证跳过 `.git` 元数据，且新版本父路径为普通文件时跳过保留项。
+#[test]
+fn preserve_gitignored_files_skips_git_metadata_and_parent_file_conflicts() {
+    let temp = tempdir().expect("tempdir");
+    let old = temp.path().join("old");
+    let new = temp.path().join("new");
+    fs::create_dir_all(old.join(".git")).unwrap();
+    fs::create_dir_all(old.join("upstream")).unwrap();
+    fs::create_dir_all(old.join("conflict")).unwrap();
+    fs::write(
+        old.join(".gitignore"),
+        "local.txt\nupstream/\nconflict/\n.git\n",
+    )
+    .unwrap();
+    fs::write(old.join("local.txt"), "keep").unwrap();
+    fs::write(old.join(".git/config"), "git config").unwrap();
+    fs::write(old.join("upstream/file.txt"), "old file").unwrap();
+    fs::write(old.join("conflict/old.txt"), "old conflict").unwrap();
+
+    fs::create_dir_all(new.join("conflict")).unwrap();
+    fs::write(new.join("upstream"), "new upstream file").unwrap();
+    fs::write(new.join("conflict/new.txt"), "new conflict").unwrap();
+
+    let preserved = SkillService::preserve_gitignored_files(&old, &new).unwrap();
+
+    assert_eq!(
+        preserved,
+        vec!["conflict/old.txt".to_string(), "local.txt".to_string()]
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("upstream")).unwrap(),
+        "new upstream file"
+    );
+    assert!(!new.join("upstream/file.txt").exists());
+    assert_eq!(
+        fs::read_to_string(new.join("conflict/old.txt")).unwrap(),
+        "old conflict"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("conflict/new.txt")).unwrap(),
+        "new conflict"
+    );
+    assert!(!new.join(".git").exists());
+
+    let without_rules = temp.path().join("without-rules");
+    let old_plain = temp.path().join("old-plain");
+    fs::create_dir_all(&old_plain).unwrap();
+    fs::write(old_plain.join("local.txt"), "keep").unwrap();
+    fs::create_dir_all(&without_rules).unwrap();
+    assert!(
+        SkillService::preserve_gitignored_files(&old_plain, &without_rules)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!without_rules.join("local.txt").exists());
+}
+
+/// 验证更新仓库来源 Skill 时按旧目录 `.gitignore` 保留文件，哈希保持上游基线。
+#[tokio::test]
+#[serial_test::serial]
+async fn update_skill_preserves_files_ignored_by_old_skill_gitignore() {
+    for managed in [false, true] {
+        let home = tempdir().expect("home");
+        let config_dir = home.path().join(".cc-switch");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::File::create(config_dir.join("cc-switch.db")).unwrap();
+        let _home = TestHomeGuard::set(home.path());
+        let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+        let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+        let remote = tempdir().expect("remote repo");
+        let db = Arc::new(Database::memory().expect("memory db"));
+        let service = SkillService {
+            repo_fixture: Some(remote.path().to_path_buf()),
+            ..SkillService::new()
+        };
+        let directory = "ignored-preserve-skill";
+        let mut installed = poisoned_skill("owner/repo:ignored-preserve-skill", directory);
+        installed.repo_owner = Some("owner".into());
+        installed.repo_name = Some("repo".into());
+        installed.repo_branch = Some("main".into());
+        installed.readme_url = SkillService::build_skill_doc_url(
+            RepoPlatform::GitHub,
+            GITHUB_HOST,
+            "owner",
+            "repo",
+            "main",
+            &format!("skills/{directory}/SKILL.md"),
+        );
+        installed.apps = if managed {
+            SkillApps::only(&AppType::Mcode)
+        } else {
+            SkillApps::only(&AppType::Claude)
+        };
+        db.save_skill(&installed).unwrap();
+
+        let local = SkillService::get_ssot_dir().unwrap().join(directory);
+        write_skill(&local, "old");
+        fs::write(local.join(".gitignore"), "local.env\nstate/\n*.cache\n").unwrap();
+        fs::write(local.join("local.env"), "TOKEN=keep").unwrap();
+        fs::create_dir_all(local.join("state")).unwrap();
+        fs::write(local.join("state/local.json"), "{\"local\":true}").unwrap();
+        fs::write(local.join("run.cache"), "cached").unwrap();
+        fs::write(local.join("stale.txt"), "stale").unwrap();
+
+        let remote_skill = remote.path().join("skills").join(directory);
+        write_skill(&remote_skill, "new");
+        fs::write(remote_skill.join(".gitignore"), "local.env\n").unwrap();
+        fs::write(remote_skill.join("new-only.txt"), "new").unwrap();
+        fs::create_dir_all(remote_skill.join("state")).unwrap();
+        fs::write(remote_skill.join("state/upstream.txt"), "upstream").unwrap();
+        let upstream_hash = SkillService::compute_dir_hash(&remote_skill).unwrap();
+
+        let updated = service
+            .update_skill(&db, &installed.id)
+            .await
+            .expect("update preserves gitignored files");
+
+        assert!(fs::read_to_string(local.join("SKILL.md"))
+            .unwrap()
+            .contains("name: new"));
+        assert_eq!(
+            fs::read_to_string(local.join(".gitignore")).unwrap(),
+            "local.env\n",
+            "upstream .gitignore must win over the old local copy"
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("local.env")).unwrap(),
+            "TOKEN=keep"
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("state/local.json")).unwrap(),
+            "{\"local\":true}"
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("state/upstream.txt")).unwrap(),
+            "upstream"
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("run.cache")).unwrap(),
+            "cached",
+            "old .gitignore rules decide what is carried over"
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("new-only.txt")).unwrap(),
+            "new"
+        );
+        assert!(!local.join("stale.txt").exists());
+        assert_eq!(
+            updated.content_hash.as_deref(),
+            Some(upstream_hash.as_str()),
+            "content_hash must stay the upstream baseline"
+        );
+        assert!(service.check_updates(&db).await.unwrap().is_empty());
+
+        let app = if managed {
+            AppType::Mcode
+        } else {
+            AppType::Claude
+        };
+        let app_dir = SkillService::get_app_skills_dir(&app)
+            .unwrap()
+            .join(directory);
+        assert_eq!(
+            fs::read_to_string(app_dir.join("local.env")).unwrap(),
+            "TOKEN=keep"
+        );
+        assert_eq!(
+            fs::read_to_string(app_dir.join("state/local.json")).unwrap(),
+            "{\"local\":true}"
+        );
+        assert_eq!(
+            fs::read_to_string(app_dir.join("new-only.txt")).unwrap(),
+            "new"
+        );
+    }
+}
+
+#[cfg(unix)]
+/// 验证符号链接文件、目录、`.gitignore` 与新版父路径链接都不会被跟随或复制。
+#[test]
+fn preserve_gitignored_files_never_follows_or_copies_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(outside.join("dir")).unwrap();
+    fs::write(outside.join("secret.txt"), "external secret").unwrap();
+    fs::write(outside.join("dir/from-external-dir.txt"), "external dir").unwrap();
+    fs::write(outside.join(".gitignore"), "*.leak\n").unwrap();
+
+    let old = temp.path().join("old");
+    let new = temp.path().join("new");
+    fs::create_dir_all(old.join("ignored-dir")).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(
+        old.join(".gitignore"),
+        "linked-file\nlinked-dir/\nignored-dir/\n",
+    )
+    .unwrap();
+    fs::write(old.join("ignored-dir/keep.txt"), "keep").unwrap();
+    symlink(outside.join("secret.txt"), old.join("linked-file")).unwrap();
+    symlink(outside.join("dir"), old.join("linked-dir")).unwrap();
+    symlink(
+        outside.join("dir/from-external-dir.txt"),
+        old.join("ignored-dir/linked-outside.txt"),
+    )
+    .unwrap();
+
+    let preserved = SkillService::preserve_gitignored_files(&old, &new).unwrap();
+    assert_eq!(preserved, vec!["ignored-dir/keep.txt".to_string()]);
+    assert!(!new.join("linked-file").exists());
+    assert!(!new.join("linked-dir").exists());
+    assert!(!new.join("ignored-dir/linked-outside.txt").exists());
+
+    // 符号链接形式的 `.gitignore` 不会被读取，规则不生效。
+    let old_link_rules = temp.path().join("old-link-rules");
+    let new_link_rules = temp.path().join("new-link-rules");
+    fs::create_dir_all(&old_link_rules).unwrap();
+    fs::create_dir_all(&new_link_rules).unwrap();
+    fs::write(old_link_rules.join("local.leak"), "local").unwrap();
+    symlink(
+        outside.join(".gitignore"),
+        old_link_rules.join(".gitignore"),
+    )
+    .unwrap();
+    assert!(
+        SkillService::preserve_gitignored_files(&old_link_rules, &new_link_rules)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!new_link_rules.join("local.leak").exists());
+
+    // 新版本目录里的符号链接父路径不会被跟随写入。
+    let old_parent = temp.path().join("old-parent");
+    let new_parent = temp.path().join("new-parent");
+    fs::create_dir_all(old_parent.join("nested")).unwrap();
+    fs::create_dir_all(&new_parent).unwrap();
+    fs::write(old_parent.join(".gitignore"), "nested/\n").unwrap();
+    fs::write(old_parent.join("nested/keep.txt"), "keep").unwrap();
+    symlink(outside.join("dir"), new_parent.join("nested")).unwrap();
+    assert!(
+        SkillService::preserve_gitignored_files(&old_parent, &new_parent)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!outside.join("dir/keep.txt").exists());
+}
+
+#[cfg(windows)]
+/// 验证目录联接（文件与父路径）不会被跟随或复制到新版目录。
+#[test]
+fn preserve_gitignored_files_never_follows_or_copies_junctions() {
+    let temp = tempdir().expect("tempdir");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(outside.join("dir")).unwrap();
+    fs::write(outside.join("dir/from-external-dir.txt"), "external").unwrap();
+    fs::write(outside.join("secret.txt"), "external secret").unwrap();
+
+    let old = temp.path().join("old-junction");
+    let new = temp.path().join("new-junction");
+    fs::create_dir_all(old.join("ignored-dir")).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(
+        old.join(".gitignore"),
+        "linked-dir/\nlinked-file\nignored-dir/\n",
+    )
+    .unwrap();
+    fs::write(old.join("ignored-dir/keep.txt"), "keep").unwrap();
+    SkillService::create_junction(&outside.join("dir"), &old.join("linked-dir")).unwrap();
+    SkillService::create_junction(
+        &outside.join("dir"),
+        &old.join("ignored-dir/linked-outside"),
+    )
+    .unwrap();
+
+    let preserved = SkillService::preserve_gitignored_files(&old, &new).unwrap();
+    assert_eq!(preserved, vec!["ignored-dir/keep.txt".to_string()]);
+    assert!(!new.join("linked-dir").exists());
+    assert!(!new.join("ignored-dir/linked-outside").exists());
+
+    // 新版本目录里的联接父路径不会被跟随写入。
+    let old_parent = temp.path().join("old-parent-junction");
+    let new_parent = temp.path().join("new-parent-junction");
+    fs::create_dir_all(old_parent.join("nested")).unwrap();
+    fs::create_dir_all(&new_parent).unwrap();
+    fs::write(old_parent.join(".gitignore"), "nested/\n").unwrap();
+    fs::write(old_parent.join("nested/keep.txt"), "keep").unwrap();
+    SkillService::create_junction(&outside.join("dir"), &new_parent.join("nested")).unwrap();
+    assert!(
+        SkillService::preserve_gitignored_files(&old_parent, &new_parent)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!outside.join("dir/keep.txt").exists());
 }

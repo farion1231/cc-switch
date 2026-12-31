@@ -27,6 +27,7 @@ use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 mod backup;
 mod discovery;
 mod download;
+mod gitignore;
 mod repo;
 mod skills_sh;
 mod sync;
