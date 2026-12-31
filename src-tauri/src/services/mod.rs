@@ -53,6 +53,8 @@ pub mod subscription_agy;
 pub mod subscription_grok;
 pub mod sync_crypto;
 pub mod sync_protocol;
+#[cfg(target_os = "windows")]
+pub(crate) mod tool_lifecycle_guard;
 pub mod usage_cache;
 pub mod usage_export;
 pub(crate) mod usage_http;

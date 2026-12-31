@@ -12,6 +12,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use super::ToolLifecycleRun;
+
 pub(super) const TOOL_LIFECYCLE_PROGRESS_EVENT: &str = "tool-lifecycle-progress";
 
 /// 一行输出最多保留的字符数；界面上只显示一行，再长也看不全。
@@ -111,12 +113,16 @@ impl ToolLifecycleProgress {
 /// 同时把清洗后的每一行（按 `\n` 或 `\r` 断行）节流后交给 `progress`。
 pub(super) fn run_with_progress(
     mut command: Command,
-    progress: &ToolLifecycleProgress,
+    run: &ToolLifecycleRun,
 ) -> std::io::Result<Output> {
+    let progress = &run.progress;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    let mut child = run.guards.spawn(&mut command)?;
+    #[cfg(not(target_os = "windows"))]
     let mut child = command.spawn()?;
     let throttle = Arc::new(LineThrottle::new(OUTPUT_THROTTLE));
     let readers = [
@@ -381,7 +387,7 @@ mod tests {
         command
             .arg("-c")
             .arg("printf 'downloading 10%%\\rdownloading 90%%\\n'; printf 'oops\\n' >&2; exit 3");
-        let output = run_with_progress(command, &progress).unwrap();
+        let output = run_with_progress(command, &ToolLifecycleRun { progress }).unwrap();
         assert_eq!(output.status.code(), Some(3));
         assert_eq!(output.stdout, b"downloading 10%\rdownloading 90%\n");
         assert_eq!(output.stderr, b"oops\n");
