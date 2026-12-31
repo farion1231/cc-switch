@@ -2839,7 +2839,7 @@
     },
     "annualReport": {
       "entryButton": "Yıllık Özet",
-      "entryTip": "Spotify Wrapped tarzı yıllık kodlama raporunu aç",
+      "entryTip": "Yıllık kodlama raporunu aç",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "{{year}} Yapay Zekâ Kodlama Özeti",
       "subtitle": "Kod ve Zekâ ile Geçen Yılın",
@@ -2944,7 +2944,7 @@
         "themeLabel": "Poster Teması",
         "themes": {
           "ember": "Ember Pulse",
-          "acid": "Spotify Acid",
+          "acid": "Acid Lime",
           "aurora": "Aurora Violet"
         },
         "activeStreakLabel": "Aktiflik ve Seri",

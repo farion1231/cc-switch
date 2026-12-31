@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "Retrospectiva",
-      "entryTip": "Abrir sua retrospectiva anual no estilo Spotify Wrapped",
+      "entryTip": "Abrir sua retrospectiva anual",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "Retrospectiva IA {{year}}",
       "subtitle": "Seu Ano em Código & Inteligência",
@@ -3011,7 +3011,7 @@
         "themeLabel": "Tema do Pôster",
         "themes": {
           "ember": "Ember Pulse",
-          "acid": "Spotify Acid",
+          "acid": "Acid Lime",
           "aurora": "Aurora Violet"
         },
         "activeStreakLabel": "Atividade & Sequência",

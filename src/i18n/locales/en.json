@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "Wrapped",
-      "entryTip": "Open your Spotify Wrapped-style annual coding report",
+      "entryTip": "Open your annual coding report",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "{{year}} AI Coding Wrapped",
       "subtitle": "Your Year in Code & Intelligence",
@@ -3011,7 +3011,7 @@
         "themeLabel": "Poster Theme",
         "themes": {
           "ember": "Ember Pulse",
-          "acid": "Spotify Acid",
+          "acid": "Acid Lime",
           "aurora": "Aurora Violet"
         },
         "activeStreakLabel": "Active & Streak",

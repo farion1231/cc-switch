@@ -244,6 +244,22 @@ export function resolveSelectableYears(
   return years;
 }
 
+/**
+ * 默认打开哪一年：1 月里上一年有记录就先看上一年（新一年才几天数据，
+ * 而年度报告正是在这时候被打开），其余时候看最新一年。
+ */
+export function resolveDefaultYear(
+  years: number[],
+  nowMs: number = Date.now(),
+): number {
+  const now = new Date(nowMs);
+  const currentYear = now.getFullYear();
+  if (now.getMonth() === 0 && years.includes(currentYear - 1)) {
+    return currentYear - 1;
+  }
+  return years[0] ?? currentYear;
+}
+
 // get_usage_trends 返回的 totalTokens 只含新鲜输入 + 输出，不含缓存读写；
 // 这里与 UsageTrendChart 保持一致，始终累加四项以对齐年度总量、模型与 CLI 排行口径。
 function dailyTokensOf(stat: DailyStats): number {

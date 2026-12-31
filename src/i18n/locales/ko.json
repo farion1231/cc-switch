@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "연간 리포트",
-      "entryTip": "Spotify Wrapped 스타일의 연간 코딩 리포트 열기",
+      "entryTip": "연간 코딩 리포트 열기",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "{{year}} AI 코딩 연간 리포트",
       "subtitle": "Your Year in Code & Intelligence",
@@ -3011,7 +3011,7 @@
         "themeLabel": "포스터 테마",
         "themes": {
           "ember": "엠버 펄스",
-          "acid": "스포티파이 애시드",
+          "acid": "애시드 라임",
           "aurora": "오로라 바이올렛"
         },
         "activeStreakLabel": "활동 및 연속",

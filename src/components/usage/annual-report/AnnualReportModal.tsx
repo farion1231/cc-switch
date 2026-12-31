@@ -41,6 +41,7 @@ import {
   resolveChapterPalette,
 } from "./AnnualFlowingNoiseBg";
 import { renderAnnualPosterPng } from "./annualPosterCanvas";
+import { resolveDefaultYear } from "./annualReportModel";
 import type {
   AnnualPersonaId,
   AnnualPosterThemeId,
@@ -131,7 +132,7 @@ function getPosterThemeLabel(
     case "acid":
       return {
         title: t("usage.annualReport.poster.themes.acid"),
-        en: "Spotify Acid",
+        en: "Acid Lime",
       };
     case "aurora":
       return {
@@ -166,9 +167,13 @@ export function AnnualReportModal({
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
   const { moneyShort } = useMoneyFormat();
 
-  const { years } = useAnnualReportYears(open);
-  const defaultYear = years[0] ?? new Date().getFullYear();
-  const [selectedYear, setSelectedYear] = useState<number>(defaultYear);
+  const { years, isLoading: yearsLoading } = useAnnualReportYears(open);
+  // 手动选过的年份；没选过（或选的那年不在列表里）就按默认规则走
+  const [pickedYear, setPickedYear] = useState<number | null>(null);
+  const selectedYear =
+    pickedYear !== null && years.includes(pickedYear)
+      ? pickedYear
+      : resolveDefaultYear(years);
   const [slideIndex, setSlideIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [isPaused, setIsPaused] = useState(false);
@@ -191,13 +196,12 @@ export function AnnualReportModal({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (years.length > 0 && !years.includes(selectedYear)) {
-      setSelectedYear(years[0]);
-    }
-  }, [years, selectedYear]);
-
-  const { data: report, isLoading } = useAnnualReportData(selectedYear, open);
+  // 等可选年份查到再取报告：1 月的默认年份要看上一年有没有记录，先取就取错年了
+  const { data: report, isLoading: reportLoading } = useAnnualReportData(
+    selectedYear,
+    open && !yearsLoading,
+  );
+  const isLoading = yearsLoading || reportLoading;
   const palette = resolveChapterPalette(slideIndex, posterTheme);
 
   const goToSlide = useCallback(
@@ -1508,7 +1512,7 @@ export function AnnualReportModal({
                           <DropdownMenuItem
                             key={yearOption}
                             onClick={() => {
-                              setSelectedYear(yearOption);
+                              setPickedYear(yearOption);
                               setSlideIndex(0);
                               setElapsedMs(0);
                             }}
@@ -1597,7 +1601,7 @@ export function AnnualReportModal({
                             key={otherYear}
                             type="button"
                             onClick={() => {
-                              setSelectedYear(otherYear);
+                              setPickedYear(otherYear);
                               setElapsedMs(0);
                             }}
                             className="rounded-full border border-white/15 bg-white/[0.08] px-4 py-1.5 text-[13px] font-semibold tabular-nums text-white transition-colors hover:bg-white/[0.16]"

@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "年度报告",
-      "entryTip": "打开 Spotify Wrapped 风格的年度编程报告",
+      "entryTip": "打开你的年度编程报告",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "{{year}} AI 编程年度报告",
       "subtitle": "Your Year in Code & Intelligence",

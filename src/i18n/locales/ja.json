@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "年間レポート",
-      "entryTip": "Spotify Wrapped 風の年間コーディングレポートを開く",
+      "entryTip": "年間コーディングレポートを開く",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "{{year}} AI コーディング年間レポート",
       "subtitle": "Your Year in Code & Intelligence",

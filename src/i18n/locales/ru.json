@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "Итоги года",
-      "entryTip": "Открыть годовой отчёт в стиле Spotify Wrapped",
+      "entryTip": "Открыть годовой отчёт",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "ИИ-кодинг: итоги {{year}}",
       "subtitle": "Ваш год в коде и интеллекте",
@@ -3011,7 +3011,7 @@
         "themeLabel": "Тема постера",
         "themes": {
           "ember": "Ember Pulse",
-          "acid": "Spotify Acid",
+          "acid": "Acid Lime",
           "aurora": "Aurora Violet"
         },
         "activeStreakLabel": "Активность и серия",

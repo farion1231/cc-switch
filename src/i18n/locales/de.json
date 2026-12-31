@@ -2906,7 +2906,7 @@
     },
     "annualReport": {
       "entryButton": "Jahresrückblick",
-      "entryTip": "Jahresrückblick im Spotify-Wrapped-Stil öffnen",
+      "entryTip": "Jahresrückblick öffnen",
       "brandBadge": "CC SWITCH · ANNUAL WRAPPED",
       "coverTitle": "KI-Coding-Jahresrückblick {{year}}",
       "subtitle": "Dein Jahr in Code & Intelligenz",
@@ -3011,7 +3011,7 @@
         "themeLabel": "Poster-Theme",
         "themes": {
           "ember": "Ember Pulse",
-          "acid": "Spotify Acid",
+          "acid": "Acid Lime",
           "aurora": "Aurora Violet"
         },
         "activeStreakLabel": "Aktivität & Serie",

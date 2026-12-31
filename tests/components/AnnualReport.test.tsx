@@ -13,6 +13,8 @@ import {
   buildAnnualReportData,
   deriveAnnualPersona,
   getPreviousYearTimestampBounds,
+  getYearTimestampBounds,
+  resolveDefaultYear,
   resolveSelectableYears,
 } from "@/components/usage/annual-report/annualReportModel";
 import type {
@@ -222,6 +224,19 @@ describe("annualReportModel", () => {
       2026, 2025, 2024,
     ]);
     expect(resolveSelectableYears("2027-01-01", nowMs)).toEqual([2026]);
+  });
+
+  it("defaults to last year in January when it has records, and to the latest year otherwise", () => {
+    const january = new Date(2027, 0, 3, 9, 0, 0).getTime();
+    expect(resolveDefaultYear([2027, 2026, 2025], january)).toBe(2026);
+    // 上一年没有记录：只能看今年
+    expect(resolveDefaultYear([2027], january)).toBe(2027);
+    // 出了 1 月就看最新一年
+    const february = new Date(2027, 1, 1, 9, 0, 0).getTime();
+    expect(resolveDefaultYear([2027, 2026], february)).toBe(2027);
+    const december = new Date(2026, 11, 31, 12, 0, 0).getTime();
+    expect(resolveDefaultYear([2026, 2025], december)).toBe(2026);
+    expect(resolveDefaultYear([], december)).toBe(2026);
   });
 
   it("aggregates monthly peaks, weekday rhythm, YoY, streaks, and merges empty model names", () => {
@@ -647,6 +662,28 @@ describe("AnnualReportModal", () => {
     }
   });
 
+  it("opens on last year in January without fetching the new year first", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 0, 3, 9, 0, 0));
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AnnualReportModal open={true} onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("usage.annualReport.startButton"),
+    ).toBeInTheDocument();
+    const { startDate, endDate } = getYearTimestampBounds(2026);
+    expect(usageApiMock.getUsageTrends).toHaveBeenCalledTimes(1);
+    expect(usageApiMock.getUsageTrends).toHaveBeenCalledWith(
+      startDate,
+      endDate,
+    );
+    client.clear();
+  });
+
   it("renders empty state when the selected year has no usage", async () => {
     usageApiMock.getUsageSummaryByApp.mockResolvedValue([]);
     usageApiMock.getUsageTrends.mockResolvedValue([]);
@@ -677,6 +714,10 @@ describe("AnnualReportModal", () => {
 
     await act(async () => {
       await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    // 可选年份先查到，报告随后才取：再等一轮，报告才算加载完
+    await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
