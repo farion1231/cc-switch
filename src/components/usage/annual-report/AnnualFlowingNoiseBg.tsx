@@ -217,10 +217,10 @@ export function AnnualFlowingNoiseBg({
       aria-hidden="true"
       className="annual-noise-bg pointer-events-none absolute inset-0 overflow-hidden bg-[#07070A]"
     >
-      {/* 4 组流体渐变光斑，随章节平滑交叉淡入淡出 */}
+      {/* 4 组无缝流体渐变光斑，使用 closest-side 杜绝矩形边缘截断接缝 */}
       <motion.div
         key={paletteKey}
-        initial={{ opacity: 0.45 }}
+        initial={{ opacity: 0.55 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
         className="absolute inset-0"
@@ -228,32 +228,32 @@ export function AnnualFlowingNoiseBg({
         <div
           className="annual-orb annual-orb-1"
           style={{
-            background: `radial-gradient(circle, ${palette.orbA} 0%, transparent 68%)`,
+            background: `radial-gradient(ellipse closest-side at 50% 50%, ${palette.orbA} 0%, ${palette.orbA}40 44%, transparent 100%)`,
           }}
         />
         <div
           className="annual-orb annual-orb-2"
           style={{
-            background: `radial-gradient(circle, ${palette.orbB} 0%, transparent 68%)`,
+            background: `radial-gradient(ellipse closest-side at 50% 50%, ${palette.orbB} 0%, ${palette.orbB}38 44%, transparent 100%)`,
           }}
         />
         <div
           className="annual-orb annual-orb-3"
           style={{
-            background: `radial-gradient(circle, ${palette.orbC} 0%, transparent 68%)`,
+            background: `radial-gradient(ellipse closest-side at 50% 50%, ${palette.orbC} 0%, ${palette.orbC}38 44%, transparent 100%)`,
           }}
         />
         <div
           className="annual-orb annual-orb-4"
           style={{
-            background: `radial-gradient(circle, ${palette.orbD} 0%, transparent 70%)`,
+            background: `radial-gradient(ellipse closest-side at 50% 50%, ${palette.orbD} 0%, ${palette.orbD}2E 46%, transparent 100%)`,
           }}
         />
       </motion.div>
 
       {/* Spotify Wrapped 几何声波流线暗纹 */}
       <svg
-        className="annual-ribbon-drift absolute -inset-[8%] h-[116%] w-[116%] opacity-[0.11]"
+        className="annual-ribbon-drift absolute -inset-[8%] h-[116%] w-[116%] opacity-[0.075]"
         fill="none"
         preserveAspectRatio="none"
         viewBox="0 0 1120 760"

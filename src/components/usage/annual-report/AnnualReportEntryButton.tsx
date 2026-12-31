@@ -46,7 +46,7 @@ export function AnnualReportEntryButton({
       />
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black/15"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/15 via-transparent to-black/10"
       />
       <Sparkles
         aria-hidden="true"

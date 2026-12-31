@@ -464,7 +464,7 @@ export function AnnualReportModal({
               </p>
             </div>
 
-            <div className="relative z-10 mt-6 grid w-full max-w-[740px] grid-cols-1 gap-3 rounded-2xl border border-white/15 bg-white/[0.06] px-4 py-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:mt-8 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/15 sm:px-6 sm:py-4">
+            <div className="relative z-10 mt-6 grid w-full max-w-[540px] grid-cols-1 gap-3 rounded-2xl border border-white/[0.12] bg-white/[0.05] px-5 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_42px_rgba(0,0,0,0.34)] backdrop-blur-xl sm:mt-8 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/10 sm:px-6 sm:py-4">
               <div className="flex flex-1 flex-col gap-0.5 sm:gap-1 sm:pr-5">
                 <span className="text-[11px] font-medium text-white/55 sm:text-[12px]">
                   {t("usage.annualReport.cover.firstActive")}
@@ -577,27 +577,39 @@ export function AnnualReportModal({
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:gap-3.5 md:col-span-6 lg:gap-4">
-              <div className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-white/15 bg-[#121218]/60 p-3.5 backdrop-blur-xl sm:min-h-[120px] sm:p-4 lg:min-h-[144px] lg:p-5">
-                <span className="text-[11px] font-medium text-white/60 sm:text-[12px]">
+              <div className="relative flex min-h-[104px] flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.10] bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:min-h-[126px] sm:p-5 lg:min-h-[148px]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/[0.05] blur-2xl"
+                />
+                <span className="relative text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.totalRequests")}
                 </span>
-                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="relative truncate pb-0.5 text-[24px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[30px] lg:text-[36px]">
                   {totalRequestsText}
                 </span>
               </div>
 
-              <div className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-white/15 bg-[#121218]/60 p-3.5 backdrop-blur-xl sm:min-h-[120px] sm:p-4 lg:min-h-[144px] lg:p-5">
-                <span className="text-[11px] font-medium text-white/60 sm:text-[12px]">
+              <div className="relative flex min-h-[104px] flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.10] bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:min-h-[126px] sm:p-5 lg:min-h-[148px]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-8 -right-8 h-24 w-24 rounded-full bg-[#22D3EE]/15 blur-2xl"
+                />
+                <span className="relative text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.outputTokens")}
                 </span>
-                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="relative truncate pb-0.5 text-[24px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[30px] lg:text-[36px]">
                   {outputTokensText}
                 </span>
               </div>
 
-              <div className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#A3E635]/30 bg-[#121218]/60 p-3.5 backdrop-blur-xl sm:min-h-[120px] sm:p-4 lg:min-h-[144px] lg:p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-white/60 sm:text-[12px]">
+              <div className="relative flex min-h-[104px] flex-col justify-between overflow-hidden rounded-2xl border border-[#A3E635]/30 bg-[#A3E635]/[0.05] p-4 shadow-[inset_0_1px_0_rgba(163,230,53,0.16)] backdrop-blur-xl sm:min-h-[126px] sm:p-5 lg:min-h-[148px]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[#A3E635]/20 blur-2xl"
+                />
+                <div className="relative flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-white/65 sm:text-[12px]">
                     {t("usage.annualReport.scale.cacheHitRate")}
                   </span>
                   <svg
@@ -623,23 +635,26 @@ export function AnnualReportModal({
                       strokeDashoffset={dashOffset}
                       strokeLinecap="round"
                       strokeWidth="4.5"
+                      style={{
+                        filter: "drop-shadow(0 0 6px rgba(163,230,53,0.6))",
+                      }}
                     />
                   </svg>
                 </div>
-                <span className="truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-[#D9F99D] sm:text-[28px] lg:text-[34px]">
+                <span className="relative truncate pb-0.5 text-[24px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-[#D9F99D] sm:text-[30px] lg:text-[36px]">
                   {cacheHitText}
                 </span>
               </div>
 
-              <div className="relative flex min-h-[96px] flex-col justify-between overflow-hidden rounded-2xl border border-[#10B981]/35 bg-[#121218]/60 p-3.5 backdrop-blur-xl sm:min-h-[120px] sm:p-4 lg:min-h-[144px] lg:p-5">
+              <div className="relative flex min-h-[104px] flex-col justify-between overflow-hidden rounded-2xl border border-[#10B981]/25 bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(16,185,129,0.14)] backdrop-blur-xl sm:min-h-[126px] sm:p-5 lg:min-h-[148px]">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-10 -right-10 h-32 w-32 rounded-full bg-[#10B981]/25 blur-2xl"
+                  className="pointer-events-none absolute -bottom-10 -right-10 h-32 w-32 rounded-full bg-[#10B981]/22 blur-2xl"
                 />
                 <span className="relative text-[11px] font-medium text-white/60 sm:text-[12px]">
                   {t("usage.annualReport.scale.estimatedCost")}
                 </span>
-                <span className="relative truncate pb-0.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[28px] lg:text-[34px]">
+                <span className="relative truncate pb-0.5 text-[24px] font-bold leading-[1.2] tracking-[-0.025em] tabular-nums text-white sm:text-[30px] lg:text-[36px]">
                   {totalCostText}
                 </span>
               </div>
@@ -685,8 +700,8 @@ export function AnnualReportModal({
             </div>
 
             {/* 12 月 Spotify 音频均衡器柱状图 */}
-            <div className="relative rounded-2xl border border-white/12 bg-[#121218]/60 px-3.5 pb-3 pt-8 backdrop-blur-xl sm:px-6 sm:pb-4 sm:pt-9">
-              <div className="flex h-[112px] items-end justify-between gap-1.5 sm:h-[142px] sm:gap-2.5 lg:h-[168px]">
+            <div className="relative rounded-2xl border border-white/[0.10] bg-white/[0.04] px-3.5 pb-3.5 pt-11 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:px-6 sm:pb-4 sm:pt-12">
+              <div className="flex h-[112px] items-end justify-between gap-1.5 sm:h-[138px] sm:gap-2.5 lg:h-[164px]">
                 {data.monthly.map((point) => {
                   const isPeak =
                     data.peakMonth?.monthIndex === point.monthIndex &&
@@ -704,28 +719,24 @@ export function AnnualReportModal({
                       onMouseLeave={() => setHoveredMonth(null)}
                     >
                       {isPeak && (
-                        <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#FDBA74]/60 bg-[#FF5500] px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow-[0_0_16px_rgba(255,85,0,0.85)] sm:-top-7 sm:px-2.5 sm:text-[11px]">
+                        <div className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#FDBA74]/50 bg-[#FF5500] px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow-[0_0_18px_rgba(255,85,0,0.65)] sm:-top-8 sm:px-2.5 sm:text-[11px]">
                           PEAK · {formatTokensCompact(point.tokens, locale)}
                         </div>
                       )}
                       <div
                         className={cn(
-                          "w-full max-w-[38px] rounded-full transition-transform duration-200",
+                          "w-full max-w-[34px] rounded-full transition-transform duration-200",
                           isHovered && "scale-x-110",
-                          isPeak && "shadow-[0_0_24px_rgba(249,115,22,0.55)]",
+                          isPeak && "shadow-[0_0_24px_rgba(249,115,22,0.5)]",
                         )}
                         style={{
                           height: `${heightPct}%`,
                           background:
                             point.ratio > 0
-                              ? "linear-gradient(180deg, #FACC15 0%, #F97316 52%, #F43F5E 100%)"
-                              : "rgba(255,255,255,0.12)",
-                          opacity:
-                            point.ratio > 0
                               ? isPeak || isHovered
-                                ? 1
-                                : 0.68
-                              : 1,
+                                ? "linear-gradient(180deg, #FDE047 0%, #F97316 54%, #F43F5E 100%)"
+                                : "linear-gradient(180deg, rgba(250,204,21,0.85) 0%, rgba(249,115,22,0.72) 55%, rgba(244,63,94,0.62) 100%)"
+                              : "rgba(255,255,255,0.10)",
                         }}
                       />
                       <span
@@ -733,7 +744,7 @@ export function AnnualReportModal({
                           "truncate text-[10px] font-medium uppercase tracking-wide sm:text-[11px]",
                           isPeak || isHovered
                             ? "font-bold text-white"
-                            : "text-white/55",
+                            : "text-white/50",
                         )}
                       >
                         {formatMonthLabel(point.monthIndex, locale)}
@@ -746,31 +757,35 @@ export function AnnualReportModal({
 
             {/* 下半部双栏：巅峰之日 + 全年星期节律（无 24H 小时指标） */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:gap-4">
-              <div className="flex flex-col justify-between rounded-2xl border border-[#F97316]/45 bg-[#121218]/65 p-3.5 shadow-[0_0_24px_rgba(249,115,22,0.12)] backdrop-blur-xl sm:p-4 lg:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/65 sm:text-[12px]">
+              <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#F97316]/30 bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(251,146,60,0.18)] backdrop-blur-xl sm:p-4 lg:p-5">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-10 -left-10 h-32 w-32 rounded-full bg-[#F97316]/20 blur-2xl"
+                />
+                <div className="relative flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/60 sm:text-[12px]">
                     {t("usage.annualReport.rhythm.peakDay")}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {data.currentStreak > 0 && (
-                      <span className="rounded-full border border-[#FACC15]/40 bg-[#FACC15]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FDE047] sm:px-2.5 sm:text-[11px]">
+                      <span className="rounded-full border border-[#FACC15]/35 bg-[#FACC15]/12 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FDE047] sm:px-2.5 sm:text-[11px]">
                         {t("usage.annualReport.rhythm.currentStreakPill", {
                           count: data.currentStreak,
                         })}
                       </span>
                     )}
-                    <span className="rounded-full border border-[#F97316]/45 bg-[#F97316]/20 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FDBA74] sm:px-2.5 sm:text-[11px]">
+                    <span className="rounded-full border border-[#F97316]/40 bg-[#F97316]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FDBA74] sm:px-2.5 sm:text-[11px]">
                       {t("usage.annualReport.rhythm.longestStreakPill", {
                         count: data.longestStreak,
                       })}
                     </span>
                   </div>
                 </div>
-                <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 sm:mt-3">
-                  <span className="text-[22px] font-bold tracking-tight tabular-nums text-white sm:text-[26px] lg:text-[30px]">
+                <div className="relative mt-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-[24px] font-bold tracking-tight tabular-nums text-white sm:text-[28px] lg:text-[32px]">
                     {data.peakDay?.dateLabel ?? "--"}
                   </span>
-                  <span className="text-[12px] font-medium tabular-nums text-white/75 sm:text-[13px]">
+                  <span className="text-[12px] font-medium tabular-nums text-white/70 sm:text-[13px]">
                     {data.peakDay
                       ? `${t("usage.annualReport.units.requests", { count: data.peakDay.requests })} · ${formatTokensCompact(data.peakDay.tokens, locale)}`
                       : "--"}
@@ -778,18 +793,18 @@ export function AnnualReportModal({
                 </div>
               </div>
 
-              <div className="flex flex-col justify-between rounded-2xl border border-white/12 bg-[#121218]/65 p-3.5 backdrop-blur-xl sm:p-4 lg:p-5">
+              <div className="flex flex-col justify-between rounded-2xl border border-white/[0.10] bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-4 lg:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/65 sm:text-[12px]">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/60 sm:text-[12px]">
                     {t("usage.annualReport.rhythm.weeklyRhythm")}
                   </span>
-                  <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white sm:px-2.5 sm:text-[11px]">
+                  <span className="rounded-full border border-white/[0.12] bg-white/[0.07] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white/90 sm:px-2.5 sm:text-[11px]">
                     {t("usage.annualReport.rhythm.weekendShare", {
                       percent: formatHitRatePercent(data.weekendShare),
                     })}
                   </span>
                 </div>
-                <div className="mt-2.5 flex h-[44px] items-end justify-between gap-2 sm:mt-3 sm:h-[56px] sm:gap-2.5">
+                <div className="mt-3 flex h-[62px] items-end justify-between gap-2 sm:h-[68px] sm:gap-2.5">
                   {data.weekdays.map((day) => {
                     const isPeakDay =
                       data.peakWeekday?.weekdayIndex === day.weekdayIndex &&
@@ -797,29 +812,34 @@ export function AnnualReportModal({
                     const barHeight =
                       day.ratio > 0
                         ? Math.max(18, Math.round(day.ratio * 100))
-                        : 10;
+                        : 8;
                     return (
                       <div
                         key={day.weekdayIndex}
-                        className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 sm:gap-1.5"
+                        className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
                       >
-                        <div
-                          className="w-full max-w-[24px] rounded-full"
-                          style={{
-                            height: `${barHeight}%`,
-                            background: isPeakDay
-                              ? "linear-gradient(180deg, #FACC15 0%, #F97316 100%)"
-                              : day.weekdayIndex >= 5
-                                ? "rgba(255,255,255,0.22)"
-                                : "rgba(255,255,255,0.42)",
-                          }}
-                        />
+                        <div className="flex h-full w-full max-w-[14px] items-end overflow-hidden rounded-full bg-white/[0.07]">
+                          <div
+                            className="w-full rounded-full"
+                            style={{
+                              height: `${barHeight}%`,
+                              background: isPeakDay
+                                ? "linear-gradient(180deg, #FDE047 0%, #F97316 100%)"
+                                : day.weekdayIndex >= 5
+                                  ? "rgba(255,255,255,0.28)"
+                                  : "rgba(255,255,255,0.48)",
+                              boxShadow: isPeakDay
+                                ? "0 0 12px rgba(249,115,22,0.55)"
+                                : undefined,
+                            }}
+                          />
+                        </div>
                         <span
                           className={cn(
                             "truncate text-[10px] font-medium uppercase",
                             isPeakDay
                               ? "font-bold text-white"
-                              : "text-white/55",
+                              : "text-white/50",
                           )}
                         >
                           {formatWeekdayLabel(day.weekdayIndex, locale)}
@@ -839,39 +859,41 @@ export function AnnualReportModal({
         return (
           <div className="my-auto grid w-full grid-cols-1 items-stretch gap-3.5 py-1 md:grid-cols-12 lg:gap-5">
             {/* 左侧 #1 年度模型黑胶英雄卡 */}
-            <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#22D3EE]/35 bg-[#121218]/65 p-4 backdrop-blur-xl sm:p-5 md:col-span-5">
+            <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#22D3EE]/25 bg-white/[0.045] p-5 shadow-[inset_0_1px_0_rgba(34,211,238,0.16)] backdrop-blur-xl sm:p-6 md:col-span-5">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#06B6D4]/20 blur-3xl"
+                className="pointer-events-none absolute -right-12 -top-12 h-52 w-52 rounded-full bg-[#06B6D4]/20 blur-3xl"
               />
+              {/* 唱片纹圆盘背景装饰 */}
+              <div
+                aria-hidden="true"
+                className="annual-vinyl-spin pointer-events-none absolute -bottom-10 -right-10 flex h-36 w-36 items-center justify-center rounded-full border border-white/10 opacity-35 sm:h-44 sm:w-44"
+                style={{
+                  background:
+                    "conic-gradient(from 0deg, #09090D, #1E1B4B, #06B6D4, #09090D, #A855F7, #09090D)",
+                }}
+              >
+                <span className="flex h-20 w-20 items-center justify-center rounded-full border border-white/15 bg-transparent sm:h-24 sm:w-24">
+                  <span className="h-9 w-9 rounded-full border border-white/30 bg-[#07070A] sm:h-11 sm:w-11" />
+                </span>
+              </div>
+
               <div className="relative flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#22D3EE]/40 bg-[#06B6D4]/15 px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[#67E8F9] sm:px-3 sm:text-[11px]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#22D3EE]/35 bg-[#06B6D4]/15 px-3 py-1 text-[10px] font-semibold tracking-wider text-[#67E8F9] sm:text-[11px]">
                   <Trophy aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                   {t("usage.annualReport.stack.topModelBadge")}
                 </span>
-
-                {/* 唱片纹圆盘 */}
-                <div
-                  aria-hidden="true"
-                  className="annual-vinyl-spin flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 sm:h-12 sm:w-12"
-                  style={{
-                    background:
-                      "conic-gradient(from 0deg, #09090D, #1E1B4B, #06B6D4, #09090D, #A855F7, #09090D)",
-                  }}
-                >
-                  <span className="h-3 w-3 rounded-full border border-white/40 bg-[#07070A] sm:h-3.5 sm:w-3.5" />
-                </div>
               </div>
 
-              <div className="relative my-auto py-3 sm:py-4">
-                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-white/55 sm:text-[12px]">
+              <div className="relative my-auto py-4 sm:py-5">
+                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-white/50 sm:text-[12px]">
                   {t("usage.annualReport.stack.chapter")}
                 </p>
-                <h3 className="mt-1.5 break-words text-[20px] font-bold leading-snug tracking-tight text-white sm:mt-2 sm:text-[23px] lg:text-[26px]">
+                <h3 className="mt-1.5 break-words text-[22px] font-bold leading-snug tracking-tight text-white sm:mt-2 sm:text-[24px] lg:text-[26px]">
                   {topModel ? topModel.model : "--"}
                 </h3>
-                <div className="mt-3 flex flex-wrap items-baseline gap-2 sm:mt-4 sm:gap-2.5">
-                  <span className="text-[36px] font-bold leading-none tracking-[-0.04em] tabular-nums text-white sm:text-[44px] lg:text-[52px]">
+                <div className="mt-4 flex flex-wrap items-baseline gap-2.5">
+                  <span className="text-[40px] font-bold leading-none tracking-[-0.04em] tabular-nums text-white sm:text-[48px] lg:text-[56px]">
                     {topModel ? formatHitRatePercent(topModel.share) : "--"}
                   </span>
                   <span className="text-[12px] font-medium text-white/60 sm:text-[13px]">
@@ -883,10 +905,10 @@ export function AnnualReportModal({
               <div className="relative flex flex-wrap items-center gap-1.5 sm:gap-2">
                 {topModel && (
                   <>
-                    <span className="rounded-full border border-white/12 bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white/90 sm:px-3">
+                    <span className="rounded-full border border-white/[0.10] bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white/90 sm:px-3">
                       {formatTokensCompact(topModel.tokens, locale)} Tokens
                     </span>
-                    <span className="rounded-full border border-white/12 bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white/90 sm:px-3">
+                    <span className="rounded-full border border-white/[0.10] bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white/90 sm:px-3">
                       {t("usage.annualReport.units.requests", {
                         count: topModel.requests,
                       })}
@@ -903,33 +925,38 @@ export function AnnualReportModal({
 
             {/* 右侧 Top 5 模型榜 + CLI 工具阵容 */}
             <div className="flex flex-col gap-3 md:col-span-7 lg:gap-4">
-              <div className="flex flex-1 flex-col justify-between rounded-2xl border border-white/12 bg-[#121218]/65 p-3.5 backdrop-blur-xl sm:p-4 lg:p-5">
+              <div className="flex flex-1 flex-col justify-between rounded-2xl border border-white/[0.10] bg-white/[0.04] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-5">
                 <div className="flex items-center justify-between">
                   <h3 className="text-[13px] font-semibold text-white sm:text-[14px]">
                     {t("usage.annualReport.stack.topModelsTitle")}
                   </h3>
-                  <span className="text-[11px] font-semibold uppercase tracking-widest text-white/50">
-                    TOKENS
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">
+                    TOKENS · SHARE
                   </span>
                 </div>
 
-                <div className="mt-2.5 flex flex-col gap-2.5 sm:mt-3 sm:gap-3">
+                <div className="mt-3 flex flex-col gap-3 sm:mt-3.5 sm:gap-3.5">
                   {data.topModels.map((item, idx) => (
-                    <div key={item.model} className="flex flex-col gap-1">
+                    <div key={item.model} className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-3 text-[12px] sm:text-[13px]">
                         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-                          <span className="w-5 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-white/50 sm:text-[12px]">
+                          <span className="w-5 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-white/45 sm:text-[12px]">
                             {String(idx + 1).padStart(2, "0")}
                           </span>
                           <span className="truncate font-semibold text-white">
                             {item.model}
                           </span>
                         </div>
-                        <span className="shrink-0 font-semibold tabular-nums text-white/85">
-                          {formatTokensCompact(item.tokens, locale)}
-                        </span>
+                        <div className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                          <span className="font-semibold text-white/90">
+                            {formatTokensCompact(item.tokens, locale)}
+                          </span>
+                          <span className="w-10 text-right text-[11px] text-white/45">
+                            {formatHitRatePercent(item.share)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
                         <div
                           className="h-full rounded-full"
                           style={{
@@ -937,6 +964,10 @@ export function AnnualReportModal({
                             background:
                               MODEL_BAR_GRADIENTS[idx] ??
                               MODEL_BAR_GRADIENTS[4],
+                            boxShadow:
+                              idx === 0
+                                ? "0 0 12px rgba(34,211,238,0.45)"
+                                : undefined,
                           }}
                         />
                       </div>
@@ -945,12 +976,12 @@ export function AnnualReportModal({
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/12 bg-[#121218]/65 p-3 backdrop-blur-xl sm:p-4">
+              <div className="rounded-2xl border border-white/[0.10] bg-white/[0.04] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-[12px] font-semibold text-white sm:text-[13px]">
                     {t("usage.annualReport.stack.topAppsTitle")}
                   </h3>
-                  <span className="text-[11px] tabular-nums text-white/55 sm:text-[12px]">
+                  <span className="text-[11px] tabular-nums text-white/50 sm:text-[12px]">
                     {t("usage.annualReport.stack.providersCount", {
                       count: data.distinctProviderCount,
                     })}
@@ -960,16 +991,16 @@ export function AnnualReportModal({
                   {data.topApps.slice(0, 4).map((app, idx) => (
                     <span
                       key={app.appType}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white sm:gap-2 sm:px-3 sm:py-1.5 sm:text-[12px]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white sm:gap-2 sm:px-3 sm:py-1.5 sm:text-[12px]"
                     >
-                      <span className="text-white/50">#{idx + 1}</span>
+                      <span className="text-white/45">#{idx + 1}</span>
                       <AppGlyph
                         app={app.appType as AppId}
                         size={14}
                         badgeClassName="bg-[#181822] text-white/80"
                       />
                       <span>{formatAppName(app.appType)}</span>
-                      <span className="text-white/60">
+                      <span className="text-white/55">
                         {formatHitRatePercent(app.share)}
                       </span>
                     </span>
@@ -990,57 +1021,67 @@ export function AnnualReportModal({
                 ref={holoCardRef}
                 onMouseMove={handleHoloMove}
                 onMouseLeave={handleHoloLeave}
-                className="relative flex aspect-[4/4.5] w-full max-w-[200px] flex-col justify-between overflow-hidden rounded-[20px] border border-white/20 bg-[#0D0D14]/90 p-4 shadow-[0_28px_72px_-16px_rgba(0,0,0,0.85)] transition-transform duration-150 ease-out sm:max-w-[244px] sm:rounded-[22px] sm:p-5 lg:max-w-[284px]"
+                className="relative aspect-[4/4.6] w-full max-w-[208px] rounded-[22px] p-[1.5px] shadow-[0_28px_72px_-16px_rgba(0,0,0,0.85)] transition-transform duration-150 ease-out sm:max-w-[248px] sm:rounded-[24px] lg:max-w-[288px]"
+                style={{
+                  background:
+                    "linear-gradient(145deg, rgba(232,121,249,0.75) 0%, rgba(34,211,238,0.5) 50%, rgba(249,115,22,0.65) 100%)",
+                }}
               >
-                <div
-                  aria-hidden="true"
-                  className="annual-holo-sheen pointer-events-none absolute inset-0 z-20"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -left-14 -top-14 h-44 w-44 rounded-full bg-[#D946EF]/30 blur-2xl"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-14 -right-14 h-48 w-48 rounded-full bg-[#22D3EE]/25 blur-2xl"
-                />
+                <div className="relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[20.5px] bg-[#0C0C14] p-4 sm:rounded-[22.5px] sm:p-5">
+                  <div
+                    aria-hidden="true"
+                    className="annual-holo-sheen pointer-events-none absolute inset-0 z-20"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -left-12 -top-12 h-48 w-48 rounded-full bg-[#D946EF]/35 blur-3xl"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -bottom-12 -right-12 h-48 w-48 rounded-full bg-[#22D3EE]/30 blur-3xl"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-36 w-36 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F97316]/18 blur-2xl"
+                  />
 
-                <div className="relative z-10 flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-semibold tracking-[0.12em] text-white/65 sm:text-[11px]">
-                    CC SWITCH · 05
-                  </span>
-                  <span className="rounded-full border border-[#E879F9]/45 bg-[#D946EF]/20 px-2 py-0.5 text-[9px] font-bold tracking-wider text-[#F5D0FE] sm:text-[10px]">
-                    HOLO EDITION
-                  </span>
-                </div>
+                  <div className="relative z-10 flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold tracking-[0.14em] text-white/65 sm:text-[11px]">
+                      CC SWITCH · 05
+                    </span>
+                    <span className="rounded-full border border-[#E879F9]/45 bg-[#D946EF]/20 px-2 py-0.5 text-[9px] font-bold tracking-wider text-[#F5D0FE] sm:text-[10px]">
+                      HOLO EDITION
+                    </span>
+                  </div>
 
-                <div className="relative z-10 my-auto flex h-28 items-center justify-center sm:h-36 lg:h-40">
-                  <div className="annual-vinyl-spin absolute h-24 w-24 rounded-full border border-dashed border-[#E879F9]/40 sm:h-32 sm:w-32 lg:h-36 lg:w-36" />
-                  <div className="absolute h-20 w-20 rotate-45 rounded-full border border-[#22D3EE]/35 sm:h-24 sm:w-24 lg:h-28 lg:w-28" />
-                  <div className="relative flex h-14 w-14 items-center justify-center sm:h-16 sm:w-16 lg:h-20 lg:w-20">
-                    <div
-                      className="absolute inset-0 rotate-45 rounded-xl shadow-[0_0_32px_rgba(217,70,239,0.5)] sm:rounded-2xl"
-                      style={{
-                        background:
-                          "linear-gradient(135deg, #D946EF 0%, #22D3EE 52%, #F97316 100%)",
-                      }}
-                    />
-                    <div className="relative flex h-10 w-10 rotate-45 items-center justify-center rounded-lg border border-white/35 bg-[#0A0A10]/85 backdrop-blur-md sm:h-12 sm:w-12 sm:rounded-xl lg:h-14 lg:w-14">
-                      <Sparkles
-                        aria-hidden="true"
-                        className="h-4 w-4 -rotate-45 text-white sm:h-5 sm:w-5 lg:h-6 lg:w-6"
+                  <div className="relative z-10 my-auto flex h-28 items-center justify-center sm:h-36 lg:h-40">
+                    <div className="annual-vinyl-spin absolute h-24 w-24 rounded-full border border-dashed border-[#E879F9]/45 sm:h-32 sm:w-32 lg:h-36 lg:w-36" />
+                    <div className="absolute h-20 w-20 rounded-full border border-[#22D3EE]/30 sm:h-24 sm:w-24 lg:h-28 lg:w-28" />
+                    <div className="relative flex h-14 w-14 items-center justify-center sm:h-16 sm:w-16 lg:h-20 lg:w-20">
+                      <div
+                        className="absolute inset-0 rotate-45 rounded-xl shadow-[0_0_36px_rgba(217,70,239,0.55)] sm:rounded-2xl"
+                        style={{
+                          background:
+                            "linear-gradient(135deg, #E879F9 0%, #22D3EE 52%, #FB923C 100%)",
+                        }}
                       />
+                      <div className="relative flex h-10 w-10 rotate-45 items-center justify-center rounded-lg border border-white/40 bg-[#0A0A12]/80 backdrop-blur-md sm:h-12 sm:w-12 sm:rounded-xl lg:h-14 lg:w-14">
+                        <Sparkles
+                          aria-hidden="true"
+                          className="h-4 w-4 -rotate-45 text-white sm:h-5 sm:w-5 lg:h-6 lg:w-6"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="relative z-10 border-t border-white/15 pt-2.5 sm:pt-3">
-                  <p className="truncate text-[9px] font-semibold uppercase tracking-[0.14em] text-white/55 sm:text-[10px]">
-                    {activePersona.en}
-                  </p>
-                  <p className="mt-0.5 truncate text-[16px] font-bold text-white sm:text-[18px] lg:text-[20px]">
-                    {activePersona.title}
-                  </p>
+                  <div className="relative z-10 border-t border-white/10 pt-2.5 sm:pt-3">
+                    <p className="truncate text-[9px] font-semibold uppercase tracking-[0.16em] text-[#67E8F9]/90 sm:text-[10px]">
+                      {activePersona.en}
+                    </p>
+                    <p className="mt-0.5 truncate text-[16px] font-bold text-white sm:text-[18px] lg:text-[20px]">
+                      {activePersona.title}
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1415,7 +1456,7 @@ export function AnnualReportModal({
                       onClick={() => goToSlide(idx)}
                       className="group relative h-3 cursor-pointer py-1 focus-visible:outline-none"
                     >
-                      <span className="block h-[3px] w-full overflow-hidden rounded-full bg-white/18 transition-colors group-hover:bg-white/30">
+                      <span className="block h-[3px] w-full overflow-hidden rounded-full bg-white/20 transition-colors group-hover:bg-white/35">
                         {completed && (
                           <span
                             data-testid={`annual-progress-fill-${idx}`}

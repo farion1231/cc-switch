@@ -726,7 +726,7 @@ code,
   cursor: auto;
 }
 
-/* Annual Wrapped: Spotify-style flowing multicolor noise mesh (transform-only GPU animation) */
+/* Annual Wrapped: Spotify-style seamless flowing multicolor noise mesh (transform-only GPU animation) */
 .annual-orb {
   position: absolute;
   border-radius: 9999px;
@@ -735,39 +735,39 @@ code,
 }
 
 .annual-orb-1 {
-  top: -22%;
-  left: -14%;
-  width: 62%;
-  height: 78%;
-  opacity: 0.42;
-  animation: annualDrift1 13s ease-in-out infinite alternate;
+  top: -36%;
+  left: -24%;
+  width: 82%;
+  height: 108%;
+  opacity: 0.44;
+  animation: annualDrift1 14s ease-in-out infinite alternate;
 }
 
 .annual-orb-2 {
-  top: -12%;
-  right: -14%;
-  width: 56%;
-  height: 74%;
+  top: -26%;
+  right: -24%;
+  width: 78%;
+  height: 104%;
   opacity: 0.36;
-  animation: annualDrift2 17s ease-in-out infinite alternate;
+  animation: annualDrift2 18s ease-in-out infinite alternate;
 }
 
 .annual-orb-3 {
-  bottom: -24%;
-  left: 16%;
-  width: 60%;
-  height: 72%;
+  bottom: -42%;
+  left: 6%;
+  width: 84%;
+  height: 100%;
   opacity: 0.34;
-  animation: annualDrift3 21s ease-in-out infinite alternate;
+  animation: annualDrift3 22s ease-in-out infinite alternate;
 }
 
 .annual-orb-4 {
-  bottom: -18%;
-  right: 8%;
-  width: 48%;
-  height: 62%;
+  bottom: -34%;
+  right: -12%;
+  width: 68%;
+  height: 88%;
   opacity: 0.24;
-  animation: annualDrift4 25s ease-in-out infinite alternate;
+  animation: annualDrift4 26s ease-in-out infinite alternate;
 }
 
 @keyframes annualDrift1 {
@@ -838,7 +838,7 @@ code,
   background-repeat: repeat;
   background-size: 128px 128px;
   mix-blend-mode: overlay;
-  opacity: 0.085;
+  opacity: 0.065;
   will-change: transform;
   animation: annualGrainShift 0.9s steps(4) infinite;
 }
@@ -885,48 +885,74 @@ code,
 }
 
 .annual-ghost-year {
-  -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.09);
-  color: rgba(255, 255, 255, 0.025);
+  -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.11);
+  color: rgba(255, 255, 255, 0.02);
 }
 
 .annual-flow-btn {
-  background-color: #111119;
+  background: linear-gradient(115deg, #ff5e3a 0%, #ec4899 52%, #7c3aed 100%);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.26),
-    0 2px 10px -2px rgba(236, 72, 153, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 3px 12px -2px rgba(236, 72, 153, 0.48),
+    0 1px 4px -1px rgba(124, 58, 237, 0.35);
 }
 
 .annual-flow-btn:hover {
-  filter: brightness(1.08) saturate(1.1);
+  filter: brightness(1.07) saturate(1.08);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.42),
-    0 4px 16px -2px rgba(255, 85, 0, 0.55),
-    0 2px 12px -2px rgba(139, 92, 246, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 5px 18px -2px rgba(236, 72, 153, 0.62),
+    0 2px 10px -1px rgba(124, 58, 237, 0.48);
 }
 
 .annual-flow-btn-mesh-a,
 .annual-flow-btn-mesh-b {
   position: absolute;
-  inset: -75%;
+  inset: -65%;
   pointer-events: none;
   will-change: transform;
 }
 
 .annual-flow-btn-mesh-a {
   background:
-    radial-gradient(circle at 24% 38%, #ff5500 0%, transparent 52%),
-    radial-gradient(circle at 72% 32%, #ec4899 0%, transparent 50%),
-    radial-gradient(circle at 52% 76%, #8b5cf6 0%, transparent 54%);
+    radial-gradient(
+      circle closest-side at 26% 42%,
+      #ff7a18 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 68% 36%,
+      #ff2e93 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 54% 72%,
+      #7c3aed 0%,
+      transparent 100%
+    );
   animation: annualBtnFlowA 6.5s ease-in-out infinite alternate;
 }
 
 .annual-flow-btn-mesh-b {
   background:
-    radial-gradient(circle at 30% 70%, #a3e635 0%, transparent 48%),
-    radial-gradient(circle at 78% 66%, #06b6d4 0%, transparent 50%),
-    radial-gradient(circle at 46% 24%, #fb923c 0%, transparent 46%);
-  opacity: 0.78;
-  mix-blend-mode: screen;
+    radial-gradient(
+      circle closest-side at 32% 68%,
+      #fb7185 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 76% 62%,
+      #6366f1 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 50% 24%,
+      #f472b6 0%,
+      transparent 100%
+    );
+  opacity: 0.72;
   animation: annualBtnFlowB 8.5s ease-in-out infinite alternate-reverse;
 }
 
@@ -937,9 +963,9 @@ code,
   background-repeat: repeat;
   background-size: 96px 96px;
   mix-blend-mode: overlay;
-  opacity: 0.26;
+  opacity: 0.14;
   will-change: transform;
-  animation: annualBtnGrain 0.75s steps(4) infinite;
+  animation: annualBtnGrain 0.85s steps(4) infinite;
 }
 
 @keyframes annualBtnFlowA {
