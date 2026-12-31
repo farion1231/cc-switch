@@ -1820,7 +1820,7 @@ impl SkillService {
                 }
 
                 let skill_md = path.join("SKILL.md");
-                if !skill_md.exists() {
+                if !Self::has_local_skill_manifest(&path) {
                     continue;
                 }
                 let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
@@ -1839,6 +1839,19 @@ impl SkillService {
         }
 
         Ok(unmanaged.into_values().collect())
+    }
+
+    /// 导入和首次迁移共用。先复制到同盘暂存目录，避免中途退出留下会被下次导入复用的半成品。
+    fn ensure_imported_skill(source: &Path, dest: &Path) -> Result<()> {
+        if !dest.try_exists()? {
+            Self::install_dir_staged_new(source, dest)?;
+        } else if !Self::has_local_skill_manifest(dest) {
+            return Err(anyhow!(
+                "已有的 Skill 目录缺少有效的 SKILL.md: {}",
+                dest.display()
+            ));
+        }
+        Ok(())
     }
 
     /// 从应用目录导入 Skills
@@ -1902,7 +1915,7 @@ impl SkillService {
                 Some(p) => p,
                 None => continue,
             };
-            if !source.join("SKILL.md").exists() {
+            if !Self::has_local_skill_manifest(&source) {
                 log::warn!(
                     "Skip importing '{}' because source '{}' has no SKILL.md",
                     dir_name,
@@ -1913,8 +1926,12 @@ impl SkillService {
 
             // 复制到 SSOT
             let dest = ssot_dir.join(&dir_name);
-            if !dest.exists() {
-                Self::copy_dir_recursive(&source, &dest)?;
+            if let Err(error) = Self::ensure_imported_skill(&source, &dest) {
+                log::warn!(
+                    "跳过导入 Skill {dir_name}，复制 {} 失败: {error:#}",
+                    source.display()
+                );
+                continue;
             }
 
             // 解析元数据
@@ -2202,7 +2219,8 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 扫描各应用目录
+    // 快照预先填入了 discovered。仅在所有来源都失败时跳过该条目，允许从另一应用重试。
+    let mut failed_copies = HashSet::new();
     for app in Feature::Skills.apps() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
@@ -2221,10 +2239,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             }
 
             let dir_name = entry.file_name().to_string_lossy().to_string();
-            if dir_name.starts_with('.') {
+            if SkillService::require_valid_directory(&dir_name).is_err() {
                 continue;
             }
-            if !path.join("SKILL.md").exists() {
+            if !SkillService::has_local_skill_manifest(&path) {
                 continue;
             }
             if has_snapshot && !discovered.contains_key(&dir_name) {
@@ -2233,9 +2251,15 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
 
             // 复制到 SSOT（如果不存在）
             let ssot_path = ssot_dir.join(&dir_name);
-            if !ssot_path.exists() {
-                SkillService::copy_dir_recursive(&path, &ssot_path)?;
+            if let Err(error) = SkillService::ensure_imported_skill(&path, &ssot_path) {
+                log::warn!(
+                    "跳过迁移 Skill {dir_name}，复制 {} 失败: {error:#}",
+                    path.display()
+                );
+                failed_copies.insert(dir_name);
+                continue;
             }
+            failed_copies.remove(&dir_name);
 
             if !has_snapshot {
                 discovered
@@ -2244,6 +2268,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
                     .set_enabled_for(&app, true);
             }
         }
+    }
+
+    for directory in failed_copies {
+        discovered.remove(&directory);
     }
 
     // 重建数据库

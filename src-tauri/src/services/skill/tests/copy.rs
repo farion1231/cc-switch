@@ -1,6 +1,201 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn external_links_survive_copy_uninstall_and_restore_without_copying_targets() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let db = Arc::new(Database::memory().unwrap());
+    let mut skill = poisoned_skill("local:demo", "demo");
+    skill.apps.claude = true;
+    db.save_skill(&skill).unwrap();
+    let source = SkillService::get_ssot_dir().unwrap().join("demo");
+    let native = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("demo");
+    write_skill(&native, "outdated");
+    write_skill(&source, "demo");
+    let manifest = source.join("instructions.md");
+    fs::rename(source.join("SKILL.md"), &manifest).unwrap();
+    symlink(&manifest, source.join("SKILL.md")).unwrap();
+    let interpreter = home.path().join("system-python");
+    fs::write(&interpreter, "outside").unwrap();
+    let bin = source.join(".venv/bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(&interpreter, bin.join("python3")).unwrap();
+    symlink("python3", bin.join("python")).unwrap();
+    symlink("../missing", source.join("dangling")).unwrap();
+    let check_links = |dir: &Path| {
+        assert_eq!(
+            fs::read_link(dir.join(".venv/bin/python3")).unwrap(),
+            interpreter
+        );
+        assert_eq!(
+            fs::read_link(dir.join(".venv/bin/python")).unwrap(),
+            Path::new("python3")
+        );
+        assert_eq!(
+            fs::read_link(dir.join("dangling")).unwrap(),
+            Path::new("../missing")
+        );
+    };
+    SkillService::sync_to_app_dir("demo", &AppType::Claude).unwrap();
+    check_links(&native);
+    let removed = SkillService::uninstall(&db, &skill.id).unwrap();
+    assert!(!source.exists() && !native.exists());
+    check_links(&PathBuf::from(removed.backup_path.unwrap()).join("skill"));
+    let backup = SkillService::list_backups().unwrap().pop().unwrap();
+    SkillService::restore_from_backup(&db, &backup.backup_id, &AppType::Claude).unwrap();
+    assert_eq!(fs::read_link(source.join("SKILL.md")).unwrap(), manifest);
+    check_links(&source);
+    check_links(&native);
+    assert_eq!(fs::read_to_string(&interpreter).unwrap(), "outside");
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn backup_cleanup_keeps_the_new_snapshot_even_with_future_timestamps() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let skill = poisoned_skill("local:demo", "demo");
+    write_skill(&SkillService::get_ssot_dir().unwrap().join("demo"), "demo");
+    let root = SkillService::get_backup_dir().unwrap();
+    let unrelated = root.join("notes");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("meta.json"), "{}").unwrap();
+    for _ in 0..SKILL_BACKUP_RETAIN_COUNT {
+        let dir = SkillService::create_uninstall_backup(&skill)
+            .unwrap()
+            .unwrap();
+        fs::File::open(dir)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+    }
+    let latest = SkillService::create_uninstall_backup(&skill)
+        .unwrap()
+        .unwrap();
+    assert!(latest.join("skill/SKILL.md").is_file());
+    assert!(SkillService::delete_backup(".").is_err());
+    assert!(unrelated.is_dir());
+    assert_eq!(
+        fs::read_dir(root).unwrap().count(),
+        SKILL_BACKUP_RETAIN_COUNT + 1
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn failed_copy_does_not_interrupt_import_or_migration_or_create_a_phantom_row() {
+    for mode in ["import", "migration", "snapshot"] {
+        let home = tempdir().unwrap();
+        let _home = TestHomeGuard::set(home.path());
+        let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+        let db = Arc::new(Database::memory().unwrap());
+        let app = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+        let ssot = SkillService::get_ssot_dir().unwrap();
+        let names = ["a", "b", "c"];
+        for name in names {
+            write_skill(&app.join(name), name);
+        }
+        #[cfg(unix)]
+        {
+            let bin = app.join("c/.venv/bin");
+            fs::create_dir_all(&bin).unwrap();
+            let python = home.path().join("python3");
+            fs::write(&python, "outside").unwrap();
+            std::os::unix::fs::symlink(python, bin.join("python3")).unwrap();
+        }
+        SkillService::create_symlink(&app.join("b"), &app.join("b/cycle")).unwrap();
+        if mode == "import" {
+            let selections = names.map(|name| ImportSkillSelection {
+                directory: name.into(),
+                apps: SkillApps::only(&AppType::Claude),
+            });
+            assert_eq!(
+                SkillService::import_from_apps(&db, selections.into())
+                    .unwrap()
+                    .len(),
+                2
+            );
+        } else {
+            if mode == "snapshot" {
+                let rows =
+                    names.map(|name| serde_json::json!({"directory": name, "app_type": "claude"}));
+                db.set_setting(
+                    "skills_ssot_migration_snapshot",
+                    &serde_json::to_string(&rows).unwrap(),
+                )
+                .unwrap();
+            }
+            assert_eq!(migrate_skills_to_ssot(&db).unwrap(), 2);
+        }
+        #[cfg(unix)]
+        assert_eq!(
+            fs::read_link(ssot.join("c/.venv/bin/python3")).unwrap(),
+            home.path().join("python3")
+        );
+        for name in names {
+            assert_eq!(ssot.join(name).exists(), name != "b", "{mode}: {name}");
+            assert_eq!(
+                db.get_installed_skill(&format!("local:{name}"))
+                    .unwrap()
+                    .is_some(),
+                name != "b"
+            );
+            assert!(app.join(name).join("SKILL.md").is_file());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn imported_directory_aliases_survive_cloud_archive_and_restore() {
+    use crate::services::webdav_sync::archive::{restore_skills_zip, zip_skills_ssot};
+    use std::os::unix::fs::symlink;
+
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Agy]);
+    let db = Arc::new(Database::memory().unwrap());
+    let source = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo");
+    write_skill(&source, "demo");
+    fs::create_dir(source.join("assets")).unwrap();
+    fs::write(source.join("assets/x.md"), "content").unwrap();
+    for alias in ["00-docs", "docs"] {
+        symlink("assets", source.join(alias)).unwrap();
+    }
+    let selection = ImportSkillSelection {
+        directory: "demo".into(),
+        apps: SkillApps::only(&AppType::Agy),
+    };
+    assert_eq!(
+        SkillService::import_from_apps(&db, vec![selection])
+            .unwrap()
+            .len(),
+        1
+    );
+    let ssot = SkillService::get_ssot_dir().unwrap().join("demo");
+    let zip = home.path().join("skills.zip");
+    zip_skills_ssot(&zip).unwrap();
+    fs::remove_dir_all(&ssot).unwrap();
+    restore_skills_zip(&fs::read(&zip).unwrap()).unwrap();
+    for dir in ["assets", "00-docs", "docs"] {
+        let path = ssot.join(dir).join("x.md");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "content", "{path:?}");
+    }
+}
+
 #[test]
 #[serial_test::serial]
 fn cleanup_does_not_delete_unowned_directories_matching_the_naming_scheme() {
@@ -15,6 +210,10 @@ fn cleanup_does_not_delete_unowned_directories_matching_the_naming_scheme() {
         .as_nanos();
     let legacy = app.join(format!(".notes.tmp-4194303-{nonce}"));
     let same_slug_different_content = app.join(format!(".shared.tmp-4194303-{nonce}"));
+    let edited_tail = app.join(format!(".long.tmp-4194303-{nonce}"));
+    let header = "x".repeat(65536);
+    write_skill(&ssot.join("long"), &format!("{header}original"));
+    write_skill(&edited_tail, &format!("{header}edited"));
     let unmarked = app.join(".cc-switch-copy-4194303-abcdef012345/new");
     write_skill(&ssot.join("shared"), "official skill");
     for path in [&legacy, &same_slug_different_content, &unmarked] {
@@ -23,6 +222,7 @@ fn cleanup_does_not_delete_unowned_directories_matching_the_naming_scheme() {
     SkillService::cleanup_stale_skill_copies();
     assert!(legacy.join("SKILL.md").is_file());
     assert!(same_slug_different_content.join("SKILL.md").is_file());
+    assert!(edited_tail.join("SKILL.md").is_file());
     assert!(unmarked.join("SKILL.md").is_file());
 }
 
@@ -214,7 +414,7 @@ fn resync_reclaims_only_abandoned_skill_copies() {
 }
 
 #[test]
-fn copy_rejects_nested_directory_links_before_replacing_a_deployment() {
+fn copy_preserves_external_directory_links_and_rejects_cycles_before_replacement() {
     let root = tempdir().unwrap();
     let source = root.path().join("source");
     let external = root.path().join("external");
@@ -222,23 +422,26 @@ fn copy_rejects_nested_directory_links_before_replacing_a_deployment() {
     write_skill(&source, "new");
     write_skill(&external, "outside");
     write_skill(&dest, "old");
-    let old = fs::read(dest.join("SKILL.md")).unwrap();
     fs::create_dir(source.join("nested")).unwrap();
     SkillService::create_symlink(&external, &source.join("nested/link")).unwrap();
 
-    let result = SkillService::replace_dest_with_copy(&source, &dest, "demo");
-    assert!(
-        !dest.join("nested/link/SKILL.md").exists(),
-        "copied outside the skill"
-    );
-    assert!(result.is_err());
+    SkillService::replace_dest_with_copy(&source, &dest, "demo").unwrap();
+    assert!(SkillService::is_symlink(&dest.join("nested/link")));
+    assert!(SkillService::paths_alias(
+        &external,
+        &dest.join("nested/link")
+    ));
+    let old = fs::read(dest.join("SKILL.md")).unwrap();
+    write_skill(&source, "next");
+    SkillService::create_symlink(&source, &source.join("nested/cycle")).unwrap();
+    assert!(SkillService::replace_dest_with_copy(&source, &dest, "demo").is_err());
     assert_eq!(fs::read(dest.join("SKILL.md")).unwrap(), old);
     assert_eq!(fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[cfg(unix)]
 #[test]
-fn regular_and_budgeted_copies_reject_file_links() {
+fn local_copy_preserves_external_file_link_but_archive_extraction_rejects_it() {
     let root = tempdir().unwrap();
     let source = root.path().join("source");
     write_skill(&source, "demo");
@@ -246,13 +449,13 @@ fn regular_and_budgeted_copies_reject_file_links() {
     std::os::unix::fs::symlink("../outside", source.join("link")).unwrap();
     let plain = root.path().join("plain");
     let budgeted = root.path().join("budgeted");
-    let copy = SkillService::copy_dir_recursive(&source, &plain);
+    SkillService::copy_dir_recursive(&source, &plain).unwrap();
     let archive = SkillService::copy_dir_within_budget(&source, &budgeted, &mut 0);
-    assert!(
-        copy.is_err() && archive.is_err(),
-        "plain: {copy:?}, budgeted: {archive:?}"
+    assert_eq!(
+        fs::read_link(plain.join("link")).unwrap(),
+        Path::new("../outside")
     );
-    assert!(!plain.exists());
+    assert!(archive.is_err());
     assert!(!budgeted.join("link").exists());
 }
 

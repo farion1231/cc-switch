@@ -565,10 +565,17 @@ impl SkillService {
             }
         }
 
-        // 备份旧文件
-        if let Err(e) = Self::create_uninstall_backup(&skill) {
-            log::warn!("更新前备份 Skill {} 失败: {e}", skill.directory);
+        // 旧目录可能有未提交到仓库的用户文件。备份出错时，主副本、应用目录和元数据都不能改。
+        // 仅有数据库记录、没有任何本地副本时返回 Ok(None)，仍允许通过更新重建。
+        match dest.symlink_metadata() {
+            Ok(_) if !dest.is_dir() => {
+                return Err(anyhow!("Skill 主副本不是可备份的目录: {}", dest.display()))
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
         }
+        Self::create_uninstall_backup(&skill)
+            .map_err(|err| anyhow!("更新前备份 Skill {} 失败: {err:#}", skill.directory))?;
 
         if !(skill.apps.mcode
             || skill.apps.agy
@@ -776,32 +783,7 @@ impl SkillService {
         let replacement = staging.path().join("new");
         Self::copy_dir_recursive(source, &replacement)?;
 
-        let previous = staging.path().join("old");
-        let existed = dest.exists() || Self::is_symlink(dest);
-        if existed {
-            fs::rename(dest, &previous)?;
-        }
-        if let Err(error) = fs::rename(&replacement, dest) {
-            if existed {
-                if let Err(restore_error) = fs::rename(&previous, dest) {
-                    let kept = staging.keep();
-                    return Err(anyhow!(
-                        "{error}; restoring the previous skill failed: {restore_error}; previous copy kept at {}",
-                        kept.join("old").display()
-                    ));
-                }
-            }
-            return Err(error.into());
-        }
-        // The new copy is in place; a leftover staging dir is hidden from skill
-        // scans, so failing to delete it only warrants a warning.
-        let staging_path = staging.path().to_path_buf();
-        if let Err(error) = staging.close() {
-            log::warn!(
-                "Skill updated, but removing staging dir {} failed: {error}",
-                staging_path.display()
-            );
-        }
+        copy_staging::replace(staging, dest)?;
         Ok(())
     }
 
@@ -978,7 +960,7 @@ impl SkillService {
             };
             let local_dir = ssot_dir.join(&directory);
             let skill_md = local_dir.join("SKILL.md");
-            if !skill_md.is_file() {
+            if !Self::has_local_skill_manifest(&local_dir) {
                 continue;
             }
             let new_hash = match Self::compute_dir_hash(&local_dir) {

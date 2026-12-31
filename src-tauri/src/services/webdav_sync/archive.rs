@@ -21,6 +21,17 @@ use crate::services::sync_protocol::{
 /// 否则技能装得上、同步却恢复不了。字节上限 `MAX_SYNC_ARTIFACT_BYTES` 仍然兜底。
 const MAX_EXTRACT_ENTRIES: usize = 30_000;
 
+fn check_entry_count(count: usize) -> Result<(), AppError> {
+    if count > MAX_EXTRACT_ENTRIES {
+        return Err(localized(
+            "webdav.sync.skills_zip_too_many_entries",
+            format!("skills.zip 条目数过多（{count}），上限 {MAX_EXTRACT_ENTRIES}"),
+            format!("skills.zip has too many entries ({count}), limit is {MAX_EXTRACT_ENTRIES}"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) struct SkillsBackup {
     temporary_dir: Option<TempDir>,
     backup_dir: PathBuf,
@@ -51,15 +62,14 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
         .last_modified_time(DateTime::default());
 
     if source.exists() {
-        let canonical_root = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
-        let mut visited = HashSet::new();
-        mark_visited_dir(&canonical_root, &mut visited)?;
+        let root = fs::canonicalize(source).map_err(|e| AppError::io(source, e))?;
         zip_dir_recursive(
-            &canonical_root,
-            &canonical_root,
+            &root,
+            &root,
+            Path::new(""),
             &mut writer,
             options,
-            &mut visited,
+            &mut ZipTraversal::default(),
         )?;
     }
 
@@ -112,19 +122,7 @@ fn restore_skills_zip_with_ssot(
     let extracted = tmp.path().join("skills-extracted");
     fs::create_dir_all(&extracted).map_err(|e| AppError::io(&extracted, e))?;
 
-    if archive.len() > MAX_EXTRACT_ENTRIES {
-        return Err(localized(
-            "webdav.sync.skills_zip_too_many_entries",
-            format!(
-                "skills.zip 条目数过多（{}），上限 {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-            format!(
-                "skills.zip has too many entries ({}), limit is {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-        ));
-    }
+    check_entry_count(archive.len())?;
 
     let mut total_bytes: u64 = 0;
     for idx in 0..archive.len() {
@@ -212,7 +210,6 @@ fn replace_skills_dir(
     operations: &impl SkillsFs,
 ) -> Result<(), AppError> {
     if let Some(source) = source {
-        // copy_dir_recursive intentionally skips missing sources in other callers.
         // A missing recovery snapshot must not be interpreted as an empty snapshot.
         if !fs::metadata(source)
             .map_err(|e| AppError::io(source, e))?
@@ -377,12 +374,21 @@ impl SkillsBackup {
     }
 }
 
+#[derive(Default)]
+struct ZipTraversal {
+    // Track the active path only. Sibling aliases must each get their own archive path.
+    ancestors: HashSet<PathBuf>,
+    entries: usize,
+    total_bytes: u64,
+}
+
 fn zip_dir_recursive(
     root: &Path,
     current: &Path,
+    archive_dir: &Path,
     writer: &mut zip::ZipWriter<fs::File>,
     options: SimpleFileOptions,
-    visited: &mut HashSet<PathBuf>,
+    traversal: &mut ZipTraversal,
 ) -> Result<(), AppError> {
     let mut entries: Vec<_> = fs::read_dir(current)
         .map_err(|e| AppError::io(current, e))?
@@ -391,57 +397,59 @@ fn zip_dir_recursive(
     entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
-        let path = entry.path();
         let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-
-        if name_str.starts_with('.') {
+        if name.to_string_lossy().starts_with('.') {
             continue;
         }
-
-        let real_path = match fs::canonicalize(&path) {
-            Ok(p) if p.starts_with(root) => p,
-            Ok(_) => {
+        let path = entry.path();
+        let rel = archive_dir.join(name);
+        let kind = entry.file_type().map_err(|e| AppError::io(&path, e))?;
+        let (real_path, kind) = if kind.is_symlink() {
+            // Only materialize visible targets in this Skill. Never follow an alias
+            // into another Skill, a hidden local directory or an external tree.
+            let Ok(target) = fs::canonicalize(&path) else {
                 log::warn!(
-                    "[WebDAV] Skipping symlink outside skills root: {}",
+                    "[WebDAV] Skipping unresolvable link in skills: {}",
                     path.display()
                 );
                 continue;
-            }
-            // A link that does not resolve (dangling, or a target this process may not
-            // open) cannot be archived. Falling through would open it as a file, and one
-            // such entry would fail the whole upload, db.sql included (#9615).
-            Err(error) if is_link(&path) => {
-                log::warn!(
-                    "[WebDAV] Skipping unresolvable link in skills: {}: {error}",
-                    path.display()
-                );
+            };
+            let Ok(relative) = target.strip_prefix(root) else {
+                continue;
+            };
+            let target_kind = fs::symlink_metadata(&target)
+                .map_err(|error| AppError::io(&target, error))?
+                .file_type();
+            if relative
+                .iter()
+                .any(|part| part.to_string_lossy().starts_with('.'))
+                || (archive_dir.as_os_str().is_empty() && target_kind.is_dir())
+                || (!archive_dir.as_os_str().is_empty()
+                    && relative.iter().next() != rel.iter().next())
+            {
                 continue;
             }
-            Err(_) => path.clone(),
+            (target, target_kind)
+        } else {
+            (path, kind)
         };
 
-        let is_dir = real_path.is_dir();
-        // File aliases keep their own names while their contents come from real_path.
-        // Directories keep canonical names to match traversal and deduplication.
-        let archive_path = if is_dir { &real_path } else { &path };
-        let rel = archive_path.strip_prefix(root).map_err(|e| {
-            localized(
-                "webdav.sync.zip_relative_path_failed",
-                format!("生成 ZIP 相对路径失败: {e}"),
-                format!("Failed to build relative ZIP path: {e}"),
-            )
-        })?;
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-
+        let is_dir = kind.is_dir();
         if is_dir {
-            if !mark_visited_dir(&real_path, visited)? {
-                log::warn!(
-                    "[WebDAV] Skipping already visited directory: {}",
-                    real_path.display()
-                );
+            if !traversal.ancestors.insert(real_path.clone()) {
+                log::warn!("[WebDAV] Skipping directory cycle: {}", real_path.display());
                 continue;
             }
+        } else if !kind.is_file() {
+            continue;
+        }
+        // Aliases can multiply an otherwise small tree. Enforce the same limits
+        // as restore, including every expanded alias, before publishing a ZIP.
+        traversal.entries += 1;
+        check_entry_count(traversal.entries)?;
+
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if is_dir {
             writer
                 .add_directory(format!("{rel_str}/"), options)
                 .map_err(|e| {
@@ -451,7 +459,8 @@ fn zip_dir_recursive(
                         format!("Failed to write ZIP directory entry: {e}"),
                     )
                 })?;
-            zip_dir_recursive(root, &real_path, writer, options, visited)?;
+            zip_dir_recursive(root, &real_path, &rel, writer, options, traversal)?;
+            traversal.ancestors.remove(&real_path);
         } else {
             let file_options = regular_file_zip_options(&real_path, options)?;
             writer.start_file(&rel_str, file_options).map_err(|e| {
@@ -462,16 +471,13 @@ fn zip_dir_recursive(
                 )
             })?;
             let mut file = fs::File::open(&real_path).map_err(|e| AppError::io(&real_path, e))?;
-            let mut buf = Vec::new();
-            file.read_to_end(&mut buf)
-                .map_err(|e| AppError::io(&real_path, e))?;
-            writer.write_all(&buf).map_err(|e| {
-                localized(
-                    "webdav.sync.zip_write_file_failed",
-                    format!("写入 ZIP 文件内容失败: {e}"),
-                    format!("Failed to write ZIP file content: {e}"),
-                )
-            })?;
+            copy_entry_with_total_limit(
+                &mut file,
+                writer,
+                &mut traversal.total_bytes,
+                MAX_SYNC_ARTIFACT_BYTES,
+                &real_path,
+            )?;
         }
     }
     Ok(())
@@ -511,71 +517,11 @@ fn regular_file_zip_options(
     Ok(options)
 }
 
+/// Local rollback must preserve even dangling links and loops verbatim. Remote ZIPs
+/// are extracted as regular files and directories before reaching this function.
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), AppError> {
-    if !src.exists() {
-        return Ok(());
-    }
-    let root = fs::canonicalize(src).map_err(|e| AppError::io(src, e))?;
-    copy_dir_recursive_inner(&root, &root, dest, &mut HashSet::new())
-}
-
-fn copy_dir_recursive_inner(
-    root: &Path,
-    src: &Path,
-    dest: &Path,
-    visited: &mut HashSet<PathBuf>,
-) -> Result<(), AppError> {
-    if !mark_visited_dir(src, visited)? {
-        log::warn!(
-            "[WebDAV] Skipping already visited copy path: {}",
-            src.display()
-        );
-        return Ok(());
-    }
-    fs::create_dir_all(dest).map_err(|e| AppError::io(dest, e))?;
-    for entry in fs::read_dir(src).map_err(|e| AppError::io(src, e))? {
-        let entry = entry.map_err(|e| AppError::io(src, e))?;
-        let path = entry.path();
-        let dest_path = dest.join(entry.file_name());
-        let kind = entry.file_type().map_err(|e| AppError::io(&path, e))?;
-        if kind.is_dir() {
-            copy_dir_recursive_inner(root, &path, &dest_path, visited)?;
-            continue;
-        }
-        // As in the ZIP writer, keep aliases to files within the root. Walk
-        // directories under their real names so an alias cannot displace one.
-        let file = if kind.is_symlink() {
-            match fs::canonicalize(&path) {
-                Ok(target) if target.starts_with(root) && target.is_file() => target,
-                _ => {
-                    log::debug!(
-                        "[WebDAV] Skipping link in skills backup: {}",
-                        path.display()
-                    );
-                    continue;
-                }
-            }
-        } else if kind.is_file() {
-            path
-        } else {
-            continue;
-        };
-        fs::copy(&file, &dest_path).map_err(|e| AppError::io(&dest_path, e))?;
-    }
-    Ok(())
-}
-
-/// Whether the entry itself is a link: a symlink, or on Windows also a directory
-/// junction (std reports both as symlinks).
-fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-}
-
-fn mark_visited_dir(path: &Path, visited: &mut HashSet<PathBuf>) -> Result<bool, AppError> {
-    let canonical = fs::canonicalize(path).map_err(|e| AppError::io(path, e))?;
-    Ok(visited.insert(canonical))
+    SkillService::copy_dir_snapshot(src, dest)
+        .map_err(|error| AppError::io(dest, std::io::Error::other(error)))
 }
 
 fn copy_entry_with_total_limit<R: Read, W: Write>(
@@ -615,31 +561,20 @@ fn copy_entry_with_total_limit<R: Read, W: Write>(
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_entry_with_total_limit, mark_visited_dir};
-    use std::collections::HashSet;
+    use super::copy_entry_with_total_limit;
     use std::io::Cursor;
     use std::path::Path;
     use tempfile::tempdir;
 
     #[cfg(unix)]
     mod zip_symlinks {
-        use super::super::zip_dir_recursive;
         use super::*;
         use std::fs;
         use std::io::Read;
         use std::os::unix::fs::symlink;
-        use zip::write::SimpleFileOptions;
 
         fn archive_dir(source: &Path, destination: &Path) -> zip::ZipArchive<fs::File> {
-            let root = fs::canonicalize(source).unwrap();
-            let mut writer = zip::ZipWriter::new(fs::File::create(destination).unwrap());
-            let options = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .last_modified_time(zip::DateTime::default());
-            let mut visited = HashSet::new();
-            mark_visited_dir(&root, &mut visited).unwrap();
-            zip_dir_recursive(&root, &root, &mut writer, options, &mut visited).unwrap();
-            writer.finish().unwrap();
+            super::super::zip_skills_dir(source, destination).unwrap();
             zip::ZipArchive::new(fs::File::open(destination).unwrap()).unwrap()
         }
 
@@ -723,63 +658,101 @@ mod tests {
         }
 
         #[test]
-        fn copy_skips_links_outside_the_skills_root() {
+        fn zip_expands_only_visible_aliases_inside_the_same_skill() {
             let temp = tempdir().unwrap();
-            let source = temp.path().join("skills");
-            let skill = source.join("demo");
-            let external = temp.path().join("external");
-            fs::create_dir_all(&skill).unwrap();
-            fs::create_dir(&external).unwrap();
-            fs::write(external.join("data"), "outside").unwrap();
-            fs::write(skill.join("SKILL.md"), "keep").unwrap();
-            symlink(&external, skill.join("dir")).unwrap();
-            symlink(external.join("data"), skill.join("file")).unwrap();
-            symlink("SKILL.md", skill.join("alias")).unwrap();
-            symlink("demo", source.join("dir-alias")).unwrap();
-            symlink("..", skill.join("loop")).unwrap();
-            let backup = temp.path().join("backup");
-            super::super::copy_dir_recursive(&source, &backup).unwrap();
-            assert!(!backup.join("demo/dir").exists());
-            assert!(!backup.join("demo/file").exists());
-            assert!(!backup.join("dir-alias").exists());
-            assert!(!backup.join("demo/loop").exists());
+            let root = temp.path().join("skills");
+            let skill = root.join("demo");
+            fs::create_dir_all(skill.join("assets")).unwrap();
+            fs::create_dir_all(skill.join(".local")).unwrap();
+            fs::create_dir_all(root.join("other")).unwrap();
+            fs::write(skill.join("assets/x"), "x").unwrap();
+            fs::write(skill.join(".local/private"), "local").unwrap();
+            symlink("assets", skill.join("docs")).unwrap();
+            symlink("..", skill.join("assets/back")).unwrap();
+            symlink("../other", skill.join("sibling")).unwrap();
+            symlink(".local", skill.join("hidden")).unwrap();
+            symlink(".local/private", skill.join("private")).unwrap();
+            symlink(temp.path(), skill.join("outside")).unwrap();
+            let archive = archive_dir(&root, &temp.path().join("skills.zip"));
             assert_eq!(
-                fs::read_to_string(backup.join("demo/alias")).unwrap(),
-                "keep"
+                archive.file_names().collect::<Vec<_>>(),
+                [
+                    "demo/",
+                    "demo/assets/",
+                    "demo/assets/x",
+                    "demo/docs/",
+                    "demo/docs/x",
+                    "other/"
+                ]
             );
         }
 
         #[test]
-        fn copy_skips_links_that_do_not_resolve() {
+        fn expanded_aliases_count_towards_both_restore_limits() {
+            use super::super::{
+                zip_dir_recursive, ZipTraversal, MAX_EXTRACT_ENTRIES, MAX_SYNC_ARTIFACT_BYTES,
+            };
             let temp = tempdir().unwrap();
-            let source = temp.path().join("skills");
-            let skill = source.join("example");
-            fs::create_dir_all(&skill).unwrap();
-            fs::write(skill.join("SKILL.md"), "kept").unwrap();
-            symlink("../missing-skill", source.join("broken")).unwrap();
-            symlink("missing.md", skill.join("gone.md")).unwrap();
-
-            let backup = temp.path().join("backup");
-            super::super::copy_dir_recursive(&source, &backup).unwrap();
-
-            assert_eq!(
-                fs::read_to_string(backup.join("example/SKILL.md")).unwrap(),
-                "kept"
-            );
-            assert!(fs::symlink_metadata(backup.join("broken")).is_err());
-            assert!(fs::symlink_metadata(backup.join("example/gone.md")).is_err());
+            let root = temp.path().canonicalize().unwrap().join("skills");
+            let skill = root.join("demo");
+            fs::create_dir_all(skill.join("assets")).unwrap();
+            fs::write(skill.join("assets/x"), "x").unwrap();
+            symlink("assets", skill.join("docs")).unwrap();
+            // Room for the real tree, but not for its second copy under docs/.
+            for (entries, total_bytes) in [
+                (MAX_EXTRACT_ENTRIES - 3, 0),
+                (0, MAX_SYNC_ARTIFACT_BYTES - 1),
+            ] {
+                let mut traversal = ZipTraversal {
+                    entries,
+                    total_bytes,
+                    ..Default::default()
+                };
+                let file = fs::File::create(temp.path().join("skills.zip")).unwrap();
+                let mut writer = zip::ZipWriter::new(file);
+                assert!(zip_dir_recursive(
+                    &root,
+                    &root,
+                    Path::new(""),
+                    &mut writer,
+                    Default::default(),
+                    &mut traversal
+                )
+                .is_err());
+            }
         }
-    }
 
-    #[test]
-    fn mark_visited_dir_tracks_canonical_duplicates() {
-        let temp = tempdir().expect("tempdir");
-        let dir = temp.path().join("skills");
-        std::fs::create_dir_all(&dir).expect("create dir");
-
-        let mut visited = HashSet::new();
-        assert!(mark_visited_dir(&dir, &mut visited).expect("first visit"));
-        assert!(!mark_visited_dir(&dir, &mut visited).expect("second visit"));
+        #[test]
+        fn local_rollback_restores_links_without_traversing_or_materializing_them() {
+            let fixture = RestoreFixture::new();
+            let external = fixture.root.path().join("outside");
+            fs::write(&external, "outside").unwrap();
+            let links = [
+                ("file", external.as_path()),
+                ("alias", Path::new("original.txt")),
+                ("broken", Path::new("missing")),
+                ("cycle", Path::new(".")),
+            ];
+            for (name, target) in links {
+                symlink(target, fixture.live.join(name)).unwrap();
+            }
+            let backup = fixture.backup();
+            for (name, target) in links {
+                assert_eq!(fs::read_link(backup.backup_dir.join(name)).unwrap(), target);
+            }
+            super::super::replace_skills_dir(
+                Some(&fixture.source),
+                &fixture.live,
+                &super::super::RealSkillsFs,
+            )
+            .unwrap();
+            super::super::restore_skills_from_backup(&backup).unwrap();
+            fixture.assert_original();
+            for (name, target) in links {
+                assert_eq!(fs::read_link(fixture.live.join(name)).unwrap(), target);
+            }
+            assert_eq!(fs::read_to_string(external).unwrap(), "outside");
+        }
     }
 
     #[test]

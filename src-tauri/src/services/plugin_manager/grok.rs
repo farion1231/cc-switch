@@ -518,7 +518,11 @@ pub(super) fn remove_desktop_local_in(
 }
 
 fn read_managed_marker(dir: &Path) -> Option<ManagedDesktopMirrorMarker> {
-    let text = std::fs::read_to_string(dir.join(MANAGED_MARKER_FILE)).ok()?;
+    let marker_path = dir.join(MANAGED_MARKER_FILE);
+    if !dir.symlink_metadata().ok()?.is_dir() || !marker_path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(marker_path).ok()?;
     let marker = serde_json::from_str::<ManagedDesktopMirrorMarker>(&text).ok()?;
     (marker.source == MANAGED_SOURCE_GROK_CLI).then_some(marker)
 }
@@ -601,7 +605,11 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
 
     let local_root = plugins_root.join("local");
     let dest = local_root.join(plugin_id);
-    if dest.symlink_metadata().is_ok() && read_managed_marker(&dest).is_none() {
+    let manual = || {
+        dest.symlink_metadata().is_ok()
+            && read_managed_marker(&dest).is_none_or(|marker| marker.plugin_id != plugin_id)
+    };
+    if manual() {
         log::warn!(
             "Skipping Desktop plugin mirror for '{plugin_id}': {} already exists as a manual plugin",
             dest.display()
@@ -634,10 +642,11 @@ pub(super) fn mirror_cli_plugin_to_desktop_in(
         )
     })?;
 
-    if dest.symlink_metadata().is_ok() {
-        let _ = remove_desktop_local_in(plugins_root, plugin_id)?;
+    // A manual plugin may have appeared while the CLI tree was being copied.
+    if manual() {
+        return Ok(false);
     }
-    std::fs::rename(&stage, &dest).map_err(|err| {
+    copy_staging::replace(staging, &dest).map_err(|err| {
         format!(
             "Failed to place desktop plugin mirror {} -> {}: {err}",
             stage.display(),
@@ -1217,6 +1226,28 @@ mod tests {
         assert!(unowned_non_empty.join("notes.txt").is_file());
         assert!(active.is_dir());
         assert!(other.is_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_managed_marker_does_not_make_a_manual_plugin_replaceable() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("cli");
+        let manual = root.path().join("local/demo");
+        std::fs::create_dir_all(&manual).unwrap();
+        std::fs::create_dir(&cli).unwrap();
+        std::fs::write(manual.join("notes"), "manual").unwrap();
+        mirror_cli_plugin_to_desktop_in(root.path(), "other", &cli, None).unwrap();
+        std::os::unix::fs::symlink(
+            root.path().join("local/other").join(MANAGED_MARKER_FILE),
+            manual.join(MANAGED_MARKER_FILE),
+        )
+        .unwrap();
+        reconcile_desktop_mirrors_in(root.path(), &[], None, None);
+        assert_eq!(
+            std::fs::read_to_string(manual.join("notes")).unwrap(),
+            "manual"
+        );
     }
 
     #[test]

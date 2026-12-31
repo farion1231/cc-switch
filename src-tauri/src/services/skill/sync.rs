@@ -457,8 +457,7 @@ impl SkillService {
             return Err(anyhow!("Skill 不存在于 SSOT: {directory}"));
         }
 
-        let manifest = source.join("SKILL.md");
-        if !manifest.is_file() {
+        if !Self::has_local_skill_manifest(source) {
             return Err(anyhow!(
                 "Skill 源目录缺少 SKILL.md，拒绝同步以避免覆盖目标目录: {}",
                 source.display()

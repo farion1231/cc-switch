@@ -2,12 +2,29 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum LinkMode {
+    /// 本地备份和回滚按原样保存链接，恢复到原路径时不依赖目标仍存在。
+    Verbatim,
+    /// 在另一目录中使用副本时，把树内链接改为指向副本的相对链接。
+    Rebase,
+}
+
 impl SkillService {
     /// 归档声明的合法链接在解压时已物化，扫描磁盘时只认普通文件。
     pub(super) fn has_skill_manifest(dir: &Path) -> bool {
         dir.join("SKILL.md")
             .symlink_metadata()
             .is_ok_and(|m| m.is_file())
+    }
+
+    /// 本地 Skill 可以用树内文件作为 SKILL.md 的别名。树外链接只复制链接本身，不读取其内容。
+    pub(super) fn has_local_skill_manifest(dir: &Path) -> bool {
+        Self::has_skill_manifest(dir)
+            || matches!(
+                (dir.canonicalize(), dir.join("SKILL.md").canonicalize()),
+                (Ok(root), Ok(target)) if target.starts_with(&root) && target.is_file()
+            )
     }
 
     /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
@@ -226,7 +243,12 @@ impl SkillService {
         if let Some(fixture) = &self.repo_fixture {
             let temp_dir = tempfile::tempdir()?;
             let canonical_root = fs::canonicalize(fixture)?;
-            Self::copy_dir_contents(&canonical_root, &canonical_root, temp_dir.path())?;
+            Self::copy_dir_contents(
+                &canonical_root,
+                &canonical_root,
+                temp_dir.path(),
+                LinkMode::Rebase,
+            )?;
             return Ok((temp_dir, repo.branch.clone()));
         }
 
@@ -785,9 +807,7 @@ impl SkillService {
         Ok(())
     }
 
-    /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。
-    /// 仅用于解压期间物化 symlink——常规的目录复制（安装、备份、迁移）不该受
-    /// 归档预算约束，所以两个函数刻意不合并。
+    /// 仅用于解压期间物化归档内的链接。只复制普通文件和真实目录，并计入归档总预算。
     pub(super) fn copy_dir_within_budget(
         src: &Path,
         dest: &Path,
@@ -821,8 +841,7 @@ impl SkillService {
         Self::write_file_within_budget(&mut reader, dest, total_bytes)
     }
 
-    /// 允许用户选中的 Skill 根目录本身是链接（从应用导入），但不展开内容里的链接。
-    /// 迁移和备份后可能删除源目录，不能静默跳过条目并把残缺副本当作成功。
+    /// 归档解压不应在磁盘上生成真实链接。
     fn copy_entry_type(entry: &fs::DirEntry) -> Result<fs::FileType> {
         let kind = entry.file_type()?;
         if !kind.is_dir() && !kind.is_file() {
@@ -834,12 +853,16 @@ impl SkillService {
         Ok(kind)
     }
 
-    /// 仅写入本次新建的目录。失败后清掉半成品，避免下次导入把它当成已安装的 Skill。
-    ///
-    /// 允许源目录本身是符号链接（从应用导入），以及目录内部指向同一 Skill 树内且不成环的
-    /// 符号链接（复制时规范化为指向目标树内部的相对链接，避免写副本时误改 SSOT）。
-    /// 指向 Skill 树外、悬空或形成环路的符号链接一律拒绝。
     pub(super) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+        Self::copy_dir(src, dest, LinkMode::Rebase)
+    }
+
+    pub(crate) fn copy_dir_snapshot(src: &Path, dest: &Path) -> Result<()> {
+        Self::copy_dir(src, dest, LinkMode::Verbatim)
+    }
+
+    /// 允许用户选中的根目录本身是链接。只写入本次新建的目录，并清理失败的半成品。
+    fn copy_dir(src: &Path, dest: &Path, links: LinkMode) -> Result<()> {
         let canonical_root = fs::canonicalize(src)?;
         if !canonical_root.is_dir() {
             return Err(anyhow!("Skill 源路径不是目录: {}", src.display()));
@@ -852,7 +875,7 @@ impl SkillService {
         {
             Err(anyhow!("Skill 复制源和目标目录重叠: {}", dest.display()))
         } else {
-            Self::copy_dir_contents(&canonical_root, &canonical_root, dest)
+            Self::copy_dir_contents(&canonical_root, &canonical_root, dest, links)
         };
         if result.is_err() {
             if let Err(error) = fs::remove_dir_all(dest) {
@@ -862,7 +885,12 @@ impl SkillService {
         result
     }
 
-    fn copy_dir_contents(canonical_root: &Path, src: &Path, dest: &Path) -> Result<()> {
+    fn copy_dir_contents(
+        canonical_root: &Path,
+        src: &Path,
+        dest: &Path,
+        links: LinkMode,
+    ) -> Result<()> {
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let path = entry.path();
@@ -871,11 +899,16 @@ impl SkillService {
 
             if kind.is_dir() {
                 fs::create_dir(&dest_path)?;
-                Self::copy_dir_contents(canonical_root, &path, &dest_path)?;
+                Self::copy_dir_contents(canonical_root, &path, &dest_path, links)?;
             } else if kind.is_file() {
                 fs::copy(&path, &dest_path)?;
             } else if kind.is_symlink() {
-                Self::copy_in_tree_symlink(canonical_root, &path, &dest_path)?;
+                let raw_target = fs::read_link(&path)?;
+                let target = match links {
+                    LinkMode::Verbatim => raw_target,
+                    LinkMode::Rebase => Self::copy_link_target(canonical_root, &path, raw_target)?,
+                };
+                Self::write_copied_link(&path, &target, &dest_path)?;
             } else {
                 return Err(anyhow!(
                     "无法复制 Skill 中的符号链接或特殊文件: {}",
@@ -887,25 +920,27 @@ impl SkillService {
         Ok(())
     }
 
-    /// 校验并复制指向 Skill 自身目录树内部的符号链接。
-    ///
-    /// 拒绝：
-    /// - 目标跳出 `canonical_root`（包含先 `..` 跳出再绕回的相对路径）；
-    /// - 悬空或循环解析失败的链接；
-    /// - 指向自身或祖先目录的循环链接。
-    fn copy_in_tree_symlink(canonical_root: &Path, path: &Path, dest_path: &Path) -> Result<()> {
-        let raw_target = fs::read_link(path)?;
+    /// .venv/bin/python 等树外链接和悬空链接只保留原始目标，不展开、也不读取目标文件。
+    /// 树内链接改为相对路径，避免副本写回原目录。拒绝循环和跳出树后又绕回的相对链接。
+    fn copy_link_target(
+        canonical_root: &Path,
+        path: &Path,
+        raw_target: PathBuf,
+    ) -> Result<PathBuf> {
+        let resolved = match fs::canonicalize(path) {
+            Ok(target) if target.starts_with(canonical_root) => target,
+            Ok(_) => return Ok(raw_target),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(raw_target),
+            Err(err) => {
+                return Err(err).with_context(|| format!("无法解析 Skill 链接: {}", path.display()))
+            }
+        };
         let parent = path
             .parent()
             .ok_or_else(|| anyhow!("符号链接缺少父目录: {}", path.display()))?;
-        let canonical_parent = fs::canonicalize(parent)?;
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| anyhow!("符号链接缺少文件名: {}", path.display()))?;
-        let canonical_link = canonical_parent.join(file_name);
 
         if raw_target.is_relative()
-            && !Self::lexical_target_stays_within(canonical_root, &canonical_parent, &raw_target)
+            && !Self::lexical_target_stays_within(canonical_root, parent, &raw_target)
         {
             return Err(anyhow!(
                 "无法复制 Skill 中的符号链接或特殊文件: {}",
@@ -913,15 +948,7 @@ impl SkillService {
             ));
         }
 
-        let resolved = fs::canonicalize(path)
-            .map_err(|_| anyhow!("无法复制 Skill 中的符号链接或特殊文件: {}", path.display()))?;
-        if !resolved.starts_with(canonical_root) {
-            return Err(anyhow!(
-                "无法复制 Skill 中的符号链接或特殊文件: {}",
-                path.display()
-            ));
-        }
-        if canonical_link.starts_with(&resolved) {
+        if path.starts_with(&resolved) {
             return Err(anyhow!(
                 "无法复制 Skill 中的循环符号链接: {}",
                 path.display()
@@ -936,34 +963,29 @@ impl SkillService {
             ));
         }
 
-        let relative_target =
-            Self::relative_path_within(canonical_root, &canonical_parent, &resolved)?;
+        Self::relative_path_within(canonical_root, parent, &resolved)
+    }
 
+    fn write_copied_link(path: &Path, target: &Path, dest_path: &Path) -> Result<()> {
         #[cfg(unix)]
-        {
-            let _ = target_meta;
-            std::os::unix::fs::symlink(&relative_target, dest_path)?;
-            Ok(())
-        }
+        let result = std::os::unix::fs::symlink(target, dest_path);
         #[cfg(windows)]
-        {
-            let result = if target_meta.is_dir() {
-                std::os::windows::fs::symlink_dir(&relative_target, dest_path)
+        let result = {
+            use std::os::windows::fs::FileTypeExt;
+            if fs::symlink_metadata(path)?.file_type().is_symlink_dir() {
+                // 没有符号链接权限时，绝对路径可沿用目录联接回退。
+                // 相对路径不能转成指向当前工作目录或暂存目录的绝对联接。
+                if target.is_absolute() {
+                    return Self::create_symlink(target, dest_path);
+                }
+                std::os::windows::fs::symlink_dir(target, dest_path)
             } else {
-                std::os::windows::fs::symlink_file(&relative_target, dest_path)
-            };
-            result.with_context(|| {
-                format!("无法复制 Skill 中的符号链接或特殊文件: {}", path.display())
-            })
-        }
+                std::os::windows::fs::symlink_file(target, dest_path)
+            }
+        };
         #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (relative_target, dest_path, target_meta);
-            Err(anyhow!(
-                "无法复制 Skill 中的符号链接或特殊文件: {}",
-                path.display()
-            ))
-        }
+        let result = Err::<(), _>(std::io::Error::other("Symbolic links are unsupported"));
+        result.with_context(|| format!("无法复制 Skill 链接: {}", path.display()))
     }
 
     fn lexical_target_stays_within(
