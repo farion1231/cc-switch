@@ -1364,7 +1364,7 @@ fn build_responses_thinking_config(body: &Value, model: &str) -> Option<Value> {
                 "none" | "off" | "disabled" | "minimal" if minimal => "minimal",
                 "none" | "off" | "disabled" | "minimal" | "low" => "low",
                 "medium" if medium => "medium",
-                "xhigh" if xhigh => "xhigh",
+                "xhigh" | "max" | "ultra" if xhigh => "xhigh",
                 "medium" | "high" | "xhigh" | "max" | "ultra" => "high",
                 _ => return None,
             };
@@ -1672,10 +1672,12 @@ mod tests {
             ("gemini-4-neon", "medium", "MEDIUM"),
             ("gemini-4-neon", "high", "HIGH"),
             ("gemini-4-hydrogen", "high", "HIGH"),
-            ("gemini-4-neon", "max", "HIGH"),
-            ("gemini-4-hydrogen", "ultra", "HIGH"),
+            ("gemini-4-neon", "max", "XHIGH"),
+            ("gemini-4-hydrogen", "ultra", "XHIGH"),
             ("gemini-4-carbon", "xhigh", "high"),
+            ("gemini-4-carbon", "max", "high"),
             ("gemini-3-pro", "xhigh", "high"),
+            ("gemini-3-pro", "ultra", "high"),
         ] {
             let body = json!({ "reasoning": { "effort": effort } });
             let config = build_responses_generation_config(&body, model).unwrap();
