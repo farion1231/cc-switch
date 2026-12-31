@@ -71,10 +71,11 @@ fn sync_agy_usage_from_files_with_cursors(
     if files.is_empty() {
         return Ok(result);
     }
-    let opaque_sessions: HashSet<String> = if cursors.values().any(|c| {
-        c.parser_state
-            .as_deref()
-            .is_some_and(|s| s.starts_with("v7:"))
+    let opaque_sessions: HashSet<String> = if cursors.iter().any(|(key, c)| {
+        key.starts_with("agy:")
+            && c.parser_state
+                .as_deref()
+                .is_some_and(|s| s.starts_with("v7:"))
     }) {
         let conn = lock_conn!(db.conn);
         let mut stmt = conn.prepare(
@@ -96,6 +97,7 @@ fn sync_agy_usage_from_files_with_cursors(
     } else {
         HashSet::new()
     };
+    let mut v7_cursor_upgrades: Vec<(String, i64, i64, String, String)> = Vec::new();
     for (session_id, path) in files {
         result.files_scanned += 1;
         let cursor_key = format!("agy:{}", path.to_string_lossy());
@@ -112,21 +114,32 @@ fn sync_agy_usage_from_files_with_cursors(
         let modified = metadata_modified_nanos(&metadata);
         let size = metadata.len() as i64;
         // Revisit unchanged v7 transcripts only when they still hold opaque model slugs
-        // (`cv-*` / `MODEL_PLACEHOLDER_M*`), so ordinary sessions keep their v7 cursor and
-        // historical costs do not get recalculated under newer pricing tables on upgrade.
+        // (`cv-*` / `MODEL_PLACEHOLDER_M*`). Ordinary unchanged v7 sessions advance their
+        // cursor in-place to v8 without re-importing rows so historical costs stay intact
+        // and subsequent steady-state syncs skip the v7 table scan.
         let native_state = native_models::native_state_fingerprint(&path);
         let parser_state = format!("v8:{native_state}");
-        if cursor.is_some_and(|c| {
-            c.last_modified == modified
-                && c.last_byte_offset == Some(size)
-                && (c.parser_state.as_deref() == Some(parser_state.as_str())
-                    || (c
-                        .parser_state
-                        .as_deref()
-                        .and_then(|s| s.strip_prefix("v7:"))
-                        == Some(native_state.as_str())
-                        && !opaque_sessions.contains(&session_id)))
+        let unchanged_cursor =
+            cursor.filter(|c| c.last_modified == modified && c.last_byte_offset == Some(size));
+        if unchanged_cursor
+            .is_some_and(|c| c.parser_state.as_deref() == Some(parser_state.as_str()))
+        {
+            continue;
+        }
+        if unchanged_cursor.is_some_and(|c| {
+            c.parser_state
+                .as_deref()
+                .and_then(|s| s.strip_prefix("v7:"))
+                == Some(native_state.as_str())
+                && !opaque_sessions.contains(&session_id)
         }) {
+            v7_cursor_upgrades.push((
+                cursor_key,
+                modified,
+                size,
+                format!("v7:{native_state}"),
+                parser_state,
+            ));
             continue;
         }
         let transcript = (path.extension().is_none_or(|ext| ext != "db")).then_some(path.as_path());
@@ -183,6 +196,21 @@ fn sync_agy_usage_from_files_with_cursors(
             }
             Err(e) => result.errors.push(format!("Antigravity {session_id}: {e}")),
         }
+    }
+    if !v7_cursor_upgrades.is_empty() {
+        let mut conn = lock_conn!(db.conn);
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE session_log_sync
+                 SET parser_state=?2, last_synced_at=unixepoch()
+                 WHERE file_path=?1 AND last_modified=?3 AND last_byte_offset=?4 AND parser_state=?5",
+            )?;
+            for (key, modified, size, old_state, new_state) in &v7_cursor_upgrades {
+                stmt.execute(params![key, new_state, modified, size, old_state])?;
+            }
+        }
+        tx.commit()?;
     }
     Ok(result)
 }
@@ -272,11 +300,20 @@ fn is_model_placeholder(model: &str) -> bool {
     !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Reasoning effort encoded on an opaque `cv-<20hex>[-<effort>]` custom-model slug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CvCustomEffort {
+    /// Slug carries no effort suffix (`cv-<20hex>`): do not overwrite stored effort.
+    Unspecified,
+    /// Slug carries an explicit `-none` suffix: clear any previously stored effort.
+    None,
+    /// Slug carries an explicit reasoning level (`minimal`..=`max`).
+    Level(&'static str),
+}
+
 /// Opaque synthetic custom-model slug (`cv-<20 hex chars>`, optionally suffixed with `-<effort>`)
 /// injected into Antigravity's model catalog by external custom-model bridges.
-/// Returns `Some(effort)` when matched, with `effort` normalized to a lowercase reasoning level
-/// when the slug carries a non-`none` effort suffix.
-fn parse_cv_custom_slug(model: &str) -> Option<Option<&'static str>> {
+fn parse_cv_custom_slug(model: &str) -> Option<CvCustomEffort> {
     let trimmed = model.trim();
     let rest = trimmed
         .strip_prefix("cv-")
@@ -287,17 +324,17 @@ fn parse_cv_custom_slug(model: &str) -> Option<Option<&'static str>> {
     }
     let suffix = rest.get(20..)?;
     if suffix.is_empty() {
-        return Some(None);
+        return Some(CvCustomEffort::Unspecified);
     }
     let level = suffix.strip_prefix('-')?;
     match level.to_ascii_lowercase().as_str() {
-        "none" => Some(None),
-        "minimal" => Some(Some("minimal")),
-        "low" => Some(Some("low")),
-        "medium" => Some(Some("medium")),
-        "high" => Some(Some("high")),
-        "xhigh" => Some(Some("xhigh")),
-        "max" => Some(Some("max")),
+        "none" => Some(CvCustomEffort::None),
+        "minimal" => Some(CvCustomEffort::Level("minimal")),
+        "low" => Some(CvCustomEffort::Level("low")),
+        "medium" => Some(CvCustomEffort::Level("medium")),
+        "high" => Some(CvCustomEffort::Level("high")),
+        "xhigh" => Some(CvCustomEffort::Level("xhigh")),
+        "max" => Some(CvCustomEffort::Level("max")),
         _ => None,
     }
 }
@@ -308,6 +345,44 @@ fn is_opaque_custom_model(model: &str) -> bool {
 
 fn is_opaque_model_slug(model: &str) -> bool {
     is_model_placeholder(model) || is_opaque_custom_model(model)
+}
+
+/// Stable provenance tag for an opaque transcript model slug (`cv-<20hex>` ignoring
+/// effort suffix, or lowercased `MODEL_PLACEHOLDER_M<digits>`).
+fn opaque_source_key(model: &str) -> Option<String> {
+    let trimmed = model.trim();
+    if is_opaque_custom_model(trimmed) {
+        return trimmed.get(..23).map(str::to_ascii_lowercase);
+    }
+    if is_model_placeholder(trimmed) {
+        return Some(trimmed.to_ascii_lowercase());
+    }
+    None
+}
+
+fn is_known_tier_suffix(suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "-minimal" | "-low" | "-medium" | "-high" | "-xhigh" | "-max" | "-orchestrator"
+    )
+}
+
+/// Returns true when a field-21 display/model label (`disp`) matches the field-19 response model
+/// (`resp`, ignoring an optional `-tiered` suffix) either identically or with a known reasoning
+/// tier suffix. Prevents sibling models sharing a prefix (e.g. `gemini-3.5-flash` vs
+/// `Gemini 3.5 Flash Lite`) from overriding field 19 while keeping tiered display IDs when
+/// field 19 carries `-tiered` (e.g. `gemini-4-hydrogen-tiered` vs `Gemini 4 Hydrogen (High)`).
+fn placeholder_display_matches_response(disp: &str, resp: &str) -> bool {
+    let disp_id = model_id_of(disp.trim()).to_ascii_lowercase();
+    let resp_id = model_id_of(resp.trim()).to_ascii_lowercase();
+    let base = resp_id.strip_suffix("-tiered").unwrap_or(&resp_id);
+    let matches_prefix = |prefix: &str| {
+        disp_id == prefix
+            || disp_id
+                .strip_prefix(prefix)
+                .is_some_and(is_known_tier_suffix)
+    };
+    matches_prefix(&resp_id) || matches_prefix(base)
 }
 
 fn concrete_native_model(candidate: Option<&str>) -> Option<&str> {
@@ -566,7 +641,14 @@ fn import_records_with_cursor(
             native_display.filter(|model| !is_unresolved_worker_target(model));
         let worker_without_native =
             is_orchestrator_worker(&raw_display) && native_worker_model.is_none();
-        let reasoning_effort = parse_cv_custom_slug(&raw_display).flatten();
+        let desired_semantic_id = opaque_source_key(&raw_display)
+            .map(|key| format!("{id}|opaque:{key}"))
+            .unwrap_or_else(|| id.clone());
+        let (reasoning_effort, clear_reasoning_effort) = match parse_cv_custom_slug(&raw_display) {
+            Some(CvCustomEffort::Level(level)) => (Some(level), false),
+            Some(CvCustomEffort::None) => (None, true),
+            Some(CvCustomEffort::Unspecified) | None => (None, false),
+        };
         let (actual, display) = if is_opaque_custom_model(&raw_display) {
             // External custom-model bridge (`cv-<20hex>-<effort>`): field 19 carries the real
             // upstream model ID (`deepseek-flash`), while field 21 carries the user-facing label
@@ -580,21 +662,19 @@ fn import_records_with_cursor(
                 .unwrap_or(&raw_display);
             (resolved_model.to_string(), resolved_display.to_string())
         } else if is_model_placeholder(&raw_display) {
-            // Native enum placeholder (`MODEL_PLACEHOLDER_M<digits>`): keep field 21 when it is a
-            // tiered form of field 19 (e.g. `Gemini 4 Hydrogen (High)` for `gemini-4-hydrogen`);
-            // otherwise prefer field 19 so non-matching display labels still price accurately.
+            // Native enum placeholder (`MODEL_PLACEHOLDER_M<digits>`): keep field 21 only when it
+            // matches field 19 (ignoring an optional `-tiered` suffix) identically or with a known
+            // tier suffix (e.g. `Gemini 4 Hydrogen (High)` for `gemini-4-hydrogen[-tiered]`);
+            // otherwise prefer field 19 so sibling models (`flash` vs `flash-lite`) or non-matching
+            // display labels still price accurately.
             let resp = concrete_native_model(native_response);
             let disp = concrete_native_model(native_display);
             let resolved_model = match (resp, disp) {
-                (Some(resp), Some(disp))
-                    if !model_id_of(disp)
-                        .to_ascii_lowercase()
-                        .starts_with(&resp.to_ascii_lowercase()) =>
-                {
-                    resp
+                (Some(resp), Some(disp)) if placeholder_display_matches_response(disp, resp) => {
+                    disp
                 }
-                (_, Some(disp)) => disp,
-                (Some(resp), None) => resp,
+                (Some(resp), _) => resp,
+                (None, Some(disp)) => disp,
                 (None, None) => &raw_display,
             };
             let resolved_display = disp.or(resp).unwrap_or(&raw_display);
@@ -635,21 +715,30 @@ fn import_records_with_cursor(
         {
             let previous = tx
                 .prepare_cached(
-                    "SELECT model, COALESCE(request_model, model) FROM proxy_request_logs
-                  WHERE request_id=?1 AND model!='unknown' AND data_source='agy_session'",
+                    "SELECT l.model, COALESCE(l.request_model, l.model), d.semantic_id
+                  FROM proxy_request_logs l
+                  LEFT JOIN session_usage_dedup d
+                    ON d.data_source='agy_session' AND d.request_id=l.request_id
+                  WHERE l.request_id=?1 AND l.model!='unknown' AND l.data_source='agy_session'",
                 )?
                 .query_row([&id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
                 })
                 .optional()?;
             match previous {
-                Some((old_model, old_display)) if model == "unknown" => (old_model, old_display),
-                Some((old_model, old_display))
-                    if is_opaque_model_slug(&model) && !is_opaque_model_slug(&old_model) =>
+                Some((old_model, old_display, _)) if model == "unknown" => (old_model, old_display),
+                Some((old_model, old_display, old_semantic_id))
+                    if is_opaque_model_slug(&model)
+                        && !is_opaque_model_slug(&old_model)
+                        && old_semantic_id.as_deref() == Some(desired_semantic_id.as_str()) =>
                 {
                     (old_model, old_display)
                 }
-                Some((old_model, old_display))
+                Some((old_model, old_display, _))
                     if worker_without_native
                         && ((is_orchestrator_worker(&old_display)
                             && !is_unresolved_worker_target(&old_model))
@@ -658,7 +747,7 @@ fn import_records_with_cursor(
                 {
                     (old_model, display)
                 }
-                Some((old_model, old_display))
+                Some((old_model, old_display, _))
                     if !worker_without_native
                         && !is_opaque_model_slug(&model)
                         && !is_orchestrator(&old_model)
@@ -687,10 +776,23 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms),reasoning_effort=COALESCE(?15,reasoning_effort) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14) OR (?15 IS NOT NULL AND reasoning_effort IS NOT ?15)) AND data_source='agy_session'")?
-                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms,reasoning_effort])?;
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms),reasoning_effort=CASE WHEN ?16!=0 THEN NULL ELSE COALESCE(?15,reasoning_effort) END WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14) OR (?16!=0 AND reasoning_effort IS NOT NULL) OR (?15 IS NOT NULL AND reasoning_effort IS NOT ?15)) AND data_source='agy_session'")?
+                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms,reasoning_effort,clear_reasoning_effort])?;
             if changed > 0 {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1 AND semantic_id!=?2",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
                 Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
+            } else if desired_semantic_id != id {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1 AND semantic_id!=?2
+                       AND EXISTS(SELECT 1 FROM proxy_request_logs
+                                  WHERE request_id=?1 AND data_source='agy_session')",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
             }
             imported += changed as u32;
             skipped += u32::from(changed == 0);
@@ -720,6 +822,13 @@ fn import_records_with_cursor(
           AND input_tokens=0 AND output_tokens=0 AND cache_read_tokens=0 AND cache_creation_tokens=0")?
         .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id, reasoning_effort])?;
         if inserted > 0 {
+            if desired_semantic_id != id {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
+            }
             Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
         }
         imported += inserted as u32;
@@ -2099,17 +2208,20 @@ mod tests {
     fn opaque_slug_and_placeholder_predicates_avoid_false_positives() {
         assert_eq!(
             parse_cv_custom_slug("cv-f0636ce024011f5a9165-max"),
-            Some(Some("max"))
+            Some(CvCustomEffort::Level("max"))
         );
         assert_eq!(
             parse_cv_custom_slug("cv-f0636ce024011f5a9165-high"),
-            Some(Some("high"))
+            Some(CvCustomEffort::Level("high"))
         );
         assert_eq!(
             parse_cv_custom_slug("cv-F0636CE024011F5A9165-none"),
-            Some(None)
+            Some(CvCustomEffort::None)
         );
-        assert_eq!(parse_cv_custom_slug("cv-f0636ce024011f5a9165"), Some(None));
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165"),
+            Some(CvCustomEffort::Unspecified)
+        );
         assert_eq!(parse_cv_custom_slug("cv-vision-v1"), None);
         assert_eq!(
             parse_cv_custom_slug("cv-f0636ce024011f5a9165-unknown"),
@@ -2122,6 +2234,45 @@ mod tests {
         assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M"));
         assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M525X"));
         assert!(!is_model_placeholder("gemini-4-hydrogen-high"));
+
+        assert_eq!(
+            opaque_source_key("cv-F0636CE024011F5A9165-max").as_deref(),
+            Some("cv-f0636ce024011f5a9165")
+        );
+        assert_eq!(
+            opaque_source_key("MODEL_PLACEHOLDER_M525").as_deref(),
+            Some("model_placeholder_m525")
+        );
+        assert_eq!(opaque_source_key("gemini-4-hydrogen-high"), None);
+
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (High)",
+            "gemini-4-hydrogen"
+        ));
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (High)",
+            "gemini-4-hydrogen-tiered"
+        ));
+        assert!(placeholder_display_matches_response(
+            "gemini-4-hydrogen-tiered-high",
+            "gemini-4-hydrogen-tiered"
+        ));
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (Orchestrator)",
+            "gemini-4-hydrogen"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini 3.5 Flash Lite",
+            "gemini-3.5-flash"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini 3.5 Flash Lite (High)",
+            "gemini-3.5-flash"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini Neon (High)",
+            "gemini-4-neon"
+        ));
     }
 
     #[test]
@@ -2281,7 +2432,12 @@ mod tests {
             .join("brain/placeholder/.system_generated/logs/transcript_full.jsonl");
         let native = native_models::write_test_database(
             &dir.path().join("conversations/placeholder.db"),
-            &[(1, 0, "gemini-4-hydrogen"), (2, 1, "gemini-4-neon")],
+            &[
+                (1, 0, "gemini-4-hydrogen"),
+                (2, 1, "gemini-4-neon"),
+                (3, 2, "gemini-4-hydrogen-tiered"),
+                (4, 3, "gemini-3.5-flash"),
+            ],
         );
         native_models::set_test_generation(
             &native,
@@ -2294,6 +2450,18 @@ mod tests {
             1,
             "gemini-4-neon",
             &native_models::test_model_id("Gemini Neon (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            2,
+            "gemini-4-hydrogen-tiered",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            3,
+            "gemini-3.5-flash",
+            &native_models::test_model_id("Gemini 3.5 Flash Lite"),
         );
         let rows = vec![
             json!({
@@ -2312,11 +2480,27 @@ mod tests {
                 "input_tokens": 1_000_000,
                 "output_tokens": 0
             }),
+            json!({
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M526",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+            json!({
+                "step_index": 4,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M527",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
         ];
         let db = Database::memory().unwrap();
         assert_eq!(
             import_records(&db, "placeholder", &rows, Some(&source)).unwrap(),
-            (2, 0)
+            (4, 0)
         );
         let conn = db.conn.lock().unwrap();
         let get = |step: u64| -> (String, String, String) {
@@ -2342,6 +2526,18 @@ mod tests {
             c2.parse::<rust_decimal::Decimal>().unwrap(),
             "3".parse::<rust_decimal::Decimal>().unwrap()
         );
+        // `-tiered` on field 19 still keeps the tier suffix from field 21.
+        let (m3, r3, c3) = get(3);
+        assert_eq!(m3, "gemini-4-hydrogen-high");
+        assert_eq!(r3, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            c3.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        // Sibling model sharing a prefix (`Gemini 3.5 Flash Lite`) must not override `gemini-3.5-flash`.
+        let (m4, r4, _) = get(4);
+        assert_eq!(m4, "gemini-3.5-flash");
+        assert_eq!(r4, "Gemini 3.5 Flash Lite");
     }
 
     #[test]
@@ -2475,7 +2671,9 @@ mod tests {
             .unwrap();
         }
 
-        // 3. Upgrade sync skips the ordinary v7 session (keeping 0.75) and heals only the opaque one.
+        // 3. Upgrade sync skips the ordinary v7 session (keeping 0.75), advances its cursor to
+        //    v8 in-place so future steady-state syncs skip the v7 table scan, and heals only the
+        //    opaque session.
         let upgraded = sync_agy_usage_from_files(&db, files()).unwrap();
         assert_eq!(
             (upgraded.files_scanned, upgraded.imported, upgraded.skipped),
@@ -2494,6 +2692,28 @@ mod tests {
             pc.parse::<rust_decimal::Decimal>().unwrap(),
             "1.5".parse::<rust_decimal::Decimal>().unwrap()
         );
+        let remaining_v7: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM session_log_sync WHERE parser_state LIKE 'v7:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_v7, 0);
+        let v8_count: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM session_log_sync WHERE parser_state LIKE 'v8:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v8_count, 2);
 
         // 4. Steady-state sync skips both sessions without altering historical costs.
         let steady = sync_agy_usage_from_files(&db, files()).unwrap();
@@ -2505,5 +2725,140 @@ mod tests {
                 .unwrap(),
             "0.75".parse::<rust_decimal::Decimal>().unwrap()
         );
+    }
+
+    #[test]
+    fn rewind_clears_cv_none_effort_and_rejects_stale_normal_model_for_opaque_slugs() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&convs).unwrap();
+        let source = dir
+            .path()
+            .join("brain/rewind/.system_generated/logs/transcript_full.jsonl");
+        let native = native_models::write_test_database(
+            &convs.join("rewind.db"),
+            &[(1, 0, "deepseek-flash"), (4, 1, "gemini-4-hydrogen")],
+        );
+        native_models::set_test_generation(
+            &native,
+            0,
+            "deepseek-flash",
+            &native_models::test_model_id("DeepSeek-V4.1-Flash 1214 (Max)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            1,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+
+        let db = Database::memory().unwrap();
+        let query = |step: u64| -> (String, String, Option<String>, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [format!("agy:rewind:{step}")],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Seed: step 1 = cv-*-max, step 2 & 3 = direct normal models, step 4 = placeholder.
+        let initial_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-max","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini 4 Hydrogen (XHigh)","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini 4 Hydrogen (XHigh)","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &initial_rows, Some(&source)).unwrap(),
+            (4, 0)
+        );
+        assert_eq!(query(1).2.as_deref(), Some("max"));
+        assert_eq!(query(2).0, "gemini-4-hydrogen-xhigh");
+        assert_eq!(query(3).0, "gemini-4-hydrogen-xhigh");
+        assert_eq!(query(4).0, "gemini-4-hydrogen-high");
+
+        // 2. Rewriting step 1 from `cv-<hex>-max` to `cv-<hex>` (no suffix) keeps `"max"`,
+        //    whereas rewriting to explicit `cv-<hex>-none` clears `reasoning_effort` to NULL.
+        let unspecified_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &unspecified_rows, Some(&source)).unwrap(),
+            (0, 1)
+        );
+        assert_eq!(query(1).2.as_deref(), Some("max"));
+
+        native_models::set_test_generation(
+            &native,
+            0,
+            "deepseek-flash",
+            &native_models::test_model_id("DeepSeek-V4.1-Flash 1214 (None)"),
+        );
+        let none_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-none","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &none_rows, Some(&source)).unwrap(),
+            (1, 0)
+        );
+        let (m1, r1, e1, _) = query(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (None)");
+        assert_eq!(e1, None);
+        // Re-running explicit `-none` once already NULL is idempotent.
+        assert_eq!(
+            import_records(&db, "rewind", &none_rows, Some(&source)).unwrap(),
+            (0, 1)
+        );
+
+        // 3. Make native DB unreadable:
+        //    - Step 2 rewound from normal model -> cv-* must NOT inherit stale normal model.
+        //    - Step 3 rewound from normal model -> placeholder must NOT inherit stale normal model.
+        //    - Step 4 kept on the SAME placeholder (M525) DOES preserve its recovered model;
+        //      switching it to a DIFFERENT placeholder (M532) does NOT inherit M525's model.
+        native.execute_batch("DROP TABLE gen_metadata").unwrap();
+        let rewound_unreadable = vec![
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-high","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &rewound_unreadable, Some(&source)).unwrap(),
+            (2, 1)
+        );
+        let (m2, r2, e2, c2) = query(2);
+        assert_eq!(m2, "cv-f0636ce024011f5a9165-high");
+        assert_eq!(r2, "cv-f0636ce024011f5a9165-high");
+        assert_eq!(e2.as_deref(), Some("high"));
+        assert_eq!(c2, "0");
+
+        let (m3, r3, _, c3) = query(3);
+        assert_eq!(m3, "MODEL_PLACEHOLDER_M525");
+        assert_eq!(r3, "MODEL_PLACEHOLDER_M525");
+        assert_eq!(c3, "0");
+
+        let (m4, r4, _, _) = query(4);
+        assert_eq!(m4, "gemini-4-hydrogen-high");
+        assert_eq!(r4, "Gemini 4 Hydrogen (High)");
+
+        let switched_placeholder = vec![
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M532","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &switched_placeholder, Some(&source)).unwrap(),
+            (1, 0)
+        );
+        let (m4_new, r4_new, _, c4_new) = query(4);
+        assert_eq!(m4_new, "MODEL_PLACEHOLDER_M532");
+        assert_eq!(r4_new, "MODEL_PLACEHOLDER_M532");
+        assert_eq!(c4_new, "0");
     }
 }
