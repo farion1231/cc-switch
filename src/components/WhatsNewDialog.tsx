@@ -13,6 +13,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useNewLayoutNoticePending } from "@/components/shell/NewLayoutDialog";
+import { AnnualReportEntryButton } from "@/components/usage/annual-report/AnnualReportEntryButton";
+import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
+import { isFeatureEnabled } from "@/config/features";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
 import { isTourPending, tourReplacesWhatsNew } from "@/lib/onboardingTour";
@@ -28,6 +31,12 @@ import {
 
 /** 默认展开的版本数，更早的折叠起来，跳了很多版本也不会撑满弹窗 */
 const EXPANDED_VERSIONS = 3;
+
+/**
+ * 年度报告随这一版发布。升级后弹出的摘要里列到这一版时，顶部放一个直达入口；
+ * 之后的版本再升级就不出现了。限时功能，删年度报告时连同这里一起删。
+ */
+const ANNUAL_REPORT_VERSION = "4.0.67";
 
 interface WhatsNewDialogProps {
   open: boolean;
@@ -50,6 +59,13 @@ export function WhatsNewDialog({
   const { t, i18n } = useTranslation();
   const language = resolveWhatsNewLanguage(i18n.language);
   const [showAll, setShowAll] = useState(false);
+  const { data: settings } = useSettingsQuery();
+  const [annualReportOpen, setAnnualReportOpen] = useState(false);
+  // 只在升级后弹出的摘要里放；关于页的「近期更新」旁边本来就有入口
+  const annualReportEntry =
+    !!updatedTo &&
+    isFeatureEnabled(settings, "usage") &&
+    entries.some((entry) => entry.version === ANNUAL_REPORT_VERSION);
 
   const visible = showAll ? entries : entries.slice(0, EXPANDED_VERSIONS);
   const hiddenCount = entries.length - visible.length;
@@ -99,6 +115,15 @@ export function WhatsNewDialog({
         {/* flex-auto 而不是 flex-1：DialogContent 是 h-fit，WebKit（macOS / Linux）算高度时把
             flex-basis: 0% 的正文按 0 计，弹窗只剩标题和按钮那么高，日志被截成一行 */}
         <div className="min-h-0 flex-auto space-y-5 overflow-y-auto px-6 py-4">
+          {annualReportEntry && (
+            <AnnualReportEntryButton
+              className="w-full"
+              onClick={() => {
+                onClose();
+                setAnnualReportOpen(true);
+              }}
+            />
+          )}
           {visible.map((entry) => (
             <section key={entry.version}>
               <div className="flex items-center justify-between gap-3">
@@ -149,6 +174,10 @@ export function WhatsNewDialog({
           <Button onClick={onClose}>{t("whatsNew.confirm")}</Button>
         </DialogFooter>
       </DialogContent>
+      {/* 放在 DialogContent 外面：摘要关掉后年度报告还要留着 */}
+      {annualReportOpen && (
+        <AnnualReportModal open onOpenChange={setAnnualReportOpen} />
+      )}
     </Dialog>
   );
 }
