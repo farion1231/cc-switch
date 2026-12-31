@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,13 +35,18 @@ import { resolveDefaultYear } from "./annualReportModel";
 import { resolveAnnualScreens } from "./screens";
 import { PosterPanel } from "./screens/PosterPanel";
 import { useAnnualReportData, useAnnualReportYears } from "./useAnnualReport";
+import "./annualReport.css";
 
 /** 可用区不小于这个尺寸时用设计稿的字号和间距，否则用紧凑版 */
 const REGULAR_WIDTH = 1160;
 const REGULAR_HEIGHT = 700;
 
-const FOCUS_RING =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-app";
+/** 字色块上放底色字：主按钮 */
+const PRIMARY_BUTTON =
+  "flex h-12 items-center gap-2.5 whitespace-nowrap bg-[var(--ar-ink)] px-5 text-[16px] font-bold text-[color:var(--ar-paper)] underline-offset-4 hover:underline group-data-[density=compact]/report:h-10 group-data-[density=compact]/report:gap-2 group-data-[density=compact]/report:pl-4 group-data-[density=compact]/report:pr-3.5 group-data-[density=compact]/report:text-[15px]";
+/** 悬停时反色：描边按钮和关闭按钮 */
+const INVERT_ON_HOVER =
+  "hover:bg-[var(--ar-ink)] hover:text-[color:var(--ar-paper)]";
 
 function subscribeResize(onChange: () => void) {
   window.addEventListener("resize", onChange);
@@ -147,6 +151,8 @@ export function AnnualReportModal({
     }
   };
 
+  const screenKey = posterOpen ? "poster" : (screen?.id ?? "status");
+
   const yearPicker = years.length > 1 && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -156,15 +162,20 @@ export function AnnualReportModal({
             year: selectedYear,
           })}
           className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-control border border-border-strong pl-2.5 pr-1.5 text-[13px] font-medium tabular-nums text-fg-1 transition-colors hover:bg-subtle",
-            FOCUS_RING,
+            "inline-flex h-8 shrink-0 items-center gap-1 border-2 border-[var(--ar-ink)] pl-2.5 pr-1.5",
+            INVERT_ON_HOVER,
           )}
         >
           {selectedYear}
-          <ChevronDown aria-hidden="true" className="h-4 w-4 text-fg-3" />
+          <ChevronDown aria-hidden="true" className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+      {/* 菜单渲染在弹窗外面，配色变量要再给一份 */}
+      <DropdownMenuContent
+        align="start"
+        data-screen={screenKey}
+        className="annual-report max-h-72 overflow-y-auto rounded-none border-2 border-[var(--ar-ink)] bg-[var(--ar-paper)] text-[color:var(--ar-ink)] shadow-none"
+      >
         {years.map((year) => (
           <DropdownMenuItem
             key={year}
@@ -172,7 +183,7 @@ export function AnnualReportModal({
               setPickedYear(year);
               setScreenIndex(0);
             }}
-            className="gap-2 tabular-nums"
+            className="gap-2 rounded-none font-mono focus:bg-[var(--ar-ink)] focus:text-[color:var(--ar-paper)]"
           >
             <Check
               aria-hidden="true"
@@ -189,7 +200,7 @@ export function AnnualReportModal({
   if (isLoading) {
     body = (
       <StatusView>
-        <div role="status" className="flex items-center gap-3 text-fg-2">
+        <div role="status" className="flex items-center gap-3">
           <Loader2
             aria-hidden="true"
             className="h-5 w-5 motion-safe:animate-spin"
@@ -205,9 +216,13 @@ export function AnnualReportModal({
           {extractErrorMessage(error) ||
             t("usage.annualReport.shell.errorUnknown")}
         </p>
-        <Button className="mt-2" onClick={() => void refetch()}>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className={cn(PRIMARY_BUTTON, "mt-2")}
+        >
           {t("usage.annualReport.shell.retry")}
-        </Button>
+        </button>
       </StatusView>
     );
   } else if (!report || !screen) {
@@ -231,7 +246,6 @@ export function AnnualReportModal({
   } else {
     const previous = screens[screenIndex - 1];
     const next = screens[screenIndex + 1];
-    const isCover = screenIndex === 0;
     body = (
       <>
         <screen.Component report={report} headingId={headingId} />
@@ -244,8 +258,8 @@ export function AnnualReportModal({
               })}
               onClick={() => goTo(screenIndex - 1)}
               className={cn(
-                "flex h-12 w-12 items-center justify-center rounded-panel border border-border-strong text-fg-1 transition-colors hover:bg-subtle group-data-[density=compact]/report:h-10 group-data-[density=compact]/report:w-10",
-                FOCUS_RING,
+                "flex h-12 w-12 items-center justify-center border-2 border-[var(--ar-ink)] group-data-[density=compact]/report:h-10 group-data-[density=compact]/report:w-10",
+                INVERT_ON_HOVER,
               )}
             >
               <ChevronLeft aria-hidden="true" className="h-5 w-5" />
@@ -254,15 +268,9 @@ export function AnnualReportModal({
           <button
             type="button"
             onClick={() => (next ? goTo(screenIndex + 1) : setPosterOpen(true))}
-            className={cn(
-              "flex h-12 items-center gap-2 whitespace-nowrap rounded-panel pl-5 pr-4 text-[15px] font-semibold transition-colors group-data-[density=compact]/report:h-10 group-data-[density=compact]/report:pl-4 group-data-[density=compact]/report:pr-3 group-data-[density=compact]/report:text-[13px]",
-              isCover || !next
-                ? "bg-action text-fg-1 hover:bg-action-hover dark:text-inverse-fg"
-                : "bg-inverse text-inverse-fg hover:bg-inverse-hover",
-              FOCUS_RING,
-            )}
+            className={PRIMARY_BUTTON}
           >
-            {isCover
+            {screenIndex === 0
               ? t("usage.annualReport.shell.start")
               : next
                 ? t("usage.annualReport.shell.next", {
@@ -286,6 +294,7 @@ export function AnnualReportModal({
         <DialogPrimitive.Content
           ref={contentRef}
           data-density={regular ? "regular" : "compact"}
+          data-screen={screenKey}
           aria-describedby={undefined}
           onKeyDown={handleKeyDown}
           onOpenAutoFocus={(event) => {
@@ -295,7 +304,7 @@ export function AnnualReportModal({
               contentRef.current?.focus();
             }
           }}
-          className="group/report fixed inset-0 z-50 flex items-center justify-center bg-app text-fg-1 outline-none motion-safe:duration-200 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0"
+          className="annual-report group/report fixed inset-0 z-50 flex items-center justify-center bg-[var(--ar-paper)] text-[color:var(--ar-ink)] outline-none transition-none motion-safe:duration-200 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0"
         >
           <DialogPrimitive.Title className="sr-only">
             {t("usage.annualReport.shell.title", { year: selectedYear })}
@@ -310,23 +319,23 @@ export function AnnualReportModal({
             />
           )}
           {windowControls && (
-            <div className="absolute right-4 top-3 z-10 flex items-center gap-1">
+            <div className="annual-window-controls absolute right-4 top-3 z-10 flex items-center gap-1">
               {windowControls}
             </div>
           )}
 
           <div
             className={cn(
-              "flex h-full max-h-[900px] w-full max-w-[1440px] flex-col gap-5 px-12 pb-10 pt-9 group-data-[density=compact]/report:gap-2.5 group-data-[density=compact]/report:px-8 group-data-[density=compact]/report:pb-5 group-data-[density=compact]/report:pt-4",
+              "flex h-full max-h-[900px] w-full max-w-[1440px] flex-col gap-5 px-12 pb-10 pt-9 group-data-[density=compact]/report:gap-3.5 group-data-[density=compact]/report:px-7 group-data-[density=compact]/report:pb-[22px] group-data-[density=compact]/report:pt-[18px]",
               // 让开 macOS 红绿灯和自绘的窗口按钮
               isMac() && "group-data-[density=compact]/report:pt-8",
               windowControls &&
                 "pt-11 group-data-[density=compact]/report:pt-11",
             )}
           >
-            <header className="relative flex h-11 shrink-0 items-center justify-between gap-4 group-data-[density=compact]/report:h-8">
-              <div className="flex min-w-0 items-center gap-3 text-[13px] text-fg-3 group-data-[density=compact]/report:text-[12px]">
-                <span className="truncate">
+            <header className="relative flex h-11 shrink-0 items-center justify-between gap-4 font-mono text-[13px] group-data-[density=compact]/report:h-9">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="truncate tracking-[0.04em]">
                   {[
                     t("usage.annualReport.shell.title", { year: selectedYear }),
                     currentName,
@@ -340,7 +349,7 @@ export function AnnualReportModal({
                 {screens.length > 0 && (
                   <nav
                     aria-label={t("usage.annualReport.shell.chapters")}
-                    className="flex"
+                    className="flex gap-0.5"
                   >
                     {screens.map((item, index) => {
                       const current = index === screenIndex;
@@ -353,20 +362,12 @@ export function AnnualReportModal({
                           aria-current={current ? "page" : undefined}
                           onClick={() => goTo(index)}
                           className={cn(
-                            "group/chapter flex h-11 w-11 items-center justify-center rounded-md group-data-[density=compact]/report:h-8 group-data-[density=compact]/report:w-9",
-                            FOCUS_RING,
+                            "flex h-11 w-11 items-center justify-center underline-offset-4 hover:underline group-data-[density=compact]/report:h-9 group-data-[density=compact]/report:w-[34px]",
+                            current &&
+                              "bg-[var(--ar-ink)] text-[color:var(--ar-paper)]",
                           )}
                         >
-                          <span
-                            className={cn(
-                              "flex h-7 w-[34px] items-center justify-center rounded-control text-[13px] tabular-nums group-data-[density=compact]/report:h-6 group-data-[density=compact]/report:w-[30px] group-data-[density=compact]/report:text-[12px]",
-                              current
-                                ? "bg-action font-bold text-fg-1 dark:text-inverse-fg"
-                                : "font-medium text-fg-2 group-hover/chapter:bg-subtle",
-                            )}
-                          >
-                            {number}
-                          </span>
+                          {number}
                         </button>
                       );
                     })}
@@ -375,8 +376,8 @@ export function AnnualReportModal({
                 <DialogPrimitive.Close
                   aria-label={t("usage.annualReport.shell.close")}
                   className={cn(
-                    "-mr-2 ml-2 flex h-9 w-9 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 group-data-[density=compact]/report:h-8 group-data-[density=compact]/report:w-8",
-                    FOCUS_RING,
+                    "ml-0.5 flex h-11 w-11 items-center justify-center group-data-[density=compact]/report:h-9 group-data-[density=compact]/report:w-[34px]",
+                    INVERT_ON_HOVER,
                   )}
                 >
                   <X aria-hidden="true" className="h-[18px] w-[18px]" />
@@ -384,10 +385,9 @@ export function AnnualReportModal({
               </div>
             </header>
 
-            <main
-              key={viewKey ?? "status"}
-              className="relative min-h-0 flex-1 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200"
-            >
+            {/* 换屏不淡入（底色也不过渡）：连着翻时每次都从透明重来，内容会一直看不见。
+                这里也不能建层叠上下文，否则各屏的 mix-blend-mode 叠不到底色上 */}
+            <main key={viewKey ?? "status"} className="relative min-h-0 flex-1">
               {body}
             </main>
           </div>
@@ -410,10 +410,10 @@ function StatusView({
   return (
     <div
       role={role}
-      className="flex h-full flex-col items-center justify-center gap-3 text-center text-[14px] leading-6 text-fg-2"
+      className="flex h-full flex-col items-center justify-center gap-3 text-center text-[15px] leading-6"
     >
       {title && (
-        <h2 className="text-[28px] font-bold leading-tight text-fg-1">
+        <h2 className="text-[40px] font-bold leading-[1.2] tracking-[-0.01em] group-data-[density=compact]/report:text-[32px]">
           {title}
         </h2>
       )}

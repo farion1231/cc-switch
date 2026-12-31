@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
@@ -533,6 +533,63 @@ describe("AnnualReportModal", () => {
       }),
     );
     expect(await heading(TITLE.lineup)).toHaveFocus();
+  });
+
+  it("tells the stylesheet which screen is showing", async () => {
+    usageApiMock.getUsageHourDistribution.mockResolvedValue(hourDistribution);
+    usageApiMock.getAgentActivitySummary.mockResolvedValue(activitySummary);
+    const { user } = renderModal();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("data-screen", "status");
+    await heading(TITLE.cover);
+
+    for (const [index, id] of [
+      "cover",
+      "volume",
+      "calendar",
+      "clock",
+      "lineup",
+      "craft",
+      "seals",
+      "portrait",
+    ].entries()) {
+      await user.keyboard(String(index + 1));
+      expect(dialog).toHaveAttribute("data-screen", id);
+    }
+    await user.click(
+      screen.getByRole("button", {
+        name: "usage.annualReport.shell.makePoster",
+      }),
+    );
+    expect(dialog).toHaveAttribute("data-screen", "poster");
+  });
+
+  it("shows each screen at once when chapters are clicked in quick succession", async () => {
+    renderModal();
+    await heading(TITLE.cover);
+    const dialog = screen.getByRole("dialog");
+
+    for (const [index, title] of [
+      [1, TITLE.volume],
+      [2, TITLE.calendar],
+      [3, TITLE.lineup],
+      [0, TITLE.cover],
+      [2, TITLE.calendar],
+    ] as const) {
+      fireEvent.click(
+        within(screen.getByRole("navigation")).getAllByRole("button")[index],
+      );
+      // 不等待：内容必须立刻在，而且从标题到弹窗没有要播完才看得见的进场动画
+      const current = screen.getByRole("heading", { level: 2, name: title });
+      expect(current).toBeVisible();
+      for (
+        let node = current as HTMLElement | null;
+        node && node !== dialog;
+        node = node.parentElement
+      ) {
+        expect(node.className).not.toMatch(/animate-|opacity-0|fade-/);
+      }
+    }
   });
 
   it("leaves out screens without data and numbers the rest in order", async () => {
