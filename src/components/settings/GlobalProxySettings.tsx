@@ -59,7 +59,13 @@ export function GlobalProxySettings() {
   }, [savedUrl]);
 
   const handleSave = async () => {
-    await setMutation.mutateAsync(fullUrl);
+    // 回车保存不会先触发失焦，同一次事件内要使用刚拆出的凭据。
+    const typed = splitAddressCredentials(url);
+    await setMutation.mutateAsync(
+      typed
+        ? mergeProxyAuth(typed.baseUrl, typed.username, typed.password)
+        : fullUrl,
+    );
     setDirty(false);
   };
 
@@ -75,19 +81,19 @@ export function GlobalProxySettings() {
   };
 
   const handleSelect = (proxyUrl: string) => {
-    const { baseUrl, username: u, password: p } = extractProxyAuth(proxyUrl);
-    setUrl(baseUrl);
-    setUsername(u);
-    setPassword(p);
+    const parts = extractProxyAuth(proxyUrl);
+    setUrl(parts.baseUrl);
+    setUsername(parts.username);
+    setPassword(parts.password);
     setDirty(true);
     setDetected([]);
+    return parts;
   };
 
   const splitAddressCredentials = (next: string) => {
-    if (!hasProxyCredentialsAndHost(next)) return false;
+    if (!hasProxyCredentialsAndHost(next)) return;
     setShowPassword(false);
-    handleSelect(next);
-    return true;
+    return handleSelect(next);
   };
 
   const handleClear = () => {

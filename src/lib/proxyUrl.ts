@@ -3,6 +3,9 @@ import type { ProviderMeta } from "@/types";
 /** 后端 `http_client::build_client_from` 接受的代理协议 */
 const PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
 
+// 仅 authority 中最后一个 @ 分隔凭据。路径、查询和片段中的 @ 属于地址。
+const PROXY_CREDENTIALS = /^([a-z][\w+.-]*:\/\/)?([^/?#]*)@(.*)$/is;
+
 /** 代理地址是否可用：能解析、带主机名、协议是 http/https/socks5/socks5h */
 export function isValidProxyUrl(value: string): boolean {
   try {
@@ -44,7 +47,7 @@ export function extractProxyAuth(url: string): {
     };
   } catch {
     // 地址或端口无效时也不能在明文输入框中回显认证信息，拆到用户名和密码两栏。
-    const match = url.match(/^([a-z][\w+.-]*:\/\/)?(.*)@(.*)$/is);
+    const match = url.trim().match(PROXY_CREDENTIALS);
     if (!match) return { baseUrl: url, username: "", password: "" };
     const [, scheme = "", auth, host] = match;
     const [username, ...rest] = auth.split(":");
@@ -63,7 +66,9 @@ export function mergeProxyAuth(
   password: string,
 ): string {
   if (!baseUrl.trim()) return "";
-  if (!username.trim()) return baseUrl;
+  // 地址框尚未失焦时，独立字段中可能还是上一个代理的账号密码。
+  if (!username.trim() || PROXY_CREDENTIALS.test(baseUrl.trim()))
+    return baseUrl;
 
   try {
     const parsed = new URL(baseUrl);
@@ -89,11 +94,9 @@ export function mergeProxyAuth(
  * 区分输入中的 `http://user:pass@` 与已填写主机（含非法端口）的代理地址。
  */
 export function hasProxyCredentialsAndHost(url: string): boolean {
-  const withoutScheme = url.replace(/^[a-z][\w+.-]*:\/\//i, "");
-  const authority = withoutScheme.split(/[/?#]/, 1)[0];
-  const atIndex = authority.lastIndexOf("@");
-  if (atIndex === -1) return false;
-  const host = authority.slice(atIndex + 1).trim();
+  const match = url.trim().match(PROXY_CREDENTIALS);
+  if (!match) return false;
+  const host = match[3].split(/[/?#]/, 1)[0].trim();
   if (host.startsWith("[")) return /^\[[^\]]+\]/.test(host);
   return /^[^:\s]+/.test(host);
 }

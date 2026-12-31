@@ -106,6 +106,25 @@ describe("splitProxyUrl / joinProxyUrl", () => {
     },
   );
 
+  it.each(["/path@tag", "?route=user@host", "#user@host"])(
+    "ignores @ in %s when the proxy port is invalid",
+    (suffix) => {
+      const baseUrl = "http://proxy.example.com:bad" + suffix;
+      expect(
+        splitProxyUrl("http://demo:p%40ss@proxy.example.com:bad" + suffix),
+      ).toEqual({
+        baseUrl,
+        username: "demo",
+        password: "p@ss",
+      });
+      expect(splitProxyUrl(baseUrl)).toEqual({
+        baseUrl,
+        username: "",
+        password: "",
+      });
+    },
+  );
+
   it("keeps the scheme separator intact when fallback leaves no host", () => {
     expect(splitProxyUrl("http://demo:secret@").baseUrl).toBe("http://");
   });

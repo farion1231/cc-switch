@@ -148,13 +148,36 @@ describe("ProviderProxyField", () => {
     );
   });
 
+  it("emits newly typed credentials even before the address loses focus", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <Harness
+        initial="http://old:previous@localhost:7890"
+        onChange={onChange}
+      />,
+    );
+    await user.clear(urlInput());
+    const next = "http://demo:secret@proxy.example.com:8080";
+    await user.type(urlInput(), next);
+    expect(onChange).toHaveBeenLastCalledWith(next);
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(next);
+    expect(usernameInput()).toHaveValue("demo");
+    expect(passwordInput()).toHaveValue("secret");
+  });
+
   it("keeps existing credentials when blurring an address without a host", async () => {
     const user = userEvent.setup();
-    render(<Harness initial="http://alice:pw@127.0.0.1:7890" />);
+    const onChange = vi.fn();
+    render(
+      <Harness initial="http://alice:pw@127.0.0.1:7890" onChange={onChange} />,
+    );
     await user.clear(urlInput());
     await user.type(urlInput(), "http://user:secret@");
     fireEvent.blur(urlInput());
     expect(urlInput()).toHaveValue("http://user:secret@");
+    expect(onChange).toHaveBeenLastCalledWith("http://user:secret@");
     expect(usernameInput()).toHaveValue("alice");
     expect(passwordInput()).toHaveValue("pw");
   });

@@ -111,6 +111,28 @@ describe("GlobalProxySettings", () => {
     ).toHaveValue("secret");
   });
 
+  it("uses the newly typed credentials when Enter saves before blur", async () => {
+    const user = userEvent.setup();
+    render(<GlobalProxySettings />);
+    const input = screen.getByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await user.clear(input);
+    await user.paste("http://old:previous@localhost:7890");
+    await user.clear(input);
+    await user.type(input, "http://demo:50%@proxy.example.com:8080{Enter}");
+    expect(mutateAsyncMock).toHaveBeenCalledWith(
+      "http://demo:50%25@proxy.example.com:8080/",
+    );
+    expect(input).toHaveValue("http://proxy.example.com:8080/");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.username"),
+    ).toHaveValue("demo");
+    expect(
+      screen.getByPlaceholderText("settings.globalProxy.password"),
+    ).toHaveValue("50%");
+  });
+
   it("keeps existing credentials when blurring an address without a host", async () => {
     const user = userEvent.setup();
     render(<GlobalProxySettings />);
