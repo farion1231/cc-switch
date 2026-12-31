@@ -22,10 +22,9 @@ describe("DeepSeek Harness presets", () => {
       );
       for (const model of source.settingsConfig.models) {
         const converted = preset.settingsConfig.models[model.id];
-        expect(converted.limit).toEqual({
-          context: model.contextWindow,
-          output: model.maxTokens,
-        });
+        const { context, output } = converted.limit!;
+        expect(context).toBe(model.contextWindow);
+        if (output !== undefined) expect(output).toBe(model.maxTokens);
         expect(converted.modalities).toEqual({
           input: model.input,
           output: ["text"],
@@ -35,6 +34,34 @@ describe("DeepSeek Harness presets", () => {
         }
       }
     }
+  });
+
+  // Budget rule and defaults of dsh-compaction-basic: a session cannot switch to
+  // a model that breaks it (#9330).
+  it("only declares output limits that leave DSH room for messages", () => {
+    const dropped: string[] = [];
+    for (const preset of dshProviderPresets) {
+      const source = sourcePresets.find(
+        (source) => source.providerKey === preset.providerKey,
+      )!;
+      for (const model of source.settingsConfig.models) {
+        const { context, output } =
+          preset.settingsConfig.models[model.id].limit!;
+        if (context === undefined || output === undefined) {
+          if (model.maxTokens) dropped.push(model.id);
+          continue;
+        }
+        const messages = context - output;
+        const threshold = Math.min(context * 0.8, messages - 65_536);
+        expect(
+          Math.floor(messages * 0.16),
+          `${preset.name}/${model.id}`,
+        ).toBeLessThan(Math.floor(threshold));
+      }
+    }
+    expect(dropped.length).toBeGreaterThan(0);
+    // Ordinary limits stay.
+    expect(dropped).not.toContain("deepseek-v4.1-flash");
   });
 
   it("gives reasoning models with an empty Pi map explicit default levels", () => {

@@ -5960,7 +5960,7 @@ impl FakeClients {
         let (clock, rows) = (now_ms.clone(), table.clone());
         codex_client_catalog::set_test_env(codex_client_catalog::Env {
             process_table: Box::new(move || Some(rows.lock().unwrap().clone())),
-            daemon_started: Box::new(|| None),
+            daemon_started: Box::new(|| Ok(None)),
             now_ms: Box::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
             restart: Box::new(|_| Err("not in tests".to_string())),
         });
@@ -7609,6 +7609,39 @@ async fn codex_proxy_catalog_follows_an_upgraded_codex() {
 
 #[tokio::test]
 #[serial]
+async fn codex_fresh_import_routes_official_mirror_with_websockets_disabled() {
+    let _home = Home::new();
+    crate::settings::update_settings(crate::settings::AppSettings {
+        preserve_codex_official_auth_on_switch: true,
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    seed_codex(
+        r#"model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+"#,
+        Some(&chatgpt_login("acct")),
+    );
+    let state = state_without_providers().await;
+    assert!(ProviderService::import_default_config(&state, AppType::Codex).unwrap());
+    // Explicitly select the imported card in the routing dialog before any editor save.
+    enter_with_route(&state, &AppType::Codex, false, Some("default"))
+        .await
+        .unwrap();
+    exit(&state, &AppType::Codex).await.unwrap();
+    assert_eq!(
+        codex_doc()["model_providers"]["custom"]["supports_websockets"].as_bool(),
+        Some(false)
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn codex_official_editor_keeps_transport_preference_after_switching_and_routing() {
     for supports_websockets in [false, true] {
         let _home = Home::new();
@@ -7905,5 +7938,60 @@ async fn startup_finishes_leaving_a_mode_whose_feature_is_off() {
         assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Direct));
         assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
         assert!(!state.proxy_service.is_running().await);
+    }
+}
+
+// #8797: Codex inspects the local provider before offering its image tool.
+#[tokio::test]
+#[serial]
+async fn codex_proxy_preserves_actor_authorization_for_client_tool_discovery() {
+    for (stack, keep_login) in [(false, false), (false, true), (true, false), (true, true)] {
+        let _home = Home::new();
+        let login = keep_login.then(|| chatgpt_login("acct"));
+        seed_codex("", login.as_ref());
+        let mut relay = codex_native("relay", "https://relay.example/v1", "", None);
+        let mut config = relay.settings_config["config"]
+            .as_str()
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        config["model_providers"]["custom"]["http_headers"]["x-openai-actor-authorization"] =
+            toml_edit::value("local-image-extension");
+        config["model_providers"]["custom"]["http_headers"]["X-Upstream-Only"] =
+            toml_edit::value("private");
+        relay.settings_config["config"] = json!(config.to_string());
+        let state = state_with(AppType::Codex, &[relay], "relay").await;
+        enter(&state, &AppType::Codex, stack).await.unwrap();
+        let check = || {
+            let doc = codex_doc();
+            assert_eq!(codex_login_file(), login);
+            // With a login on disk the route stays on the built-in provider: the
+            // marker does nothing there, and sessions must stay in its group.
+            if keep_login {
+                assert!(doc.get("model_provider").is_none(), "{}", codex_text());
+                assert!(doc["openai_base_url"].as_str().is_some());
+                return;
+            }
+            let proxy = &doc["model_providers"]["custom"];
+            assert_eq!(
+                proxy["http_headers"]["x-openai-actor-authorization"].as_str(),
+                Some("local-image-extension")
+            );
+            assert!(proxy["http_headers"].get("X-Upstream-Only").is_none());
+            assert_eq!(proxy["requires_openai_auth"].as_bool(), Some(false));
+        };
+        check();
+        detach_all(&state).await;
+        startup(&state).await;
+        check();
+        let disabled = codex_native("disabled", "https://disabled.example/v1", "", None);
+        state.db.save_provider(&AppType::Codex, &disabled).unwrap();
+        set_route(&state, &AppType::Codex, "disabled")
+            .await
+            .unwrap();
+        assert!(!codex_text().contains("http_headers"), "{}", codex_text());
+        set_route(&state, &AppType::Codex, "relay").await.unwrap();
+        check();
+        exit(&state, &AppType::Codex).await.unwrap();
     }
 }

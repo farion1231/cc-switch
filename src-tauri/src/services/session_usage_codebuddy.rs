@@ -190,9 +190,10 @@ fn sync_projects_with_cursors(
             .unwrap_or(0);
         match sync_file(db, &path, parent_session.as_deref(), &key, modified, offset) {
             Ok(part) => result.merge(part),
-            Err(error) => result
-                .errors
-                .push(format!("CodeBuddy session {}: {error}", path.display())),
+            Err(error) => result.errors.push(format!(
+                "WorkBuddy Code session {}: {error}",
+                path.display()
+            )),
         }
     }
     Ok(result)

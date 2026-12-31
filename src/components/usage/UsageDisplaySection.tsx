@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -303,9 +304,14 @@ export function UsageDisplaySection({
                   ))}
                 </SelectContent>
               </Select>
-              <label htmlFor={rateId} className="text-body text-fg-2">
-                {t("usage.display.rate")}
-              </label>
+              <div className="flex items-center gap-1">
+                <label htmlFor={rateId} className="text-body text-fg-2">
+                  {t("usage.display.rate")}
+                </label>
+                <HelpTip title={t("usage.display.rate")}>
+                  {t("usage.display.rateHelp")}
+                </HelpTip>
+              </div>
               {/* 汇率跟着来源单占一行：自动时只读，手动时可直接改 */}
               <div className="flex items-center gap-2 text-body tabular-nums text-fg-2">
                 <span className="shrink-0">1 USD =</span>
@@ -371,48 +377,40 @@ export function UsageDisplaySection({
             onToggle={(id) => void toggleTodayItem(id as SidebarTodayItem)}
           />
         </div>
-        {currency !== "USD" && (
+        {currency !== "USD" && (rateInvalid || rateSource === "auto") && (
           <div className="mt-2 flex flex-col gap-0.5 text-caption text-fg-3">
             {rateInvalid ? (
               <p className="m-0 text-danger-text">
                 {t("usage.display.rateInvalid")}
               </p>
-            ) : rateSource === "auto" ? (
-              <>
-                <p className={cn("m-0", rateFetchFailed && "text-danger-text")}>
-                  {rateFetchFailed
-                    ? t("usage.display.rateAutoFailed")
-                    : typeof value?.rateFetchedAt === "number"
-                      ? t("usage.display.rateAutoUpdated", {
-                          time: formatRelativeTime(value.rateFetchedAt, t),
-                        })
-                      : t("usage.display.rateAutoNever")}
-                  {clauseSeparator}
-                  {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
-                  <a
-                    href={rateProvider.url}
-                    rel="noopener noreferrer"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void settingsApi
-                        .openExternal(rateProvider.url)
-                        .catch(() => undefined);
-                    }}
-                    onAuxClick={(event) => event.preventDefault()}
-                    className="underline underline-offset-2 hover:text-fg-2"
-                  >
-                    {t("usage.display.rateAttribution", {
-                      provider: rateProvider.name,
-                    })}
-                  </a>
-                </p>
-                <p className="m-0">{t("usage.display.rateAutoHint")}</p>
-              </>
             ) : (
-              <>
-                <p className="m-0">{t("usage.display.rateHint")}</p>
-                <p className="m-0">{t("usage.display.approxNote")}</p>
-              </>
+              <p className={cn("m-0", rateFetchFailed && "text-danger-text")}>
+                {rateFetchFailed
+                  ? t("usage.display.rateAutoFailed")
+                  : typeof value?.rateFetchedAt === "number"
+                    ? t("usage.display.rateAutoUpdated", {
+                        time: formatRelativeTime(value.rateFetchedAt, t),
+                      })
+                    : t("usage.display.rateAutoNever")}
+                {clauseSeparator}
+                {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
+                <a
+                  href={rateProvider.url}
+                  rel="noopener noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void settingsApi
+                      .openExternal(rateProvider.url)
+                      .catch(() => undefined);
+                  }}
+                  onAuxClick={(event) => event.preventDefault()}
+                  className="underline underline-offset-2 hover:text-fg-2"
+                >
+                  {t("usage.display.rateAttribution", {
+                    provider: rateProvider.name,
+                  })}
+                </a>
+              </p>
             )}
           </div>
         )}

@@ -19,7 +19,10 @@ import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import XaiOauthQuotaFooter from "@/components/XaiOauthQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
-import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
+import {
+  GrokBoundAccountLine,
+  GrokDesktopBoundAccountLine,
+} from "@/components/providers/forms/GrokOfficialAccount";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
@@ -307,6 +310,10 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
+  const grokDesktopAccountId =
+    appId === "grokbuild" && isOfficial
+      ? provider.meta?.grokDesktopAccountId?.trim() || null
+      : null;
   // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
@@ -585,6 +592,23 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
+            {appId === "grokbuild" &&
+              !isOfficial &&
+              provider.meta?.grokDesktopSync && (
+                <CardChipBadge
+                  chip={{
+                    key: "desktopSync",
+                    label: t("grokBuild.desktopSync.chip", {
+                      defaultValue: "同步桌面端",
+                    }),
+                    tone: "outline",
+                    title: t("grokBuild.desktopSync.chipTitle", {
+                      defaultValue:
+                        "切换到这张卡时，地址和 API Key 也会写进 Grok Build Desktop。",
+                    }),
+                  }}
+                />
+              )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}
@@ -621,6 +645,12 @@ export function ProviderCard({
               providerName={provider.name}
               note={manualNote}
               plan={subtitlePlan}
+              desktopAccountId={grokDesktopAccountId}
+            />
+          ) : grokDesktopAccountId ? (
+            <GrokDesktopBoundAccountLine
+              accountId={grokDesktopAccountId}
+              note={manualNote}
             />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine

@@ -32,10 +32,12 @@ import {
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
+import type { ManagedAuthProvider } from "@/lib/api/auth";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
@@ -56,6 +58,10 @@ import {
   useTrayNavigation,
 } from "@/hooks/useTrayNavigation";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import {
+  showGrokDesktopSyncNotice,
+  type GrokDesktopSyncNotice,
+} from "@/lib/grokDesktopSync";
 import {
   CODEX_UNIFY_MIGRATION_FINISHED_EVENT,
   showCodexUnifyMigrationFinished,
@@ -747,6 +753,18 @@ function App() {
     },
   );
 
+  // 后台查到了 ChatGPT workspace 名称，账号的显示名变了
+  useTauriEvent<ManagedAuthProvider>("managed-auth-updated", (provider) => {
+    void queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey(provider),
+    });
+  });
+
+  // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
+  useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
+    showGrokDesktopSyncNotice(notice, t);
+  });
+
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
   // 空正文 502，CC Switch 这边没有日志（#9221），进入路由时后端自检一次，没回来就提示。
   useTauriEvent<{ appType: AppId; origin: string }>(
@@ -1074,9 +1092,19 @@ function App() {
   };
 
   const exitSettings = () => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(exitSettings)) return;
     // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
     const back = settingsReturnViewRef.current;
     setCurrentView(isViewListed(settingsData, back) ? back : "providers");
+  };
+
+  const selectSettingsSection = (section: SettingsSection) => {
+    if (managementBusyRef.current) return;
+    if (shownSettingsSection === section && !appConfigScrollTarget) return;
+    if (confirmLeave(() => selectSettingsSection(section))) return;
+    setAppConfigScrollTarget(undefined);
+    setSettingsSection(section);
   };
 
   const selectApp = (app: AppId) => {
@@ -1142,6 +1170,8 @@ function App() {
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  const exitSettingsRef = useRef(exitSettings);
+  exitSettingsRef.current = exitSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
   // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
   const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
@@ -1184,7 +1214,7 @@ function App() {
         setCurrentView("skills");
       } else if (view === "settings") {
         event.preventDefault();
-        setCurrentView(settingsReturnViewRef.current);
+        exitSettingsRef.current();
       }
     };
 
@@ -1958,10 +1988,7 @@ function App() {
               className="min-h-0 flex-1 overflow-y-auto scroll-stable"
             >
               <div className="px-6 pb-10 pt-4">
-                <AuthCenterPanel
-                  authScrollTarget={authScrollTarget}
-                  showIntro={false}
-                />
+                <AuthCenterPanel authScrollTarget={authScrollTarget} />
               </div>
             </div>
           </>
@@ -2050,10 +2077,7 @@ function App() {
           settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
-          onSelectSettingsSection={(section) => {
-            setAppConfigScrollTarget(undefined);
-            setSettingsSection(section);
-          }}
+          onSelectSettingsSection={selectSettingsSection}
           onExitSettings={exitSettings}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable

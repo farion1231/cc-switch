@@ -48,6 +48,10 @@ const claudeModels = (): PiPresetModel[] => [
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [
+  {
+    ...piModel("moonshotai/kimi-k3.2-flash", { id: "k3.2-flash" }),
+    thinkingLevelMap: getPiThinkingProfile("kimi3").map, // low / high / max，关不掉思考
+  },
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；其余参数仍沿用 K2.7 Code
@@ -117,7 +121,6 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["Micu", "https://www.micuapi.ai/v1"],
   ["Modelflare", "https://modelflare.dev/v1"],
   ["NekoCode", "https://nekoapi.ai/v1"],
-  ["OspreyAI", "https://open.ospreyai.cn/v1"],
   ["PackyCode", "https://www.packyapi.net/v1"],
   // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
   ["PIPELLM", "https://api.pipellm.ai/v1"],

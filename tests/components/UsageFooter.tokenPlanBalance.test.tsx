@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import UsageFooter from "@/components/UsageFooter";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider, UsageResult } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -26,7 +26,10 @@ function renderFooter(
     },
   };
   const queryClient = createTestQueryClient();
-  queryClient.setQueryData(usageKeys.script(provider.id, appId), result);
+  queryClient.setQueryData(
+    providerUsageKeys.script(provider.id, appId),
+    result,
+  );
   return render(
     <QueryClientProvider client={queryClient}>
       <UsageFooter

@@ -63,6 +63,7 @@ import {
   type GeminiProviderPreset,
 } from "@/config/geminiProviderPresets";
 import { usesGeminiStyleForm } from "@/config/appConfig";
+import { ProviderProxyField } from "./ProviderProxyField";
 import {
   opencodeProviderPresets,
   type OpenCodeProviderPreset,
@@ -585,6 +586,7 @@ function ProviderFormFull({
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
     setBillingMultiplier(initialData?.meta?.billingMultiplier ?? "");
     setPeakPricing(initialData?.meta?.peakPricing);
+    setProxyUrl(initialData?.meta?.proxyUrl ?? "");
     setLocalProxyHeadersOverride(
       formatRequestOverrideObject(
         initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -847,6 +849,9 @@ function ProviderFormFull({
   // 只有走本地路由的应用记得到按供应商的花费；官方卡的花费跟单价无关，不显示。
   const supportsBillingMultiplier =
     appHas(appId, "localProxy") && category !== "official";
+  const [proxyUrl, setProxyUrl] = useState<string>(
+    () => initialData?.meta?.proxyUrl ?? "",
+  );
   const [localProxyHeadersOverride, setLocalProxyHeadersOverride] =
     useState<string>(() =>
       formatRequestOverrideObject(
@@ -1548,6 +1553,7 @@ function ProviderFormFull({
 
   const shouldApplyLocalProxyRequestOverrides =
     (appId === "claude" || appId === "codex") && category !== "official";
+  const isAgyGateway = appId === "agy" && category !== "official";
 
   // ---- 保存校验 ----
   // 只关心名称是不是空的：直接 watch 名称会让整张表单每敲一个字渲染一遍
@@ -2105,10 +2111,9 @@ function ProviderFormFull({
           config: configObj,
         };
         // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
-        const gateway =
-          appId === "agy" && category !== "official"
-            ? agyGatewayToSettings(agyGateway)
-            : undefined;
+        const gateway = isAgyGateway
+          ? agyGatewayToSettings(agyGateway)
+          : undefined;
         if (gateway) combined.gateway = gateway;
         // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
         const liveConfig =
@@ -2286,6 +2291,9 @@ function ProviderFormFull({
         ? normalizeClaudeStackModels(claudeStackRows)
         : undefined;
 
+    // 供应商级代理：官方账号、OMO 配置、OpenCode 内置供应商没有自己的端点，不存
+    const savesProviderProxy =
+      category !== "official" && !isAnyOmoCategory && !isNativeOpencode;
     const nextMeta: ProviderMeta = {
       ...(baseMeta ?? {}),
       opencodeConfigFormat: isNativeOpencode ? "v2" : undefined,
@@ -2369,15 +2377,17 @@ function ProviderFormFull({
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
           : undefined,
+      proxyUrl: savesProviderProxy ? proxyUrl.trim() || undefined : undefined,
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? buildLocalProxyRequestOverrides(
             localProxyHeadersOverride,
             localProxyBodyOverride,
           ).overrides
         : undefined,
-      upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
-        ? upstreamStreamModeMeta(upstreamStreamMode)
-        : undefined,
+      upstreamStreamMode:
+        shouldApplyLocalProxyRequestOverrides || isAgyGateway
+          ? upstreamStreamModeMeta(upstreamStreamMode)
+          : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -2962,6 +2972,8 @@ function ProviderFormFull({
               onPeakPricingChange={
                 supportsBillingMultiplier ? setPeakPricing : undefined
               }
+              proxyUrl={proxyUrl}
+              onProxyUrlChange={setProxyUrl}
               localProxyHeadersOverride={localProxyHeadersOverride}
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
               localProxyBodyOverride={localProxyBodyOverride}
@@ -3065,6 +3077,8 @@ function ProviderFormFull({
                 onPeakPricingChange={
                   supportsBillingMultiplier ? setPeakPricing : undefined
                 }
+                proxyUrl={proxyUrl}
+                onProxyUrlChange={setProxyUrl}
                 localProxyHeadersOverride={localProxyHeadersOverride}
                 onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
                 localProxyBodyOverride={localProxyBodyOverride}
@@ -3114,10 +3128,11 @@ function ProviderFormFull({
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
               // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
-              shouldShowModelField={appId !== "agy" || category === "official"}
+              shouldShowModelField={!isAgyGateway}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3130,7 +3145,7 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "agy" && category !== "official" && (
+          {isAgyGateway && (
             <AgyGatewayFields
               actionsRef={agyActions}
               errorFor={errorFor}
@@ -3138,6 +3153,8 @@ function ProviderFormFull({
               onChange={setAgyGateway}
               apiKey={geminiApiKey}
               baseUrl={geminiBaseUrl}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={setUpstreamStreamMode}
               billingMultiplier={billingMultiplier}
               onBillingMultiplierChange={
                 supportsBillingMultiplier ? setBillingMultiplier : undefined
@@ -3146,6 +3163,8 @@ function ProviderFormFull({
               onPeakPricingChange={
                 supportsBillingMultiplier ? setPeakPricing : undefined
               }
+              proxyUrl={proxyUrl}
+              onProxyUrlChange={setProxyUrl}
             />
           )}
 
@@ -3194,6 +3213,7 @@ function ProviderFormFull({
               onExtraOptionsChange={
                 opencodeForm.handleOpencodeExtraOptionsChange
               }
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3238,6 +3258,7 @@ function ProviderFormFull({
               userAgent={openclawForm.openclawUserAgent}
               onUserAgentChange={openclawForm.handleOpenclawUserAgentChange}
               errorFor={errorFor}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3262,6 +3283,7 @@ function ProviderFormFull({
                 hermesForm.handleHermesRateLimitDelayChange
               }
               errorFor={errorFor}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3295,8 +3317,24 @@ function ProviderFormFull({
               onModelsChange={zcodeForm.handleZcodeModelsChange}
               errorFor={errorFor}
               onModelIdIssue={onModelIdIssue}
+              proxyUrl={proxyUrl}
             />
           )}
+
+          {/* Claude / Codex / Antigravity 第三方卡的代理字段在各自的高级区里；其余应用放在这里 */}
+          {appId !== "claude" &&
+            appId !== "codex" &&
+            appId !== "agy" &&
+            category !== "official" &&
+            !isAnyOmoCategory &&
+            !isNativeOpencode && (
+              <ProviderProxyField
+                id="provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly={!appHas(appId, "localProxy")}
+              />
+            )}
 
           {/* 配置编辑器：Codex、Claude、Gemini 分别使用不同的编辑器 */}
           {useStackLayout ? (

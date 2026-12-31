@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { copyText } from "@/lib/clipboard";
 import { providersApi, sessionsApi, settingsApi, type AppId } from "@/lib/api";
@@ -23,7 +24,7 @@ import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { proxyKeys } from "@/lib/query/proxy";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { sessionKeys } from "@/lib/query/sessions";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
 import {
@@ -213,7 +214,7 @@ export const useAddProviderMutation = (appId: AppId) => {
             appendRestartHint: true,
           });
         } else {
-          toast.success(addedMessage, {
+          showSuccessWithDesktopRestart(appId, addedMessage, t, {
             closeButton: true,
           });
         }
@@ -289,11 +290,11 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       const { provider, clientConfigChanged } = result;
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       await queryClient.invalidateQueries({
-        queryKey: usageKeys.script(provider.id, appId),
+        queryKey: providerUsageKeys.script(provider.id, appId),
       });
       if (variables.originalId && variables.originalId !== provider.id) {
         await queryClient.invalidateQueries({
-          queryKey: usageKeys.script(variables.originalId, appId),
+          queryKey: providerUsageKeys.script(variables.originalId, appId),
         });
       }
       if (appId === "openclaw") {
@@ -325,7 +326,7 @@ export const useUpdateProviderMutation = (appId: AppId) => {
           appendRestartHint: true,
         });
       } else {
-        toast.success(updateMessage, {
+        showSuccessWithDesktopRestart(appId, updateMessage, t, {
           closeButton: true,
         });
       }

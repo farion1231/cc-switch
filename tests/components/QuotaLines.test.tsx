@@ -373,4 +373,68 @@ describe("reset countdown on the card", () => {
         .backgroundImage,
     ).toContain("var(--quota-pace-fast)");
   });
+
+  it("hides the trailing countdown on a row merging multiple tier lines while keeping it for a single tier plus non-tier supplement", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const fiveHour: QuotaLine = {
+      key: "five_hour",
+      tierName: "five_hour",
+      text: "5 小时剩余 100%",
+      short: "5 小时 100%",
+      label: "5 小时",
+      tone: "normal",
+      left: 100,
+      window: 0,
+      resetsAt: "2026-10-04T14:36:00Z",
+    };
+    const weekly: QuotaLine = {
+      key: "weekly_limit",
+      tierName: "weekly_limit",
+      text: "每周剩余 100%",
+      short: "每周 100%",
+      label: "每周",
+      tone: "normal",
+      left: 100,
+      window: 2,
+      resetsAt: "2026-10-06T18:00:00Z",
+    };
+    const monthly: QuotaLine = {
+      key: "kimi_monthly_total",
+      tierName: "kimi_monthly_total",
+      text: "每月剩余 19%",
+      short: "每月 19%",
+      label: "每月",
+      tone: "warning",
+      left: 19,
+      window: 3,
+      resetsAt: "2026-10-09T18:00:00Z",
+    };
+    const creditsSupplement: QuotaLine = {
+      key: "credits_balance",
+      text: "Credits 约 $2500",
+      short: "$2500",
+      tone: "normal",
+      left: Infinity,
+      window: 11,
+    };
+
+    const { rerender, container } = render(
+      <QuotaLines lines={[fiveHour, weekly, monthly]} />,
+    );
+    const mergedRows = container.querySelectorAll("[data-quota-row]");
+    expect(mergedRows).toHaveLength(2);
+    expect(mergedRows[0]).toHaveTextContent("4h36m");
+    // 合并行含多个 tierName，不展示单一倒计时以免误导
+    expect(screen.queryByText("2d08h")).not.toBeInTheDocument();
+    expect(screen.queryByText("5d08h")).not.toBeInTheDocument();
+    // 悬停提示仍保留各档重置时间（此测试中 mock t() 返回 key 字面量）
+    const title = container.firstElementChild?.getAttribute("title") ?? "";
+    expect(title).toContain("5 小时 · subscription.resetsIn");
+    expect(title).toContain("每周 · subscription.resetsIn");
+    expect(title).toContain("每月 · subscription.resetsIn");
+
+    // 单档额度 + 非档位补充信息（如 Credits）仍展示该档自己的倒计时
+    rerender(<QuotaLines lines={[fiveHour, weekly, creditsSupplement]} />);
+    expect(screen.getByText("2d08h")).toBeInTheDocument();
+  });
 });

@@ -126,12 +126,12 @@ const handWrittenPresets: ZCodeProviderPreset[] = [
       models: {
         "kimi-k3.1-pro": { name: "Kimi K3.1 Pro" },
         "kimi-k3.1-pro-highspeed": { name: "Kimi K3.1 Pro HighSpeed" },
+        "kimi-k3.2-flash": { name: "Kimi K3.2 Flash" },
         "kimi-k3": { name: "Kimi K3" },
       },
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#1783FF",
     templateValues: {
       apiKey: {
         label: "API Key",

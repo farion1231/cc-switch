@@ -758,9 +758,6 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
               </span>
             </HoverTip>
           )}
-          <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
-            {restartNote}
-          </span>
         </div>
         {rows.length === 0 ? (
           <CenteredState
@@ -781,7 +778,7 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
                   entry={entry}
                   isLast={index === shown.length - 1}
                   busyAction={
-                    entry.installed && !entry.manageable
+                    entry.installed && !entry.manageable && !isRemovable(entry)
                       ? undefined
                       : busy[entry.id]
                   }
@@ -998,24 +995,32 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
             <DialogTitle className="text-section">
               {t("pluginsPage.addMarketplaceTitle", { app: appName })}
             </DialogTitle>
-            <DialogDescription className="text-body text-fg-2">
+            <DialogDescription className="sr-only">
               {t("pluginsPage.addMarketplaceBody")}
             </DialogDescription>
           </div>
-          <label className="flex flex-col gap-1.5">
-            <span className={LABEL_CLASS}>{t("pluginsPage.sourceLabel")}</span>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1">
+              <label htmlFor="plugins-market-source" className={LABEL_CLASS}>
+                {t("pluginsPage.sourceLabel")}
+              </label>
+              <HelpTip title={t("pluginsPage.sourceLabel")}>
+                {t("pluginsPage.sourceHelp")}
+              </HelpTip>
+            </div>
             <input
+              id="plugins-market-source"
               autoFocus
               className={cn(FIELD_CLASS, "font-mono text-caption")}
               value={source}
-              placeholder="owner/repo"
+              placeholder={t("pluginsPage.sourcePlaceholder")}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
               disabled={Boolean(busy["market:+"])}
               onChange={(event) => setSource(event.target.value)}
             />
-          </label>
+          </div>
           {busy["market:+"] && (
             <p role="status" className="text-caption text-fg-2">
               {t("pluginsPage.addMarketplaceWaiting")}
@@ -1173,9 +1178,10 @@ function PluginRow({
   const label = pluginLabel(entry);
   const projectPath = projectPathOf(entry);
   const busy = Boolean(busyAction);
+  const canRemove = isRemovable(entry);
   const readOnlyScope = entry.installed && !entry.manageable;
   // 随应用自带、只能开关的插件（OpenClaw 的 bundled）
-  const builtIn = entry.installed && entry.manageable && !isRemovable(entry);
+  const builtIn = entry.installed && entry.manageable && !canRemove;
   const showMenu = entry.installed && !builtIn;
 
   return (
@@ -1265,7 +1271,7 @@ function PluginRow({
                     type="button"
                     variant="quiet"
                     size="icon-compact"
-                    disabled={busy || readOnlyScope}
+                    disabled={busy || (!entry.manageable && !canRemove)}
                     aria-label={t("pluginsPage.moreActions", { name: label })}
                   >
                     <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
@@ -1273,17 +1279,19 @@ function PluginRow({
                 </DropdownMenuTrigger>
               </HoverTip>
               <DropdownMenuContent align="end" className="min-w-[180px]">
-                {canUpdate && (
+                {canUpdate && entry.manageable && (
                   <DropdownMenuItem onSelect={onUpdate}>
                     {t("pluginsPage.update")}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem
-                  className="text-danger-text focus:text-danger-text"
-                  onSelect={onUninstall}
-                >
-                  {t("pluginsPage.uninstall")}
-                </DropdownMenuItem>
+                {canRemove && (
+                  <DropdownMenuItem
+                    className="text-danger-text focus:text-danger-text"
+                    onSelect={onUninstall}
+                  >
+                    {t("pluginsPage.uninstall")}
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (

@@ -33,7 +33,17 @@ pub struct DesktopAppStatus {
 
 fn desktop_app(id: &str) -> Option<AppType> {
     let app = id.parse::<AppType>().ok()?;
-    app.spec().desktop_app.then_some(app)
+    // Grok Build Desktop only needs a restart after its own files changed, which the
+    // `grokbuild-desktop-sync` event reports. The spec flag would offer one on every switch.
+    (app.spec().desktop_app || app == AppType::GrokBuild).then_some(app)
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn desktop_label(app: &AppType) -> &'static str {
+    match app {
+        AppType::GrokBuild => "Grok Build Desktop",
+        _ => app.display_name(),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -56,13 +66,13 @@ impl DesktopApps {
                 Some(target) => platform::is_running(target, &app)?,
                 None => false,
             },
-            display_name: Some(app.display_name().to_string()),
+            display_name: Some(desktop_label(&app).to_string()),
         })
     }
 
     pub fn restart(&self, id: &str) -> Result<(), String> {
         let app = desktop_app(id).ok_or("Desktop app controls are not supported")?;
-        let label = app.display_name();
+        let label = desktop_label(&app);
         let mut target = self.target(&app, false)?;
         // An update can move an MSIX package or remove an executable. Re-resolve
         // before stopping anything; never retry an action that had side effects.

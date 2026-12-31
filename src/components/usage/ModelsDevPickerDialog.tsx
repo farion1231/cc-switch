@@ -44,6 +44,7 @@ const MAX_VISIBLE_ROWS = 200;
 interface ModelsDevPickerDialogProps {
   open: boolean;
   source?: ModelCatalogSource;
+  targetModelId?: string;
   onClose: () => void;
   /** 导入成功后调用（此时定价列表已刷新） */
   onImported: () => void;
@@ -52,6 +53,7 @@ interface ModelsDevPickerDialogProps {
 export function ModelsDevPickerDialog({
   open,
   source = DEFAULT_MODEL_CATALOG_SOURCE,
+  targetModelId,
   onClose,
   onImported,
 }: ModelsDevPickerDialogProps) {
@@ -145,7 +147,9 @@ export function ModelsDevPickerDialog({
     if (!selected) return;
 
     try {
-      const [pricing] = await resolveEntryPricing([selected]);
+      const [pricing] = await resolveEntryPricing([
+        targetModelId ? { ...selected, normalizedId: targetModelId } : selected,
+      ]);
       await updatePricing.mutateAsync({
         modelId: pricing.modelId,
         displayName: pricing.displayName,
@@ -347,7 +351,7 @@ export function ModelsDevPickerDialog({
                               shown: visible.length,
                               total: filtered.length,
                               defaultValue:
-                                "默认展示最新发布的 {{shown}} 个模型（共 {{total}} 个），输入关键字可全量搜索",
+                                "仅显示最新的 {{shown}} 个，共 {{total}} 个",
                             })}
                       </div>
                     )}

@@ -379,11 +379,13 @@ export function toModelPricing(
   entries: ModelsDevEntry[],
   current: readonly ModelPricing[] = [],
 ): ModelPricing[] {
-  const currentById = new Map(current.map((row) => [row.modelId, row]));
+  const currentById = new Map(
+    current.map((row) => [row.modelId.toLowerCase(), row]),
+  );
   const byModelId = new Map<string, ModelPricing>();
   for (const entry of entries) {
     if (byModelId.has(entry.normalizedId)) continue;
-    const existing = currentById.get(entry.normalizedId);
+    const existing = currentById.get(entry.normalizedId.toLowerCase());
     byModelId.set(entry.normalizedId, {
       modelId: entry.normalizedId,
       displayName: entry.modelName,

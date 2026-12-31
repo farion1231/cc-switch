@@ -4,6 +4,7 @@
 
 use super::codex_chat_common::{chat_content_segments, ChatContentSegment};
 use super::inline_think::InlineThinkSplitter;
+use crate::proxy::handlers::error_event_message;
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
@@ -36,11 +37,31 @@ struct Delta {
     /// 字符串或分段数组（Mistral 开思考后两者在同一条流里交替，#9902）。
     #[serde(default)]
     content: Option<Value>,
-    // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
-    #[serde(default, alias = "reasoning_content")]
+    // 思考文本：DeepSeek 用 reasoning_content，OpenRouter/Kimi/其它用 reasoning，
+    // GitHub Copilot 用 reasoning_text（#11071）。分开声明而不用 serde alias：同一个
+    // delta 带了其中两个（哪怕是 null）时，alias 会报 duplicate field，整块连正文一起丢。
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
     reasoning: Option<String>,
     #[serde(default)]
+    reasoning_text: Option<Value>,
+    #[serde(default)]
     tool_calls: Option<Vec<DeltaToolCall>>,
+}
+
+impl Delta {
+    /// 第一个非空的思考字段，优先级与 `extract_reasoning_field_text` 一致。
+    fn thinking_text(&self) -> Option<&str> {
+        [
+            self.reasoning_content.as_deref(),
+            self.reasoning.as_deref(),
+            self.reasoning_text.as_ref().and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.is_empty())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -341,6 +362,57 @@ pub(crate) fn hold_block_stops_until_next_event(
     }
 }
 
+/// 上游在 HTTP 200 的流里报的错，转成 Anthropic 的 `error` 事件；没有错误消息的占位值不算
+/// （部分网关每个 chunk 都带 `"error": null` 或空消息）。客户端收到它会丢掉半截回答重试，
+/// 收到 `message_stop` 则会把半截当成完整回答（#10666）。
+pub(super) fn upstream_error_event(error: Option<&Value>) -> Option<Bytes> {
+    Some(encode_upstream_error(&error_event_message(error?)?))
+}
+
+/// 用事件名 `event: error` 标出的错误，data 可能是错误对象，也可能是纯文本，一律算失败。
+pub(super) fn named_error_event(block: &str, data: &str) -> Option<Bytes> {
+    let named = block
+        .lines()
+        .any(|line| strip_sse_field(line, "event").is_some_and(|name| name.trim() == "error"));
+    if !named {
+        return None;
+    }
+    let message = serde_json::from_str::<Value>(data).ok().and_then(|body| {
+        body.get("error")
+            .and_then(error_event_message)
+            .or_else(|| error_event_message(&body))
+    });
+    Some(encode_upstream_error(message.as_deref().unwrap_or(data)))
+}
+
+fn encode_upstream_error(message: &str) -> Bytes {
+    log::warn!("[Claude] 上游在流中途报错: {message}");
+    let event = json!({
+        "type": "error",
+        "error": { "type": "stream_error", "message": message }
+    });
+    Bytes::from(format!("event: error\ndata: {event}\n\n"))
+}
+
+/// Chat 流里的错误：`event: error`、顶层或第一个 choice 上的 `error`，或只有
+/// `finish_reason: "error"`。
+fn chat_chunk_error_event(block: &str, data: &str) -> Option<Bytes> {
+    if let Some(event) = named_error_event(block, data) {
+        return Some(event);
+    }
+    if !data.contains("\"error\"") {
+        return None;
+    }
+    let chunk: Value = serde_json::from_str(data).ok()?;
+    let choice = chunk.pointer("/choices/0");
+    upstream_error_event(chunk.get("error"))
+        .or_else(|| upstream_error_event(choice?.get("error")))
+        .or_else(|| {
+            (choice?.get("finish_reason")? == "error")
+                .then(|| encode_upstream_error("Upstream ended the stream with an error"))
+        })
+}
+
 /// 创建 Anthropic SSE 流
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
@@ -444,6 +516,31 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                     return;
                                 }
 
+                                // 已经收到正常的 finish_reason 时回答是完整的，之后的报错不再算失败。
+                                if !has_emitted_message_delta {
+                                    if let Some(error_event) = chat_chunk_error_event(line, data) {
+                                        // 同下面的读取错误：先下发缓冲里的正文，再以 error 收尾。
+                                        let (thinking, text) = inline_think.flush();
+                                        for (block_type, delta) in
+                                            [("thinking", thinking), ("text", text)]
+                                        {
+                                            if let Some(delta) = &delta {
+                                                for sse_data in non_tool_block_events(
+                                                    block_type,
+                                                    delta,
+                                                    &mut next_content_index,
+                                                    &mut current_non_tool_block_type,
+                                                    &mut current_non_tool_block_index,
+                                                ) {
+                                                    yield Ok(Bytes::from(sse_data));
+                                                }
+                                            }
+                                        }
+                                        yield Ok(error_event);
+                                        return;
+                                    }
+                                }
+
                                 if let Ok(chunk) = serde_json::from_str::<OpenAIStreamChunk>(data) {
                                     log::debug!("[Claude/OpenRouter] <<< SSE chunk received");
 
@@ -517,12 +614,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 导致单个 chunk 内 text/thinking 块被反复关闭重开，正文碎片化。
                                         // 非流式路径 openai_to_anthropic 已对 reasoning_content 做同样的空值过滤，
                                         // 此处与之保持一致（也与下方 content 分支的 !content.is_empty() 对称）。
-                                        if let Some(reasoning) = choice
-                                            .delta
-                                            .reasoning
-                                            .as_ref()
-                                            .filter(|r| !r.is_empty())
-                                        {
+                                        if let Some(reasoning) = choice.delta.thinking_text() {
                                             for sse_data in non_tool_block_events(
                                                 "thinking",
                                                 reasoning,
@@ -1814,6 +1906,61 @@ mod tests {
             .any(|event| event_type(event) == Some("message_stop")));
     }
 
+    /// 上游在 200 的流里报错时以 error 收尾，不能伪装成 end_turn（#10666）。
+    #[tokio::test]
+    async fn upstream_error_chunk_ends_with_error_event() {
+        for (chunk, message) in [
+            (
+                r#"{"error":{"code":502,"message":"Provider disconnected"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}"#,
+                "Provider disconnected",
+            ),
+            (r#"{"error":{"message":"overloaded"}}"#, "overloaded"),
+            (r#"{"error":"quota exceeded"}"#, "quota exceeded"),
+            (
+                r#"{"choices":[{"error":{"message":"bad gateway"},"finish_reason":"error"}]}"#,
+                "bad gateway",
+            ),
+            (
+                r#"{"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+                "Upstream ended the stream with an error",
+            ),
+            // 错误只由事件名标出，data 直接是错误对象
+            (
+                "{\"message\":\"insufficient_user_quota\",\"code\":429}\nevent: error",
+                "insufficient_user_quota",
+            ),
+            ("upstream timeout\nevent: error", "upstream timeout"),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"half\"}}}}]}}\n\ndata: {chunk}\n\ndata: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            let last = events.last().unwrap();
+            assert_eq!(event_type(last), Some("error"), "{chunk}");
+            assert_eq!(last["error"]["message"], message, "{chunk}");
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event_type(event), Some("message_delta" | "message_stop"))));
+        }
+    }
+
+    /// 空的 error 字段、正文里出现的 "error"，以及正常结束之后的报错都不算失败。
+    #[tokio::test]
+    async fn empty_or_late_error_field_keeps_the_normal_ending() {
+        let input = concat!(
+            "data: {\"id\":\"c\",\"model\":\"m\",\"error\":null,\"choices\":[{\"delta\":{\"content\":\"say \\\"error\\\"\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"error\":{\"message\":\"\",\"code\":0},\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n",
+            "data: {\"error\":{},\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"error\":{\"message\":\"late\"}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_anthropic_events(input).await;
+        assert_eq!(event_type(events.last().unwrap()), Some("message_stop"));
+        assert!(!events
+            .iter()
+            .any(|event| event_type(event) == Some("error")));
+    }
+
     #[tokio::test]
     async fn test_stream_error_does_not_emit_success_terminal_events() {
         let upstream = stream::iter(vec![Err::<Bytes, _>(std::io::Error::other(
@@ -1932,6 +2079,67 @@ mod tests {
             collect_delta_text(&events, "text_delta", "/delta/text"),
             "某个历史？"
         );
+    }
+
+    #[tokio::test]
+    async fn test_copilot_reasoning_text_becomes_thinking_block() {
+        // #11071：GitHub Copilot 的思考流在 delta.reasoning_text，签名另走 reasoning_opaque。
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_text\":\"Check \"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning_text\":\"the config.\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"reasoning_opaque\":\"opaque-signature\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"Done\",\"reasoning_text\":null}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+
+        let block_types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.pointer("/content_block/type")?.as_str())
+            .collect();
+        assert_eq!(block_types, vec!["thinking", "text"]);
+        assert_eq!(
+            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+            "Check the config."
+        );
+        assert_eq!(
+            collect_delta_text(&events, "text_delta", "/delta/text"),
+            "Done"
+        );
+        assert!(!json!(events).to_string().contains("opaque-signature"));
+    }
+
+    #[tokio::test]
+    async fn test_multiple_reasoning_fields_in_one_delta_keep_the_chunk() {
+        // 同一个 delta 带多个思考字段时只取一个，且不能把同块的正文一起丢掉。
+        for (fields, expected) in [
+            (r#""reasoning":"a","reasoning_text":"b""#, "a"),
+            (r#""reasoning":null,"reasoning_text":"b""#, "b"),
+            (r#""reasoning":"","reasoning_text":"b""#, "b"),
+            (r#""reasoning":"a","reasoning_text":null"#, "a"),
+            (r#""reasoning_content":"c","reasoning":"a""#, "c"),
+            (r#""reasoning_content":null,"reasoning":null"#, ""),
+            (r#""reasoning_text":{"unexpected":true}"#, ""),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"hi\",{fields}}}}}]}}\n\n\
+                 data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
+                 data: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            assert_eq!(
+                collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+                expected,
+                "{fields}"
+            );
+            assert_eq!(
+                collect_delta_text(&events, "text_delta", "/delta/text"),
+                "hi",
+                "{fields}"
+            );
+        }
     }
 
     #[tokio::test]

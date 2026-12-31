@@ -7,13 +7,14 @@
 
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
 use crate::services::codex_oauth_models::{fetch_models_with_token_checked, CodexOAuthModelsError};
+use crate::services::codex_workspaces::fetch_workspace_names;
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{
     query_codex_quota_with_auth_status, CredentialStatus, SubscriptionQuota,
 };
 use std::future::Future;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Emitter, State};
 
 /// Codex OAuth 认证状态
 ///
@@ -51,10 +52,44 @@ pub async fn get_codex_oauth_quota(
     // the request is in flight. Transport errors retain the last good snapshot;
     // authentication/HTTP failures replace it so the tray hides invalid quotas.
     if let Ok(quota) = &result {
-        app_state.usage_cache.put_codex_oauth(id, quota.clone());
+        app_state
+            .usage_cache
+            .put_codex_oauth(id.clone(), quota.clone());
         crate::tray::schedule_tray_refresh(&app);
+        if quota.success {
+            refresh_workspace_names_in_background(app, Arc::clone(manager), id);
+        }
     }
     result
+}
+
+/// 账号表在后台变了（前端据此重新读取），payload 是 auth provider
+const MANAGED_AUTH_UPDATED_EVENT: &str = "managed-auth-updated";
+
+/// 额度查成功后顺带补 workspace 名称（#11023）。放后台：不拖慢额度显示，查不到也只是
+/// 继续显示邮箱，下次刷新额度再试。
+fn refresh_workspace_names_in_background(
+    app: tauri::AppHandle,
+    manager: Arc<CodexOAuthManager>,
+    id: String,
+) {
+    tauri::async_runtime::spawn(async move {
+        let refreshed = manager
+            .refresh_workspace_names(&id, |token, workspace| async move {
+                fetch_workspace_names(&token, &workspace).await
+            })
+            .await;
+        match refreshed {
+            Ok(true) => {
+                if let Err(e) = app.emit(MANAGED_AUTH_UPDATED_EVENT, "codex_oauth") {
+                    log::warn!("[CodexOAuth] 通知前端账号更新失败: {e}");
+                }
+                crate::tray::schedule_tray_refresh(&app);
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("[CodexOAuth] 查询 workspace 名称失败: {e}"),
+        }
+    });
 }
 
 async fn resolve_account_token_for_quota(

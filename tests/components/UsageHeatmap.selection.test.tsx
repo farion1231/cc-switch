@@ -286,11 +286,13 @@ describe("UsageHeatmap inline drawer & Shift+click range selection", () => {
     ];
   });
 
-  it("renders a Shift+click hint without any range-select switch", () => {
+  it("explains Shift+click in the help tip without any range-select switch", () => {
     render(<UsageHeatmap metric="tokens" refreshIntervalMs={0} />);
 
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-    expect(screen.getByText("usage.heatmap.rangeHint")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "usage.heatmap.title" }),
+    ).toHaveAccessibleDescription("usage.heatmap.help");
   });
 
   it("expands inline drawer on day click and toggles closed on second click", () => {

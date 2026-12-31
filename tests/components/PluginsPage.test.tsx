@@ -400,9 +400,10 @@ describe("PluginsPage", () => {
     await act(async () => pending.resolve({ changed: true }));
     await waitFor(() => expect(claudeListCalls()).toBe(2));
     expect(toggle).toHaveAttribute("data-state", "unchecked");
+    // 「新会话才生效」只在成功提示里说，页面上不再常驻
     expect(m.toastSuccess).toHaveBeenCalledWith(
       "pluginsPage.toast.disabled",
-      expect.anything(),
+      expect.objectContaining({ description: "pluginsPage.restartNote" }),
     );
     // 启停不动目录
     expect(m.listCatalog).toHaveBeenCalledTimes(1);
@@ -892,13 +893,18 @@ describe("PluginsPage", () => {
     expect(
       screen.getByRole("button", { name: "pluginsPage.refreshCatalog" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByText("pluginsPage.restartNoteGateway").length,
-    ).toBeGreaterThan(0);
 
     await userEvent.click(toggle);
     await waitFor(() =>
       expect(m.setEnabled).toHaveBeenCalledWith("openclaw", "a2a", false),
+    );
+    await waitFor(() =>
+      expect(m.toastSuccess).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          description: "pluginsPage.restartNoteGateway",
+        }),
+      ),
     );
   });
 
@@ -1263,9 +1269,6 @@ describe("PluginsPage", () => {
     expect(
       screen.getByRole("button", { name: "pluginsPage.refreshCatalog" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByText("pluginsPage.restartNote").length,
-    ).toBeGreaterThan(0);
 
     // 需要配置 MCP 变量的插件启用失败时，开关弹回并展示 CLI 报错
     m.setEnabled.mockRejectedValueOnce(
@@ -1816,5 +1819,49 @@ describe("PluginsPage", () => {
     ).toBeDisabled();
 
     await act(async () => installPending.resolve({ changed: true }));
+  });
+
+  it("allows uninstalling non-toggleable Grok Build Desktop local plugins without showing Update", async () => {
+    const desktopLocal = plugin({
+      id: "desktop-local:my-local",
+      name: "my-local",
+      marketplace: "desktop-local",
+      scope: null,
+      manageable: false,
+      removable: true,
+      installable: false,
+    });
+    m.listInstalled.mockResolvedValue([desktopLocal]);
+    m.listCatalog.mockResolvedValue([]);
+    m.uninstall.mockResolvedValue({ changed: true });
+
+    renderPage({ initialApp: "grokbuild" });
+
+    const list = await screen.findByTestId("plugins-installed");
+    expect(await enableSwitch()).toBeDisabled();
+
+    const moreBtn = within(list).getByRole("button", {
+      name: "pluginsPage.moreActions",
+    });
+    expect(moreBtn).toBeEnabled();
+
+    await userEvent.click(moreBtn);
+    expect(
+      screen.queryByRole("menuitem", { name: "pluginsPage.update" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "pluginsPage.uninstall" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "pluginsPage.uninstall" }),
+    );
+
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith(
+        "grokbuild",
+        "desktop-local:my-local",
+      ),
+    );
   });
 });

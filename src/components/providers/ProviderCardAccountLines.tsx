@@ -11,6 +11,7 @@ import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFoote
 import StepcodeAccountQuotaFooter from "@/components/StepcodeAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
 import { useStepcodeRegionLabel } from "@/lib/query/stepcode";
+import { managedAccountName } from "@/lib/managedAccountName";
 
 function useResolvedAgyAccount(boundAccountId: string | null) {
   const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
@@ -100,7 +101,7 @@ export function CodebuddyOfficialAccountLine({
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
             {t("authCenter.codebuddy.statusLoadFailed", {
-              defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+              defaultValue: "无法读取 WorkBuddy Code 账号，请重试。",
             })}
           </span>
         </span>
@@ -270,14 +271,15 @@ export function CodexOauthAccountLine({
         <>
           <span
             className="min-w-0 truncate"
-            title={manualNote ?? account.login}
+            title={manualNote ?? managedAccountName(account)}
           >
             {manualNote ??
               (providerNameIncludesAccountLogin
-                ? t("codex.openAiAccount", {
+                ? account.workspace_name ||
+                  t("codex.openAiAccount", {
                     defaultValue: "OpenAI 账号",
                   })
-                : account.login)}
+                : managedAccountName(account))}
           </span>
           {planSuffix}
           {account.reauth_required && (
