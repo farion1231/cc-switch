@@ -528,7 +528,7 @@ context_window = 500000
     meta,
   });
 
-  it("keeps an imported Chat backend without adding a proxy override", async () => {
+  it("keeps imported Chat without an override until Responses is selected", async () => {
     const onSubmit = vi.fn();
     render(
       <GrokBuildProviderForm
@@ -540,18 +540,25 @@ context_window = 500000
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
-    expect(
-      screen.getByRole("combobox", { name: /上游格式/ }),
-    ).toHaveTextContent("Chat Completions");
+    const format = screen.getByRole("combobox", { name: /上游格式/ });
+    expect(format).toHaveTextContent("Chat Completions");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     const saved = onSubmit.mock.calls[0][0];
     expect(saved.meta).not.toHaveProperty("apiFormat");
     expect(JSON.parse(saved.settingsConfig).config).toContain(
       'api_backend = "chat_completions"',
     );
+
+    fireEvent.keyDown(format, { key: "R" });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const changed = onSubmit.mock.calls[1][0];
+    expect(changed.meta.apiFormat).toBe("openai_responses");
+    expect(JSON.parse(changed.settingsConfig).config).toContain(
+      'api_backend = "responses"',
+    );
   });
 
-  it("keeps a raw Messages backend through key entry and an explicit format change", async () => {
+  it("preserves raw Messages during key entry and switches direct mode when Responses is selected", async () => {
     const onSubmit = vi.fn();
     render(
       <GrokBuildProviderForm
@@ -583,12 +590,13 @@ context_window = 500000
     expect(format).toHaveTextContent("Anthropic Messages");
     fireEvent.keyDown(format, { key: "R" });
     expect(format).toHaveTextContent("Responses");
+    expect(raw.value).toContain('api_backend = "responses"');
     expect(desktop).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     const saved = onSubmit.mock.calls[0][0];
     expect(saved.meta.apiFormat).toBe("openai_responses");
     expect(JSON.parse(saved.settingsConfig).config).toContain(
-      'api_backend = "messages"',
+      'api_backend = "responses"',
     );
   });
 

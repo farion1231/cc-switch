@@ -340,9 +340,9 @@ export function GrokBuildProviderForm({
       baseUrl,
       name: form.getValues("name") || initialConfig.name,
       apiKey,
+      apiBackend,
       contextWindow: Number.parseInt(contextWindow, 10),
       ...overrides,
-      apiBackend,
     };
     setRawConfig((current) => updateGrokBuildConfig(current, next));
   };
@@ -631,7 +631,18 @@ export function GrokBuildProviderForm({
                   syncStructuredConfig({ upstreamModel: value });
                 }}
                 apiFormat={effectiveApiFormat}
-                onApiFormatChange={setApiFormat}
+                onApiFormatChange={(value) => {
+                  setApiFormat(value);
+                  // 显式切回原生 Responses 后无需路由，直连也要切换协议。
+                  if (
+                    value === "openai_responses" &&
+                    apiBackend !== GROK_BUILD_DEFAULT_API_BACKEND
+                  ) {
+                    syncStructuredConfig({
+                      apiBackend: GROK_BUILD_DEFAULT_API_BACKEND,
+                    });
+                  }
+                }}
                 anthropicAuthField={anthropicAuthField}
                 onAnthropicAuthFieldChange={setAnthropicAuthField}
                 impersonateClaudeCode={impersonateClaudeCode}
