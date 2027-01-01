@@ -62,6 +62,19 @@ fn sync_agy_usage_from_files(
     )
 }
 
+fn files_need_v7_opaque_scan(
+    files: &[(String, PathBuf)],
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> bool {
+    files.iter().any(|(_, path)| {
+        let cursor_key = format!("agy:{}", path.to_string_lossy());
+        cursors
+            .get(&cursor_key)
+            .and_then(|c| c.parser_state.as_deref())
+            .is_some_and(|s| s.starts_with("v7:"))
+    })
+}
+
 fn sync_agy_usage_from_files_with_cursors(
     db: &Database,
     files: Vec<(String, PathBuf)>,
@@ -71,12 +84,7 @@ fn sync_agy_usage_from_files_with_cursors(
     if files.is_empty() {
         return Ok(result);
     }
-    let opaque_sessions: HashSet<String> = if cursors.iter().any(|(key, c)| {
-        key.starts_with("agy:")
-            && c.parser_state
-                .as_deref()
-                .is_some_and(|s| s.starts_with("v7:"))
-    }) {
+    let opaque_sessions: HashSet<String> = if files_need_v7_opaque_scan(&files, cursors) {
         let conn = lock_conn!(db.conn);
         let mut stmt = conn.prepare(
             "SELECT DISTINCT session_id, model FROM proxy_request_logs
@@ -2725,6 +2733,39 @@ mod tests {
                 .unwrap(),
             "0.75".parse::<rust_decimal::Decimal>().unwrap()
         );
+    }
+
+    #[test]
+    fn deleted_v7_cursors_do_not_trigger_opaque_scan() {
+        use crate::services::session_usage::SyncCursor;
+
+        let active = PathBuf::from("active/transcript_full.jsonl");
+        let deleted = PathBuf::from("deleted/transcript_full.jsonl");
+        let files = vec![("active".to_string(), active.clone())];
+        let cursor = |state: &str| SyncCursor {
+            last_modified: 1,
+            last_byte_offset: Some(10),
+            parser_state: Some(state.to_string()),
+            ..Default::default()
+        };
+
+        let mut cursors = crate::services::session_usage::SyncCursors::new();
+        cursors.insert(format!("agy:{}", active.to_string_lossy()), cursor("v8:ok"));
+        cursors.insert(
+            format!("agy:{}", deleted.to_string_lossy()),
+            cursor("v7:stale"),
+        );
+        cursors.insert(
+            format!("codex:{}", active.to_string_lossy()),
+            cursor("v7:other-app"),
+        );
+        assert!(!files_need_v7_opaque_scan(&files, &cursors));
+
+        cursors.insert(
+            format!("agy:{}", active.to_string_lossy()),
+            cursor("v7:old"),
+        );
+        assert!(files_need_v7_opaque_scan(&files, &cursors));
     }
 
     #[test]
