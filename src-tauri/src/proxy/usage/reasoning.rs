@@ -16,6 +16,10 @@ pub(crate) fn reasoning_effort(body: &Value) -> Option<String> {
         }
         _ => {}
     }
+    // Codex keeps the session's starting effort at the top level after a mid-session switch.
+    if let Some(effort) = crate::proxy::providers::codex_configuration_update_effort(body) {
+        return Some(effort.trim().to_ascii_lowercase());
+    }
     [
         "/reasoning/effort",
         "/reasoning_effort",
@@ -94,6 +98,36 @@ mod tests {
         ] {
             assert_eq!(reasoning_effort(&body).as_deref(), expected, "{body}");
         }
+    }
+
+    /// Codex 中途切换档位只追加 `configuration_update`，顶层仍是会话起始档位（#11005）。
+    #[test]
+    fn codex_mid_session_updates_override_the_starting_effort() {
+        let update =
+            |effort: &str| json!({"type": "configuration_update", "reasoning": {"effort": effort}});
+        let user = json!({"type": "message", "role": "user", "content": "hi"});
+        for (input, expected) in [
+            (json!([user, update("high"), user]), "high"),
+            (json!([update("high"), user, update("LOW"), user]), "low"),
+            (json!([update("none"), user]), "none"),
+            (json!([update("high"), update(" "), user]), "high"),
+            (
+                json!([update(""), {"type": "configuration_update"}]),
+                "medium",
+            ),
+            // 只认更新条目，别的条目带 reasoning 不算。
+            (
+                json!([{"type": "message", "reasoning": {"effort": "high"}}]),
+                "medium",
+            ),
+            (json!([user]), "medium"),
+            (json!("hi"), "medium"),
+        ] {
+            let body = json!({"reasoning": {"effort": "medium"}, "input": input});
+            assert_eq!(reasoning_effort(&body).as_deref(), Some(expected), "{body}");
+        }
+        let body = json!({"input": [update("high")]});
+        assert_eq!(reasoning_effort(&body).as_deref(), Some("high"));
     }
 
     #[test]

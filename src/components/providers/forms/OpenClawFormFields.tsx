@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useCallback } from "react";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import { openclawApiProtocols } from "@/config/openclawProviderPresets";
 import type { ProviderCategory, OpenClawModel } from "@/types";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { openclawPresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenClawModel, metadataFilledAnything } from "./modelMetadataFill";
 
@@ -66,6 +68,9 @@ interface OpenClawFormFieldsProps {
 
   /** 按元素 id 取要显示的红字 */
   errorFor?: (field: string) => string | undefined;
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 /** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
@@ -89,6 +94,7 @@ export function OpenClawFormFields({
   userAgent,
   onUserAgentChange,
   errorFor,
+  proxyUrl,
 }: OpenClawFormFieldsProps) {
   const { t } = useTranslation();
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -149,7 +155,9 @@ export function OpenClawFormFields({
       return;
     }
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey)
+    fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
+      proxyUrl,
+    })
       .then((models) => {
         setFetchedModels(models);
         if (models.length === 0) {
@@ -165,7 +173,7 @@ export function OpenClawFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, t]);
+  }, [baseUrl, apiKey, proxyUrl, t]);
 
   // Remove a model entry
   const handleRemoveModel = (index: number) => {
@@ -194,20 +202,22 @@ export function OpenClawFormFields({
     onModelsChange(newModels);
   };
 
-  // 选中拉取到的模型：改 ID，再补上它已知的窗口、输出上限、推理、模态和价格。
+  // 选中拉取到的模型、或手打完模型 ID 后，补上它已知的窗口、输出上限、推理、模态和价格。
   // 补全可能晚到，要用最新的列表和回调提交。
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: openclawPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  const handleSelectFetchedModel = (index: number, id: string) => {
+  const changeModelId = (index: number, id: string) =>
     commitModels(
       modelsRef.current.map((model, i) =>
         i === index ? { ...model, id } : model,
       ),
     );
+  const fillModelMetadataFor = (index: number, id: string) => {
     // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
     const rowKey = modelKeysRef.current[index];
     fillModelMetadata(id, (metadata) => {
@@ -267,12 +277,6 @@ export function OpenClawFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-fg-2">
-          {t("openclaw.apiProtocolHint", {
-            defaultValue:
-              "选择与供应商 API 兼容的协议类型。大多数供应商使用 OpenAI Completions 格式。",
-          })}
-        </p>
       </div>
 
       {/* Base URL */}
@@ -304,15 +308,18 @@ export function OpenClawFormFields({
 
       {/* User-Agent */}
       <div className="flex items-center justify-between border-l border-border pl-3">
-        <div className="space-y-0.5">
+        <div className="flex items-center gap-1">
           <FormLabel>
             {t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
           </FormLabel>
-          <p className="text-xs text-fg-2">
+          <HelpTip
+            title={t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
+          >
             {t("openclaw.userAgentHint", {
-              defaultValue: "部分供应商需要浏览器 User-Agent 才能正常访问。",
+              defaultValue:
+                "部分供应商会拒绝没有浏览器 User-Agent 的请求，访问被拒时再打开。",
             })}
-          </p>
+          </HelpTip>
         </div>
         <Switch checked={userAgent} onCheckedChange={onUserAgentChange} />
       </div>
@@ -397,9 +404,10 @@ export function OpenClawFormFields({
                       <ImeSafeInput
                         id={idField}
                         value={model.id}
-                        onValueChange={(value) =>
-                          handleModelChange(index, "id", value)
-                        }
+                        onValueChange={(value) => changeModelId(index, value)}
+                        {...typedModelId((id) =>
+                          fillModelMetadataFor(index, id),
+                        )}
                         placeholder={t("openclaw.modelIdPlaceholder", {
                           defaultValue: "claude-sonnet-5-5",
                         })}
@@ -412,7 +420,10 @@ export function OpenClawFormFields({
                       {fetchedModels.length > 0 && (
                         <ModelDropdown
                           models={fetchedModels}
-                          onSelect={(id) => handleSelectFetchedModel(index, id)}
+                          onSelect={(id) => {
+                            changeModelId(index, id);
+                            fillModelMetadataFor(index, id);
+                          }}
                         />
                       )}
                     </div>
@@ -576,7 +587,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-input-cost-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.input ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -601,7 +612,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-output-cost-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.output ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -626,7 +637,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-cache-read-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.cacheRead ?? ""}
                               onChange={(event) =>
                                 handleCostChange(
@@ -651,7 +662,7 @@ export function OpenClawFormFields({
                               id={`openclaw-model-cache-write-${modelKey}`}
                               type="number"
                               min={0}
-                              step="0.001"
+                              step="any"
                               value={model.cost?.cacheWrite ?? ""}
                               onChange={(event) =>
                                 handleCostChange(

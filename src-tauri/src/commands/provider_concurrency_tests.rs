@@ -131,6 +131,7 @@ fn deleting_during_native_list_refresh_does_not_resurrect_the_provider() {
     };
 
     let mut deleting = std::pin::pin!(super::delete_provider(
+        app.handle().clone(),
         app.state(),
         "kimi".into(),
         "deleted".into()

@@ -1,0 +1,82 @@
+{
+  "version": "4.0.66",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "已添加的 Kimi For Coding 请改用 k3.2-flash",
+      "zh-TW": "已新增的 Kimi For Coding 請改用 k3.2-flash",
+      "en": "Kimi is retiring older models: switch saved Kimi For Coding providers to k3.2-flash",
+      "ja": "追加済みの Kimi For Coding は k3.2-flash に変更してください"
+    },
+    {
+      "type": "new",
+      "zh": "Windows 上可以在会话管理里一键恢复会话",
+      "zh-TW": "Windows 上可以在工作階段管理裡一鍵恢復工作階段",
+      "en": "Resume sessions from the session manager with one click on Windows",
+      "ja": "Windows でもセッション管理からワンクリックで再開できるように"
+    },
+    {
+      "type": "new",
+      "zh": "隐私过滤器可以自定义关键词和正则规则",
+      "zh-TW": "隱私過濾器可以自訂關鍵字和正規表示式規則",
+      "en": "Add your own keyword and regex rules to the privacy filter",
+      "ja": "プライバシーフィルターに独自のキーワードや正規表現を追加可能に"
+    },
+    {
+      "type": "new",
+      "zh": "请求显示「未定价」时，点一下就能补上价格",
+      "zh-TW": "請求顯示「未定價」時，點一下就能補上價格",
+      "en": "Click \"Unpriced\" in a request's details to add the missing price",
+      "ja": "リクエストの「価格未設定」をクリックして価格を追加できるように"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Claude Code 走路由时，上游中途报错被当成正常回答",
+      "zh-TW": "修復 Claude Code 走路由時，上游中途報錯被當成正常回答",
+      "en": "Fixed mid-answer upstream errors taken as normal answers in Claude Code with Routing",
+      "ja": "ルーティング中の Claude Code で途中エラーが正常な回答になる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "数据库损坏无法启动时，可以从最近的备份恢复",
+      "zh-TW": "資料庫損壞無法啟動時，可以從最近的備份還原",
+      "en": "Restore the latest backup when a damaged database keeps CC Switch from starting",
+      "ja": "データベースの破損で起動できないとき、最新のバックアップから復元可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 OpenCode 的历史用量不断增加",
+      "zh-TW": "修復 OpenCode 的歷史用量不斷增加",
+      "en": "Fixed OpenCode's past usage growing on every start",
+      "ja": "OpenCode の過去の使用量が増え続ける問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "应用页把桌面版和命令行版合成一行，状态可选启用、仅隐藏、停用",
+      "zh-TW": "應用頁把桌面版和命令列版合成一行，狀態可選啟用、僅隱藏、停用",
+      "en": "Apps page: desktop and CLI share one row, with Enabled, Hide only or Disabled",
+      "ja": "アプリページでデスクトップ版と CLI を 1 行に統合、状態は 3 種類から選択"
+    },
+    {
+      "type": "new",
+      "zh": "手动输入模型 ID 也会自动填上下文窗口和最大输出",
+      "zh-TW": "手動輸入模型 ID 也會自動填入上下文視窗和最大輸出",
+      "en": "Typing a model ID now fills in its context window and max output",
+      "ja": "モデル ID の手動入力でもコンテキストウィンドウと最大出力を自動入力"
+    },
+    {
+      "type": "new",
+      "zh": "同一邮箱的多个 ChatGPT 工作区会显示工作区名称",
+      "zh-TW": "同一信箱的多個 ChatGPT 工作區會顯示工作區名稱",
+      "en": "ChatGPT workspaces that share one email now show their names",
+      "ja": "同じメールアドレスの ChatGPT ワークスペースに名前を表示"
+    },
+    {
+      "type": "new",
+      "zh": "界面新增巴西葡萄牙语",
+      "zh-TW": "介面新增巴西葡萄牙語",
+      "en": "The interface is now available in Brazilian Portuguese",
+      "ja": "表示言語にブラジルポルトガル語を追加"
+    }
+  ]
+}

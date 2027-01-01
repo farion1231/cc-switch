@@ -38,14 +38,37 @@ function clockWithArrow(arrow: string) {
   };
 }
 
+/** 两个叠着的闪电（前面实心，后面只露出描边），和 ChatGPT / Codex 应用里的 Ultrafast 图标一样 */
+function DoubleZap(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <path d="M12 2 1.5 13.5H8L6 22 16.5 10.5H10z" fill="currentColor" />
+      <path d="M18 2 16 10.5h6.5L12 22" />
+    </svg>
+  );
+}
+
 /**
  * 请求日志里的计价小图标，新增一种标记就在这里加一行。放的位置按含义分：
- * 模型跑在哪一档（Fast）跟在模型名后面，只影响单价的（长上下文、峰谷）跟在费用后面。
+ * 模型跑在哪一档（Fast、Ultrafast）跟在模型名后面，只影响单价的（长上下文、峰谷）跟在费用后面。
  * 统一用实心、12px、不带底色：同一种标记常常连着几十行都有，带底色会抢过数字。
  */
 const MARKS = {
   // 和 ChatGPT / Codex 应用一样，用闪电标 Fast
   fast: { icon: Zap, labelKey: "usage.fastMode", className: "fill-current" },
+  ultrafast: {
+    icon: DoubleZap,
+    labelKey: "usage.ultrafastMode",
+    className: "",
+  },
   longContext: {
     icon: Layers,
     labelKey: "usage.longContext",

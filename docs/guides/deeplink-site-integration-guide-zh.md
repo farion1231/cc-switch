@@ -110,11 +110,11 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 `apiFormat` 在不同应用里落到不同的地方：
 
 - **Claude Code、Codex、Grok Build**：这三个客户端只会说自己的原生格式（Claude Code 是 Anthropic，另两个是 Responses）。写了非原生格式，导入的卡片会带「需要路由」标记，用户切过去时要开启本地路由，由 CC Switch 转换请求格式。
-- **Claude Desktop**：Desktop 只认 `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` 这类模型名。Anthropic 格式且模型全是这类名字（或没写模型）时导成直连卡，写了的模型都进 Desktop 的模型菜单；有别的模型名或写了非 Anthropic 格式时导成模型映射卡，经本地路由转发，Sonnet、Opus、Haiku、Fable 四档分别取 `sonnetModel`、`opusModel`、`haikuModel`、`fableModel`，没写的档用 `model`（没写 `model` 时用写了的第一个档位模型）。
+- **Claude Desktop**：Desktop 只认 `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` 这类模型名。Anthropic 格式且模型全是这类名字（或没写模型）时导成直连卡，写了的模型都进 Desktop 的模型菜单；有别的模型名或写了非 Anthropic 格式时导成模型映射卡，经本地路由转发，Sonnet、Opus、Haiku、Fable 四档分别取 `sonnetModel`、`opusModel`、`haikuModel`、`fableModel`，没写的档用 `model`（没写 `model` 时用写了的第一个档位模型）。写了非 Anthropic 格式时至少要写一个模型，否则导入失败。
 - **OpenCode、OpenClaw、Hermes、Pi**：这些客户端自己支持多种格式，CC Switch 把 `apiFormat` 换算成它们配置里的协议字段（OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、Hermes 的 `api_mode`），客户端直接用这种格式请求你的接口，不经过本地路由。MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、ZCode 也是这样；WorkBuddy 的自定义模型只走 Chat Completions。
 - **Antigravity CLI**：`apiFormat` 决定 Enterprise Gateway 的协议，`gemini_native` 是 Gemini 原生接口，`openai_chat` 是 Chat Completions，agy 直接用这种格式请求你的接口。`model` 写进网关的模型表，是 agy 的默认模型；写 Gemini 4 的型号时，思考等级会自动填好。地址带不带 `/v1`、`/v1beta` 都行，CC Switch 写入时会去掉。
 
-地址按所选格式的惯例写：Anthropic 格式在 Claude Code 里不带 `/v1`（如 `https://api.example.com`），OpenAI 两种格式一般带 `/v1`。OpenCode、OpenClaw、Hermes、Pi 的地址是各自 SDK 的 base URL，拼路径的方式不统一：同样是 Anthropic 格式，CC Switch 内置预设里 OpenCode 的地址带 `/v1`，Hermes 和 Pi 的不带。请为每个应用分别生成链接，地址以你在该应用里实测能通的写法为准。
+地址按所选格式的惯例写：Anthropic 格式在 Claude Code 里不带 `/v1`（如 `https://api.example.com`），OpenAI 两种格式一般带 `/v1`。OpenCode、OpenClaw、Hermes、Pi 的地址是各自 SDK 的 base URL，拼路径的方式不统一：同样是 Anthropic 格式，CC Switch 内置预设里 OpenCode 的地址带 `/v1`，Hermes 和 Pi 的不带。请为每个应用分别生成链接，地址以你在该应用里实测能通的写法为准。WorkBuddy 要写完整的 Chat Completions 地址（如 `https://api.example.com/v1/chat/completions`），CC Switch 不会补路径。
 
 ### 常用参数
 
@@ -180,20 +180,22 @@ CC Switch 内置图标里没有你的品牌时，用 `iconUrl` 给一个图片�
 
 </details>
 
-### Codex：附带 config.toml
+### Codex：附带 config.toml 与模型列表
 
 <details>
-<summary>只有要带 <code>wire_api</code>、请求头、推理强度等额外设置时才需要，展开看收哪些键、拒绝哪些写法</summary>
+<summary>需要导入模型列表（<code>modelCatalog</code>），或带 <code>wire_api</code>、请求头、推理强度等额外设置时展开</summary>
 
 两种写法：
 
-- `configFormat=json`，内容是 `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml 原文>"}`；
+- `configFormat=json`（默认），内容是 `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml 原文>", "modelCatalog": {"models": [...]}}`（三项都可按需只写其中一部分，地址和 Key 已在 URL 参数里时只写 `{"modelCatalog": {"models": [...]}}` 即可）；
 - `configFormat=toml`，内容直接是 `config.toml` 原文。
+
+用 JSON 写法时，`modelCatalog.models` 会导入到供应商卡片的「模型列表」，切换后生成 `cc-switch-model-catalog.json` 供 Codex `/model` 和桌面端选择器使用。每项支持 `model`（必填）、`displayName`、`contextWindow`、`inputModalities`（`text` / `image` / `audio`）、`supportsParallelToolCalls`、`reasoningLevels` 和 `defaultReasoningLevel`；`baseInstructions` 这类系统提示词字段不从链接导入。默认模型优先取 URL 的 `model`，其次 `config.toml` 的顶层 `model`，再其次列表第一项，并在列表中排到第一行；确认框会完整列出将导入的模型。
 
 CC Switch 不会把整份文件照搬进用户的 `~/.codex/config.toml`，只收属于这个供应商的部分：
 
 - **选中的那张 `[model_providers.<id>]` 表**：`model_provider` 指向的那张；没写 `model_provider` 时文件里只能有一张。表里收这些键：`name`、`base_url`、`wire_api`、`requires_openai_auth`、`experimental_bearer_token`、`model_catalog_url`、`capabilities`、`query_params`、`http_headers`、`request_max_retries`、`stream_max_retries`、`stream_idle_timeout_ms`、`websocket_connect_timeout_ms`、`supports_websockets`、`supports_standalone_web_search`。
-- **顶层的模型相关字段**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`，以及 `[agents]` 的子代理模型、`[memories]` 的记忆模型。
+- **顶层的模型相关字段**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`，以及 `[agents]` 的子代理模型、`[memories]` 的记忆模型。
 
 其他的一律不收：`[features]`、`[tools]`、MCP、sandbox、`notify`、其他供应商表等，这些是用户自己的全局设置。
 
@@ -466,6 +468,7 @@ Sub2API 自带给 CC Switch 用的 `GET /v1/usage` 接口，用 API Key 认证�
 - `config` 是 Base64 的 `{"mcpServers": {"<ID>": {...}}}`，一条链接可以带多个服务器。
 - 用户已经有同 ID 的服务器时，只会给它勾上新的应用，配置内容不会被链接覆盖。想更新配置请换一个 ID。
 - 导入即写入客户端配置文件。`enabled` 参数目前不起作用。
+- 会读取本机凭据、环境变量或执行命令取请求头的字段（如 `bearer_token_env_var`、`env_http_headers`、`env_vars`、`headersHelper`、`authProviderType`）会让这个服务器导入失败；地址和请求头里也不能引用环境变量（`${VAR}`、`$VAR`、`%VAR%`）。
 
 **提示词**（`resource=prompt`）
 
@@ -675,6 +678,6 @@ app.post("/api/ccswitch-link", requireLogin, (req, res) => {
 | `iconUrl` | 下载并作为卡片图标 | 忽略，显示 `icon` 或名称首字母 |
 | 「导入后立即切换 / 启用」 | 确认框里的开关，`enabled` 是初始值 | 直接按链接的 `enabled` 执行；OpenCode / OpenClaw / Hermes 总是写进应用配置 |
 
-后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，CodeBuddy 从 v4.0.41 起，Qoder 从 v4.0.48 起。
+后来加入的应用在更早的版本上会被拒绝导入：供应商链接里 Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi 从 v4.0.26 起支持，GitHub Copilot CLI 从 v4.0.29 起，WorkBuddy 从 v4.0.38 起，ZCode 从 v4.0.44 起（带 `config` 从 v4.0.55 起）；MCP 的 `apps` 里 WorkBuddy 从 v4.0.31 起，WorkBuddy Code 从 v4.0.41 起，Qoder 从 v4.0.48 起。
 
 想让各个版本表现一致：用量查询显式写 `usageEnabled=true`；Codex / Grok Build 的关键信息（地址、Key、模型）同时写进 URL 参数，不要只放在 `config` 里。你的接口不是应用的默认格式时，旧版本导入的卡片格式会不对，可以在按钮旁提示用户升级 CC Switch。

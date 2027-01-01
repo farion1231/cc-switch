@@ -36,3 +36,11 @@ fn qoder_is_one_app_for_both_editions() {
     assert!(AppType::from_str("qoder-cn").is_err());
     assert_eq!(AppType::Qoder.as_str(), "qoder");
 }
+
+#[test]
+fn parse_stepcode_aliases() {
+    assert_eq!(AppType::from_str("stepcode").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::from_str("step-code").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::from_str("step_code").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::StepCode.as_str(), "stepcode");
+}

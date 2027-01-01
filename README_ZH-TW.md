@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI 的全方位管理工具
+### Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes Agent、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI 與 Step Code 的全方位管理工具
 
 **一鍵切換 API 供應商，集中管理 MCP、Skills 與提示詞，不必再手動編輯 JSON / TOML / YAML 設定檔。**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 唯一官方網站：**[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | 繁體中文 | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [更新日誌](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | 繁體中文 | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | [Deutsch](README_DE.md) | [Português-BR](README_BR.md) | [更新日誌](CHANGELOG.md)
 
 **[下載與安裝](#下載與安裝) · [快速開始](#快速開始) · [功能特性](#功能特性) · [常見問題](#常見問題) · [使用手冊](docs/user-manual/zh/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>點擊收合</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro 是 Moonshot AI 迄今最強的 3T 級開放權重模型，支援 100 萬 Token 的上下文視窗。它以 Kimi K3 為基礎，投入大幅增加的後訓練算力，在程式開發、Agent 工作流程、3D 創作與推理等方面都有持續進步。透過 CC Switch，你可以輕鬆在各種 Agentic 工具中設定並切換到 Kimi K3.1 Pro。
+Kimi K3.2 Flash 專為日常高頻任務打造，主打快速回應與成本效益，支援 100 萬 Token 的上下文視窗，並原生支援圖片與影片輸入。它在程式開發、推理與 Agent 任務中表現出色，適合批次處理與高頻工作流程，也適合平行執行子任務。透過 CC Switch，你可以輕鬆設定並切換 Kimi。
 
 試試 **Kimi Code 方案**（[中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)），或透過 Kimi 開放平台使用 **API**（[中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)）。
 
@@ -90,18 +90,23 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>感謝 LAYSO AI 贊助本專案！LAYSO AI 是一家高穩定、高性價比的 AI API 服務商，支援 Claude Code、Codex、Gemini、DeepSeek、Kimi、GLM 等 100+ 主流 AI 模型。GPT 最低 0.025x 倍率，中國模型 2.5 折起，GPT 上下文不額外雙倍計費，提供企業專線、智慧路由及開立發票服務。LAYSO AI 為 CC Switch 使用者提供專屬福利，透過<a href="https://www.layso.ai/?aff=ccswitch">此連結</a>註冊，新使用者首次儲值付款時填寫優惠碼 <strong>「ccswitch」</strong>，即可享 9 折優惠！</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>感謝 ModelGo 贊助本專案！ModelGo 是一站式 AI 模型聚合平台，一組 API Key 即可呼叫 Claude、GPT、Gemini、DeepSeek 等熱門模型，以及圖片、語音、影片模型。相容 OpenAI 和 Anthropic 協定，無縫接入 Claude Code、Codex、Cursor 等工具。服務可用性 99.99%，並提供 7×24 小時技術支援。呼叫費用逐筆可查，提供視覺化儀表板，支援預算與消費上限管理。🎁透過<a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">此連結</a>註冊即享 5 折 DeepSeek V4.1 Flash 1214 最新版，首次儲值最高還可享 25 美元獎勵！</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
-<td>感謝 OpenModel 贊助本專案！OpenModel 針對特定用戶端提供專屬折扣：在支援的模型上，Codex 最高 1 折、Claude Code 最高 4 折，幫助開發者在不改變使用習慣的前提下降低 API 成本。只需連接你的 OpenModel API Key，照常使用 Codex 或 Claude Code 即可，系統會自動偵測支援的用戶端並套用折扣路由，無需額外參數或手動設定路由。你還可以為每個 API Key 單獨設定備援行為，選擇在折扣路由暫時不可用時以標準價格繼續使用，或直接停止。CC Switch 用戶可透過<a href="https://www.openmodel.ai?ref=cc-switch">此連結</a>註冊，並使用優惠碼 <strong>「cc-switch」</strong> 享首次儲值 9 折優惠。</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>感謝 WahoAI 贊助本專案！<strong>100 萬 Token，換個通道能省多少？</strong>　🎁 <strong><a href="https://www.wahoai.com/s/3/en">註冊 WahoAI，個人首次儲值享 9 折</a></strong><br>在 WahoAI 模型市場搜尋你常用的模型，把各通道的輸入、輸出和快取單價與官方價逐項對照。再看看首字延遲和成功率，挑一條價格合適、回應也快的通道。<br><strong>換通道，不換 API Key。</strong>除錯程式碼選「低延遲優先」，替整個儲存庫補測試選「低價優先」。Claude Code、Codex 和 Gemini CLI 的設定都能一鍵匯入 CC Switch。每次請求走了哪條通道、花了多少錢，隨時可查。<br>新使用者透過上方連結註冊，首次儲值時自動填入優惠碼。每人限一次，2027 年 1 月 27 日 17:29（UTC+8）截止。</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>感謝 GrooRoute Pro 贊助本專案！GrooRoute Pro 是一個可靠、流暢的 AI API 中轉平台，可存取 OpenAI、Claude、DeepSeek 等主流模型。它部署在海外伺服器上，可自選計費倍率檔位，並同時提供按量計費與訂閱方案，讓你依需求靈活選擇，線路穩定、回應迅速，讓呼叫各種 AI 能力更輕鬆。CC Switch 用戶專屬福利：透過<a href="https://grooroute.pro/sign-up?aff=qqm9">此連結</a>註冊，即可獲得 ¥5 免費體驗額度！</td>
+<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
+<td>感謝 OpenModel 贊助本專案！OpenModel 針對特定用戶端提供專屬折扣：在支援的模型上，Codex 最高 1 折、Claude Code 最高 4 折，幫助開發者在不改變使用習慣的前提下降低 API 成本。只需連接你的 OpenModel API Key，照常使用 Codex 或 Claude Code 即可，系統會自動偵測支援的用戶端並套用折扣路由，無需額外參數或手動設定路由。你還可以為每個 API Key 單獨設定備援行為，選擇在折扣路由暫時不可用時以標準價格繼續使用，或直接停止。CC Switch 用戶可透過<a href="https://www.openmodel.ai?ref=cc-switch">此連結</a>註冊，並使用優惠碼 <strong>「cc-switch」</strong> 享首次儲值 9 折優惠。</td>
 </tr>
 
 <tr>
@@ -144,11 +149,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>感謝 RunAPI 贊助本專案！RunAPI 是一個高性能且可靠的 AI 模型 API 閘道，一組 API Key 即可存取 OpenAI、Claude、Gemini、DeepSeek、Grok 等 150+ 款主流模型，價格最低可至官方價的 10%，穩定性出色。可與 Claude Code、OpenClaw 等工具無縫搭配。CC Switch 用戶專屬福利：透過<a href="https://runapi.site/register?aff=iOKB">此連結</a>註冊，首次儲值即可享 9 折優惠！</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>感謝 OspreyAI 贊助本專案！ACS OspreyAI 是為開發者與企業打造的一站式多模型 API 平台。一組 API Key 即可存取國內外頂尖模型，包括 Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek 與騰訊混元。平台相容 OpenAI、Anthropic 等主流 API 協定，並適用於 Claude Code、Codex、OpenCode、Pi、Hermes 等熱門 AI 工具。國際模型比官方價格低 20–40%，國產模型低 30–50%。統一儲值、統一計費、用量追蹤與靈活的模型切換，適合 AI 應用開發、內容生產與自動化工作流程。透過<a href="https://open.ospreyai.cn">此連結</a>建立帳號即可享優惠，快速接入國內外頂尖模型。</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code、Codex、Gemini CLI 等 AI 程式開發工具各有自己的設定�
 
 **CC Switch** 把這一切整合進單一桌面應用程式：選擇預設、輸入金鑰，一鍵切換。切換時只會替換連線資訊——端點、金鑰與模型——因此你自己加入的外掛、Hook、MCP 與註解都會原封不動。
 
-- **一個應用程式，十九種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、CodeBuddy CLI、ZCode 與 Qoder CLI
+- **一個應用程式，二十種工具** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、GitHub Copilot CLI、WorkBuddy、WorkBuddy Code、ZCode、Qoder CLI 與 Step Code
 - **告別手動編輯** — 90+ 個供應商預設，包含 AWS Bedrock、NVIDIA NIM 與社群中轉服務
 - **直連、路由或聚合，隨你選擇** — 直連讓工具直接連到供應商；路由則讓請求經由你的電腦轉發，轉換 API 格式並自動故障轉移，讓你能在 Claude Code 中使用 GPT、在 Codex 中使用 Claude；聚合會把多個供應商的模型放進 Claude Code、Claude Desktop、Codex 或 Antigravity 的同一份模型清單，每個請求都會送往你所選模型所屬的供應商
 - **集中管理 MCP、Skills 與提示詞** — MCP 伺服器和 Skills 只需新增一次，再選擇要同步到哪些工具；提示詞則依各工具分別維護
@@ -336,7 +336,7 @@ paru -S cc-switch-bin
 - **Skills**：點擊側欄的「Skills」→「發現技能」→ 搜尋 skills.sh 或瀏覽 GitHub 儲存庫 → 一鍵安裝到支援的工具
 - **專案**：先在「設定 → 通用」中開啟「顯示專案切換」，然後在 Claude Code、Claude Desktop 或 Codex 頁面，開啟頂端的專案切換器 →「新建專案」以儲存目前的設定；之後從切換器中選擇它，就能一次切換整套設定
 - **工作階段**：點擊側欄的「工作階段」→ 瀏覽並搜尋對話歷史、開啟閱讀檢視，或還原各工具的工作階段
-- **帳號**：點擊側欄的「授權中心」，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder 帳號登入，將你的訂閱用作供應商。Kimi Code 支援多個官方帳號，每個帳號有獨立的憑證與原生供應商；首次登入會使用 Kimi 原生的預設憑證槽位。登入、重新驗證與登出都在這裡管理。仍存在於原生設定中的 Kimi 官方 OAuth 節點會在供應商頁面受到保護；已儲存的設定檔可在其原生節點移除後刪除。
+- **帳號**：點擊側欄的「授權中心」，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、WorkBuddy Code、Qoder 帳號登入，將你的訂閱用作供應商。Kimi Code 支援多個官方帳號，每個帳號有獨立的憑證與原生供應商；首次登入會使用 Kimi 原生的預設憑證槽位。登入、重新驗證與登出都在這裡管理。仍存在於原生設定中的 Kimi 官方 OAuth 節點會在供應商頁面受到保護；已儲存的設定檔可在其原生節點移除後刪除。
 
 > **注意**：首次啟動時，CC Switch 會自動把你現有的 Claude Code、Codex、Gemini CLI、Grok Build 與 Antigravity 設定匯入為名為 `default` 的供應商，並為這些工具與 Claude Desktop 各新增一個官方供應商，因此你原有的設定不會遺失。
 
@@ -366,9 +366,10 @@ paru -S cc-switch-bin
 | Oh My Pi | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | GitHub Copilot CLI | 共存 / 開啟終端機 | – | – | 新增 | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
 | WorkBuddy | 共存 | – | – | 新增 | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | 共存 | – | – | 新增 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| WorkBuddy Code | 共存 | – | – | 新增 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | 共存 | – | – | 新增 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **切換**：同一時間只有一個供應商生效；**共存**：多個供應商會同時寫入該工具自己的設定，由你在工具內挑選其中一個。GitHub Copilot CLI 的自帶模型卡（BYOK）是共存式，官方登入卡只能開啟終端機：卡片不寫入工具設定，從卡片開啟的終端機會依這張卡啟動工具。
 - **本地路由**：CC Switch 在你的電腦上轉發請求並轉換 API 格式；詳見下方的[本地路由與故障轉移](#本地路由與故障轉移)。Claude Desktop 也有直連 / 路由兩種模式，經由同一個本地路由轉發，但不做故障轉移；「模型映射」的供應商（非 Claude 模型）只能在路由模式下使用。
@@ -383,7 +384,7 @@ paru -S cc-switch-bin
 - **90+ 個供應商預設** — 選擇預設並輸入金鑰即可新增供應商，也可建立自訂設定。新增面板支援依名稱（包含中文名稱）與網域搜尋，同一家廠商的不同方案與地區會合併成一列
 - **只動關鍵欄位** — 切換時只會替換端點、金鑰與模型等連線資訊；外掛、Hook、MCP、你自己加入的設定與註解都保持原樣。編輯器會顯示切換後設定檔的樣子，CC Switch 也會在第一次改寫每個設定檔之前自動備份
 - **專案** — 把 Claude Code 或 Codex 目前的供應商、MCP、Skills 與提示詞檔案儲存為一個專案（Claude Desktop 只儲存供應商），之後可從頁面頂端的專案切換器或系統匣一鍵切換整套設定；切換到另一個專案時，目前的狀態會自動存回前一個專案。專案切換器預設隱藏，請在「設定 → 通用」中開啟「顯示專案切換」
-- **帳號（Beta）** — 在側欄的「授權中心」登入多個 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 帳號，以及 DeepSeek Harness 的官方登入（單帳號），並將這些訂閱用作供應商（在 Claude Code、Claude Desktop 與 Codex 中跨用戶端使用的訂閱卡如 Copilot、Codex OAuth、xAI OAuth 必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
+- **帳號（Beta）** — 在側欄的「授權中心」登入多個 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、WorkBuddy Code 與 Qoder 帳號，以及 DeepSeek Harness 的官方登入（單帳號），並將這些訂閱用作供應商（在 Claude Code、Claude Desktop 與 Codex 中跨用戶端使用的訂閱卡如 Copilot、Codex OAuth、xAI OAuth 必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
 - **Claude Desktop 的第三方供應商** — 直接連接 Anthropic 相容端點；對於非 Claude 模型，請選擇「模型映射」，透過本地路由把 Sonnet、Opus、Haiku 等檔位對應到供應商的實際模型
 - **通用供應商** — 一份設定即可同步到 Claude Code、Codex 與 Gemini CLI
 - 一鍵切換、系統匣快速切換（切換式工具切換供應商，共存式工具新增供應商）、拖曳排序、匯入/匯出
@@ -417,7 +418,7 @@ paru -S cc-switch-bin
 
 - **用量儀表板** — 不需要本地路由：預設會自動掃描各工具的本機工作階段日誌，並依供應商與模型追蹤請求數、Token、快取命中率、輸出速度與花費，附趨勢圖、全年熱力圖與逐筆請求日誌
 - **額度與餘額** — 供應商卡片與系統匣會顯示剩餘額度與重置倒數，例如「5h 94% left」：官方訂閱額度（Claude、ChatGPT、Gemini、SuperGrok）、Coding Plan 的 5 小時 / 每週 / 每月額度（Kimi、智譜 GLM、MiniMax、火山方舟等），以及帳戶餘額（DeepSeek、OpenRouter、矽基流動等）；部分需要先在供應商卡片上透過「設定用量查詢」開啟，其他供應商則可撰寫自訂用量指令碼。ChatGPT 訂閱還會顯示剩餘的額度重置次數與 Codex Credits 餘額
-- **自訂定價** — 可為每個模型設定價格，或從 models.dev 匯入
+- **自訂定價** — 可為每個模型設定價格，或從 models.dev、modelinfo.dev 匯入
 
 ### 工作階段管理與工作區
 
@@ -439,7 +440,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch 支援哪些 AI 工具？</strong></summary>
 
-CC Switch 支援十九個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**CodeBuddy CLI**、**ZCode**、**Qoder CLI**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
+CC Switch 支援二十個工具：**Claude Code**、**Claude Desktop**、**Codex**、**Gemini CLI**、**Grok Build**、**OpenCode**、**OpenClaw**、**Hermes**、**Pi**、**MiniMax Code**、**Kimi Code**、**DeepSeek Harness**、**Antigravity**、**Oh My Pi**、**GitHub Copilot CLI**、**WorkBuddy**、**WorkBuddy Code**、**ZCode**、**Qoder CLI**、**Step Code**。每個工具都有專屬的供應商預設與設定管理；各工具支援的功能請見[各工具支援的功能](#各工具支援的功能)。
 
 </details>
 
@@ -473,7 +474,7 @@ Claude Code 不受影響：聚合模型的變更會立即生效。
 <details>
 <summary><strong>切換供應商會更動我的外掛、Hook 或其他設定嗎？</strong></summary>
 
-不會。為 Claude Code、Codex、Gemini CLI、Grok Build 或 Antigravity 切換供應商時，CC Switch 只會替換設定檔中的**關鍵欄位**：端點、金鑰、模型名稱與 API 協定（Codex 另含推理強度，Gemini CLI 另含驗證方式），以及少數屬於供應商的相容性選項（例如 Claude Code 的「停用 Artifact 工具」與上下文視窗）。外掛、Hook、權限、MCP、你自己加入的環境變數、註解與格式都保持原樣，並適用於每個供應商。
+不會。為 Claude Code、Codex、Gemini CLI、Grok Build 或 Antigravity 切換供應商時，CC Switch 只會替換設定檔中的**關鍵欄位**：端點、金鑰、模型名稱與 API 協定（Codex 另含推理強度，Gemini CLI 另含驗證方式），以及少數屬於供應商的相容性選項（例如 Claude Code 的上下文視窗）。外掛、Hook、權限、MCP、你自己加入的環境變數、註解與格式都保持原樣，並適用於每個供應商。
 
 你可以在工具本身或手動編輯設定檔來變更這些共用設定。你也可以在 CC Switch 中編輯任一供應商：編輯器會顯示「切換到此供應商後設定檔的樣子」。儲存時，關鍵欄位會存入該供應商，其餘所有變更則寫入設定檔，並適用於每個供應商。
 

@@ -29,6 +29,9 @@ import {
   urlIssues,
 } from "./helpers/formIssues";
 import { normalizeProviderKey } from "./helpers/providerKey";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
+import { getMcodeApiKey, setMcodeApiKey } from "@/utils/mcodeApiKeys";
 import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
@@ -54,6 +57,7 @@ const API_FORMATS = [
   { value: "anthropic-messages", label: "Anthropic Messages" },
   { value: "openai-completions", label: "OpenAI Chat Completions" },
   { value: "openai-responses", label: "OpenAI Responses" },
+  { value: "google-generative-ai", label: "Google Generative AI" },
 ];
 const configSchema = z
   .object({
@@ -148,9 +152,16 @@ export function McodeProviderForm({
       ? undefined
       : presets[Number(presetId)];
   const category = initialData?.category ?? preset?.category ?? "custom";
-  const [extraOptions, setExtraOptions] = useState(
-    toOpencodeExtraOptions(config.options ?? {}),
+  // MiniMax Code 的多 Key 列表归 Key 输入框管，不当作额外选项显示和改写。
+  const extraOptionsOf = (options: OpenCodeProviderOptions = {}) => {
+    if (!isNative) return toOpencodeExtraOptions(options);
+    const { apiKeys: _apiKeys, ...rest } = options;
+    return toOpencodeExtraOptions(rest);
+  };
+  const [extraOptions, setExtraOptions] = useState(() =>
+    extraOptionsOf(config.options),
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key becomes `custom_provider.<key>` and MCode's default-model
@@ -175,6 +186,9 @@ export function McodeProviderForm({
     },
   });
   const name = form.watch("name");
+  const apiKey = isNative
+    ? getMcodeApiKey(config.options)
+    : (config.options?.apiKey ?? "");
   const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
   const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = !jsonValid
@@ -197,7 +211,7 @@ export function McodeProviderForm({
         ...apiKeyIssues(
           t,
           OPENCODE_FIELD_IDS.apiKey,
-          !apiKeyRequired || Boolean(config.options?.apiKey?.trim()),
+          !apiKeyRequired || Boolean(apiKey.trim()),
         ),
         ...urlIssues(
           t,
@@ -220,6 +234,7 @@ export function McodeProviderForm({
     update({ ...config, options: { ...config.options, ...next } });
   const choosePreset = (id: string) => {
     setPresetId(id);
+    setProxyUrl("");
     if (id === DSH_ACCOUNT_PRESET_ID) return;
     const selected = id === "custom" ? undefined : presets[Number(id)];
     const next = selected?.settingsConfig ?? {
@@ -230,7 +245,7 @@ export function McodeProviderForm({
       models: {},
     };
     update(next, selected?.providerKey ?? "");
-    setExtraOptions(toOpencodeExtraOptions(next.options));
+    setExtraOptions(extraOptionsOf(next.options));
     setProviderKey(selected?.providerKey ?? "");
     form.reset({
       name: selected?.name ?? "",
@@ -245,14 +260,7 @@ export function McodeProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={presetEntries}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        aggregator: t("providerForm.categoryAggregation"),
-        third_party: t("providerForm.categoryThirdParty"),
-      }}
       onPresetChange={choosePreset}
-      category={category}
     />
   );
   if (isAccountLogin) {
@@ -286,7 +294,10 @@ export function McodeProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta:
+                category === "official"
+                  ? initialData?.meta
+                  : withProviderProxy(initialData?.meta, proxyUrl),
               providerKey: isEdit ? providerId : providerKey,
               presetCategory: category,
               settingsConfig: JSON.stringify({
@@ -343,8 +354,14 @@ export function McodeProviderForm({
             presetModelSources={mcodePresetModelSources}
             npm={config.api ?? "anthropic-messages"}
             onNpmChange={(api) => update({ ...config, api })}
-            apiKey={config.options?.apiKey ?? ""}
-            onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
+            apiKey={apiKey}
+            onApiKeyChange={(next) =>
+              updateOptions(
+                isNative
+                  ? setMcodeApiKey(config.options ?? {}, next)
+                  : { apiKey: next },
+              )
+            }
             category={category}
             shouldShowApiKeyLink={Boolean(preset?.apiKeyUrl)}
             websiteUrl={preset?.apiKeyUrl ?? ""}
@@ -362,13 +379,26 @@ export function McodeProviderForm({
               const options: OpenCodeProviderOptions = {
                 ...(config.options ?? {}),
               };
+              const { apiKeys } = options;
+              if (isNative) delete options.apiKeys;
               mergeOpencodeExtraOptionRows(options, draft);
+              if (isNative && apiKeys !== undefined) options.apiKeys = apiKeys;
               update({ ...config, options });
             }}
             required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
             errorFor={errorFor}
             onModelIdIssue={onModelIdIssue}
+            proxyUrl={proxyUrl}
           />
+          {category !== "official" && (
+            <ProviderProxyField
+              key={presetId}
+              id="mcode-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly
+            />
+          )}
         </fieldset>
         {isNative ? (
           <NativeConfigEditor
@@ -392,9 +422,7 @@ export function McodeProviderForm({
                 return;
               }
               setConfig(result.data);
-              setExtraOptions(
-                toOpencodeExtraOptions(result.data.options ?? {}),
-              );
+              setExtraOptions(extraOptionsOf(result.data.options));
               setJsonValid(true);
               setNativeError(null);
             }}
@@ -431,7 +459,7 @@ export function McodeProviderForm({
                 try {
                   const next = configSchema.parse(JSON.parse(text));
                   setConfig(next);
-                  setExtraOptions(toOpencodeExtraOptions(next.options ?? {}));
+                  setExtraOptions(extraOptionsOf(next.options));
                   setJsonValid(true);
                 } catch {
                   setJsonValid(false);

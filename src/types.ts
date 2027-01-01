@@ -68,7 +68,7 @@ export interface UsageScript {
   templateType?: TemplateType; // 模板类型（用于后端判断验证规则）
   apiKey?: string; // 用量查询专用的 API Key（通用模板使用）
   baseUrl?: string; // 用量查询专用的 Base URL（通用和 NewAPI 模板使用）
-  accessToken?: string; // 访问令牌（NewAPI 模板使用）
+  accessToken?: string; // 访问令牌（NewAPI 模板使用；MiniMax 按量余额存 Admin Key）
   userId?: string; // 用户ID（NewAPI 模板使用）
   accessKeyId?: string; // 火山方舟 AccessKey ID（用量查询签名用，与推理 Key 分离）
   secretAccessKey?: string; // 火山方舟 SecretAccessKey
@@ -223,6 +223,10 @@ export interface ProviderMeta {
   codexCopilotApiFormat?: string;
   // 通用认证绑定
   authBinding?: AuthBinding;
+  // Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+  grokDesktopAccountId?: string;
+  // Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+  grokDesktopSync?: boolean;
   // Claude 认证字段名
   apiKeyField?: ClaudeApiKeyField;
   // 是否将 base_url 视为完整 API 端点（代理直接使用此 URL，不拼接路径）
@@ -248,6 +252,8 @@ export interface ProviderMeta {
   maxOutputTokens?: number;
   // Custom User-Agent for local proxy routing. Only applied by the local proxy.
   customUserAgent?: string;
+  // Per-provider outbound proxy URL. Ignored while the global proxy is enabled.
+  proxyUrl?: string;
   // Local proxy request overrides. Only applied by the local proxy after route transforms.
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
   // Upstream streaming for the local proxy; the proxy restores the client's own shape.
@@ -403,6 +409,7 @@ export interface RemoteSnapshotInfo {
   dbCompatVersion?: number | null;
   compatible: boolean;
   artifacts: string[];
+  artifactSizes?: Record<string, number>;
   layout: RemoteSnapshotLayout;
   remotePath: string;
   encrypted?: boolean;
@@ -516,6 +523,9 @@ export interface Settings {
   // User has finished or skipped the onboarding tour (shown once to every user,
   // including those who dismissed the old welcome dialog)
   onboardingTourSeen?: boolean;
+  // User has finished or skipped the tour since it started letting them choose
+  // apps and features (shown once more to users who saw the earlier tour)
+  setupTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -539,6 +549,12 @@ export interface Settings {
 
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
+  // CC Switch 管理哪些应用（应用 ID）。没有这个字段＝全部管理；不在名单里的应用界面不显示，
+  // 后端也不读写它的客户端文件。只读：改它要调 settingsApi.setAppManaged，整份保存带回去的值会被后端忽略
+  managedApps?: string[];
+  // 关掉的功能（功能 ID，见 src/config/features.ts）。没有这个字段＝全部开着。只读：改它要调
+  // settingsApi.setFeatureEnabled，整份保存带回去的值会被后端忽略
+  disabledFeatures?: string[];
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
   // Auth Center section IDs explicitly hidden by the user
@@ -589,6 +605,8 @@ export interface Settings {
   qoderConfigDir?: string;
   // 覆盖 Qoder CLI（国内版）配置目录（可选）
   qoderCnConfigDir?: string;
+  // 覆盖 Step Code 配置根目录（可选）
+  stepcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -933,6 +951,7 @@ export interface McpApps {
   omp?: boolean;
   zcode?: boolean;
   qoder?: boolean;
+  stepcode?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）

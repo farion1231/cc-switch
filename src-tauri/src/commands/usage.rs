@@ -5,9 +5,11 @@ use crate::services::model_pricing::{
     ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
     ModelsDevSyncState,
 };
+use crate::services::usage_export::{UsageExportResult, UsageExportSpec};
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
 /// 数据库操作放到阻塞线程池里跑：同步命令在 Tauri 2 里跑在主线程上。
 /// 不仅聚合扫描会卡窗口，启动定价同步等小查询等待会话同步持有的锁时也会。
@@ -115,6 +117,19 @@ pub async fn get_usage_first_date(
     .await
 }
 
+/// 获取用量按小时（本机时区）的分布，固定 24 项
+#[tauri::command]
+pub async fn get_usage_hour_distribution(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+) -> Result<UsageHourDistribution, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_usage_hour_distribution(start_date, end_date)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn get_provider_stats(
     state: State<'_, AppState>,
@@ -176,6 +191,141 @@ pub async fn get_request_detail(
     request_id: String,
 ) -> Result<Option<RequestLogDetail>, AppError> {
     run_db_query(&state, move |db| db.get_request_detail(&request_id)).await
+}
+
+/// 导出用量统计与请求日志：由后端弹出原生保存对话框并写入文件。
+/// 用户取消保存时返回 `None`；成功时返回保存路径与实际导出的请求日志条数。
+#[tauri::command]
+pub async fn export_usage_data<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    format: String,
+    scope: String,
+    filters: Option<LogFilters>,
+) -> Result<Option<UsageExportResult>, AppError> {
+    let spec = UsageExportSpec::new(&format, &scope, filters)?;
+    let default_name = spec.default_file_name(chrono::Local::now());
+    let extension = spec.format.extension();
+    let dialog_label = spec.format.dialog_label();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter(dialog_label, &[extension])
+            .set_file_name(&default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("打开保存对话框失败: {error}")))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|error| AppError::Message(format!("无效的保存路径: {error}")))?;
+    let path = ensure_export_extension(path, extension);
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::services::usage_export::export_usage_data(&db, &path, &spec)
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("导出用量数据失败: {error}")))??;
+    Ok(Some(result))
+}
+
+/// 保存对话框筛选器不强制扩展名：没带正确扩展名时补上。补完的名字用户没在对话框里确认过，
+/// 撞上已有文件就换一个，不覆盖。
+fn ensure_export_extension(path: std::path::PathBuf, extension: &str) -> std::path::PathBuf {
+    let already_has = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(extension));
+    if already_has {
+        return path;
+    }
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "usage-export".to_string());
+    let mut candidate = path.with_file_name(format!("{file_name}.{extension}"));
+    let mut index = 1;
+    while candidate.exists() {
+        candidate = path.with_file_name(format!("{file_name} ({index}).{extension}"));
+        index += 1;
+    }
+    candidate
+}
+
+const MAX_USAGE_POSTER_BYTES: usize = 25 * 1024 * 1024;
+const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+fn decode_validated_png_base64(input: &str) -> Result<Vec<u8>, AppError> {
+    use base64::Engine as _;
+
+    let trimmed = input.trim();
+    let payload = trimmed
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(trimmed);
+    if payload.is_empty() {
+        return Err(AppError::InvalidInput("PNG 数据为空".to_string()));
+    }
+    let estimated_bytes = payload.len() / 4 * 3;
+    if estimated_bytes > MAX_USAGE_POSTER_BYTES + 3 {
+        return Err(AppError::InvalidInput("PNG 数据过大".to_string()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|error| AppError::InvalidInput(format!("PNG Base64 解码失败: {error}")))?;
+    if bytes.len() > MAX_USAGE_POSTER_BYTES {
+        return Err(AppError::InvalidInput("PNG 数据过大".to_string()));
+    }
+    if bytes.len() < PNG_SIGNATURE.len() || &bytes[..PNG_SIGNATURE.len()] != PNG_SIGNATURE {
+        return Err(AppError::InvalidInput("无效的 PNG 文件头".to_string()));
+    }
+    Ok(bytes)
+}
+
+/// 弹出原生保存对话框并保存年度报告 PNG 海报；用户取消时返回 `None`。
+#[tauri::command]
+pub async fn save_usage_poster<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    default_name: String,
+    png_base64: String,
+) -> Result<Option<String>, AppError> {
+    let bytes = decode_validated_png_base64(&png_base64)?;
+    let trimmed_name = default_name.trim();
+    let file_name = if trimmed_name.is_empty() {
+        "cc-switch-wrapped.png".to_string()
+    } else {
+        trimmed_name.to_string()
+    };
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("PNG Image", &["png"])
+            .set_file_name(&file_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("打开保存对话框失败: {error}")))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|error| AppError::Message(format!("无效的保存路径: {error}")))?;
+    let path = ensure_export_extension(path, "png");
+    let saved_path = path.to_string_lossy().into_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::write(&path, &bytes)
+            .map_err(|error| AppError::Message(format!("保存海报失败: {error}")))
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("保存海报任务失败: {error}")))??;
+
+    Ok(Some(saved_path))
 }
 
 #[tauri::command]
@@ -352,6 +502,19 @@ pub fn get_session_usage_last_sync() -> Option<i64> {
     crate::services::session_usage::last_sync_completed_at()
 }
 
+/// 命令、提交、构建测试、MCP、Skill、子代理的次数，范围是秒级时间戳
+#[tauri::command]
+pub async fn get_agent_activity_summary(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+) -> Result<crate::services::agent_activity::AgentActivitySummary, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_agent_activity_summary(start_date, end_date)
+    })
+    .await
+}
+
 /// Codex reset 成功后，无论重导是否导入新行或返回错误，都必须通知前端刷新。
 /// 调用方应只在 reset 成功后调用，避免把未发生的数据变更误报为重建完成。
 fn finish_codex_rebuild(
@@ -392,6 +555,57 @@ pub async fn fetch_exchange_rates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_validated_png_base64_accepts_valid_png_and_rejects_invalid_payloads() {
+        use base64::Engine as _;
+
+        let sample_png = [
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        ];
+        let raw_b64 = base64::engine::general_purpose::STANDARD.encode(sample_png);
+        let data_url = format!("data:image/png;base64,{raw_b64}");
+
+        assert_eq!(decode_validated_png_base64(&raw_b64).unwrap(), sample_png);
+        assert_eq!(decode_validated_png_base64(&data_url).unwrap(), sample_png);
+        assert!(decode_validated_png_base64("").is_err());
+        assert!(decode_validated_png_base64("data:image/png;base64,").is_err());
+
+        let fake_b64 = base64::engine::general_purpose::STANDARD.encode(b"not-a-png-file");
+        assert!(decode_validated_png_base64(&fake_b64).is_err());
+        assert!(decode_validated_png_base64("!!!invalid-base64!!!").is_err());
+    }
+
+    #[test]
+    fn export_extension_is_added_only_when_missing_or_different() {
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.xlsx"), "xlsx"),
+            std::path::PathBuf::from("usage.xlsx")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.CSV"), "csv"),
+            std::path::PathBuf::from("usage.CSV")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage"), "csv"),
+            std::path::PathBuf::from("usage.csv")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.txt"), "xlsx"),
+            std::path::PathBuf::from("usage.txt.xlsx")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("usage.csv"), b"keep me").unwrap();
+        assert_eq!(
+            ensure_export_extension(dir.path().join("usage"), "csv"),
+            dir.path().join("usage (1).csv")
+        );
+        assert_eq!(
+            ensure_export_extension(dir.path().join("usage.csv"), "csv"),
+            dir.path().join("usage.csv")
+        );
+    }
 
     #[test]
     #[serial_test::serial]

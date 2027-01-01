@@ -65,6 +65,9 @@ vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: () => <div />,
 }));
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: () => <div />,
+}));
 
 describe("CodexOAuthSection", () => {
   let scrollIntoViewDescriptor: PropertyDescriptor | undefined;
@@ -137,6 +140,43 @@ describe("CodexOAuthSection", () => {
     } else {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     }
+  });
+
+  it("shows the workspace name after an email shared by several accounts", async () => {
+    const auth = mocks.useCodexOauth();
+    mocks.useCodexOauth.mockReturnValue({
+      ...auth,
+      accounts: [
+        { ...auth.accounts[0], workspace_name: "Acme" },
+        { ...auth.accounts[1], login: "user@example.com" },
+      ],
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CodexOAuthSection />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("user@example.com · Acme")).toBeInTheDocument();
+    expect(screen.getByText("user@example.com")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CodexOAuthSection
+          mode="select"
+          selectedAccountId="account-1"
+          onAccountSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("combobox"));
+    expect(
+      screen.getByRole("option", { name: "user@example.com · Acme" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "user@example.com" }),
+    ).toBeInTheDocument();
   });
 
   it("does not render account quota by default", () => {

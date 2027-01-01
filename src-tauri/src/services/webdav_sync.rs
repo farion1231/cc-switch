@@ -200,6 +200,7 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
         "dbCompatVersion": db_compat_version,
         "compatible": compatible,
         "artifacts": snapshot.manifest.artifacts.keys().collect::<Vec<_>>(),
+        "artifactSizes": snapshot.manifest.artifacts.iter().map(|(name, meta)| (name, meta.size)).collect::<BTreeMap<_, _>>(),
         "layout": snapshot.layout.as_str(),
         "remotePath": remote_dir_display(settings, snapshot.layout),
         "encrypted": snapshot.manifest.encryption.is_some(),

@@ -1,8 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgentActivitySummary,
   UsageSummary,
+  UsageHourDistribution,
   UsageSummaryByApp,
   DailyStats,
+  GrokDesktopUsageStatus,
   ProviderStats,
   ModelStats,
   RequestLog,
@@ -13,6 +16,9 @@ import type {
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  UsageExportFormat,
+  UsageExportResult,
+  UsageExportScope,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
@@ -115,6 +121,22 @@ export const usageApi = {
     });
   },
 
+  /** 用量按小时（本机时区）的分布；没有小时数据时 `from` 为 null，24 项全为 0 */
+  getUsageHourDistribution: async (
+    startDate?: number,
+    endDate?: number,
+  ): Promise<UsageHourDistribution> => {
+    return invoke("get_usage_hour_distribution", { startDate, endDate });
+  },
+
+  /** 会话里的命令、提交、测试、MCP、Skill、子代理汇总；没有记录时 `from` 为 null */
+  getAgentActivitySummary: async (
+    startDate?: number,
+    endDate?: number,
+  ): Promise<AgentActivitySummary> => {
+    return invoke("get_agent_activity_summary", { startDate, endDate });
+  },
+
   getProviderStats: async (
     startDate?: number,
     endDate?: number,
@@ -161,6 +183,26 @@ export const usageApi = {
 
   getRequestDetail: async (requestId: string): Promise<RequestLog | null> => {
     return invoke("get_request_detail", { requestId });
+  },
+
+  /**
+   * 弹出原生保存对话框并导出用量数据；用户取消保存时返回 null。
+   * `filters` 仅在 `scope === "filtered"` 时传入，后端按当前筛选条件导出全部匹配记录。
+   */
+  exportUsageData: async (
+    format: UsageExportFormat,
+    scope: UsageExportScope,
+    filters?: LogFilters,
+  ): Promise<UsageExportResult | null> => {
+    return invoke("export_usage_data", { format, scope, filters });
+  },
+
+  /** 弹出原生保存对话框并保存年度报告 PNG 海报；用户取消保存时返回 null。 */
+  saveUsagePoster: async (
+    defaultName: string,
+    pngBase64: string,
+  ): Promise<string | null> => {
+    return invoke("save_usage_poster", { defaultName, pngBase64 });
   },
 
   getModelPricing: async (): Promise<ModelPricing[]> => {
@@ -222,6 +264,15 @@ export const usageApi = {
   /** 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）；本次启动后还没扫过时为 null */
   getSessionUsageLastSync: async (): Promise<number | null> => {
     return invoke("get_session_usage_last_sync");
+  },
+
+  getGrokDesktopUsageStatus: async (): Promise<GrokDesktopUsageStatus> => {
+    return invoke("get_grok_desktop_usage_status");
+  },
+
+  /** 往 ~/.cursor/hooks.json 加 / 去掉记录 token 的 hook，成功后才记下开关 */
+  setGrokDesktopUsageEnabled: async (enabled: boolean): Promise<void> => {
+    return invoke("set_grok_desktop_usage_enabled", { enabled });
   },
 
   rebuildCodexUsage: async (): Promise<SessionSyncResult> => {

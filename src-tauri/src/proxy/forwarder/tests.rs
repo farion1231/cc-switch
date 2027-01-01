@@ -59,6 +59,162 @@ fn opencode_upstream_host_matching() {
     assert!(!is_opencode_upstream(None));
 }
 
+fn opencode_classifier_body() -> Value {
+    json!({
+        "model": "deepseek-v4.1-flash", "max_tokens": 2112,
+        "stop_sequences": ["</block>"],
+        "system": [
+            {"type": "text", "text": "Review the next tool call."},
+            {"type": "text", "text": "Return <block>yes</block> or <block>no</block>."}
+        ],
+        "messages": [{"role": "user", "content": "Review this tool call"}]
+    })
+}
+
+#[test]
+fn opencode_classifier_disables_thinking_and_allows_rectifier_replay() {
+    let fwd = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let original = opencode_classifier_body();
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/inference/go/anthropic"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        provider_proxy: None,
+        endpoint: "/v1/messages?beta=true",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let mut wire = wire_body(original.clone());
+    let mut body = wire.next().unwrap();
+    fwd.prepare_provider_body(&mut body, &attempt);
+    let mut expected = original.clone();
+    expected["thinking"] = json!({"type": "disabled"});
+    assert_eq!(body, expected);
+
+    let mut retry = RetryBody::new(&fwd, &wire, &attempt);
+    let replay = retry.get().unwrap();
+    assert!(rectify_thinking_disabled(replay).applied);
+    assert_eq!(*replay, original);
+
+    for settings in [
+        json!({"base_url": "https://api.anthropic.com"}),
+        json!({"base_url": "https://opencode.ai/zen/go", "api_format": "openai_chat"}),
+    ] {
+        let other = Attempt {
+            provider: &provider_with_settings(settings),
+            ..attempt
+        };
+        let mut body = wire.next().unwrap();
+        fwd.prepare_provider_body(&mut body, &other);
+        assert_eq!(body, original);
+    }
+}
+
+#[test]
+fn opencode_classifier_respects_request_shape_and_upstream_model() {
+    let provider = provider_with_settings(json!({"env": {
+        "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go",
+        "ANTHROPIC_MODEL": "claude-sonnet-5.6"
+    }}));
+    let attempt = Attempt {
+        app_type: &AppType::Claude,
+        method: &http::Method::POST,
+        provider: &provider,
+        provider_proxy: None,
+        endpoint: "/v1/messages",
+        headers: &HeaderMap::new(),
+        extensions: &Extensions::new(),
+        adapter: &ClaudeAdapter::new(),
+    };
+    let body = json!({
+        "model": "glm-5.3", "max_tokens": 2112, "stop_sequences": ["</block>"],
+        "system": "Return <block>yes</block> or <block>no</block>.",
+        "stream": false, "tools": [], "thinking": null
+    });
+    // Only the stacked route keeps GLM instead of mapping it to Sonnet 5.6.
+    assert!(!should_disable_classifier_thinking(&attempt, &body, false));
+    assert!(should_disable_classifier_thinking(&attempt, &body, true));
+    for (field, value) in [
+        ("stream", json!(true)),
+        ("tools", json!([{"name": "Agent"}])),
+        (
+            "thinking",
+            json!({"type": "enabled", "budget_tokens": 1024}),
+        ),
+        ("thinking", json!({"type": "adaptive"})),
+        ("thinking", json!({"type": "disabled"})),
+        ("stop_sequences", json!(["</other>"])),
+        ("stop_sequences", json!(["other", "</block>"])),
+        ("max_tokens", json!(2048)),
+        ("max_tokens", json!(10240)),
+        ("output_config", json!({"effort": "high"})),
+        ("reasoning_effort", json!("high")),
+        ("system", json!("Proofread <block>no</block>.")),
+        ("model", json!("claude-fable-5")),
+    ] {
+        let mut other = body.clone();
+        other[field] = value;
+        assert!(
+            !should_disable_classifier_thinking(&attempt, &other, true),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn command_code_upstream_host_matching() {
+    for host in [
+        "commandcode.ai",
+        "api.commandcode.ai",
+        "API.commandcode.ai:443",
+    ] {
+        assert!(is_command_code_upstream(Some(host)), "{host}");
+    }
+    for host in [
+        "notcommandcode.ai",
+        "commandcode.ai.example.com",
+        "opencode.ai",
+    ] {
+        assert!(!is_command_code_upstream(Some(host)), "{host}");
+    }
+    assert!(!is_command_code_upstream(None));
+}
+
+#[test]
+fn command_code_session_only_fills_a_missing_id() {
+    let session = || Some("ccsw-1".to_string());
+
+    // Claude Desktop's availability probe sends no session id at all.
+    let mut bare = HeaderMap::new();
+    fill_command_code_session(&mut bare, session());
+    assert_eq!(bare["commandcode-session-id"], "ccsw-1");
+
+    // A recognised header goes out unchanged, with nothing added beside it.
+    for name in COMMAND_CODE_SESSION_HEADERS {
+        let mut headers = HeaderMap::new();
+        headers.insert(*name, HeaderValue::from_static("client"));
+        let before = headers.clone();
+        fill_command_code_session(&mut headers, session());
+        assert_eq!(headers, before, "{name}");
+    }
+
+    // Command Code treats an empty value as missing and does not know this name.
+    let mut unusable = HeaderMap::new();
+    unusable.insert("session-id", HeaderValue::from_static(" "));
+    unusable.insert("x-conversation-id", HeaderValue::from_static("client"));
+    fill_command_code_session(&mut unusable, session());
+    assert_eq!(unusable["commandcode-session-id"], "ccsw-1");
+
+    // Other upstreams resolve no session, so nothing is added.
+    let mut other = HeaderMap::new();
+    fill_command_code_session(&mut other, None);
+    assert!(other.is_empty());
+}
+
 #[test]
 fn conversation_fingerprint_is_stable_per_conversation() {
     let turn1 = json!({
@@ -128,30 +284,30 @@ fn conversation_fingerprint_ignores_cache_control() {
 }
 
 #[test]
-fn opencode_session_precedence() {
+fn gateway_session_precedence() {
     // native client header > client-provided id > fingerprint > generated id
     assert_eq!(
-        pick_opencode_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
         Some("native")
     );
     assert_eq!(
-        pick_opencode_session(None, Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, Some("client"), Some("fp"), "gen").as_deref(),
         Some("client")
     );
     assert_eq!(
-        pick_opencode_session(None, None, Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, None, Some("fp"), "gen").as_deref(),
         Some("fp")
     );
     assert_eq!(
-        pick_opencode_session(None, None, None, "gen").as_deref(),
+        pick_gateway_session(None, None, None, "gen").as_deref(),
         Some("gen")
     );
     // Blank candidates are skipped, and nothing is sent when all are blank.
     assert_eq!(
-        pick_opencode_session(Some("   "), None, None, "gen").as_deref(),
+        pick_gateway_session(Some("   "), None, None, "gen").as_deref(),
         Some("gen")
     );
-    assert_eq!(pick_opencode_session(None, None, None, "  "), None);
+    assert_eq!(pick_gateway_session(None, None, None, "  "), None);
 }
 
 #[test]
@@ -236,9 +392,92 @@ fn test_forwarder(
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
         test_copilot_auth: None,
+        test_codex_oauth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
         ),
+    }
+}
+
+// Like system_proxy_quit below, use 0.0.0.0 to exercise remote routing with a local server.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::serial]
+async fn copilot_catalog_uses_provider_proxy_for_fixed_and_auto_models() {
+    use crate::proxy::http_client::{self, test_support::SystemProxyEnv};
+    use axum::{extract::Request, Json};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _env = SystemProxyEnv::enter();
+    http_client::apply_proxy(None).unwrap();
+
+    for model in ["gpt-example", "copilot-fusion-auto"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let origin = proxy.replacen("127.0.0.1", "0.0.0.0", 1);
+        let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let app = axum::Router::new().fallback(move |request: Request| {
+            let seen = seen.clone();
+            async move {
+                let path = request.uri().path();
+                // HTTP proxies receive an absolute URI, direct requests just the path.
+                seen.lock().await.push((path.to_owned(), request.uri().authority().is_some()));
+                let expires_at = chrono::Utc::now().timestamp() + 3600;
+                Json(match path {
+                    "/copilot_internal/v2/token" => json!({"token":"test-token","expires_at":expires_at}),
+                    "/models" => json!({"data":[{
+                        "id":"gpt-example","name":"Example","vendor":"OpenAI",
+                        "supported_endpoints":["/responses"], "model_picker_enabled":true,
+                        "billing":{"auto_discount":0}
+                    }]}),
+                    "/auto" => json!({"selected_model":"gpt-example","session_token":"test-session","expires_at":expires_at}),
+                    _ => json!({"status":"completed","output":[]}),
+                })
+            }
+        });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tmp = tempfile::tempdir().unwrap();
+        let auth = CopilotAuthManager::with_mock_server(tmp.path().to_path_buf(), &origin).await;
+        let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+        forwarder.test_copilot_auth = Some(Arc::new(RwLock::new(auth)));
+        let mut provider = test_provider_with_type(Some("github_copilot"));
+        provider.meta.as_mut().unwrap().proxy_url = Some(proxy);
+        forwarder
+            .current_provider_id_at_start
+            .clone_from(&provider.id);
+        let body = wire_body(json!({"model":model, "input":"Hello", "stream":false}));
+        forwarder
+            .forward_with_retry(
+                &AppType::Codex,
+                http::Method::POST,
+                "/v1/responses",
+                body,
+                HeaderMap::new(),
+                Extensions::new(),
+                &[provider],
+            )
+            .await
+            .unwrap_or_else(|failure| panic!("{model}: {}", failure.error));
+        let seen = requests.lock().await;
+        assert!(seen.contains(&("/copilot_internal/v2/token".into(), false)));
+        assert!(
+            seen.contains(&("/models".into(), true)),
+            "{model}: {seen:?}"
+        );
+        assert!(
+            seen.contains(&("/responses".into(), true)),
+            "{model}: {seen:?}"
+        );
+        if model == "copilot-fusion-auto" {
+            assert!(seen.contains(&("/auto".into(), true)), "{seen:?}");
+        }
+        assert!(
+            seen.iter()
+                .all(|(path, via_proxy)| *via_proxy == (path != "/copilot_internal/v2/token")),
+            "{seen:?}"
+        );
+        server.abort();
     }
 }
 
@@ -522,6 +761,7 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
             true, // streaming
             true, // preserve_exact_header_case → hyper path
             None,
+            None,
         ),
     )
     .await
@@ -575,6 +815,7 @@ fn copilot_orphan_tool_results_are_redacted_before_the_request_id() {
     let fwd = test_forwarder(Duration::ZERO, Duration::ZERO).privacy_filter(PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        ..Default::default()
     });
     let id = |password: &str| {
         let mut body = json!({
@@ -851,6 +1092,56 @@ fn local_proxy_header_overrides_replace_allowed_headers_only() {
         Some("ok")
     );
     assert!(headers.get("x-bad").is_none());
+
+    let mut provider = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({"config": r#"
+model_provider = "relay"
+[model_providers.other.http_headers]
+x-other = "must-not-leak"
+[model_providers.relay.http_headers]
+x-openai-actor-authorization = "local-image-extension"
+Authorization = "Bearer bad"
+x-bad = "bad\nvalue"
+x-non-string = 1
+"#}),
+        None,
+    );
+    apply_codex_provider_header_overrides(&mut headers, &provider, false, false);
+    assert_eq!(
+        headers["x-openai-actor-authorization"],
+        "local-image-extension"
+    );
+    assert_eq!(headers[http::header::AUTHORIZATION], "Bearer good");
+    assert!(headers.get("x-other").is_none());
+    assert!(headers.get("x-bad").is_none());
+    assert!(headers.get("x-non-string").is_none());
+
+    // Selecting another row reads only that row; no header is cached.
+    provider.settings_config["config"] = json!(
+        "model_provider = \"other\"\n[model_providers.other.http_headers]\nx-other = \"selected\""
+    );
+    let mut other_headers = http::HeaderMap::new();
+    other_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut other_headers, &provider, false, false);
+    assert_eq!(other_headers["x-other"], "selected");
+    assert!(other_headers.get("x-openai-actor-authorization").is_none());
+    let mut copilot_headers = http::HeaderMap::new();
+    apply_codex_provider_header_overrides(&mut copilot_headers, &provider, false, true);
+    assert!(copilot_headers.is_empty());
+
+    // An official account never receives the route's marker or a row's headers.
+    let mut official_headers = http::HeaderMap::new();
+    official_headers.insert(
+        "x-openai-actor-authorization",
+        http::HeaderValue::from_static("outgoing-route-marker"),
+    );
+    apply_codex_provider_header_overrides(&mut official_headers, &provider, true, false);
+    assert!(official_headers.is_empty());
 }
 
 #[test]
@@ -969,6 +1260,39 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     };
 
     assert!(matches!(err, ProxyError::ForwardFailed(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn responses_stream_start_deadline_is_absolute_across_lifecycle_events() {
+    let forwarder = test_forwarder(Duration::from_secs(1), Duration::from_secs(1));
+    let response = ProxyResponse::streamed(
+        StatusCode::OK,
+        HeaderMap::new(),
+        async_stream::stream! {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ));
+            }
+        },
+    );
+
+    let started = tokio::time::Instant::now();
+    let error = match forwarder.validate_responses_stream_start(response).await {
+        Ok(_) => panic!("lifecycle events must not keep resetting the priming deadline"),
+        Err(error) => error,
+    };
+
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected priming timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "priming deadline should expire once after one second, elapsed {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -2244,7 +2568,6 @@ fn codex_copilot_lookup_errors_preserve_cause_and_allow_failover() {
     let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
     let copilot = test_provider_with_type(Some("github_copilot"));
     for (cause, expected_kind) in [
-        (CopilotAuthError::DeviceFlowNotStarted, "auth"),
         (CopilotAuthError::AuthorizationPending, "auth"),
         (CopilotAuthError::AccessDenied, "auth"),
         (CopilotAuthError::ExpiredToken, "auth"),
@@ -2311,6 +2634,7 @@ async fn codex_copilot_validates_client_model_before_runtime_lookup() {
                     app_type: &AppType::Codex,
                     method: &http::Method::POST,
                     provider: &copilot,
+                    provider_proxy: None,
                     endpoint: "/v1/responses",
                     headers: &HeaderMap::new(),
                     extensions: &Extensions::new(),
@@ -3264,6 +3588,7 @@ mod codex_stack {
         for (name, value) in [
             ("content-type", "application/json"),
             ("authorization", "Bearer chatgpt-access-token"),
+            ("x-openai-actor-authorization", "outgoing-route-marker"),
             ("chatgpt-account-id", "acct-workspace"),
             ("originator", "codex_cli_rs"),
             ("session_id", "session-1"),
@@ -3353,6 +3678,7 @@ mod codex_stack {
         let config = |filter_tool_results| PrivacyFilterConfig {
             enabled: true,
             filter_tool_results,
+            ..Default::default()
         };
         for api_format in ["openai_responses", "openai_chat", "anthropic"] {
             // 总开关打开、子开关关闭：只剩工具结果里的原文
@@ -3438,6 +3764,7 @@ mod codex_stack {
                 &forwarder(false).privacy_filter(PrivacyFilterConfig {
                     enabled: true,
                     filter_tool_results: false,
+                    ..Default::default()
                 }),
                 &upstream,
                 provider,
@@ -3515,6 +3842,40 @@ mod codex_stack {
                     "{api_format}, stack={stack}: use the target provider's credential"
                 );
                 assert_eq!(seen.body["prompt_cache_key"], "cache-session-1");
+            }
+        }
+    }
+
+    /// #8797：供应商自己配的 `http_headers` 发给它；没配的那家收不到路由那家的生图标记。
+    #[tokio::test]
+    async fn provider_http_headers_follow_the_selected_provider() {
+        let upstream = upstream().await;
+        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
+            for stack in [false, true] {
+                let plain = provider(&upstream, api_format);
+                let mut configured = plain.clone();
+                let config = configured.settings_config["config"].as_str().unwrap();
+                configured.settings_config["config"] = json!(format!(
+                    "{config}\n[model_providers.custom.http_headers]\nx-openai-actor-authorization = \"own-marker\"\nX-Tenant = \"team-a\"\n"
+                ));
+                let request = || body("listed", json!([]));
+                let seen = send(
+                    &forwarder(stack),
+                    &upstream,
+                    configured,
+                    "/responses",
+                    request(),
+                )
+                .await;
+                assert_eq!(seen.headers["x-openai-actor-authorization"], "own-marker");
+                assert_eq!(seen.headers["x-tenant"], "team-a");
+                let seen = send(&forwarder(stack), &upstream, plain, "/responses", request()).await;
+                for name in ["x-openai-actor-authorization", "x-tenant"] {
+                    assert!(
+                        !seen.headers.contains_key(name),
+                        "{api_format}, stack={stack}: {name}"
+                    );
+                }
             }
         }
     }
@@ -3694,6 +4055,62 @@ mod codex_stack {
         .await;
         assert_eq!(seen.body["tools"], plain["tools"]);
         assert_eq!(seen.body["input"], plain["input"]);
+    }
+
+    /// Chat / Anthropic / Gemini 转换合成的推理 id（`rs_resp_…`）别家查不到，会报 400 / 404
+    /// （#10613）：发往原生 Responses 第三方前去掉。上游自己签发的 id 原样发。
+    #[tokio::test]
+    async fn native_third_party_strips_converted_reasoning_ids() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["store"] = json!(false);
+        request["input"] = json!([
+            {
+                "type": "reasoning",
+                "id": "rs_resp_deepseek_0",
+                "summary": [{ "type": "summary_text", "text": "kept summary" }],
+                "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
+                "encrypted_content": null
+            },
+            {
+                "type": "function_call",
+                "id": "fc_call_1",
+                "call_id": "call_1",
+                "name": "exec_command",
+                "arguments": "{}"
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_output_1",
+                "call_id": "call_1",
+                "output": "ok"
+            },
+            {
+                "type": "reasoning",
+                "id": "070fee_rs",
+                "summary": [],
+                "content": [{ "type": "reasoning_text", "text": "native reasoning" }]
+            },
+            {
+                "type": "reasoning",
+                "id": "rs_encrypted_1",
+                "summary": [],
+                "encrypted_content": "gAAAA-upstream-state"
+            }
+        ]);
+        let mut expected = request["input"].clone();
+        expected[0].as_object_mut().unwrap().remove("id");
+
+        let seen = send(
+            &forwarder(false),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        assert_eq!(seen.body["input"], expected);
     }
 
     /// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝
@@ -3994,6 +4411,8 @@ mod codex_stack {
         request["include"] = json!(["reasoning.encrypted_content", "output.encrypted_content"]);
         request["stream_options"] = json!({ "reasoning_summary_delivery": "sequential_cutoff" });
         request["access_programs"] = json!({ "cyber": "standard" });
+        // 顶层档位是会话起始值；Codex 中途切换的 High 只活在更新条目里（#11005）。
+        request["reasoning"] = json!({ "effort": "medium" });
 
         let seen = send(
             &forwarder(false),
@@ -4025,6 +4444,8 @@ mod codex_stack {
                 { "type": "function_call_output", "call_id": "c1", "output": "done" }
             ])
         );
+        // 更新条目滤掉的同时，最后一条有效 effort 同步进了顶层（#11005）。
+        assert_eq!(seen.body["reasoning"], json!({ "effort": "high" }));
     }
 
     /// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过。
@@ -4331,6 +4752,57 @@ mod codex_stack {
             .iter()
             .all(|item| item["type"] != "compaction_trigger"));
         assert_eq!(input.last().unwrap()["content"][0]["text"], COMPACT_PROMPT);
+    }
+
+    /// 同一压缩回合先被拒绝 tool_choice，再被拒绝历史里的压缩密文。
+    /// 第二次重试要保留第一次的改写，否则又会发出 tool_choice: "none"。
+    #[tokio::test]
+    async fn compaction_opaque_retry_preserves_tool_choice_removal() {
+        use crate::proxy::providers::codex_compaction::{COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE};
+
+        let upstream = scripted_upstream(vec![
+            (400, json!({ "error": { "message": "Invalid request Error" } })),
+            (
+                400,
+                json!({ "error": { "message": "input.0: item type \"compaction\" is not supported" } }),
+            ),
+            response_ok(),
+        ])
+        .await;
+        let mut request = body("listed", json!([{ "type": "function", "name": "shell" }]));
+        request["input"] = json!([
+            { "type": "compaction", "encrypted_content": "gAAAA-openai" },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hi" }] },
+            { "type": "compaction_trigger" }
+        ]);
+        forwarder(true)
+            .forward_with_retry(
+                &AppType::Codex,
+                http::Method::POST,
+                "/responses",
+                wire_body(request),
+                chatgpt_headers(),
+                Extensions::new(),
+                &[provider(&upstream, "openai_responses")],
+            )
+            .await
+            .map_err(|error| error.error)
+            .expect("retried");
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].body["tool_choice"], "none");
+        assert!(seen[1].body.get("tool_choice").is_none());
+        assert_eq!(seen[1].body["input"][0]["type"], "compaction");
+        let last = &seen[2].body;
+        assert!(last.get("tool_choice").is_none());
+        assert_eq!(last["tools"], seen[0].body["tools"]);
+        assert_eq!(
+            last["input"][0]["content"][0]["text"],
+            OPAQUE_COMPACTION_NOTE
+        );
+        assert_eq!(last["input"][1], seen[0].body["input"][1]);
+        assert_eq!(last["input"][2]["content"][0]["text"], COMPACT_PROMPT);
     }
 
     /// 去掉 `tool_choice` 的重试只给 Codex 原生 Responses 第三方的压缩回合、且只在 400 时。
@@ -5671,6 +6143,7 @@ mod bookkeeping {
         let fwd = forwarder(2, "p1").privacy_filter(PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: false,
+            ..Default::default()
         });
         let body = json!({
             "model": "claude-sonnet-4-5",
@@ -5886,6 +6359,32 @@ mod bookkeeping {
         );
         assert!(up1.requests.lock().await.is_empty());
         assert!(up2.requests.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn signature_rectifier_retry_uses_normal_failover_policy() {
+        for (status, should_retry) in [(429, true), (502, true), (400, false)] {
+            let up1 = upstream(vec![
+                error(400, SIGNATURE_ERROR),
+                error(status, "retry failed"),
+            ])
+            .await;
+            let up2 = upstream(vec![ok()]).await;
+            let fwd = forwarder(2, "p1");
+            let result = send(
+                &fwd,
+                vec![provider("p1", &up1), provider("p2", &up2)],
+                body_with_thinking_signature(),
+            )
+            .await;
+            assert_eq!(up1.requests.lock().await.len(), 2);
+            assert_eq!(
+                up2.requests.lock().await.len(),
+                usize::from(should_retry),
+                "{status}"
+            );
+            assert_eq!(result.is_ok(), should_retry, "{status}");
+        }
     }
 
     #[tokio::test]
@@ -6228,6 +6727,92 @@ mod bookkeeping {
         }
     }
 
+    // Prepare against the real gateway host, then send through the normal mapping and
+    // override pipeline with just the destination redirected to the local recorder.
+    async fn capture_opencode_request(
+        fwd: &RequestForwarder,
+        mut card: Provider,
+        mut body: Value,
+    ) -> Value {
+        let up = upstream(vec![ok()]).await;
+        let mut local = card.clone();
+        local.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!(up.base_url);
+        card.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!("https://opencode.ai/zen/go");
+        let attempt = Attempt {
+            app_type: &AppType::Claude,
+            method: &http::Method::POST,
+            provider: &card,
+            provider_proxy: None,
+            endpoint: "/v1/messages",
+            headers: &HeaderMap::new(),
+            extensions: &Extensions::new(),
+            adapter: &ClaudeAdapter::new(),
+        };
+        fwd.prepare_provider_body(&mut body, &attempt);
+        fwd.forward(
+            &Attempt {
+                provider: &local,
+                ..attempt
+            },
+            body,
+            None,
+            &mut None,
+        )
+        .await
+        .expect("sent");
+        let mut requests = up.requests.lock().await;
+        requests.pop().expect("recorded request")
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_leaves_ordinary_xml_requests_unchanged() {
+        let fwd = forwarder(1, "provider-1");
+        let card = provider_with_settings(json!({"env": {"ANTHROPIC_AUTH_TOKEN": "sk-test"}}));
+        let xml = json!({
+            "model": "deepseek-v4.1-flash", "max_tokens": 2048, "stop_sequences": ["</block>"],
+            "messages": [{"role": "user", "content": "Proofread <block>no</block> and <block>yes</block>."}]
+        });
+        let mut translation = xml.clone();
+        translation["output_config"] = json!({"effort": "high"});
+        translation["stop_sequences"] = json!(["</block>", "</translation>"]);
+        let mut same_budget = xml.clone();
+        same_budget["max_tokens"] = json!(2112);
+        for body in [xml, translation, same_budget] {
+            let sent = capture_opencode_request(&fwd, card.clone(), body.clone()).await;
+            assert_eq!(sent, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_classifier_uses_final_model_override_on_both_routes() {
+        let deepseek = "deepseek-v4.1-flash";
+        let sonnet = "claude-sonnet-5-5";
+        for stack in [false, true] {
+            let fwd = forwarder(1, "provider-1").stack_request(stack);
+            for (mapped, target) in [(deepseek, sonnet), (sonnet, deepseek)] {
+                let mut card = provider_with_settings(json!({"env": {
+                    "ANTHROPIC_AUTH_TOKEN": "sk-test", "ANTHROPIC_MODEL": mapped
+                }}));
+                card.meta = Some(crate::provider::ProviderMeta {
+                    local_proxy_request_overrides: Some(LocalProxyRequestOverrides {
+                        headers: Default::default(),
+                        body: Some(json!({"model": target})),
+                    }),
+                    ..Default::default()
+                });
+                let mut body = opencode_classifier_body();
+                body["model"] = json!(if stack { mapped } else { "claude-sonnet-4-6" });
+                let sent = capture_opencode_request(&fwd, card, body).await;
+                let mut expected = opencode_classifier_body();
+                expected["model"] = json!(target);
+                if target == deepseek {
+                    expected["thinking"] = json!({"type": "disabled"});
+                }
+                assert_eq!(sent, expected, "stack={stack}, target={target}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn stacked_requests_keep_their_model() {
         let up = upstream(vec![ok(), ok()]).await;
@@ -6534,6 +7119,7 @@ mod system_proxy_quit {
                 streaming,
                 false, // preserve_exact_header_case → pooled reqwest path
                 None,
+                None,
             )
             .await
     }
@@ -6636,6 +7222,47 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+
+    /// 全局未配置代理、但供应商配置了代理且代理不通时，同样不能触发系统代理候选重试而静默直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_provider_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(None).expect("clear global proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        // HTTP with an empty header map used to fall through to the direct
+        // hyper-util client. Both transports must surface an unreachable proxy.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        for (proxy, preserve_case) in [
+            ("socks5://127.0.0.1:1", false),
+            ("http://127.0.0.1:1", true),
+        ] {
+            let error = forwarder
+                .send_upstream(
+                    &url,
+                    "upstream",
+                    &http::Method::POST,
+                    http::HeaderMap::new(),
+                    &http::Extensions::new(),
+                    b"{}".to_vec(),
+                    false,
+                    preserve_case,
+                    None,
+                    Some(proxy),
+                )
+                .await
+                .err()
+                .expect("provider proxy is unreachable");
+            assert!(
+                matches!(&error, ProxyError::ForwardFailed(_)),
+                "request must not bypass the provider proxy {proxy}: {error:?}"
+            );
+        }
+        assert_eq!(http_client::generation(), generation);
+    }
 }
 
 /// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
@@ -6731,6 +7358,7 @@ mod request_compression {
                 body,
                 true,
                 false,
+                None,
                 None,
             )
             .await
@@ -6908,6 +7536,7 @@ mod request_compression {
                 true,
                 false,
                 None,
+                None,
             )
             .await
             .expect("send");
@@ -6919,4 +7548,149 @@ mod request_compression {
         let seen = upstream.seen.lock().unwrap();
         assert!(seen[1..].iter().all(|seen| seen.body == large));
     }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
+    use axum::{extract::Request, response::IntoResponse, Json, Router};
+
+    let _home = crate::test_support::TestHome::new();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let (oauth_url, oauth_mock, oauth_server) =
+        crate::proxy::providers::codex_oauth_auth::tests::spawn_mock_oauth_server(Duration::ZERO)
+            .await;
+    let temp = tempfile::tempdir().unwrap();
+    let oauth_path = temp.path().to_path_buf();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let account = {
+        let manager = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+        );
+        crate::proxy::providers::codex_oauth_auth::tests::seed_mock_account_with_persisted_token(
+            &manager,
+            "fwd401",
+            "rt-initial",
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
+        )
+        .await
+    };
+
+    let reloaded_for_proxy = Arc::new(
+        crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+            oauth_path.clone(),
+            oauth_url.clone(),
+        ),
+    );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let upstream_base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen_auths = Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let upstream_app = Router::new().fallback({
+        let seen_auths = Arc::clone(&seen_auths);
+        move |req: Request| {
+            let seen_auths = Arc::clone(&seen_auths);
+            async move {
+                let bearer = req
+                    .headers()
+                    .get(http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let account_header = req
+                    .headers()
+                    .get("chatgpt-account-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                seen_auths
+                    .lock()
+                    .unwrap()
+                    .push((bearer.clone(), account_header));
+                if bearer == "Bearer at-stale" {
+                    StatusCode::UNAUTHORIZED.into_response()
+                } else {
+                    Json(json!({
+                        "id": "resp_1",
+                        "object": "response",
+                        "status": "completed",
+                        "model": "gpt-5.4",
+                        "output": []
+                    }))
+                    .into_response()
+                }
+            }
+        }
+    });
+    let upstream_server = tokio::spawn(async move {
+        axum::serve(listener, upstream_app).await.unwrap();
+    });
+
+    let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+    forwarder.test_codex_oauth = Some((Arc::clone(&reloaded_for_proxy), upstream_base));
+
+    let mut provider = test_provider_with_type(Some("codex_oauth"));
+    provider.meta.as_mut().unwrap().auth_binding = Some(crate::provider::AuthBinding {
+        source: crate::provider::AuthBindingSource::ManagedAccount,
+        auth_provider: Some("codex_oauth".to_string()),
+        account_id: Some(account.id.clone()),
+    });
+    forwarder
+        .current_provider_id_at_start
+        .clone_from(&provider.id);
+
+    let body = wire_body(json!({
+        "model": "gpt-5.4",
+        "max_tokens": 64,
+        "stream": false,
+        "messages": [{"role": "user", "content": "hi"}]
+    }));
+    let result = forwarder
+        .forward_with_retry(
+            &AppType::Claude,
+            http::Method::POST,
+            "/v1/messages",
+            body,
+            HeaderMap::new(),
+            Extensions::new(),
+            std::slice::from_ref(&provider),
+        )
+        .await
+        .unwrap_or_else(|failure| panic!("expected 401 recovery success: {}", failure.error));
+
+    assert_eq!(result.response.status(), http::StatusCode::OK);
+    assert_eq!(
+        *seen_auths.lock().unwrap(),
+        vec![
+            ("Bearer at-stale".to_string(), Some("ws-fwd401".to_string())),
+            (
+                "Bearer at-rotated-1".to_string(),
+                Some("ws-fwd401".to_string())
+            ),
+        ]
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let reloaded_after = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
+        oauth_path, oauth_url,
+    );
+    assert_eq!(
+        reloaded_after
+            .get_valid_token_for_account(&account.id)
+            .await
+            .unwrap(),
+        "at-rotated-1"
+    );
+    assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    oauth_server.abort();
+    upstream_server.abort();
 }

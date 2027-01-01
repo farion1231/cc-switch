@@ -1,6 +1,7 @@
 //! Usage Logger - 记录 API 请求使用情况
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
+use super::codex_pricing::SpeedTier;
 use super::parser::TokenUsage;
 use super::peak_pricing::{self, PeakTier};
 use crate::app_config::AppType;
@@ -100,7 +101,7 @@ pub struct RequestLog {
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
-    /// 计价档位：Codex 加价（`fast` / `long_context`，逗号分隔，见 `codex_pricing::pricing_tier`）
+    /// 计价档位：Codex 加价（`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔，见 `codex_pricing::pricing_tier`）
     /// 或 DeepSeek 峰谷（`peak` / `off_peak`，见 `peak_pricing`）
     pub pricing_tier: Option<&'static str>,
 }
@@ -109,8 +110,8 @@ pub struct RequestLog {
 pub struct UsageLogger<'a> {
     db: &'a Database,
     reasoning_effort: Option<&'a str>,
-    fast: bool,
-    stream_error: Option<u16>,
+    speed: SpeedTier,
+    stream_error: Option<(u16, String)>,
 }
 
 impl<'a> UsageLogger<'a> {
@@ -118,7 +119,7 @@ impl<'a> UsageLogger<'a> {
         Self {
             db,
             reasoning_effort: None,
-            fast: false,
+            speed: SpeedTier::Standard,
             stream_error: None,
         }
     }
@@ -128,14 +129,14 @@ impl<'a> UsageLogger<'a> {
         self
     }
 
-    /// 请求按 Codex Fast 档计费（上游回报或客户端请求的 service_tier）
-    pub fn with_fast(mut self, fast: bool) -> Self {
-        self.fast = fast;
+    /// 请求跑在 Codex 的哪个速度档（上游回报或客户端请求的 service_tier），按它加价
+    pub(crate) fn with_speed(mut self, speed: SpeedTier) -> Self {
+        self.speed = speed;
         self
     }
 
-    pub(crate) fn with_stream_error(mut self, code: Option<u16>) -> Self {
-        self.stream_error = code;
+    pub(crate) fn with_stream_error(mut self, error: Option<(u16, String)>) -> Self {
+        self.stream_error = error;
         self
     }
 
@@ -391,7 +392,7 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求。`rates` 是供应商的计费倍率和峰谷时段，Codex Fast 加价在这里叠上。
+    /// 计算并记录请求。`rates` 是供应商的计费倍率和峰谷时段，Codex 速度档加价在这里叠上。
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
@@ -411,19 +412,21 @@ impl<'a> UsageLogger<'a> {
         is_streaming: bool,
     ) -> Result<(), AppError> {
         let rates = rates.into();
+        // 按开始时间算：日志在请求结束时才记
+        let started_at = chrono::Utc::now().timestamp() - (latency_ms / 1000) as i64;
         let multiplier = super::codex_pricing::proxy_multiplier(
             &app_type,
             &pricing_model,
-            self.fast,
+            self.speed,
+            started_at,
             rates.multiplier,
         );
-        // 按开始时间分时段：日志在请求结束时才记
-        let started_at = chrono::Utc::now().timestamp() - (latency_ms / 1000) as i64;
         let peak_tier = peak_pricing::tier(rates.peak, &pricing_model, started_at);
         let pricing_tier = super::codex_pricing::pricing_tier(
             &app_type,
             &pricing_model,
-            self.fast,
+            self.speed,
+            started_at,
             usage.input_tokens,
         )
         .or(peak_tier.map(PeakTier::as_str));
@@ -464,10 +467,11 @@ impl<'a> UsageLogger<'a> {
             latency_ms,
             first_token_ms,
             // Preserve both numeric codes, never the arbitrary contents of an SSE frame.
-            status_code: self.stream_error.unwrap_or(status_code),
+            status_code: self.stream_error.as_ref().map_or(status_code, |e| e.0),
             error_message: self
                 .stream_error
-                .map(|code| format!("HTTP {status_code} / SSE {code}")),
+                .as_ref()
+                .map(|(_, reason)| format!("HTTP {status_code} / {reason}")),
             session_id,
             provider_type,
             is_streaming,
@@ -708,32 +712,34 @@ mod tests {
     fn codex_surcharges_are_labelled_and_stack_on_the_provider_multiplier() -> Result<(), AppError>
     {
         let db = Database::memory()?;
-        let log = |id: &str, fast: bool, input_tokens: u32| {
-            UsageLogger::new(&db).with_fast(fast).log_with_calculation(
-                id.to_string(),
-                "provider-1".into(),
-                Decimal::new(15, 1),
-                "codex".into(),
-                "gpt-6.3-astra".into(),
-                "gpt-6.3-astra".into(),
-                "gpt-6.3-astra".into(),
-                TokenUsage {
-                    input_tokens,
-                    output_tokens: 5,
-                    ..Default::default()
-                },
-                10,
-                None,
-                200,
-                None,
-                None,
-                false,
-            )
+        let log = |id: &str, speed: SpeedTier, input_tokens: u32| {
+            UsageLogger::new(&db)
+                .with_speed(speed)
+                .log_with_calculation(
+                    id.to_string(),
+                    "provider-1".into(),
+                    Decimal::new(15, 1),
+                    "codex".into(),
+                    "gpt-6.3-astra".into(),
+                    "gpt-6.3-astra".into(),
+                    "gpt-6.3-astra".into(),
+                    TokenUsage {
+                        input_tokens,
+                        output_tokens: 5,
+                        ..Default::default()
+                    },
+                    10,
+                    None,
+                    200,
+                    None,
+                    None,
+                    false,
+                )
         };
-        log("standard", false, 10)?;
-        log("fast", true, 10)?;
-        log("both", true, 300_000)?;
-        log("long", false, 300_000)?;
+        log("standard", SpeedTier::Standard, 10)?;
+        log("fast", SpeedTier::Fast, 10)?;
+        log("both", SpeedTier::Fast, 300_000)?;
+        log("long", SpeedTier::Standard, 300_000)?;
 
         for (id, multiplier, tier) in [
             ("standard", "1.5", None),

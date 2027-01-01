@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Der All-in-One-Manager für Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode & Qoder CLI
+### Der All-in-One-Manager für Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI & Step Code
 
 **API-Anbieter mit einem Klick wechseln und MCP, Skills und Prompts zentral verwalten — ohne JSON-, TOML- oder YAML-Konfigurationsdateien von Hand zu bearbeiten.**
 
@@ -20,7 +20,7 @@
 
 ### 🌐 Die einzige offizielle Website: **[ccswitch.io](https://ccswitch.io)**
 
-[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | Deutsch | [Changelog](CHANGELOG.md)
+[English](README.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH-TW.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | [Türkçe](README_TR.md) | [Русский](README_RU.md) | Deutsch | [Português-BR](README_BR.md) | [Changelog](CHANGELOG.md)
 
 **[Download](#download--installation) · [Schnellstart](#schnellstart) · [Funktionen](#funktionen) · [FAQ](#faq) · [Benutzerhandbuch (Englisch)](docs/user-manual/en/README.md)**
 
@@ -33,9 +33,9 @@
 <details open>
 <summary>Zum Einklappen klicken</summary>
 
-[![Kimi K3.1 Pro](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
+[![Kimi K3.2 Flash](assets/partners/banners/kimi-banner-en.png)](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)
 
-Kimi K3.1 Pro ist das bislang leistungsstärkste Open-Weight-Modell der 3T-Klasse von Moonshot AI und bietet ein Kontextfenster von 1 Million Token. Aufbauend auf Kimi K3 und mit deutlich mehr Rechenleistung im Post-Training erzielt es durchgängige Verbesserungen beim Programmieren, bei agentischen Workflows, in der 3D-Erstellung und beim Reasoning. Mit CC Switch lässt sich Kimi K3.1 Pro in den verschiedensten Agenten-Tools bequem konfigurieren und umschalten.
+Kimi K3.2 Flash ist für schnelles, kosteneffizientes Arbeiten im Alltag ausgelegt und bietet ein Kontextfenster von 1 Million Token sowie native Unterstützung für Bild- und Videoeingaben. Das Modell überzeugt beim Programmieren, beim Reasoning und bei agentischen Aufgaben und eignet sich gut für Workflows mit hohem Volumen und die parallele Ausführung von Agenten. Mit CC Switch lässt sich Kimi in den verschiedensten Agenten-Tools bequem konfigurieren und umschalten.
 
 Arbeiten Sie hauptsächlich mit Programmierung? Probieren Sie einen **Kimi Code Tarif** ([中文站](https://www.kimi.com/code?aff=cc-switch) | [Global](https://www.kimi.ai/code?aff=cc-switch)) aus, oder nutzen Sie die **API** über die Kimi Open Platform ([中文站](https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c&aff=cc-switch) | [Global](https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a&aff=cc-switch)).
 
@@ -90,18 +90,23 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Danke an LAYSO AI für die Unterstützung dieses Projekts! LAYSO AI ist ein hochstabiler, preiswerter KI-API-Anbieter mit über 100 gängigen KI-Modellen, darunter Claude Code, Codex, Gemini, DeepSeek, Kimi und GLM. GPT gibt es ab dem 0,025-fachen Preis, chinesische Modelle ab 25 % des offiziellen Preises, und für GPT-Kontext fällt keine zusätzliche doppelte Abrechnung an. Dazu kommen dedizierte Leitungen für Unternehmen, intelligentes Routing und Rechnungsstellung. LAYSO AI bietet CC-Switch-Nutzern einen exklusiven Vorteil: Registrieren Sie sich über <a href="https://www.layso.ai/?aff=ccswitch">diesen Link</a> und geben Sie beim Bezahlen Ihrer ersten Aufladung den Promo-Code <strong>"ccswitch"</strong> ein, dann erhalten Sie als Neukunde 10 % Rabatt!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Danke an ModelGo für die Unterstützung dieses Projekts! ModelGo ist eine zentrale Aggregationsplattform für KI-Modelle. Mit einem einzigen API-Schlüssel nutzen Sie Claude, GPT, Gemini, DeepSeek und weitere beliebte Modelle sowie Bild-, Sprach- und Videomodelle. Die Plattform ist mit den Protokollen von OpenAI und Anthropic kompatibel und lässt sich nahtlos in Werkzeuge wie Claude Code, Codex und Cursor einbinden. Sie bietet 99,99 % Dienstverfügbarkeit und technischen Support rund um die Uhr. Die Kosten jedes Aufrufs sind einzeln nachvollziehbar, dazu kommen ein visuelles Dashboard sowie die Verwaltung von Budgets und Ausgabenlimits. 🎁 Bei Registrierung über <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">diesen Link</a> erhalten Sie 50 % Rabatt auf das neueste DeepSeek V4.1 Flash (Version 1214) und bis zu 25 $ Bonus auf Ihre erste Aufladung!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
-<td>Danke an OpenModel für die Unterstützung dieses Projekts! OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und bis zu 60 % für Claude Code auf unterstützte Modelle und hilft Entwicklern, ihre API-Kosten zu senken, ohne ihre Arbeitsweise zu ändern. Verbinden Sie einfach Ihren OpenModel-API-Schlüssel und nutzen Sie Codex oder Claude Code wie gewohnt weiter — unterstützte Clients werden automatisch erkannt und rabattierte Routen ohne zusätzliche Parameter oder manuelles Routing angewendet. Außerdem können Sie das Fallback-Verhalten pro API-Schlüssel festlegen und wählen, ob bei vorübergehend nicht verfügbarer Rabattroute zum Standardpreis weitergearbeitet oder die Anfrage gestoppt werden soll. CC-Switch-Nutzer können sich über <a href="https://www.openmodel.ai?ref=cc-switch">diesen Link</a> registrieren und mit dem Promo-Code <strong>"cc-switch"</strong> 10 % Rabatt auf ihre erste Aufladung erhalten!</td>
+<td width="180"><a href="https://www.wahoai.com/s/3/en"><img src="assets/partners/logos/wahoai-en.gif" alt="WahoAI" width="150"></a></td>
+<td>Danke an WahoAI für die Unterstützung dieses Projekts! <strong>Wie viel könnten Sie pro Million Token sparen?</strong> 🎁 <strong><a href="https://www.wahoai.com/s/3/en">Registrieren und 10 % Rabatt auf die erste Aufladung erhalten</a></strong><br>Suchen Sie Ihr Modell auf WahoAI. Vergleichen Sie die Preise für Eingabe, Ausgabe und Cache mit den offiziellen Preisen und prüfen Sie die Zeit bis zum ersten Token und die Erfolgsquoten, bevor Sie einen Anbieter wählen.<br><strong>Anbieter wechseln, API-Schlüssel behalten.</strong> Importieren Sie Ihre Einstellungen für Claude Code, Codex oder Gemini CLI mit einem Klick in CC Switch. Setzen Sie beim Debuggen auf Geschwindigkeit und beim Ergänzen von Tests im gesamten Repository auf niedrige Kosten. Die Kosten jeder Anfrage sehen Sie in Ihrem Nutzungsverlauf.<br>Nur für neue persönliche Konten. Registrieren Sie sich über den Link oben, dann wird Ihr Code beim Aufladen automatisch eingetragen. Einmal pro Person. Endet am 27. Januar 2027 um 17:29 Uhr (UTC+8).</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>Danke an GrooRoute Pro für die Unterstützung dieses Projekts! GrooRoute Pro ist eine zuverlässige und reibungslose AI-API-Relay-Plattform mit Zugang zu OpenAI, Claude, DeepSeek und weiteren gängigen Modellen. Die Plattform läuft auf Servern im Ausland, lässt Sie die Preismultiplikator-Stufe selbst wählen und bietet sowohl nutzungsbasierte Abrechnung als auch Abo-Pakete — flexibel nutzbar, mit stabilen Verbindungen und schnellen Antwortzeiten, damit Sie KI-Funktionen aller Art bequem nutzen können. Exklusiver Vorteil für CC-Switch-Nutzer: Registrieren Sie sich über <a href="https://grooroute.pro/sign-up?aff=qqm9">diesen Link</a> und erhalten Sie ein kostenloses Testguthaben von 5 ¥!</td>
+<td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
+<td>Danke an OpenModel für die Unterstützung dieses Projekts! OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und bis zu 60 % für Claude Code auf unterstützte Modelle und hilft Entwicklern, ihre API-Kosten zu senken, ohne ihre Arbeitsweise zu ändern. Verbinden Sie einfach Ihren OpenModel-API-Schlüssel und nutzen Sie Codex oder Claude Code wie gewohnt weiter — unterstützte Clients werden automatisch erkannt und rabattierte Routen ohne zusätzliche Parameter oder manuelles Routing angewendet. Außerdem können Sie das Fallback-Verhalten pro API-Schlüssel festlegen und wählen, ob bei vorübergehend nicht verfügbarer Rabattroute zum Standardpreis weitergearbeitet oder die Anfrage gestoppt werden soll. CC-Switch-Nutzer können sich über <a href="https://www.openmodel.ai?ref=cc-switch">diesen Link</a> registrieren und mit dem Promo-Code <strong>"cc-switch"</strong> 10 % Rabatt auf ihre erste Aufladung erhalten!</td>
 </tr>
 
 <tr>
@@ -144,11 +149,6 @@ TeamoRouter bietet außerdem Enterprise-Funktionen wie zentrale Abrechnung, Team
 <tr>
 <td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
 <td>Danke an RunAPI für die Unterstützung dieses Projekts! RunAPI ist ein leistungsstarkes und zuverlässiges KI-Modell-API-Gateway — ein API-Schlüssel gibt Ihnen Zugriff auf mehr als 150 gängige Modelle, darunter OpenAI, Claude, Gemini, DeepSeek und Grok, zu Preisen ab 10 % des offiziellen Tarifs und mit ausgezeichneter Stabilität. Es arbeitet nahtlos mit Claude Code, OpenClaw und weiteren Werkzeugen zusammen. Exklusiver Vorteil für CC-Switch-Nutzer: Registrieren Sie sich über <a href="https://runapi.site/register?aff=iOKB">diesen Link</a> und erhalten Sie 10 % Rabatt auf Ihre erste Aufladung!</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://open.ospreyai.cn"><img src="assets/partners/logos/ospreyai-banner.png" alt="OspreyAI" width="150"></a></td>
-<td>Danke an OspreyAI für die Unterstützung dieses Projekts! ACS OspreyAI ist eine All-in-One-Multimodell-API-Plattform für Entwickler und Unternehmen. Mit einem einzigen API-Key rufen Sie führende chinesische und internationale Modelle auf, darunter Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek und Tencent Hunyuan. Die Plattform ist mit gängigen API-Protokollen wie OpenAI und Anthropic kompatibel und funktioniert mit KI-Tools wie Claude Code, Codex, OpenCode, Pi und Hermes. Internationale Modelle sind 20–40 % günstiger als die offiziellen Preise, chinesische Modelle 30–50 %. Einheitliches Aufladen, einheitliche Abrechnung, Nutzungsabfragen und flexibler Modellwechsel machen die Plattform ideal für KI-Anwendungsentwicklung, Content-Produktion und automatisierte Workflows. Erstellen Sie über <a href="https://open.ospreyai.cn">diesen Link</a> ein Konto, um einen Rabatt zu erhalten und schnell führende Modelle aus China und aller Welt anzubinden.</td>
 </tr>
 
 <tr>
@@ -241,7 +241,7 @@ Claude Code, Codex, Gemini CLI und andere KI-Programmierwerkzeuge haben jeweils 
 
 **CC Switch** bündelt all das in einer einzigen Desktop-App: Preset auswählen, Schlüssel eintragen und mit einem Klick wechseln. Beim Wechsel werden nur die Verbindungsdaten — Endpunkt, Schlüssel und Modell — ersetzt; selbst hinzugefügte Plugins, Hooks, MCP und Kommentare bleiben unverändert.
 
-- **Eine App, neunzehn Werkzeuge** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI
+- **Eine App, zwanzig Werkzeuge** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, WorkBuddy Code, ZCode, Qoder CLI, Step Code
 - **Kein manuelles Bearbeiten mehr** — 90+ Anbieter-Presets einschließlich AWS Bedrock, NVIDIA NIM und Community-Relays
 - **Direct, Routing oder Aggregation — ganz nach Bedarf** — Bei Direct verbindet sich das Werkzeug direkt mit dem Anbieter; Routing leitet die Anfragen über Ihren Rechner, konvertiert dabei Schnittstellenformate und bietet automatisches Failover, sodass Claude Code GPT und Codex Claude nutzen kann; Aggregation bringt die Modelle mehrerer Anbieter in eine gemeinsame Modellliste von Claude Code, Claude Desktop, Codex oder Antigravity — welches Modell Sie wählen, entscheidet, an welchen Anbieter die Anfrage geht
 - **MCP, Skills & Prompts zentral verwalten** — MCP und Skills einmal hinzufügen und pro Werkzeug per Häkchen synchronisieren; Prompts werden je Werkzeug separat gepflegt
@@ -336,7 +336,7 @@ Laden Sie den neuesten Linux-Build von der Seite [Releases](../../releases) heru
 - **Skills**: Klicken Sie in der Seitenleiste auf „Skills“ → „Skills entdecken“ → skills.sh durchsuchen oder GitHub-Repositorys durchstöbern → mit einem Klick in unterstützte Werkzeuge installieren
 - **Projekte**: Aktivieren Sie zuerst unter „Optionen → Allgemein“ die Option „Projektumschalter anzeigen“; öffnen Sie dann auf der Seite von Claude Code, Claude Desktop oder Codex den Projektumschalter oben → „Neues Projekt“, um die aktuelle Konfiguration zu speichern; später wählen Sie das Projekt einfach im Umschalter aus, um die gesamte Konfiguration auf einmal zu wechseln
 - **Sessions**: Klicken Sie in der Seitenleiste auf „Sitzungen“ → Sitzungsverlauf durchsehen und durchsuchen, die Leseansicht öffnen oder Sessions der einzelnen Werkzeuge fortsetzen
-- **Accounts**: Klicken Sie in der Seitenleiste auf „Konten“, um Anmeldungen für Claude-, GitHub-Copilot-, ChatGPT-, xAI-(Grok-), Kimi-Code-, DeepSeek-Harness-, Antigravity-, WorkBuddy-, CodeBuddy- und Qoder-Konten zu verwalten und die Abonnements als Anbieter zu nutzen. Kimi Code unterstützt mehrere offizielle Konten mit jeweils eigenen Zugangsdaten und einem eigenen nativen Anbieter. Die erste Anmeldung verwendet den nativen Standard-Speicherplatz für Zugangsdaten. Hinzufügen, erneute Anmeldung und Abmeldung erfolgen hier. Offizielle Kimi-OAuth-Knoten in der nativen Konfiguration sind auf der Anbieterseite geschützt; nach dem Entfernen eines nativen Knotens kann sein gespeichertes Profil gelöscht werden.
+- **Accounts**: Klicken Sie in der Seitenleiste auf „Konten“, um Anmeldungen für Claude-, GitHub-Copilot-, ChatGPT-, xAI-(Grok-), Kimi-Code-, DeepSeek-Harness-, Antigravity-, WorkBuddy-, WorkBuddy Code- und Qoder-Konten zu verwalten und die Abonnements als Anbieter zu nutzen. Kimi Code unterstützt mehrere offizielle Konten mit jeweils eigenen Zugangsdaten und einem eigenen nativen Anbieter. Die erste Anmeldung verwendet den nativen Standard-Speicherplatz für Zugangsdaten. Hinzufügen, erneute Anmeldung und Abmeldung erfolgen hier. Offizielle Kimi-OAuth-Knoten in der nativen Konfiguration sind auf der Anbieterseite geschützt; nach dem Entfernen eines nativen Knotens kann sein gespeichertes Profil gelöscht werden.
 
 > **Hinweis**: Beim Erststart importiert CC Switch Ihre bestehende Konfiguration von Claude Code, Codex, Gemini CLI, Grok Build und Antigravity automatisch als Anbieter namens `default` und fügt für diese Werkzeuge sowie für Claude Desktop jeweils den offiziellen Anbieter hinzu, sodass nichts von Ihrer bisherigen Konfiguration verloren geht.
 
@@ -366,9 +366,10 @@ Ausführliche Anleitungen zu allen Funktionen finden Sie im **[Benutzerhandbuch]
 | Oh My Pi | Parallel | – | – | Hinzufügen | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | GitHub Copilot CLI | Parallel / Terminal öffnen | – | – | Hinzufügen | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
 | WorkBuddy | Parallel | – | – | Hinzufügen | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | Parallel | – | – | Hinzufügen | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| WorkBuddy Code | Parallel | – | – | Hinzufügen | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 | ZCode | Parallel | – | – | Hinzufügen | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Qoder CLI | Parallel | – | – | Hinzufügen | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Step Code | Parallel | – | – | Hinzufügen | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Wechsel**: Es ist jeweils nur ein Anbieter aktiv; **Parallel**: Mehrere Anbieter werden gleichzeitig in die eigene Konfiguration des Werkzeugs geschrieben; welcher verwendet wird, wählen Sie im Werkzeug aus. Bei GitHub Copilot CLI arbeiten die Karten mit eigenen Modellen (BYOK) im Parallelmodus, die Karte für den offiziellen Login öffnet nur ein Terminal: Sie schreibt nichts in die Konfiguration des Werkzeugs, und das von ihr geöffnete Terminal startet das Werkzeug mit dieser Karte.
 - **Lokales Routing**: CC Switch leitet Anfragen auf Ihrem Rechner weiter und konvertiert dabei die Schnittstellenformate, siehe [Lokales Routing & Failover](#lokales-routing--failover) weiter unten. Auch Claude Desktop hat die Modi Direkt und Routing und läuft über dasselbe lokale Routing, allerdings ohne Failover; Anbieter mit „Modellzuordnung“ (Nicht-Claude-Modelle) funktionieren nur im Routing-Modus.
@@ -383,7 +384,7 @@ Ausführliche Anleitungen zu allen Funktionen finden Sie im **[Benutzerhandbuch]
 - **90+ Anbieter-Presets** — Preset auswählen und Schlüssel eintragen, um einen Anbieter hinzuzufügen; alternativ können Sie eine eigene Konfiguration erstellen. Im Hinzufügen-Panel lässt sich nach chinesischen Namen und Domains suchen; verschiedene Tarife und Regionen desselben Anbieters sind in einer Zeile zusammengefasst
 - **Nur Kernfelder** — Beim Wechsel werden nur die Verbindungsdaten wie Endpunkt, Schlüssel und Modell ersetzt; Plugins, Hooks, MCP, selbst hinzugefügte Einstellungen und Kommentare bleiben unverändert. Unten im Editor sehen Sie, wie die Konfigurationsdatei nach dem Wechsel aussieht, und bevor CC Switch eine Konfigurationsdatei zum ersten Mal umschreibt, sichert es automatisch das Original
 - **Projekte** — Speichern Sie den aktuellen Anbieter sowie MCP, Skills und Prompt-Dateien von Claude Code oder Codex als Projekt (bei Claude Desktop nur den Anbieter) und wechseln Sie später über den Projektumschalter oben auf der Seite oder über das System-Tray mit einem Klick die gesamte Konfiguration; beim Wechsel zu einem anderen Projekt wird der aktuelle Zustand automatisch im bisherigen Projekt gespeichert. Der Projektumschalter ist standardmäßig ausgeblendet; aktivieren Sie ihn unter „Optionen → Allgemein“ mit „Projektumschalter anzeigen“
-- **Accounts (Beta)** — Melden Sie sich auf der Seite „Konten“ in der Seitenleiste bei mehreren Konten von Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder sowie bei der offiziellen Anmeldung von DeepSeek Harness (Einzelkonto) an und nutzen Sie die Abonnements als Anbieter (Reverse-Proxy-Abokarten wie Copilot, Codex OAuth und xAI OAuth in Claude Code, Claude Desktop und Codex erfordern den Routing-Modus). Die Nutzung von Abonnements außerhalb der offiziellen Clients kann gegen die Nutzungsbedingungen des Herstellers verstoßen — bitte schätzen Sie das Risiko selbst ein
+- **Accounts (Beta)** — Melden Sie sich auf der Seite „Konten“ in der Seitenleiste bei mehreren Konten von Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, WorkBuddy Code und Qoder sowie bei der offiziellen Anmeldung von DeepSeek Harness (Einzelkonto) an und nutzen Sie die Abonnements als Anbieter (Reverse-Proxy-Abokarten wie Copilot, Codex OAuth und xAI OAuth in Claude Code, Claude Desktop und Codex erfordern den Routing-Modus). Die Nutzung von Abonnements außerhalb der offiziellen Clients kann gegen die Nutzungsbedingungen des Herstellers verstoßen — bitte schätzen Sie das Risiko selbst ein
 - **Claude Desktop mit Drittanbietern** — Direkte Verbindung zu Anthropic-kompatiblen Endpunkten möglich; für Nicht-Claude-Modelle wählen Sie „Modellzuordnung“, dann bildet das lokale Routing Stufen wie Sonnet, Opus und Haiku auf die tatsächlichen Modelle des Anbieters ab
 - **Universelle Anbieter** — Eine Konfiguration synchronisiert sich mit Claude Code, Codex und Gemini CLI
 - Umschaltung mit einem Klick, Schnellumschaltung über System-Tray (Werkzeuge im Wechselmodus wechseln den Anbieter, Werkzeuge im Parallelmodus fügen ihn hinzu), Sortierung per Drag-and-drop, Import/Export
@@ -417,7 +418,7 @@ Ausführliche Anleitungen zu allen Funktionen finden Sie im **[Benutzerhandbuch]
 
 - **Nutzungs-Dashboard** — Funktioniert auch ohne lokales Routing: Standardmäßig werden die lokalen Sitzungsprotokolle der einzelnen Werkzeuge automatisch gescannt und Anfragen, Token, Cache-Trefferquote, Ausgabegeschwindigkeit und Kosten nach Anbieter und Modell ausgewertet — mit Trenddiagrammen, einer Jahres-Heatmap und einem Protokoll jeder einzelnen Anfrage
 - **Kontingente & Guthaben** — Anbieterkarten und System-Tray zeigen direkt das verbleibende Kontingent und den Countdown bis zum Zurücksetzen, etwa „5h 94% left“: offizielle Abo-Kontingente (Claude, ChatGPT, Gemini, SuperGrok), 5-Stunden-, Wochen- und Monatskontingente von Coding Plans (Kimi, Zhipu GLM, MiniMax, Volcengine Ark u. a.) sowie Kontoguthaben (DeepSeek, OpenRouter, SiliconFlow u. a.) an; manche davon müssen zuerst über „Nutzungsabfrage konfigurieren“ auf der Anbieterkarte aktiviert werden. Für andere Anbieter können Sie ein eigenes Nutzungsskript schreiben. Bei ChatGPT-Abonnements werden außerdem die verbleibenden Resets und das Codex-Credits-Guthaben angezeigt
-- **Eigene Preise** — Preise pro Modell festlegen, Import von models.dev möglich
+- **Eigene Preise** — Preise pro Modell festlegen, Import von models.dev oder modelinfo.dev möglich
 
 ### Session Manager & Workspace
 
@@ -439,7 +440,7 @@ Ausführliche Anleitungen zu allen Funktionen finden Sie im **[Benutzerhandbuch]
 <details>
 <summary><strong>Welche KI-Werkzeuge unterstützt CC Switch?</strong></summary>
 
-CC Switch unterstützt neunzehn Werkzeuge: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. Jedes Werkzeug verfügt über dedizierte Anbieter-Presets und Konfigurationsverwaltung; welche Funktionen jeweils unterstützt werden, sehen Sie unter [Funktionen je Werkzeug](#funktionen-je-werkzeug).
+CC Switch unterstützt zwanzig Werkzeuge: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **WorkBuddy Code**, **ZCode**, **Qoder CLI**, **Step Code**. Jedes Werkzeug verfügt über dedizierte Anbieter-Presets und Konfigurationsverwaltung; welche Funktionen jeweils unterstützt werden, sehen Sie unter [Funktionen je Werkzeug](#funktionen-je-werkzeug).
 
 </details>
 
@@ -473,7 +474,7 @@ Claude Code ist davon nicht betroffen; Änderungen an den aggregierten Modellen 
 <details>
 <summary><strong>Ändert ein Anbieterwechsel meine Plugins, Hooks oder andere Einstellungen?</strong></summary>
 
-Nein. Beim Anbieterwechsel für Claude Code, Codex, Gemini CLI, Grok Build oder Antigravity ersetzt CC Switch in der Konfigurationsdatei nur die **Kernfelder**: Endpunkt, Schlüssel, Modellname und API-Protokoll (bei Codex zusätzlich die Reasoning-Stufe, bei Gemini CLI die Authentifizierungsmethode) sowie einige Kompatibilitätsoptionen, die zum Anbieter gehören (etwa „Artifact-Tool deaktivieren“ bei Claude Code und das Kontextfenster). Plugins, Hooks, Berechtigungen, MCP, selbst hinzugefügte Umgebungsvariablen, Kommentare und Formatierung bleiben unverändert und gelten für alle Anbieter.
+Nein. Beim Anbieterwechsel für Claude Code, Codex, Gemini CLI, Grok Build oder Antigravity ersetzt CC Switch in der Konfigurationsdatei nur die **Kernfelder**: Endpunkt, Schlüssel, Modellname und API-Protokoll (bei Codex zusätzlich die Reasoning-Stufe, bei Gemini CLI die Authentifizierungsmethode) sowie einige Kompatibilitätsoptionen, die zum Anbieter gehören (etwa das Kontextfenster bei Claude Code). Plugins, Hooks, Berechtigungen, MCP, selbst hinzugefügte Umgebungsvariablen, Kommentare und Formatierung bleiben unverändert und gelten für alle Anbieter.
 
 Diese gemeinsamen Einstellungen können Sie direkt im Werkzeug ändern oder die Konfigurationsdatei von Hand bearbeiten. Sie können auch einen beliebigen Anbieter in CC Switch bearbeiten: Der Editor zeigt, „wie die Konfigurationsdatei nach dem Wechsel zu diesem Anbieter aussieht“. Beim Speichern werden die Kernfelder in diesem Anbieter gespeichert; alle anderen Änderungen werden in die Konfigurationsdatei geschrieben und gelten für alle Anbieter.
 

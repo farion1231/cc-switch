@@ -18,6 +18,7 @@ import {
 import UsageFooter from "@/components/UsageFooter";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { usageApi, type AppId } from "@/lib/api";
+import { providerUsageKeys, usageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -84,7 +85,7 @@ describe.each(["footer", "collapsed card"] as const)(
         },
       };
 
-      render(
+      const { unmount } = render(
         <QueryClientProvider client={client}>
           {view === "footer" ? (
             <UsageFooter
@@ -112,6 +113,7 @@ describe.each(["footer", "collapsed card"] as const)(
         // With the footer unmounted, the card must keep its own query polling.
         fireEvent.click(screen.getByRole("button", { name: "收起" }));
       }
+      return unmount;
     }
 
     it.each([
@@ -126,6 +128,28 @@ describe.each(["footer", "collapsed card"] as const)(
       await advance(60_000);
       expect(query).toHaveBeenCalledTimes(2);
       await advance(60_000);
+      expect(query).toHaveBeenCalledTimes(3);
+    });
+
+    it("reuses a fresh balance after a dashboard refresh but refetches on provider changes", async () => {
+      const unmount = await renderUsage();
+      expect(query).toHaveBeenCalledTimes(1);
+      unmount();
+
+      await client.invalidateQueries({ queryKey: usageKeys.all });
+      await renderUsage();
+      expect(query).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: providerUsageKeys.script("usage-provider", "claude"),
+        });
+      });
+      expect(query).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: providerUsageKeys.all });
+      });
       expect(query).toHaveBeenCalledTimes(3);
     });
 

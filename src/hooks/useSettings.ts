@@ -436,7 +436,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       if (!mergedSettings) return null;
       try {
         const sanitizedAppDir = sanitizeDir(appConfigDir);
-        const previousAppDir = initialAppConfigDir;
+        const appDirChanged = sanitizedAppDir !== initialAppConfigDir;
         const {
           webdavSync: _ignoredWebdavSync,
           s3Sync: _ignoredS3Sync,
@@ -460,9 +460,11 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         lastPersistedRef.current = payload;
         await invalidateWorkBuddyEditionCaches(prevSettings, payload);
 
-        await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
-        // 基准值换成刚存的：设置页不卸载，下次比较和「需要重启」都只跟真正没保存的改动走
-        commitAppConfigDir(sanitizedAppDir);
+        // An unresolved override is not a request to clear the stored root.
+        if (appDirChanged) {
+          await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
+          commitAppConfigDir(sanitizedAppDir);
+        }
 
         // 只在开机自启状态真正改变时调用系统 API
         if (
@@ -592,6 +594,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["agy-desktop-status"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("grokConfigDir")) {
+          invalidate(["grokbuild-desktop-status"]);
+        }
         if (dirChanged("copilotConfigDir")) {
           invalidate(["providers", "copilot"]);
           invalidate(["copilot", "cli-signed-in-account"]);
@@ -619,6 +624,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("stepcodeConfigDir")) {
+          invalidations.push(
+            invalidatePiDirectoryCaches(queryClient, "stepcode"),
+          );
+          invalidate(["managed-auth-status", "stepcode_oauth"]);
+          invalidate(["stepcodeAccountLive"]);
+          invalidate(["config-status", "stepcode"]);
+          invalidate(promptKeys.all);
+        }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);
           invalidate(["sessions"]);
@@ -627,7 +641,6 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           await Promise.all(invalidations);
         }
 
-        const appDirChanged = sanitizedAppDir !== (previousAppDir ?? undefined);
         setRequiresRestart(appDirChanged);
 
         if (!options?.silent) {

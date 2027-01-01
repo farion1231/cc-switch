@@ -112,9 +112,10 @@ describe("RepoTokenSection", () => {
 
   it("says where the token is kept", () => {
     renderSection({ secureStorage: false });
+    // 说明收在标题旁的「?」里，读屏仍能读到
     expect(
-      screen.getByText("skills.repo.token.descriptionFile"),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "skills.repo.token.title" }),
+    ).toHaveAccessibleDescription("skills.repo.token.descriptionFile");
   });
 });
 

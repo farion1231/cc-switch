@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -37,6 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
@@ -382,6 +384,9 @@ export function ClaudeDesktopProviderForm({
   const [codexFastMode, setCodexFastMode] = useState<boolean>(
     () => initialData?.meta?.codexFastMode ?? false,
   );
+  const [proxyUrl, setProxyUrl] = useState(
+    () => initialData?.meta?.proxyUrl ?? "",
+  );
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     "custom",
   );
@@ -464,21 +469,6 @@ export function ClaudeDesktopProviderForm({
     [],
   );
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
   // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
@@ -657,6 +647,7 @@ export function ClaudeDesktopProviderForm({
     setSelectedPresetId(value);
     // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
     setCustomUserAgent("");
+    setProxyUrl("");
     setHeadersOverride("");
     setBodyOverride("");
 
@@ -805,8 +796,11 @@ export function ClaudeDesktopProviderForm({
       }
       request = (
         selectedGitHubAccountId
-          ? copilotGetModelsForAccount(selectedGitHubAccountId)
-          : copilotGetModels()
+          ? copilotGetModelsForAccount(
+              selectedGitHubAccountId,
+              proxyUrl.trim() || undefined,
+            )
+          : copilotGetModels(proxyUrl.trim() || undefined)
       ).then((options) =>
         copilotFetchedModels(
           options,
@@ -896,6 +890,7 @@ export function ClaudeDesktopProviderForm({
           requestHeaders: supportsRequestOverrides
             ? modelFetchRequestHeaders(headersOverride)
             : undefined,
+          proxyUrl,
         },
       );
       setFetchedModels(models);
@@ -925,6 +920,7 @@ export function ClaudeDesktopProviderForm({
       delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
       delete meta.isFullUrl;
+      delete meta.proxyUrl;
       await onSubmit({
         ...values,
         name: values.name.trim(),
@@ -1099,6 +1095,8 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (proxyUrl.trim()) meta.proxyUrl = proxyUrl.trim();
+    else delete meta.proxyUrl;
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
       meta.billingMultiplier = billingMultiplier.trim() || undefined;
@@ -1200,9 +1198,7 @@ export function ClaudeDesktopProviderForm({
           <ProviderPresetSelector
             selectedPresetId={selectedPresetId}
             presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
             onPresetChange={handlePresetChange}
-            category={activePreset?.category}
           />
         )}
 
@@ -1271,7 +1267,7 @@ export function ClaudeDesktopProviderForm({
               value={baseUrl}
               onChange={(v) => setBaseUrl(v)}
               placeholder={t("providerForm.apiEndpointPlaceholder")}
-              hint={
+              help={
                 needsModelMapping && apiFormat === "openai_responses"
                   ? t("providerForm.apiHintResponses")
                   : needsModelMapping && apiFormat === "openai_chat"
@@ -1295,29 +1291,33 @@ export function ClaudeDesktopProviderForm({
             )}
 
             <div className="space-y-4 border-l border-border pl-3">
-              <div className="flex items-stretch justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-1 pr-3">
-                  <Label>
-                    {t("claudeDesktop.modelConfigTitle", {
-                      defaultValue: "模型配置",
-                    })}
-                  </Label>
-                  <p className="text-xs leading-relaxed text-fg-2">
-                    {t("claudeDesktop.modelModeHint", {
-                      defaultValue:
-                        "如果你的供应商提供原生 Claude 系列模型，可以使用直连；如果是 DeepSeek、Kimi 等第三方模型，请使用模型映射。",
-                    })}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2 border-l border-border pl-4">
-                  <Label
-                    htmlFor={MODEL_MODE_FIELD}
-                    className="text-sm font-normal text-fg-2"
-                  >
-                    {t("claudeDesktop.modelModeLabel", {
-                      defaultValue: "接入方式",
-                    })}
-                  </Label>
+              <div className="flex items-center justify-between gap-4">
+                <Label className="min-w-0 flex-1">
+                  {t("claudeDesktop.modelConfigTitle", {
+                    defaultValue: "模型配置",
+                  })}
+                </Label>
+                <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    <Label
+                      htmlFor={MODEL_MODE_FIELD}
+                      className="text-sm font-normal text-fg-2"
+                    >
+                      {t("claudeDesktop.modelModeLabel", {
+                        defaultValue: "接入方式",
+                      })}
+                    </Label>
+                    <HelpTip
+                      title={t("claudeDesktop.modelModeLabel", {
+                        defaultValue: "接入方式",
+                      })}
+                    >
+                      {t("claudeDesktop.modelModeHint", {
+                        defaultValue:
+                          "供应商提供原生 Claude 模型时选直连；DeepSeek、Kimi 等第三方模型选模型映射。",
+                      })}
+                    </HelpTip>
+                  </div>
                   <Select
                     value={effectiveMode}
                     onValueChange={(value) =>
@@ -1409,11 +1409,6 @@ export function ClaudeDesktopProviderForm({
                           </SelectItem>
                         </SelectContent>
                       </Select>
-                      {usesAutomaticCopilotFormat && (
-                        <p className="text-xs leading-relaxed text-fg-2">
-                          {t("copilot.automaticFormatHint")}
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -1431,11 +1426,23 @@ export function ClaudeDesktopProviderForm({
                   <div className="space-y-3">
                     <div className="space-y-1 border-t border-border pt-4">
                       <div className="flex items-center justify-between">
-                        <Label className={REQUIRED_LABEL}>
-                          {t("claudeDesktop.routeMapTitle", {
-                            defaultValue: "模型映射",
-                          })}
-                        </Label>
+                        <div className="flex items-center gap-1">
+                          <Label className={REQUIRED_LABEL}>
+                            {t("claudeDesktop.routeMapTitle", {
+                              defaultValue: "模型映射",
+                            })}
+                          </Label>
+                          <HelpTip
+                            title={t("claudeDesktop.routeMapTitle", {
+                              defaultValue: "模型映射",
+                            })}
+                          >
+                            {t("claudeDesktop.routeMapHint", {
+                              defaultValue:
+                                "给 Sonnet、Opus、Haiku 三档填实际请求的模型。留空的档沿用 Sonnet（或第一个已填的档）。菜单显示名可写 DeepSeek 等品牌名。",
+                            })}
+                          </HelpTip>
+                        </div>
                         <Button
                           type="button"
                           variant="outline"
@@ -1454,12 +1461,6 @@ export function ClaudeDesktopProviderForm({
                           })}
                         </Button>
                       </div>
-                      <p className="text-xs leading-relaxed text-fg-2">
-                        {t("claudeDesktop.routeMapHint", {
-                          defaultValue:
-                            "为 Sonnet、Opus、Haiku 三档分别填写实际请求模型；菜单显示名可写 DeepSeek、Kimi 等品牌名。留空的档会自动沿用 Sonnet（或第一个已填档）的模型，确保子 agent 调用的 Haiku 始终可用。",
-                        })}
-                      </p>
                       <FieldError
                         field={MODEL_MODE_FIELD}
                         message={errorFor(MODEL_MODE_FIELD)}
@@ -1575,11 +1576,23 @@ export function ClaudeDesktopProviderForm({
               {!needsModelMapping && (
                 <div className="space-y-3 border-t border-border pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <Label>
-                      {t("claudeDesktop.directModelListTitle", {
-                        defaultValue: "模型列表",
-                      })}
-                    </Label>
+                    <div className="flex items-center gap-1">
+                      <Label>
+                        {t("claudeDesktop.directModelListTitle", {
+                          defaultValue: "模型列表",
+                        })}
+                      </Label>
+                      <HelpTip
+                        title={t("claudeDesktop.directModelListTitle", {
+                          defaultValue: "模型列表",
+                        })}
+                      >
+                        {t("claudeDesktop.directModelListHint", {
+                          defaultValue:
+                            "填 Sonnet、Opus、Haiku 模型名。直连留空会自动读取 /v1/models；路由模式留空只有默认的 Claude 模型名。",
+                        })}
+                      </HelpTip>
+                    </div>
                     {renderActionButtons(
                       () =>
                         setRoutes((current) => [
@@ -1596,13 +1609,6 @@ export function ClaudeDesktopProviderForm({
                       }),
                     )}
                   </div>
-
-                  <p className="text-xs leading-relaxed text-fg-2">
-                    {t("claudeDesktop.directModelListHint", {
-                      defaultValue:
-                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
-                    })}
-                  </p>
 
                   {routes.length > 0 ? (
                     <div className="space-y-2">
@@ -1677,6 +1683,13 @@ export function ClaudeDesktopProviderForm({
                 </div>
               )}
             </div>
+
+            <ProviderProxyField
+              id="claude-desktop-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly={effectiveMode !== "proxy"}
+            />
 
             {supportsRequestOverrides && (
               <Collapsible

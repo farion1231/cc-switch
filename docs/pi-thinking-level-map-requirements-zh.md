@@ -8,7 +8,7 @@
 模型能力分为两条互不混用的路径：
 
 - Pi 供应商预设由 CC Switch 维护完整模型配置，选择后可以直接保存。
-- 自定义供应商从“获取模型列表”选中模型时，按 [Pi 前端设计指南 4.5](./pi-frontend-uiux-guidelines-zh.md) 的规则从同地址预设和 models.dev 补全 `reasoning`、`input`、`contextWindow`、`maxTokens`，并在协议允许时补 `thinkingLevelMap`（规则见第 4 节）。
+- 自定义供应商从“获取模型列表”选中模型，或手动改完模型 ID、离开输入框时，按 [Pi 前端设计指南 4.5](./pi-frontend-uiux-guidelines-zh.md) 的规则从同地址预设和 models.dev 补全 `reasoning`、`input`、`contextWindow`、`maxTokens`，并在协议允许时补 `thinkingLevelMap`（规则见第 4 节）。
 
 预设里的思考映射仍只在开发时人工核对后写入。
 
@@ -80,7 +80,7 @@ type PiThinkingLevelMap = Partial<Record<PiThinkingLevel, string | null>>;
 
 - 模型 ID 写入表单。
 - 显示名称在仍为空时同步为模型 ID，用户可以修改。
-- 手动输入的模型 ID 不补全任何能力。从上游模型列表选中时，按设计指南 4.5 补全 `reasoning`、`input`、`contextWindow`、`maxTokens`，只补空字段、只往“支持”方向补，并提示用户核对。
+- 从上游模型列表选中模型，或手动改完模型 ID、离开输入框时，按设计指南 4.5 补全 `reasoning`、`input`、`contextWindow`、`maxTokens`，只补空字段、只往“支持”方向补，并提示用户核对。
 - 选中的模型还没有 `thinkingLevelMap` 且支持扩展思考时补映射：同地址、同协议预设的映射优先，并补上它依赖的 compat；否则只在 Pi 会把档位原样作为 `reasoning_effort` 发出时（`openai-responses`，或探测为 OpenAI 思考格式且支持 `reasoning_effort` 的 `openai-completions`），按 Pi 官方 `getEffortThinkingLevelMap` 的规则，用 models.dev 的 effort 档位生成（先找按地址认出的供应商，认不出时取原厂条目）。DeepSeek、z.ai、OpenRouter、Moonshot 等有自己思考格式的地址，以及 Anthropic 等协议不生成。
 - 上下文长度和最大输出 Token 必须是正数才能保存。
 - “支持扩展思考”和“支持图片输入”默认分别为关闭和仅文本，用户可以随时修改。
@@ -105,7 +105,7 @@ type PiThinkingLevelMap = Partial<Record<PiThinkingLevel, string | null>>;
 - 每个预设模型都有完整的名称、思考能力、输入类型、上下文长度和最大输出 Token。
 - 每个推理预设模型都显式拥有合法 `thinkingLevelMap`。
 - 所有 GPT-5.6 Sol 预设均使用 `272000` 上下文。
-- 手动输入模型 ID 不补全能力；从上游列表选中时只补空字段，已有思考映射不改，只在上述协议下按 Pi 官方规则生成映射，查不到时保持默认值。
+- 从上游列表选中模型，或手动改完模型 ID、离开输入框时，只补空字段，已有思考映射不改，只在上述协议下按 Pi 官方规则生成映射，查不到时保持默认值。
 - 自定义模型缺少名称、上下文长度或最大输出 Token 时不能保存，并聚焦错误字段。
 - JSON 往返不丢未知字段或改变思考映射语义。
 

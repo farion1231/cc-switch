@@ -1,0 +1,104 @@
+/* 年度报告「初版套色」。只作用于 .annual-report（报告根节点和它的年份菜单）；
+   各屏只读 --ar-*，不用软件主题色。底色按 data-screen 换，没列出的屏用默认的米白 / 墨黑。
+   深浅色跟随软件主题（<html class="dark">）。 */
+.annual-report {
+  --ar-cream: #eeebe3;
+  --ar-black: #17140f;
+  --ar-red: #e8412f;
+  --ar-blue: #2438b8;
+  --ar-yellow: #f4c23c;
+
+  --ar-paper: var(--ar-cream);
+  --ar-ink: var(--ar-black);
+  --ar-muted: #5e574b;
+  --ar-rule: var(--ar-ink);
+  /* HeroNumber 的颜色 */
+  --ar-hero: var(--ar-red);
+
+  --ar-display:
+    "Barlow Condensed", "Avenir Next Condensed", "Bahnschrift Condensed",
+    "Arial Narrow", sans-serif;
+}
+
+.annual-report[data-screen="volume"] {
+  --ar-paper: #f6e3e0;
+}
+
+.annual-report[data-screen="clock"] {
+  --ar-paper: #e4e6f4;
+}
+
+.annual-report[data-screen="craft"] {
+  --ar-paper: #e2dfd9;
+  --ar-rule: rgb(23 20 15 / 0.25);
+  --ar-hero: var(--ar-ink);
+}
+
+.annual-report[data-screen="seals"] {
+  --ar-paper: #f7e9c2;
+}
+
+.annual-report[data-screen="portrait"] {
+  --ar-rule: rgb(23 20 15 / 0.25);
+}
+
+.dark .annual-report {
+  --ar-black: #14120e;
+  --ar-red: #ff5a45;
+  --ar-blue: #6f86ff;
+
+  --ar-paper: var(--ar-black);
+  --ar-ink: var(--ar-cream);
+  --ar-muted: #a9a294;
+  --ar-rule: rgb(238 235 227 / 0.45);
+}
+
+.dark .annual-report[data-screen="volume"] {
+  --ar-paper: #43110b;
+  --ar-muted: var(--ar-ink);
+  --ar-hero: var(--ar-red);
+}
+
+.dark .annual-report[data-screen="clock"] {
+  --ar-paper: #151c52;
+  --ar-muted: var(--ar-ink);
+}
+
+.dark .annual-report[data-screen="craft"] {
+  --ar-paper: #2a2621;
+  --ar-muted: var(--ar-ink);
+  --ar-rule: rgb(238 235 227 / 0.35);
+  --ar-hero: var(--ar-yellow);
+}
+
+.dark .annual-report[data-screen="seals"] {
+  --ar-paper: #46300a;
+  --ar-muted: var(--ar-ink);
+}
+
+.dark .annual-report[data-screen="portrait"] {
+  --ar-rule: rgb(238 235 227 / 0.28);
+}
+
+/* tabindex="-1" 的是弹窗本身和换屏后接焦点的标题，不画框；
+   必须显式覆盖 index.css 里未分层的 *:focus-visible，Tailwind 的 outline-none 压不过它 */
+.annual-report :focus-visible:not([tabindex="-1"]) {
+  outline: 3px solid var(--ar-ink);
+  outline-offset: 3px;
+}
+
+.annual-report[tabindex="-1"]:focus-visible,
+.annual-report [tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
+/* 软件自绘的窗口按钮用的是主题灰，在彩色底上看不清 */
+.annual-report .annual-window-controls button {
+  border-radius: 0;
+  color: var(--ar-ink);
+}
+
+.annual-report .annual-window-controls button:hover {
+  background: var(--ar-ink);
+  color: var(--ar-paper);
+}

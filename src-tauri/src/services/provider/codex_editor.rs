@@ -26,8 +26,8 @@ use crate::live::engine::{read_current, LiveFile};
 use crate::live::floor;
 use crate::live::patch::toml::parse;
 use crate::live::project::codex::{
-    is_keyless_fallback, official_websocket_preference, CodexProjection, Route, RowInput,
-    OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
+    is_keyless_fallback, model_field_paths, official_websocket_preference, CodexProjection, Route,
+    RowInput, OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
 };
 use crate::mode::operation::{AppWrite, FileChange};
 use crate::mode::state::{op, PendingTarget};
@@ -37,7 +37,7 @@ use crate::store::AppState;
 
 use super::claude_editor::{ConflictPolicy, EditorView, InactiveField};
 use super::codex_direct::{self, Owner, Prepared, Target};
-use super::editor_toml::{self, config_text, insert_at, render, Entry, TomlEdits};
+use super::editor_toml::{self, config_text, insert_at, item_at, render, Entry, TomlEdits};
 
 fn app() -> &'static str {
     AppType::Codex.as_str()
@@ -101,9 +101,12 @@ fn selected_route(doc: &DocumentMut) -> Option<&str> {
     doc.get("model_provider").and_then(Item::as_str)
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。`provider_id` 用来
+/// 认出正在用的卡：它的行里没写的模型字段（第三方卡只有推理档位）显示 live 的值，和保存时留着的一致（见
+/// `codex_direct` 的 `kept_model_fields`）；新增时为 `None`。
 pub fn view(
     state: &AppState,
+    provider_id: Option<&str>,
     settings_config: &Value,
     category: Option<&str>,
     meta: Option<&ProviderMeta>,
@@ -112,8 +115,12 @@ pub fn view(
     let pre = read_current(&path)?;
     let mut doc = parse(&path, pre.as_deref())?;
 
-    let mut provider =
-        Provider::with_id(String::new(), String::new(), settings_config.clone(), None);
+    let mut provider = Provider::with_id(
+        provider_id.unwrap_or_default().to_string(),
+        String::new(),
+        settings_config.clone(),
+        None,
+    );
     provider.category = category.map(str::to_string);
     provider.meta = meta.cloned();
     let live_owner = LiveOwner::read(state)?;
@@ -285,7 +292,8 @@ impl LiveOwner {
                 contract,
                 route: None,
             },
-            _ => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (None, true) => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (_, false) => self.direct.as_ref().map_or(Owner::None, Owner::Current),
         }
     }
 }
@@ -339,13 +347,92 @@ impl Origin {
     }
 }
 
+/// Official cards generate their routing fields instead of persisting them from the editor.
+/// Refuse explicit changes to those fields before saving either the row or live settings.
+/// The WebSocket preference of the direct mirror is the one route field the card does store
+/// (see [`official_websocket_preference`]): a boolean or a deletion passes.
+fn refuse_generated_official_route_edits(
+    base: &DocumentMut,
+    edited: &DocumentMut,
+) -> Result<(), AppError> {
+    // Compare TOML values rather than source text: whitespace, comments, quote
+    // styles and table ordering are not route edits.
+    let decode = |doc: &DocumentMut| -> Result<toml::Table, AppError> {
+        toml_edit::de::from_document(doc.clone()).map_err(|err| {
+            AppError::localized(
+                "provider.codex.editor.invalid_toml",
+                format!("供应商的 Codex 配置无法解析：{err}"),
+                format!("The provider's Codex configuration cannot be parsed: {err}"),
+            )
+        })
+    };
+    let base = decode(base)?;
+    let edited = decode(edited)?;
+    // Only the mirror selected by unified history carries the preference; the dormant
+    // table that points at the local proxy does not.
+    let shows_mirror = base.get("model_provider").and_then(toml::Value::as_str) == Some(ROUTE_ID)
+        && base
+            .get("model_providers")
+            .and_then(|v| v.get(ROUTE_ID)?.get("requires_openai_auth")?.as_bool())
+            == Some(true);
+    let mut changed = Vec::new();
+    for key in ["model_provider", "openai_base_url"] {
+        if base.get(key) != edited.get(key) {
+            changed.push(key.to_string());
+        }
+    }
+    for id in [ROUTE_ID, OFFICIAL_PROXY_ROUTE_ID] {
+        let before = base.get("model_providers").and_then(|v| v.get(id));
+        let after = edited.get("model_providers").and_then(|v| v.get(id));
+        if before == after {
+            continue;
+        }
+        let keys = before
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+            .chain(after.and_then(toml::Value::as_table).into_iter().flatten())
+            .map(|(key, _)| key.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let prefix = format!("model_providers.{id}");
+        if keys.is_empty()
+            || before.is_some_and(|value| !value.is_table())
+            || after.is_some_and(|value| !value.is_table())
+        {
+            changed.push(prefix);
+        } else {
+            for key in keys {
+                let value = after.and_then(|v| v.get(key));
+                let is_transport_preference = shows_mirror
+                    && id == ROUTE_ID
+                    && key == "supports_websockets"
+                    && value.is_none_or(toml::Value::is_bool);
+                if !is_transport_preference && before.and_then(|v| v.get(key)) != value {
+                    changed.push(format!("{prefix}.{key}"));
+                }
+            }
+        }
+    }
+
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let fields = changed.join(", ");
+    Err(AppError::localized(
+        "provider.codex.editor.managed_route",
+        format!("官方供应商的以下路由字段由 CC Switch 自动生成，不能从此编辑器保存：{fields}。请恢复这些字段后重试；本次未保存任何改动"),
+        format!("These official provider routing fields are generated by CC Switch and cannot be saved from this editor: {fields}. Restore these fields and retry; no changes were saved"),
+    ))
+}
+
 /// 把编辑器里的完整配置拆开：关键字段、独有字段换进行（行里其余内容原样保留），其余部分
 /// 和 `base` 比，得出用户改过的全局设置。行本身解析不了在这里报错；没填 Key 不拦（见
 /// [`project_for_save`]）。
 ///
 /// 从 live 带进来的独有字段不归这个供应商：用户没动就不收进行、也不写（否则切走时会把
 /// 用户自己的设置删掉，打开编辑器之后客户端改的值也会被盖回去），用户删了就从 live 删。
-/// 哪些是从 live 带进来的见 [`Origin`]。
+/// 哪些是从 live 带进来的见 [`Origin`]。正在用的卡显示的模型字段（用户在 Codex 里选的，行里没有）
+/// 同样处理。
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -357,6 +444,9 @@ pub(crate) fn plan_save(
 ) -> Result<CodexEditorPlan, AppError> {
     let edited_doc = parse_text(config_text(edited), "edited")?;
     let base_doc = parse_text(config_text(base), "base")?;
+    if official {
+        refuse_generated_official_route_edits(&base_doc, &edited_doc)?;
+    }
     let mut projection = project_for_save(&RowInput {
         settings: edited,
         official,
@@ -374,8 +464,8 @@ pub(crate) fn plan_save(
         };
     }
 
-    let rendered = |doc: &DocumentMut, key: &str| doc.get(key).map(render);
-    let from_live: Vec<Entry> = exclusive_entries(&base_doc)
+    let rendered = |doc: &DocumentMut, path: &[String]| item_at(doc, path).map(render);
+    let mut from_live: Vec<Entry> = exclusive_entries(&base_doc)
         .into_iter()
         .filter(|entry| match origin {
             Origin::Row(row) => row.get(&entry.path[0]).is_none(),
@@ -384,13 +474,26 @@ pub(crate) fn plan_save(
                 .any(|live| live.path == entry.path && render(&live.item) == render(&entry.item)),
         })
         .collect();
-    projection.exclusive.retain(|(key, _)| {
-        !from_live.iter().any(|entry| entry.path[0] == *key)
-            || rendered(&edited_doc, key) != rendered(&base_doc, key)
-    });
+    if let Origin::Row(row) = origin {
+        from_live.extend(model_field_paths().filter_map(|path| {
+            let item = item_at(&base_doc, &path)?.clone();
+            item_at(row, &path)
+                .is_none()
+                .then_some(Entry { path, item })
+        }));
+    }
+    let belongs_to_row = |path: &[String]| {
+        !from_live.iter().any(|entry| entry.path == path)
+            || rendered(&edited_doc, path) != rendered(&base_doc, path)
+    };
+    let top_belongs_to_row =
+        |(key, _): &(String, toml_edit::Value)| belongs_to_row(std::slice::from_ref(key));
+    projection.exclusive.retain(top_belongs_to_row);
+    projection.top.retain(top_belongs_to_row);
+    projection.nested.retain(|(path, _)| belongs_to_row(path));
     let removed_from_live = from_live
         .into_iter()
-        .filter(|entry| edited_doc.get(&entry.path[0]).is_none());
+        .filter(|entry| item_at(&edited_doc, &entry.path).is_none());
 
     // 打开时和保存时选中的路由表都归供应商：用户在编辑器里把 custom 改名成别的表，那张表
     // 连同里面的 Key 不能当成全局设置留在 live 里。
@@ -541,7 +644,7 @@ pub(crate) fn write_live(
             target,
             set_pointer,
         } => {
-            let owner = prev.map_or(Owner::None, Owner::Provider);
+            let owner = prev.map_or(Owner::None, Owner::Current);
             let spec = Target::Direct(Some(target));
             let prepared = codex_direct::prepare(manager, &owner, &spec)?;
             let planned = codex_direct::plan(db, &owner, &spec, &prepared)?;
@@ -640,6 +743,159 @@ mod tests {
                 assert_eq!(table.as_table_like().unwrap().len(), 1);
             }
         }
+    }
+
+    #[test]
+    fn official_generated_route_edits_are_not_silently_discarded() {
+        let base_text = "model_provider = \"custom\"\nmodel = \"gpt-a\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nwire_api = \"responses\"\nrequires_openai_auth = true\nsupports_websockets = true\n";
+        let stored = json!({ "auth": {}, "config": "model = \"gpt-a\"\n" });
+        let base = json!({ "auth": {}, "config": base_text });
+        for (edited_text, path) in [
+            (
+                base_text.replace(
+                    "supports_websockets = true",
+                    "supports_websockets = \"false\"",
+                ),
+                "model_providers.custom.supports_websockets",
+            ),
+            (
+                base_text.replace("supports_websockets = true", "supports_websockets = 0"),
+                "model_providers.custom.supports_websockets",
+            ),
+            (
+                base_text.replace("name = \"OpenAI\"", "name = \"other\""),
+                "model_providers.custom.name",
+            ),
+            (
+                format!("{base_text}request_max_retries = 7\n"),
+                "model_providers.custom.request_max_retries",
+            ),
+            (
+                base_text.replace("model_provider = \"custom\"", "model_provider = \"mine\""),
+                "model_provider",
+            ),
+        ] {
+            let edited = json!({ "auth": {}, "config": edited_text });
+            let result = plan_save(
+                Some(&stored),
+                &edited,
+                &base,
+                &Origin::row(&stored).unwrap(),
+                true,
+                false,
+                ConflictPolicy::Refuse,
+            );
+            assert!(
+                matches!(
+                    &result,
+                    Err(AppError::Localized {
+                        key: "provider.codex.editor.managed_route",
+                        ..
+                    })
+                ),
+                "expected a managed-route error for {path}"
+            );
+            let error = result.err().unwrap().to_string();
+            assert!(error.contains(path), "{error}");
+        }
+    }
+
+    #[test]
+    fn official_route_validation_allows_unrelated_edits_and_formatting() {
+        let base_text = "model_provider = \"custom\"\nmodel = \"gpt-a\"\napproval_policy = \"on-request\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nwire_api = \"responses\"\nrequires_openai_auth = true\nsupports_websockets = true\n";
+        let stored = json!({ "auth": {}, "config": "model = \"gpt-a\"\n" });
+        let base = json!({ "auth": {}, "config": base_text });
+        let edited_text = base_text
+            .replace("model = \"gpt-a\"", "model = \"gpt-b\"")
+            .replace(
+                "approval_policy = \"on-request\"",
+                "approval_policy = \"never\"",
+            )
+            .replace("name = \"OpenAI\"", "name = 'OpenAI' # just formatting")
+            + "\n[model_providers.mine]\nname = \"Mine\"\nbase_url = \"https://mine.example/v1\"\n";
+        let edited = json!({ "auth": {}, "config": edited_text });
+        let plan = plan_save(
+            Some(&stored),
+            &edited,
+            &base,
+            &Origin::row(&stored).unwrap(),
+            true,
+            false,
+            ConflictPolicy::Refuse,
+        )
+        .expect("ordinary edits remain writable");
+        assert_eq!(
+            doc(config_text(&plan.row_settings))["model"].as_str(),
+            Some("gpt-b")
+        );
+        assert_eq!(
+            plan.edits.paths(),
+            vec!["approval_policy", "model_providers.mine"]
+        );
+    }
+
+    #[test]
+    fn official_generated_route_comparison_is_semantic_and_reports_only_paths() {
+        let base = doc("model_provider = \"custom\"\n[model_providers.custom]\nname = \"OpenAI\"\nwire_api = \"responses\"\n");
+        let reordered = doc("model_provider = 'custom'\nmodel_providers = { custom = { wire_api = 'responses', name = 'OpenAI' } }\n");
+        refuse_generated_official_route_edits(&base, &reordered)
+            .expect("equivalent inline table is not an edit");
+
+        let changed = doc("model_provider = \"custom\"\n[model_providers.custom]\nname = \"OpenAI\"\nwire_api = \"responses\"\nstream_idle_timeout_ms = 120000\nexperimental_bearer_token = \"dummy-secret-value\"\n");
+        let error = refuse_generated_official_route_edits(&base, &changed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("model_providers.custom.stream_idle_timeout_ms"));
+        assert!(error.contains("model_providers.custom.experimental_bearer_token"));
+        assert!(!error.contains("dummy-secret-value"));
+
+        let removed = doc("model_provider = \"custom\"\n");
+        let error = refuse_generated_official_route_edits(&base, &removed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("model_providers.custom.name"));
+        assert!(error.contains("model_providers.custom.wire_api"));
+    }
+
+    #[test]
+    fn official_dormant_route_is_managed_but_third_party_route_is_editable() {
+        let base_text = "[model_providers.custom]\nname = \"custom\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nexperimental_bearer_token = \"PROXY_MANAGED\"\nwire_api = \"responses\"\n";
+        let base = json!({ "auth": {}, "config": base_text });
+        for edited_text in [
+            base_text.replace("name = \"custom\"", "name = \"mine\""),
+            // The transport preference belongs to the mirror, not to this table.
+            format!("{base_text}supports_websockets = false\n"),
+        ] {
+            let edited = json!({ "auth": {}, "config": edited_text });
+            assert!(plan_save(
+                None,
+                &edited,
+                &base,
+                &Origin::row(&base).unwrap(),
+                true,
+                false,
+                ConflictPolicy::Refuse
+            )
+            .is_err());
+        }
+
+        let base_text = "model_provider = \"custom\"\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\n";
+        let base = json!({ "auth": { "OPENAI_API_KEY": "sk-test" }, "config": base_text });
+        let edited = json!({ "auth": { "OPENAI_API_KEY": "sk-test" }, "config": base_text.replace("name = \"relay\"", "name = \"mine\"") });
+        let plan = plan_save(
+            Some(&base),
+            &edited,
+            &base,
+            &Origin::row(&base).unwrap(),
+            false,
+            false,
+            ConflictPolicy::Refuse,
+        )
+        .expect("third-party route belongs to the provider");
+        assert_eq!(
+            doc(config_text(&plan.row_settings))["model_providers"]["custom"]["name"].as_str(),
+            Some("mine")
+        );
     }
 
     #[test]

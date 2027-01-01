@@ -53,7 +53,8 @@ const DESKTOP_CODE_DIGITS: usize = 6;
 /// key 的最大长度：只是为了模型 id 不至于太长。
 const KEY_MAX_LEN: usize = 24;
 
-/// Claude Code 在没有 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 时按这个窗口算。
+/// 卡里没写 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 时，我们按这个窗口算并写给 Claude Code。不能
+/// 指望它自己的默认值：旧版对不认识的模型按 200K 算，新版（2.1.353 实测）按 1M。
 pub const CLAUDE_DEFAULT_WINDOW: u64 = 200_000;
 
 /// 给 `provider` 一个 key：登记过就用原来的（移除后重新加入，旧会话里的 id 继续有效），
@@ -933,8 +934,13 @@ pub enum StackMiss {
 
 impl StackMiss {
     /// 返回给客户端的错误文案。
-    pub fn message(&self, model: &str) -> String {
+    pub fn message(&self, app: &AppType, model: &str) -> String {
         match self {
+            // Codex 换模型后会先用上一轮的模型压缩一次，选对了模型也可能还带着旧名字
+            // （见 `proxy::codex_preturn_reroute`），只说「重新选择」会让人反复重试。
+            Self::StackOff if *app == AppType::Codex => format!(
+                "聚合的模型 {model} 只能在聚合模式下使用，当前没有开启聚合模式，请在模型列表里重新选择。如果重新选择并发送消息后仍报这个错，请在这个会话里运行 /compact，再完全退出并重启 Codex (Aggregated model {model} only works in Stack mode, which is off; pick a model from the model list again. If this error persists after you pick one and send a message, run /compact in this session, then fully quit and restart Codex)"
+            ),
             Self::StackOff => format!(
                 "聚合的模型 {model} 只能在聚合模式下使用，当前没有开启聚合模式，请在模型列表里重新选择 (Aggregated model {model} only works in Stack mode, which is off; pick a model from the model list again)"
             ),
@@ -1785,7 +1791,7 @@ mod tests {
             miss(resolve_in(&fx, AppType::Codex, "ccs-kimi/kimi-k3")),
             StackMiss::Unknown
         );
-        let message = StackMiss::Removed.message("ccs-claude-gone--g-1");
+        let message = StackMiss::Removed.message(&AppType::Claude, "ccs-claude-gone--g-1");
         assert!(message.contains("ccs-claude-gone--g-1"), "{message}");
     }
 
@@ -1819,7 +1825,7 @@ mod tests {
             miss(resolve_in(&fx, AppType::Claude, id)),
             StackMiss::StackOff
         );
-        let message = StackMiss::StackOff.message(id);
+        let message = StackMiss::StackOff.message(&AppType::Claude, id);
         assert!(message.contains(id), "{message}");
     }
 

@@ -1197,7 +1197,15 @@ fn index_source(
     let Ok(source) = content::validate_source(provider_id, source_path) else {
         return false;
     };
+    // Grok Build 2.x 每个会话是独立 sqlite（无 session_id 列可散列），直接用 db + -wal 指纹
     let fingerprint = match &source.location {
+        content::SourceLocation::Sqlite { .. }
+            if super::providers::grokbuild_host::is_host_source(source_path) =>
+        {
+            cache::source_fingerprint(&source)
+                .map(StoredFingerprint::from)
+                .map_err(|e| e.to_string())
+        }
         content::SourceLocation::Sqlite { .. } => revisions.fingerprint(&source),
         _ => cache::source_fingerprint(&source)
             .map(StoredFingerprint::from)
@@ -1279,6 +1287,111 @@ mod tests {
                 .replace_source("codex", "/a.jsonl", fingerprint, rows)
                 .map_err(|e| e.to_string())
         })
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn grokbuild_host_source_indexes_and_rebuilds_on_wal_change() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _home = crate::test_support::TestHome::new();
+        let storage = crate::grok_config::get_grok_config_dir().join("agent-host");
+        let active = [
+            serde_json::json!({ "role": "user", "content": "<user_query>findable needle text</user_query>" }),
+            serde_json::json!({ "role": "system", "content": "injected system prompt" }),
+            serde_json::json!({ "role": "assistant", "content": [{ "type": "reasoning", "text": "injected thought" }, { "type": "text", "text": "assistant needle reply" }] }),
+        ];
+        let archived = [
+            serde_json::json!({ "role": "user", "content": "<user_query>archived needle question</user_query>" }),
+            serde_json::json!({ "role": "assistant", "content": "archived needle answer" }),
+        ];
+        let db =
+            super::super::providers::grokbuild_host::test_support::write_host_session_with_archives(
+                &storage,
+                "s-index",
+                &super::super::providers::grokbuild_host::test_support::meta(
+                    "s-index",
+                    Some("Index me"),
+                    "/work",
+                    1,
+                    None,
+                    false,
+                ),
+                &active,
+                &[archived.as_slice()],
+            );
+        let source_path = super::super::providers::grokbuild_host::host_source(&db, "s-index");
+        let source = content::validate_source("grokbuild", &source_path).unwrap();
+        let fingerprint = cache::source_fingerprint(&source)
+            .map(StoredFingerprint::from)
+            .unwrap();
+
+        let messages = super::super::load_messages("grokbuild", &source.load_path()).unwrap();
+        let rows = message_rows(&messages);
+        let texts: Vec<_> = rows.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("findable needle text")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("assistant needle reply")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle question")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle answer")));
+        assert!(!texts.iter().any(|text| text.contains("injected")));
+
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        index
+            .replace_source("grokbuild", &source_path, fingerprint, &rows)
+            .unwrap();
+        assert_eq!(
+            index
+                .search(
+                    "findable needle",
+                    Some(&HashSet::from(["grokbuild".to_string()])),
+                    10
+                )
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            index
+                .search(
+                    "archived needle",
+                    Some(&HashSet::from(["grokbuild".to_string()])),
+                    10
+                )
+                .unwrap()
+                .len(),
+            1
+        );
+        // 指纹未变：跳过重建；wal 变化后指纹变化，允许增量重建
+        let stored = index.stored_fingerprint("grokbuild", &source_path).unwrap();
+        assert!(!index_changed_source(
+            stored,
+            fingerprint,
+            || panic!("unchanged source must not be reparsed"),
+            |_| panic!("unchanged source must not be rewritten")
+        ));
+        {
+            let conn = Connection::open(&db).unwrap();
+            let _: String = conn
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        assert_ne!(
+            stored,
+            cache::source_fingerprint(&source)
+                .map(StoredFingerprint::from)
+                .ok()
+        );
     }
 
     #[test]

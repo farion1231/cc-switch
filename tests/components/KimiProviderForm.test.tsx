@@ -85,6 +85,79 @@ function setup(
 }
 
 describe("KimiProviderForm", () => {
+  it("edits a Bedrock provider that signs in with AWS credentials", async () => {
+    const user = userEvent.setup();
+    const bedrock = {
+      provider: { type: "bedrock", env: { AWS_REGION: "us-east-1" } },
+      models: {
+        sonnet: {
+          model: "global.anthropic.claude-sonnet-5-5",
+          max_context_size: 1000000,
+        },
+      },
+    };
+    const submit = setup(vi.fn(), undefined, bedrock);
+    expect(screen.getByLabelText("opencode.npmPackage")).toHaveTextContent(
+      "Amazon Bedrock",
+    );
+
+    // 填了又清空的地址等于没写，不能存成空字符串
+    const url = screen.getByLabelText(/opencode\.baseUrl/);
+    await user.type(url, "x");
+    await user.clear(url);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      provider: bedrock.provider,
+      models: {
+        sonnet: { ...bedrock.models.sonnet, provider: "managed:kimi-code" },
+      },
+    });
+  });
+
+  it("opens a model without a context window and asks for it on save", async () => {
+    const withoutContext = {
+      ...config,
+      models: { "kimi-code/k3": { model: "k3" } },
+    };
+    const submit = setup(vi.fn(), undefined, withoutContext);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("providerForm.validation.contextWindowRequired"),
+      ).toBeInTheDocument(),
+    );
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("shows a config it cannot read as text instead of crashing", async () => {
+    const submit = setup(vi.fn(), undefined, {
+      ...config,
+      provider: { type: "future-protocol", api_key: "k" },
+    });
+    const editor = screen.getByLabelText<HTMLTextAreaElement>(
+      "providerForm.nativeConfig.title",
+    );
+    expect(editor.value).toContain('type = "future-protocol"');
+    expect(editor.value).toContain("kimi-code/k3");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submit).not.toHaveBeenCalled();
+
+    // 在编辑框里改成认识的协议就能继续用
+    fireEvent.change(editor, {
+      target: {
+        value: editor.value.replace(
+          'type = "future-protocol"',
+          'type = "openai"\nbase_url = "https://api.example.com/v1"',
+        ),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  });
+
   it.each(["import", "toml"] as const)(
     "preserves native capabilities from %s without exposing audio or video controls",
     async (source) => {
@@ -437,8 +510,8 @@ describe("KimiProviderForm", () => {
       "kimi.configTomlScope",
     ],
     [
-      "a model without context size",
-      '[providers."managed:kimi-code"]\ntype = "kimi"\n\n[models.x]\nmodel = "k3"\n',
+      "a context size that is not a number",
+      '[providers."managed:kimi-code"]\ntype = "kimi"\n\n[models.x]\nmodel = "k3"\nmax_context_size = "big"\n',
       "kimi.configTomlSchema",
     ],
   ])("blocks %s until the TOML is corrected", async (_, value, message) => {
@@ -687,6 +760,29 @@ describe("KimiProviderForm", () => {
     );
     await waitFor(() =>
       expect(fetchRequest).toMatchObject({ apiFormat: "anthropic-messages" }),
+    );
+  });
+
+  it("leaves the key of a model registry provider to Kimi Code", async () => {
+    const user = userEvent.setup();
+    const fromRegistry = {
+      provider: {
+        type: "openai",
+        base_url: "https://acme.example.com/v1",
+        registry: "corp",
+      },
+      models: { "acme/m": { model: "m", max_context_size: 1000 } },
+    };
+    const submit = setup(vi.fn(), undefined, fromRegistry);
+    expect(screen.getByText("kimi.registryManaged")).toBeInTheDocument();
+    expect(document.getElementById("kimi-api-key")).toBeNull();
+    // 刷新目录会删掉手加的模型
+    expect(document.getElementById("kimi-add-model")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).provider).toEqual(
+      fromRegistry.provider,
     );
   });
 });

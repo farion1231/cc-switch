@@ -245,14 +245,14 @@ describe("usage format helpers", () => {
     expect(formatTokensPerSecond(null)).toBeNull();
   });
 
-  it("estimates speed for session-log requests from the whole duration", () => {
+  it("estimates speed for session-log requests, minus the first token when it can be inferred", () => {
     expect(SPEED_ESTIMATE_MIN_OUTPUT_TOKENS).toBe(200);
     const session = {
       outputTokens: 1_800,
       latencyMs: 20_000,
       dataSource: "session_log",
     };
-    // 1800 token / 20 s，等首字的时间也算在内
+    // 推不出首字：1800 token / 20 s，等首字的时间也算在内
     expect(getEstimatedTokensPerSecond(session)).toBe(90);
     expect(formatEstimatedTokensPerSecond(session)).toBe("90");
     // 估算的不算精确速度
@@ -260,17 +260,46 @@ describe("usage format helpers", () => {
     expect(
       getEstimatedTokensPerSecond({ ...session, dataSource: "codex_session" }),
     ).toBe(90);
+    // 推出了首字的 Claude Code / Codex：1800 token / (20 − 5) s，仍不当成精确速度
+    const withFirstToken = { ...session, firstTokenMs: 5_000 };
+    expect(getEstimatedTokensPerSecond(withFirstToken)).toBe(120);
     expect(
       getEstimatedTokensPerSecond({
-        ...session,
-        dataSource: "kimi_session",
-        firstTokenMs: 4_000,
+        ...withFirstToken,
+        dataSource: "codex_session",
       }),
-    ).toBe(90);
-    // 推出了首字的会话日志：仍按整段耗时估，不当成精确速度
-    const withFirstToken = { ...session, firstTokenMs: 4_000 };
-    expect(getEstimatedTokensPerSecond(withFirstToken)).toBe(90);
+    ).toBe(120);
     expect(getOutputTokensPerSecond(withFirstToken)).toBeNull();
+    // 减完只剩不到 100ms：不可信，退回整段耗时
+    expect(
+      getEstimatedTokensPerSecond({ ...session, firstTokenMs: 19_950 }),
+    ).toBe(90);
+  });
+
+  it.each(["agy_session", "kimi_session"])(
+    "keeps the first-token wait in the estimated speed of %s",
+    (dataSource) => {
+      // Antigravity 的首字含整段隐藏思考，减了会虚高；其他来源没核实过
+      expect(
+        getEstimatedTokensPerSecond({
+          outputTokens: 1_800,
+          latencyMs: 20_000,
+          firstTokenMs: 19_000,
+          dataSource,
+        }),
+      ).toBe(90);
+    },
+  );
+
+  it("still requires a plausible whole duration when a first token is known", () => {
+    expect(
+      getEstimatedTokensPerSecond({
+        outputTokens: 199,
+        latencyMs: 20_000,
+        firstTokenMs: 5_000,
+        dataSource: "session_log",
+      }),
+    ).toBeNull();
   });
 
   it("formats first-token time in seconds", () => {
@@ -315,6 +344,21 @@ describe("usage format helpers", () => {
     expect(getAggregateTokensPerSecond(0, 0)).toBeNull();
     expect(getAggregateTokensPerSecond(500, 0)).toBeNull();
     expect(getAggregateTokensPerSecond(undefined, 1_000)).toBeNull();
+  });
+
+  it("formats compact Chinese token counts with 万/亿 and 萬/億", () => {
+    expect(formatTokensCompact(48_210, "zh-CN")).toBe("4.82万");
+    expect(formatTokensCompact(99_995_000, "zh-CN")).toBe("1亿");
+    expect(formatTokensCompact(123_456_789, "zh-TW")).toBe("1.23億");
+  });
+
+  it("formats compact Japanese and Korean token counts by ten thousands", () => {
+    expect(formatTokensCompact(9_999, "ja-JP")).toBe("9,999");
+    expect(formatTokensCompact(18_200_000, "ja-JP")).toBe("1820万");
+    expect(formatTokensCompact(123_456_789, "ja-JP")).toBe("1.23億");
+    expect(formatTokensShort(123_456_789, "ja")).toBe("1.23 億");
+    expect(formatTokensCompact(48_210, "ko-KR")).toBe("4.82만");
+    expect(formatTokensCompact(99_995_000, "ko-KR")).toBe("1억");
   });
 
   it("formats compact token counts with K/M/B and three significant digits", () => {

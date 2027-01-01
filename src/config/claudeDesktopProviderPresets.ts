@@ -231,7 +231,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
   {
@@ -256,7 +255,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -269,9 +267,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.com/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    // 不直通 claude-* ID：官方文档写明 2026-12-31 起不认识的模型 ID 不再兜底到
+    // K2.8 Preview，可能报错。k3.2-flash 可用的会员档位都是 1M
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
   {
@@ -284,9 +283,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.ai/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",
@@ -439,6 +437,26 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    category: "aggregator",
+    baseUrl: "https://api.layso.ai",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 透传会落到旧型号，所以映射。Opus / Sonnet 5.6 由 Jason 确认已上线，公开价格表还没列
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "claude-haiku-5-5",
+      true,
+    ),
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
@@ -458,6 +476,25 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    category: "aggregator",
+    baseUrl: "https://www.wahoai.com",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 透传会落到旧型号，所以映射。型号依据同 Claude Code 预设（2026-12-28），未用真 Key 验证
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "claude-haiku-5-5",
+      true,
+    ),
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -492,8 +529,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       true,
     ),
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -659,26 +694,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    category: "aggregator",
-    baseUrl: "https://open.ospreyai.cn",
-    mode: "direct",
-    apiFormat: "anthropic",
-    // open.ospreyai.cn/api/pricing（2026-10-30）：Claude 走 /v1/messages，Haiku 只有
-    // 不带日期的 claude-haiku-4-5（没有 haiku-5-5）
-    modelRoutes: mappedRoutes(
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-      "claude-haiku-4-5",
-      true,
-    ),
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1013,7 +1028,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1194,6 +1208,32 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    category: "aggregator",
+    baseUrl: "https://deeprouter.top",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 不带日期的 claude-haiku-4-5 只有 Codex / Kiro 分组有，透传会让 Haiku 档失败，所以映射
+    // （deeprouter.top/api/pricing，2026-12-25）
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+      "claude-haiku-5-5",
+      true,
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -1781,7 +1821,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "StepFun en",
@@ -1796,7 +1835,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
-    iconColor: "#16D6D2",
   },
   {
     name: "ModelScope",

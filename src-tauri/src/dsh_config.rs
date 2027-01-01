@@ -785,7 +785,12 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
     }
     if !matches!(
         config["api"].as_str(),
-        Some("openai-completions" | "openai-responses" | "anthropic-messages")
+        Some(
+            "openai-completions"
+                | "openai-responses"
+                | "anthropic-messages"
+                | "google-generative-ai"
+        )
     ) {
         return Err(AppError::InvalidInput(
             "Select a supported DeepSeek Harness API protocol".into(),

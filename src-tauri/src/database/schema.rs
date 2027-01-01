@@ -109,7 +109,8 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -147,6 +148,7 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -360,6 +362,24 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // 17b. Usage Hourly Rollups 表 (小时聚合统计，本机时区)
+        // 日聚合不含小时，明细剪枝后年度报告的「作息」只能靠这张表。
+        // total_tokens 是四项 Token 之和，与年度总量同口径。
+        // provider_id 用来区分会话日志行和代理行，重建 Codex 用量时只删前者。
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS usage_hourly_rollups (
+                date TEXT NOT NULL,
+                hour INTEGER NOT NULL,
+                app_type TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, hour, app_type, provider_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 18. Session Log Sync 表 (会话日志同步状态)
         //
         // last_byte_offset：Claude 路径的字节游标（seek 增量读）；NULL 表示
@@ -414,6 +434,35 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_session_usage_dedup_semantic
              ON session_usage_dedup(data_source, semantic_id, has_entry_id)",
             [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // Agent Activity 表 (命令、提交、测试、MCP、Skill、子代理的次数，来自会话日志)
+        // 不存命令原文：daily 只有类别和名称，seen 只有调用 id 的哈希。
+        // sync 是这项扫描自己的游标，和用量同步的 session_log_sync 互不影响；
+        // parser_state 是还没等到结果的调用（类别、日期和哈希）。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_activity_daily (
+                date TEXT NOT NULL,
+                app_type TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                total INTEGER NOT NULL DEFAULT 0,
+                succeeded INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, app_type, kind, name)
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_seen (
+                call_key INTEGER PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_sync (
+                file_path TEXT PRIMARY KEY,
+                last_modified INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                byte_offset INTEGER NOT NULL,
+                tail_fingerprint INTEGER NOT NULL,
+                parser_state TEXT
+            );",
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
@@ -803,6 +852,11 @@ impl Database {
                         }
                         Self::set_user_version(conn, 31)?;
                     }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（MCP/Skills 添加 Step Code 支持）");
+                        Self::migrate_v31_to_v32(conn)?;
+                        Self::set_user_version(conn, 32)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -826,6 +880,21 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// v31 -> v32 迁移：Step Code 的 MCP 与 Skills 开关。
+    fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_stepcode",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// v27 -> v28 迁移：CodeBuddy 的 MCP 与 Skills 开关。
@@ -2455,38 +2524,34 @@ impl Database {
                 "0",
             ),
             // Gemini 3.8 系列（2026-09-02 发布，1M 窗口）
-            // 介绍价 0.75/3.75/0.075 至 2026-12-31，2027-01-01 起挂牌价 1.50/7.50/0.15；口径同 3.7 Flash，勿加豁免。
+            // 介绍价 0.75/3.75/0.075 已于 2026-12-31 到期，2027-01-01 起挂牌价（官方价页 + models.dev）。
             (
                 "gemini-3.8-flash",
                 "Gemini 3.8 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.7 系列
-            // 录的是介绍价（官方公告 + ai.google.dev 价表 + models.dev 三源一致）。
-            // ⚠️ 介绍价 2026-12-31 到期，2027-01-01 起恢复挂牌价 1.50/7.50/0.15（3.6/3.8 Flash 同此规则）。
-            // 到期后需走 seed + repair 双写改回；届时 models.dev 会先更新，
-            // /jason-update-model 审计的 A 段会自动报出这一行作为提醒——
-            // 因此这一行刻意不进 audit-ignore.json，勿加豁免（会屏蔽掉该提醒）。
+            // 介绍价同 3.8 Flash 一起到期。官方价页已不列 3.7（端点转给 3.8 Flash），
+            // 跟随 3.8 Flash 的挂牌价，与 models.dev 一致。
             (
                 "gemini-3.7-flash",
                 "Gemini 3.7 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.6 系列
-            // 2026-09-06 审计：Google 价页已把 3.6 Flash 也改成介绍价 0.75/3.75/0.075（至 2026-12-31），
-            // 2027-01-01 起恢复挂牌价 1.50/7.50/0.15。与 3.7/3.8 Flash 同口径，刻意不进 audit-ignore.json。
+            // 介绍价 0.75/3.75/0.075 已于 2026-12-31 到期，2027-01-01 起恢复挂牌价。
             (
                 "gemini-3.6-flash",
                 "Gemini 3.6 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.5 系列
@@ -2550,14 +2615,13 @@ impl Database {
             ),
             // Gemini 2.5 系列
             // gemini-2.5-pro 已于 2026-12-01 停用，端点自动转给 gemini-3.8-flash 并按 3.8 Flash 计费
-            // （官方弃用页）。故跟随 3.8 Flash 现行介绍价 0.75/3.75/0.075；⚠️ 2027-01-01 3.8 Flash
-            // 恢复 1.50/7.50/0.15 时须与 gemini-3.8-flash 一起走 seed + repair 改价。
+            // （官方弃用页），价格跟随 gemini-3.8-flash，改价时两行一起改。
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             (
@@ -2620,6 +2684,15 @@ impl Database {
                 "0.02",
                 "0",
             ),
+            // Meta Muse Spark 1.3：官方价页 dev.meta.ai/docs/pricing（2026-12-25），无长上下文加价
+            (
+                "muse-spark-1.3",
+                "Muse Spark 1.3",
+                "1.25",
+                "4.25",
+                "0.15",
+                "0",
+            ),
             // ====== 国产模型 (USD/1M tokens) ======
             // Doubao (字节跳动)
             // Seed 2.1 系列（2026-06 火山引擎官方 list 价，CNY 按 ~7.14 折算）：
@@ -2640,6 +2713,24 @@ impl Database {
                 "0.42",
                 "2.1",
                 "0.08",
+                "0",
+            ),
+            // Seed 2.2 turbo（2026-12-25 核对火山方舟价页 82379/1544106）：输入 3 元 / 输出 15 元 / 命中 0.15 元，
+            // [0, 1024K] 单档。带点的写法是 Coding Plan 用的模型名。
+            (
+                "doubao-seed-2-2-turbo",
+                "Doubao Seed 2.2 Turbo",
+                "0.42",
+                "2.1",
+                "0.021",
+                "0",
+            ),
+            (
+                "doubao-seed-2.2-turbo",
+                "Doubao Seed 2.2 Turbo",
+                "0.42",
+                "2.1",
+                "0.021",
                 "0",
             ),
             (
@@ -2896,6 +2987,27 @@ impl Database {
                 "0.20",
                 "4.00",
             ),
+            // Kimi K3.2 Flash（2026-12-22 发布）。输入 / 输出 / 缓存读来自官方快速上手页
+            // https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart.md（2026-12-24）。
+            // ⚠️ 缓存写入 0.30 暂取 OpenCode Go 的标价（等于输入价，与 K3 / K3.1 Pro 的 5 分钟档规律一致），
+            // 官方价页的数值当时没读到；读到后若不同，走 seed + repair 改。
+            (
+                "kimi-k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
+            // Kimi Code 套餐里的裸名（无 kimi- 前缀），同标准 list 价
+            (
+                "k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
             // 腾讯混元 (Tencent Hunyuan)（官方 CNY 1/4/0.25 按 1 USD ≈ 7.14 折算；Hy3 阶梯计价取最低档）
             ("hunyuan-hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
             ("hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
@@ -2906,6 +3018,27 @@ impl Database {
                 "0.84",
                 "2.52",
                 "0.042",
+                "0",
+            ),
+            // Hy4 / Hy4.1 Flash：腾讯云国际站美元标价（1300/78937，2026-12-24 版），无阶梯。
+            // Hy4 到 2026-12-31 有五折活动，这里记标价。
+            // ⚠️ hy4 这一行不能省：查价的前缀匹配取最短的一行，缺了它裸名 hy4 会按 hy4-flash 计价。
+            ("hy4", "Hunyuan Hy4", "0.834", "2.501", "0.042", "0"),
+            // 官方 API 名仍是 hy4-flash，2026-12-24 起由 Hy4.1 Flash 提供服务；hy4.1-flash 是网关的写法
+            (
+                "hy4-flash",
+                "Hunyuan Hy4.1 Flash",
+                "0.07",
+                "0.281",
+                "0.003",
+                "0",
+            ),
+            (
+                "hy4.1-flash",
+                "Hunyuan Hy4.1 Flash",
+                "0.07",
+                "0.281",
+                "0.003",
                 "0",
             ),
             // MiniMax 系列
@@ -3175,6 +3308,8 @@ impl Database {
             ("qwq-plus", "QwQ Plus", "0.80", "2.40", "0", "0"),
             ("qwq-32b", "QwQ 32B", "0.20", "0.60", "0", "0"),
             ("qwen3-32b", "Qwen3 32B", "0.16", "0.64", "0", "0"),
+            // Meta Muse Wonder 1.0：官方价页 dev.meta.ai/docs/pricing（2026-12-25），无长上下文加价
+            ("muse-wonder-1.0", "Muse Wonder 1.0", "4", "20", "0.20", "0"),
             // Grok 系列 (xAI)
             // 4.5/4.6/4.7 均为分档计价：prompt ≥200K 时单价翻倍（4/12，cached 亦翻倍）。
             // 本表无档位列，统一取基础档（<200K），与其它分档厂商口径一致
@@ -3958,19 +4093,6 @@ impl Database {
             // tests.rs::model_pricing_seed_repairs_known_outdated_builtin_prices 锁住）：
             // - gpt-5.6-sol：<v3.19 老库先经 07-12 条目把 cache_write 0 补成 6.25，再由本条降到促销价
             // - minimax-m2.5：先经 0.12→0.15 条目，再由本条到 0.30
-            // Google 3.6 Flash 改介绍价 0.75/3.75/0.075（至 2026-12-31，挂牌 1.50/7.50/0.15）
-            (
-                "gemini-3.6-flash",
-                "Gemini 3.6 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
-                "0",
-                "1.50",
-                "7.50",
-                "0.15",
-                "0",
-            ),
             // 2026-12-02 审计：OpenAI 官方模型页已撤 GPT-5.6 Sol 促销价 4/20/0.40/5，恢复挂牌价
             // 5/30/0.50/6.25。原「挂牌→促销」的修复条目已删除，否则每次启动两条互相改来改去；
             // 裸名与 effort 后缀行同步
@@ -4084,18 +4206,67 @@ impl Database {
                 "0.10",
                 "0",
             ),
-            // 2026-12-02 审计：gemini-2.5-pro 于 2026-12-01 停用，请求转给 gemini-3.8-flash 并按其计费，
-            // 跟随 3.8 Flash 现行价；2027-01-01 须随 3.8 Flash 一起再改
+            // 2026-12-02 审计：gemini-2.5-pro 于 2026-12-01 停用，请求转给 gemini-3.8-flash 并按其计费
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
                 "1.25",
                 "10",
                 "0.125",
+                "0",
+            ),
+            // 2027-01-01：Gemini 3.6 / 3.7 / 3.8 Flash 介绍价到期，恢复挂牌价；gemini-2.5-pro 跟随 3.8 Flash。
+            // 3.6 原「挂牌→介绍价」的修复条目已删除，否则每次启动两条互相改来改去
+            (
+                "gemini-3.8-flash",
+                "Gemini 3.8 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-3.7-flash",
+                "Gemini 3.7 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-3.6-flash",
+                "Gemini 3.6 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-2.5-pro",
+                "Gemini 2.5 Pro",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
                 "0",
             ),
             // MiniMax 官方按量价：M2 / M2.1 / M2.5 = 0.3/1.2/0.03/0.375
@@ -4957,6 +5128,39 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&fresh)?;
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&fresh, table, "enabled_qoder")?);
+        }
+        Ok(())
+    }
+
+    /// v31 库（还没有 Step Code）升级后两张表都有 `enabled_stepcode`，已有行默认 0；全新库同样有这一列。
+    #[test]
+    fn stepcode_migration_adds_enabled_stepcode_to_v31_and_fresh_databases() -> Result<(), AppError>
+    {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} DROP COLUMN enabled_stepcode;"
+            ))?;
+        }
+        conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_qoder) VALUES ('s', 's', 's', 1);")?;
+        Database::set_user_version(&conn, 31)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            let flags = conn.query_row(
+                &format!("SELECT enabled_qoder, enabled_stepcode FROM {table} WHERE id = '{id}'"),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            assert_eq!(flags, (1, 0), "{table}");
+        }
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        for table in ["mcp_servers", "skills"] {
+            assert!(Database::has_column(&fresh, table, "enabled_stepcode")?);
         }
         Ok(())
     }

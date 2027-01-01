@@ -8,6 +8,7 @@ import {
 import { providersApi } from "@/lib/api";
 import {
   agyLinkModels,
+  codexLinkModels,
   parseDeepLinkConfigPreview,
 } from "@/utils/deepLinkConfigPreview";
 import {
@@ -264,12 +265,19 @@ export function DeepLinkImportDialog() {
           });
         }
         await refreshTrayMenu();
-        toast.success(t("deeplink.importSuccess"), {
-          description: t("deeplink.importSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.importedNotSwitched"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.importSuccess"), {
+            description: t("deeplink.importSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "prompt") {
         // Prompts don't use React Query, trigger a custom event for refresh
         window.dispatchEvent(
@@ -277,12 +285,19 @@ export function DeepLinkImportDialog() {
             detail: { app: request.app },
           }),
         );
-        toast.success(t("deeplink.promptImportSuccess"), {
-          description: t("deeplink.promptImportSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.promptImportedNotEnabled"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.promptImportSuccess"), {
+            description: t("deeplink.promptImportSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "mcp") {
         // 强制刷新 MCP 相关缓存，确保管理页重新从数据库加载
         await queryClient.invalidateQueries({
@@ -383,6 +398,11 @@ export function DeepLinkImportDialog() {
 
   const agyModels = useMemo(
     () => (request?.app === "agy" ? agyLinkModels(request) : []),
+    [request],
+  );
+
+  const codexModels = useMemo(
+    () => (request?.app === "codex" ? codexLinkModels(request) : []),
     [request],
   );
 
@@ -635,6 +655,33 @@ export function DeepLinkImportDialog() {
                             {model.levels.length > 0 && (
                               <div className="text-xs text-fg-2">
                                 {t("provider.form.agy.effortVariants")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : codexModels.length > 0 ? (
+                    // Codex 的链接可以通过 config.modelCatalog 带模型列表，第一个是默认模型
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="col-span-2 space-y-2 text-sm">
+                        {codexModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-fg-2 break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-fg-2">
+                                {t("codexConfig.catalogColumnReasoning")}:{" "}
                                 {model.levels.join(" / ")}
                               </div>
                             )}
@@ -1034,11 +1081,6 @@ export function DeepLinkImportDialog() {
                         </div>
                       )}
                   </>
-
-                  {/* Warning */}
-                  <div className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">
-                    {t("deeplink.warning")}
-                  </div>
                 </>
               )}
             </div>

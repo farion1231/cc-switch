@@ -811,7 +811,11 @@ pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
 
 /// 重读本机 Codex 自带的列表，和 CC Switch 正在用的不同就记下客户端落后。没有文件用得到它
 /// （还没读过，客户端也不读 CC Switch 的目录）时不跑 Codex；没读到时保留原来的。
+/// Codex 停用着时也不跑，重新启用时再读（`set_app_managed`）。
 pub(crate) async fn reload_bundled() {
+    if !crate::scope::app_enabled(&crate::app_config::AppType::Codex) {
+        return;
+    }
     let loaded = codex_bundled_models_loaded();
     let rows = super::codex_direct::off_runtime(move || {
         let used = loaded
@@ -833,9 +837,9 @@ pub(crate) async fn reload_bundled() {
     }
 }
 
-/// 刚在应用页升级了 Codex：后台重读自带列表，变了就补写目录。后台检查还没开始时（CC Switch
+/// 刚在应用页升级了 Codex，或刚重新启用它：后台重读自带列表，变了就补写目录。后台检查还没开始时（CC Switch
 /// 正在启动）不做，启动后本来就要读一次。
-pub(crate) fn recheck_bundled_after_upgrade() {
+pub(crate) fn recheck_bundled() {
     let Some(state) = state_slot().get().cloned() else {
         return;
     };

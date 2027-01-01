@@ -45,15 +45,7 @@ pub async fn get_config_status(
 
             Ok(ConfigStatus { exists, path })
         }
-        AppType::GrokBuild => {
-            let config_path = crate::grok_config::get_grok_config_path();
-            let exists = config_path.exists();
-            let path = crate::grok_config::get_grok_config_dir()
-                .to_string_lossy()
-                .to_string();
-
-            Ok(ConfigStatus { exists, path })
-        }
+        AppType::GrokBuild => Ok(crate::grok_config::config_status()),
         AppType::OpenCode => {
             let config_path = crate::opencode_config::get_opencode_config_path()?;
             let exists = config_path.try_exists().map_err(|e| e.to_string())?;
@@ -163,6 +155,16 @@ pub async fn get_config_status(
                     .into_owned(),
             })
         }
+        AppType::StepCode => {
+            let config_path = crate::stepcode_config::get_stepcode_models_path()?;
+            let path = crate::stepcode_config::get_stepcode_config_root()?
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus {
+                exists: config_path.exists(),
+                path,
+            })
+        }
     }
 }
 
@@ -192,6 +194,14 @@ pub async fn get_agy_desktop_status() -> Result<crate::desktop_app::DesktopAppSt
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_grokbuild_desktop_status(
+) -> Result<crate::grok_desktop::GrokBuildDesktopStatus, String> {
+    tokio::task::spawn_blocking(crate::grok_desktop::desktop_status)
+        .await
+        .map_err(|e| format!("检测 Grok Build 桌面应用失败: {e}"))
 }
 
 #[tauri::command]
@@ -267,6 +277,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::StepCode => crate::stepcode_config::get_stepcode_config_root()?,
     };
 
     Ok(dir)

@@ -22,8 +22,9 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
   workbuddy: "WorkBuddy",
-  codebuddy: "CodeBuddy CLI",
+  codebuddy: "WorkBuddy Code",
   zcode: "ZCode",
+  stepcode: "Step Code",
 };
 
 const APP_ICON_NAME: Record<AppId, string> = {
@@ -46,6 +47,7 @@ const APP_ICON_NAME: Record<AppId, string> = {
   workbuddy: "workbuddy",
   codebuddy: "codebuddy",
   zcode: "zcode",
+  stepcode: "stepfun",
 };
 
 export type AppGlyphBadge = "terminal" | "desktop";

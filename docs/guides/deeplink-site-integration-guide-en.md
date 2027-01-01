@@ -110,11 +110,11 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 `apiFormat` lands in different places depending on the app:
 
 - **Claude Code, Codex, Grok Build**: these three clients only speak their own native format (Anthropic for Claude Code, Responses for the other two). With a non-native format, the imported card carries a "Needs routing" tag, and when the user switches to it, local routing has to be on so CC Switch can convert the request format.
-- **Claude Desktop**: Desktop only accepts model names such as `claude-sonnet-*`, `claude-opus-*`, `claude-haiku-*` and `claude-fable-*`. With the Anthropic format and only such names (or no model at all), the link imports a direct card, and every model it names goes into the Desktop model menu. With any other model name or a non-Anthropic format, it imports a model-mapping card that goes through local routing: the Sonnet, Opus, Haiku and Fable slots take `sonnetModel`, `opusModel`, `haikuModel` and `fableModel`, and any slot left out uses `model` (or, without `model`, the first slot model the link sets).
+- **Claude Desktop**: Desktop only accepts model names such as `claude-sonnet-*`, `claude-opus-*`, `claude-haiku-*` and `claude-fable-*`. With the Anthropic format and only such names (or no model at all), the link imports a direct card, and every model it names goes into the Desktop model menu. With any other model name or a non-Anthropic format, it imports a model-mapping card that goes through local routing: the Sonnet, Opus, Haiku and Fable slots take `sonnetModel`, `opusModel`, `haikuModel` and `fableModel`, and any slot left out uses `model` (or, without `model`, the first slot model the link sets). With a non-Anthropic format, the link must name at least one model, or the import fails.
 - **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing. MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI and ZCode work the same way; WorkBuddy's custom models only use Chat Completions.
 - **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model; for a Gemini 4 model, the reasoning levels are filled in automatically. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
 
-Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app.
+Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app. For WorkBuddy, write the full Chat Completions URL (e.g. `https://api.example.com/v1/chat/completions`); CC Switch doesn't add the path.
 
 ### Common parameters
 
@@ -180,20 +180,22 @@ Variables in `env` are kept as they are. For the endpoint, key and model names, 
 
 </details>
 
-### Codex: embedded config.toml
+### Codex: embedded config.toml and model list
 
 <details>
-<summary>Only needed for extra settings such as <code>wire_api</code>, request headers or reasoning effort. Expand to see which keys are accepted and which forms are rejected</summary>
+<summary>Expand when importing a model list (<code>modelCatalog</code>) or extra settings such as <code>wire_api</code>, request headers or reasoning effort</summary>
 
 Two forms:
 
-- `configFormat=json`, with content `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml contents>"}`;
+- `configFormat=json` (default), with content `{"auth": {"OPENAI_API_KEY": "sk-xxxx"}, "config": "<config.toml contents>", "modelCatalog": {"models": [...]}}` (each top-level key is optional; when the endpoint and key are already in the URL parameters, `{"modelCatalog": {"models": [...]}}` alone works);
 - `configFormat=toml`, with the `config.toml` contents directly.
+
+With the JSON form, `modelCatalog.models` populates the provider card's model list so switching generates `cc-switch-model-catalog.json` for Codex's `/model` menu and desktop picker. Each entry accepts `model` (required), `displayName`, `contextWindow`, `inputModalities` (`text` / `image` / `audio`), `supportsParallelToolCalls`, `reasoningLevels` and `defaultReasoningLevel`; system-prompt overrides such as `baseInstructions` are not imported from links. Default model precedence is URL `model` > top-level `model` in `config.toml` > first listed model (placed first in the list), and the confirmation dialog lists every model to be imported.
 
 CC Switch does not copy the whole file into the user's `~/.codex/config.toml`. It only takes the parts that belong to this provider:
 
 - **The selected `[model_providers.<id>]` table**: the one `model_provider` points to; without `model_provider`, the file may contain only one such table. These keys are taken from the table: `name`, `base_url`, `wire_api`, `requires_openai_auth`, `experimental_bearer_token`, `model_catalog_url`, `capabilities`, `query_params`, `http_headers`, `request_max_retries`, `stream_max_retries`, `stream_idle_timeout_ms`, `websocket_connect_timeout_ms`, `supports_websockets`, `supports_standalone_web_search`.
-- **Top-level model fields**: `model`, `review_model`, `model_reasoning_effort`, `plan_mode_reasoning_effort`, `disable_response_storage`, `web_search`, `model_context_window`, `model_auto_compact_token_limit`, `model_supports_reasoning_summaries`, `model_verbosity`, plus the subagent models in `[agents]` and the memory model in `[memories]`.
+- **Top-level model fields**: `model`, `review_model`, `model_reasoning_effort`, `plan_mode_reasoning_effort`, `web_search`, `model_context_window`, `model_auto_compact_token_limit`, `model_supports_reasoning_summaries`, `model_verbosity`, plus the subagent models in `[agents]` and the memory model in `[memories]`.
 
 Nothing else is taken: `[features]`, `[tools]`, MCP, sandbox, `notify`, other provider tables and so on are the user's own global settings.
 
@@ -466,6 +468,7 @@ These three types have little to do with your API service, but some sites also d
 - `config` is a Base64 `{"mcpServers": {"<ID>": {...}}}`. One link can carry several servers.
 - If the user already has a server with the same ID, only the new apps are checked for it; its config is not overwritten by the link. Use a different ID if you want to update the config.
 - Importing writes to the client config files right away. The `enabled` parameter currently has no effect.
+- A server fails to import if it uses fields that read local credentials or environment variables, or run a command to get headers (such as `bearer_token_env_var`, `env_http_headers`, `env_vars`, `headersHelper`, `authProviderType`). URLs and headers can't reference environment variables either (`${VAR}`, `$VAR`, `%VAR%`).
 
 **Prompt** (`resource=prompt`)
 
@@ -675,6 +678,6 @@ Not all of your users have upgraded to the latest version. These behaviors diffe
 | `iconUrl` | Downloaded and used as the card icon | Ignored; shows `icon` or the first letter of the name |
 | Switch / enable after import | A switch in the confirmation dialog, with `enabled` as its initial value | Follows `enabled` in the link directly; OpenCode / OpenClaw / Hermes always write to the app config |
 
-Apps added later are rejected by older versions. In provider links, Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness and Oh My Pi need v4.0.26, GitHub Copilot CLI v4.0.29, WorkBuddy v4.0.38 and ZCode v4.0.44 (v4.0.55 with `config`). In MCP `apps`, WorkBuddy needs v4.0.31, CodeBuddy v4.0.41 and Qoder v4.0.48.
+Apps added later are rejected by older versions. In provider links, Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness and Oh My Pi need v4.0.26, GitHub Copilot CLI v4.0.29, WorkBuddy v4.0.38 and ZCode v4.0.44 (v4.0.55 with `config`). In MCP `apps`, WorkBuddy needs v4.0.31, WorkBuddy Code v4.0.41 and Qoder v4.0.48.
 
 To get consistent behavior across versions: set `usageEnabled=true` explicitly for the usage query, and for Codex / Grok Build put the key information (endpoint, key, model) in URL parameters too, not only in `config`. If your API is not the app's default format, cards imported on older versions will have the wrong format; you can add a hint next to the button asking users to upgrade CC Switch.

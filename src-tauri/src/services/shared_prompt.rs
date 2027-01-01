@@ -12,7 +12,7 @@ use crate::error::AppError;
 use crate::prompt_files::{prompt_file_path, validate_prompt_content};
 use crate::proxy::json_canonical::short_sha256_hex;
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
-use crate::services::prompt::{MCODE_PROMPT_LOCK, PROMPT_FILE_LOCK};
+use crate::services::prompt::{prompt_write_lock, PROMPT_FILE_LOCK};
 use crate::store::AppState;
 use crate::sync_utils::lock_file_operation;
 
@@ -307,12 +307,11 @@ impl SharedPromptSet {
                     guard.replace(&snapshot.revision, &refreshed)
                 }
             }
-            AppType::Mcode => {
-                let _guard = lock_file_operation(&MCODE_PROMPT_LOCK);
+            AppType::Pi => Ok(()),
+            _ => {
+                let _guard = prompt_write_lock(app).map(lock_file_operation);
                 self.project_file(app, discarded_edit)
             }
-            AppType::Pi => Ok(()),
-            _ => self.project_file(app, discarded_edit),
         }
     }
 

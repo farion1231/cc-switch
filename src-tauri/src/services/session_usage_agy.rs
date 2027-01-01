@@ -926,7 +926,7 @@ mod tests {
             ).unwrap();
             assert_eq!(
                 flash,
-                ("gemini-3.8-flash-tiered".into(), "0.00009375".into())
+                ("gemini-3.8-flash-tiered".into(), "0.0001875".into())
             );
         }
         // A missing native table must not erase recovered names or block newer counters.
@@ -1090,8 +1090,8 @@ mod tests {
         );
         let conn = db.conn.lock().unwrap();
         for (id, expected_model, expected_cost) in [
-            ("agy:browser-subagent:1", "gemini-3.8-flash-tiered", "1.2"),
-            ("agy:browser-subagent:3", "gemini-3.7-flash-tiered", "1.2"),
+            ("agy:browser-subagent:1", "gemini-3.8-flash-tiered", "2.4"),
+            ("agy:browser-subagent:3", "gemini-3.7-flash-tiered", "2.4"),
             ("agy:browser-subagent:5", "gemini-3.1-flash-tiered", "0"),
         ] {
             let (model, request_model, cost): (String, String, String) = conn

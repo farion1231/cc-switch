@@ -2,7 +2,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
 import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { subscriptionKeys } from "@/lib/query/subscription";
 import { useTauriEvent } from "./useTauriEvent";
 
@@ -59,7 +59,7 @@ export function useUsageCacheBridge() {
   useTauriEvent<UsageCacheUpdatedPayload>("usage-cache-updated", (payload) => {
     if (payload.kind === "script") {
       queryClient.setQueryData<UsageResult>(
-        usageKeys.script(payload.providerId, payload.appType),
+        providerUsageKeys.script(payload.providerId, payload.appType),
         payload.data,
       );
     } else if (payload.kind === "subscription") {

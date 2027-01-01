@@ -105,8 +105,19 @@ fn project(document: &Value) -> Result<Vec<Value>, AppError> {
         if selected.is_empty() {
             continue;
         }
-        if provider["transport"] == "websockets" {
-            return Err(unsupported(name, "transport=websockets"));
+        // 没写就是 Copilot 的默认值；写了 VS Code 这边没有对应的，就不猜着转。
+        for (key, known) in [
+            ("type", &["openai", "azure", "anthropic"][..]),
+            ("wireApi", &["completions", "responses"]),
+            ("transport", &["http"]),
+        ] {
+            let Some(value) = provider.get(key) else {
+                continue;
+            };
+            if !value.as_str().is_some_and(|value| known.contains(&value)) {
+                let value = value.as_str().unwrap_or_default();
+                return Err(unsupported(name, &format!("{key}={value}")));
+            }
         }
         if provider["hasBearerTokenProvider"] == true {
             return Err(unsupported(name, "hasBearerTokenProvider"));

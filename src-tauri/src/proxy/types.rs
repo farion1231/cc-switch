@@ -236,11 +236,56 @@ impl Default for OptimizerConfig {
     }
 }
 
+/// 自定义隐私过滤规则的匹配模式
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyRuleMatchType {
+    /// 按原文匹配（可搭配 `case_insensitive`）
+    #[default]
+    Keyword,
+    /// 按 Rust regex 语法匹配；若含非空捕获组，则只替换第一个非空捕获组
+    Regex,
+}
+
+/// 用户自定义的隐私过滤规则
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyCustomRule {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub match_type: PrivacyRuleMatchType,
+    pub pattern: String,
+    #[serde(default)]
+    pub case_insensitive: bool,
+    #[serde(default)]
+    pub replacement: String,
+}
+
+/// 对内置隐私过滤规则的差异化覆盖（仅存与默认不同的字段）
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyBuiltinOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<String>,
+}
+
+impl PrivacyBuiltinOverride {
+    pub fn is_empty(&self) -> bool {
+        self.enabled.is_none() && self.replacement.is_none()
+    }
+}
+
 /// 隐私过滤器配置
 ///
 /// 存储在 settings 表中，key = "privacy_filter_config"
 /// 开启后代理在转发前脱敏请求文本里的 PII 与密钥（见 `proxy::privacy_filter`）
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivacyFilterConfig {
     /// 总开关（默认关闭，用户需手动启用）。只管用户输入和系统提示
@@ -249,6 +294,74 @@ pub struct PrivacyFilterConfig {
     /// 同时过滤工具结果（默认关闭）。模型拿不到原文，改文件可能失败或写回占位符
     #[serde(default)]
     pub filter_tool_results: bool,
+    /// 自定义关键词 / 正则规则列表
+    #[serde(default)]
+    pub custom_rules: Vec<PrivacyCustomRule>,
+    /// 对内置规则的差异化覆盖（key 为内置规则 id）
+    #[serde(default)]
+    pub builtin_overrides: std::collections::BTreeMap<String, PrivacyBuiltinOverride>,
+}
+
+impl PrivacyFilterConfig {
+    /// 是否存在会改变检测行为的自定义规则或内置规则覆盖
+    pub fn has_rule_customizations(&self) -> bool {
+        !self.builtin_overrides.is_empty()
+            || self
+                .custom_rules
+                .iter()
+                .any(|r| r.enabled && !r.pattern.trim().is_empty())
+    }
+}
+
+/// 内置隐私过滤规则分类
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyBuiltinCategory {
+    Pii,
+    Secret,
+    Gitleaks,
+}
+
+/// 内置隐私过滤规则元信息（供编辑窗口浏览与编辑）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyBuiltinRuleInfo {
+    pub id: String,
+    pub category: PrivacyBuiltinCategory,
+    pub name: String,
+    pub description: String,
+    pub default_pattern: String,
+    pub keywords: Vec<String>,
+    pub placeholder_kind: String,
+}
+
+/// 规则校验错误码（前端按错误码本地化展示）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyRuleErrorCode {
+    EmptyPattern,
+    RegexMatchesEmpty,
+    InvalidRegex,
+    UnknownBuiltinRule,
+}
+
+/// 规则校验错误
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyRuleValidationError {
+    pub rule_id: String,
+    pub is_builtin: bool,
+    pub code: PrivacyRuleErrorCode,
+    pub message: String,
+}
+
+/// 实时预览与规则校验结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyFilterPreviewResult {
+    pub redacted: String,
+    pub count: usize,
+    pub errors: Vec<PrivacyRuleValidationError>,
 }
 
 /// Copilot 优化器配置

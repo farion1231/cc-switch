@@ -2,6 +2,8 @@ use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
 
+mod update_fetch;
+
 #[test]
 fn skill_state_lock_allows_snapshots_but_excludes_writers() {
     let first_reader = skill_state_read_guard();
@@ -4819,7 +4821,7 @@ async fn check_updates_report_lists_unreadable_repos() {
     db.save_skill(&installed).expect("seed installed skill");
 
     let report = SkillService::new()
-        .check_updates_report(&db)
+        .check_updates_report(&db, None)
         .await
         .expect("check updates report");
 
@@ -4968,6 +4970,64 @@ fn resync_all_apps_leaves_openclaw_skills_dir_alone() {
     assert!(own_skill.exists());
 }
 
+#[test]
+#[serial_test::serial]
+fn stepcode_skills_path_and_safe_sync() {
+    let home = tempdir().expect("home");
+    let _home = TestHomeGuard::set(home.path());
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+
+    let expected_dir =
+        crate::stepcode_config::get_stepcode_skills_dir().expect("stepcode skills dir");
+    assert_eq!(
+        SkillService::get_app_skills_dir(&AppType::StepCode).expect("app skills dir"),
+        expected_dir
+    );
+
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("demo-skill"), "managed");
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut skill = poisoned_skill("owner/repo:demo", "demo-skill");
+    skill.name = "demo".to_string();
+    skill.apps = SkillApps::default();
+    db.save_skill(&skill).expect("seed skill");
+
+    // Pre-existing unmanaged skill with different content must be protected during bulk sync and toggle.
+    let native_path = expected_dir.join("demo-skill");
+    write_skill(&native_path, "user custom");
+    SkillService::sync_to_app(&db, &AppType::StepCode).expect("unselected native dir preserved");
+    assert!(native_path.join("SKILL.md").exists());
+    assert!(
+        SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, true).is_err(),
+        "conflicting unmanaged Step Code skill must not be overwritten"
+    );
+
+    // Removing the conflict allows clean enable & disable via toggle_app.
+    fs::remove_dir_all(&native_path).unwrap();
+    SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, true)
+        .expect("enable stepcode skill");
+    assert!(native_path.join("SKILL.md").exists());
+    assert!(
+        db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .apps
+            .stepcode
+    );
+
+    SkillService::toggle_app(&db, &skill.id, &AppType::StepCode, false)
+        .expect("disable stepcode skill");
+    assert!(!native_path.exists() && !SkillService::is_symlink(&native_path));
+    assert!(
+        !db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .apps
+            .stepcode
+    );
+}
+
 /// 没开开发者模式时 `create_symlink` 退回目录联接；检测、校验和删除都按 std 把 junction
 /// 当符号链接的语义写，这里直接建一个 junction 锁住这些前提。
 #[cfg(windows)]
@@ -5033,7 +5093,7 @@ fn agy_skills_dir_honors_override_dir() {
 
 #[cfg(unix)]
 #[test]
-fn update_skips_external_pi_symlink_instead_of_failing() {
+fn update_skips_external_pi_family_symlink_instead_of_failing() {
     let temp = tempdir().expect("tempdir");
     let source = temp.path().join("source");
     let external = temp.path().join("agents-skills").join("test-skill");
@@ -5043,10 +5103,12 @@ fn update_skips_external_pi_symlink_instead_of_failing() {
     fs::create_dir_all(destination.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&external, &destination).unwrap();
 
-    let pi =
-        SkillService::inspect_update_destination(&AppType::Pi, &source, &destination, "test-skill")
-            .expect("Pi conflict is skipped, not fatal");
-    assert!(pi.is_none());
+    for app in [AppType::Pi, AppType::Omp, AppType::StepCode] {
+        let deployment =
+            SkillService::inspect_update_destination(&app, &source, &destination, "test-skill")
+                .expect("external skill is skipped");
+        assert!(deployment.is_none(), "{app:?}");
+    }
     // 外部软链原样保留
     assert_eq!(fs::read_link(&destination).unwrap(), external);
 
@@ -5084,8 +5146,8 @@ impl Drop for SyncMethodGuard<'_> {
 
 #[test]
 #[serial_test::serial]
-fn agy_sync_uses_real_directory_copy_under_auto_and_symlink() {
-    for method in [SyncMethod::Auto, SyncMethod::Symlink] {
+fn agy_sync_uses_real_directory_copy_under_auto_and_copy() {
+    for method in [SyncMethod::Auto, SyncMethod::Copy] {
         let temp = tempdir().expect("tempdir");
         let _home = TestHomeGuard::set(temp.path());
         let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
@@ -5125,6 +5187,85 @@ fn agy_sync_uses_real_directory_copy_under_auto_and_symlink() {
             );
         }
     }
+}
+
+#[test]
+#[serial_test::serial]
+fn agy_explicit_symlink_method_links_and_survives_startup_repair() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+
+    let mut skill = poisoned_skill("local:demo-skill", "demo-skill");
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap().join("demo-skill");
+    write_skill(&ssot, "demo");
+    let native = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo-skill");
+
+    // 先在默认的 Auto 下落成副本
+    {
+        let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Auto);
+        SkillService::sync_to_app_dir("demo-skill", &AppType::Agy).unwrap();
+        assert!(native.is_dir() && !SkillService::is_symlink(&native));
+    }
+
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Symlink);
+
+    // 重新同步把没改过的副本换成链接
+    SkillService::sync_to_app_dir("demo-skill", &AppType::Agy).unwrap();
+    assert!(SkillService::is_symlink(&native));
+    assert_eq!(native.canonicalize().unwrap(), ssot.canonicalize().unwrap());
+
+    // 启动修复不能把它换回副本
+    assert_eq!(SkillService::repair_agy_skill_links(&db).unwrap(), 0);
+    assert!(SkillService::is_symlink(&native));
+
+    // 更新 Skill 后仍是链接，读到的是新内容
+    let source = temp.path().join("download");
+    write_skill(&source, "updated");
+    let deployment =
+        SkillService::inspect_pi_skill_destination(&ssot, &native, "demo-skill", &AppType::Agy)
+            .unwrap()
+            .expect("link deployment detected");
+    SkillService::update_managed_skill_files(
+        &source,
+        &ssot,
+        "demo-skill",
+        &[(native.clone(), deployment, AppType::Agy)],
+        &[],
+        || Ok(()),
+    )
+    .unwrap();
+    assert!(SkillService::is_symlink(&native));
+    assert!(fs::read_to_string(native.join("SKILL.md"))
+        .unwrap()
+        .contains("name: updated"));
+}
+
+#[test]
+#[serial_test::serial]
+fn agy_explicit_symlink_method_keeps_edited_copy() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Symlink);
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("demo-skill");
+    write_skill(&ssot, "demo");
+    let native = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo-skill");
+    write_skill(&native, "edited-in-agy");
+    let edited = fs::read(native.join("SKILL.md")).unwrap();
+
+    SkillService::sync_to_app_dir("demo-skill", &AppType::Agy)
+        .expect_err("edited copy must not be replaced by a link");
+    assert!(!SkillService::is_symlink(&native));
+    assert_eq!(fs::read(native.join("SKILL.md")).unwrap(), edited);
 }
 
 #[test]
@@ -5192,7 +5333,7 @@ fn agy_refresh_and_update_convert_legacy_link_to_copy() {
     let temp = tempdir().expect("tempdir");
     let _home = TestHomeGuard::set(temp.path());
     let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
-    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Symlink);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Auto);
 
     // 1. refresh_pi_skill_destination: AGY 的链接部署刷新后转为真实目录
     let ssot_a = SkillService::get_ssot_dir().unwrap().join("refresh-skill");
@@ -5287,7 +5428,7 @@ fn agy_import_replaces_existing_link_with_copy() {
     let temp = tempdir().expect("tempdir");
     let _home = TestHomeGuard::set(temp.path());
     let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
-    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Symlink);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Auto);
     let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
     let db = Arc::new(Database::memory().unwrap());
 
@@ -5566,4 +5707,162 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         );
         SkillService::remove_path(&pyc_junction).unwrap();
     }
+}
+
+#[test]
+fn copy_staging_name_round_trips_and_rejects_lookalikes() {
+    let nonce = 1_798_600_000_000_000_000;
+    for directory in ["demo", "a.tmp-1-2", "中文 skill", ".hidden", "-"] {
+        let name = SkillService::copy_staging_name(directory, 4321, nonce);
+        assert_eq!(
+            SkillService::parse_copy_staging_name(&name),
+            Some(nonce),
+            "{name}"
+        );
+    }
+
+    for name in [
+        "demo",
+        ".demo",
+        "demo.tmp-4321-1798600000000000000",
+        ".demo.tmp-4321",
+        ".demo.tmp-4321-",
+        ".demo.tmp-4321-abc",
+        ".demo.tmp-4321-1798600000000000000-old",
+        ".demo.tmp-04321-1798600000000000000",
+        ".demo.tmp-+4321-1798600000000000000",
+        ".my demo.tmp-4321-1798600000000000000",
+        ".demo.tmp-a1B2c3",
+        // 全是数字，但不是纳秒时间
+        ".notes.tmp-2025-12",
+        ".notes.tmp-4321-1798600000",
+    ] {
+        assert_eq!(SkillService::parse_copy_staging_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn orphaned_copy_staging_is_removed_without_touching_anything_else() {
+    let temp = tempdir().expect("tempdir");
+    let app_dir = temp.path().join("skills");
+    let now = SystemTime::now();
+    let staging = |directory: &str, age_hours: u64| {
+        let created = (now - Duration::from_secs(age_hours * 60 * 60))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        app_dir.join(SkillService::copy_staging_name(directory, 4321, created))
+    };
+
+    let orphan = staging("orphan", 25);
+    let copying = staging("copying", 23);
+    let user_skill = app_dir.join("user-skill");
+    let lookalike = app_dir.join(".notes.tmp-2025-12");
+    for dir in [&orphan, &copying, &user_skill, &lookalike] {
+        write_skill(dir, "demo");
+    }
+
+    // 名字相符但不是真实目录的，连同链接指向的内容都要留着
+    let external = temp.path().join("external");
+    write_skill(&external, "external");
+    let link = staging("link", 25);
+    SkillService::create_symlink(&external, &link).unwrap();
+    let file = staging("file", 25);
+    fs::write(&file, "keep").unwrap();
+    // 残留里面的链接只删链接本身
+    SkillService::create_symlink(&external, &orphan.join("nested")).unwrap();
+
+    assert_eq!(
+        SkillService::remove_orphaned_copy_staging_in(&app_dir, now),
+        1
+    );
+
+    assert!(!orphan.exists());
+    for dir in [&copying, &user_skill, &lookalike, &external] {
+        assert!(dir.join("SKILL.md").is_file(), "{}", dir.display());
+    }
+    assert!(SkillService::is_symlink(&link));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "keep");
+}
+
+#[test]
+#[serial_test::serial]
+fn orphaned_copy_staging_is_swept_only_from_apps_that_get_skills() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _scope =
+        crate::scope::enable_only_for_test(&[AppType::Agy, AppType::Claude, AppType::OpenClaw]);
+
+    // 2025-01-01，早就过期
+    let name = SkillService::copy_staging_name("demo", 4321, 1_735_689_600_000_000_000);
+    let deploy = |app: AppType| {
+        let app_dir = SkillService::get_app_skills_dir(&app).unwrap();
+        assert!(app_dir.starts_with(temp.path()), "{}", app_dir.display());
+        write_skill(&app_dir.join("demo"), "demo");
+        write_skill(&app_dir.join(&name), "demo");
+        app_dir
+    };
+    let swept = [deploy(AppType::Agy), deploy(AppType::Claude)];
+    // CC Switch 从不往 OpenClaw 部署 Skill，那里的目录一个都不能碰
+    let untouched = deploy(AppType::OpenClaw);
+
+    assert_eq!(SkillService::remove_orphaned_copy_staging(), 2);
+    for app_dir in swept {
+        assert!(!app_dir.join(&name).exists());
+        assert!(app_dir.join("demo").join("SKILL.md").is_file());
+    }
+    assert!(untouched.join(&name).join("SKILL.md").is_file());
+}
+
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn import_that_fails_midway_leaves_nothing_behind_and_does_not_stop_the_batch() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+    let db = Arc::new(Database::memory().unwrap());
+    let app = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    for name in ["a", "b", "c"] {
+        write_skill(&app.join(name), name);
+        fs::write(app.join(name).join("notes.md"), name).unwrap();
+    }
+    let broken = app.join("b/missing.md");
+    std::os::unix::fs::symlink(home.path().join("nowhere"), &broken).unwrap();
+    let import = || {
+        SkillService::import_from_apps(
+            &db,
+            ["a", "b", "c"]
+                .map(|name| ImportSkillSelection {
+                    directory: name.into(),
+                    apps: SkillApps::only(&AppType::Claude),
+                })
+                .into(),
+        )
+    };
+    let installed = |name: &str| {
+        db.get_installed_skill(&format!("local:{name}"))
+            .unwrap()
+            .is_some()
+    };
+
+    // 重试也一样：半份不能因为目录已存在而被当成导入成功
+    for _ in 0..2 {
+        let error = import().unwrap_err().to_string();
+        assert!(error.contains("Imported 2 Skills"), "{error}");
+        assert!(error.contains(&broken.display().to_string()), "{error}");
+        assert!(installed("a") && !installed("b") && installed("c"));
+        let mut managed: Vec<_> = fs::read_dir(&ssot)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        managed.sort();
+        assert_eq!(managed, ["a", "c"]);
+    }
+
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(import().unwrap().len(), 3);
+    assert_eq!(fs::read_to_string(ssot.join("b/notes.md")).unwrap(), "b");
 }

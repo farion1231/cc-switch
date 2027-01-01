@@ -298,7 +298,7 @@ pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
     providers(&parse(&read_text(&get_omp_models_path()?)?.1)?)
 }
 
-/// `api` on a provider node, as omp v18.12's models.yml schema enumerates it.
+/// `api` on a provider node, as omp 19.8.14's models.yml schema enumerates it.
 /// omp rejects the whole file — every custom provider — when one node is invalid,
 /// so an unknown value is refused here rather than written.
 const APIS: &[&str] = &[
@@ -309,11 +309,16 @@ const APIS: &[&str] = &[
     "anthropic-messages",
     "bedrock-converse-stream",
     "google-generative-ai",
-    "google-gemini-cli",
     "google-vertex",
     "openrouter-decisions",
     "openai-decisions",
+    "google-decisions",
     "workers-ai-systemone",
+    "liquid-systemone",
+    "nace-systemone",
+    "ollama-systemone",
+    "subq-systemone",
+    "stencil-systemone",
     "typesafe",
 ];
 
@@ -323,10 +328,12 @@ const MODEL_ONLY_APIS: &[&str] = &[
     "openrouter-images",
     "xai-tts",
     "openai-speech",
+    "xiaomi-tts",
     "openai-embeddings",
     "openrouter-rerank",
     "openrouter-video",
     "openai-transcriptions",
+    "xai-stt",
 ];
 
 fn invalid_provider() -> AppError {
@@ -368,7 +375,7 @@ fn check_common(node: &Value, apis: &[&[&str]]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Enumerated `compat` fields, as omp v18.12's models.yml schema lists them. A Pi value
+/// Enumerated `compat` fields, as omp 19.8.14's models.yml schema lists them. A Pi value
 /// such as `thinkingFormat: deepseek` would make omp drop every custom provider.
 const COMPAT_ENUMS: &[(&str, &[&str])] = &[
     ("maxTokensField", &["max_completion_tokens", "max_tokens"]),
@@ -378,7 +385,15 @@ const COMPAT_ENUMS: &[(&str, &[&str])] = &[
     ),
     (
         "thinkingFormat",
-        &["openai", "openrouter", "zai", "qwen", "qwen-chat-template"],
+        &[
+            "openai",
+            "openrouter",
+            "zai",
+            "kimi",
+            "qwen",
+            "qwen-chat-template",
+            "chat-template",
+        ],
     ),
     ("cacheControlFormat", &["anthropic"]),
     ("toolStrictMode", &["all_strict", "none"]),
@@ -427,7 +442,7 @@ fn check_compat(compat: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
-/// `discovery.type` values omp v18.12 accepts.
+/// `discovery.type` values omp 19.8.14 accepts.
 const DISCOVERY_TYPES: &[&str] = &[
     "ollama",
     "llama.cpp",
@@ -435,6 +450,7 @@ const DISCOVERY_TYPES: &[&str] = &[
     "openai-models-list",
     "proxy",
     "litellm",
+    "openrouter",
     "apple-foundation-models",
 ];
 
@@ -498,15 +514,16 @@ pub(crate) fn validate_provider(id: &str, node: &Value) -> Result<(), AppError> 
             .get("id")
             .and_then(Value::as_str)
             .is_none_or(|id| id.is_empty())
-            || (model.get("api").is_none() && node.get("api").is_none())
+            // A provider `type` (`llama.cpp`, `litellm`, ...) supplies the API.
+            || (model.get("api").is_none()
+                && node.get("api").is_none()
+                && node.get("type").and_then(Value::as_str).is_none())
         {
             return Err(invalid_provider());
         }
+        // omp ignores a modality it does not support, so new names are not judged here.
         check_type(model, &["input"], |v| {
-            v.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|v| matches!(v.as_str(), Some("text" | "image")))
-            })
+            v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
         })?;
         check_type(model, &["contextWindow", "maxTokens"], |v| {
             v.as_f64().is_some_and(|n| n > 0.0)
@@ -951,18 +968,27 @@ fn dotenv_value(path: &Path, name: &str) -> Option<String> {
 // Settings (config.yml), read only
 // ============================================================================
 
-/// The provider part of `modelRoles.default` (`<provider>/<model>`). CC Switch never writes it.
+/// The provider part of the default model (`<provider>/<model>`). CC Switch never writes it.
 pub(crate) fn read_default_provider_id() -> Result<Option<String>, AppError> {
     let document = parse(&read_text(&get_omp_settings_path()?)?.1)?;
-    Ok(document
-        .get("modelRoles")
-        .and_then(|roles| roles.get("default"))
+    let default_role = |node: Option<&serde_yaml::Value>| {
+        node.and_then(|node| node.get("modelRoles"))
+            .and_then(|roles| roles.get("default"))
+            .and_then(serde_yaml::Value::as_str)
+            .filter(|selector| !selector.is_empty())
+            .map(str::to_string)
+    };
+    // The active model preset (omp 19.6) overrides the roles it names.
+    let preset = document
+        .get("modelPreset")
         .and_then(serde_yaml::Value::as_str)
-        .filter(|selector| !selector.is_empty())
+        .and_then(|name| document.get("modelPresets")?.get(name));
+    Ok(default_role(preset)
+        .or_else(|| default_role(Some(&document)))
         .map(|selector| {
             selector
                 .split_once('/')
-                .map_or(selector, |(provider, _)| provider)
+                .map_or(selector.as_str(), |(provider, _)| provider)
                 .to_string()
         }))
 }
@@ -1257,7 +1283,7 @@ mod tests {
         }
         for (key, value) in [
             ("headers", json!({"X": 1})),
-            ("input", json!(["audio"])),
+            ("input", json!([1])),
             ("contextWindow", json!("large")),
             ("maxTokens", json!(0)),
             ("cost", json!({"input": 1})),
@@ -1378,6 +1404,7 @@ mod tests {
         }
         for (key, value) in [
             ("auth", json!("bearer")),
+            ("api", json!("google-gemini-cli")),
             ("authHeader", json!("yes")),
             ("discovery", json!({"type": "ollama", "injectV1": false})),
             (
@@ -1392,14 +1419,46 @@ mod tests {
             assert!(validate_provider("p", &invalid).is_err(), "{key}: {value}");
         }
         let mut valid = provider();
-        valid["compat"] =
-            json!({"thinkingFormat": "qwen", "whenThinking": {"maxTokensField": "max_tokens"}});
+        valid["compat"] = json!({"thinkingFormat": "kimi", "whenThinking": {"thinkingFormat": "chat-template", "maxTokensField": "max_tokens"}});
         valid["discovery"] =
             json!({"type": "openai-models-list", "injectV1": false, "timeoutMs": 500});
         valid["auth"] = json!("apiKey");
         valid["models"][0]["compat"] =
             json!({"reasoningEffortMap": {"high": "high", "none": null}});
+        valid["models"][0]["input"] = json!(["text", "image", "video", "audio"]);
         assert!(validate_provider("p", &valid).is_ok());
+        valid["discovery"] = json!({"type": "openrouter"});
+        assert!(validate_provider("p", &valid).is_ok());
+        // `type` names a local runtime that implies the API.
+        let mut typed = provider();
+        typed.as_object_mut().unwrap().remove("api");
+        assert!(validate_provider("p", &typed).is_err());
+        typed["type"] = json!("llama.cpp");
+        assert!(validate_provider("p", &typed).is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn default_provider_follows_the_active_model_preset() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_omp_settings_path().unwrap();
+        let default = |text: &str| {
+            fs::write(&path, text).unwrap();
+            read_default_provider_id().unwrap()
+        };
+        let roles = "modelRoles:\n  default: alpha/ma\n";
+        let presets =
+            "modelPresets:\n  night:\n    modelRoles:\n      default: beta/mb\n  empty: {}\n";
+        assert_eq!(default(roles).as_deref(), Some("alpha"));
+        // A preset applies only while it is selected, and only to the roles it names.
+        assert_eq!(
+            default(&format!("{roles}{presets}")).as_deref(),
+            Some("alpha")
+        );
+        for (preset, provider) in [("night", "beta"), ("empty", "alpha"), ("gone", "alpha")] {
+            let text = format!("modelPreset: {preset}\n{roles}{presets}");
+            assert_eq!(default(&text).as_deref(), Some(provider), "{preset}");
+        }
     }
 
     #[test]

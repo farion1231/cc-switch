@@ -619,19 +619,22 @@ fn proxy_model_fields(env: &Map<String, Value>, route_name: &str) -> Vec<(&'stat
     fields
 }
 
-/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5、Fable 5.1 / 5.2）时，Claude Code
+/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5 / 5.6、Fable 5.1 / 5.2）时，Claude Code
 /// 目录里对应的客户端 id。
 ///
 /// Claude Code 按客户端 id 查自己的模型表决定显示名和输出上限：`claude-opus-5` 是
 /// 「Opus 5」、64K 输出，`claude-opus-5-5` 才是「Opus 5.5」、128K；`claude-fable-5` 同样
 /// 只是「Fable 5」（#9608）。上游配的是小版本却写代际别名，菜单显示错、长输出被截断。
+/// 5.6 还不接受关闭思考，而 `claude-sonnet-5` 可以关（#11000）。官方出新的小版本时在这里加一行。
 /// 上游 id 的分隔符各家不同（`claude-opus-5.5`、`claude-opus-5-5`、`anthropic/claude-opus-5.5`、
 /// 带日期的），按版本号匹配。每项是（代际别名, 家族前缀, 小版本号, 目录 id）。
 ///
 /// 这张表也供反向映射用：接管写出的目录 id 要能被 [`ModelMapping::map_model`] 认成
 /// 同一个子代理模型。
 const POINT_RELEASE_CLIENT_IDS: &[(&str, &str, &str, &str)] = &[
+    (PROXY_OPUS_ALIAS, "opus-5", "6", "claude-opus-5-6"),
     (PROXY_OPUS_ALIAS, "opus-5", "5", "claude-opus-5-5"),
+    (PROXY_SONNET_ALIAS, "sonnet-5", "6", "claude-sonnet-5-6"),
     (PROXY_SONNET_ALIAS, "sonnet-5", "5", "claude-sonnet-5-5"),
     (PROXY_FABLE_ALIAS, "fable-5", "2", "claude-fable-5-2"),
     (PROXY_FABLE_ALIAS, "fable-5", "1", "claude-fable-5-1"),
@@ -676,7 +679,7 @@ pub(crate) fn client_model_for_subagent(upstream: &str) -> String {
 }
 
 /// Stack 模式按档写 Stack id。包括 Haiku 在内的 1M 模型都带 `[1m]`：Stack id 不是 `claude-`
-/// 开头，不带标记 Claude Code 会按 200K 算。子代理跟随主模型，不写单独的模型。
+/// 开头，不带标记会受 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 限制。子代理跟随主模型，不写单独的模型。
 fn stack_model_fields(
     route_env: &Map<String, Value>,
     route_name: &str,
@@ -1043,7 +1046,7 @@ mod tests {
             Some(&roles),
         );
         let env = |key: &str| stacked.env.get(key).and_then(Value::as_str);
-        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按非 1M 模型的窗口算。
         for role in ["HAIKU", "SONNET", "OPUS", "FABLE"] {
             assert_eq!(
                 env(&format!("ANTHROPIC_DEFAULT_{role}_MODEL")),
@@ -1287,6 +1290,32 @@ mod tests {
                 "{upstream}"
             );
         }
+        // 5.6 和 5.5 各写各的目录 id（#11000）。
+        for (alias, upstream, client) in [
+            (PROXY_OPUS_ALIAS, "claude-opus-5.6", "claude-opus-5-6"),
+            (PROXY_OPUS_ALIAS, "claude-opus-5-6[1M]", "claude-opus-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.6", "claude-sonnet-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5-6", "claude-sonnet-5-6"),
+            (
+                PROXY_SONNET_ALIAS,
+                "anthropic/claude-sonnet-5.6",
+                "claude-sonnet-5-6",
+            ),
+            (
+                PROXY_SONNET_ALIAS,
+                "claude-sonnet-5-6-20261221",
+                "claude-sonnet-5-6",
+            ),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.5", "claude-sonnet-5-5"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.65", PROXY_SONNET_ALIAS),
+            (PROXY_SONNET_ALIAS, "claude-opus-5.6", PROXY_SONNET_ALIAS),
+        ] {
+            assert_eq!(
+                client_alias_for_upstream(alias, upstream),
+                client,
+                "{upstream}"
+            );
+        }
         // 档位不串：opus 上游不会把 sonnet 档改名。
         assert_eq!(
             client_alias_for_upstream(PROXY_SONNET_ALIAS, "claude-opus-5.5"),
@@ -1311,7 +1340,7 @@ mod tests {
                 "{upstream}"
             );
         }
-        // 只有 5.5 的家族不会把 5.1 / 5.2 换成目录 id。
+        // 没有 5.1 / 5.2 的家族不会把它们换成目录 id。
         assert_eq!(
             client_alias_for_upstream(PROXY_OPUS_ALIAS, "claude-opus-5.2"),
             PROXY_OPUS_ALIAS
@@ -1320,6 +1349,10 @@ mod tests {
         assert_eq!(
             client_model_for_subagent("claude-sonnet-5.5"),
             "claude-sonnet-5-5"
+        );
+        assert_eq!(
+            client_model_for_subagent("claude-opus-5.6[1M]"),
+            "claude-opus-5-6[1m]"
         );
         assert_eq!(
             client_model_for_subagent("claude-fable-5.2[1M]"),
@@ -1487,6 +1520,24 @@ mod tests {
         assert_eq!(
             doc["env"],
             json!({ "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "64000" })
+        );
+    }
+
+    #[test]
+    fn dedicated_models_leave_with_the_card_but_global_ones_stay() {
+        let prev = ClaudeProjection::of(&json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge"
+        }}));
+        let next = ClaudeProjection::of(&json!({ "env": {} }));
+        // 网页搜索模型不是上一张卡带来的，是用户自己设的全局值
+        let live = json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge",
+            "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model"
+        }});
+        let doc = project_onto(Path::new("settings.json"), &live, Some(&prev), &next).unwrap();
+        assert_eq!(
+            doc["env"],
+            json!({ "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model" })
         );
     }
 

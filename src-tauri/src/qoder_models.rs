@@ -265,8 +265,11 @@ pub fn validate_provider(id: &str, provider: &Value) -> Result<(), AppError> {
             "type",
             &["openai-compatible", "alibaba", "aliyun-bailian"][..],
         ),
-        ("protocol", &["openai", "openai-responses", "anthropic"][..]),
-        ("authType", &["bearer", "api-key"][..]),
+        (
+            "protocol",
+            &["openai", "openai-responses", "anthropic", "gemini"][..],
+        ),
+        ("authType", &["bearer", "api-key", "google-api-key"][..]),
     ] {
         if object
             .get(field)
@@ -495,7 +498,7 @@ mod tests {
     #[test]
     fn qoder_native_model_validation_rejects_unusable_settings() {
         for (field, value) in [
-            ("protocol", json!("gemini")),
+            ("protocol", json!("bedrock")),
             ("authType", json!("custom")),
             ("baseUrl", json!("https://user:password@example.test/v1")),
             ("baseUrl", json!("https://example.test/v1?key=secret")),
@@ -517,6 +520,10 @@ mod tests {
         let mut local = provider();
         local["apiKey"] = json!("");
         validate_provider("local", &local).unwrap();
+        let mut gemini = provider();
+        gemini["protocol"] = json!("gemini");
+        gemini["authType"] = json!("google-api-key");
+        validate_provider("gemini", &gemini).unwrap();
     }
 
     #[test]

@@ -367,8 +367,8 @@ export function getOutputTokensPerSecond(
 }
 
 /**
- * 估算速度的输出门槛。会话日志导入的请求没有首字计时，耗时是按日志时间戳估的、
- * 含首字等待；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
+ * 估算速度的输出门槛。会话日志导入的请求，耗时是按日志时间戳估的、含首字等待，
+ * 只有一部分减得掉；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
  */
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
 
@@ -387,7 +387,6 @@ export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
 /**
  * 这条请求能不能估速度（和后端 `speed_estimate_eligible_sql` 同口径）：会话日志导入、
  * 成功请求、输出不少于 200 token、估算耗时不短于 1 秒、估算速度不超过 10,000 tok/s。
- * 推出了首字的也照样按整段耗时算。
  */
 export function isSpeedEstimateEligible(
   log: OutputTokensPerSecondInput,
@@ -405,14 +404,55 @@ export function isSpeedEstimateEligible(
   );
 }
 
-/** 单条估算速度（tok/s）= 输出 token ÷ (估算耗时 / 1000)，含首字等待；不满足条件返回 null。 */
+/**
+ * 估算速度能减首字的来源：Claude Code 和 Codex 的首字从思考开始算，减掉的只是等待。
+ * 🔴 别的来源没核实过之前不要加：Antigravity 的首字含整段隐藏思考，而输出 token
+ * 也含思考，减了会虚高几十倍。
+ */
+const FIRST_TOKEN_DEDUCTIBLE_SOURCES: readonly unknown[] = [
+  "session_log",
+  "codex_session",
+];
+
+/**
+ * 估算的生成时间（毫秒）= 估算耗时 − 推出来的首字（和后端 `speed_estimate_generation_sql`
+ * 同口径）。推不出首字、来源不能减、或减完不合理时返回 null，由调用方改用整段耗时。
+ */
+function getEstimatedGenerationMs(
+  log: OutputTokensPerSecondInput,
+): number | null {
+  if (!FIRST_TOKEN_DEDUCTIBLE_SOURCES.includes(log.dataSource)) return null;
+  const outputTokens = parseFiniteNumber(log.outputTokens);
+  const latencyMs = parseFiniteNumber(log.latencyMs);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
+  if (
+    outputTokens == null ||
+    latencyMs == null ||
+    firstTokenMs == null ||
+    firstTokenMs < 0
+  ) {
+    return null;
+  }
+  const generationMs = latencyMs - firstTokenMs;
+  return generationMs >= SPEED_MIN_GENERATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * generationMs
+    ? generationMs
+    : null;
+}
+
+/**
+ * 单条估算速度（tok/s）= 输出 token ÷ 估算的生成时间；减不掉首字的用整段耗时，
+ * 含首字等待、偏低。不满足条件返回 null。
+ */
 export function getEstimatedTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
   if (!isSpeedEstimateEligible(log)) return null;
   const outputTokens = parseFiniteNumber(log.outputTokens) as number;
-  const latencyMs = parseFiniteNumber(log.latencyMs) as number;
-  const tps = outputTokens / (latencyMs / 1000);
+  const durationMs =
+    getEstimatedGenerationMs(log) ??
+    (parseFiniteNumber(log.latencyMs) as number);
+  const tps = outputTokens / (durationMs / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
 }
 
@@ -456,9 +496,33 @@ export function formatEstimatedTokensPerSecond(
   return formatTokensPerSecond(getEstimatedTokensPerSecond(log));
 }
 
+/** 按万进位的语言里 1 亿、1 万的单位；其余语言用 K/M/B。 */
+const TEN_THOUSAND_UNITS: Record<string, [string, string]> = {
+  zh: ["亿", "万"],
+  ja: ["億", "万"],
+  ko: ["억", "만"],
+};
+
+function getTokenUnits(locale: string): Array<[number, string]> {
+  const tag = normalizeLanguageTag(locale);
+  const units = isTraditionalChineseTag(tag)
+    ? ["億", "萬"]
+    : TEN_THOUSAND_UNITS[tag.split("-")[0]];
+  return units
+    ? [
+        [1e8, units[0]],
+        [1e4, units[1]],
+      ]
+    : [
+        [1e9, "B"],
+        [1e6, "M"],
+        [1e3, "K"],
+      ];
+}
+
 /**
  * 表格和指标卡里的 Token 数：1 万以下写全（带千分位），以上压成最多 3 位有效数字
- * （48.2K、189K、18.2M），精确值放进 title。四种语言都用 K/M/B，和画板一致。
+ * （中日韩用万/亿，其他语言用 K/M/B），精确值放进 title。
  */
 export function formatTokensCompact(value: unknown, locale?: string): string {
   const num = parseFiniteNumber(value);
@@ -467,17 +531,13 @@ export function formatTokensCompact(value: unknown, locale?: string): string {
   if (abs < 10_000) {
     return new Intl.NumberFormat(locale).format(Math.round(num));
   }
-  const units: Array<[number, string]> = [
-    [1e9, "B"],
-    [1e6, "M"],
-    [1e3, "K"],
-  ];
+  const units = getTokenUnits(locale ?? "");
   for (let i = 0; i < units.length; i++) {
     const [size, suffix] = units[i];
     if (abs >= size) {
       const scaled = Number((num / size).toPrecision(3));
-      // 999.95K 进位成 1000K 时改用上一级单位
-      if (Math.abs(scaled) >= 1000 && i > 0) {
+      // 四舍五入达到上一级单位时进位（如 1000K → 1M、10000万 → 1亿）。
+      if (i > 0 && Math.abs(scaled) >= units[i - 1][0] / size) {
         const [biggerSize, biggerSuffix] = units[i - 1];
         return `${Number((num / biggerSize).toPrecision(3))}${biggerSuffix}`;
       }
@@ -549,7 +609,8 @@ export function formatTokensShort(
     normalizedLang === "ja" ||
     normalizedLang.startsWith("ja-")
   ) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿`;
+    const hundredMillion = normalizedLang.startsWith("ja") ? "億" : "亿";
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} ${hundredMillion}`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
     return value.toLocaleString();
   }

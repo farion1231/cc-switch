@@ -17,6 +17,11 @@ export const LANGUAGES = [
   { id: "ko", labelKey: "settings.languageOptionKorean", locale: "ko-KR" },
   { id: "ru", labelKey: "settings.languageOptionRussian", locale: "ru-RU" },
   { id: "tr", labelKey: "settings.languageOptionTurkish", locale: "tr-TR" },
+  {
+    id: "pt-BR",
+    labelKey: "settings.languageOptionPortuguese",
+    locale: "pt-BR",
+  },
 ] as const;
 
 export type Language = (typeof LANGUAGES)[number]["id"];
@@ -29,6 +34,20 @@ export const isLanguage = (value: unknown): value is Language =>
 /** 小写、下划线换成连字符后的语言标签。 */
 export const normalizeLanguageTag = (tag: string): string =>
   tag.toLowerCase().replace(/_/g, "-");
+
+/**
+ * 把任意大小写/分隔符的语言标签归一到 LANGUAGES 里的规范 id；
+ * 不支持的语言返回 undefined。像 pt-BR 这种带大写的 id 不会因为
+ * normalizeLanguageTag 转成小写而丢失。
+ */
+export function canonicalizeLanguage(value: unknown): Language | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = normalizeLanguageTag(value.trim());
+  const match = LANGUAGES.find(
+    (language) => language.id.toLowerCase() === normalized,
+  );
+  return match?.id;
+}
 
 /** 繁体中文的区域标签（zh-TW / zh-HK / zh-MO / zh-Hant 及其子标签），参数须已小写。 */
 export function isTraditionalChineseTag(tag: string): boolean {
@@ -47,7 +66,9 @@ export function languageFromLocale(locale: string): Language {
   if (!tag) return DEFAULT_LANGUAGE;
   if (isTraditionalChineseTag(tag)) return "zh-TW";
   const primary = tag.split("-")[0];
-  const match = LANGUAGES.find((language) => language.id === primary);
+  const match = LANGUAGES.find(
+    (language) => language.id.toLowerCase().split("-")[0] === primary,
+  );
   return match ? match.id : "en";
 }
 

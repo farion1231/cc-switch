@@ -76,3 +76,22 @@ describe("千问AI平台 Token Plan preset", () => {
     }
   });
 });
+
+describe("Kimi For Coding presets", () => {
+  it.each(["Kimi For Coding", "Kimi For Coding Global"])(
+    "declares the 1M window on %s",
+    (name) => {
+      const preset = openclawProviderPresets.find((item) => item.name === name);
+      expect(preset?.settingsConfig.models).toEqual([
+        expect.objectContaining({
+          id: "k3.2-flash",
+          contextWindow: 1048576,
+        }),
+        expect.objectContaining({
+          id: "kimi-for-coding",
+          contextWindow: 1048576,
+        }),
+      ]);
+    },
+  );
+});

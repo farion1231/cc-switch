@@ -92,6 +92,8 @@ pub(crate) struct Flavor {
     /// Whether Oh My Pi's `model_usage` entries carry usage. They record calls
     /// made outside the conversation: auto-thinking judges, job widgets.
     pub(crate) model_usage_carrier: bool,
+    /// Whether Pi's top-level `usage` entries carry usage.
+    pub(crate) usage_entries: bool,
     /// Whether a fixed-width `{"type":"title"}` slot may precede the session
     /// header. Only Oh My Pi writes one.
     pub(crate) title_slot: bool,
@@ -99,6 +101,9 @@ pub(crate) struct Flavor {
     /// carry child usage in `details.results`. That extension runs children
     /// with `--no-session`, so the parent's tool result is their only record.
     pub(crate) subagent_tool_results: bool,
+    /// Whether Step Code's `custom` entries with `customType == "step-auto-clm-usage"`
+    /// carry auto-compaction usage that belongs to the current session.
+    pub(crate) step_auto_clm_usage: bool,
     pub(crate) session_files: fn() -> Result<Vec<PathBuf>, String>,
 }
 
@@ -111,8 +116,10 @@ pub(crate) const PI: Flavor = Flavor {
     hash_tag: "pi-session",
     label: "Pi",
     model_usage_carrier: false,
+    usage_entries: true,
     title_slot: false,
     subagent_tool_results: true,
+    step_auto_clm_usage: false,
     session_files: crate::session_manager::providers::pi::session_files,
 };
 
@@ -1110,6 +1117,9 @@ fn parse_usage_record(
                 _ => return None,
             }
         }
+        // Pi 1.5+: calls that are not assistant messages, such as cache warming and
+        // usage reported by extensions. Any `kind` counts as normal usage.
+        "usage" if flavor.usage_entries => ("usage", entry.get("usage")?, Some(entry)),
         "compaction" => ("compaction", entry.get("usage")?, None),
         "branch_summary" => ("branch_summary", entry.get("usage")?, None),
         // Oh My Pi records calls outside the conversation — auto-thinking
@@ -1118,9 +1128,34 @@ fn parse_usage_record(
         "model_usage" if flavor.model_usage_carrier => {
             ("model_usage", entry.get("usage")?, Some(entry))
         }
+        // Step Code persists auto-compaction LLM requests as `custom` entries
+        // with `customType == "step-auto-clm-usage"`. Enforce upstream's origin
+        // check (`data.sessionId === header.id`) so forked sessions never
+        // double-count parent compaction usage.
+        "custom"
+            if flavor.step_auto_clm_usage
+                && entry.get("customType").and_then(Value::as_str)
+                    == Some("step-auto-clm-usage") =>
+        {
+            let data = entry.get("data").filter(|value| value.is_object())?;
+            if data.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                return None;
+            }
+            let usage = match data.get("usage") {
+                Some(value) if value.is_object() => value,
+                // Failed auto-compaction rows may omit `usage` (`missingUsage: true`);
+                // non-error rows without usage are skipped by the zero-usage check below.
+                None | Some(Value::Null) => &Value::Null,
+                Some(_) => return None,
+            };
+            ("step_auto_clm_usage", usage, Some(data))
+        }
         _ => return None,
     };
-    let attributed = matches!(kind, "assistant" | "model_usage");
+    let attributed = matches!(
+        kind,
+        "assistant" | "model_usage" | "usage" | "step_auto_clm_usage"
+    );
 
     let event_timestamp_millis = entry
         .get("timestamp")
@@ -1138,7 +1173,10 @@ fn parse_usage_record(
     let stop_reason = attributed
         .then(|| carrier.and_then(|value| nonempty_string(value.get("stopReason"))))
         .flatten();
-    let failed = matches!(stop_reason, Some("error" | "aborted"));
+    let auto_clm_error = (kind == "step_auto_clm_usage")
+        .then(|| carrier.and_then(|value| nonempty_string(value.get("error"))))
+        .flatten();
+    let failed = matches!(stop_reason, Some("error" | "aborted")) || auto_clm_error.is_some();
     if input_tokens == 0
         && output_tokens == 0
         && cache_read_tokens == 0
@@ -1173,29 +1211,37 @@ fn parse_usage_record(
         .clamp(MIN_SQLITE_UNIX_MILLIS / 1000, MAX_SQLITE_UNIX_MILLIS / 1000);
 
     let (status_code, error_message) = if attributed {
-        match stop_reason {
-            Some("error") | Some("aborted") => {
-                let fallback = if stop_reason == Some("aborted") {
-                    format!("{} request aborted", flavor.label)
+        if stop_reason == Some("aborted")
+            || stop_reason == Some("error")
+            || auto_clm_error.is_some()
+        {
+            let fallback = if stop_reason == Some("aborted") {
+                format!("{} request aborted", flavor.label)
+            } else {
+                format!("{} request failed", flavor.label)
+            };
+            let error: String = carrier
+                .and_then(|value| {
+                    nonempty_string(value.get("errorMessage")).or_else(|| {
+                        (kind == "step_auto_clm_usage")
+                            .then_some(())
+                            .and_then(|()| nonempty_string(value.get("error")))
+                    })
+                })
+                .unwrap_or(&fallback)
+                .chars()
+                .take(4096)
+                .collect();
+            (
+                if stop_reason == Some("aborted") {
+                    499
                 } else {
-                    format!("{} request failed", flavor.label)
-                };
-                let error: String = carrier
-                    .and_then(|value| nonempty_string(value.get("errorMessage")))
-                    .unwrap_or(&fallback)
-                    .chars()
-                    .take(4096)
-                    .collect();
-                (
-                    if stop_reason == Some("aborted") {
-                        499
-                    } else {
-                        500
-                    },
-                    Some(error),
-                )
-            }
-            _ => (200, None),
+                    500
+                },
+                Some(error),
+            )
+        } else {
+            (200, None)
         }
     } else {
         (200, None)
@@ -1386,6 +1432,14 @@ fn pi_request_identity(
                 hash_json(&mut hasher, value);
             }
         }
+        if kind == "step_auto_clm_usage" {
+            for key in ["error", "attemptId", "request", "sessionId", "sourceLeafId"] {
+                if let Some(value) = message.get(key) {
+                    hash_field(&mut hasher, key.as_bytes());
+                    hash_json(&mut hasher, value);
+                }
+            }
+        }
         if let Some(content) = message.get("content") {
             hash_field(&mut hasher, b"content");
             hash_json(&mut hasher, content);
@@ -1398,23 +1452,58 @@ fn pi_request_identity(
     hash_json(&mut hasher, usage);
     let semantic_id = format!("{}_semantic:{:x}", flavor.id_prefix, hasher.finalize());
     let entry_id = nonempty_string(entry.get("id"));
-    let request_id = if let Some(entry_id) = entry_id {
+    let auto_clm_attempt_id = (kind == "step_auto_clm_usage")
+        .then(|| message.and_then(|data| nonempty_string(data.get("attemptId"))))
+        .flatten();
+    let auto_clm_request = (kind == "step_auto_clm_usage")
+        .then(|| message.and_then(|data| data.get("request")))
+        .flatten();
+    let (request_id, has_entry_id) = if let Some(entry_id) = entry_id {
         let request_tag = format!("{}-request-v3", flavor.hash_tag);
         let mut request_hasher = Sha256::new();
         hash_field(&mut request_hasher, request_tag.as_bytes());
         hash_field(&mut request_hasher, kind.as_bytes());
         hash_field(&mut request_hasher, entry_id.as_bytes());
+        if let Some(attempt_id) = auto_clm_attempt_id {
+            hash_field(&mut request_hasher, b"attemptId");
+            hash_field(&mut request_hasher, attempt_id.as_bytes());
+        }
+        if let Some(request) = auto_clm_request {
+            hash_field(&mut request_hasher, b"request");
+            hash_json(&mut request_hasher, request);
+        }
         if let Some(timestamp) = entry.get("timestamp") {
             hash_json(&mut request_hasher, timestamp);
         }
-        format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize())
+        (
+            format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize()),
+            true,
+        )
+    } else if let Some(attempt_id) = auto_clm_attempt_id {
+        let request_tag = format!("{}-request-v3", flavor.hash_tag);
+        let mut request_hasher = Sha256::new();
+        hash_field(&mut request_hasher, request_tag.as_bytes());
+        hash_field(&mut request_hasher, kind.as_bytes());
+        hash_field(&mut request_hasher, b"attemptId");
+        hash_field(&mut request_hasher, attempt_id.as_bytes());
+        if let Some(request) = auto_clm_request {
+            hash_field(&mut request_hasher, b"request");
+            hash_json(&mut request_hasher, request);
+        }
+        if let Some(timestamp) = entry.get("timestamp") {
+            hash_json(&mut request_hasher, timestamp);
+        }
+        (
+            format!("{}:{:x}", flavor.id_prefix, request_hasher.finalize()),
+            true,
+        )
     } else {
-        semantic_id.clone()
+        (semantic_id.clone(), false)
     };
     PiRequestIdentity {
         request_id,
         semantic_id,
-        has_entry_id: entry_id.is_some(),
+        has_entry_id,
     }
 }
 
@@ -2744,6 +2833,39 @@ mod tests {
             let expected = (log.provider_id == "custom-pi").then_some("high");
             assert_eq!(log.reasoning_effort.as_deref(), expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn imports_usage_entries_outside_the_conversation() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = session_path(temp.path(), "usage-entries");
+        write_lines(
+            &path,
+            &[
+                &session_header("session-usage", None),
+                r#"{"type":"usage","id":"warm","parentId":null,"timestamp":"2023-11-14T22:13:21Z","kind":"cache_warm","provider":"anthropic","model":"claude-opus-5-5","usage":{"input":0,"output":1,"cacheRead":50000,"cacheWrite":0,"totalTokens":50001,"cost":{"input":0,"output":0,"cacheRead":0.025,"cacheWrite":0,"total":0.025}}}"#,
+                r#"{"type":"usage","id":"ext","parentId":"warm","timestamp":"2023-11-14T22:13:22Z","kind":"subagent","provider":"fake","model":"mp","usage":{"input":10,"output":2,"cacheRead":100,"cacheWrite":0,"totalTokens":112,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"note":"n"}"#,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            2
+        );
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            0
+        );
+        let conn = lock_conn!(db.conn);
+        let warm: (String, String, i64, i64) = conn.query_row(
+            "SELECT provider_id, total_cost_usd, cache_read_tokens, status_code
+             FROM proxy_request_logs WHERE model = 'claude-opus-5-5'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!((warm.0.as_str(), warm.2, warm.3), ("anthropic", 50000, 200));
+        assert_eq!(Decimal::from_str(&warm.1).unwrap(), Decimal::new(25, 3));
         Ok(())
     }
 
