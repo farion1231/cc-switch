@@ -92,6 +92,8 @@ pub(crate) struct Flavor {
     /// Whether Oh My Pi's `model_usage` entries carry usage. They record calls
     /// made outside the conversation: auto-thinking judges, job widgets.
     pub(crate) model_usage_carrier: bool,
+    /// Whether Pi's top-level `usage` entries carry usage.
+    pub(crate) usage_entries: bool,
     /// Whether a fixed-width `{"type":"title"}` slot may precede the session
     /// header. Only Oh My Pi writes one.
     pub(crate) title_slot: bool,
@@ -114,6 +116,7 @@ pub(crate) const PI: Flavor = Flavor {
     hash_tag: "pi-session",
     label: "Pi",
     model_usage_carrier: false,
+    usage_entries: true,
     title_slot: false,
     subagent_tool_results: true,
     step_auto_clm_usage: false,
@@ -1114,6 +1117,9 @@ fn parse_usage_record(
                 _ => return None,
             }
         }
+        // Pi 1.5+: calls that are not assistant messages, such as cache warming and
+        // usage reported by extensions. Any `kind` counts as normal usage.
+        "usage" if flavor.usage_entries => ("usage", entry.get("usage")?, Some(entry)),
         "compaction" => ("compaction", entry.get("usage")?, None),
         "branch_summary" => ("branch_summary", entry.get("usage")?, None),
         // Oh My Pi records calls outside the conversation — auto-thinking
@@ -1146,7 +1152,10 @@ fn parse_usage_record(
         }
         _ => return None,
     };
-    let attributed = matches!(kind, "assistant" | "model_usage" | "step_auto_clm_usage");
+    let attributed = matches!(
+        kind,
+        "assistant" | "model_usage" | "usage" | "step_auto_clm_usage"
+    );
 
     let event_timestamp_millis = entry
         .get("timestamp")
@@ -2824,6 +2833,39 @@ mod tests {
             let expected = (log.provider_id == "custom-pi").then_some("high");
             assert_eq!(log.reasoning_effort.as_deref(), expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn imports_usage_entries_outside_the_conversation() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = session_path(temp.path(), "usage-entries");
+        write_lines(
+            &path,
+            &[
+                &session_header("session-usage", None),
+                r#"{"type":"usage","id":"warm","parentId":null,"timestamp":"2023-11-14T22:13:21Z","kind":"cache_warm","provider":"anthropic","model":"claude-opus-5-5","usage":{"input":0,"output":1,"cacheRead":50000,"cacheWrite":0,"totalTokens":50001,"cost":{"input":0,"output":0,"cacheRead":0.025,"cacheWrite":0,"total":0.025}}}"#,
+                r#"{"type":"usage","id":"ext","parentId":"warm","timestamp":"2023-11-14T22:13:22Z","kind":"subagent","provider":"fake","model":"mp","usage":{"input":10,"output":2,"cacheRead":100,"cacheWrite":0,"totalTokens":112,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"note":"n"}"#,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            2
+        );
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            0
+        );
+        let conn = lock_conn!(db.conn);
+        let warm: (String, String, i64, i64) = conn.query_row(
+            "SELECT provider_id, total_cost_usd, cache_read_tokens, status_code
+             FROM proxy_request_logs WHERE model = 'claude-opus-5-5'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!((warm.0.as_str(), warm.2, warm.3), ("anthropic", 50000, 200));
+        assert_eq!(Decimal::from_str(&warm.1).unwrap(), Decimal::new(25, 3));
         Ok(())
     }
 
