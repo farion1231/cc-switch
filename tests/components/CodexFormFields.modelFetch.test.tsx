@@ -174,7 +174,7 @@ const fetchButton = () =>
 const providerKinds: ProviderKind[] = ["copilot", "xai", "config"];
 
 const remoteCatalogSwitch = () =>
-  screen.getByRole("switch", { name: "从上游地址拉取模型列表" });
+  screen.getByRole("switch", { name: "直连时由 Codex 自动更新模型列表" });
 
 describe("Codex remote catalog support", () => {
   beforeEach(() => {
@@ -200,7 +200,7 @@ describe("Codex remote catalog support", () => {
     expect(fetchModelsForConfig).not.toHaveBeenCalled();
     expect(remoteCatalogSwitch()).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "该上游不支持 Codex 的模型列表",
+      "这家供应商没有提供 Codex 能用的模型列表。",
     );
     fireEvent.click(remoteCatalogSwitch());
     expect(onUseRemoteCatalogUrlChange).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("Codex remote catalog support", () => {
 
   it("uses edited credentials only after the user enables the switch", async () => {
     const probe = vi.mocked(probeCodexRemoteModelCatalog);
-    probe.mockResolvedValueOnce("authFailed").mockResolvedValue("unreachable");
+    probe.mockResolvedValueOnce("authFailed").mockResolvedValue("supported");
     const props = {
       ...makeProps("config"),
       onUseRemoteCatalogUrlChange: vi.fn(),
@@ -264,6 +264,33 @@ describe("Codex remote catalog support", () => {
     );
   });
 
+  it("stays off but can be retried while the upstream is unreachable", async () => {
+    const probe = vi.mocked(probeCodexRemoteModelCatalog);
+    probe.mockResolvedValue("unreachable");
+    const onUseRemoteCatalogUrlChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps("config")}
+        onUseRemoteCatalogUrlChange={onUseRemoteCatalogUrlChange}
+      />,
+    );
+    await waitFor(() => expect(remoteCatalogSwitch()).toBeEnabled());
+
+    fireEvent.click(remoteCatalogSwitch());
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(remoteCatalogSwitch()).toBeEnabled());
+    expect(onUseRemoteCatalogUrlChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "暂时连不上这家供应商",
+    );
+
+    probe.mockResolvedValue("supported");
+    fireEvent.click(remoteCatalogSwitch());
+    await waitFor(() =>
+      expect(onUseRemoteCatalogUrlChange).toHaveBeenCalledWith(true),
+    );
+  });
+
   it("keeps the model list and lets an enabled switch turn off without credentials", async () => {
     vi.mocked(probeCodexRemoteModelCatalog).mockResolvedValue("supported");
     const onUseRemoteCatalogUrlChange = vi.fn();
@@ -293,13 +320,13 @@ describe("Codex remote catalog support", () => {
       />,
     );
     expect(
-      screen.queryByRole("switch", { name: "从上游地址拉取模型列表" }),
+      screen.queryByRole("switch", { name: "直连时由 Codex 自动更新模型列表" }),
     ).not.toBeInTheDocument();
     rerender(
       <Harness {...makeProps("xai")} onUseRemoteCatalogUrlChange={vi.fn()} />,
     );
     expect(
-      screen.queryByRole("switch", { name: "从上游地址拉取模型列表" }),
+      screen.queryByRole("switch", { name: "直连时由 Codex 自动更新模型列表" }),
     ).not.toBeInTheDocument();
     expect(probeCodexRemoteModelCatalog).not.toHaveBeenCalled();
   });

@@ -137,7 +137,7 @@ export async function fetchModelsForConfig(
   });
 }
 
-/** Codex 打开「从上游地址拉取模型列表」时，上游目录是否可用。 */
+/** Codex 打开「直连时由 Codex 自动更新模型列表」时，上游目录是否可用。 */
 export type CodexRemoteCatalogProbe =
   | "supported"
   | "unsupported"
