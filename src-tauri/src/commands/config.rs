@@ -182,9 +182,25 @@ pub async fn is_desktop_app_installed(
                 .await
                 .map_err(|e| format!("检测 {} 失败: {e}", edition.display_name()))
         }
-        AppType::ZCode => tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("ZCode"))
-            .await
-            .map_err(|e| format!("检测 ZCode 失败: {e}")),
+        AppType::ZCode => tokio::task::spawn_blocking(|| {
+            if crate::desktop_app::is_installed("ZCode") {
+                return true;
+            }
+            #[cfg(windows)]
+            {
+                crate::desktop_app::find_windows_scoop_app(&["ZCode.exe"], |exe| {
+                    exe.parent()
+                        .is_some_and(|dir| !crate::desktop_app::is_vscode_ide(dir))
+                })
+                .is_some()
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        })
+        .await
+        .map_err(|e| format!("检测 ZCode 失败: {e}")),
         other => Err(format!("{} 不支持桌面应用检测", other.as_str())),
     }
 }

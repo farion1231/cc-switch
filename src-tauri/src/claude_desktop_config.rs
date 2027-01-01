@@ -1527,11 +1527,18 @@ fn meta_has_profile_entry(path: &Path) -> bool {
 }
 
 /// 本机装没装 Claude Desktop（推断）。Windows 先查系统「已安装的应用」列表（exe / MSI 安装
-/// 都会登记），再看 [`app_install_markers`]。
+/// 都会登记）和 Scoop 便携版目录（校验 Electron / Squirrel 结构，排除同名 Claude Code CLI），
+/// 再看 [`app_install_markers`]。
 fn installed_on_this_device(paths: &ClaudeDesktopPaths) -> bool {
     #[cfg(windows)]
     {
-        if crate::desktop_app::is_installed("Claude") {
+        if crate::desktop_app::is_installed("Claude")
+            || crate::desktop_app::find_windows_scoop_app(
+                &["Claude.exe"],
+                crate::desktop_app::is_claude_desktop_exe,
+            )
+            .is_some()
+        {
             return true;
         }
     }

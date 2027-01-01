@@ -2426,6 +2426,11 @@ fn push_desktop_codex_cli_candidates(
         ) {
             push_codex_cli_candidate(candidates, seen, candidate);
         }
+        for candidate in collect_windows_scoop_codex_cli_candidates(
+            &crate::desktop_app::windows_scoop_apps_dirs(),
+        ) {
+            push_codex_cli_candidate(candidates, seen, candidate);
+        }
         if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
             push_codex_cli_candidates_newest_first(
                 candidates,
@@ -2441,6 +2446,47 @@ fn push_desktop_codex_cli_candidates(
 
     #[cfg(target_os = "linux")]
     push_linux_desktop_codex_cli_candidates(candidates, seen, Path::new("/"));
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_codex_desktop_exe(executable: &Path) -> bool {
+    let resources = executable.with_file_name("resources");
+    let is_chatgpt = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("ChatGPT.exe"));
+    if is_chatgpt {
+        return ["owl-app.ini", "owl-electron-app.json"]
+            .iter()
+            .any(|name| resources.join(name).is_file());
+    }
+    ["app.asar", "owl-app.ini", "owl-electron-app.json"]
+        .iter()
+        .any(|name| resources.join(name).is_file())
+}
+
+#[cfg(any(windows, test))]
+fn collect_windows_scoop_codex_cli_candidates(scoop_apps_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let Some((exe, _)) = crate::desktop_app::find_windows_scoop_app_in(
+        scoop_apps_dirs,
+        &["ChatGPT.exe", "Codex.exe"],
+        is_windows_codex_desktop_exe,
+    ) else {
+        return Vec::new();
+    };
+    let Some(dir) = exe.parent() else {
+        return Vec::new();
+    };
+    [
+        dir.join("resources")
+            .join("codex-cli")
+            .join("bin")
+            .join("codex.exe"),
+        dir.join("resources").join("codex.exe"),
+    ]
+    .into_iter()
+    .filter(|candidate| candidate.is_file())
+    .collect()
 }
 
 /// `root` 下 Linux 桌面版自带的 Codex CLI（存在的才加）。`root` 只为测试可换。

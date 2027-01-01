@@ -353,10 +353,19 @@ struct WindowsUninstallEntry {
     uninstall_string: Option<String>,
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg(test)]
 fn detect_windows_desktop(
     registry_entries: &[WindowsUninstallEntry],
     standard_exes: &[PathBuf],
+) -> Option<(PathBuf, Option<String>)> {
+    detect_windows_desktop_with_scoop(registry_entries, standard_exes, &[])
+}
+
+#[cfg(any(windows, test))]
+fn detect_windows_desktop_with_scoop(
+    registry_entries: &[WindowsUninstallEntry],
+    standard_exes: &[PathBuf],
+    scoop_apps_dirs: &[PathBuf],
 ) -> Option<(PathBuf, Option<String>)> {
     let mut fallback_version: Option<String> = None;
     for entry in registry_entries {
@@ -391,6 +400,18 @@ fn detect_windows_desktop(
                 .or(fallback_version);
             return Some((exe.clone(), version));
         }
+    }
+    if let Some((exe, scoop_version)) = crate::desktop_app::find_windows_scoop_app_in(
+        scoop_apps_dirs,
+        &["Cursor.exe", "GrokBuild.exe", "Grok Build.exe"],
+        |exe| exe.parent().is_some_and(is_grokbuild_install_dir),
+    ) {
+        let version = exe
+            .parent()
+            .and_then(read_product_or_package_version)
+            .or(scoop_version)
+            .or(fallback_version);
+        return Some((exe, version));
     }
     None
 }
@@ -531,7 +552,11 @@ fn detect_current_platform_desktop() -> Option<(PathBuf, Option<String>)> {
             standard_exes.push(pf.join("GrokBuild").join("Cursor.exe"));
             standard_exes.push(pf.join("Grok Build").join("Cursor.exe"));
         }
-        detect_windows_desktop(&entries, &standard_exes)
+        detect_windows_desktop_with_scoop(
+            &entries,
+            &standard_exes,
+            &crate::desktop_app::windows_scoop_apps_dirs(),
+        )
     }
 
     #[cfg(target_os = "macos")]
@@ -747,6 +772,52 @@ mod tests {
             detect_windows_desktop(&[], std::slice::from_ref(&grok_exe)).expect("should detect");
         assert_eq!(found.0, grok_exe);
         assert_eq!(found.1.as_deref(), Some("3.33.38"));
+    }
+
+    #[test]
+    fn scoop_windows_detection_finds_grokbuild_and_rejects_plain_cursor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scoop_apps = tmp.path().join("scoop/apps");
+
+        // 普通 Scoop Cursor 不能被误判为 Grok Build Desktop
+        let cursor_dir = scoop_apps.join("cursor/current");
+        let cursor_app = cursor_dir.join("resources/app");
+        fs::create_dir_all(&cursor_app).unwrap();
+        fs::write(cursor_dir.join("Cursor.exe"), b"stub").unwrap();
+        fs::write(
+            cursor_app.join("product.json"),
+            r#"{"nameShort":"Cursor","version":"0.45.0"}"#,
+        )
+        .unwrap();
+        fs::write(cursor_dir.join("manifest.json"), r#"{"version":"0.45.0"}"#).unwrap();
+        assert_eq!(
+            detect_windows_desktop_with_scoop(&[], &[], std::slice::from_ref(&scoop_apps)),
+            None
+        );
+
+        // Scoop 安装的 Grok Build Desktop：缺少 product.json 版本时兜底 Scoop manifest.json 版本
+        let grok_dir = scoop_apps.join("grok-build/current");
+        let grok_exe = grok_dir.join("Cursor.exe");
+        let grok_bin = grok_dir.join("resources/app/bin");
+        fs::create_dir_all(&grok_bin).unwrap();
+        fs::write(&grok_exe, b"stub").unwrap();
+        fs::write(grok_bin.join("grok-build.cmd"), b"@echo off\n").unwrap();
+        fs::write(grok_dir.join("manifest.json"), r#"{"version":"3.40.1"}"#).unwrap();
+        assert_eq!(
+            detect_windows_desktop_with_scoop(&[], &[], std::slice::from_ref(&scoop_apps)),
+            Some((grok_exe.clone(), Some("3.40.1".into())))
+        );
+
+        // product.json 有版本时优先采用
+        fs::write(
+            grok_dir.join("resources/app/product.json"),
+            r#"{"nameShort":"Cursor","version":"3.40.2"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            detect_windows_desktop_with_scoop(&[], &[], &[scoop_apps]),
+            Some((grok_exe, Some("3.40.2".into())))
+        );
     }
 
     #[test]

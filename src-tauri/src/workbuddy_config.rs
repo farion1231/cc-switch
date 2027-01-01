@@ -696,7 +696,27 @@ pub(crate) fn find_windows_exe(edition: WorkBuddyEdition) -> Option<PathBuf> {
             }
         }
     }
-    None
+    find_windows_scoop_exe_in(edition, &crate::desktop_app::windows_scoop_apps_dirs())
+}
+
+#[cfg(any(windows, test))]
+fn find_windows_scoop_exe_in(
+    edition: WorkBuddyEdition,
+    scoop_apps_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    crate::desktop_app::find_windows_scoop_app_in(
+        scoop_apps_dirs,
+        edition.windows_exe_names(),
+        |_| true,
+    )
+    .or_else(|| {
+        crate::desktop_app::find_windows_scoop_app_in(
+            scoop_apps_dirs,
+            edition.windows_process_names(),
+            |_| true,
+        )
+    })
+    .map(|(exe, _)| exe)
 }
 
 fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
@@ -1607,5 +1627,44 @@ mod tests {
         );
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn scoop_windows_detection_isolates_workbuddy_cn_and_global_editions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scoop_apps = tmp.path().join("scoop/apps");
+
+        let cn_dir = scoop_apps.join("workbuddy/current");
+        let cn_exe = cn_dir.join("WorkBuddy.exe");
+        fs::create_dir_all(&cn_dir).unwrap();
+        fs::write(&cn_exe, b"mz").unwrap();
+
+        assert_eq!(
+            find_windows_scoop_exe_in(WorkBuddyEdition::Cn, std::slice::from_ref(&scoop_apps)),
+            Some(cn_exe.clone())
+        );
+        assert_eq!(
+            find_windows_scoop_exe_in(WorkBuddyEdition::Global, std::slice::from_ref(&scoop_apps)),
+            None
+        );
+
+        let global_dir = scoop_apps.join("workbuddy-ai/current");
+        let global_exe = global_dir.join("versions/5.13.0/WorkBuddyAI-app.exe");
+        fs::create_dir_all(global_exe.parent().unwrap()).unwrap();
+        fs::write(&global_exe, b"mz").unwrap();
+        fs::write(
+            global_dir.join("manifest.json"),
+            r#"{"version":"5.13.0","shortcuts":[["versions\\5.13.0\\WorkBuddyAI-app.exe","WorkBuddy AI"]]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            find_windows_scoop_exe_in(WorkBuddyEdition::Cn, std::slice::from_ref(&scoop_apps)),
+            Some(cn_exe)
+        );
+        assert_eq!(
+            find_windows_scoop_exe_in(WorkBuddyEdition::Global, &[scoop_apps]),
+            Some(global_exe)
+        );
     }
 }

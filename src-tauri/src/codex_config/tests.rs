@@ -4813,3 +4813,42 @@ fn remote_model_catalog_skips_json_catalog_plan() {
     .expect("plan");
     assert!(plan.catalog.is_none());
 }
+
+#[test]
+fn scoop_codex_desktop_cli_candidates_skip_standalone_cli_and_find_bundled_sidecar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scoop_apps = tmp.path().join("scoop/apps");
+
+    // 独立 Scoop Codex CLI（无桌面端 resources 标记）不作为桌面附带 CLI
+    let cli_dir = scoop_apps.join("codex/current");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    std::fs::write(cli_dir.join("Codex.exe"), b"").unwrap();
+    assert!(
+        collect_windows_scoop_codex_cli_candidates(std::slice::from_ref(&scoop_apps)).is_empty()
+    );
+
+    let desktop_dir = scoop_apps.join("codex-desktop/current");
+    let sidecar = desktop_dir.join("resources/codex.exe");
+    std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    std::fs::write(desktop_dir.join("Codex.exe"), b"").unwrap();
+    std::fs::write(desktop_dir.join("resources/app.asar"), b"").unwrap();
+    std::fs::write(&sidecar, b"").unwrap();
+
+    assert_eq!(
+        collect_windows_scoop_codex_cli_candidates(&[scoop_apps]),
+        vec![sidecar]
+    );
+
+    // 新版 Scoop `chatgpt` 包（ChatGPT.exe + resources/owl-app.ini + resources/codex.exe）
+    let chatgpt_apps = tmp.path().join("scoop2/apps");
+    let chatgpt_dir = chatgpt_apps.join("chatgpt/current");
+    let chatgpt_sidecar = chatgpt_dir.join("resources/codex.exe");
+    std::fs::create_dir_all(chatgpt_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(chatgpt_dir.join("ChatGPT.exe"), b"").unwrap();
+    std::fs::write(chatgpt_dir.join("resources/owl-app.ini"), b"").unwrap();
+    std::fs::write(&chatgpt_sidecar, b"").unwrap();
+    assert_eq!(
+        collect_windows_scoop_codex_cli_candidates(&[chatgpt_apps]),
+        vec![chatgpt_sidecar]
+    );
+}

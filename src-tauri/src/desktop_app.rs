@@ -221,12 +221,35 @@ fn detect_windows_exes(
 }
 
 /// 先按卸载注册表找 `exe_names` 里满足 `is_valid_exe` 的任意主程序，再看默认安装位置。
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn detect_windows_exes_matching<F>(
     product_name: &str,
     exe_names: &[&str],
     entries: &[UninstallEntry],
     default_exes: &[PathBuf],
+    is_valid_exe: F,
+) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
+    detect_windows_exes_with_scoop(
+        product_name,
+        exe_names,
+        entries,
+        default_exes,
+        &[],
+        is_valid_exe,
+    )
+}
+
+/// 先按卸载注册表找 `exe_names` 里满足 `is_valid_exe` 的任意主程序，再看默认安装位置与 Scoop 目录。
+#[cfg(any(windows, test))]
+fn detect_windows_exes_with_scoop<F>(
+    product_name: &str,
+    exe_names: &[&str],
+    entries: &[UninstallEntry],
+    default_exes: &[PathBuf],
+    scoop_apps_dirs: &[PathBuf],
     is_valid_exe: F,
 ) -> Option<DetectedApp>
 where
@@ -290,8 +313,11 @@ where
             pathless_version = version;
         }
     }
-    let exe = default_exes.iter().find(|exe| is_app(exe))?;
-    Some((exe.clone(), pathless_version))
+    if let Some(exe) = default_exes.iter().find(|exe| is_app(exe)) {
+        return Some((exe.clone(), pathless_version));
+    }
+    let (exe, scoop_version) = find_windows_scoop_app_in(scoop_apps_dirs, exe_names, is_app)?;
+    Some((exe, scoop_version.or(pathless_version)))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -354,13 +380,564 @@ where
             }
         }
     }
-    detect_windows_exes_matching(
+    detect_windows_exes_with_scoop(
         product_name,
         exe_names,
         &read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)),
         &default_exes,
+        &windows_scoop_apps_dirs(),
         is_valid_exe,
     )
+}
+
+/// 限制 Scoop `manifest.json` / `config.json` 读取大小，避免损坏文件造成大内存分配。
+#[cfg(any(windows, test))]
+const MAX_SCOOP_JSON_BYTES: u64 = 256 * 1024;
+
+#[cfg(any(windows, test))]
+fn read_bounded_scoop_file(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_SCOOP_JSON_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_SCOOP_JSON_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_SCOOP_JSON_BYTES as usize {
+        return None;
+    }
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        bytes.drain(..3);
+    }
+    Some(bytes)
+}
+
+/// 新版 Scoop 把清单写为 `scoop-manifest.json`（旧版为 `manifest.json`）。
+#[cfg(any(windows, test))]
+const SCOOP_MANIFEST_FILENAMES: &[&str] = &["scoop-manifest.json", "manifest.json"];
+
+#[cfg(any(windows, test))]
+fn read_scoop_manifest_bytes(current_dir: &Path) -> Option<Vec<u8>> {
+    SCOOP_MANIFEST_FILENAMES
+        .iter()
+        .find_map(|name| read_bounded_scoop_file(&current_dir.join(name)))
+}
+
+#[cfg(any(windows, test))]
+fn read_scoop_manifest_version(current_dir: &Path) -> Option<String> {
+    let bytes = read_scoop_manifest_bytes(current_dir)?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    json.get("version")
+        .and_then(serde_json::Value::as_str)
+        .and_then(sanitize_version)
+}
+
+/// 把 Scoop 清单里的相对路径安全拼到 `base` 下；拒绝绝对路径、盘符和 `..` 越界。
+#[cfg(any(windows, test))]
+fn safe_relative_join(base: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = unquote(raw);
+    if trimmed.is_empty() || trimmed.starts_with(['\\', '/']) {
+        return None;
+    }
+    let mut joined = base.to_path_buf();
+    let mut segments = 0usize;
+    for part in trimmed.split(['\\', '/']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || (segments == 0 && part.contains(':')) {
+            return None;
+        }
+        joined.push(part);
+        segments += 1;
+    }
+    (segments > 0).then_some(joined)
+}
+
+#[cfg(any(windows, test))]
+fn collect_scoop_shortcuts(value: Option<&serde_json::Value>, out: &mut Vec<String>) {
+    let Some(entries) = value.and_then(serde_json::Value::as_array) else {
+        return;
+    };
+    for entry in entries {
+        if let Some(target) = entry
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(serde_json::Value::as_str)
+        {
+            out.push(target.to_string());
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn collect_scoop_bins(value: Option<&serde_json::Value>, out: &mut Vec<String>) {
+    let Some(value) = value else {
+        return;
+    };
+    match value {
+        serde_json::Value::String(target) => out.push(target.clone()),
+        serde_json::Value::Array(entries) => {
+            for entry in entries {
+                match entry {
+                    serde_json::Value::String(target) => out.push(target.clone()),
+                    serde_json::Value::Array(arr) => {
+                        if let Some(target) = arr.first().and_then(serde_json::Value::as_str) {
+                            out.push(target.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(any(windows, test))]
+fn scoop_manifest_relative_targets(json: &serde_json::Value) -> Vec<String> {
+    let mut targets = Vec::new();
+    // 优先认 GUI 的 shortcuts，再兜底 bin
+    collect_scoop_shortcuts(json.get("shortcuts"), &mut targets);
+    if let Some(arch) = json
+        .get("architecture")
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut keys: Vec<&str> = arch.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        for key in &keys {
+            collect_scoop_shortcuts(
+                arch.get(*key).and_then(|obj| obj.get("shortcuts")),
+                &mut targets,
+            );
+        }
+        collect_scoop_bins(json.get("bin"), &mut targets);
+        for key in &keys {
+            collect_scoop_bins(arch.get(*key).and_then(|obj| obj.get("bin")), &mut targets);
+        }
+    } else {
+        collect_scoop_bins(json.get("bin"), &mut targets);
+    }
+    targets
+}
+
+#[cfg(any(windows, test))]
+fn parse_app_version_key(dir_name: &str) -> Vec<u64> {
+    dir_name
+        .get(4..)
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn find_scoop_exe_in_current<F>(
+    current_dir: &Path,
+    exe_names: &[&str],
+    lowered_exes: &[String],
+    is_valid_exe: &F,
+) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
+    for exe_name in exe_names {
+        let candidate = current_dir.join(exe_name);
+        if candidate.is_file() && is_valid_exe(&candidate) {
+            return Some((candidate, read_scoop_manifest_version(current_dir)));
+        }
+    }
+
+    if current_dir.join("Update.exe").is_file() {
+        if let Ok(entries) = std::fs::read_dir(current_dir) {
+            let mut app_dirs: Vec<(Vec<u64>, String, PathBuf)> = entries
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    if !path.is_dir() {
+                        return None;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if !name.starts_with("app-") {
+                        return None;
+                    }
+                    Some((parse_app_version_key(&name), name, path))
+                })
+                .collect();
+            app_dirs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            for (_, _, app_dir) in app_dirs {
+                for exe_name in exe_names {
+                    let candidate = app_dir.join(exe_name);
+                    if candidate.is_file() && is_valid_exe(&candidate) {
+                        return Some((candidate, read_scoop_manifest_version(current_dir)));
+                    }
+                }
+            }
+        }
+    }
+
+    let bytes = read_scoop_manifest_bytes(current_dir)?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let lower = text.to_ascii_lowercase();
+    if !lowered_exes.iter().any(|exe| lower.contains(exe)) {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let version = json
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .and_then(sanitize_version);
+    for raw_target in scoop_manifest_relative_targets(&json) {
+        let (_, file_name) = split_windows_path(&raw_target);
+        if !exe_names
+            .iter()
+            .any(|expected| file_name.eq_ignore_ascii_case(expected))
+        {
+            continue;
+        }
+        let Some(candidate) = safe_relative_join(current_dir, &raw_target) else {
+            continue;
+        };
+        if candidate.is_file() && is_valid_exe(&candidate) {
+            return Some((candidate, version));
+        }
+    }
+    None
+}
+
+/// 从指定的 Scoop `<root>\apps` 目录列表里查找便携版桌面应用及其 `manifest.json` 版本号。
+///
+/// 所有候选都必须通过 `is_valid_exe`，以排除同名 CLI（如 `claude.exe`、`codex.exe`、`opencode.exe`）
+/// 或普通 IDE。
+#[cfg(any(windows, test))]
+pub(crate) fn find_windows_scoop_app_in<F>(
+    scoop_apps_dirs: &[PathBuf],
+    exe_names: &[&str],
+    is_valid_exe: F,
+) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
+    if exe_names.is_empty() {
+        return None;
+    }
+    let lowered_exes: Vec<String> = exe_names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+
+    for apps_dir in scoop_apps_dirs {
+        let Ok(entries) = std::fs::read_dir(apps_dir) else {
+            continue;
+        };
+        let mut pkg_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        pkg_dirs.sort_by_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default()
+        });
+        for pkg_dir in pkg_dirs {
+            let current = pkg_dir.join("current");
+            if !current.is_dir() {
+                continue;
+            }
+            if let Some(found) =
+                find_scoop_exe_in_current(&current, exe_names, &lowered_exes, &is_valid_exe)
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// 在本机 Scoop（用户 / 全局 / 自定义根）的 `apps` 目录中查找满足 `is_valid_exe` 的桌面应用。
+#[cfg(windows)]
+pub(crate) fn find_windows_scoop_app<F>(exe_names: &[&str], is_valid_exe: F) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
+    find_windows_scoop_app_in(&windows_scoop_apps_dirs(), exe_names, is_valid_exe)
+}
+
+/// 区分 Claude Desktop（Electron / Squirrel 桌面应用）与同名的 Claude Code CLI（单文件 `claude.exe`）。
+#[cfg(any(windows, test))]
+pub(crate) fn is_claude_desktop_exe(exe: &Path) -> bool {
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    if parent.join("resources").join("app.asar").is_file() {
+        return true;
+    }
+    if parent.join("Update.exe").is_file() {
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            return entries.flatten().any(|entry| {
+                let path = entry.path();
+                path.is_dir()
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.to_ascii_lowercase().starts_with("app-"))
+                    && (path.join("resources").join("app.asar").is_file()
+                        || path.join("Claude.exe").is_file())
+            });
+        }
+    }
+    false
+}
+
+/// 读取 Scoop `config.json` 里的 `root_path` / `global_path`（大小写不敏感）。
+#[cfg(any(windows, test))]
+fn read_scoop_config_roots(config_path: &Path) -> Vec<PathBuf> {
+    let Some(bytes) = read_bounded_scoop_file(config_path) else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(&bytes) else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    for target_key in ["root_path", "global_path"] {
+        for (key, value) in &map {
+            if key.eq_ignore_ascii_case(target_key) {
+                if let Some(raw) = value.as_str() {
+                    let trimmed = unquote(raw);
+                    if !trimmed.is_empty() {
+                        roots.push(PathBuf::from(trimmed));
+                    }
+                }
+            }
+        }
+    }
+    roots
+}
+
+/// 从 `PATH` 里的 Scoop `shims` 目录反推出对应的 `<scoop_root>`，兼容仅将自定义 Scoop
+/// 目录加入 `PATH`、未设 `SCOOP` 环境变量或 `config.json` 的安装方式。
+#[cfg(any(windows, test))]
+fn scoop_root_from_shims_dir(dir: &Path) -> Option<PathBuf> {
+    if !dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("shims"))
+    {
+        return None;
+    }
+    let root = dir.parent()?;
+    if !root.join("apps").is_dir() {
+        return None;
+    }
+    let root_is_scoop = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("scoop"));
+    let has_scoop_launcher = dir.join("scoop.cmd").is_file() || dir.join("scoop.ps1").is_file();
+    (root_is_scoop || has_scoop_launcher).then(|| root.to_path_buf())
+}
+
+#[cfg(windows)]
+fn expand_windows_env_vars(
+    raw: &str,
+    user_env: Option<&winreg::RegKey>,
+    machine_env: Option<&winreg::RegKey>,
+) -> String {
+    fn expand_inner(
+        raw: &str,
+        user_env: Option<&winreg::RegKey>,
+        machine_env: Option<&winreg::RegKey>,
+        expanding: &mut Vec<String>,
+    ) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut rest = raw;
+        while let Some(open) = rest.find('%') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('%') else {
+                out.push('%');
+                out.push_str(after);
+                rest = "";
+                break;
+            };
+            let name = &after[..close];
+            let is_ident =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let value = if is_ident {
+                std::env::var(name).ok().or_else(|| {
+                    if expanding.len() >= 32
+                        || expanding.iter().any(|var| var.eq_ignore_ascii_case(name))
+                    {
+                        return None;
+                    }
+                    let reg_val = user_env
+                        .and_then(|key| key.get_value::<String, _>(name).ok())
+                        .or_else(|| {
+                            machine_env.and_then(|key| key.get_value::<String, _>(name).ok())
+                        })?;
+                    expanding.push(name.to_owned());
+                    let expanded = expand_inner(&reg_val, user_env, machine_env, expanding);
+                    expanding.pop();
+                    Some(expanded)
+                })
+            } else {
+                None
+            };
+            match value {
+                Some(val) => out.push_str(&val),
+                None => {
+                    out.push('%');
+                    out.push_str(name);
+                    out.push('%');
+                }
+            }
+            rest = &after[close + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+    expand_inner(raw, user_env, machine_env, &mut Vec::new())
+}
+
+/// 收集 Windows 本机所有存在的 Scoop `<root>\apps` 目录（去重保序）：
+/// 1. `SCOOP` / `SCOOP_GLOBAL`（进程环境变量优先，缺失时查用户与系统注册表）
+/// 2. Scoop `config.json`（`root_path` / `global_path`）
+/// 3. 进程与注册表 `PATH` 中可确认的 Scoop `shims` 父目录
+/// 4. 默认用户根 `<home>\scoop` 与默认全局根 `%ProgramData%\scoop`
+#[cfg(windows)]
+pub(crate) fn windows_scoop_apps_dirs() -> Vec<PathBuf> {
+    use std::collections::HashSet;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let mut apps_dirs = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_root = |root: PathBuf| {
+        if !root.is_absolute() {
+            return;
+        }
+        let apps = root.join("apps");
+        if !apps.is_dir() {
+            return;
+        }
+        let key = apps
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        if seen.insert(key) {
+            apps_dirs.push(apps);
+        }
+    };
+
+    if let Some(test_home) = crate::config::test_home_override() {
+        for root in
+            read_scoop_config_roots(&test_home.join(".config").join("scoop").join("config.json"))
+        {
+            push_root(root);
+        }
+        push_root(test_home.join("scoop"));
+        return apps_dirs;
+    }
+
+    let user_env = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Environment")
+        .ok();
+    let machine_env = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")
+        .ok();
+    let env_var = |name: &str| -> Option<String> {
+        if let Some(val) = std::env::var(name).ok().filter(|v| !v.trim().is_empty()) {
+            return Some(val);
+        }
+        user_env
+            .as_ref()
+            .and_then(|key| key.get_value::<String, _>(name).ok())
+            .or_else(|| {
+                machine_env
+                    .as_ref()
+                    .and_then(|key| key.get_value::<String, _>(name).ok())
+            })
+            .map(|raw| expand_windows_env_vars(&raw, user_env.as_ref(), machine_env.as_ref()))
+            .filter(|v| !v.trim().is_empty())
+    };
+
+    for name in ["SCOOP", "SCOOP_GLOBAL"] {
+        if let Some(raw) = env_var(name) {
+            let trimmed = unquote(&raw);
+            if !trimmed.is_empty() {
+                push_root(PathBuf::from(trimmed));
+            }
+        }
+    }
+
+    let home = crate::config::get_home_dir();
+    if let Some(xdg) = env_var("XDG_CONFIG_HOME") {
+        let xdg_path = PathBuf::from(unquote(&xdg));
+        if xdg_path.is_absolute() {
+            for root in read_scoop_config_roots(&xdg_path.join("scoop").join("config.json")) {
+                let expanded = expand_windows_env_vars(
+                    &root.to_string_lossy(),
+                    user_env.as_ref(),
+                    machine_env.as_ref(),
+                );
+                push_root(PathBuf::from(expanded));
+            }
+        }
+    }
+    if !home.as_os_str().is_empty() {
+        for root in read_scoop_config_roots(&home.join(".config").join("scoop").join("config.json"))
+        {
+            let expanded = expand_windows_env_vars(
+                &root.to_string_lossy(),
+                user_env.as_ref(),
+                machine_env.as_ref(),
+            );
+            push_root(PathBuf::from(expanded));
+        }
+    }
+
+    let mut path_sources = Vec::new();
+    if let Some(proc_path) = std::env::var_os("PATH") {
+        path_sources.push(proc_path);
+    }
+    for env_key in [user_env.as_ref(), machine_env.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if let Ok(raw) = env_key.get_value::<String, _>("Path") {
+            let expanded = expand_windows_env_vars(&raw, user_env.as_ref(), machine_env.as_ref());
+            if !expanded.trim().is_empty() {
+                path_sources.push(std::ffi::OsString::from(expanded));
+            }
+        }
+    }
+    for path_var in path_sources {
+        for dir in std::env::split_paths(&path_var) {
+            if let Some(root) = scoop_root_from_shims_dir(&dir) {
+                push_root(root);
+            }
+        }
+    }
+
+    if !home.as_os_str().is_empty() {
+        push_root(home.join("scoop"));
+    }
+
+    let program_data = env_var("ProgramData")
+        .map(|raw| PathBuf::from(unquote(&raw)))
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    push_root(program_data.join("scoop"));
+
+    apps_dirs
 }
 
 /// 桌面应用 `product_name` 的安装位置和版本。`windows_dir` 是 Windows 默认安装目录名。
@@ -855,5 +1432,206 @@ mod tests {
             Some((app, Some("0.3.0-rc.2".into())))
         );
         assert_eq!(info_plist_version("bplist00..."), None);
+    }
+
+    #[test]
+    fn windows_scoop_detection_finds_portable_desktop_apps_and_reads_manifest_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps = tmp.path().join("scoop/apps");
+
+        // 同名 Antigravity IDE（VS Code 系）应被忽略
+        let ide_dir = apps.join("antigravity-ide/current");
+        std::fs::create_dir_all(ide_dir.join("resources/app")).unwrap();
+        std::fs::write(ide_dir.join("Antigravity.exe"), b"mz").unwrap();
+        std::fs::write(ide_dir.join("resources/app/product.json"), "{}").unwrap();
+        std::fs::write(ide_dir.join("manifest.json"), r#"{"version":"1.0.0"}"#).unwrap();
+
+        // 真正的 Antigravity Desktop（新版 Scoop 的 scoop-manifest.json，带 UTF-8 BOM）
+        let agy_dir = apps.join("antigravity/current");
+        std::fs::create_dir_all(agy_dir.join("resources")).unwrap();
+        let agy_exe = agy_dir.join("Antigravity.exe");
+        std::fs::write(&agy_exe, b"mz").unwrap();
+        std::fs::write(
+            agy_dir.join("scoop-manifest.json"),
+            b"\xef\xbb\xbf{\"version\":\"v2.35.1\"}",
+        )
+        .unwrap();
+
+        assert_eq!(
+            detect_windows_exes_with_scoop(
+                "Antigravity",
+                &["Antigravity.exe"],
+                &[],
+                &[],
+                std::slice::from_ref(&apps),
+                |_| true,
+            ),
+            Some((agy_exe.clone(), Some("2.35.1".into())))
+        );
+
+        // 残留注册表项不应覆盖 Scoop 清单里的版本，且默认安装位置优先于 Scoop
+        let default_exe = tmp.path().join("Programs/antigravity/Antigravity.exe");
+        std::fs::create_dir_all(default_exe.parent().unwrap()).unwrap();
+        std::fs::write(&default_exe, b"mz").unwrap();
+        let stale = entry(
+            "Antigravity 2.0.0",
+            Some("2.0.0"),
+            Some(format!(
+                "\"{}\",0",
+                tmp.path().join("gone/Antigravity.exe").display()
+            )),
+        );
+        assert_eq!(
+            detect_windows_exes_with_scoop(
+                "Antigravity",
+                &["Antigravity.exe"],
+                std::slice::from_ref(&stale),
+                &[],
+                std::slice::from_ref(&apps),
+                |_| true,
+            ),
+            Some((agy_exe, Some("2.35.1".into())))
+        );
+        assert_eq!(
+            detect_windows_exes_with_scoop(
+                "Antigravity",
+                &["Antigravity.exe"],
+                &[stale],
+                std::slice::from_ref(&default_exe),
+                std::slice::from_ref(&apps),
+                |_| true,
+            ),
+            Some((default_exe, None))
+        );
+    }
+
+    #[test]
+    fn windows_scoop_detection_supports_nested_shortcuts_squirrel_and_rejects_cli_or_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps = tmp.path().join("scoop/apps");
+
+        // Claude Code CLI（独立 claude.exe，无 resources/app.asar / Update.exe）必须被拒绝
+        let cli_dir = apps.join("claude-code/current");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+        std::fs::write(cli_dir.join("Claude.exe"), b"mz").unwrap();
+        std::fs::write(cli_dir.join("manifest.json"), r#"{"version":"2.1.0"}"#).unwrap();
+
+        assert_eq!(
+            find_windows_scoop_app_in(
+                std::slice::from_ref(&apps),
+                &["Claude.exe"],
+                is_claude_desktop_exe,
+            ),
+            None
+        );
+
+        // manifest.json 里带越界路径的恶意项必须被拒绝
+        let outside = tmp.path().join("evil");
+        std::fs::create_dir_all(outside.join("resources")).unwrap();
+        std::fs::write(outside.join("Claude.exe"), b"mz").unwrap();
+        std::fs::write(outside.join("resources/app.asar"), b"asar").unwrap();
+        let traversal_dir = apps.join("a-traversal/current");
+        std::fs::create_dir_all(&traversal_dir).unwrap();
+        std::fs::write(
+            traversal_dir.join("manifest.json"),
+            r#"{"version":"9.9.9","shortcuts":[["..\\..\\..\\evil\\Claude.exe","Claude"]]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            find_windows_scoop_app_in(
+                std::slice::from_ref(&apps),
+                &["Claude.exe"],
+                is_claude_desktop_exe,
+            ),
+            None
+        );
+
+        // 未拍平子目录（architecture.64bit.shortcuts -> lib\net45\Claude.exe）应命中
+        let nested_dir = apps.join("claude-desktop/current");
+        let nested_exe = nested_dir.join("lib/net45/Claude.exe");
+        std::fs::create_dir_all(nested_dir.join("lib/net45/resources")).unwrap();
+        std::fs::write(&nested_exe, b"mz").unwrap();
+        std::fs::write(nested_dir.join("lib/net45/resources/app.asar"), b"asar").unwrap();
+        std::fs::write(
+            nested_dir.join("manifest.json"),
+            r#"{"version":"0.14.2","architecture":{"64bit":{"shortcuts":[["lib\\net45\\Claude.exe","Claude"]]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            find_windows_scoop_app_in(
+                std::slice::from_ref(&apps),
+                &["Claude.exe"],
+                is_claude_desktop_exe,
+            ),
+            Some((nested_exe, Some("0.14.2".into())))
+        );
+
+        // Squirrel 布局（Update.exe + app-*，选版本号最高的 app-0.15.0）
+        let squirrel_apps = tmp.path().join("scoop2/apps");
+        let sq_dir = squirrel_apps.join("claude/current");
+        std::fs::create_dir_all(sq_dir.join("app-0.9.0/resources")).unwrap();
+        std::fs::create_dir_all(sq_dir.join("app-0.15.0/resources")).unwrap();
+        std::fs::write(sq_dir.join("Update.exe"), b"mz").unwrap();
+        std::fs::write(sq_dir.join("app-0.9.0/Claude.exe"), b"mz").unwrap();
+        std::fs::write(sq_dir.join("app-0.9.0/resources/app.asar"), b"asar").unwrap();
+        let newest_sq_exe = sq_dir.join("app-0.15.0/Claude.exe");
+        std::fs::write(&newest_sq_exe, b"mz").unwrap();
+        std::fs::write(sq_dir.join("app-0.15.0/resources/app.asar"), b"asar").unwrap();
+        std::fs::write(sq_dir.join("manifest.json"), r#"{"version":"0.15.0"}"#).unwrap();
+        assert_eq!(
+            find_windows_scoop_app_in(&[squirrel_apps], &["Claude.exe"], is_claude_desktop_exe,),
+            Some((newest_sq_exe, Some("0.15.0".into())))
+        );
+    }
+
+    #[test]
+    fn scoop_config_and_shims_root_resolution_handles_bom_and_ignores_non_scoop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config_path = tmp.path().join("config.json");
+        std::fs::write(
+            &config_path,
+            b"\xef\xbb\xbf{\"ROOT_PATH\":\"D:\\\\Scoop\",\"global_path\":\"E:\\\\ScoopGlobal\"}",
+        )
+        .unwrap();
+        assert_eq!(
+            read_scoop_config_roots(&config_path),
+            vec![PathBuf::from(r"D:\Scoop"), PathBuf::from(r"E:\ScoopGlobal")]
+        );
+
+        let custom_scoop = tmp.path().join("my-tools");
+        let custom_shims = custom_scoop.join("shims");
+        std::fs::create_dir_all(custom_scoop.join("apps")).unwrap();
+        std::fs::create_dir_all(&custom_shims).unwrap();
+        // 没有 scoop.cmd / scoop.ps1 且父目录不叫 scoop 时不误认
+        assert_eq!(scoop_root_from_shims_dir(&custom_shims), None);
+
+        std::fs::write(custom_shims.join("scoop.cmd"), "").unwrap();
+        assert_eq!(scoop_root_from_shims_dir(&custom_shims), Some(custom_scoop));
+
+        let mise_shims = tmp.path().join("mise/shims");
+        std::fs::create_dir_all(&mise_shims).unwrap();
+        assert_eq!(scoop_root_from_shims_dir(&mise_shims), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[serial_test::serial]
+    fn windows_scoop_apps_dirs_respects_test_home_isolation_and_config_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let custom_root = tmp.path().join("custom-scoop");
+        std::fs::create_dir_all(custom_root.join("apps")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("scoop/apps")).unwrap();
+        std::fs::create_dir_all(tmp.path().join(".config/scoop")).unwrap();
+        std::fs::write(
+            tmp.path().join(".config/scoop/config.json"),
+            serde_json::json!({ "root_path": custom_root.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
+
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", tmp.path());
+        assert_eq!(
+            windows_scoop_apps_dirs(),
+            vec![custom_root.join("apps"), tmp.path().join("scoop/apps")]
+        );
     }
 }

@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
 #[cfg(any(windows, test))]
 pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
@@ -2443,5 +2443,39 @@ mod tests {
         std::fs::create_dir_all(&winget_dir).unwrap();
         std::fs::write(&winget_exe, b"").unwrap();
         assert!(!is_windows_opencode_desktop_exe(&winget_exe));
+    }
+
+    #[test]
+    fn scoop_windows_detection_finds_opencode_desktop_and_rejects_scoop_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let scoop_apps = temp.path().join("scoop/apps");
+
+        // Scoop 安装的 OpenCode CLI（无桌面标记）必须被排除
+        let cli_dir = scoop_apps.join("opencode/current");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+        std::fs::write(cli_dir.join("OpenCode.exe"), b"").unwrap();
+        std::fs::write(cli_dir.join("manifest.json"), r#"{"version":"2.6.0"}"#).unwrap();
+        assert_eq!(
+            crate::desktop_app::find_windows_scoop_app_in(
+                std::slice::from_ref(&scoop_apps),
+                WINDOWS_DESKTOP_EXES,
+                is_windows_opencode_desktop_exe,
+            ),
+            None
+        );
+
+        let desktop_dir = scoop_apps.join("opencode-desktop/current");
+        let desktop_exe = desktop_dir.join("opencode-desktop.exe");
+        std::fs::create_dir_all(&desktop_dir).unwrap();
+        std::fs::write(&desktop_exe, b"").unwrap();
+        std::fs::write(desktop_dir.join("manifest.json"), r#"{"version":"2.7.0"}"#).unwrap();
+        assert_eq!(
+            crate::desktop_app::find_windows_scoop_app_in(
+                &[scoop_apps],
+                WINDOWS_DESKTOP_EXES,
+                is_windows_opencode_desktop_exe,
+            ),
+            Some((desktop_exe, Some("2.7.0".into())))
+        );
     }
 }

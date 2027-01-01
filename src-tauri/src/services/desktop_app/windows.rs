@@ -11,8 +11,9 @@ use super::process::{
 };
 use crate::app_config::AppType;
 use crate::desktop_app::{
-    is_display_name_of, read_windows_uninstall_entries, windows_exe_candidates_from_uninstall,
-    windows_package_roots,
+    find_windows_scoop_app, find_windows_scoop_app_in, is_claude_desktop_exe, is_display_name_of,
+    read_windows_uninstall_entries, windows_exe_candidates_from_uninstall, windows_package_roots,
+    windows_scoop_apps_dirs,
 };
 use crate::sync_utils::MutexExt;
 
@@ -142,7 +143,7 @@ pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
         return true;
     }
     match app {
-        AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
+        AppType::Codex => is_codex_desktop_executable(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
         AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
         AppType::GrokBuild => true,
@@ -237,12 +238,17 @@ pub(super) fn launch(target: &Target, label: &str) -> Result<(), String> {
 }
 
 fn find_codex_executable(home: &Path) -> Option<PathBuf> {
-    find_codex_executable_in_roots(&local_app_data(home), &program_files_roots())
+    find_codex_executable_in_roots(
+        &local_app_data(home),
+        &program_files_roots(),
+        &windows_scoop_apps_dirs(),
+    )
 }
 
 fn find_codex_executable_in_roots(
     local_app_data: &Path,
     program_files_roots: &[PathBuf],
+    scoop_apps_dirs: &[PathBuf],
 ) -> Option<PathBuf> {
     [
         "OpenAI/Codex/Codex.exe",
@@ -258,6 +264,12 @@ fn find_codex_executable_in_roots(
         ]
     }))
     .find(|path| is_application_file(path) && has_codex_resources(path))
+    .or_else(|| {
+        find_windows_scoop_app_in(scoop_apps_dirs, &["ChatGPT.exe", "Codex.exe"], |path| {
+            is_application_file(path) && is_codex_desktop_executable(path)
+        })
+        .map(|(exe, _)| exe)
+    })
 }
 
 // A standalone codex.exe can be the CLI even in an otherwise plausible directory.
@@ -266,6 +278,20 @@ fn has_codex_resources(executable: &Path) -> bool {
     ["app.asar", "owl-app.ini", "owl-electron-app.json"]
         .iter()
         .any(|name| resources.join(name).is_file())
+}
+
+fn has_codex_owl_resources(executable: &Path) -> bool {
+    let resources = executable.with_file_name("resources");
+    ["owl-app.ini", "owl-electron-app.json"]
+        .iter()
+        .any(|name| resources.join(name).is_file())
+}
+
+fn is_codex_desktop_executable(executable: &Path) -> bool {
+    if has_image_name(executable, "ChatGPT.exe") {
+        return has_codex_owl_resources(executable);
+    }
+    has_image_name(executable, "Codex.exe") && has_codex_resources(executable)
 }
 
 fn find_claude_executable(home: &Path) -> Option<PathBuf> {
@@ -289,6 +315,12 @@ fn find_claude_executable(home: &Path) -> Option<PathBuf> {
             .map(|root| root.join("Claude/Claude.exe")),
     )
     .find(|path| is_application_file(path))
+    .or_else(|| {
+        find_windows_scoop_app(&["Claude.exe"], |path| {
+            is_application_file(path) && is_claude_desktop_exe(path)
+        })
+        .map(|(exe, _)| exe)
+    })
 }
 
 fn local_app_data(home: &Path) -> PathBuf {
@@ -1158,10 +1190,45 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");
         let gui = write_file(&local, "Programs/OpenAI/Codex/Codex.exe", "");
-        assert!(find_codex_executable_in_roots(&local, &[]).is_none());
+        assert!(find_codex_executable_in_roots(&local, &[], &[]).is_none());
 
         write_file(&local, "Programs/OpenAI/Codex/resources/app.asar", "");
-        assert_eq!(find_codex_executable_in_roots(&local, &[]), Some(gui));
+        assert_eq!(find_codex_executable_in_roots(&local, &[], &[]), Some(gui));
+    }
+
+    #[test]
+    fn finds_scoop_codex_desktop_while_rejecting_scoop_codex_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        let scoop_apps = tmp.path().join("scoop/apps");
+
+        // Scoop 安装的独立 Codex CLI（无 resources）不应被误判为桌面端
+        write_file(&scoop_apps, "codex/current/Codex.exe", "");
+        assert_eq!(
+            find_codex_executable_in_roots(&local, &[], std::slice::from_ref(&scoop_apps)),
+            None
+        );
+
+        let scoop_gui = write_file(&scoop_apps, "codex-desktop/current/Codex.exe", "");
+        write_file(&scoop_apps, "codex-desktop/current/resources/app.asar", "");
+        assert_eq!(
+            find_codex_executable_in_roots(&local, &[], std::slice::from_ref(&scoop_apps)),
+            Some(scoop_gui)
+        );
+
+        // 新版 Scoop `chatgpt` 包（MSIX 解压）同时含 ChatGPT.exe 主程序与 Codex.exe 垫片
+        let chatgpt_apps = tmp.path().join("scoop2/apps");
+        let chatgpt_gui = write_file(&chatgpt_apps, "chatgpt/current/ChatGPT.exe", "");
+        write_file(&chatgpt_apps, "chatgpt/current/Codex.exe", "");
+        write_file(&chatgpt_apps, "chatgpt/current/resources/owl-app.ini", "");
+        assert_eq!(
+            find_codex_executable_in_roots(&local, &[], &[chatgpt_apps]),
+            Some(chatgpt_gui.clone())
+        );
+        assert!(is_current(
+            &Target::application(chatgpt_gui),
+            &AppType::Codex
+        ));
     }
 
     #[test]
