@@ -57,6 +57,7 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
         zip_dir_recursive(
             &canonical_root,
             &canonical_root,
+            dest_path,
             &mut writer,
             options,
             &mut visited,
@@ -166,6 +167,7 @@ fn restore_skills_zip_with_ssot(
                 &mut out,
                 &mut total_bytes,
                 MAX_SYNC_ARTIFACT_BYTES,
+                &out_path,
                 &out_path,
             )?;
         }
@@ -393,6 +395,7 @@ impl ArchiveSize {
 fn zip_dir_recursive(
     root: &Path,
     current: &Path,
+    zip_path: &Path,
     writer: &mut zip::ZipWriter<fs::File>,
     options: SimpleFileOptions,
     visited: &mut HashSet<PathBuf>,
@@ -466,7 +469,7 @@ fn zip_dir_recursive(
                         format!("Failed to write ZIP directory entry: {e}"),
                     )
                 })?;
-            zip_dir_recursive(root, &real_path, writer, options, visited, size)?;
+            zip_dir_recursive(root, &real_path, zip_path, writer, options, visited, size)?;
         } else {
             size.add_entry()?;
             let file_options = regular_file_zip_options(&real_path, options)?;
@@ -484,6 +487,7 @@ fn zip_dir_recursive(
                 &mut size.bytes,
                 MAX_SYNC_ARTIFACT_BYTES,
                 &real_path,
+                zip_path,
             )?;
         }
     }
@@ -587,14 +591,15 @@ fn copy_entry_with_total_limit<R: Read, W: Write>(
     writer: &mut W,
     total_bytes: &mut u64,
     max_total_bytes: u64,
-    out_path: &Path,
+    read_path: &Path,
+    write_path: &Path,
 ) -> Result<u64, AppError> {
     let mut buffer = [0u8; 16 * 1024];
     let mut written = 0u64;
     loop {
         let n = reader
             .read(&mut buffer)
-            .map_err(|e| AppError::io(out_path, e))?;
+            .map_err(|e| AppError::io(read_path, e))?;
         if n == 0 {
             break;
         }
@@ -610,7 +615,7 @@ fn copy_entry_with_total_limit<R: Read, W: Write>(
 
         writer
             .write_all(&buffer[..n])
-            .map_err(|e| AppError::io(out_path, e))?;
+            .map_err(|e| AppError::io(write_path, e))?;
         *total_bytes += n as u64;
         written += n as u64;
     }
@@ -645,6 +650,7 @@ mod tests {
             zip_dir_recursive(
                 &root,
                 &root,
+                destination,
                 &mut writer,
                 options,
                 &mut visited,
@@ -781,6 +787,7 @@ mod tests {
             super::zip_dir_recursive(
                 &root,
                 &root,
+                Path::new("skills.zip"),
                 &mut zip::ZipWriter::new(tempfile::tempfile().unwrap()),
                 zip::write::SimpleFileOptions::default(),
                 &mut HashSet::new(),
@@ -804,6 +811,7 @@ mod tests {
             &mut total_bytes,
             8,
             Path::new("skills-extracted/file.bin"),
+            Path::new("skills-extracted/file.bin"),
         )
         .expect_err("stream larger than limit should be rejected");
         assert!(
@@ -815,6 +823,35 @@ mod tests {
             0,
             "should not write when the first chunk exceeds limit"
         );
+    }
+
+    #[test]
+    fn copy_entry_with_total_limit_names_the_side_that_failed() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("unreadable"))
+            }
+        }
+        impl std::io::Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        fn copy(reader: &mut impl std::io::Read, writer: &mut impl std::io::Write) -> String {
+            let (source, zip) = (Path::new("SKILL.md"), Path::new("skills.zip"));
+            copy_entry_with_total_limit(reader, writer, &mut 0, 8, source, zip)
+                .expect_err("one side is broken")
+                .to_string()
+        }
+
+        let read_error = copy(&mut Broken, &mut Vec::new());
+        assert!(read_error.contains("SKILL.md"), "{read_error}");
+        let write_error = copy(&mut Cursor::new(b"data"), &mut Broken);
+        assert!(write_error.contains("skills.zip"), "{write_error}");
     }
 
     #[derive(Default)]
