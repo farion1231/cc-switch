@@ -1681,6 +1681,7 @@
     "codebuddyDeleteHint": "이 세션은 WorkBuddy Code에서 관리하세요. 백그라운드 작업, 팀원, 파일 기록이 해당 대화 기록을 참조합니다",
     "zcodeDeleteHint": "세션 기록과 사용량 기록이 일치하도록 ZCode에서 이 세션을 삭제하세요.",
     "openclawDeleteHint": "데이터베이스와 보관 파일이 일치하도록 OpenClaw에서 이 세션을 삭제하세요.",
+    "grokBuildHostDeleteHint": "데이터베이스 및 하위 에이전트 기록의 일관성을 유지하려면 Grok Build에서 이 세션을 삭제하세요.",
     "groupMeta": "세션 {{count}}개 · {{time}}",
     "bucketToday": "오늘",
     "bucketYesterday": "어제",

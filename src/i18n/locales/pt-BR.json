@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "Gerencie esta sessão no WorkBuddy Code: trabalhos em segundo plano, colegas e histórico de arquivos se referem à transcrição dela",
     "zcodeDeleteHint": "Exclua esta sessão no ZCode para que seus registros de histórico e uso permaneçam consistentes",
     "openclawDeleteHint": "Exclua esta sessão no OpenClaw para que seu banco de dados e arquivos permaneçam consistentes",
+    "grokBuildHostDeleteHint": "Exclua esta sessão no Grok Build para que seu banco de dados e registros de subagentes permaneçam consistentes",
     "groupMeta": "{{count}} sessões · {{time}}",
     "bucketToday": "Hoje",
     "bucketYesterday": "Ontem",

@@ -1615,6 +1615,7 @@
     "codebuddyDeleteHint": "Bu oturumu WorkBuddy Code'da yönetin: arka plan işleri, ekip üyeleri ve dosya geçmişi bu kayda başvurur",
     "zcodeDeleteHint": "Geçmişin ve kullanım kayıtlarının tutarlı kalması için bu oturumu ZCode içinde silin",
     "openclawDeleteHint": "Veritabanının ve arşivlerin tutarlı kalması için bu oturumu OpenClaw içinde silin",
+    "grokBuildHostDeleteHint": "Veritabanının ve alt ajan kayıtlarının tutarlı kalması için bu oturumu Grok Build içinde silin",
     "groupMeta": "{{count}} oturumları · {{time}}",
     "bucketToday": "Bugün",
     "bucketYesterday": "Dün",

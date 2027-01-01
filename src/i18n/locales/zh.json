@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "请在 WorkBuddy Code 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
     "zcodeDeleteHint": "请在 ZCode 中删除此会话，以保持会话历史和用量记录一致",
     "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
+    "grokBuildHostDeleteHint": "请在 Grok Build 中删除此会话，以保持它的数据库和子代理记录一致",
     "groupMeta": "{{count}} 个会话 · {{time}}",
     "bucketToday": "今天",
     "bucketYesterday": "昨天",

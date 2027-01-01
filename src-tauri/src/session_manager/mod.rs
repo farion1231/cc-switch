@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-    openclaw, opencode, pi, qoder, stepcode, workbuddy, zcode,
+    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, grokbuild_host, hermes, kimi,
+    mcode, omp, openclaw, opencode, pi, qoder, stepcode, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,6 +190,10 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     if provider_id == "zcode" {
         return zcode::load_messages(source_path);
     }
+    // Grok Build 2.x 的会话源形如 `grokbuild-sqlite:<db>#<sessionId>`，读会话目录下的 session.sqlite
+    if provider_id == "grokbuild" && grokbuild_host::is_host_source(source_path) {
+        return grokbuild_host::load_messages(source_path);
+    }
 
     let path = Path::new(source_path);
     match provider_id {
@@ -308,6 +312,9 @@ fn delete_session_source(
         return Err(
             "Delete this session in OpenClaw so its database and archives stay consistent".into(),
         );
+    }
+    if provider_id == "grokbuild" && grokbuild_host::is_host_source(source_path) {
+        return grokbuild_host::delete_session(session_id, source_path);
     }
     // SQLite sessions bypass the file-based deletion path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {

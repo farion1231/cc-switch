@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in WorkBuddy Code: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
     "zcodeDeleteHint": "Löschen Sie diese Sitzung in ZCode, damit Verlauf und Nutzungsdaten konsistent bleiben",
     "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben",
+    "grokBuildHostDeleteHint": "Löschen Sie diese Sitzung in Grok Build, damit Datenbank und Subagent-Einträge konsistent bleiben",
     "groupMeta": "{{count}} Sitzungen · {{time}}",
     "bucketToday": "Heute",
     "bucketYesterday": "Gestern",
