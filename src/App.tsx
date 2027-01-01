@@ -1532,16 +1532,11 @@ function App() {
 
   const handleImportSuccess = async () => {
     try {
-      await queryClient.invalidateQueries({
-        queryKey: ["providers"],
-        refetchType: "all",
-      });
-      await queryClient.refetchQueries({
-        queryKey: ["providers"],
-        type: "all",
-      });
+      // SQL imports replace the whole database. This also marks inactive
+      // queries with infinite stale times for refresh on their next mount.
+      await queryClient.invalidateQueries();
     } catch (error) {
-      console.error("[App] Failed to refresh providers after import", error);
+      console.error("[App] Failed to refresh queries after import", error);
       await refetch();
     }
     try {

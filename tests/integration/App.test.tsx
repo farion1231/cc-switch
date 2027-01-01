@@ -176,13 +176,20 @@ vi.mock("@/components/settings/SettingsPage", async () => {
   const { useUnsavedChangesTracker } = await vi.importActual<
     typeof import("@/lib/unsavedChanges")
   >("@/lib/unsavedChanges");
-  const SettingsPage = ({ section }: { section: string }) => (
+  const SettingsPage = ({
+    section,
+    onImportSuccess,
+  }: {
+    section: string;
+    onImportSuccess: () => Promise<void>;
+  }) => (
     <div
       data-testid="settings-page"
       data-section={section}
       {...useUnsavedChangesTracker()}
     >
       <input aria-label="settings-draft-field" />
+      <button onClick={onImportSuccess}>import-completed</button>
     </div>
   );
   return { SettingsPage };
@@ -493,6 +500,24 @@ describe("App integration with MSW", () => {
       expect(invalidateSpy).toHaveBeenCalledWith(
         expect.objectContaining({ predicate: expect.any(Function) }),
       );
+    });
+  });
+
+  it("invalidates inactive skills queries after SQL import", async () => {
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+    await screen.findByTestId("provider-list");
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    const complete = await screen.findByText("import-completed");
+    const keys = [
+      ["skills", "installed"],
+      ["skills", "backups"],
+    ];
+    for (const key of keys) client.setQueryData(key, ["old"]);
+    fireEvent.click(complete);
+    await waitFor(() => {
+      for (const key of keys)
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     });
   });
 
