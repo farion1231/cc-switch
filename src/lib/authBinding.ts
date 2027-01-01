@@ -13,6 +13,7 @@ export const OFFICIAL_AUTH_TARGET_BY_APP: Partial<
   copilot: "github_copilot",
   workbuddy: "workbuddy_account",
   codebuddy: "codebuddy_oauth",
+  stepcode: "stepcode_oauth",
   kimi: "kimi_oauth",
   dsh: "dsh_account",
 };
@@ -21,10 +22,12 @@ const APP_ID_BY_AUTH_TARGET: Record<AuthCenterTarget, AppId> = {
   claude_official: "claude",
   codex_oauth: "codex",
   xai_oauth: "grokbuild",
+  grokbuild_desktop_account: "grokbuild",
   agy_oauth: "agy",
   github_copilot: "copilot",
   workbuddy_account: "workbuddy",
   codebuddy_oauth: "codebuddy",
+  stepcode_oauth: "stepcode",
   kimi_oauth: "kimi",
   dsh_account: "dsh",
   qoder_oauth: "qoder",
@@ -79,6 +82,10 @@ export function resolveManagedAccountId(
 
   if (authProvider === "github_copilot") {
     return meta?.githubAccountId ?? null;
+  }
+
+  if (authProvider === "grokbuild_desktop_account") {
+    return meta?.grokDesktopAccountId ?? null;
   }
 
   return null;

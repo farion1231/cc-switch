@@ -35,8 +35,10 @@ import {
 } from "./formBits";
 import {
   connectionOf,
+  ignoredAuthFieldsOf,
   jsonTextOf,
   parseJsonText,
+  recognizeEndpoint,
   recognizePaste,
   secretCountOf,
   specOf,
@@ -185,18 +187,24 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       : {};
 
   // JSON 页签里的改动要到切回表单才进草稿，这里按当前文字判断
-  const isSse = useMemo(() => {
+  const activeSpec = useMemo(() => {
     if (tab === "json") {
       const parsed = parseJsonText(jsonText, conn);
-      return parsed.ok && transportOf(parsed.spec) === "sse";
+      return parsed.ok ? parsed.spec : undefined;
     }
-    return conn.transport === "sse";
+    return specOf(conn);
   }, [conn, jsonText, tab]);
+  const isSse = activeSpec ? transportOf(activeSpec) === "sse" : false;
   // 隐藏的应用编辑时原样保留、照样写入，所以按全部启用状态判断
   const sseAppsIn = (list: readonly AppIdWith<"mcp">[]) =>
     isSse && !batch ? list.filter((app) => apps[app]) : [];
   const sseAsHttpApps = sseAppsIn(SSE_AS_HTTP_APPS);
   const sseRejectedApps = sseAppsIn(SSE_REJECTED_APPS);
+  const authIgnoredApps = batch
+    ? []
+    : APP_IDS_WITH.mcp.filter(
+        (app) => apps[app] && ignoredAuthFieldsOf(activeSpec, app).length > 0,
+      );
   const appNames = (list: AppIdWith<"mcp">[]) =>
     list.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -230,8 +238,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     setAttempted(false);
   };
 
-  const handlePaste = (text: string) => {
-    const result = recognizePaste(text);
+  const handlePaste = (text: string, inputType?: string) => {
+    // 单个地址只认粘贴 / 拖入：手动输入时打到一半就是合法地址，会被提前收走
+    const inserted =
+      inputType === "insertFromPaste" || inputType === "insertFromDrop";
+    const result =
+      (inserted ? recognizeEndpoint(text) : null) ?? recognizePaste(text);
     if (!result) {
       setPasteText(text);
       setPaste(null);
@@ -695,7 +707,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                   id="mcp-paste"
                   disabled={saving}
                   value={pasteText}
-                  onChange={(event) => handlePaste(event.target.value)}
+                  onChange={(event) =>
+                    handlePaste(
+                      event.target.value,
+                      (event.nativeEvent as InputEvent).inputType,
+                    )
+                  }
                   placeholder={t("mcpPage.drawer.pastePlaceholder")}
                   aria-invalid={paste?.ok === false}
                   aria-describedby={paste ? "mcp-paste-hint" : undefined}
@@ -1264,9 +1281,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                   apps: appNames(sseAsHttpApps),
                 })}
               >
-                {t("mcpPage.drawer.sseAsHttpBody", {
-                  apps: appNames(sseAsHttpApps),
-                })}
+                {t("mcpPage.drawer.sseAsHttpBody")}
               </Notice>
             )}
             {sseRejectedApps.length > 0 && (
@@ -1277,6 +1292,21 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 })}
               >
                 {t("mcpPage.drawer.sseRejectedBody")}
+              </Notice>
+            )}
+            {authIgnoredApps.length > 0 && (
+              <Notice
+                tone="warning"
+                title={t("mcpPage.drawer.authIgnoredTitle", {
+                  apps: appNames(authIgnoredApps),
+                })}
+              >
+                {t("mcpPage.drawer.authIgnoredBody", {
+                  fields: ignoredAuthFieldsOf(
+                    activeSpec,
+                    authIgnoredApps[0],
+                  ).join(", "),
+                })}
               </Notice>
             )}
           </div>

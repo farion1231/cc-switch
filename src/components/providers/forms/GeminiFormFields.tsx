@@ -34,6 +34,8 @@ interface GeminiFormFieldsProps {
 
   // Base URL
   shouldShowSpeedTest: boolean;
+  endpointRequired?: boolean;
+  endpointError?: string;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
   isEndpointModalOpen: boolean;
@@ -49,6 +51,9 @@ interface GeminiFormFieldsProps {
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 export function GeminiFormFields({
@@ -63,6 +68,8 @@ export function GeminiFormFields({
   isPartner,
   partnerPromotionKey,
   shouldShowSpeedTest,
+  endpointRequired = appId !== "agy",
+  endpointError,
   baseUrl,
   onBaseUrlChange,
   isEndpointModalOpen,
@@ -74,6 +81,7 @@ export function GeminiFormFields({
   model,
   onModelChange,
   speedTestEndpoints,
+  proxyUrl,
 }: GeminiFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -105,6 +113,7 @@ export function GeminiFormFields({
           undefined,
           {
             apiFormat: "google-generative-ai",
+            proxyUrl,
           },
         )
     )
@@ -123,7 +132,7 @@ export function GeminiFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [appId, baseUrl, apiKey, t]);
+  }, [appId, baseUrl, apiKey, proxyUrl, t]);
 
   // 检测是否为 Google 官方（使用 OAuth）
   const isGoogleOfficial =
@@ -174,7 +183,8 @@ export function GeminiFormFields({
       {shouldShowSpeedTest && (
         <EndpointField
           id="baseUrl"
-          required={appId !== "agy"}
+          required={endpointRequired}
+          error={endpointError}
           label={t("providerForm.apiEndpoint", { defaultValue: "API 端点" })}
           value={baseUrl}
           onChange={onBaseUrlChange}
@@ -182,7 +192,9 @@ export function GeminiFormFields({
             defaultValue: "https://your-api-endpoint.com/",
           })}
           help={
-            appId === "agy" ? t("provider.form.agy.endpointHelp") : undefined
+            appId === "agy" && !endpointRequired
+              ? t("provider.form.agy.endpointHelp")
+              : undefined
           }
           onManageClick={() => onEndpointModalToggle(true)}
         />
@@ -250,6 +262,7 @@ export function GeminiFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>

@@ -1,8 +1,8 @@
 //! Pi 与 OpenClaw（同构 JSONL）的记录 → block 映射（§4.5）。
 //!
 //! 调用方负责逐行读取并决定哪些记录参与（Pi 只取活动分支，OpenClaw 全取），
-//! 每条记录连同它在文件里的字节区间交给 [`PiTranscript::push_entry`]，大内容据此
-//! 生成 [`ContentRef::Jsonl`] 引用。
+//! 每条记录连同它的出处（文件字节区间或数据库行）交给 [`PiTranscript::push_entry`]，
+//! 大内容据此生成按需取全文的 [`ContentRef`]。
 
 use std::collections::HashMap;
 
@@ -20,6 +20,34 @@ use super::blocks::{
 };
 use super::utils::{extract_text, parse_timestamp_to_ms, JsonlSpan};
 
+/// 一条记录的出处，生成 [`ContentRef`] 用。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum EntryRef {
+    Jsonl(JsonlSpan),
+    /// OpenClaw `transcript_events` 里 `seq` 对应的行
+    OpenClawEvent(i64),
+}
+
+impl From<JsonlSpan> for EntryRef {
+    fn from(span: JsonlSpan) -> Self {
+        Self::Jsonl(span)
+    }
+}
+
+impl EntryRef {
+    fn content_ref(&self, pointer: impl Into<String>) -> ContentRef {
+        match self {
+            Self::Jsonl(span) => span.content_ref(pointer),
+            Self::OpenClawEvent(seq) => ContentRef::Sqlite {
+                table: "transcript_events".into(),
+                id: seq.to_string(),
+                column: "event_json".into(),
+                pointer: pointer.into(),
+            },
+        }
+    }
+}
+
 /// 逐条累积 Pi / OpenClaw 记录，最后统一分配 turn。
 #[derive(Default)]
 pub(super) struct PiTranscript {
@@ -34,7 +62,13 @@ impl PiTranscript {
     }
 
     /// 处理一条记录。`entry_id` 为记录自身的 id（Pi v2+ / OpenClaw 有则传）。
-    pub fn push_entry(&mut self, value: &Value, span: JsonlSpan, entry_id: Option<String>) {
+    pub fn push_entry(
+        &mut self,
+        value: &Value,
+        source: impl Into<EntryRef>,
+        entry_id: Option<String>,
+    ) {
+        let span = source.into();
         let entry_ts = value.get("timestamp").and_then(parse_timestamp_to_ms);
         let message = match value.get("type").and_then(Value::as_str) {
             Some("message") => {
@@ -86,6 +120,15 @@ impl PiTranscript {
         self.messages.push(message);
     }
 
+    /// 插入一条不对应原始记录的事件（目前只有「正文已归档」）
+    pub fn push_event(&mut self, kind: EventKind) {
+        self.messages.push(SessionMessage::from_blocks(
+            "system",
+            None,
+            vec![SessionBlock::event(kind, None, None)],
+        ));
+    }
+
     pub fn finish(mut self) -> Vec<SessionMessage> {
         assign_turn_ids(&mut self.messages);
         self.messages
@@ -94,7 +137,7 @@ impl PiTranscript {
     fn message_entry(
         &mut self,
         msg: &Value,
-        span: JsonlSpan,
+        span: EntryRef,
         entry_id: Option<&str>,
         ts: Option<i64>,
     ) -> Option<SessionMessage> {
@@ -118,7 +161,7 @@ impl PiTranscript {
     fn assistant_message(
         &mut self,
         msg: &Value,
-        span: JsonlSpan,
+        span: EntryRef,
         ts: Option<i64>,
     ) -> SessionMessage {
         let mut blocks = Vec::new();
@@ -203,7 +246,7 @@ impl PiTranscript {
     fn tool_result_message(
         &mut self,
         msg: &Value,
-        span: JsonlSpan,
+        span: EntryRef,
         ts: Option<i64>,
     ) -> SessionMessage {
         let call_id = msg
@@ -314,7 +357,7 @@ impl PiTranscript {
 }
 
 /// user / custom 内容：字符串或 `[{text}|{image}]`。
-fn content_blocks(content: Option<&Value>, span: JsonlSpan) -> Vec<SessionBlock> {
+fn content_blocks(content: Option<&Value>, span: EntryRef) -> Vec<SessionBlock> {
     let mut blocks = Vec::new();
     match content {
         Some(Value::String(text)) if !text.trim().is_empty() => {
@@ -347,7 +390,7 @@ fn content_blocks(content: Option<&Value>, span: JsonlSpan) -> Vec<SessionBlock>
 }
 
 /// `{type: image, data: <base64>, mimeType}` → 内联图片引用。
-fn inline_image(item: &Value, span: JsonlSpan, index: usize) -> Option<ImageRef> {
+fn inline_image(item: &Value, span: EntryRef, index: usize) -> Option<ImageRef> {
     let data = item.get("data").and_then(Value::as_str)?;
     let media_type = item
         .get("mimeType")
@@ -367,7 +410,7 @@ fn inline_image(item: &Value, span: JsonlSpan, index: usize) -> Option<ImageRef>
 /// 用户 `!cmd`：ToolCall（by_user）+ ToolResult，归在 user 消息里。
 fn bash_execution_message(
     msg: &Value,
-    span: JsonlSpan,
+    span: EntryRef,
     entry_id: Option<&str>,
     ts: Option<i64>,
 ) -> SessionMessage {
@@ -433,7 +476,7 @@ fn event_message(kind: EventKind, text: String, ts: Option<i64>) -> Option<Sessi
 fn summary_event(
     value: &Value,
     ts: Option<i64>,
-    span: JsonlSpan,
+    span: EntryRef,
     pointer: &str,
 ) -> Option<SessionMessage> {
     let summary = value.get("summary").and_then(Value::as_str)?;

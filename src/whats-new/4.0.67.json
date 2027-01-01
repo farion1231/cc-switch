@@ -1,0 +1,75 @@
+{
+  "version": "4.0.67",
+  "items": [
+    {
+      "type": "new",
+      "zh": "年度报告：回顾这一年的 AI 编程，还能生成分享海报",
+      "zh-TW": "年度報告：回顧這一年的 AI 程式開發，還能產生分享海報",
+      "en": "Wrapped: look back on your year of coding with AI and make a poster to share",
+      "ja": "年間レポート：この 1 年の AI コーディングを振り返り、ポスターで共有"
+    },
+    {
+      "type": "new",
+      "zh": "可以给单个供应商设置代理，其他供应商不受影响",
+      "zh-TW": "可以給單個供應商設定代理，其他供應商不受影響",
+      "en": "Set a proxy for a single provider without affecting the others",
+      "ja": "プロバイダーごとにプロキシを設定可能に。ほかのプロバイダーには影響なし"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Qoder CLI 的缓存命中率只有实际一半、费用偏高",
+      "zh-TW": "修復 Qoder CLI 的快取命中率只有實際一半、費用偏高",
+      "en": "Fixed Qoder CLI showing half its real cache hit rate and overstated costs",
+      "ja": "Qoder CLI のキャッシュヒット率が半分になり、費用が高く出る問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 压缩时切换模型，用量记到新模型上",
+      "zh-TW": "修復 Codex 壓縮時切換模型，用量記到新模型上",
+      "en": "Fixed Codex usage recorded under the new model when switching during compaction",
+      "ja": "Codex の圧縮中にモデルを切り替えると、使用量が別モデルに記録される問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Skill 导入或更新失败时，不再留下残缺文件或丢失你的改动",
+      "zh-TW": "Skill 匯入或更新失敗時，不再留下殘缺檔案或遺失你的改動",
+      "en": "Failed Skill imports and updates no longer leave incomplete files or lose your changes",
+      "ja": "Skill の取り込みや更新に失敗しても、不完全なファイルや変更の消失が起きないように"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Claude Code 自动模式用 OpenCode Go 时工具被拦",
+      "zh-TW": "修復 Claude Code 自動模式用 OpenCode Go 時工具被攔",
+      "en": "Fixed tool calls blocked in Claude Code's auto mode with OpenCode Go",
+      "ja": "OpenCode Go 利用時、Claude Code の自動モードでツールが止められる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "用 mise 安装的工具改由 mise 升级，不再被覆盖",
+      "zh-TW": "用 mise 安裝的工具改由 mise 升級，不再被覆蓋",
+      "en": "Tools installed with mise are now left to mise and no longer overwritten",
+      "ja": "mise でインストールしたツールは mise に任せ、上書きしないように"
+    },
+    {
+      "type": "fix",
+      "zh": "修复从 models.dev 导入的价格编辑后无法保存",
+      "zh-TW": "修復從 models.dev 匯入的價格編輯後無法儲存",
+      "en": "Fixed prices imported from models.dev not saving after an edit",
+      "ja": "models.dev から取り込んだ価格を編集後に保存できない問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "粘贴一个网址就能添加 MCP",
+      "zh-TW": "貼上一個網址就能新增 MCP",
+      "en": "Add an MCP server by pasting its URL",
+      "ja": "URL を貼り付けるだけで MCP を追加可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "自动清理复制中断后残留的 Skill 临时文件",
+      "zh-TW": "自動清理複製中斷後殘留的 Skill 暫存檔",
+      "en": "Leftover files from interrupted Skill copies are now cleaned up automatically",
+      "ja": "コピーの中断で残った Skill の一時ファイルを自動で削除"
+    }
+  ]
+}

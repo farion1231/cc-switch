@@ -7,8 +7,11 @@ import type {
 } from "@/types/subscription";
 
 export const subscriptionApi = {
-  getQuota: (tool: string): Promise<SubscriptionQuota> =>
-    invoke("get_subscription_quota", { tool }),
+  getQuota: (
+    tool: string,
+    options?: { force?: boolean; maxAgeSecs?: number },
+  ): Promise<SubscriptionQuota> =>
+    invoke("get_subscription_quota", { tool, ...options }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
@@ -22,11 +25,13 @@ export const subscriptionApi = {
   getAgyAccountQuota: (
     accountId: string,
     force = false,
+    maxAgeSecs?: number,
   ): Promise<AgyAccountQuota> =>
-    invoke(
-      "agy_account_quota",
-      force ? { accountId, force: true } : { accountId },
-    ),
+    invoke("agy_account_quota", {
+      accountId,
+      ...(force ? { force } : {}),
+      ...(maxAgeSecs !== undefined ? { maxAgeSecs } : {}),
+    }),
   /** 只读本地保存的 Antigravity 额度快照，不读钥匙串、不启动 `agy`。 */
   getAgyAccountLastQuota: (
     accountId: string,
@@ -42,6 +47,8 @@ export const subscriptionApi = {
     codingPlanProvider?: string,
     teamOrganizationId?: string,
     teamProjectId?: string,
+    // 所属供应商的代理；后端在启用全局代理时忽略
+    proxyUrl?: string,
   ): Promise<SubscriptionQuota> =>
     invoke("get_coding_plan_quota", {
       baseUrl,
@@ -51,10 +58,17 @@ export const subscriptionApi = {
       codingPlanProvider,
       teamOrganizationId,
       teamProjectId,
+      proxyUrl: proxyUrl?.trim() || undefined,
     }),
   getBalance: (
     baseUrl: string,
     apiKey: string,
+    // 所属供应商的代理；后端在启用全局代理时忽略
+    proxyUrl?: string,
   ): Promise<import("@/types").UsageResult> =>
-    invoke("get_balance", { baseUrl, apiKey }),
+    invoke("get_balance", {
+      baseUrl,
+      apiKey,
+      proxyUrl: proxyUrl?.trim() || undefined,
+    }),
 };

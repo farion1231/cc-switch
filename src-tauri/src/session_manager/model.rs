@@ -289,6 +289,8 @@ pub enum EventKind {
     SubAgent,
     /// Codex thread_goal_updated（`/goal` 设定的目标；text 为状态，正文为完整目标）
     Goal,
+    /// OpenClaw 冷存储：正文已移出数据库，只剩索引行
+    ColdStorage,
     Other,
 }
 

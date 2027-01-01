@@ -74,6 +74,68 @@ describe("session utils", () => {
     };
     expect(canDeleteSession(zcode)).toBe(false);
     expect(nativeDeleteHintKey(zcode)).toBe("sessionManager.zcodeDeleteHint");
+    // OpenClaw：数据库里的会话只能在 OpenClaw 删，旧版 JSONL 会话仍可在这里删
+    const openclaw = (sourcePath: string) => ({
+      providerId: "openclaw",
+      sessionId: "s",
+      sourcePath,
+    });
+    const stored = openclaw(
+      "openclaw-sqlite:/home/u/.openclaw/agents/main/agent/openclaw-agent.sqlite:s",
+    );
+    expect(canDeleteSession(stored)).toBe(false);
+    expect(nativeDeleteHintKey(stored)).toBe(
+      "sessionManager.openclawDeleteHint",
+    );
+    expect(
+      canDeleteSession(
+        openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
+      ),
+    ).toBe(true);
+    // Grok Build 2.x：CLI（agent-host）可删，桌面版（agent-host-daemon）只能在 Grok Build 删；
+    // 1.x 的 summary.json 会话仍可删；未知 2.x 路径按桌面版口径保守禁用
+    const grokbuild = (sourcePath: string) => ({
+      providerId: "grokbuild",
+      sessionId: "s",
+      sourcePath,
+    });
+    const grokDesktopHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host-daemon/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokDesktopHost)).toBe(false);
+    expect(nativeDeleteHintKey(grokDesktopHost)).toBe(
+      "sessionManager.grokBuildHostDeleteHint",
+    );
+    const grokCliHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokCliHost)).toBe(true);
+    expect(nativeDeleteHintKey(grokCliHost)).toBeUndefined();
+    // Windows 盘符路径同样区分 CLI 与桌面版
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host-daemon\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        grokbuild("grokbuild-sqlite:/unknown/path/sessions/s/session.sqlite#s"),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        grokbuild("/home/u/.grok/sessions/encoded/s/summary.json"),
+      ),
+    ).toBe(true);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

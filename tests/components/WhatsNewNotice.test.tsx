@@ -18,8 +18,10 @@ const mocks = vi.hoisted(() => ({
   settings: undefined as
     | {
         onboardingTourSeen?: boolean;
+        setupTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
+        disabledFeatures?: string[];
       }
     | undefined,
   entries: [] as WhatsNewEntry[],
@@ -40,6 +42,15 @@ vi.mock("@/lib/whatsNew", async (importOriginal) => ({
   get WHATS_NEW_ENTRIES() {
     return mocks.entries;
   },
+}));
+
+// 年度报告本体有自己的测试，这里只看入口有没有出现、点了有没有打开
+vi.mock("@/components/usage/annual-report/AnnualReportModal", () => ({
+  AnnualReportModal: () => <div data-testid="annual-report-modal" />,
+}));
+// 入口按钮的颗粒贴图要画布，jsdom 没有
+vi.mock("@/components/usage/annual-report/AnnualFlowingNoiseBg", () => ({
+  useGrainNoiseDataUrl: () => null,
 }));
 
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
@@ -77,6 +88,7 @@ describe("WhatsNewNotice", () => {
     mocks.version = "4.0.4";
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.1",
     };
@@ -113,6 +125,7 @@ describe("WhatsNewNotice", () => {
   it("shows only the current version when nothing was recorded before", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderNotice();
@@ -166,6 +179,7 @@ describe("WhatsNewNotice", () => {
     // 教程确认了，但当时没读到版本，whatsNewSeenVersion 还是空的
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     view.rerender(
@@ -182,7 +196,9 @@ describe("WhatsNewNotice", () => {
   });
 
   it("shows after the tour for users already on 4.x", async () => {
+    // 看过旧教程的老用户：新教程没看完之前，摘要等着
     mocks.settings = {
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.1",
     };
@@ -190,8 +206,12 @@ describe("WhatsNewNotice", () => {
     await settle();
     expect(title()).not.toBeInTheDocument();
 
-    // 教程结束：只写了 onboardingTourSeen，更新摘要的版本留着
-    mocks.settings = { ...mocks.settings, onboardingTourSeen: true };
+    // 教程结束：只写了教程的标记，更新摘要的版本留着
+    mocks.settings = {
+      ...mocks.settings,
+      onboardingTourSeen: true,
+      setupTourSeen: true,
+    };
     view.rerender(
       <QueryClientProvider client={createTestQueryClient()}>
         <WhatsNewNotice />
@@ -204,6 +224,7 @@ describe("WhatsNewNotice", () => {
   it("waits while the new layout dialog is showing", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     renderNotice();
@@ -216,6 +237,7 @@ describe("WhatsNewNotice", () => {
   it("shows when the new layout dialog does not apply", async () => {
     mocks.settings = {
       onboardingTourSeen: true,
+      setupTourSeen: true,
       whatsNewSeenVersion: "4.0.1",
     };
     mocks.getAll.mockResolvedValue({});
@@ -254,5 +276,50 @@ describe("WhatsNewNotice", () => {
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ whatsNewSeenVersion: "4.0.4" }),
     );
+  });
+
+  describe("annual report shortcut", () => {
+    const shortcut = () =>
+      screen.queryByRole("button", { name: "usage.annualReport.entryButton" });
+
+    beforeEach(() => {
+      mocks.version = "4.0.68";
+      mocks.settings!.whatsNewSeenVersion = "4.0.66";
+      mocks.entries = [
+        entry("4.0.68", "后一版"),
+        entry("4.0.67", "年度报告"),
+        entry("4.0.66", "前一版"),
+      ];
+    });
+
+    it("opens the annual report and closes the summary", async () => {
+      renderNotice();
+      await screen.findByText("v4.0.67");
+      expect(screen.queryByTestId("annual-report-modal")).toBeNull();
+
+      fireEvent.click(shortcut()!);
+      expect(screen.getByTestId("annual-report-modal")).toBeInTheDocument();
+      await waitFor(() => expect(title()).not.toBeInTheDocument());
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ whatsNewSeenVersion: "4.0.68" }),
+      );
+      // 摘要关掉、设置刷新之后，年度报告还开着
+      expect(screen.getByTestId("annual-report-modal")).toBeInTheDocument();
+    });
+
+    it("is gone once the release that introduced it has been seen", async () => {
+      mocks.settings!.whatsNewSeenVersion = "4.0.67";
+      renderNotice();
+      await screen.findByText("v4.0.68");
+      expect(screen.queryByText("v4.0.67")).not.toBeInTheDocument();
+      expect(shortcut()).toBeNull();
+    });
+
+    it("is hidden when usage is turned off", async () => {
+      mocks.settings!.disabledFeatures = ["usage"];
+      renderNotice();
+      await screen.findByText("v4.0.67");
+      expect(shortcut()).toBeNull();
+    });
   });
 });

@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
+import * as copilot from "@/lib/api/copilot";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider, UsageScript } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -183,6 +185,392 @@ describe("UsageScriptModal official subscription hint", () => {
   });
 });
 
+describe("UsageScriptModal Antigravity official autoQueryInterval default", () => {
+  const agyOfficialBase: Provider = {
+    id: "agy-official",
+    name: "Antigravity",
+    category: "official",
+    settingsConfig: { env: {}, config: {} },
+  };
+
+  function renderAgyModal(
+    providerOverride: Provider,
+    onSave: (script: UsageScript) => void,
+  ) {
+    const client = createTestQueryClient();
+    return render(
+      <QueryClientProvider client={client}>
+        <UsageScriptModal
+          provider={providerOverride}
+          appId="agy"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("defaults autoQueryInterval to 0 when an agy official card has no saved usage_script", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(agyOfficialBase, onSave);
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("defaults autoQueryInterval to 0 when saved agy official_subscription script omits it", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+          },
+        },
+      },
+      onSave,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("resets incompatible saved scripts on agy official cards with autoQueryInterval 0", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "({ request: { url: '' }, extractor: function () { return {}; } })",
+            templateType: "general",
+          },
+        },
+      },
+      onSave,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(0);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("preserves explicit positive autoQueryInterval and legacy autoIntervalMinutes on agy official cards", async () => {
+    const onSavePrimary = vi.fn();
+    const first = renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoQueryInterval: 15,
+          },
+        },
+      },
+      onSavePrimary,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(15);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSavePrimary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 15,
+      }),
+    );
+    first.unmount();
+
+    const onSaveAlias = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoIntervalMinutes: 12,
+          },
+        },
+      },
+      onSaveAlias,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(12);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveAlias).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 12,
+      }),
+    );
+  });
+
+  it("keeps default autoQueryInterval 5 for non-official third-party agy cards", async () => {
+    const onSave = vi.fn();
+    renderAgyModal(
+      {
+        id: "agy-relay",
+        name: "Relay",
+        settingsConfig: {
+          env: {
+            GEMINI_API_KEY: "sk-relay",
+            GOOGLE_GEMINI_BASE_URL: "https://relay.example.com",
+          },
+        },
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "({ request: { url: '' }, extractor: function () { return {}; } })",
+            templateType: "general",
+          },
+        },
+      },
+      onSave,
+    );
+
+    expect(
+      screen.getByLabelText("usageScript.autoIntervalMinutes"),
+    ).toHaveValue(5);
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "general",
+        autoQueryInterval: 5,
+      }),
+    );
+  });
+
+  it("normalizes cleared or unblurred interval and timeout inputs to valid integers when Save is clicked directly without blur", async () => {
+    const onSaveCleared = vi.fn();
+    const first = renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoQueryInterval: 10,
+            timeout: 25,
+          },
+        },
+      },
+      onSaveCleared,
+    );
+
+    const intervalInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    const timeoutInput = screen.getByLabelText(
+      "usageScript.timeoutSeconds",
+    ) as HTMLInputElement;
+    expect(intervalInput).toHaveValue(10);
+    expect(timeoutInput).toHaveValue(25);
+
+    // Clear without blurring (mirrors macOS WKWebView clicking a <button> from a focused <input>)
+    fireEvent.change(intervalInput, { target: { value: "" } });
+    fireEvent.change(timeoutInput, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveCleared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+        timeout: 10,
+      }),
+    );
+    first.unmount();
+
+    const onSaveOutOfRange = vi.fn();
+    const second = renderAgyModal(agyOfficialBase, onSaveOutOfRange);
+    const secondInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    const secondTimeout = screen.getByLabelText(
+      "usageScript.timeoutSeconds",
+    ) as HTMLInputElement;
+    fireEvent.change(secondInput, { target: { value: "2000" } });
+    fireEvent.change(secondTimeout, { target: { value: "-5" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveOutOfRange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 1440,
+        timeout: 10,
+      }),
+    );
+    second.unmount();
+
+    const onSaveDecimal = vi.fn();
+    const third = renderAgyModal(agyOfficialBase, onSaveDecimal);
+    fireEvent.change(screen.getByLabelText("usageScript.autoIntervalMinutes"), {
+      target: { value: "7.8" },
+    });
+    fireEvent.change(screen.getByLabelText("usageScript.timeoutSeconds"), {
+      target: { value: "12.9" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveDecimal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 7,
+        timeout: 12,
+      }),
+    );
+    third.unmount();
+
+    // Clearing a legacy autoIntervalMinutes script without blur must save 0, not "" or stale 12
+    const onSaveLegacyCleared = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: {
+            enabled: true,
+            language: "javascript",
+            code: "",
+            templateType: "official_subscription",
+            autoIntervalMinutes: 12,
+          },
+        },
+      },
+      onSaveLegacyCleared,
+    );
+    const legacyInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(legacyInput).toHaveValue(12);
+    fireEvent.change(legacyInput, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveLegacyCleared).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+
+  it("supports switching an agy official card interval 0 -> positive -> 0 and saves exact integer payloads", async () => {
+    const onSavePositive = vi.fn();
+    const first = renderAgyModal(agyOfficialBase, onSavePositive);
+
+    const input = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(input).toHaveValue(0);
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "15");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSavePositive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 15,
+      }),
+    );
+    first.unmount();
+
+    const onSaveDisabled = vi.fn();
+    renderAgyModal(
+      {
+        ...agyOfficialBase,
+        meta: {
+          usage_script: onSavePositive.mock.calls[0][0],
+        },
+      },
+      onSaveDisabled,
+    );
+
+    const reopenedInput = screen.getByLabelText(
+      "usageScript.autoIntervalMinutes",
+    ) as HTMLInputElement;
+    expect(reopenedInput).toHaveValue(15);
+
+    await userEvent.clear(reopenedInput);
+    await userEvent.type(reopenedInput, "0");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSaveDisabled).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "official_subscription",
+        autoQueryInterval: 0,
+      }),
+    );
+  });
+});
+
 describe("UsageScriptModal Claude official card bound to an account", () => {
   // 卡片和托盘在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {
@@ -319,14 +707,91 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
   });
 });
 
+describe("UsageScriptModal Copilot quota", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["bound", "default", "cli"] as const)(
+    "caches the tested quota for the %s account",
+    async (account) => {
+      const appId = account === "cli" ? "copilot" : "claude";
+      const premium = {
+        entitlement: 100,
+        remaining: 75,
+        percent_remaining: 75,
+        unlimited: false,
+      };
+      const unlimited = { ...premium, unlimited: true };
+      const usage = {
+        copilot_plan: "individual_pro",
+        quota_reset_date: "2026-12-01",
+        quota_snapshots: {
+          premium_interactions: premium,
+          completions: unlimited,
+          chat: unlimited,
+        },
+      };
+      vi.spyOn(copilot, "copilotCliSignedInAccount").mockResolvedValue({
+        login: "octocat",
+        githubDomain: "github.com",
+        accountId: "cli",
+      });
+      vi.spyOn(copilot, "copilotGetUsage").mockResolvedValue(usage);
+      vi.spyOn(copilot, "copilotGetUsageForAccount").mockResolvedValue(usage);
+
+      const client = createTestQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={{
+              ...provider,
+              settingsConfig: {
+                env: { ANTHROPIC_BASE_URL: "https://api.githubcopilot.com" },
+              },
+              meta: {
+                ...provider.meta,
+                providerType: "github_copilot",
+                githubAccountId: account === "bound" ? account : undefined,
+              },
+            }}
+            appId={appId}
+            isOpen
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+
+      if (account === "default") {
+        expect(copilot.copilotGetUsage).toHaveBeenCalledOnce();
+      } else {
+        expect(copilot.copilotGetUsageForAccount).toHaveBeenCalledWith(account);
+      }
+      expect(client.getQueryData(["copilot", "quota", account])).toMatchObject({
+        plan: "Pro+",
+        resetDate: usage.quota_reset_date,
+        tiers: [{ name: "premium", utilization: 25, remaining: 75 }],
+      });
+      expect(
+        client.getQueryData(providerUsageKeys.script(provider.id, appId)),
+      ).toBeUndefined();
+    },
+  );
+});
+
 /**
  * Oh My Pi has its own `AppId` ("omp"), so it never matched the `pi` branch
  * and both built-in tests reported "API key is empty" on an omp card. The
  * provider key and base URL must reach the balance API like they do for Pi.
  */
 describe("UsageScriptModal Oh My Pi credentials", () => {
-  it("passes the omp provider's key and base URL to the balance test", async () => {
-    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+  it("passes the omp provider's key, base URL and proxy to the balance test", async () => {
+    const balance = { success: true, data: [{ remaining: 12, unit: "USD" }] };
+    const getBalance = vi.fn().mockResolvedValue(balance);
     vi.doMock("@/lib/api/subscription", () => ({
       subscriptionApi: { getBalance },
     }));
@@ -345,6 +810,7 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
               apiKey: "sk-omp",
               api: "openai-completions",
             },
+            meta: { proxyUrl: "socks5://127.0.0.1:1080" },
           }}
           appId="omp"
           isOpen
@@ -366,7 +832,100 @@ describe("UsageScriptModal Oh My Pi credentials", () => {
     expect(getBalance).toHaveBeenCalledWith(
       "https://api.deepseek.com/v1",
       "sk-omp",
+      "socks5://127.0.0.1:1080",
     );
+    expect(
+      client.getQueryData(providerUsageKeys.script("cc-switch-demo", "omp")),
+    ).toEqual(balance);
+  });
+});
+
+describe("UsageScriptModal MiniMax pay-as-you-go", () => {
+  function renderMinimax(apiKey: string) {
+    const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
+    const getCodingPlanQuota = vi
+      .fn()
+      .mockResolvedValue({ success: false, tiers: [] });
+    vi.doMock("@/lib/api/subscription", () => ({
+      subscriptionApi: { getBalance, getCodingPlanQuota },
+    }));
+    const onSave = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <UsageScriptModal
+          provider={{
+            id: "minimax",
+            name: "MiniMax",
+            settingsConfig: {
+              env: {
+                ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
+                ANTHROPIC_AUTH_TOKEN: apiKey,
+              },
+            },
+            meta: {
+              usage_script: {
+                enabled: true,
+                language: "javascript",
+                code: "",
+                templateType: "token_plan",
+                codingPlanProvider: "minimax",
+              },
+            },
+          }}
+          appId="claude"
+          isOpen
+          onClose={() => {}}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+    return { getBalance, getCodingPlanQuota, onSave };
+  }
+  const clickTest = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "usageScript.testScript" }),
+    );
+
+  it("tests and saves the Admin Key instead of the plan quota", async () => {
+    const { getBalance, getCodingPlanQuota, onSave } =
+      renderMinimax("sk-api-test");
+
+    // Nothing to query until the Admin Key is filled in.
+    await clickTest();
+    expect(getBalance).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText(/^Admin Key/), "admin-test");
+    await clickTest();
+    expect(getBalance).toHaveBeenCalledWith(
+      "https://api.minimax.io/anthropic",
+      "admin-test",
+      undefined,
+    );
+    expect(getCodingPlanQuota).not.toHaveBeenCalled();
+
+    // Switching to the balance template keeps the key.
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.templateBalance" }),
+    );
+    expect(screen.getByLabelText(/^Admin Key/)).toHaveValue("admin-test");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateType: "balance",
+        accessToken: "admin-test",
+      }),
+    );
+  });
+
+  it("keeps querying the plan quota for plan keys", async () => {
+    const { getBalance, getCodingPlanQuota } = renderMinimax("sk-cp-test");
+
+    expect(screen.queryByLabelText(/^Admin Key/)).not.toBeInTheDocument();
+    await clickTest();
+    expect(getCodingPlanQuota).toHaveBeenCalled();
+    expect(getBalance).not.toHaveBeenCalled();
   });
 });
 
@@ -434,6 +993,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-dsh",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -509,6 +1069,7 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-workbuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -569,6 +1130,7 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-codebuddy",
+        undefined,
       );
     } finally {
       getBalance.mockRestore();
@@ -650,6 +1212,7 @@ describe.each([
         expect(getBalance).toHaveBeenCalledWith(
           "https://api.deepseek.com/v1",
           apiKey,
+          undefined,
         );
       } finally {
         getBalance.mockRestore();

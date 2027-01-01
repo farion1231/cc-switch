@@ -28,6 +28,17 @@ interface PiThinkingProfile {
  * defaults" choice.
  */
 export const piThinkingProfiles = {
+  offHighOnly: {
+    map: {
+      off: "none",
+      minimal: null,
+      low: null,
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: null,
+    },
+  },
   xhighAndMax: {
     map: {
       xhigh: "xhigh",
@@ -59,6 +70,19 @@ export const piThinkingProfiles = {
       max: "max",
     },
   },
+  // Kimi K3.2 Flash 在开放平台收五档，比 K3 / K3.1 Pro 多 medium 和 xhigh，关不掉思考；
+  // Kimi Code 套餐里的 k3.2-flash 只有 low / high / max，用 kimi3
+  kimiK32Flash: {
+    map: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
   openCodeGoGlm52: {
     map: {
       off: null,
@@ -73,6 +97,29 @@ export const piThinkingProfiles = {
   offUnsupportedXhighAndMax: {
     map: {
       off: null,
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
+  // Claude 的五档写全：Kimi Code、Qoder 由这张表得出可选档位，只写 xhigh / max
+  // 会让它们默认用 xhigh，而且选不到低档
+  claudeFiveLevels: {
+    map: {
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
+  claudeFiveLevelsAlwaysOn: {
+    map: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
       xhigh: "xhigh",
       max: "max",
     },
@@ -221,6 +268,20 @@ export const piThinkingBindings: readonly PiThinkingBinding[] = [
     profileId: "offUnsupportedXhighAndMax",
     modelCompat: { forceAdaptiveThinking: true },
   },
+  // 2026-12-31 按 Anthropic 文档和 Pi 1.12.0 自带数据核对：两个都要用自适应思考，
+  // Sonnet 5.5 关不掉思考，Haiku 5.5 可以关。
+  {
+    catalogKey: "anthropic/claude-sonnet-5.5",
+    api: "anthropic-messages",
+    profileId: "claudeFiveLevelsAlwaysOn",
+    modelCompat: { forceAdaptiveThinking: true },
+  },
+  {
+    catalogKey: "anthropic/claude-haiku-5.5",
+    api: "anthropic-messages",
+    profileId: "claudeFiveLevels",
+    modelCompat: { forceAdaptiveThinking: true },
+  },
   {
     catalogKey: "anthropic/claude-fable-5.1",
     api: "anthropic-messages",
@@ -340,6 +401,13 @@ export const piThinkingBindings: readonly PiThinkingBinding[] = [
   },
   {
     catalogKey: "openai/gpt-6-astra",
+    api: "openai-responses",
+    profileId: "openaiResponsesGpt6Astra",
+  },
+  {
+    // 2026-12-11：effort 为 low/medium/high/xhigh/max。off 与 minimal 映射为
+    // null。官方建议从 low 起步。
+    catalogKey: "openai/gpt-6.3-astra",
     api: "openai-responses",
     profileId: "openaiResponsesGpt6Astra",
   },

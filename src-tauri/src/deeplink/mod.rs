@@ -2,7 +2,7 @@
 //!
 //! This module implements the ccswitch:// protocol for importing configurations
 //! via deep links. Supports importing:
-//! - Provider configurations (Claude/Codex/Gemini)
+//! - Provider configurations (switch-mode and additive-mode apps)
 //! - MCP server configurations
 //! - Prompts
 //! - Skills
@@ -33,6 +33,14 @@ pub use parser::parse_deeplink_url;
 pub use prompt::import_prompt_from_deeplink;
 pub use provider::{import_provider_from_deeplink, parse_and_merge_config};
 pub use skill::import_skill_from_deeplink;
+
+/// 供应商 / 提示词导入的结果。先保存、再切换（启用）：后一步失败时东西已经存好，
+/// 原因放在 `activation_error`，不当成导入失败。
+#[derive(Debug)]
+pub struct DeepLinkImported {
+    pub id: String,
+    pub activation_error: Option<String>,
+}
 
 /// 等前端处理的深链接（解析结果或解析错误）
 ///
@@ -129,13 +137,13 @@ pub struct DeepLinkImportRequest {
     /// Optional notes/description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Optional Haiku model (Claude only, v3.7.1+)
+    /// Optional Haiku model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub haiku_model: Option<String>,
-    /// Optional Sonnet model (Claude only, v3.7.1+)
+    /// Optional Sonnet model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sonnet_model: Option<String>,
-    /// Optional Opus model (Claude only, v3.7.1+)
+    /// Optional Opus model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opus_model: Option<String>,
     /// Optional Fable model（Claude Code 的 `ANTHROPIC_DEFAULT_FABLE_MODEL`，Claude Desktop 的第四档）

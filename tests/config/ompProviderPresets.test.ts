@@ -55,6 +55,24 @@ describe("Oh My Pi provider preset translation", () => {
     }
   });
 
+  it("sends effort levels for adaptive models omp does not recognize as Claude", () => {
+    const model = (preset: string, id: string) =>
+      ompProviderPresets
+        .find((item) => item.name === preset)!
+        .settingsConfig.models.find((item) => item.id === id)!;
+
+    for (const name of ["Kimi For Coding", "Kimi For Coding Global"]) {
+      expect(model(name, "k3.2-flash").thinking).toEqual({
+        mode: "anthropic-adaptive",
+        efforts: ["low", "high", "max"],
+      });
+    }
+    // omp works out Claude's own thinking mode from the model id
+    expect(model("PackyCode", "claude-opus-5-5")).not.toHaveProperty(
+      "thinking",
+    );
+  });
+
   it("only offers protocols omp's models.yml schema accepts", () => {
     // omp rejects the whole models.yml when one provider names an unknown `api`.
     const rust = readFileSync("src-tauri/src/omp_config.rs", "utf8");

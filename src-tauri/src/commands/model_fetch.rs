@@ -31,10 +31,12 @@ pub async fn get_agy_models(
     if api_key.is_none() && crate::agy_config::settings_path().exists() {
         crate::agy_config::read_live_settings()?;
     }
-    let path = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
+    let path = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
         .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Antigravity CLI not found; install agy first".to_string())?;
+        .map_err(|e| e.to_string())??
+        .ok_or_else(|| {
+            "Antigravity CLI is unavailable or disabled; check Apps settings".to_string()
+        })?;
     let mut command = crate::agy_config::background_command(&path);
     crate::agy_config::isolate_windows_background_exe(&mut command, &path);
     command
@@ -196,6 +198,7 @@ pub async fn fetch_models_for_config(
     api_format: Option<String>,
     request_headers: Option<BTreeMap<String, String>>,
     include_non_chat_models: Option<bool>,
+    proxy_url: Option<String>,
 ) -> Result<Vec<FetchedModel>, String> {
     // 与转发 / 检测路径共用 parse_custom_user_agent：非法 UA 静默忽略（不阻断取模型）。
     let user_agent = crate::provider::parse_custom_user_agent(custom_user_agent.as_deref())
@@ -210,6 +213,7 @@ pub async fn fetch_models_for_config(
         api_format.as_deref(),
         request_headers.as_ref(),
         include_non_chat_models.unwrap_or(false),
+        proxy_url.as_deref(),
     )
     .await
 }

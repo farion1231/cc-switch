@@ -9,14 +9,15 @@ use crate::{
 use indexmap::IndexMap;
 
 fn prepare(provider: &mut Provider) -> Result<(), AppError> {
-    omp_config::validate_provider(&provider.id, &provider.settings_config)?;
     provider.in_failover_queue = false;
     provider.meta = provider.meta.take().map(|meta| ProviderMeta {
         usage_script: meta.usage_script,
         is_partner: meta.is_partner,
         partner_promotion_key: meta.partner_promotion_key,
+        proxy_url: meta.proxy_url,
         ..Default::default()
     });
+    ProviderService::validate_provider_settings(&AppType::Omp, provider)?;
     Ok(())
 }
 
@@ -93,14 +94,19 @@ pub(super) fn update(
     mut provider: Provider,
 ) -> Result<bool, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
-    if original_id.is_some_and(|id| id != provider.id) {
-        return Err(AppError::Config("omp.errors.renameProvider".into()));
-    }
+    let original_id = original_id.unwrap_or(&provider.id).to_string();
     state
         .db
-        .get_provider_by_id(&provider.id, &AppType::Omp)?
+        .get_provider_by_id(&original_id, &AppType::Omp)?
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     prepare(&mut provider)?;
+    if original_id != provider.id {
+        let path = omp_config::get_omp_models_path()?;
+        if !path.exists() && path.with_file_name("models.json").exists() {
+            return Err(AppError::Config("omp.errors.legacyModelsJson".into()));
+        }
+        return super::pi_family::rename(state, &AppType::Omp, &original_id, &provider);
+    }
     omp_config::change_and_commit(
         &provider.id,
         Some(&provider.settings_config),
@@ -273,6 +279,53 @@ mod tests {
             defaults
         );
         assert_eq!(fs::read(dir.join("agent.db")).unwrap(), b"native login");
+    }
+    #[test]
+    #[serial_test::serial]
+    fn provider_proxy_survives_add_update_and_usage_metadata_save() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let proxy = "http://127.0.0.1:7890";
+        let saved_proxy = |state: &AppState| {
+            state
+                .db
+                .get_provider_by_id("cc-switch-test", &AppType::Omp)
+                .unwrap()
+                .unwrap()
+                .meta
+                .and_then(|meta| meta.proxy_url)
+        };
+
+        let mut provider = provider();
+        provider.meta = Some(ProviderMeta {
+            proxy_url: Some(proxy.into()),
+            custom_user_agent: Some("dropped".into()),
+            ..Default::default()
+        });
+        ProviderService::add(&state, AppType::Omp, provider.clone(), true).unwrap();
+        assert_eq!(saved_proxy(&state).as_deref(), Some(proxy));
+
+        provider.settings_config["models"][0]["id"] = json!("b");
+        ProviderService::update(&state, AppType::Omp, None, provider).unwrap();
+        assert_eq!(saved_proxy(&state).as_deref(), Some(proxy));
+
+        let script = serde_json::from_value(json!({
+            "enabled": true,
+            "language": "javascript",
+            "code": "return {}",
+        }))
+        .unwrap();
+        ProviderService::update_pi_usage_script(&state, AppType::Omp, "cc-switch-test", script)
+            .unwrap();
+        assert_eq!(saved_proxy(&state).as_deref(), Some(proxy));
+        let meta = state
+            .db
+            .get_provider_by_id("cc-switch-test", &AppType::Omp)
+            .unwrap()
+            .unwrap()
+            .meta
+            .unwrap();
+        assert_eq!(meta.custom_user_agent, None);
     }
     #[test]
     #[serial_test::serial]

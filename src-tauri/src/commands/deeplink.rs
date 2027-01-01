@@ -18,7 +18,7 @@ pub fn ack_pending_deeplink(id: u64) {
     crate::deeplink::ack_pending_deeplink(id);
 }
 
-/// Merge configuration from Base64/URL into a deep link request
+/// Merge inline Base64 configuration into a deep link request (remote URLs are not supported)
 /// This is used by the frontend to show the complete configuration in the confirmation dialog
 #[tauri::command]
 pub fn merge_deeplink_config(
@@ -45,17 +45,19 @@ pub async fn import_from_deeplink_unified(
 
     match request.resource.as_str() {
         "provider" => {
-            let provider_id = import_provider_from_deeplink(&state, request)?;
+            let imported = import_provider_from_deeplink(&state, request)?;
             Ok(serde_json::json!({
                 "type": "provider",
-                "id": provider_id
+                "id": imported.id,
+                "activationError": imported.activation_error
             }))
         }
         "prompt" => {
-            let prompt_id = import_prompt_from_deeplink(&state, request)?;
+            let imported = import_prompt_from_deeplink(&state, request)?;
             Ok(serde_json::json!({
                 "type": "prompt",
-                "id": prompt_id
+                "id": imported.id,
+                "activationError": imported.activation_error
             }))
         }
         "mcp" => {

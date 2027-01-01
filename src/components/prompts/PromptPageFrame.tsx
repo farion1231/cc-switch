@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
+  Blocks,
   BookOpen,
   Check,
   ChevronDown,
@@ -25,10 +26,13 @@ import {
 } from "@/components/ui/popover";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { promptsApi, type AppId } from "@/lib/api";
-import { promptKeys } from "@/lib/query/prompts";
+import { promptKeys, useSharedPromptsQuery } from "@/lib/query/prompts";
 import { SearchField } from "@/components/ui/search-field";
 import { cn } from "@/lib/utils";
+import { SharedPromptNotices } from "./SharedPromptNotices";
 import { renderSegs } from "./promptUtils";
+
+export type PromptScope = AppId | "shared";
 
 export const promptMenuContentClass =
   "min-w-[200px] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md";
@@ -44,9 +48,9 @@ export interface PromptMoreItem {
 }
 
 interface PromptPageFrameProps {
-  app: AppId;
+  app: PromptScope;
   apps: AppId[];
-  onAppChange: (app: AppId) => void;
+  onAppChange: (app: PromptScope) => void;
   /** 有未保存的抽屉 / 正在写入时不能换应用 */
   appSwitchDisabled?: boolean;
   /** 当前应用的条数（列表里现成的，不另外查） */
@@ -115,7 +119,7 @@ export function PromptPageFrame({
                   <Button
                     variant="quiet"
                     size="icon-compact"
-                    className="h-8 w-8"
+                    className={cn("h-8 w-8", !moreItems.length && "hidden")}
                     aria-label={t("prompts.moreActions")}
                   >
                     <MoreHorizontal className="h-4 w-4" />
@@ -176,6 +180,7 @@ export function PromptPageFrame({
         {search ? <PromptSearch {...search} /> : null}
       </div>
 
+      <SharedPromptNotices scope={app} />
       {notices ? (
         <div role="status" className="flex shrink-0 flex-col gap-2 px-6 pb-3">
           {notices}
@@ -218,6 +223,18 @@ function PromptSearch({
   );
 }
 
+function PromptScopeGlyph({ scope }: { scope: PromptScope }) {
+  return scope === "shared" ? (
+    <Blocks
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0 text-fg-2"
+      strokeWidth={1.5}
+    />
+  ) : (
+    <AppGlyph app={scope} size={16} badgeClassName="bg-surface" />
+  );
+}
+
 function PromptAppPicker({
   app,
   apps,
@@ -225,14 +242,18 @@ function PromptAppPicker({
   disabled,
   onAppChange,
 }: {
-  app: AppId;
+  app: PromptScope;
   apps: AppId[];
   count: number;
   disabled: boolean;
-  onAppChange: (app: AppId) => void;
+  onAppChange: (app: PromptScope) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const sharedPrompts = useSharedPromptsQuery();
+  const scopes: PromptScope[] = ["shared", ...apps];
+  const scopeName = (scope: PromptScope) =>
+    scope === "shared" ? t("prompts.shared.title") : APP_DISPLAY_NAME[scope];
   // 弹层里每个应用的条数：打开时才读，读的是和应用页页头入口同一份缓存
   const counts = useQueries({
     queries: apps.map((id) => ({
@@ -252,8 +273,8 @@ function PromptAppPicker({
           className="shrink-0 gap-2 pe-2 ps-2.5"
         >
           <span className="sr-only">{t("prompts.appLabel")}</span>
-          <AppGlyph app={app} size={16} badgeClassName="bg-surface" />
-          <span>{APP_DISPLAY_NAME[app]}</span>
+          <PromptScopeGlyph scope={app} />
+          <span>{scopeName(app)}</span>
           <span className="text-caption font-normal tabular-nums text-fg-2">
             {count}
           </span>
@@ -268,9 +289,10 @@ function PromptAppPicker({
         aria-label={t("prompts.appSelect")}
         className="flex w-[300px] flex-col rounded-panel border-border bg-surface p-1 shadow-v7-md"
       >
-        {apps.map((id, index) => {
+        {scopes.map((id, index) => {
           const selected = id === app;
-          const data = counts[index]?.data;
+          const data =
+            id === "shared" ? sharedPrompts.data : counts[index - 1]?.data;
           const n = selected
             ? count
             : data
@@ -290,10 +312,8 @@ function PromptAppPicker({
                 selected ? "font-medium" : "font-normal",
               )}
             >
-              <AppGlyph app={id} size={16} badgeClassName="bg-surface" />
-              <span className="min-w-0 flex-1 truncate">
-                {APP_DISPLAY_NAME[id]}
-              </span>
+              <PromptScopeGlyph scope={id} />
+              <span className="min-w-0 flex-1 truncate">{scopeName(id)}</span>
               <span
                 className={cn(
                   "text-caption font-normal tabular-nums",

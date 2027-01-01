@@ -1,0 +1,33 @@
+{
+  "version": "4.0.57",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Kimi 套餐将下线 k3，旧卡片请手动换成 K3.1 Pro",
+      "zh-TW": "Kimi 方案將下線 k3，舊卡片請手動換成 K3.1 Pro",
+      "en": "Kimi For Coding is dropping k3: switch existing cards to K3.1 Pro yourself",
+      "ja": "Kimi プランの k3 が終了。既存カードは K3.1 Pro へ手動で変更"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex ∞ 持续模式下缓存命中率很低的问题",
+      "zh-TW": "修復 Codex ∞ 持續模式下快取命中率很低的問題",
+      "en": "Fixed the very low cache hit rate in Codex ∞ Persistent Mode",
+      "ja": "Codex の ∞ 表示中にキャッシュヒット率が大きく下がる問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "模型定价可选 modelinfo.dev，额度消耗快慢标签可以关闭",
+      "zh-TW": "模型定價可選 modelinfo.dev，額度消耗快慢標籤可以關閉",
+      "en": "Use modelinfo.dev for model prices, and turn off quota pace badges if you like",
+      "ja": "料金データに modelinfo.dev を選択可能に。消費ペースのラベルもオフにできます"
+    },
+    {
+      "type": "new",
+      "zh": "支持 DeepSeek Harness 桌面版，自定义目录的 CLI 可原地升级",
+      "zh-TW": "支援 DeepSeek Harness 桌面版，自訂目錄的 CLI 可原地升級",
+      "en": "The Apps page supports DeepSeek Harness Desktop and updates CLIs in custom directories in place",
+      "ja": "DeepSeek Harness デスクトップ版と独自ディレクトリの CLI 更新に対応"
+    }
+  ]
+}

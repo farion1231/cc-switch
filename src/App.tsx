@@ -32,10 +32,12 @@ import {
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
+import type { ManagedAuthProvider } from "@/lib/api/auth";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
@@ -56,6 +58,10 @@ import {
   useTrayNavigation,
 } from "@/hooks/useTrayNavigation";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import {
+  showGrokDesktopSyncNotice,
+  type GrokDesktopSyncNotice,
+} from "@/lib/grokDesktopSync";
 import {
   CODEX_UNIFY_MIGRATION_FINISHED_EVENT,
   showCodexUnifyMigrationFinished,
@@ -88,8 +94,10 @@ import {
   type View,
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
+import type { PromptScope } from "@/components/prompts/PromptPageFrame";
 import { NewLayoutDialog } from "@/components/shell/NewLayoutDialog";
 import {
   AppPageHeader,
@@ -107,6 +115,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import { discardUnsavedChanges, hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
+import { AuthSectionsControl } from "@/components/settings/auth/AuthSectionsControl";
 import {
   checkToolUpdatesInBackground,
   useToolUpdatesAvailable,
@@ -117,6 +126,7 @@ import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import type { SetupChoices } from "@/lib/initialSetup";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -137,7 +147,21 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  DEFAULT_VISIBLE_APPS,
+  isAppManaged,
+  orderAppIds,
+  resolveFeatureApp,
+  resolveVisibleApps,
+} from "@/config/appConfig";
+import {
+  isFeatureEnabled,
+  isSettingsSectionListed,
+  isViewAvailable,
+  isViewListed,
+} from "@/config/features";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
+import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -251,7 +275,7 @@ function App() {
   const settingsReturnViewRef = useRef<View>("providers");
   const [openclawConfigTab, setOpenclawConfigTab] =
     useState<OpenClawConfigTab>("env");
-  const [promptsApp, setPromptsApp] = useState<AppId>(() =>
+  const [promptsApp, setPromptsApp] = useState<PromptScope>(() =>
     appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -309,12 +333,27 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
+  // 启用着、也没从侧栏隐藏的应用；停用的应用界面上哪儿都不出现
   const visibleApps = useMemo<VisibleApps>(
-    () => ({
-      ...DEFAULT_VISIBLE_APPS,
-      ...settingsData?.visibleApps,
-    }),
-    [settingsData?.visibleApps],
+    () =>
+      resolveVisibleApps({
+        visibleApps: settingsData?.visibleApps,
+        managedApps: settingsData?.managedApps,
+      }),
+    [settingsData?.visibleApps, settingsData?.managedApps],
+  );
+
+  // 在教程里勾选时，侧栏先照勾选显示；只影响侧栏，其他地方等保存后按设置来
+  const [setupPreview, setSetupPreview] = useState<SetupChoices | null>(null);
+  const sidebarApps = useMemo<VisibleApps>(
+    () =>
+      setupPreview
+        ? resolveVisibleApps({
+            visibleApps: settingsData?.visibleApps,
+            managedApps: setupPreview.apps,
+          })
+        : visibleApps,
+    [setupPreview, settingsData?.visibleApps, visibleApps],
   );
 
   const getFirstVisibleApp = (): AppId => {
@@ -329,6 +368,19 @@ function App() {
       setActiveApp(getFirstVisibleApp());
     }
   }, [visibleApps, activeApp]);
+
+  // 提示词、会话、插件页打开时选哪个应用：侧栏选中的那个（Claude Desktop 用 Claude Code 的），
+  // 它没有这项功能就用 Claude Code；这两个都不行（没有这项功能，或者被停用了）就取侧栏里
+  // 第一个有这项功能的应用
+  const featureAppFor = <T extends AppId>(candidates: readonly T[]): T | null =>
+    resolveFeatureApp(settingsData, [sharedFeatureApp, "claude"], candidates);
+  const promptsHomeApp = featureAppFor(APP_IDS_WITH.prompts) ?? "claude";
+  // 选中的应用被停用了（比如启动时停在提示词页、设置还没读到）就换一个
+  useEffect(() => {
+    if (promptsApp !== "shared" && !isAppManaged(settingsData, promptsApp))
+      setPromptsApp(promptsHomeApp);
+  }, [settingsData, promptsApp, promptsHomeApp]);
+  const sessionsApp = featureAppFor(SESSION_APP_IDS) ?? sharedFeatureApp;
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -345,7 +397,9 @@ function App() {
   // 「启动时检查应用更新」（默认关）：打开了才在后台查一次，查到新版本侧栏「应用」上出现圆点
   const checkToolUpdatesOnStartup =
     settingsData?.checkToolUpdatesOnStartup ?? false;
-  const toolUpdatesAvailable = useToolUpdatesAvailable();
+  const toolUpdatesAvailable = useToolUpdatesAvailable(
+    qoderToolId(qoderEdition(settingsData, i18n.language)),
+  );
   const startupToolCheckDoneRef = useRef(false);
   useEffect(() => {
     if (!checkToolUpdatesOnStartup || startupToolCheckDoneRef.current) return;
@@ -372,6 +426,13 @@ function App() {
       setCurrentView("providers");
     }
   }, [activeApp, currentView]);
+
+  // 当前页面的功能被关掉了（设置 → 通用的功能开关）：回到供应商页
+  useEffect(() => {
+    if (!isViewAvailable(settingsData, currentView)) {
+      setCurrentView("providers");
+    }
+  }, [settingsData, currentView]);
 
   // 正在编辑的供应商不放 App 的 state：开关编辑页时不让整个 App 和列表重渲染
   const editProviderStore = useCreateEditProviderStore();
@@ -430,7 +491,10 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    appHas(activeApp, "piFamily"),
+    appHas(activeApp, "piFamily") ? activeApp : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -482,7 +546,7 @@ function App() {
   };
 
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
-  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
+  // Copilot CLI（providers.json）与 Qoder 的自带模型卡同理：「添加」仅写入 live 配置、不改默认模型
   const handleAddNativeProvider = async (
     provider: Provider,
     app: "kimi" | "copilot" | "qoder",
@@ -690,6 +754,18 @@ function App() {
       );
     },
   );
+
+  // 后台查到了 ChatGPT workspace 名称，账号的显示名变了
+  useTauriEvent<ManagedAuthProvider>("managed-auth-updated", (provider) => {
+    void queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey(provider),
+    });
+  });
+
+  // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
+  useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
+    showGrokDesktopSyncNotice(notice, t);
+  });
 
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
   // 空正文 502，CC Switch 这边没有日志（#9221），进入路由时后端自检一次，没回来就提示。
@@ -979,12 +1055,15 @@ function App() {
   // ─── 导航 ───────────────────────────────────────────────────────────────
   // MCP / Skills / 提示词在进行中的操作会锁住导航（卸载面板会丢掉进行中的状态）
 
-  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点。离开当前页就把它们关掉：
-  // 面板的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商保存进 B 应用
+  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点；弹窗挡得住侧栏，挡不住托盘导航。
+  // 离开当前页就把它们关掉：它们的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商
+  // 保存进 B 应用，或者删掉 B 应用里同 ID 的那张卡
   const closeProviderPanels = () => {
     setIsAddOpen(false);
     editProviderStore.close();
     setUsageProvider(null);
+    setConfirmAction(null);
+    setTerminalProvider(null);
   };
 
   // 整页编辑器里有未保存的修改：先确认，确认放弃后再执行这次导航
@@ -995,6 +1074,13 @@ function App() {
     return true;
   };
 
+  // 路由功能关着时没有「本地路由」这一节
+  const shownSettingsSection = isSettingsSectionListed(
+    settingsData,
+    settingsSection,
+  )
+    ? settingsSection
+    : "general";
   const openSettings = (
     section: SettingsSection = "general",
     appConfigTarget?: AppId,
@@ -1011,7 +1097,19 @@ function App() {
   };
 
   const exitSettings = () => {
-    setCurrentView(settingsReturnViewRef.current);
+    if (managementBusyRef.current) return;
+    if (confirmLeave(exitSettings)) return;
+    // 进设置前所在的页面，可能刚在设置里被关掉（授权中心关掉后虽然还能进，也不回去）
+    const back = settingsReturnViewRef.current;
+    setCurrentView(isViewListed(settingsData, back) ? back : "providers");
+  };
+
+  const selectSettingsSection = (section: SettingsSection) => {
+    if (managementBusyRef.current) return;
+    if (shownSettingsSection === section && !appConfigScrollTarget) return;
+    if (confirmLeave(() => selectSettingsSection(section))) return;
+    setAppConfigScrollTarget(undefined);
+    setSettingsSection(section);
   };
 
   const selectApp = (app: AppId) => {
@@ -1031,13 +1129,12 @@ function App() {
     if (managementBusyRef.current) return;
     // 再点当前页不会离开：不弹确认，也不能清掉编辑页的未保存登记
     if (currentViewRef.current === page) return;
+    if (!isViewAvailable(settingsData, page)) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
     if (page === "prompts" && currentViewRef.current !== "prompts") {
       // 提示词页默认选中侧栏里最后选的那个应用
-      setPromptsApp(
-        appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
-      );
+      setPromptsApp(promptsHomeApp);
     }
     setCurrentView(page);
   };
@@ -1064,7 +1161,7 @@ function App() {
     if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
   });
 
-  // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
+  // 侧栏、⌘K 进用量统计、会话看全部应用；只有应用页 ⋯ 进来时带应用筛选
   const openPageFromNav = (page: GlobalPage | "settings") => {
     // 「设置」上的绿点说的是 CC Switch 有新版本，点进去直接到「关于」里的更新按钮
     if (page === "settings" && hasUpdate) {
@@ -1072,12 +1169,17 @@ function App() {
       return;
     }
     if (page === "usage") setUsageAppFilter("all");
+    if (page === "sessions") setSessionsAppFilter("all");
     openPage(page);
   };
 
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  const exitSettingsRef = useRef(exitSettings);
+  exitSettingsRef.current = exitSettings;
   const [usageAppFilter, setUsageAppFilter] = useState<AppTypeFilter>("all");
+  // 会话页的初始应用筛选：重启恢复到会话页时也是「全部应用」
+  const [sessionsAppFilter, setSessionsAppFilter] = useState<string>("all");
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1117,7 +1219,7 @@ function App() {
         setCurrentView("skills");
       } else if (view === "settings") {
         event.preventDefault();
-        setCurrentView(settingsReturnViewRef.current);
+        exitSettingsRef.current();
       }
     };
 
@@ -1286,8 +1388,7 @@ function App() {
       activeApp === "openclaw" ||
       activeApp === "hermes" ||
       activeApp === "zcode" ||
-      activeApp === "pi" ||
-      activeApp === "omp"
+      appHas(activeApp, "piFamily")
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -1315,10 +1416,7 @@ function App() {
                   : (
                       await queryClient.ensureQueryData({
                         queryKey: [activeApp, "currentState"],
-                        queryFn: () =>
-                          piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
-                          ),
+                        queryFn: () => piApi.getCurrentState(activeApp),
                       })
                     ).enabledProviderIds;
       } catch (error) {
@@ -1424,26 +1522,23 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      appHas(activeApp, "piFamily") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t("confirm.piDefaultProviderWarning", {
+          app: APP_DISPLAY_NAME[activeApp],
+        })}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 
   const handleImportSuccess = async () => {
     try {
-      await queryClient.invalidateQueries({
-        queryKey: ["providers"],
-        refetchType: "all",
-      });
-      await queryClient.refetchQueries({
-        queryKey: ["providers"],
-        type: "all",
-      });
+      // SQL imports replace the whole database. This also marks inactive
+      // queries with infinite stale times for refresh on their next mount.
+      await queryClient.invalidateQueries();
     } catch (error) {
-      console.error("[App] Failed to refresh providers after import", error);
+      console.error("[App] Failed to refresh queries after import", error);
       await refetch();
     }
     try {
@@ -1458,9 +1553,14 @@ function App() {
     if (visibleCount <= 1) return;
     try {
       const current = await settingsApi.get();
+      // 以盘上的 visibleApps 为底：界面用的那份把停用的应用也算成 false，写回去就成了「隐藏」
       await settingsApi.save({
         ...current,
-        visibleApps: { ...visibleApps, [activeApp]: false },
+        visibleApps: {
+          ...DEFAULT_VISIBLE_APPS,
+          ...current.visibleApps,
+          [activeApp]: false,
+        },
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {
@@ -1499,10 +1599,17 @@ function App() {
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[180px]">
-        <DropdownMenuItem onSelect={() => openPage("sessions")}>
-          {t("appPage.viewSessions")}
-        </DropdownMenuItem>
-        {activeUsageApp && (
+        {isFeatureEnabled(settingsData, "sessions") && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setSessionsAppFilter(sessionsApp);
+              openPage("sessions");
+            }}
+          >
+            {t("appPage.viewSessions")}
+          </DropdownMenuItem>
+        )}
+        {activeUsageApp && isFeatureEnabled(settingsData, "usage") && (
           <DropdownMenuItem
             onSelect={() => {
               setUsageAppFilter(activeUsageApp);
@@ -1749,7 +1856,8 @@ function App() {
             onSetAsDefault={
               activeApp === "openclaw" ||
               activeApp === "opencode" ||
-              activeApp === "qoder"
+              activeApp === "qoder" ||
+              activeApp === "stepcode"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"
@@ -1831,6 +1939,8 @@ function App() {
   // ─── 全局页 ─────────────────────────────────────────────────────────────
 
   const renderGlobalPage = () => {
+    // 功能关着：上面的 effect 马上会切回供应商页，这一帧不挂载它的页面（不发它的请求）
+    if (!isViewAvailable(settingsData, currentView)) return null;
     switch (currentView) {
       case "usage":
         return (
@@ -1859,9 +1969,18 @@ function App() {
                 </>
               }
               actions={
-                <span data-tour="auth-refresh" className="inline-flex">
-                  <RefreshAllQuotaButton />
-                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <AuthSectionsControl
+                    onHideSection={(target) => {
+                      setAuthScrollTarget((prev) =>
+                        prev === target ? null : prev,
+                      );
+                    }}
+                  />
+                  <span data-tour="auth-refresh" className="inline-flex">
+                    <RefreshAllQuotaButton />
+                  </span>
+                </div>
               }
             />
             <div
@@ -1869,10 +1988,7 @@ function App() {
               className="min-h-0 flex-1 overflow-y-auto scroll-stable"
             >
               <div className="px-6 pb-10 pt-4">
-                <AuthCenterPanel
-                  authScrollTarget={authScrollTarget}
-                  showIntro={false}
-                />
+                <AuthCenterPanel authScrollTarget={authScrollTarget} />
               </div>
             </div>
           </>
@@ -1896,7 +2012,7 @@ function App() {
         return (
           <PluginsPage
             apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
-            initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+            initialApp={featureAppFor(APP_IDS_WITH.plugins) ?? "claude"}
           />
         );
       case "prompts":
@@ -1907,7 +2023,9 @@ function App() {
               apps={APP_IDS_WITH.prompts.filter(
                 (app) =>
                   visibleApps[app] ||
-                  (app === "claude" && visibleApps["claude-desktop"]) ||
+                  (app === "claude" &&
+                    visibleApps["claude-desktop"] &&
+                    isAppManaged(settingsData, "claude")) ||
                   app === promptsApp,
               )}
               onAppChange={setPromptsApp}
@@ -1919,8 +2037,7 @@ function App() {
         // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
         return (
           <SessionManagerPage
-            key={sharedFeatureApp}
-            appId={sharedFeatureApp}
+            appId={sessionsAppFilter}
             fromApp={activeApp}
             onOpenTerminalSettings={() => openSettings("general")}
           />
@@ -1936,7 +2053,7 @@ function App() {
     if (currentView === "settings") {
       return (
         <SettingsPage
-          section={settingsSection}
+          section={shownSettingsSection}
           appConfigScrollTarget={appConfigScrollTarget}
           onImportSuccess={handleImportSuccess}
           onOpenApps={() => setCurrentView("apps")}
@@ -1955,14 +2072,12 @@ function App() {
         <Sidebar
           activeApp={activeApp}
           view={currentView}
-          visibleApps={visibleApps}
-          settingsSection={settingsSection}
+          visibleApps={sidebarApps}
+          previewDisabledFeatures={setupPreview?.disabledFeatures}
+          settingsSection={shownSettingsSection}
           onSelectApp={selectApp}
           onSelectPage={openPageFromNav}
-          onSelectSettingsSection={(section) => {
-            setAppConfigScrollTarget(undefined);
-            setSettingsSection(section);
-          }}
+          onSelectSettingsSection={selectSettingsSection}
           onExitSettings={exitSettings}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable
@@ -2110,7 +2225,7 @@ function App() {
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog
         onBeforeOpen={() => {
-          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          // 教程要圈的元素都在供应商页上：打开时先回到这一页
           closeProviderPanels();
           setCurrentView("providers");
         }}
@@ -2119,9 +2234,11 @@ function App() {
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
+        onSetupPreview={setSetupPreview}
       />
       <NewLayoutDialog />
       <WhatsNewNotice />
+      <DesktopAppRestartHost />
     </WindowControlsContext.Provider>
   );
 }

@@ -230,6 +230,8 @@ fn custom_anthropic_auth_overrides_only_matching_headers_case_insensitively() {
 fn rejects_settings_that_cannot_be_translated_without_changing_meaning() {
     for (pointer, value) in [
         ("/providers/0/transport", json!("websockets")),
+        ("/providers/0/type", json!("google")),
+        ("/providers/0/wireApi", json!("future-wire")),
         ("/providers/0/hasBearerTokenProvider", json!(true)),
         ("/providers/0/azure", json!({"apiVersion":"2024-10-21"})),
         (

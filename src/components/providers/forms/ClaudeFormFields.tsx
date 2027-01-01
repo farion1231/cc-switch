@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -26,6 +33,7 @@ import {
   Loader2,
   Wand2,
 } from "lucide-react";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,
@@ -58,6 +66,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ProviderProxyField } from "./ProviderProxyField";
 import {
   ClaudeStackModelsField,
   type ClaudeStackModelRow,
@@ -68,6 +77,7 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -186,6 +196,12 @@ interface ClaudeFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
+  // Per-provider outbound proxy
+  proxyUrl: string;
+  onProxyUrlChange: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -204,6 +220,12 @@ interface ClaudeFormFieldsProps {
   /** Stack 布局的模型列表（第一行是这家的默认模型）。 */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
+  actionsRef?: Ref<ClaudeFormFieldsActions>;
+}
+
+export interface ClaudeFormFieldsActions {
+  /** 展开「高级选项」：保存时里面有格式错误，先让用户看到 */
+  expandAdvanced: () => void;
 }
 
 /** 清空列表的 state 更新：已经是空的就原样返回，React 不会因此重渲染 */
@@ -275,6 +297,10 @@ export function ClaudeFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
+  proxyUrl,
+  onProxyUrlChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -285,6 +311,7 @@ export function ClaudeFormFields({
   directModeFormatNotice,
   stackModelRows = [],
   onStackModelRowsChange,
+  actionsRef,
 }: ClaudeFormFieldsProps) {
   const { t } = useTranslation();
   const hasRequestOverrides = Boolean(
@@ -305,6 +332,8 @@ export function ClaudeFormFields({
     isFullUrl ||
     customUserAgent ||
     billingMultiplier ||
+    peakPricing !== undefined ||
+    proxyUrl.trim() ||
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
@@ -320,12 +349,25 @@ export function ClaudeFormFields({
     }
   }, [hasAnyAdvancedValue, isXaiOauthPreset]);
 
-  // Stack 布局的高级区只有完整 URL、User-Agent 和请求覆盖，开了或填了才展开。
+  // Stack 布局的高级区只有完整 URL、代理、User-Agent 和请求覆盖，开了或填了才展开。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
+      !!proxyUrl.trim() ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // Copilot 可用模型列表
@@ -388,6 +430,7 @@ export function ClaudeFormFields({
       {
         apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
         requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
+        proxyUrl: proxyUrl.trim() || undefined,
       },
     )
       .then((models) => {
@@ -406,6 +449,7 @@ export function ClaudeFormFields({
     customUserAgent,
     apiFormat,
     apiKeyField,
+    proxyUrl,
     localProxyHeadersOverride,
     showModelFetchResult,
     t,
@@ -425,8 +469,11 @@ export function ClaudeFormFields({
     copilotModelsRequestRef.current = requestId;
     setModelsLoading(true);
     const fetchModels = selectedGitHubAccountId
-      ? copilotGetModelsForAccount(selectedGitHubAccountId)
-      : copilotGetModels();
+      ? copilotGetModelsForAccount(
+          selectedGitHubAccountId,
+          proxyUrl.trim() || undefined,
+        )
+      : copilotGetModels(proxyUrl.trim() || undefined);
 
     fetchModels
       .then((options) => {
@@ -460,6 +507,7 @@ export function ClaudeFormFields({
   }, [
     isCopilotAuthenticated,
     selectedGitHubAccountId,
+    proxyUrl,
     showModelFetchResult,
     t,
   ]);
@@ -846,13 +894,16 @@ export function ClaudeFormFields({
           <div className="space-y-4">
             {templateValueEntries.map(([key, config]) => (
               <div key={key} className="space-y-2">
-                <FormLabel htmlFor={`template-${key}`}>
+                <FormLabel
+                  htmlFor={`template-${key}`}
+                  className={REQUIRED_LABEL}
+                >
                   {config.label}
                 </FormLabel>
                 <ImeSafeInput
                   id={`template-${key}`}
                   type="text"
-                  required
+                  aria-required
                   value={
                     templateValues[key]?.editorValue ??
                     config.editorValue ??
@@ -916,15 +967,10 @@ export function ClaudeFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>
-  );
-
-  const copilotRoutingNotice = isCopilotPreset && (
-    <p className="text-xs leading-relaxed text-fg-2">
-      {t("copilot.automaticFormatHint")}
-    </p>
   );
 
   // 上游格式、认证字段：经典布局放在高级选项里，Stack 布局放在连接区。
@@ -1011,7 +1057,7 @@ export function ClaudeFormFields({
         <HelpTip title={authFieldLabel}>
           {t("providerForm.authFieldHint", {
             defaultValue:
-              "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。",
+              "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。Key 没错、直连却报 401 时，改选 ANTHROPIC_API_KEY。",
           })}
         </HelpTip>
       </div>
@@ -1060,10 +1106,18 @@ export function ClaudeFormFields({
       />
     );
 
-  // 这一组都只在路由、聚合模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由、聚合模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   const userAgentAndOverrides = (
     <>
-      <p className="text-xs leading-relaxed text-fg-2">
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="claude-peak-pricing"
+          value={peakPricing}
+          baseUrl={baseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
+      <p className="border-t border-border pt-3 text-xs leading-relaxed text-fg-2">
         {t("codexConfig.routeOnlySettingsHint", {
           defaultValue: "以下设置只在路由、聚合模式下生效。",
         })}
@@ -1124,7 +1178,6 @@ export function ClaudeFormFields({
     return (
       <>
         {oauthSections}
-        {copilotRoutingNotice}
         {apiFormatField}
         {apiKeySection}
         {showAuthField && authFieldSelect}
@@ -1143,38 +1196,39 @@ export function ClaudeFormFields({
           />
         )}
 
-        {/* 高级区只有 UA 和请求覆盖；Copilot 的转发会跳过这两项，整块不显示 */}
-        {!isCopilotPreset && (
-          <Collapsible
-            open={stackAdvancedExpanded}
-            onOpenChange={setStackAdvancedExpanded}
-            className="rounded-lg border border-border p-4"
-          >
-            <CollapsibleTrigger asChild>
-              <Button
-                type="button"
-                variant={null}
-                size="sm"
-                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
-              >
-                {stackAdvancedExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-                {t("providerForm.advancedOptionsToggle")}
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-4 pt-2">
-              {fullUrlToggle && (
-                <div className="border-b border-border pb-3">
-                  {fullUrlToggle}
-                </div>
+        {/* Stack 高级区：完整 URL、供应商代理，以及非 Copilot 的 UA / 请求覆盖 */}
+        <Collapsible
+          open={stackAdvancedExpanded}
+          onOpenChange={setStackAdvancedExpanded}
+          className="rounded-lg border border-border p-4"
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant={null}
+              size="sm"
+              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+            >
+              {stackAdvancedExpanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
               )}
-              {userAgentAndOverrides}
-            </CollapsibleContent>
-          </Collapsible>
-        )}
+              {t("providerForm.advancedOptionsToggle")}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-4 pt-2">
+            {fullUrlToggle && (
+              <div className="border-b border-border pb-3">{fullUrlToggle}</div>
+            )}
+            <ProviderProxyField
+              id="claude-provider-proxy-url"
+              value={proxyUrl}
+              onChange={onProxyUrlChange}
+            />
+            {!isCopilotPreset && userAgentAndOverrides}
+          </CollapsibleContent>
+        </Collapsible>
       </>
     );
   }
@@ -1182,7 +1236,6 @@ export function ClaudeFormFields({
   return (
     <>
       {oauthSections}
-      {copilotRoutingNotice}
       {apiKeySection}
       {templateSection}
       {endpointSection}
@@ -1342,7 +1395,7 @@ export function ClaudeFormFields({
                         placeholder={
                           modelBase ||
                           t("providerForm.modelDisplayNamePlaceholder", {
-                            defaultValue: "例如 DeepSeek V4 Pro",
+                            defaultValue: "例如 DeepSeek V4.1 Flash",
                           })
                         }
                         autoComplete="off"
@@ -1470,6 +1523,14 @@ export function ClaudeFormFields({
                       })}
                 </p>
               )}
+            </div>
+
+            <div className="border-t border-border pt-4">
+              <ProviderProxyField
+                id="claude-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
             </div>
 
             {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过 */}

@@ -188,33 +188,36 @@ fn build_final_shell_cd_command(shell: &str, cwd: Option<&Path>) -> String {
     })
     .unwrap_or_default()
 }
-/// `hermes dashboard` 的启动命令行（交给 `launch_terminal_running`）。
+/// 启动 Hermes 网页（`hermes webapp` / 旧版 `hermes dashboard`）的命令行，交给 `launch_terminal_running`。
 ///
 /// Windows 上 Hermes 配置目录指向 WSL（UNC 路径）时，要进对应发行版里启动，
 /// 否则跑起来的是 Windows 本机的 hermes（或报找不到命令），#8689。
 /// Web UI 探测的 `127.0.0.1` 端口由 WSL2 的 localhost 转发到发行版里，不用改。
-pub(crate) fn hermes_dashboard_command_line() -> Result<String, String> {
+pub(crate) fn hermes_web_command_line(subcommand: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
         if let Some(distro) = wsl_distro_for_tool("hermes") {
-            return wsl_hermes_dashboard_line(&distro);
+            return wsl_hermes_web_line(&distro, subcommand);
         }
     }
-    Ok("hermes dashboard".to_string())
+    Ok(format!("hermes {subcommand}"))
 }
 
 /// 用发行版里用户自己的登录交互 shell（`$SHELL -lic`）跑，PATH 才带得上
 /// `~/.local/bin` 这类在 `.bashrc` / `.profile` 里加的目录。只用一个 flag、
-/// 不像版本探测那样失败后换 flag 重试：dashboard 被 Ctrl+C 结束也是非零退出，
+/// 不像版本探测那样失败后换 flag 重试：网页被 Ctrl+C 结束也是非零退出，
 /// 重试会把它再拉起来。
 #[cfg(target_os = "windows")]
-fn wsl_hermes_dashboard_line(distro: &str) -> Result<String, String> {
+fn wsl_hermes_web_line(distro: &str, subcommand: &str) -> Result<String, String> {
     if !is_valid_wsl_distro_name(distro) {
         return Err(format!("Invalid WSL distro name: {distro}"));
     }
     Ok(format!(
         "wsl.exe -d {distro} -- sh -c {}",
-        windows_cmd_double_quote_arg(&wsl_auto_shell_command("hermes dashboard", Some("-lic")))
+        windows_cmd_double_quote_arg(&wsl_auto_shell_command(
+            &format!("hermes {subcommand}"),
+            Some("-lic")
+        ))
     ))
 }
 
@@ -225,6 +228,7 @@ fn wsl_hermes_dashboard_line(distro: &str) -> Result<String, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn open_provider_terminal(
+    app_handle: tauri::AppHandle,
     state: State<'_, crate::store::AppState>,
     agy_accounts: State<'_, crate::commands::AgyAccountState>,
     copilot_auth: State<'_, crate::commands::CopilotAuthState>,
@@ -248,10 +252,13 @@ pub async fn open_provider_terminal(
         .get(&providerId)
         .ok_or_else(|| format!("提供商 {providerId} 不存在"))?;
 
+    let mut sync_agy_pointer_after_launch = false;
     let mut launch = match app_type {
         AppType::Agy => {
             let keep_login = cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true);
-            agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?
+            let launch = agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?;
+            sync_agy_pointer_after_launch = !keep_login;
+            launch
         }
         AppType::Copilot => {
             let account = copilot_bound_account(&copilot_auth, provider).await?;
@@ -310,6 +317,22 @@ pub async fn open_provider_terminal(
 
     launch_provider_terminal(&launch, launch_cwd.as_deref())
         .map_err(|e| format!("启动终端失败: {e}"))?;
+
+    if sync_agy_pointer_after_launch {
+        match sync_agy_direct_pointer_after_terminal_login(state.inner(), provider).await {
+            Ok(true) => {
+                crate::commands::official_cards_sync::emit_official_cards_updated(
+                    &app_handle,
+                    &AppType::Agy,
+                );
+                crate::tray::refresh_tray_menu(&app_handle);
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("终端切号后同步 Antigravity 直连指针失败: {error}");
+            }
+        }
+    }
 
     Ok(true)
 }
@@ -790,6 +813,25 @@ async fn agy_launch_with_login(
         crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider).await?;
     }
     Ok(launch)
+}
+
+/// 绑号官方卡打开终端已切换 agy 全局登录且终端启动成功后，在直连无网关模式下同步直连指针。
+async fn sync_agy_direct_pointer_after_terminal_login(
+    state: &crate::store::AppState,
+    provider: &crate::provider::Provider,
+) -> Result<bool, crate::error::AppError> {
+    let Some(account_id) = crate::services::provider::agy_direct::bound_account_id(provider) else {
+        return Ok(false);
+    };
+    if !crate::services::agy_account::keychain::supported() {
+        return Ok(false);
+    }
+    crate::services::provider::official_account_cards::sync_agy_official_current_for_account(
+        state,
+        &account_id,
+        Some(&provider.id),
+    )
+    .await
 }
 
 /// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
@@ -1807,15 +1849,20 @@ fn launch_linux_terminal(script_file: &std::path::Path) -> Result<(), String> {
     Err(last_error)
 }
 
-/// Check if a command exists using `which`
+/// 在 PATH 里查命令，不调用外部 `which`（Arch 的 base 默认不带）
 #[cfg(target_os = "linux")]
 fn which_command(cmd: &str) -> bool {
-    use std::process::Command;
-    Command::new("which")
-        .arg(cmd)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    std::env::var_os("PATH").is_some_and(|path| command_in_path(cmd, &path))
+}
+
+#[cfg(target_os = "linux")]
+fn command_in_path(cmd: &str, path: &std::ffi::OsStr) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path).any(|dir| {
+        dir.join(cmd)
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
 }
 
 /// Windows: 根据用户首选终端启动
@@ -1859,7 +1906,8 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
     let bat_path = bat_file.to_string_lossy();
-    let ps_cmd = format!("& '{}'", bat_path);
+    // 单引号字符串里的 `'` 要写成 `''`：用户目录带撇号（如 `C:\Users\O'Neil`）时 %TEMP% 路径也带
+    let ps_cmd = format!("& '{}'", bat_path.replace('\'', "''"));
 
     // Try the preferred terminal first
     let result = match terminal {
@@ -1991,6 +2039,78 @@ fn build_windows_cwd_command_str(path: &str) -> (String, Option<String>) {
         format!("cd /d \"{target}\" || exit /b 1\r\n{cleanup}")
     };
     (command, env_value)
+}
+
+/// Program and arguments that run a resume command in PowerShell from the session's directory.
+///
+/// Windows PowerShell defaults to the `Restricted` policy and resolves `codex.ps1` before
+/// `codex.cmd`, so npm-installed CLIs would be refused. `RemoteSigned` applies to this process
+/// only and is enough for shims npm generates locally; `Bypass` next to `-EncodedCommand` is
+/// what antivirus heuristics flag (#9170).
+#[cfg(target_os = "windows")]
+fn windows_session_powershell_command(
+    program: &str,
+    command_line: &str,
+    cwd: Option<&Path>,
+) -> Vec<String> {
+    use base64::Engine;
+    let prefix = cwd
+        .map(|path| {
+            format!(
+                "Set-Location -LiteralPath {}; if (-not $?) {{ exit 1 }}; ",
+                crate::session_manager::terminal::shell_escape(&path.to_string_lossy())
+            )
+        })
+        .unwrap_or_default();
+    let script = format!("{prefix}{command_line}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    [
+        program,
+        "-NoExit",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-EncodedCommand",
+        &encoded,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// Launch a session through PowerShell so Unicode paths and provider assignments share one syntax.
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_windows_session_command(
+    command_line: &str,
+    cwd: Option<&str>,
+    terminal: &str,
+) -> Result<(), String> {
+    let cwd = resolve_launch_cwd(cwd.map(str::to_owned))?;
+    let program = windows_powershell_program(&effective_path_string());
+    let command = windows_session_powershell_command(program, command_line, cwd.as_deref());
+    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    launch_preferred_windows_terminal(terminal, |target| match target {
+        "wt" => run_windows_start_command(&[&["wt"], args.as_slice()].concat(), "Windows Terminal"),
+        "powershell" => run_windows_start_command(&args, "PowerShell"),
+        _ => run_windows_start_command(&["cmd", "/K", &args.join(" ")], "cmd"),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn launch_preferred_windows_terminal(
+    terminal: &str,
+    mut launch: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let terminal = match terminal {
+        "wt" | "powershell" => terminal,
+        _ => "cmd",
+    };
+    match launch(terminal) {
+        Err(error) if terminal != "cmd" => {
+            log::warn!("首选终端 {terminal} 启动失败，回退到 cmd: {error}");
+            launch("cmd")
+        }
+        result => result,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -2399,7 +2519,7 @@ fn launch_windows_terminal_command(
         run_terminal_command(command, terminal_name, env_removals)
     };
 
-    let result = match terminal {
+    launch_preferred_windows_terminal(terminal, |target| match target {
         "powershell" => {
             let command = powershell_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "PowerShell")
@@ -2412,17 +2532,7 @@ fn launch_windows_terminal_command(
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
         }
-    };
-
-    if result.is_err() && terminal != "cmd" {
-        log::warn!(
-            "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
-            result.as_ref().err()
-        );
-        let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
-        return run(command, "cmd");
-    }
-    result
+    })
 }
 
 /// 在 Windows 首选终端里直接执行程序，并经本地命名管道监听程序退出码或终端关闭，
@@ -2660,7 +2770,8 @@ fn launch_terminal_with_script(
         std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
         let bat_path = bat_file.to_string_lossy();
-        let ps_cmd = format!("& '{}'", bat_path);
+        // 单引号字符串里的 `'` 要写成 `''`：用户目录带撇号（如 `C:\Users\O'Neil`）时 %TEMP% 路径也带
+        let ps_cmd = format!("& '{}'", bat_path.replace('\'', "''"));
 
         let result = match terminal {
             "powershell" => run_windows_start_command(
@@ -2706,8 +2817,75 @@ fn launch_terminal_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[cfg(target_os = "windows")]
     use crate::commands::misc::{decode_command_output, merge_path_segments_win};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn falls_back_to_cmd_when_the_preferred_terminal_fails() {
+        for terminal in ["wt", "powershell"] {
+            let mut attempted = Vec::new();
+            let result = launch_preferred_windows_terminal(terminal, |target| {
+                attempted.push(target.to_owned());
+                if target == "cmd" {
+                    Ok(())
+                } else {
+                    Err("terminal launch failed".to_string())
+                }
+            });
+            assert_eq!(result, Ok(()));
+            assert_eq!(attempted, [terminal, "cmd"]);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resumes_an_npm_cli_when_powershell_blocks_scripts_by_default() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let project = root.path().join("Taylor’s $(project) 项目");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            bin.join("cc-switch-fake-cli.ps1"),
+            "New-Item -ItemType File -Name $args[0] | Out-Null\r\n",
+        )
+        .unwrap();
+        let path = format!(
+            "{};{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let run = |marker: &str, skipped: &[&str]| {
+            let command = windows_session_powershell_command(
+                "powershell",
+                &format!("cc-switch-fake-cli {marker}"),
+                Some(&project),
+            );
+            std::process::Command::new(&command[0])
+                .args(
+                    command[1..]
+                        .iter()
+                        .filter(|arg| !skipped.contains(&arg.as_str())),
+                )
+                .env("PATH", &path)
+                // What a machine with the default policy resolves to
+                .env("PSExecutionPolicyPreference", "Restricted")
+                // Modules of the PowerShell 7 that CI runs cargo from do not load in 5.1
+                .env_remove("PSModulePath")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            project.join(marker).exists()
+        };
+
+        assert!(!run(
+            "blocked",
+            &["-NoExit", "-ExecutionPolicy", "RemoteSigned"]
+        ));
+        assert!(run("resumed", &["-NoExit"]));
+    }
 
     #[cfg(target_os = "windows")]
     #[test]
@@ -3185,6 +3363,25 @@ mod tests {
             build_final_shell_cd_command("/bin/bash", Some(Path::new("/tmp/project O'Brien"))),
             "cd '/tmp/project O'\"'\"'Brien' || exit 1\n"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn command_in_path_finds_only_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("my-term");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("not-exe"), "").unwrap();
+        std::fs::create_dir(dir.path().join("a-dir")).unwrap();
+
+        let path = std::env::join_paths(["/nonexistent", dir.path().to_str().unwrap()]).unwrap();
+        assert!(command_in_path("my-term", &path));
+        assert!(!command_in_path("not-exe", &path));
+        assert!(!command_in_path("a-dir", &path));
+        assert!(!command_in_path("missing", &path));
     }
 
     #[cfg(target_os = "linux")]
@@ -3714,13 +3911,17 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         let rc_marker = tmp.path().join("rc-ran");
+        // A login shell can prepend system paths (macOS path_helper). Put the stub first
+        // from the rc itself so an installed agy never receives the fixture arguments.
+        let fixture_path = format!("{}:/usr/bin:/bin", bin.display());
         // A user rc that exports its own Gemini variables must not win.
         // The marker proves the rc file actually ran.
         std::fs::write(
             home.join(rc_name),
             format!(
-                "set -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch '{}'\n",
-                rc_marker.display()
+                "export PATH={}\nset -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch {}\n",
+                shell_single_quote(&fixture_path),
+                shell_single_quote(&rc_marker.to_string_lossy())
             ),
         )
         .unwrap();
@@ -3753,7 +3954,7 @@ mod tests {
         let status = std::process::Command::new("sh")
             .arg(&script)
             .env("HOME", &home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", &fixture_path)
             .env("GEMINI_API_KEY", "from-gui")
             .status()
             .unwrap();
@@ -4145,13 +4346,14 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn wsl_hermes_dashboard_runs_inside_the_distro_login_shell() {
-        let line = wsl_hermes_dashboard_line("Ubuntu-22.04").expect("valid WSL command line");
+    fn wsl_hermes_web_runs_inside_the_distro_login_shell() {
+        let line =
+            wsl_hermes_web_line("Ubuntu-22.04", "dashboard").expect("valid WSL command line");
         assert_eq!(
             line,
             r#"wsl.exe -d Ubuntu-22.04 -- sh -c "\"${SHELL:-sh}\" -lic 'hermes dashboard'""#
         );
-        assert!(wsl_hermes_dashboard_line("Ubuntu & calc").is_err());
+        assert!(wsl_hermes_web_line("Ubuntu & calc", "dashboard").is_err());
     }
 
     #[cfg(unix)]
@@ -4442,5 +4644,98 @@ mod tests {
         assert_eq!(accounts.current_account_id().await, Some(alice));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_login_syncs_direct_pointer_only_for_official_direct_mode() {
+        use crate::database::Database;
+        use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+        use crate::store::AppState;
+        use std::sync::Arc;
+
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let store = crate::live::engine::DeviceStore::for_device();
+        let make_official = |id: &str, acct: Option<&str>| {
+            let mut card = Provider::with_id(
+                id.into(),
+                id.into(),
+                serde_json::json!({"env":{},"config":{}}),
+                None,
+            );
+            card.category = Some("official".into());
+            card.meta = acct.map(|acct| ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("agy_oauth".into()),
+                    account_id: Some(acct.into()),
+                }),
+                ..Default::default()
+            });
+            card
+        };
+        let native = make_official("agy-official", None);
+        let alice = make_official("official-alice", Some("alice"));
+        let custom_alice = make_official("custom-alice", Some("alice"));
+        let bob = make_official("official-bob", Some("bob"));
+        state.db.save_provider(&AppType::Agy, &native).unwrap();
+        state.db.save_provider(&AppType::Agy, &alice).unwrap();
+        state
+            .db
+            .save_provider(&AppType::Agy, &custom_alice)
+            .unwrap();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        let current_id = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .map(|card| card.id)
+        };
+
+        // 未绑号官方卡 → 不动指针
+        assert!(
+            !sync_agy_direct_pointer_after_terminal_login(&state, &native)
+                .await
+                .unwrap()
+        );
+        assert_eq!(current_id(), None);
+
+        // 绑号官方卡 → 同步空指针到目标卡
+        assert!(sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("official-bob"));
+
+        // 同账号存在多张绑号卡 → 优先选中打开终端的那张卡（preferred_card_id）
+        assert!(
+            sync_agy_direct_pointer_after_terminal_login(&state, &custom_alice)
+                .await
+                .unwrap()
+        );
+        assert_eq!(current_id().as_deref(), Some("custom-alice"));
+
+        // 用户主动选择的未绑号原生卡 → 保留
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            AppType::Agy.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some("agy-official".into())),
+        )
+        .unwrap();
+        assert!(!sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
+
+        // 第三方网关文件开启 → 不覆盖
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        assert!(!sync_agy_direct_pointer_after_terminal_login(&state, &bob)
+            .await
+            .unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
     }
 }

@@ -1,19 +1,25 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it, vi } from "vitest";
 import { GrokBuildProviderForm } from "@/components/providers/forms/GrokBuildProviderForm";
+import type { ProviderMeta } from "@/types";
+import { expectSaveBlocked } from "../utils/saveBlocked";
+import { settingsApi } from "@/lib/api";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
+    id,
     value,
     onChange,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
   }) => (
     <textarea
+      id={id}
       aria-label="raw-config"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -125,7 +131,7 @@ describe("GrokBuildProviderForm", () => {
     expect(container.querySelector("#grokbuild-api-backend")).toBeNull();
     expect(screen.getByText("高级选项")).toBeInTheDocument();
     expect(container.querySelector("#grokbuild-context-window")).toHaveValue(
-      500000,
+      "500000",
     );
     // 默认的 Responses 格式不再把高级区自动展开。
     expect(screen.queryByText("上游格式")).toBeNull();
@@ -175,9 +181,9 @@ context_window = 500000
     expect(selected.base_url).toBe("https://relay.example.com/v1");
   });
 
-  it("renders localized validation feedback for malformed TOML", async () => {
+  it("locks the form and keeps the text as typed while the TOML is broken", async () => {
     const onSubmit = vi.fn();
-    render(
+    const { container } = render(
       <GrokBuildProviderForm
         submitLabel="Save"
         onSubmit={onSubmit}
@@ -185,12 +191,103 @@ context_window = 500000
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("raw-config"), {
-      target: { value: "[models" },
-    });
+    // 刚打开的空表单不该有红字
+    expect(screen.queryByText(/Invalid config\.toml:/)).toBeNull();
+
+    const raw = screen.getByLabelText<HTMLTextAreaElement>("raw-config");
+    const broken = '[ui]\ntheme = "dark"\n[models';
+    fireEvent.change(raw, { target: { value: broken } });
 
     expect(screen.getByText(/Invalid config\.toml:/)).toBeInTheDocument();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector("#codexBaseUrl")).toBeDisabled();
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "Save" }),
+      onSubmit,
+      "grokbuild-config-toml",
+    );
+    expect(raw.value).toBe(broken);
+
+    fireEvent.change(raw, { target: { value: '[ui]\ntheme = "dark"\n' } });
+    expect(container.querySelector("#codexBaseUrl")).toBeEnabled();
+    fireEvent.change(container.querySelector("#codexBaseUrl")!, {
+      target: { value: "https://relay.example.com/v1" },
+    });
+    expect(parseToml(raw.value)).toMatchObject({ ui: { theme: "dark" } });
+  });
+
+  it("points at each unfilled field when saving", async () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    const type = (selector: string, value: string) =>
+      fireEvent.change(container.querySelector(selector)!, {
+        target: { value },
+      });
+
+    await expectSaveBlocked(save, onSubmit, "name");
+    type('input[name="name"]', "Relay");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "codexApiKey",
+      "providerForm.validation.apiKeyRequired",
+    );
+    type("#codexApiKey", "sk-test");
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "codexBaseUrl",
+      "providerForm.validation.urlRequired",
+    );
+    type("#codexBaseUrl", "https://relay.example.com/v1");
+
+    // 高级选项收着也能展开并跳到出错的那一项
+    fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
+    type("#codex-billing-multiplier", "abc");
+    fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
+    expect(container.querySelector("#codex-billing-multiplier")).toBeNull();
+    await expectSaveBlocked(save, onSubmit, "codex-billing-multiplier");
+  });
+
+  it("accepts an env_key card without an API key", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="env-relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Env Relay",
+          settingsConfig: {
+            config: `[models]
+default = "grok-4.7"
+
+[model."grok-4.7"]
+model = "grok-4.7"
+base_url = "https://relay.example.com/v1"
+name = "Env Relay"
+env_key = "RELAY_KEY"
+api_backend = "responses"
+context_window = 500000
+`,
+          },
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const { config } = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
+    expect((parseToml(config) as any).model["grok-4.7"].env_key).toBe(
+      "RELAY_KEY",
+    );
   });
 
   it("loads edit-mode values and does not resubmit stale custom endpoints", async () => {
@@ -420,6 +517,188 @@ context_window = 500000
     expect(
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeInTheDocument();
+  });
+
+  const relayCard = (meta?: ProviderMeta) => ({
+    name: "Relay",
+    category: "custom" as const,
+    settingsConfig: {
+      config:
+        '[models]\ndefault = "grok-4.7"\n\n[model."grok-4.7"]\nmodel = "grok-4.7"\nbase_url = "https://relay.example.com/v1"\nname = "Relay"\napi_key = "sk"\napi_backend = "responses"\ncontext_window = 500000\n',
+    },
+    meta,
+  });
+
+  it("keeps desktop sync off until the user turns it on", async () => {
+    const status = vi
+      .spyOn(settingsApi, "getGrokBuildDesktopStatus")
+      .mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "3.36.4",
+        installPath: "/Applications/Cursor.app",
+        dataDirExists: true,
+      });
+    try {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      render(
+        <GrokBuildProviderForm
+          providerId="relay"
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          initialData={relayCard()}
+        />,
+      );
+      const toggle = await screen.findByRole("switch", {
+        name: "同步到 Grok Build Desktop",
+      });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toHaveAccessibleDescription(/经过 Grok Build 的服务器/);
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSubmit.mock.calls[0][0].meta.grokDesktopSync).toBeUndefined();
+
+      await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSubmit.mock.calls[1][0].meta.grokDesktopSync).toBe(true);
+    } finally {
+      status.mockRestore();
+    }
+  });
+
+  it("hides desktop sync without the desktop app unless it is already on", async () => {
+    const props = {
+      providerId: "relay",
+      submitLabel: "Save",
+      onSubmit: vi.fn(),
+      onCancel: () => {},
+    };
+    const name = "同步到 Grok Build Desktop";
+    const { unmount } = render(
+      <GrokBuildProviderForm {...props} initialData={relayCard()} />,
+    );
+    await waitFor(() => expect(screen.getByLabelText("API Key")).toBeVisible());
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    unmount();
+
+    render(
+      <GrokBuildProviderForm
+        {...props}
+        initialData={relayCard({ grokDesktopSync: true })}
+      />,
+    );
+    expect(screen.getByRole("switch", { name })).toBeChecked();
+  });
+
+  it("explains why a card can't sync and only lets an enabled one be turned off", async () => {
+    const status = vi
+      .spyOn(settingsApi, "getGrokBuildDesktopStatus")
+      .mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "3.36.4",
+        installPath: "/Applications/Cursor.app",
+        dataDirExists: true,
+      });
+    const props = {
+      providerId: "relay",
+      submitLabel: "Save",
+      onSubmit: vi.fn(),
+      onCancel: () => {},
+    };
+    const name = "同步到 Grok Build Desktop";
+    try {
+      const { unmount } = render(
+        <GrokBuildProviderForm
+          {...props}
+          initialData={relayCard({ apiFormat: "anthropic" })}
+        />,
+      );
+      const toggle = await screen.findByRole("switch", { name });
+      expect(toggle).toBeDisabled();
+      expect(toggle).toHaveAccessibleDescription(
+        /notifications\.grokBuildDesktop\.unsupportedCard|不能同步到/,
+      );
+      unmount();
+
+      render(
+        <GrokBuildProviderForm
+          {...props}
+          initialData={relayCard({
+            apiFormat: "anthropic",
+            grokDesktopSync: true,
+          })}
+        />,
+      );
+      const enabled = screen.getByRole("switch", { name });
+      expect(enabled).toBeEnabled();
+      await userEvent.click(enabled);
+      expect(enabled).not.toBeChecked();
+    } finally {
+      status.mockRestore();
+    }
+  });
+
+  it("offers the desktop account on official cards only with the desktop app", async () => {
+    const status = vi.spyOn(settingsApi, "getGrokBuildDesktopStatus");
+    try {
+      render(
+        <GrokBuildProviderForm
+          providerId="grokbuild-official"
+          submitLabel="Save"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+          initialData={{
+            name: "Grok Official",
+            category: "official",
+            settingsConfig: { config: "" },
+          }}
+        />,
+      );
+      await waitFor(() => expect(status).toHaveBeenCalled());
+      await status.mock.results[0].value;
+      expect(
+        screen.queryByLabelText("联动 Grok Build Desktop 账号"),
+      ).toBeNull();
+    } finally {
+      status.mockRestore();
+    }
+  });
+
+  it("preserves and submits grokDesktopAccountId on official cards", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+          meta: {
+            grokDesktopAccountId: "grok|user_desktop_1",
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("联动 Grok Build Desktop 账号"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetCategory: "official",
+        meta: expect.objectContaining({
+          grokDesktopAccountId: "grok|user_desktop_1",
+        }),
+      }),
+    );
   });
 
   // #7724：官方条目只有名称/备注，没有任何配置编辑入口，用户改不了全局设置。

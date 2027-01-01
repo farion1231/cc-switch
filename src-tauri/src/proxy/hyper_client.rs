@@ -5,7 +5,7 @@
 //! Falls back to hyper-util Client (title-case headers) when raw write is not feasible.
 //! Idle upstream connections are reused through `upstream_pool`.
 //! A failed pooled exchange gets one fresh raw attempt when no bytes reached TCP
-//! or when replacing the existing direct-path replay via hyper-util.
+//! or when a direct request uses a safe HTTP method.
 
 use super::upstream_pool::{
     self, PoolKey, PooledIo, PooledStream, ProxySocket, RawRequest, Taken, TrackedBody,
@@ -293,8 +293,8 @@ impl ProxyResponse {
 /// 1. Primary: raw HTTP/1.1 write via TLS stream with exact original header casing
 ///    (from `OriginalHeaderCases` captured by peek in server.rs), then hand off to
 ///    hyper for response parsing.
-/// 2. Fallback: hyper-util Client with `title_case_headers(true)` when raw write
-///    isn't feasible (e.g., missing original cases).
+/// 2. Direct requests only: fall back to hyper-util with `title_case_headers(true)`
+///    when raw write isn't feasible (e.g., missing original cases).
 ///
 /// The caller is expected to include `Host` in the supplied `headers` at the
 /// correct position.
@@ -317,11 +317,11 @@ pub async fn send_request(
     proxy_url: Option<&str>,
 ) -> Result<ProxyResponse, ProxyError> {
     // Extract our own OriginalHeaderCases if available
-    let original_cases = original_extensions.get::<OriginalHeaderCases>().cloned();
-    let has_cases = original_cases
-        .as_ref()
-        .map(|c| !c.cases.is_empty())
-        .unwrap_or(false);
+    let original_cases = original_extensions
+        .get::<OriginalHeaderCases>()
+        .cloned()
+        .unwrap_or_default();
+    let has_cases = !original_cases.cases.is_empty();
     log::debug!(
         "[HyperClient] Sending request: target={}, header_count={}, \
          has_host={}, has_original_cases={has_cases}, proxy={:?}",
@@ -331,25 +331,22 @@ pub async fn send_request(
         proxy_url.map(super::http_client::mask_url),
     );
 
-    if let Some(original_cases) = original_cases
-        .as_ref()
-        .filter(|cases| !cases.cases.is_empty())
-    {
-        // Primary path: use raw write + hyper handshake for exact header casing
+    // An incomplete TCP peek can leave the case map empty. The raw writer still
+    // emits all headers in that case and is the only path that honors CONNECT.
+    if has_cases || proxy_url.is_some() {
         let result = tokio::time::timeout(
             timeout,
-            send_raw_request(&uri, &method, &headers, original_cases, &body, proxy_url),
+            send_raw_request(&uri, &method, &headers, &original_cases, &body, proxy_url),
         )
         .await
         .map_err(|_| ProxyError::Timeout(format!("请求超时: {}s", timeout.as_secs())))?;
 
         match result {
             Ok(resp) => return Ok(resp),
-            Err(RawExchangeError::Final(e)) => return Err(e),
-            Err(RawExchangeError::DirectFallback(e)) => {
+            Err(RawExchangeError::DirectFallback(e)) if proxy_url.is_none() => {
                 log::warn!("[HyperClient] Raw write failed, falling back to hyper-util: {e}");
-                // Fall through to hyper-util Client
             }
+            Err(RawExchangeError::Final(e) | RawExchangeError::DirectFallback(e)) => return Err(e),
         }
     }
 
@@ -531,21 +528,22 @@ async fn exchange_raw_request(
     direct: bool,
     connect: impl Future<Output = Result<PooledStream, ProxyError>>,
 ) -> Result<ProxyResponse, RawExchangeError> {
+    // A lost response does not mean the upstream failed to process a POST.
+    // Only safe methods may be retried once delivery is ambiguous.
+    let can_replay = direct && method.is_safe();
     let fresh_error = if let Taken::Idle(stream) = pool.take(key) {
         log::debug!("[UpstreamPool] upstream connection: reused idle connection");
         let error = match upstream_pool::write_raw_request(pool, key, &request, stream).await {
             Ok(io) => match do_hyper_response(io, method.clone()).await {
                 Ok(response) => return Ok(response),
-                Err(error) if direct => error,
+                Err(error) if can_replay => error,
                 Err(error) => return Err(RawExchangeError::Final(error)),
             },
-            Err(failure) if direct || !failure.wrote_bytes => failure.error,
+            Err(failure) if can_replay || !failure.wrote_bytes => failure.error,
             Err(failure) => return Err(RawExchangeError::Final(failure.error)),
         };
         log::debug!("[UpstreamPool] retrying on a new raw connection: {error}");
-        // For direct requests this replaces the existing hyper-util replay. A
-        // failure here must not fall through to a third attempt. Through a proxy
-        // we only get here if TCP did not accept any bytes of the failed write.
+        // The fresh connection is the last attempt, even if it fails to connect.
         RawExchangeError::Final
     } else {
         log::debug!("[UpstreamPool] upstream connection: opened new connection (none idle)");
@@ -559,10 +557,20 @@ async fn exchange_raw_request(
     let stream = connect.await.map_err(fresh_error)?;
     let io = upstream_pool::write_raw_request(pool, key, &request, stream)
         .await
-        .map_err(|failure| fresh_error(failure.error))?;
+        .map_err(|failure| {
+            if failure.wrote_bytes && !can_replay {
+                RawExchangeError::Final(failure.error)
+            } else {
+                fresh_error(failure.error)
+            }
+        })?;
     do_hyper_response(io, method.clone())
         .await
-        .map_err(fresh_error)
+        .map_err(if can_replay {
+            fresh_error
+        } else {
+            RawExchangeError::Final
+        })
 }
 
 /// Open a direct TCP connection to `host:port` with Happy Eyeballs.
@@ -1406,7 +1414,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_replay_after_a_reused_connection_fails_stays_raw_and_runs_once() {
+    async fn direct_post_is_not_replayed_after_the_upstream_received_it() {
+        for reused in [false, true] {
+            let expected = if reused { 2 } else { 1 };
+            let server = TestServer::start_script(move |request| {
+                (request.index != expected).then(|| Reply::fixed(request.bytes.clone()))
+            })
+            .await;
+            let url = server.url();
+            if reused {
+                send_and_expect_echo(&url, None).await;
+                assert_pooled_again(&UpstreamPool::global(), &pool_key_for(&server)).await;
+            }
+            let result = send_raw(&url, None).await;
+            assert_eq!(
+                server.requests(),
+                vec![standard_raw_request_bytes(); expected]
+            );
+            assert_eq!(server.accepted(), 1);
+            assert!(matches!(result, Err(ProxyError::ForwardFailed(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_get_replay_after_a_reused_connection_fails_stays_raw_and_runs_once() {
         for retry_succeeds in [true, false] {
             let server = TestServer::start_script(move |request| match request.index {
                 2 => None,
@@ -1418,15 +1449,33 @@ mod tests {
             send_and_expect_echo(&url, None).await;
             assert_pooled_again(&UpstreamPool::global(), &pool_key_for(&server)).await;
 
-            let result = send_raw(&url, None).await;
+            let (_, headers, cases, _) = pool_test_request();
+            let expected =
+                build_raw_request(&http::Method::GET, "/v1/messages", &headers, &cases, &[]);
+            let mut extensions = http::Extensions::new();
+            extensions.insert(cases);
+            let result = send_request(
+                url.parse().unwrap(),
+                "pool-test",
+                http::Method::GET,
+                headers,
+                extensions,
+                vec![],
+                Duration::from_secs(30),
+                None,
+            )
+            .await;
             if retry_succeeds {
                 let response = result.expect("a fresh raw connection should recover the request");
                 let echoed = response.bytes_with_limit(1 << 20).await.unwrap();
-                assert_eq!(echoed.as_ref(), standard_raw_request_bytes().as_slice());
+                assert_eq!(echoed.as_ref(), expected.as_slice());
             } else {
                 assert!(matches!(result, Err(ProxyError::ForwardFailed(_))));
             }
-            assert_eq!(server.requests(), vec![standard_raw_request_bytes(); 3]);
+            assert_eq!(
+                server.requests(),
+                vec![standard_raw_request_bytes(), expected.clone(), expected]
+            );
             assert_eq!(server.accepted(), 2);
         }
     }
@@ -1892,6 +1941,42 @@ mod tests {
         .await;
         assert_eq!(a.accepted(), 1, "target a must see exactly one connection");
         assert_eq!(b.accepted(), 1, "target b must see exactly one connection");
+    }
+
+    #[tokio::test]
+    async fn explicit_proxy_uses_connect_even_without_original_header_cases() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let upstream = TestServer::start(|request| Reply::fixed(request.bytes.clone())).await;
+        for with_empty_map in [true, false] {
+            let (port, accepted) = spawn_connect_proxy().await;
+            let proxy = format!("http://127.0.0.1:{port}");
+            let (method, headers, _, body) = pool_test_request();
+            let mut extensions = http::Extensions::new();
+            if with_empty_map {
+                extensions.insert(OriginalHeaderCases::default());
+            }
+            let expected = build_raw_request(
+                &method,
+                "/v1/messages",
+                &headers,
+                &OriginalHeaderCases::default(),
+                &body,
+            );
+            let response = send_request(
+                upstream.url().parse().unwrap(),
+                "pool-test",
+                method,
+                headers,
+                extensions,
+                body,
+                Duration::from_secs(5),
+                Some(&proxy),
+            )
+            .await
+            .unwrap();
+            assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            assert_eq!(response.bytes_with_limit(1 << 20).await.unwrap(), expected);
+        }
     }
 
     /// R5: the CONNECT tunnel path still works and is pooled per proxy URL — two

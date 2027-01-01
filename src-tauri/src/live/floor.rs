@@ -41,6 +41,8 @@ pub const CLAUDE_FLOOR_ENV_KEYS: &[&str] = &[
     "CLAUDE_CODE_OAUTH_SCOPES",
     // 与顶层 apiKeyHelper 配套。
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+    // 与顶层 customHeadersHelper 配套。
+    "CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS",
 ];
 
 /// Claude Code `settings.json` 的 `env` 里，这个键是否是关键字段。
@@ -59,6 +61,8 @@ pub fn claude_floor_env(key: &str) -> bool {
 /// Claude Code `settings.json` 顶层的关键字段。
 pub const CLAUDE_FLOOR_TOP: &[&str] = &[
     "apiKeyHelper",
+    // 运行命令取网关的附加请求头，里面常是短期令牌，不能带给下一家。
+    "customHeadersHelper",
     "apiBaseUrl",
     "primaryModel",
     "smallFastModel",
@@ -87,9 +91,11 @@ pub fn claude_floor_top(key: &str) -> bool {
 pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     // AtlasCloud、Soshow 等不接受实验性 beta 头。
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
-    // DeepSeek 等严格校验工具 schema，带着 Artifact 工具每个请求都 400。
+    // Claude Code 2.1.265–2.1.267 的 Artifact 工具 schema 会被 DeepSeek 等拒绝，每个请求都
+    // 400，2.1.268 已修。表单不再提供开关，已有的卡仍靠这里在切走时清掉。
     "CLAUDE_CODE_DISABLE_ARTIFACT",
-    // 第三方地址下默认关闭，只有上游转发 tool_reference 块时才能打开。
+    // Claude Code 2.1.304 起第三方地址也默认开启。上游不认搜索字段、又不回
+    // 400/422 的（如 llama.cpp 回 500）要写 "false" 关掉，所以跟着供应商走。
     "ENABLE_TOOL_SEARCH",
     // 官方文档写明给代理、网关、第三方用的兼容选项。
     "CLAUDE_CODE_DISABLE_THINKING",
@@ -99,6 +105,10 @@ pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
     // 调整子代理模型的选取顺序。
     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+    // 自动模式审批、网页搜索各自指定的模型，是供应商自己的模型名。用户也可能设成全局，
+    // 所以不列为关键字段，只跟着写了它的卡走。
+    "CLAUDE_CODE_AUTO_MODE_MODEL",
+    "CLAUDE_CODE_WEB_SEARCH_MODEL",
     // auto mode 的服务端分类器只有官方端点支持；网关场景要设 0，否则会话被
     // 阻断式提示卡住（官方文档给代理、网关的兼容选项）。
     "CLAUDE_CODE_AUTO_MODE_SERVER",

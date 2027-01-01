@@ -22,7 +22,6 @@ import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets"
 import type { PiProviderPreset } from "@/config/piProviderPresets";
 import type { OmpProviderPreset } from "@/config/ompProviderPresets";
 import type { QoderProviderPreset } from "@/config/qoderProviderPresets";
-import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
 import {
   universalProviderPresets,
@@ -49,7 +48,6 @@ import {
   presetDisplayName,
   presetDomain,
   presetGroup,
-  presetMatches,
   presetNeedsRouting,
   presetPlanLabel,
   presetRegionLabel,
@@ -62,7 +60,6 @@ import {
   presetVersions,
   sectionPresetRows,
   sortPresetRowsByName,
-  sortPresetsByName,
   type PresetGroup,
   type PresetRowItem,
 } from "./presetGroups";
@@ -91,31 +88,6 @@ export type PresetEntry = {
   preset: AnyPreset;
 };
 
-export function getPresetDisplayName(
-  preset: AnyPreset,
-  t: PresetTranslator,
-): string {
-  return presetDisplayName(preset, t);
-}
-
-/** 搜索：名称、显示名、域名主体、别名（中文名、公司名） */
-export function filterPresetEntries(
-  entries: PresetEntry[],
-  query: string,
-  t: PresetTranslator,
-): PresetEntry[] {
-  if (!query.trim()) return entries;
-  return entries.filter((entry) => presetMatches(entry, query, t));
-}
-
-/** 按名称排（中文名按拼音插进字母序），不再有官方 / 赞助商置顶；有排位约定的按 `PRESET_SORT_WEIGHTS` 排 */
-export function getVisiblePresetEntries(
-  entries: PresetEntry[],
-  { query, t }: { query: string; t: PresetTranslator },
-): PresetEntry[] {
-  return sortPresetsByName(filterPresetEntries(entries, query, t), t);
-}
-
 /** 第 1 步的一行和搜索命中的版本下标（空 = 整家命中） */
 export interface VisiblePresetRow {
   row: PresetRowItem;
@@ -139,12 +111,9 @@ type PickerCategory = "all" | PresetGroup | "universal";
 interface ProviderPresetSelectorProps {
   selectedPresetId: string | null;
   presetEntries: PresetEntry[];
-  /** 旧的分类名表，保留给调用方；v7 的分类由预设字段推算 */
-  presetCategoryLabels?: Record<string, string>;
   onPresetChange: (value: string) => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
   onManageUniversalProviders?: () => void;
-  category?: ProviderCategory;
   barAction?: React.ReactNode;
   /** Claude 官方预设不能跳授权中心（配置目录在 WSL，或状态还没读到）：留在表单里 */
   claudeOfficialBlocked?: boolean;

@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use tempfile::{tempdir, TempDir};
+use tempfile::tempdir;
 use zip::write::SimpleFileOptions;
 use zip::DateTime;
 
@@ -21,8 +21,9 @@ use crate::services::sync_protocol::{
 /// 否则技能装得上、同步却恢复不了。字节上限 `MAX_SYNC_ARTIFACT_BYTES` 仍然兜底。
 const MAX_EXTRACT_ENTRIES: usize = 30_000;
 
+#[derive(Debug)]
 pub(crate) struct SkillsBackup {
-    temporary_dir: Option<TempDir>,
+    transaction: PathBuf,
     backup_dir: PathBuf,
     ssot_path: PathBuf,
     existed: bool,
@@ -73,7 +74,7 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-pub(crate) fn restore_skills_zip(raw: &[u8]) -> Result<(), AppError> {
+pub(crate) fn restore_skills_zip(raw: &[u8]) -> Result<SkillsBackup, AppError> {
     restore_skills_zip_with_ssot(raw, || {
         SkillService::get_ssot_dir().map_err(|e| {
             localized(
@@ -88,7 +89,7 @@ pub(crate) fn restore_skills_zip(raw: &[u8]) -> Result<(), AppError> {
 fn restore_skills_zip_with_ssot(
     raw: &[u8],
     resolve_ssot: impl FnOnce() -> Result<PathBuf, AppError>,
-) -> Result<(), AppError> {
+) -> Result<SkillsBackup, AppError> {
     let tmp = tempdir().map_err(|e| {
         io_context_localized(
             "webdav.sync.skills_extract_tmpdir_failed",
@@ -183,7 +184,7 @@ fn restore_skills_zip_with_ssot(
     }
 
     let ssot = resolve_ssot()?;
-    replace_skills_dir(Some(&extracted), &ssot, &RealSkillsFs)
+    begin_skills_replacement(Some(&extracted), &ssot, &RealSkillsFs)
 }
 
 // Keep filesystem failures injectable without touching process-global state in tests.
@@ -206,11 +207,11 @@ impl SkillsFs for RealSkillsFs {}
 
 /// Stage on the SSOT filesystem before moving live skills. Only this attempt's
 /// directory is ever cleaned up; an older recovery copy may be the only intact one.
-fn replace_skills_dir(
+fn begin_skills_replacement(
     source: Option<&Path>,
     ssot: &Path,
     operations: &impl SkillsFs,
-) -> Result<(), AppError> {
+) -> Result<SkillsBackup, AppError> {
     if let Some(source) = source {
         // copy_dir_recursive intentionally skips missing sources in other callers.
         // A missing recovery snapshot must not be interpreted as an empty snapshot.
@@ -277,9 +278,23 @@ fn replace_skills_dir(
         }
     }
 
-    // Files are committed. Cleanup failure must not report a failed restore and
-    // cause apply_snapshot to skip the matching database import.
-    cleanup_skills_transaction(&transaction, operations);
+    // Keep the original tree intact on the same filesystem until SQL commits.
+    Ok(SkillsBackup {
+        transaction,
+        backup_dir: previous,
+        ssot_path: ssot.to_owned(),
+        existed: had_live,
+    })
+}
+
+#[cfg(test)]
+fn replace_skills_dir(
+    source: Option<&Path>,
+    ssot: &Path,
+    operations: &impl SkillsFs,
+) -> Result<(), AppError> {
+    let backup = begin_skills_replacement(source, ssot, operations)?;
+    cleanup_skills_transaction(&backup.transaction, operations);
     Ok(())
 }
 
@@ -310,58 +325,41 @@ fn cleanup_skills_transaction(path: &Path, operations: &impl SkillsFs) {
     }
 }
 
-pub(crate) fn backup_current_skills() -> Result<SkillsBackup, AppError> {
-    let ssot = SkillService::get_ssot_dir().map_err(|e| {
-        localized(
-            "webdav.sync.skills_ssot_dir_failed",
-            format!("获取 Skills SSOT 目录失败: {e}"),
-            format!("Failed to resolve Skills SSOT directory: {e}"),
-        )
-    })?;
-    let tmp = tempdir().map_err(|e| {
-        io_context_localized(
-            "webdav.sync.skills_backup_tmpdir_failed",
-            "创建 skills 备份临时目录失败",
-            "Failed to create temporary directory for skills backup",
-            e,
-        )
-    })?;
-    let backup_dir = tmp.path().join("skills-backup");
-
-    let existed = ssot.exists();
-    if existed {
-        copy_dir_recursive(&ssot, &backup_dir)?;
+impl SkillsBackup {
+    pub(crate) fn commit(self) {
+        cleanup_skills_transaction(&self.transaction, &RealSkillsFs);
     }
 
-    Ok(SkillsBackup {
-        temporary_dir: Some(tmp),
-        backup_dir,
-        ssot_path: ssot,
-        existed,
-    })
-}
+    fn restore(&self, operations: &impl SkillsFs) -> Result<(), AppError> {
+        let remote = self.transaction.join("new");
+        operations
+            .rename(&self.ssot_path, &remote)
+            .map_err(|e| skills_rename_error(&self.ssot_path, &remote, e))?;
+        if self.existed {
+            if let Err(error) = operations.rename(&self.backup_dir, &self.ssot_path) {
+                // Leave both trees recoverable even if restoring the remote tree fails.
+                if !self.ssot_path.exists() {
+                    let _ = operations.rename(&remote, &self.ssot_path);
+                }
+                return Err(skills_rename_error(
+                    &self.backup_dir,
+                    &self.ssot_path,
+                    error,
+                ));
+            }
+        }
+        Ok(())
+    }
 
-pub(crate) fn restore_skills_from_backup(backup: &SkillsBackup) -> Result<(), AppError> {
-    replace_skills_dir(
-        backup.existed.then_some(backup.backup_dir.as_path()),
-        &backup.ssot_path,
-        &RealSkillsFs,
-    )
-}
-
-impl SkillsBackup {
     pub(crate) fn rollback_after_import_error(self, db_error: AppError) -> AppError {
-        self.rollback_after_import_error_with(db_error, restore_skills_from_backup)
+        self.rollback_after_import_error_with(db_error, |backup| backup.restore(&RealSkillsFs))
     }
 
     fn rollback_after_import_error_with(
-        mut self,
+        self,
         db_error: AppError,
         rollback: impl FnOnce(&SkillsBackup) -> Result<(), AppError>,
     ) -> AppError {
-        // Retain the pre-import snapshot before rollback can move files or panic.
-        // A replacement helper's recovery tree may contain the remote snapshot.
-        let recovery_container = self.temporary_dir.take().map(TempDir::keep);
         if let Err(rollback_error) = rollback(&self) {
             let recovery_path = self.backup_dir.clone();
             return localized(
@@ -370,9 +368,7 @@ impl SkillsBackup {
                 format!("Database import failed: {db_error}; skills rollback also failed: {rollback_error}; pre-import skills snapshot retained at {}", recovery_path.display()),
             );
         }
-        if let Some(path) = recovery_container {
-            cleanup_skills_transaction(&path, &RealSkillsFs);
-        }
+        self.commit();
         db_error
     }
 }
@@ -870,16 +866,9 @@ mod tests {
             assert!(!self.live.join("remote.txt").exists());
         }
 
-        fn backup(&self) -> super::SkillsBackup {
-            let tmp = tempdir().unwrap();
-            let backup_dir = tmp.path().join("skills-backup");
-            super::copy_dir_recursive(&self.live, &backup_dir).unwrap();
-            super::SkillsBackup {
-                temporary_dir: Some(tmp),
-                backup_dir,
-                ssot_path: self.live.clone(),
-                existed: true,
-            }
+        fn install(&self) -> super::SkillsBackup {
+            super::begin_skills_replacement(Some(&self.source), &self.live, &super::RealSkillsFs)
+                .unwrap()
         }
     }
 
@@ -1089,10 +1078,8 @@ mod tests {
     #[test]
     fn skills_import_rollback_success_restores_snapshot_and_returns_database_error() {
         let fixture = RestoreFixture::new();
-        let backup = fixture.backup();
-        let temporary_backup = backup.temporary_dir.as_ref().unwrap().path().to_path_buf();
-        super::replace_skills_dir(Some(&fixture.source), &fixture.live, &super::RealSkillsFs)
-            .unwrap();
+        let backup = fixture.install();
+        let temporary_backup = backup.transaction.clone();
         let error = backup.rollback_after_import_error(crate::error::AppError::Message(
             "database import failed".into(),
         ));
@@ -1104,11 +1091,9 @@ mod tests {
     #[test]
     fn skills_import_failed_rollback_preserves_pre_import_snapshot_after_drop() {
         let fixture = RestoreFixture::new();
-        let backup = fixture.backup();
+        let backup = fixture.install();
         let original_snapshot = backup.backup_dir.clone();
-        let temporary_backup = backup.temporary_dir.as_ref().unwrap().path().to_path_buf();
-        super::replace_skills_dir(Some(&fixture.source), &fixture.live, &super::RealSkillsFs)
-            .unwrap();
+        let temporary_backup = backup.transaction.clone();
         let operations = FaultySkillsFs {
             fail_renames: vec![2, 3],
             ..Default::default()
@@ -1116,13 +1101,7 @@ mod tests {
         let error = backup
             .rollback_after_import_error_with(
                 crate::error::AppError::Message("database import failed".into()),
-                |backup| {
-                    super::replace_skills_dir(
-                        Some(&backup.backup_dir),
-                        &backup.ssot_path,
-                        &operations,
-                    )
-                },
+                |backup| backup.restore(&operations),
             )
             .to_string();
         assert!(error.contains("database import failed"));
@@ -1132,9 +1111,8 @@ mod tests {
             std::fs::read_to_string(original_snapshot.join("original.txt")).unwrap(),
             "original skills"
         );
-        // The helper's recovery tree is the remote snapshot, not the original one.
         assert_eq!(
-            std::fs::read_to_string(fixture.transactions()[0].join("previous/remote.txt")).unwrap(),
+            std::fs::read_to_string(temporary_backup.join("new/remote.txt")).unwrap(),
             "remote skills"
         );
         std::fs::remove_dir_all(temporary_backup).unwrap();
@@ -1142,11 +1120,9 @@ mod tests {
     #[test]
     fn skills_import_rollback_unwind_preserves_pre_import_snapshot() {
         let fixture = RestoreFixture::new();
-        let backup = fixture.backup();
+        let backup = fixture.install();
         let original_snapshot = backup.backup_dir.clone();
-        let temporary_backup = backup.temporary_dir.as_ref().unwrap().path().to_path_buf();
-        super::replace_skills_dir(Some(&fixture.source), &fixture.live, &super::RealSkillsFs)
-            .unwrap();
+        let temporary_backup = backup.transaction.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             backup.rollback_after_import_error_with(
                 crate::error::AppError::Message("database import failed".into()),
@@ -1445,4 +1421,30 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+#[serial_test::serial]
+fn failed_import_restores_directory_aliases() {
+    let _home = crate::test_support::TestHome::new();
+    let db = crate::Database::memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("skills.zip");
+    zip_skills_ssot(&zip).unwrap();
+    let snapshot = std::fs::read(zip).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    let original = ssot.join("original");
+    let alias = ssot.join("alias");
+    std::fs::create_dir_all(&original).unwrap();
+    std::fs::write(original.join("SKILL.md"), "test").unwrap();
+    std::os::unix::fs::symlink("original", &alias).unwrap();
+    let err =
+        crate::services::sync_protocol::apply_snapshot(&db, b"invalid SQL", &snapshot).unwrap_err();
+    assert!(
+        alias.is_symlink() && original.join("SKILL.md").exists(),
+        "failure={err}, alias link={}, original exists={}",
+        alias.is_symlink(),
+        original.exists()
+    );
 }

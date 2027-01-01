@@ -550,22 +550,33 @@ const ZCODE_TEMPLATES: &[ZCodeTemplate] = &[
     },
 ];
 
+/// CC Switch 不认识的 api 类型存进 `kind` 时加的前缀，写回时去掉，原样还给 ZCode。
+/// 没有前缀的未知 `kind` 不能直接写：ZCode 遇到不认识的类型会丢掉整层配置。
+const RAW_API_TYPE_PREFIX: &str = "api:";
+
 /// cc-switch 的 provider kind → ZCode 内置目录的 api 类型
-fn api_type_for_kind(kind: &str) -> &'static str {
+fn api_type_for_kind(kind: &str) -> &str {
+    if let Some(api_type) = kind.strip_prefix(RAW_API_TYPE_PREFIX) {
+        return api_type;
+    }
     match kind {
         "openai-compatible" => "openai-chat-completions",
         "openai" => "openai-responses",
+        // ZCode 4.2 起支持
+        "google-generative-ai" | "google-interactions" => kind,
         // anthropic 是 ZCode 预设的默认 kind；未知值也按 anthropic 处理
         _ => "anthropic-messages",
     }
 }
 
 /// ZCode api 类型 → cc-switch 的 provider kind
-fn kind_for_api_type(api_type: &str) -> &'static str {
+fn kind_for_api_type(api_type: &str) -> String {
     match api_type {
-        "openai-chat-completions" => "openai-compatible",
-        "openai-responses" => "openai",
-        _ => "anthropic",
+        "anthropic-messages" => "anthropic".into(),
+        "openai-chat-completions" => "openai-compatible".into(),
+        "openai-responses" => "openai".into(),
+        "google-generative-ai" | "google-interactions" => api_type.into(),
+        _ => format!("{RAW_API_TYPE_PREFIX}{api_type}"),
     }
 }
 
@@ -1133,9 +1144,7 @@ fn provider_rule_to_config(
                 .map(str::to_string),
             kind: api_type
                 .as_deref()
-                .map(kind_for_api_type)
-                .unwrap_or("anthropic")
-                .to_string(),
+                .map_or_else(|| "anthropic".into(), kind_for_api_type),
             options: ZCodeProviderOptions {
                 base_url,
                 api_key,
@@ -1305,13 +1314,17 @@ pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
 /// 设置（新增/更新）一个 MCP server 条目（透传，不转换格式）
 pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     let path = get_zcode_cli_config_path();
-    with_zcode_file_lock(&path, || write_mcp_server_unlocked(&path, id, Some(config)))
+    with_zcode_file_lock(&path, || {
+        write_mcp_server_unlocked(&path, id, Some(config), McpOptions::KeepLive)
+    })
 }
 
 /// 移除一个 MCP server 条目
 pub fn remove_mcp_server(id: &str) -> Result<(), AppError> {
     let path = get_zcode_cli_config_path();
-    with_zcode_file_lock(&path, || write_mcp_server_unlocked(&path, id, None))
+    with_zcode_file_lock(&path, || {
+        write_mcp_server_unlocked(&path, id, None, McpOptions::KeepLive)
+    })
 }
 
 /// 写入（`Some`）或移除（`None`）一个 MCP 条目，再提交数据库；提交失败就把文件恢复原样。
@@ -1327,13 +1340,51 @@ pub(crate) fn sync_mcp_server_and_commit<T>(
     with_zcode_file_lock(&path, || {
         crate::mcode_config::write_and_commit(
             &path,
-            || write_mcp_server_unlocked(&path, id, config),
+            || write_mcp_server_unlocked(&path, id, config, McpOptions::PreferManaged),
             commit,
         )
     })
 }
 
-fn write_mcp_server_unlocked(path: &Path, id: &str, config: Option<Value>) -> Result<(), AppError> {
+/// CC Switch 负责的 MCP 字段。条目上其余的（`isolation`、`timeout`、OAuth 等）是用户在
+/// ZCode 里设的。
+const MANAGED_MCP_FIELDS: &[&str] = &[
+    "type", "command", "args", "env", "url", "headers", "enabled",
+];
+
+/// 条目已经存在时，其余字段听谁的。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum McpOptions {
+    /// 切换、添加供应商时顺带重写 MCP：用户没动过这条，文件里的原样保留。
+    KeepLive,
+    /// 用户在 CC Switch 里保存或打开这条：CC Switch 里写了的以它为准，没写的保留。
+    PreferManaged,
+}
+
+fn merge_mcp_entry(existing: &Value, config: Value, options: McpOptions) -> Value {
+    let (Some(existing), Value::Object(config)) = (existing.as_object(), &config) else {
+        return config;
+    };
+    let mut merged = existing.clone();
+    for field in MANAGED_MCP_FIELDS {
+        if !config.contains_key(*field) {
+            merged.shift_remove(*field);
+        }
+    }
+    for (key, value) in config {
+        if options == McpOptions::PreferManaged || MANAGED_MCP_FIELDS.contains(&key.as_str()) {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(merged)
+}
+
+fn write_mcp_server_unlocked(
+    path: &Path,
+    id: &str,
+    config: Option<Value>,
+    options: McpOptions,
+) -> Result<(), AppError> {
     let mut full_config = read_zcode_cli_config()?;
     match config {
         Some(config) => {
@@ -1353,7 +1404,11 @@ fn write_mcp_server_unlocked(path: &Path, id: &str, config: Option<Value>) -> Re
             let servers = servers.as_object_mut().ok_or_else(|| {
                 AppError::Config("ZCode CLI config 'mcp.servers' is not a JSON object".into())
             })?;
-            servers.insert(id.to_string(), config);
+            let entry = match servers.get(id) {
+                Some(existing) => merge_mcp_entry(existing, config, options),
+                None => config,
+            };
+            servers.insert(id.to_string(), entry);
         }
         None => {
             if let Some(servers) = full_config
@@ -1580,6 +1635,32 @@ mod tests {
             Some("https://api.example.com/v1")
         );
         assert_eq!(restored.options.api_key.as_deref(), Some("sk-x"));
+    }
+
+    #[test]
+    fn api_types_from_zcode_survive_a_round_trip() {
+        for api_type in [
+            "anthropic-messages",
+            "openai-chat-completions",
+            "openai-responses",
+            "google-generative-ai",
+            "google-interactions",
+            "some-future-protocol",
+        ] {
+            let rule = json!({
+                "providerId": "relay",
+                "config": {
+                    "access": {"type": "api-key", "apiKey": "k"},
+                    "api": {"type": api_type, "baseUrl": "https://relay.example.com/v1"},
+                    "modelOrder": ["m"]
+                }
+            });
+            let (id, config) = provider_rule_to_config(&rule, None).unwrap();
+            let written = provider_config_to_rule(&id, &config);
+            assert_eq!(written["config"]["api"]["type"], api_type);
+        }
+        // 卡片里来历不明的 kind 仍按 Anthropic 写，不能当成 api 类型交给 ZCode
+        assert_eq!(api_type_for_kind("custom"), "anthropic-messages");
     }
 
     #[test]

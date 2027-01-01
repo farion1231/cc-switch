@@ -78,6 +78,10 @@ const PROVIDER_KEYS: &[&str] = &[
     "hasBearerTokenProvider",
 ];
 
+/// Copilot 认的供应商类型。表单只能新建前三种；`google`、`winml`（1.0.112 起）是用户在
+/// Copilot 里自己加的，卡片要能照常编辑。
+const PROVIDER_TYPES: &[&str] = &["openai", "azure", "anthropic", "google", "winml"];
+
 /// Copilot 认的模型条目键（additionalProperties: false）。
 const MODEL_KEYS: &[&str] = &[
     "id",
@@ -607,9 +611,9 @@ fn validate_system_message(message: &Map<String, Value>, model: &str) -> Result<
 /// token 上限是 0..=u32::MAX 的整数（Copilot 1.0.107 实测：`128000.5` 整个起不来，`0` 和
 /// `128000.0` 都认）。这些违反了 Copilot 会整个起不来，所以对整份文档都查。
 ///
-/// 未知字段 Copilot 运行时并不拒绝（实测），别人（Copilot 自己、用户、更新版本的 Copilot）
-/// 写的条目里有我们不认识的字段不能挡住写入；只对 `own`（CC Switch 这张卡）的条目查，
-/// 免得把拼错的字段写进去。
+/// 未知字段和 `type`、`wireApi`、`transport` 的未知取值 Copilot 启动时并不拒绝（1.0.129
+/// 实测），别人（Copilot 自己、用户、更新版本的 Copilot）写的条目里有我们不认识的不能挡住
+/// 写入；只对 `own`（CC Switch 这张卡）的条目查，免得把拼错的写进去。
 pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(), AppError> {
     let obj = document.as_object().ok_or_else(|| {
         document_error(
@@ -660,6 +664,9 @@ pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(
         let where_en = format!("provider \"{name}\"");
         if own == Some(name) {
             check_unknown_keys(entry, &where_, PROVIDER_KEYS)?;
+            check_enum(entry, &where_en, "type", PROVIDER_TYPES)?;
+            check_enum(entry, &where_en, "wireApi", &["completions", "responses"])?;
+            check_enum(entry, &where_en, "transport", &["http", "websockets"])?;
         }
         if name.contains('/') {
             return Err(document_error(
@@ -673,9 +680,6 @@ pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(
                 format!("Duplicate {where_en}"),
             ));
         }
-        check_enum(entry, &where_en, "type", &["openai", "azure", "anthropic"])?;
-        check_enum(entry, &where_en, "wireApi", &["completions", "responses"])?;
-        check_enum(entry, &where_en, "transport", &["http", "websockets"])?;
         if entry.get("transport").and_then(Value::as_str) == Some("websockets")
             && entry.get("wireApi").and_then(Value::as_str) != Some("responses")
         {
@@ -1563,6 +1567,9 @@ mod tests {
         let path = dir.path().join("providers.json");
         let mut doc = foreign_document();
         doc["providers"][0]["futureField"] = json!({"x": 1});
+        doc["providers"][1]["type"] = json!("google");
+        doc["providers"][1]["wireApi"] = json!("future-wire");
+        doc["providers"][1]["transport"] = json!("future-transport");
         doc["models"][0]["futureModelField"] = json!(true);
         doc["models"][0]["maxContextWindowTokens"] = json!(0);
         doc["models"][1]["maxOutputTokens"] = json!(128000.0);
@@ -1570,6 +1577,8 @@ mod tests {
         update_at(&path, None, "deepseek", Some(&card()), true).unwrap();
         let after = read_providers(&path).unwrap();
         assert_eq!(after["providers"][0]["futureField"], json!({"x": 1}));
+        assert_eq!(after["providers"][1], doc["providers"][1]);
+        update_at(&path, None, "deepseek", None, false).unwrap();
 
         doc["models"][1]["maxOutputTokens"] = json!(128000.5);
         write(&path, &doc);
@@ -1897,6 +1906,16 @@ mod tests {
         let mut unknown_model = card();
         unknown_model["models"][0]["temperature"] = json!(1);
         assert!(validate_provider("x", &unknown_model).is_err());
+        for (key, value, accepted) in [
+            ("type", "google", true),
+            ("type", "opnai", false),
+            ("wireApi", "chat", false),
+            ("transport", "sse", false),
+        ] {
+            let mut config = card();
+            config["provider"][key] = json!(value);
+            assert_eq!(validate_provider("x", &config).is_ok(), accepted, "{value}");
+        }
         let mut ws = card();
         ws["provider"]["transport"] = json!("websockets");
         assert!(validate_provider("x", &ws).is_err());

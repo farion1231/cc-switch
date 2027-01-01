@@ -820,7 +820,8 @@ impl SkillService {
             if path.is_dir() {
                 Self::copy_dir_recursive(&path, &dest_path)?;
             } else {
-                fs::copy(&path, &dest_path)?;
+                fs::copy(&path, &dest_path)
+                    .map_err(|error| anyhow!("failed to copy {}: {error}", path.display()))?;
             }
         }
 

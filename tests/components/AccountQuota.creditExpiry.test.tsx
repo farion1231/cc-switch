@@ -278,6 +278,7 @@ describe("WorkBuddy and CodeBuddy live credit expiry updates", () => {
     expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
 
     const rendersAfterExpiry = renders;
+    expect(vi.getTimerCount()).toBe(0);
     act(() => {
       vi.advanceTimersByTime(5 * 60_000);
     });
@@ -423,5 +424,32 @@ describe("WorkBuddy and CodeBuddy live credit expiry updates", () => {
       "Nov 30",
       "Dec 12",
     ]);
+  });
+
+  it("promotes WorkBuddyQuotaFooter from stale timestamp to warning expiry when crossing the 3-day threshold", () => {
+    mocks.useWorkBuddyAccountQuota.mockReturnValue(
+      workbuddyQueryResult(
+        workbuddyQuota(START_MS + 3 * DAY_MS + 45_000, {
+          unavailable: "not_running",
+        }),
+      ),
+    );
+
+    renderWithI18n(<WorkBuddyQuotaFooter provider={workbuddyProvider} />);
+    expect(screen.getByText(/Updated Just now/i)).toBeInTheDocument();
+    expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText(/300 credits expire/i)).toBeInTheDocument();
+    expect(screen.getByText("Nov 15")).toHaveClass("text-orange-500");
+
+    // Once the pack expires, the stale timestamp resumes.
+    act(() => {
+      vi.advanceTimersByTime(3 * DAY_MS);
+    });
+    expect(screen.queryByText(/300 credits expire/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Updated 3 day ago/i)).toBeInTheDocument();
   });
 });

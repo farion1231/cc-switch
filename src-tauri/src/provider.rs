@@ -28,6 +28,32 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
+/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+#[derive(Debug, Clone, Copy)]
+pub struct BillingRates {
+    pub(crate) multiplier: rust_decimal::Decimal,
+    pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
+}
+
+impl From<rust_decimal::Decimal> for BillingRates {
+    fn from(multiplier: rust_decimal::Decimal) -> Self {
+        Self {
+            multiplier,
+            peak: None,
+        }
+    }
+}
+
+pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
+    BillingRates {
+        multiplier: billing_multiplier(provider),
+        peak: crate::proxy::usage::peak_pricing::schedule_of(
+            &provider.settings_config,
+            provider.meta.as_ref().and_then(|meta| meta.peak_pricing),
+        ),
+    }
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -51,7 +77,7 @@ pub struct Provider {
     /// 备注信息
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// 供应商元数据（不写入 live 配置，仅存于 ~/.cc-switch/config.json）
+    /// 供应商元数据（不写入 live 配置，仅存于 SQLite `~/.cc-switch/cc-switch.db` 的 `providers.meta`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<ProviderMeta>,
     /// 图标名称（如 "openai", "anthropic"）
@@ -103,6 +129,19 @@ impl Provider {
 
     pub fn is_codex_oauth(&self) -> bool {
         ProviderKind::declared(self) == Some(ProviderKind::CodexOAuth)
+    }
+
+    /// 供应商级代理地址。官方供应商（如 Claude Code 官方登录）只走全局代理，
+    /// 即使 meta 里残留了代理（同步、导入的旧数据）也不用；其余同 [`ProviderMeta::proxy_url`]。
+    pub fn proxy_url(&self, app_type: &crate::app_config::AppType) -> Option<&str> {
+        use crate::services::provider::official_account_cards::is_official_for_app;
+
+        let proxy = self.meta.as_ref()?.proxy_url()?;
+        // 旧版托管账号卡可能没有 category，按所属应用的路由规则识别。
+        if self.has_official_category() || is_official_for_app(app_type, self) {
+            return None;
+        }
+        Some(proxy)
     }
 
     pub fn is_xai_oauth(&self) -> bool {
@@ -313,7 +352,13 @@ impl Provider {
                 (base_url, pick("apiKey"))
             }
             // OpenCode (OMO) nests credentials under `options` (the SDK options object).
-            AppType::OpenCode | AppType::Mcode => {
+            AppType::Mcode => (
+                str_at(settings.pointer("/options/baseURL")),
+                crate::mcode_config::effective_api_key(settings)
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            AppType::OpenCode => {
                 let options = settings.get("options");
                 (
                     str_at(options.and_then(|o| o.get("baseURL"))),
@@ -351,11 +396,14 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            AppType::StepCode => (
+                crate::stepcode_config::provider_base_url(settings).unwrap_or_default(),
+                crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
+            ),
         };
 
-        // Normalize like the JS-script path (extract_base_url_from_provider) so a
-        // future delegation from services/provider/usage.rs is behavior-preserving
-        // and `{{baseUrl}}/path` concatenation never produces a double slash.
+        // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)
+        // never produces a double slash on `{{baseUrl}}/path` concatenation.
         (base_url.trim_end_matches('/').to_string(), api_key)
     }
 }
@@ -383,7 +431,7 @@ pub struct UsageScript {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "baseUrl")]
     pub base_url: Option<String>,
-    /// 访问令牌（用于需要登录的接口，NewAPI 模板使用）
+    /// 访问令牌（用于需要登录的接口，NewAPI 模板使用；MiniMax 按量余额存 Admin Key）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "accessToken")]
     pub access_token: Option<String>,
@@ -437,6 +485,14 @@ impl PaceWindow {
     }
 }
 
+/// `remaining` 字段的语义来源；缺省表示账户余额。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemainingKind {
+    /// OpenRouter `/key` 回退返回的 Key 当期剩余额度，不是账户余额。
+    KeyLimit,
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
@@ -463,6 +519,9 @@ pub struct UsageData {
     pub used: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "remainingKind")]
+    pub remaining_kind: Option<RemainingKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
 }
@@ -582,12 +641,6 @@ pub struct LocalProxyRequestOverrides {
     pub body: Option<serde_json::Value>,
 }
 
-impl LocalProxyRequestOverrides {
-    pub fn is_empty(&self) -> bool {
-        self.headers.is_empty() && self.body.is_none()
-    }
-}
-
 /// 供应商元数据
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
@@ -628,6 +681,9 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
+    #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
+    pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,
@@ -712,6 +768,10 @@ pub struct ProviderMeta {
     /// Custom User-Agent for local proxy routing.
     #[serde(rename = "customUserAgent", skip_serializing_if = "Option::is_none")]
     pub custom_user_agent: Option<String>,
+    /// 供应商级出站代理（http/https/socks5/socks5h URL）。
+    /// 只在未启用全局代理时生效；全局代理优先。
+    #[serde(rename = "proxyUrl", skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
     /// Local proxy request overrides applied to the transformed upstream request.
     #[serde(
         rename = "localProxyRequestOverrides",
@@ -742,6 +802,15 @@ pub struct ProviderMeta {
     /// 用于多账号支持，关联到特定的 GitHub 账号
     #[serde(rename = "githubAccountId", skip_serializing_if = "Option::is_none")]
     pub github_account_id: Option<String>,
+    /// Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+    #[serde(
+        rename = "grokDesktopAccountId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_desktop_account_id: Option<String>,
+    /// Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+    #[serde(rename = "grokDesktopSync", skip_serializing_if = "Option::is_none")]
+    pub grok_desktop_sync: Option<bool>,
     /// Stack 模式下这家 Claude Code 供应商发布的模型（`mode::stack`）。`None` 是没配列表，
     /// 按模型映射（`ANTHROPIC_MODEL` 和各档）发布；空列表是用户清空了，什么都不发布。
     #[serde(
@@ -802,6 +871,14 @@ impl ProviderMeta {
         parse_custom_user_agent(self.custom_user_agent.as_deref())
     }
 
+    /// 供应商级代理地址，未设置或纯空白时为 None。
+    pub fn proxy_url(&self) -> Option<&str> {
+        self.proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     /// 解析指定托管认证供应商绑定的账号 ID。
     ///
     /// 新版优先读取 authBinding，旧版继续兼容 githubAccountId。
@@ -816,6 +893,9 @@ impl ProviderMeta {
 
         if auth_provider == "github_copilot" {
             return self.github_account_id.clone();
+        }
+        if auth_provider == "grokbuild_desktop_account" {
+            return self.grok_desktop_account_id.clone();
         }
 
         None
@@ -943,6 +1023,19 @@ pub struct UniversalProvider {
     pub sort_index: Option<usize>,
 }
 
+// 统一供应商没填模型时的默认型号，与前端 `UniversalProviderFormModal` 的占位和预览保持一致
+const UNIVERSAL_DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
+const UNIVERSAL_DEFAULT_CLAUDE_HAIKU_MODEL: &str = "claude-haiku-5-5";
+const UNIVERSAL_DEFAULT_CLAUDE_OPUS_MODEL: &str = "claude-opus-5-5";
+const UNIVERSAL_DEFAULT_CODEX_MODEL: &str = "gpt-6.2-sol";
+const UNIVERSAL_DEFAULT_CODEX_EFFORT: &str = "high";
+const UNIVERSAL_DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
+
+/// 表单清空输入框后存的是空字符串，与没填同等对待
+fn filled(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
 impl UniversalProvider {
     /// 创建新的统一供应商
     pub fn new(
@@ -977,18 +1070,20 @@ impl UniversalProvider {
         }
 
         let models = self.models.claude.as_ref();
-        let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "claude-sonnet-4-20250514".to_string());
+        let main = models.and_then(|m| filled(&m.model));
+        let model = main.unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_MODEL);
+        // 各档没填时跟主模型走，主模型也没填才用本档默认
         let haiku = models
-            .and_then(|m| m.haiku_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.haiku_model))
+            .or(main)
+            .unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_HAIKU_MODEL);
         let sonnet = models
-            .and_then(|m| m.sonnet_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.sonnet_model))
+            .unwrap_or(model);
         let opus = models
-            .and_then(|m| m.opus_model.clone())
-            .unwrap_or_else(|| model.clone());
+            .and_then(|m| filled(&m.opus_model))
+            .or(main)
+            .unwrap_or(UNIVERSAL_DEFAULT_CLAUDE_OPUS_MODEL);
 
         let settings_config = serde_json::json!({
             "env": {
@@ -1025,11 +1120,11 @@ impl UniversalProvider {
 
         let models = self.models.codex.as_ref();
         let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "gpt-4o".to_string());
+            .and_then(|m| filled(&m.model))
+            .unwrap_or(UNIVERSAL_DEFAULT_CODEX_MODEL);
         let reasoning_effort = models
-            .and_then(|m| m.reasoning_effort.clone())
-            .unwrap_or_else(|| "high".to_string());
+            .and_then(|m| filled(&m.reasoning_effort))
+            .unwrap_or(UNIVERSAL_DEFAULT_CODEX_EFFORT);
 
         // Codex/OpenAI 的 base_url 既可能是纯 origin（需要补 /v1），也可能包含自定义前缀（不应强行补版本）
         let base_trimmed = self.base_url.trim_end_matches('/');
@@ -1089,8 +1184,8 @@ requires_openai_auth = true"#
 
         let models = self.models.gemini.as_ref();
         let model = models
-            .and_then(|m| m.model.clone())
-            .unwrap_or_else(|| "gemini-2.5-pro".to_string());
+            .and_then(|m| filled(&m.model))
+            .unwrap_or(UNIVERSAL_DEFAULT_GEMINI_MODEL);
 
         let settings_config = serde_json::json!({
             "env": {
@@ -1334,6 +1429,45 @@ mod tests {
     };
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn official_provider_ignores_provider_proxy() {
+        use crate::app_config::AppType;
+        let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+        provider.meta = Some(ProviderMeta {
+            proxy_url: Some(" http://127.0.0.1:7890 ".to_string()),
+            ..ProviderMeta::default()
+        });
+        assert_eq!(
+            provider.proxy_url(&AppType::Claude),
+            Some("http://127.0.0.1:7890")
+        );
+
+        provider.category = Some("official".to_string());
+        assert_eq!(provider.proxy_url(&AppType::Claude), None);
+    }
+
+    #[test]
+    fn legacy_codex_official_card_ignores_residual_proxy_only_in_its_own_app() {
+        use crate::app_config::AppType;
+        let mut provider = Provider::with_id(
+            "legacy".into(),
+            "Legacy".into(),
+            json!({"auth": {}, "config": ""}),
+            None,
+        );
+        let proxy = "http://127.0.0.1:7890";
+        provider.meta = Some(serde_json::from_value(json!({
+            "authBinding": {"source":"managed_account","authProvider":"codex_oauth","accountId":"test"},
+            "proxyUrl":proxy
+        })).unwrap());
+        assert!(provider.category.is_none());
+        assert!(crate::proxy::providers::is_codex_official_provider(
+            &provider
+        ));
+        assert_eq!(provider.proxy_url(&AppType::Codex), None);
+        assert_eq!(provider.proxy_url(&AppType::Claude), Some(proxy));
+    }
 
     #[test]
     fn proxy_injected_oauth_excludes_codex_oauth() {
@@ -1732,8 +1866,79 @@ mod tests {
                 .settings_config
                 .pointer("/env/GEMINI_MODEL")
                 .and_then(|item| item.as_str()),
-            Some("gemini-2.5-pro")
+            Some("gemini-4-hydrogen")
         );
+    }
+
+    #[test]
+    fn universal_provider_blank_models_fall_back_like_missing_ones() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Universal".to_string(),
+            "newapi".to_string(),
+            "https://api.example.com".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.claude = true;
+        universal.apps.codex = true;
+        universal.apps.gemini = true;
+        let blank = || Some("  ".to_string());
+        universal.models.claude = Some(ClaudeModelConfig {
+            model: Some(String::new()),
+            haiku_model: blank(),
+            sonnet_model: blank(),
+            opus_model: blank(),
+        });
+        universal.models.codex = Some(CodexModelConfig {
+            model: Some(String::new()),
+            reasoning_effort: blank(),
+        });
+        universal.models.gemini = Some(GeminiModelConfig {
+            model: Some(String::new()),
+        });
+
+        let claude = universal.to_claude_provider().expect("claude provider");
+        let env = &claude.settings_config["env"];
+        assert_eq!(env["ANTHROPIC_MODEL"], "claude-sonnet-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "claude-haiku-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "claude-sonnet-5-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "claude-opus-5-5");
+
+        let codex = universal.to_codex_provider().expect("codex provider");
+        let config = codex.settings_config["config"].as_str().expect("config");
+        assert!(config.contains("model = \"gpt-6.2-sol\""));
+        assert!(config.contains("model_reasoning_effort = \"high\""));
+
+        let gemini = universal.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini.settings_config["env"]["GEMINI_MODEL"],
+            "gemini-4-hydrogen"
+        );
+    }
+
+    #[test]
+    fn universal_provider_blank_claude_tiers_follow_main_model() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Universal".to_string(),
+            "newapi".to_string(),
+            "https://api.example.com".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.claude = true;
+        universal.models.claude = Some(ClaudeModelConfig {
+            model: Some("relay-main".to_string()),
+            haiku_model: Some(String::new()),
+            sonnet_model: None,
+            opus_model: Some("relay-opus".to_string()),
+        });
+
+        let claude = universal.to_claude_provider().expect("claude provider");
+        let env = &claude.settings_config["env"];
+        assert_eq!(env["ANTHROPIC_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "relay-main");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "relay-opus");
     }
 
     #[test]

@@ -1323,7 +1323,8 @@ fn test_standard_responses_gpt62_shares_stable_cache_key_across_sessions_and_sub
     assert_eq!(subagent["prompt_cache_key"], json!(key_a));
     assert_eq!(no_session["prompt_cache_key"], json!(key_a));
 
-    // 不同模型（gpt-6.2-astra）隔离到不同的稳定前缀 key
+    // 不同模型（gpt-6.2-astra / gpt-6.3-astra）隔离到不同的稳定前缀 key，
+    // 且同样将系统提示词移入 input[0] developer 消息
     let astra = transform_claude_request_for_api_format(
         json!({
             "model": "gpt-6.2-astra",
@@ -1338,6 +1339,33 @@ fn test_standard_responses_gpt62_shares_stable_cache_key_across_sessions_and_sub
         None,
     )
     .unwrap();
+    let astra63 = transform_claude_request_for_api_format(
+        json!({
+            "model": "gpt-6.3-astra",
+            "max_tokens": 1024,
+            "system": "You are Claude Code.",
+            "tools": tools,
+            "messages": [{ "role": "user", "content": "Astra 6.3 call" }]
+        }),
+        &provider,
+        "openai_responses",
+        Some("random-session-astra63"),
+        None,
+    )
+    .unwrap();
+    assert!(astra63.get("instructions").is_none());
+    assert_eq!(
+        astra63["input"][0],
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{ "type": "input_text", "text": "You are Claude Code." }]
+        })
+    );
+    let key_astra63 = astra63["prompt_cache_key"].as_str().unwrap();
+    assert!(key_astra63.starts_with("ccs-pck-"));
+    assert_ne!(key_astra63, key_a);
+    assert_ne!(json!(key_astra63), astra["prompt_cache_key"]);
     let key_astra = astra["prompt_cache_key"].as_str().unwrap();
     assert!(key_astra.starts_with("ccs-pck-"));
     assert_ne!(key_astra, key_a);

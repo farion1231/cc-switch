@@ -8,9 +8,10 @@ import {
   SheetPageContent,
 } from "@/components/ui/sheet";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import type { Prompt, AppId } from "@/lib/api";
+import type { Prompt, AppId, SharedPrompt } from "@/lib/api";
 import { fieldClass } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { SharedPromptHint } from "./SharedPromptHint";
 import {
   MCODE_PROMPT_LIMIT,
   charCount,
@@ -23,6 +24,7 @@ interface PromptFormPanelProps {
   appId: AppId;
   editingId?: string;
   initialData?: Prompt;
+  sharedPrompts?: SharedPrompt[];
   onSave: (id: string, prompt: Prompt) => Promise<void | boolean>;
   onClose: () => void;
 }
@@ -54,6 +56,7 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
   appId,
   editingId,
   initialData,
+  sharedPrompts = [],
   onSave,
   onClose,
 }) => {
@@ -238,6 +241,11 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
             >
               {t("prompts.content")}
             </label>
+            <SharedPromptHint
+              appId={appId}
+              position="start"
+              sharedPrompts={sharedPrompts}
+            />
             <textarea
               ref={bodyRef}
               id={`${baseId}-body`}
@@ -263,6 +271,11 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
                 promptFieldClass,
                 "min-h-[180px] flex-1 resize-none px-3 py-2.5 font-mono text-caption leading-[18px]",
               )}
+            />
+            <SharedPromptHint
+              appId={appId}
+              position="end"
+              sharedPrompts={sharedPrompts}
             />
             <div className="flex items-start gap-3">
               {showBodyError ? (

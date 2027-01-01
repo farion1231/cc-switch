@@ -55,7 +55,7 @@ impl ForwardBody {
 pub(super) struct RetryBody<'a> {
     forwarder: &'a RequestForwarder,
     original: &'a ForwardBody,
-    provider: &'a Provider,
+    attempt: &'a Attempt<'a>,
     prepared: Option<Value>,
 }
 
@@ -63,12 +63,12 @@ impl<'a> RetryBody<'a> {
     pub(super) fn new(
         forwarder: &'a RequestForwarder,
         original: &'a ForwardBody,
-        provider: &'a Provider,
+        attempt: &'a Attempt<'a>,
     ) -> Self {
         Self {
             forwarder,
             original,
-            provider,
+            attempt,
             prepared: None,
         }
     }
@@ -77,7 +77,7 @@ impl<'a> RetryBody<'a> {
         if self.prepared.is_none() {
             let mut body = self.original.replay()?;
             self.forwarder
-                .prepare_provider_body(&mut body, self.provider);
+                .prepare_provider_body(&mut body, self.attempt);
             self.prepared = Some(body);
         }
         Ok(self
@@ -187,10 +187,12 @@ pub(super) fn should_strip_codex_openai_only_fields(
     provider: &Provider,
     codex_responses_to_chat: bool,
     codex_responses_to_anthropic: bool,
+    codex_responses_to_gemini_native: bool,
 ) -> bool {
     matches!(app_type, AppType::Codex)
         && !codex_responses_to_chat
         && !codex_responses_to_anthropic
+        && !codex_responses_to_gemini_native
         && !crate::proxy::providers::is_codex_official_provider(provider)
         && !provider.is_codex_oauth()
 }

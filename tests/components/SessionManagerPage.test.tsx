@@ -19,7 +19,12 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
-const platform = vi.hoisted(() => ({ mac: false }));
+const copyTextMock = vi.fn();
+const platform = vi.hoisted(() => ({ mac: false, windows: false }));
+
+vi.mock("@/lib/clipboard", () => ({
+  copyText: (...args: unknown[]) => copyTextMock(...args),
+}));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -30,7 +35,11 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
-  return { ...actual, isMac: () => platform.mac };
+  return {
+    ...actual,
+    isMac: () => platform.mac,
+    isWindows: () => platform.windows,
+  };
 });
 
 // jsdom 没有布局，虚拟列表一条都不渲染；这里让它把全部条目都画出来
@@ -160,16 +169,15 @@ describe("SessionManagerPage", () => {
     vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
+    copyTextMock.mockReset().mockResolvedValue(undefined);
     platform.mac = false;
+    platform.windows = false;
     window.localStorage.clear();
     // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
     window.localStorage.setItem(
       EXPANDED_KEY,
       JSON.stringify(["/mock/codex", "/mock/claude", UNKNOWN_PROJECT_DIR_KEY]),
     );
-    Object.assign(navigator, {
-      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
 
     const now = Date.now();
     const sessions: SessionMeta[] = [
@@ -318,6 +326,16 @@ describe("SessionManagerPage", () => {
     // 应用按钮写全称和数量
     expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
       "Codex3",
+    );
+  });
+
+  it("starts on all apps when opened without an app filter", async () => {
+    renderPage("all");
+
+    await screen.findByRole("button", { name: "Alpha Session" });
+    expect(screen.getByText("Claude Session")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
+      "全部应用",
     );
   });
 
@@ -607,8 +625,8 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 18 个来源，按会话数从多到少
-    expect(items).toHaveLength(19);
+    // 全部应用 + 19 个来源，按会话数从多到少
+    expect(items).toHaveLength(20);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
     expect(items[items.length - 1]).toHaveTextContent("无会话");
@@ -682,6 +700,7 @@ describe("SessionManagerPage", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        stepcode: false,
       },
     });
     renderPage("codex");
@@ -697,6 +716,21 @@ describe("SessionManagerPage", () => {
     expect(within(menu).getAllByRole("menuitemradio")[0]).toHaveTextContent(
       "全部应用4",
     );
+  });
+
+  it("does not borrow Claude Code sessions for Claude Desktop once Claude Code is disabled", async () => {
+    setSettings({ managedApps: ["claude-desktop", "codex"] });
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    await waitFor(async () => {
+      await openAppMenu();
+      const menu = await screen.findByRole("menu");
+      // 「全部应用」+ Codex；Claude Desktop 显示着，但 Claude Code 停用了
+      expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(2);
+    });
+    expect(
+      within(screen.getByRole("menu")).queryByText("Claude Code"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the Claude Desktop note when coming from Claude Desktop", async () => {
@@ -830,6 +864,50 @@ describe("SessionManagerPage", () => {
     launch.mockRestore();
   });
 
+  it("launches the resume command in the preferred terminal on Windows", async () => {
+    platform.windows = true;
+    setSettings({ preferredTerminal: "wt" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /中恢复$/,
+    });
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({
+        command: "codex resume codex-session-1",
+        cwd: "/mock/codex",
+      }),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+    launch.mockRestore();
+  });
+
+  it("copies the resume command via the clipboard helper when macOS terminal launch fails", async () => {
+    platform.mac = true;
+    setSettings({ preferredTerminal: "iterm2" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockRejectedValue(new Error("iTerm2 not installed"));
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    fireEvent.click(await screen.findByRole("button", { name: /中恢复$/ }));
+
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith("codex resume codex-session-1"),
+    );
+    expect(toastErrorMock).toHaveBeenCalled();
+    launch.mockRestore();
+  });
+
   it("copies the resume command where one-click resume is unavailable", async () => {
     renderPage("codex");
     await screen.findByText("Alpha Session");
@@ -839,9 +917,7 @@ describe("SessionManagerPage", () => {
       await screen.findByRole("button", { name: "复制恢复命令" }),
     );
     await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        "codex resume codex-session-1",
-      ),
+      expect(copyTextMock).toHaveBeenCalledWith("codex resume codex-session-1"),
     );
   });
 

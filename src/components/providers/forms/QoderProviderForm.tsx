@@ -5,7 +5,6 @@ import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -19,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { useQoderEdition } from "@/hooks/useQoderEdition";
 import {
   fetchModelsForConfig,
@@ -37,13 +37,30 @@ import {
   QODER_ACCOUNT_PRESET_ID,
 } from "@/config/qoderProviderPresets";
 import { piPresetModelSources } from "@/config/presetModelMetadata";
+import { positiveInteger } from "@/lib/modelMetadata";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  modelIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+} from "./helpers/formIssues";
 import {
   ApiKeySection,
   EndpointField,
   GptContextWindowHint,
   ModelDropdown,
   NativeConfigEditor,
+  TokenLimitInput,
+  FieldError,
+  NoModels,
+  ProviderKeyField,
+  fieldErrorProps,
 } from "./shared";
 import {
   FetchedModelPicker,
@@ -63,14 +80,24 @@ const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: "OpenAI Chat Completions",
   "openai-responses": "OpenAI Responses",
   anthropic: "Anthropic Messages",
+  gemini: "Google Gemini",
 };
 const AUTH_TYPE_LABELS: Record<AuthType, string> = {
   bearer: "Bearer Token",
   "api-key": "API Key (x-api-key)",
+  "google-api-key": "API Key (x-goog-api-key)",
 };
-// 拉模型列表时按协议选认证头：Anthropic 用 x-api-key。
+// 换协议时带上它惯用的认证头，用户还能再改。
+const DEFAULT_AUTH_TYPES: Record<Protocol, AuthType> = {
+  openai: "bearer",
+  "openai-responses": "bearer",
+  anthropic: "api-key",
+  gemini: "google-api-key",
+};
+// 拉模型列表时按协议选认证头：Anthropic 用 x-api-key，Gemini 用 x-goog-api-key。
 const MODEL_FETCH_API_FORMATS: Partial<Record<Protocol, string>> = {
   anthropic: "anthropic-messages",
+  gemini: "google-generative-ai",
 };
 // 供应商 ID 是 settings.json 里 providers 的键：Qoder 认字母、数字、点、下划线和连字符；
 // 官方账号卡的 ID 前缀留给 CC Switch 用
@@ -102,6 +129,10 @@ const newModel = (model = ""): QoderModel => ({
 });
 
 /** 表单里的供应商：模型统一放在 models 里，只写了 `model` 的旧写法补成一行。 */
+const TOKEN_LIMIT_FIELDS = ["contextWindow", "maxOutputTokens"] as const;
+const validLimit = (value: number | undefined) =>
+  value === undefined || (Number.isSafeInteger(value) && value > 0);
+
 function formConfig(raw: unknown): QoderProvider {
   const initial =
     raw && typeof raw === "object" && !Array.isArray(raw)
@@ -150,7 +181,6 @@ export function QoderProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
   onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
@@ -171,6 +201,7 @@ export function QoderProviderForm({
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { data: existing } = useProvidersQuery("qoder");
@@ -187,7 +218,6 @@ export function QoderProviderForm({
       existing?.providers ?? {},
       providerKey,
     );
-  const keyValid = isEdit || isValidKey(providerKey);
   const preset = PRESETS.find((entry) => entry.id === presetId)?.preset;
   const form = useForm<ProviderFormData>({
     defaultValues: {
@@ -201,30 +231,43 @@ export function QoderProviderForm({
   });
   const name = form.watch("name");
   const models = config.models ?? [];
-  const modelsValid =
-    models.length > 0 &&
-    models.every((model) => model.model.trim()) &&
-    new Set(models.map((model) => model.model.trim())).size === models.length &&
-    models.every((model) =>
-      [model.contextWindow, model.maxOutputTokens].every(
-        (value) =>
-          value === undefined || (Number.isSafeInteger(value) && value > 0),
-      ),
-    );
-  const ready = isOfficial
-    ? Boolean(name.trim())
-    : Boolean(
-        !isAccountLogin &&
-          !textError &&
-          name.trim() &&
-          keyValid &&
-          !duplicate &&
-          /^https?:\/\//.test(config.baseUrl.trim()) &&
-          modelsValid,
-      );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  const issues: FormIssue[] = textError
+    ? [{ field: "qoder-settings-config", message: "" }]
+    : isOfficial
+      ? nameIssues(t, name)
+      : [
+          ...(isEdit
+            ? []
+            : providerKeyIssues(t, "qoder-provider-key", {
+                value: providerKey,
+                valid: isValidKey(providerKey),
+                duplicate,
+                invalidMessage: t("qoder.invalidProviderId"),
+              })),
+          ...nameIssues(t, name),
+          ...urlIssues(t, "qoder-base-url", config.baseUrl),
+          ...modelIssues(
+            t,
+            "qoder-add-model",
+            models.map((model, index) => ({
+              field: `qoder-model-${index}`,
+              id: model.model,
+            })),
+          ),
+          // 输入框填不出坏值，从配置编辑框写进来的才会到这里
+          ...models.flatMap((model, index) =>
+            TOKEN_LIMIT_FIELDS.filter((field) => !validLimit(model[field])).map(
+              (field) => ({
+                field: `qoder-${field}-${index}`,
+                message: t("provider.form.agy.limitInvalid"),
+                live: true,
+                reveal: () =>
+                  setExpanded((current) => new Set(current).add(index)),
+              }),
+            ),
+          ),
+        ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const configRef = useLatestRef(config);
   const update = (next: QoderProvider) => {
     configRef.current = next;
@@ -261,6 +304,12 @@ export function QoderProviderForm({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const modelFetchGeneration = useRef(0);
   const protocol = config.protocol ?? "openai";
+  // 旧版 Qoder 不认 Gemini，只给已经在用它的供应商列出来。
+  const usesGemini =
+    protocol === "gemini" || initialData?.settingsConfig?.protocol === "gemini";
+  const protocols = (Object.keys(PROTOCOL_LABELS) as Protocol[]).filter(
+    (value) => value !== "gemini" || usesGemini,
+  );
   const { baseUrl, apiKey } = config;
   useEffect(() => {
     setFetchedModels((prev) => (prev.length === 0 ? prev : []));
@@ -284,6 +333,7 @@ export function QoderProviderForm({
     setIsFetchingModels(true);
     fetchModelsForConfig(endpoint, apiKey, undefined, undefined, undefined, {
       apiFormat: MODEL_FETCH_API_FORMATS[protocol],
+      proxyUrl: proxyUrl.trim() || undefined,
     })
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -304,8 +354,9 @@ export function QoderProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [apiKey, baseUrl, protocol, t]);
+  }, [apiKey, baseUrl, protocol, proxyUrl, t]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
@@ -350,20 +401,12 @@ export function QoderProviderForm({
         { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(edition) },
         ...PRESETS,
       ]}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        third_party: t("providerPreset.group.thirdparty"),
-        aggregator: t("providerPreset.group.thirdparty"),
-        cloud_provider: t("providerPreset.group.cloud"),
-        local: t("providerPreset.group.local"),
-      }}
-      category={category}
       onPresetChange={(id) => {
         setPresetId(id);
         if (id === QODER_ACCOUNT_PRESET_ID) return;
         const next = PRESETS.find((entry) => entry.id === id)?.preset;
         setCategory(next?.category ?? "custom");
+        setProxyUrl("");
         update(formConfig(structuredClone(next?.settingsConfig)));
         setExpanded(new Set());
         setProviderKey(next?.providerKey ?? "");
@@ -419,17 +462,23 @@ export function QoderProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
           try {
             const trimmed = identity.name.trim();
+            const officialMeta = initialData?.meta
+              ? { ...initialData.meta }
+              : undefined;
+            if (isOfficial && officialMeta) delete officialMeta.proxyUrl;
             await onSubmit({
               ...identity,
               name: trimmed,
               providerKey: isEdit ? providerId! : providerKey,
-              meta: initialData?.meta,
+              meta: isOfficial
+                ? officialMeta
+                : withProviderProxy(initialData?.meta, proxyUrl),
               presetCategory: category,
               settingsConfig: JSON.stringify(
                 isOfficial ? {} : finalize(config, trimmed),
@@ -455,37 +504,22 @@ export function QoderProviderForm({
         >
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
               isOfficial ? undefined : (
-                <div className="space-y-2">
-                  <Label
-                    htmlFor="qoder-provider-key"
-                    className={REQUIRED_LABEL}
-                  >
-                    {t("opencode.providerKey")}
-                  </Label>
-                  <ImeSafeInput
-                    id="qoder-provider-key"
-                    value={providerKey}
-                    disabled={isEdit}
-                    normalize={normalizeKey}
-                    onValueChange={setProviderKey}
-                    placeholder={t("opencode.providerKeyPlaceholder")}
-                  />
-                  <p
-                    className={
-                      duplicate || (providerKey && !keyValid)
-                        ? "text-xs text-destructive"
-                        : "text-xs text-fg-2"
-                    }
-                  >
-                    {duplicate
-                      ? t("opencode.providerKeyDuplicate")
-                      : isEdit
-                        ? t("opencode.providerKeyLockedHint")
-                        : t("qoder.invalidProviderId")}
-                  </p>
-                </div>
+                <ProviderKeyField
+                  id="qoder-provider-key"
+                  value={providerKey}
+                  locked={isEdit}
+                  normalize={normalizeKey}
+                  onChange={setProviderKey}
+                  hint={
+                    isEdit
+                      ? t("opencode.providerKeyLockedHint")
+                      : t("qoder.invalidProviderId")
+                  }
+                  error={errorFor("qoder-provider-key")}
+                />
               )
             }
           />
@@ -508,7 +542,7 @@ export function QoderProviderForm({
                     onValueChange={(value) =>
                       updateProvider({
                         protocol: value as Protocol,
-                        authType: value === "anthropic" ? "api-key" : "bearer",
+                        authType: DEFAULT_AUTH_TYPES[value as Protocol],
                       })
                     }
                   >
@@ -516,13 +550,11 @@ export function QoderProviderForm({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(Object.keys(PROTOCOL_LABELS) as Protocol[]).map(
-                        (value) => (
-                          <SelectItem key={value} value={value}>
-                            {PROTOCOL_LABELS[value]}
-                          </SelectItem>
-                        ),
-                      )}
+                      {protocols.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {PROTOCOL_LABELS[value]}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -570,12 +602,21 @@ export function QoderProviderForm({
                 label={t("opencode.baseUrl")}
                 value={config.baseUrl}
                 onChange={(value) => updateProvider({ baseUrl: value })}
+                error={errorFor("qoder-base-url")}
                 placeholder="https://api.example.com/v1"
+              />
+              <ProviderProxyField
+                id="qoder-provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly
               />
               <div className="space-y-3 border-l border-border pl-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1">
-                    <FormLabel>{t("opencode.models")}</FormLabel>
+                    <FormLabel className={REQUIRED_LABEL}>
+                      {t("opencode.models")}
+                    </FormLabel>
                     <HelpTip title={t("opencode.models")}>
                       {t("qoder.modelSelectionHint")}
                     </HelpTip>
@@ -593,6 +634,7 @@ export function QoderProviderForm({
                       }}
                     />
                     <Button
+                      id="qoder-add-model"
                       type="button"
                       variant="outline"
                       size="sm"
@@ -607,9 +649,10 @@ export function QoderProviderForm({
                   </div>
                 </div>
                 {models.length === 0 ? (
-                  <p className="py-2 text-sm text-fg-2">
-                    {t("opencode.noModels")}
-                  </p>
+                  <NoModels
+                    addButton="qoder-add-model"
+                    error={errorFor("qoder-add-model")}
+                  />
                 ) : (
                   <div className="space-y-2">
                     <div className="mb-1 flex items-center gap-2 px-1 text-xs text-fg-2">
@@ -648,8 +691,16 @@ export function QoderProviderForm({
                                   model: event.target.value,
                                 })
                               }
+                              {...typedModelId((id) =>
+                                fillModelMetadataFor(index, id),
+                              )}
                               placeholder="model-id"
                               aria-label={t("opencode.modelId")}
+                              aria-required
+                              {...fieldErrorProps(
+                                `qoder-model-${index}`,
+                                errorFor(`qoder-model-${index}`),
+                              )}
                               className="min-w-0 flex-1"
                             />
                             {fetchedModels.length > 0 && (
@@ -694,6 +745,11 @@ export function QoderProviderForm({
                             </Button>
                           </HoverTip>
                         </div>
+                        <FieldError
+                          field={`qoder-model-${index}`}
+                          message={errorFor(`qoder-model-${index}`)}
+                          className="ml-11"
+                        />
                         {expanded.has(index) && (
                           <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
                             <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -765,27 +821,31 @@ export function QoderProviderForm({
                                 </Select>
                               </div>
                             </div>
-                            {(
-                              ["contextWindow", "maxOutputTokens"] as const
-                            ).map((field) => (
+                            {TOKEN_LIMIT_FIELDS.map((field) => (
                               <div key={field} className="space-y-2">
                                 <Label htmlFor={`qoder-${field}-${index}`}>
-                                  {t(`qoder.${field}`)}
+                                  {field === "contextWindow"
+                                    ? t(
+                                        "providerForm.tokenLimits.contextWindow",
+                                      )
+                                    : t(
+                                        "providerForm.tokenLimits.maxOutputTokens",
+                                      )}
                                 </Label>
-                                <Input
+                                <TokenLimitInput
+                                  kind={
+                                    field === "contextWindow"
+                                      ? "context"
+                                      : "output"
+                                  }
                                   id={`qoder-${field}-${index}`}
-                                  type="number"
-                                  min={1}
-                                  step={1}
-                                  value={model[field] ?? ""}
-                                  onChange={(event) =>
+                                  value={model[field]}
+                                  onChange={(value) =>
                                     updateModel(index, {
-                                      [field]:
-                                        event.target.value === ""
-                                          ? undefined
-                                          : Number(event.target.value),
+                                      [field]: positiveInteger(value),
                                     })
                                   }
+                                  error={errorFor(`qoder-${field}-${index}`)}
                                 />
                                 {field === "contextWindow" && (
                                   <GptContextWindowHint
@@ -880,7 +940,7 @@ export function QoderProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>
