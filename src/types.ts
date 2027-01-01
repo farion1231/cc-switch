@@ -324,6 +324,9 @@ export interface CodexCatalogModel {
   fast?: boolean;
   lite?: boolean;
   toolMode?: CodexToolMode;
+  // Use classic sub-agent tools when the upstream rejects Codex v2 schemas.
+  // Omitted means inherit the model catalog default.
+  multiAgentVersion?: "v1";
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.

@@ -1752,6 +1752,8 @@ struct CodexCatalogModelSpec {
     /// Per-row override for `tool_mode`, one of [`CODEX_CATALOG_TOOL_MODES`].
     /// Only written for `NativeResponses`, see [`apply_codex_per_model_tiers`].
     tool_mode: Option<String>,
+    /// Explicit classic sub-agent override. Omitted rows inherit their template.
+    multi_agent_version: Option<String>,
 }
 
 /// 逐行能选的工具模式。Codex 还认 `code_mode`（直接调用和 Code Mode 都给），工具一个不少，
@@ -1860,6 +1862,12 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
                 .or_else(|| model_config.get("tool_mode"))
                 .and_then(Value::as_str)
                 .filter(|mode| CODEX_CATALOG_TOOL_MODES.contains(mode))
+                .map(str::to_string),
+            multi_agent_version: model_config
+                .get("multiAgentVersion")
+                .or_else(|| model_config.get("multi_agent_version"))
+                .and_then(Value::as_str)
+                .filter(|version| *version == CODEX_CLASSIC_SUBAGENTS)
                 .map(str::to_string),
         });
     }
@@ -3059,6 +3067,8 @@ fn codex_model_catalog_from_settings(
 /// 模板或官方条目的 `tool_mode`，聚合下也生效。只在原生 Responses 下写进
 /// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
 /// 从 live 目录反向解析才还原得出用户的选择。
+/// The per-model classic sub-agent override applies to every profile, after
+/// template selection, and carries its own recovery marker like the tier choices.
 fn apply_codex_per_model_tiers(
     entries: &mut [Value],
     specs: &[CodexCatalogModelSpec],
@@ -3082,6 +3092,13 @@ fn apply_codex_per_model_tiers(
         }
         if let Some(mode) = &spec.tool_mode {
             obj.insert("cc_switch_tool_mode".into(), json!(mode));
+        }
+        // Apply after cloning the official/template entry, including converted
+        // profiles. The marker distinguishes a user's choice from template and
+        // aggregation-wide defaults when recovering settings from the live file.
+        if let Some(version) = &spec.multi_agent_version {
+            obj.insert("cc_switch_multi_agent_version".into(), json!(version));
+            obj.insert("multi_agent_version".into(), json!(version));
         }
         if !native {
             continue;
@@ -4141,6 +4158,13 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
                     restored["toolMode"] = json!(mode);
                 }
+                if entry
+                    .get("cc_switch_multi_agent_version")
+                    .and_then(Value::as_str)
+                    == Some(CODEX_CLASSIC_SUBAGENTS)
+                {
+                    restored["multiAgentVersion"] = json!(CODEX_CLASSIC_SUBAGENTS);
+                }
                 entries.push(restored);
                 continue;
             }
@@ -4156,6 +4180,14 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         }
         if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
             obj.insert("toolMode".into(), json!(mode));
+        }
+
+        if entry
+            .get("cc_switch_multi_agent_version")
+            .and_then(Value::as_str)
+            == Some(CODEX_CLASSIC_SUBAGENTS)
+        {
+            obj.insert("multiAgentVersion".into(), json!(CODEX_CLASSIC_SUBAGENTS));
         }
 
         if let Some(display_name) = entry

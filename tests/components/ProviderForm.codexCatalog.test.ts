@@ -163,6 +163,27 @@ describe("ProviderForm Codex catalog helpers", () => {
     ]);
   });
 
+  it("round-trips classic sub-agent tools without opting other rows in", () => {
+    const stored = [
+      { model: "copilot/gpt-6-sol", multiAgentVersion: "v1" },
+      { model: "gpt-6-sol" },
+      { model: "snake", multi_agent_version: "v1" },
+      { model: "invalid", multiAgentVersion: "v3" },
+      { model: "v2", multiAgentVersion: "v2" },
+    ];
+    expect(
+      normalizeCodexCatalogModelsForSave(
+        stored.map(mapCodexCatalogModelForForm),
+      ),
+    ).toEqual([
+      { model: "copilot/gpt-6-sol", multiAgentVersion: "v1" },
+      { model: "gpt-6-sol" },
+      { model: "snake", multiAgentVersion: "v1" },
+      { model: "invalid" },
+      { model: "v2" },
+    ]);
+  });
+
   it("ignores non-boolean tier values", () => {
     const stored = [
       { model: "invalid", fast: "true", lite: "false" },

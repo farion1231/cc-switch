@@ -4,6 +4,7 @@ use serde_json::json;
 use serial_test::serial;
 
 mod reasoning_overrides;
+mod subagent_tools;
 
 #[test]
 fn preserving_codex_owned_mcp_keeps_the_live_entry_and_drops_stale_proposed_copy() {
@@ -844,6 +845,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         fast: None,
         lite: None,
         tool_mode: None,
+        multi_agent_version: None,
     }];
     let catalog = codex_model_catalog_from_specs(
         &specs,
@@ -1455,6 +1457,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
         CodexCatalogModelSpec {
             model: "qwen/qwen3-coder-plus".to_string(),
@@ -1468,6 +1471,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek/deepseek-v4-flash-0731".to_string(),
@@ -1481,6 +1485,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
         CodexCatalogModelSpec {
             model: "glm-5.2v".to_string(),
@@ -1494,6 +1499,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek-v4-flash".to_string(),
@@ -1507,6 +1513,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
         CodexCatalogModelSpec {
             model: "custom-text-alias".to_string(),
@@ -1520,6 +1527,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             fast: None,
             lite: None,
             tool_mode: None,
+            multi_agent_version: None,
         },
     ];
 
@@ -1573,6 +1581,7 @@ fn catalog_keeps_declared_audio_input_but_never_infers_it() {
         fast: None,
         lite: None,
         tool_mode: None,
+        multi_agent_version: None,
     };
     let specs = vec![
         spec("gpt-6.3-astra", Some(&["text", "image", "audio"])),
@@ -1929,6 +1938,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         fast: None,
         lite: None,
         tool_mode: None,
+        multi_agent_version: None,
     }];
     let mut proxy_template = template.clone();
     proxy_template["apply_patch_tool_type"] = json!("freeform");

@@ -292,6 +292,9 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
+    ...(seed?.multiAgentVersion
+      ? { multiAgentVersion: seed.multiAgentVersion }
+      : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -428,6 +431,8 @@ function catalogRowsMatchModels(
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
+      (row.multiAgentVersion ?? null) ===
+        (incoming.multiAgentVersion ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -1816,15 +1821,18 @@ export function CodexFormFields({
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </HoverTip>
-                  {!isCopilotPreset &&
-                    effectiveApiFormat === "openai_responses" && (
-                      <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
-                        {CATALOG_TIERS.map((tier) =>
-                          renderCatalogTierSelect(row, index, tier),
-                        )}
-                        {renderCatalogToolModeSelect(row, index)}
-                      </div>
-                    )}
+                  <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                    {!isCopilotPreset &&
+                      effectiveApiFormat === "openai_responses" && (
+                        <>
+                          {CATALOG_TIERS.map((tier) =>
+                            renderCatalogTierSelect(row, index, tier),
+                          )}
+                          {renderCatalogToolModeSelect(row, index)}
+                        </>
+                      )}
+                    {renderCatalogSubagentSelect(row, index)}
+                  </div>
                   <GptContextWindowHint
                     modelId={row.model}
                     contextWindow={row.contextWindow}
@@ -2026,6 +2034,48 @@ export function CodexFormFields({
             </SelectItem>
             <SelectItem value="false">
               {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
+
+  const renderCatalogSubagentSelect = (row: CodexCatalogRow, index: number) => {
+    const label = t("codexConfig.catalogSubagentToolsLabel", {
+      defaultValue: "子 agent 工具",
+    });
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {t("codexConfig.catalogSubagentToolsHint", {
+              defaultValue:
+                "上游拒绝新版子 agent 工具时选经典，仅覆盖当前模型。保存后重启 Codex 并新开对话。全局强制新版或聚合模式的经典工具设置优先生效。",
+            })}
+          </HelpTip>
+        </div>
+        <Select
+          value={row.multiAgentVersion ?? TIER_DEFAULT}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              multiAgentVersion: next === "v1" ? "v1" : undefined,
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>
+              {t("codexConfig.toolModeDefault", { defaultValue: "默认" })}
+            </SelectItem>
+            <SelectItem value="v1">
+              {t("codexConfig.subagentToolsClassic", { defaultValue: "经典" })}
             </SelectItem>
           </SelectContent>
         </Select>

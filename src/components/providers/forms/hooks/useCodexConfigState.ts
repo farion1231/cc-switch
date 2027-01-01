@@ -74,6 +74,8 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
         ? item.default_reasoning_level
         : undefined;
   const toolMode = item?.toolMode ?? item?.tool_mode;
+  const multiAgentVersion =
+    item?.multiAgentVersion ?? item?.multi_agent_version;
   return {
     model: typeof item?.model === "string" ? item.model : "",
     displayName:
@@ -95,6 +97,7 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
     ...(toolMode === "direct" || toolMode === "code_mode_only"
       ? { toolMode }
       : {}),
+    ...(multiAgentVersion === "v1" ? { multiAgentVersion } : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),

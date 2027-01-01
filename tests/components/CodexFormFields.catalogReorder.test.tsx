@@ -118,6 +118,69 @@ describe("per-model capabilities", () => {
     );
   });
 
+  it.each(["openai_responses", "openai_chat", "anthropic"] as const)(
+    "sets and resets classic sub-agent tools for one row using %s",
+    async (apiFormat) => {
+      const user = userEvent.setup();
+      const onCatalogModelsChange = vi.fn();
+      render(
+        <Harness
+          {...makeProps({
+            apiFormat,
+            catalogModels: [
+              { model: "copilot/gpt-6-sol", multiAgentVersion: "v1" },
+              { model: "gpt-6-sol" },
+            ],
+            onCatalogModelsChange,
+          })}
+        />,
+      );
+      const [classic, other] = screen.getAllByRole("combobox", {
+        name: "子 agent 工具",
+      });
+      expect(classic).toHaveTextContent("经典");
+      expect(other).toHaveTextContent("默认");
+      await user.click(classic);
+      await user.click(await screen.findByRole("option", { name: "默认" }));
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "copilot/gpt-6-sol",
+          multiAgentVersion: undefined,
+        }),
+        expect.objectContaining({ model: "gpt-6-sol" }),
+      ]);
+      await user.click(classic);
+      await user.click(await screen.findByRole("option", { name: "经典" }));
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "copilot/gpt-6-sol",
+          multiAgentVersion: "v1",
+        }),
+        expect.objectContaining({ model: "gpt-6-sol" }),
+      ]);
+    },
+  );
+
+  it("syncs a sub-agent-only prop change without echoing it back", async () => {
+    const props = makeProps({ catalogModels: [{ model: "model-1" }] });
+    const { rerender } = render(<Harness {...props} />);
+    expect(
+      screen.getByRole("combobox", { name: "子 agent 工具" }),
+    ).toHaveTextContent("默认");
+    rerender(
+      <Harness
+        {...props}
+        catalogModels={[{ model: "model-1", multiAgentVersion: "v1" }]}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "子 agent 工具" }),
+      ).toHaveTextContent("经典"),
+    );
+    expect(props.onCatalogModelsChange).not.toHaveBeenCalled();
+  });
+
   it("sets and resets the tool mode of a row", async () => {
     const user = userEvent.setup();
     const onCatalogModelsChange = vi.fn();
