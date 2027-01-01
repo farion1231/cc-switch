@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, TRANSFER_IDLE_TIMEOUT,
+    transfer_timeout, transport_failure_reason, PutCondition, PutError, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -233,13 +233,13 @@ pub async fn ensure_remote_directories(
 }
 
 /// PUT bytes to a remote WebDAV URL.
-pub async fn put_bytes(
+pub(crate) async fn put_bytes(
     url: &str,
     auth: &WebDavAuth,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-    condition: Option<(&'static str, &str)>,
-) -> Result<(), AppError> {
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
     put_bytes_with_client(
         &http_client::get(),
         url,
@@ -255,12 +255,11 @@ async fn put_bytes_with_client(
     client: &reqwest::Client,
     url: &str,
     auth: &WebDavAuth,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-    condition: Option<(&'static str, &str)>,
-) -> Result<(), AppError> {
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
     let timeout = transfer_timeout(bytes.len() as u64);
-    let bytes = Bytes::from(bytes);
     let request = || {
         let request = apply_auth(
             client
@@ -277,17 +276,34 @@ async fn put_bytes_with_client(
     };
     let mut result = request().send().await;
     // PUT replaces the same resource. Its immutable body can be replayed once after a dropped response.
-    if result.as_ref().is_err_and(is_incomplete_http_response) {
+    // A conditional PUT cannot: if the first one was stored, the replay fails with 412.
+    if condition.is_none() && result.as_ref().is_err_and(is_incomplete_http_response) {
         result = request().send().await;
     }
     let resp = result.map_err(|e| {
-        webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, e)
+        let not_sent = e.is_connect() || e.is_builder();
+        PutError::transport(
+            not_sent,
+            webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, e),
+        )
     })?;
 
-    if resp.status().is_success() {
+    let status = resp.status();
+    if status.is_success() {
         return Ok(());
     }
-    Err(webdav_status_error("PUT", resp.status(), url))
+    // WebDAV has no error code for this, so any 400/501 to a conditional PUT
+    // counts. A failed precondition is always 412.
+    let condition_unsupported = condition.is_some()
+        && matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::NOT_IMPLEMENTED
+        );
+    Err(PutError::status(
+        status,
+        condition_unsupported,
+        webdav_status_error("PUT", status, url),
+    ))
 }
 
 pub(crate) async fn delete_artifact(url: &str, auth: &WebDavAuth) -> Result<(), AppError> {
@@ -574,7 +590,7 @@ mod tests {
                 &client,
                 &url,
                 &None,
-                b"data".to_vec(),
+                Bytes::from_static(b"data"),
                 "application/sql",
                 None,
             )

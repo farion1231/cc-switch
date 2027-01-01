@@ -23,6 +23,12 @@ pub(crate) use super::webdav_sync::archive::{
     backup_current_skills, restore_skills_zip, zip_skills_ssot,
 };
 
+mod publish;
+pub use publish::KnownGeneration;
+pub(crate) use publish::{
+    publish, PreviousManifest, Publication, PutCondition, PutError, SnapshotRemote,
+};
+
 // ─── Protocol constants ──────────────────────────────────────
 
 /// Wire-format identifier stored in remote manifests.
@@ -372,7 +378,7 @@ pub(crate) fn artifact_key(generation: Option<uuid::Uuid>, name: &str) -> String
 
 /// Protect the manifest read during preflight. Weak ETags cannot satisfy
 /// If-Match. Even without validators, independent writers never mix files.
-pub(crate) fn manifest_condition(exists: bool, etag: Option<&str>) -> Option<(&'static str, &str)> {
+pub(crate) fn manifest_condition(exists: bool, etag: Option<&str>) -> PutCondition<'_> {
     if !exists {
         return Some(("if-none-match", "*"));
     }
@@ -382,7 +388,6 @@ pub(crate) fn manifest_condition(exists: bool, etag: Option<&str>) -> Option<(&'
 
 pub(crate) struct LocalSnapshot {
     pub generation: uuid::Uuid,
-    pub expired: Vec<String>,
     pub db_sql: Vec<u8>,
     pub skills_zip: Vec<u8>,
     pub manifest_bytes: Vec<u8>,
@@ -466,16 +471,6 @@ pub(crate) fn build_local_snapshot(
     let snapshot_id = compute_snapshot_id(&artifacts);
     let generation = uuid::Uuid::new_v4();
     let previous_generation = previous.and_then(|m| m.generation);
-    // Retain the previous generation. Only retire generated keys after the
-    // replacement manifest has committed. Never delete legacy fixed names.
-    let mut expired = Vec::new();
-    if let Some(id) = previous.and_then(|m| m.previous_generation) {
-        if Some(id) != previous_generation && id != generation {
-            expired.extend(
-                [REMOTE_DB_SQL, REMOTE_SKILLS_ZIP].map(|name| artifact_key(Some(id), name)),
-            );
-        }
-    }
     let manifest = SyncManifest {
         generation: Some(generation),
         previous_generation,
@@ -494,7 +489,6 @@ pub(crate) fn build_local_snapshot(
 
     Ok(LocalSnapshot {
         generation,
-        expired,
         db_sql,
         skills_zip,
         manifest_bytes,

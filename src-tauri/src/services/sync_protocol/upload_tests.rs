@@ -7,114 +7,366 @@ use axum::{
     routing::any,
     Router,
 };
-use std::sync::{Arc, Mutex};
+use serde_json::Value;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Clone, Copy)]
+enum Drop {
+    BeforeStoring,
+    AfterStoring,
+}
 
 #[derive(Default)]
 struct Store {
     files: BTreeMap<String, Bytes>,
-    fail: Option<&'static str>,
+    /// Answer PUTs to names with this suffix with the status, storing nothing.
+    fail: Option<(&'static str, StatusCode)>,
+    /// Like Alibaba Cloud OSS: 400 NotImplemented for a conditional PUT.
+    no_conditions: bool,
+    /// Close the connection of the next manifest PUT without a response.
+    drop_manifest: Option<Drop>,
+    deny_delete: bool,
 }
 
-#[tokio::test]
-#[serial_test::serial]
-async fn interrupted_upload_keeps_the_last_complete_snapshot() {
-    let _home = crate::test_support::TestHome::new();
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let db = crate::Database::init().unwrap();
-    for s3 in [false, true] {
-        let storage = Arc::new(Mutex::new(Store::default()));
-        let seen = storage.clone();
+impl Store {
+    /// Turn the remote manifest into what a client without generations wrote.
+    fn strip_generations(&mut self) {
+        let (_, bytes) = self
+            .files
+            .iter_mut()
+            .find(|(key, _)| key.ends_with(REMOTE_MANIFEST))
+            .unwrap();
+        let mut manifest: Value = serde_json::from_slice(bytes).unwrap();
+        let fields = manifest.as_object_mut().unwrap();
+        fields.remove("generation");
+        fields.remove("previousGeneration");
+        *bytes = serde_json::to_vec(&manifest).unwrap().into();
+    }
+
+    /// Artifacts stored without encryption.
+    fn plaintext(&self) -> Vec<&str> {
+        self.files
+            .iter()
+            .filter(|(key, bytes)| {
+                !key.ends_with(REMOTE_MANIFEST) && !sync_crypto::is_encrypted(bytes)
+            })
+            .map(|(key, _)| key.rsplit('/').next().unwrap())
+            .collect()
+    }
+}
+
+fn etag(bytes: &Bytes) -> String {
+    format!("\"{}\"", sha256_hex(bytes))
+}
+
+fn respond(
+    store: &mut Store,
+    method: Method,
+    key: String,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> (StatusCode, Bytes) {
+    let empty = Bytes::new();
+    match method {
+        Method::PUT => {
+            let create = headers.get("if-none-match");
+            let replace = headers.get("if-match");
+            if store.no_conditions && (create.is_some() || replace.is_some()) {
+                let body = "<Error><Code>NotImplemented</Code></Error>";
+                return (StatusCode::BAD_REQUEST, Bytes::from_static(body.as_bytes()));
+            }
+            let current = store.files.get(&key).map(etag);
+            if create.is_some() && current.is_some()
+                || replace.is_some_and(|tag| Some(tag.to_str().unwrap()) != current.as_deref())
+            {
+                return (StatusCode::PRECONDITION_FAILED, empty);
+            }
+            if let Some((_, status)) = store.fail.filter(|(suffix, _)| key.ends_with(suffix)) {
+                return (status, empty);
+            }
+            store.files.insert(key, body);
+            (StatusCode::CREATED, empty)
+        }
+        Method::GET | Method::HEAD => match store.files.get(&key) {
+            Some(bytes) => (StatusCode::OK, bytes.clone()),
+            None => (StatusCode::NOT_FOUND, empty),
+        },
+        Method::DELETE if store.deny_delete => (StatusCode::FORBIDDEN, empty),
+        Method::DELETE => {
+            store.files.remove(&key);
+            (StatusCode::NO_CONTENT, empty)
+        }
+        _ => (StatusCode::CREATED, empty),
+    }
+}
+
+/// One device syncing with a fake remote over real HTTP.
+struct Device {
+    s3: bool,
+    db: crate::Database,
+    store: Arc<Mutex<Store>>,
+    dav: WebDavSyncSettings,
+    bucket: S3SyncSettings,
+}
+
+impl Device {
+    async fn new(s3: bool) -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let store = Arc::new(Mutex::new(Store::default()));
+        let shared = store.clone();
         let handler = move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
-            let storage = storage.clone();
+            let shared = shared.clone();
             async move {
                 let key = uri.path().to_string();
-                let mut store = storage.lock().unwrap();
-                let empty = Bytes::new();
-                let (code, bytes) = match method {
-                    Method::PUT => {
-                        if key.ends_with(REMOTE_MANIFEST) {
-                            if store.files.contains_key(&key) {
-                                assert_eq!(headers["if-match"], "\"original\"");
-                            } else {
-                                assert_eq!(headers["if-none-match"], "*");
-                            }
-                        }
-                        if store.fail.is_some_and(|suffix| key.ends_with(suffix)) {
-                            (StatusCode::PRECONDITION_FAILED, empty)
-                        } else {
-                            store.files.insert(key, body);
-                            (StatusCode::CREATED, empty)
-                        }
+                let mut store = shared.lock().unwrap();
+                let dropped = (method == Method::PUT && key.ends_with(REMOTE_MANIFEST))
+                    .then(|| store.drop_manifest.take())
+                    .flatten();
+                if !matches!(dropped, Some(Drop::BeforeStoring)) {
+                    let (status, bytes) = respond(&mut store, method, key, &headers, body);
+                    if dropped.is_none() {
+                        return (status, [("etag", etag(&bytes))], bytes);
                     }
-                    Method::GET | Method::HEAD => match store.files.get(&key) {
-                        Some(b) => (StatusCode::OK, b.clone()),
-                        None => (StatusCode::NOT_FOUND, empty),
-                    },
-                    Method::DELETE => {
-                        store.files.remove(&key);
-                        (StatusCode::NO_CONTENT, empty)
-                    }
-                    _ => (StatusCode::CREATED, empty),
-                };
-                (code, [("etag", "\"original\"")], bytes)
+                }
+                drop(store);
+                // Ends the connection task, so the client gets no response.
+                panic!("simulated connection drop");
             }
         };
         let app = Router::new().route("/*path", any(handler));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let mut dav = WebDavSyncSettings {
-            base_url: endpoint.clone(),
-            username: "test".into(),
-            ..Default::default()
-        };
-        let mut bucket = S3SyncSettings {
-            endpoint,
-            region: "test".into(),
-            bucket: "test".into(),
-            access_key_id: "test".into(),
-            secret_access_key: "test".into(),
-            ..Default::default()
-        };
-        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let upload = async |dav: &mut WebDavSyncSettings, bucket: &mut S3SyncSettings| {
-            if s3 {
-                s3_sync::upload(&db, bucket, false).await
-            } else {
-                webdav_sync::upload(&db, dav, false).await
-            }
-        };
-        // Three successful publications leave two generations and one manifest.
-        for _ in 0..3 {
-            upload(&mut dav, &mut bucket).await.unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            s3,
+            db: crate::Database::init().unwrap(),
+            store,
+            dav: WebDavSyncSettings {
+                base_url: endpoint.clone(),
+                username: "test".into(),
+                ..Default::default()
+            },
+            bucket: S3SyncSettings {
+                endpoint,
+                region: "test".into(),
+                bucket: "test".into(),
+                access_key_id: "test".into(),
+                secret_access_key: "test".into(),
+                ..Default::default()
+            },
         }
-        assert_eq!(seen.lock().unwrap().files.len(), 5);
-        for suffix in [REMOTE_DB_SQL, REMOTE_SKILLS_ZIP, REMOTE_MANIFEST] {
-            db.save_prompt(
-                &crate::AppType::Codex,
-                &crate::Prompt {
-                    id: "p".into(),
-                    name: "Template".into(),
-                    content: "changed".into(),
-                    description: None,
-                    enabled: false,
-                    created_at: None,
-                    updated_at: None,
-                },
-            )
+    }
+
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap()
+    }
+
+    fn encrypt(&mut self) {
+        self.dav.encryption_key = "secret key".into();
+        self.bucket.encryption_key = "secret key".into();
+    }
+
+    async fn upload(&mut self) -> Result<Value, AppError> {
+        if self.s3 {
+            s3_sync::upload(&self.db, &mut self.bucket, false).await
+        } else {
+            webdav_sync::upload(&self.db, &mut self.dav, false).await
+        }
+    }
+
+    async fn download(&mut self) -> Result<Value, AppError> {
+        if self.s3 {
+            s3_sync::download(&self.db, &mut self.bucket).await
+        } else {
+            webdav_sync::download(&self.db, &mut self.dav).await
+        }
+    }
+
+    fn add_prompt(&self) {
+        let prompt = crate::Prompt {
+            id: "p".into(),
+            name: "Template".into(),
+            content: "changed".into(),
+            description: None,
+            enabled: false,
+            created_at: None,
+            updated_at: None,
+        };
+        self.db
+            .save_prompt(&crate::AppType::Codex, &prompt)
             .unwrap();
-            seen.lock().unwrap().fail = Some(suffix);
-            assert!(upload(&mut dav, &mut bucket).await.is_err());
-            if s3 {
-                s3_sync::download(&db, &mut bucket).await.unwrap();
-            } else {
-                webdav_sync::download(&db, &mut dav).await.unwrap();
-            }
-            assert!(
-                db.get_prompts(&crate::AppType::Codex).unwrap().is_empty(),
-                "{suffix}"
-            );
+    }
+
+    fn prompts(&self) -> usize {
+        self.db.get_prompts(&crate::AppType::Codex).unwrap().len()
+    }
+}
+
+/// Manifest, two fixed names, and two objects per generation.
+const ONE_GENERATION: usize = 5;
+const TWO_GENERATIONS: usize = 7;
+
+#[tokio::test]
+#[serial_test::serial]
+async fn interrupted_upload_keeps_the_last_complete_snapshot() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        for _ in 0..3 {
+            device.upload().await.unwrap();
         }
-        task.abort();
+        assert_eq!(device.store().files.len(), TWO_GENERATIONS);
+        // The manifest only names the generated keys, so match those.
+        for suffix in ["-db.sql", "-skills.zip", REMOTE_MANIFEST] {
+            device.add_prompt();
+            device.store().fail = Some((suffix, StatusCode::FORBIDDEN));
+            assert!(device.upload().await.is_err());
+            // A refused upload leaves nothing behind.
+            assert_eq!(device.store().files.len(), TWO_GENERATIONS, "{suffix}");
+            device.download().await.unwrap();
+            assert_eq!(device.prompts(), 0, "{suffix}");
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn server_without_conditional_put_can_still_publish() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.store().no_conditions = true;
+        device.upload().await.unwrap();
+        device.add_prompt();
+        device.upload().await.unwrap();
+        device.download().await.unwrap();
+        assert_eq!(device.prompts(), 1);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn concurrent_manifest_change_is_a_conflict_and_is_not_overwritten() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.upload().await.unwrap();
+        let before = device.store().files.clone();
+        device.store().fail = Some((REMOTE_MANIFEST, StatusCode::PRECONDITION_FAILED));
+        assert!(device.upload().await.is_err());
+        assert_eq!(device.store().files, before);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn clients_without_generations_can_read_every_new_snapshot() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.upload().await.unwrap();
+        device.add_prompt();
+        device.upload().await.unwrap();
+        // Such a client ignores the generation fields and reads the fixed names.
+        device.store().strip_generations();
+        device.download().await.unwrap();
+        assert_eq!(device.prompts(), 1);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn generations_replaced_by_an_older_client_are_deleted() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.upload().await.unwrap();
+        device.upload().await.unwrap();
+        device.store().strip_generations();
+        device.upload().await.unwrap();
+        assert_eq!(device.store().files.len(), ONE_GENERATION);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn enabling_encryption_removes_plaintext_from_the_remote() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        for older_client in [false, true] {
+            let mut device = Device::new(s3).await;
+            device.upload().await.unwrap();
+            device.upload().await.unwrap();
+            if older_client {
+                device.store().strip_generations();
+            }
+            device.encrypt();
+            let result = device.upload().await.unwrap();
+            assert!(result.get("warning").is_none(), "{result}");
+            assert!(device.store().plaintext().is_empty());
+            device.download().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn plaintext_that_cannot_be_deleted_is_reported_until_it_is_gone() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.upload().await.unwrap();
+        device.encrypt();
+        device.store().deny_delete = true;
+        for _ in 0..2 {
+            let result = device.upload().await.unwrap();
+            let warning = result["warning"].as_str().expect("user must be told");
+            let left = device.store().plaintext().join(", ");
+            assert!(!left.is_empty() && warning.contains(&left), "{warning}");
+        }
+        device.store().deny_delete = false;
+        let result = device.upload().await.unwrap();
+        assert!(result.get("warning").is_none(), "{result}");
+        assert!(device.store().plaintext().is_empty());
+        assert_eq!(device.store().files.len(), TWO_GENERATIONS);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn dropped_manifest_response_is_resolved_by_reading_it_back() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        for dropped in [Drop::AfterStoring, Drop::BeforeStoring] {
+            let mut device = Device::new(s3).await;
+            device.upload().await.unwrap();
+            device.add_prompt();
+            device.store().drop_manifest = Some(dropped);
+            device.upload().await.unwrap();
+            assert!(device.store().drop_manifest.is_none());
+            device.download().await.unwrap();
+            assert_eq!(device.prompts(), 1);
+            assert_eq!(device.store().files.len(), TWO_GENERATIONS);
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn unclear_failures_do_not_pile_up_objects() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut device = Device::new(s3).await;
+        device.upload().await.unwrap();
+        device.store().fail = Some((REMOTE_MANIFEST, StatusCode::GATEWAY_TIMEOUT));
+        for _ in 0..3 {
+            assert!(device.upload().await.is_err());
+        }
+        // Kept, because the server may still have stored the manifest.
+        assert!(device.store().files.len() > ONE_GENERATION);
+        device.store().fail = None;
+        device.upload().await.unwrap();
+        assert_eq!(device.store().files.len(), TWO_GENERATIONS);
     }
 }
 

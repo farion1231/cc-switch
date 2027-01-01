@@ -4,6 +4,7 @@
 //! Implements AWS Signature Version 4 request signing.
 //! The sync protocol logic lives in the `s3_sync` module.
 
+use bytes::Bytes;
 use reqwest::StatusCode;
 use std::time::Duration;
 use url::Url;
@@ -11,7 +12,7 @@ use url::Url;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, TRANSFER_IDLE_TIMEOUT,
+    transfer_timeout, transport_failure_reason, PutCondition, PutError, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -386,10 +387,10 @@ pub(crate) async fn test_connection(creds: &S3Credentials) -> Result<(), AppErro
 pub(crate) async fn put_object(
     creds: &S3Credentials,
     key: &str,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-    condition: Option<(&'static str, &str)>,
-) -> Result<(), AppError> {
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
     let url_str = build_object_url(creds, key);
     let url = Url::parse(&url_str).map_err(|e| {
         AppError::localized(
@@ -427,12 +428,33 @@ pub(crate) async fn put_object(
         .body(bytes)
         .send()
         .await
-        .map_err(|e| s3_transport_error("s3.put_failed", "PUT 请求", "PUT request", e))?;
+        .map_err(|e| {
+            let not_sent = e.is_connect() || e.is_builder();
+            PutError::transport(
+                not_sent,
+                s3_transport_error("s3.put_failed", "PUT 请求", "PUT request", e),
+            )
+        })?;
 
-    if resp.status().is_success() {
+    let status = resp.status();
+    if status.is_success() {
         return Ok(());
     }
-    Err(s3_status_error("PUT", resp.status(), &url_str))
+    // Alibaba Cloud OSS answers 400 with code NotImplemented, others plain 501.
+    let condition_unsupported = condition.is_some()
+        && match status {
+            StatusCode::NOT_IMPLEMENTED => true,
+            StatusCode::BAD_REQUEST => resp
+                .text()
+                .await
+                .is_ok_and(|body| body.contains("NotImplemented")),
+            _ => false,
+        };
+    Err(PutError::status(
+        status,
+        condition_unsupported,
+        s3_status_error("PUT", status, &url_str),
+    ))
 }
 
 /// Download an S3 object. Returns `None` if the object does not exist (404).
@@ -1012,7 +1034,14 @@ mod integration_tests {
         let data = br#"{"test":true,"ts":12345}"#;
 
         // PUT
-        let r = put_object(&creds, key, data.to_vec(), "application/json", None).await;
+        let r = put_object(
+            &creds,
+            key,
+            Bytes::from_static(data),
+            "application/json",
+            None,
+        )
+        .await;
         assert!(r.is_ok(), "PUT failed: {:?}", r.err());
         println!("PASS: put_object {} bytes", data.len());
 

@@ -154,8 +154,13 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
     let Some((mut sync_settings, result)) = outcome else {
         return Ok(());
     };
+    // The snapshot is published, but the user still has to act on the warning.
+    let result = result.and_then(|value| match value["warning"].as_str() {
+        Some(warning) => Err(AppError::Message(warning.to_string())),
+        None => Ok(()),
+    });
     match result {
-        Ok(_) => {
+        Ok(()) => {
             emit_auto_sync_status_updated::<B, R>(app, "success", None);
             Ok(())
         }

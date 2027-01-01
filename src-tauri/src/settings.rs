@@ -172,6 +172,9 @@ pub struct WebDavSyncStatus {
     pub last_local_manifest_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_remote_manifest_hash: Option<String>,
+    /// Remote generations this device still has to keep or delete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_generations: Vec<crate::services::sync_protocol::KnownGeneration>,
 }
 
 fn default_remote_root() -> String {
