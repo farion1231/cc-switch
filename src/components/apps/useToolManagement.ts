@@ -70,6 +70,11 @@ export interface ToolVersion {
   manual_update_only?: boolean;
 }
 
+// A PATH alias can point to a different Gemini bundle than the one found in Applications.
+export function isGeminiAgyCopy(copy: ToolInstallation) {
+  return copy.source === "desktop" && copy.gemini_bundled === true;
+}
+
 /** A cached version can outlive the last accessible native installation.
  * Keep the version visible, but require a retry until a path is available. */
 export function toolDetectionError(

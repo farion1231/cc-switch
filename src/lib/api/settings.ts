@@ -54,6 +54,11 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface AgyDesktopStatus extends DesktopAppStatus {
+  geminiCli?: ToolInstallation | null;
+  geminiAtCurlTarget?: boolean;
+}
+
 export interface GrokBuildDesktopStatus {
   supported: boolean;
   installed: boolean;
@@ -195,7 +200,7 @@ export const settingsApi = {
     });
   },
 
-  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
     return await invoke("get_agy_desktop_status");
   },
 
@@ -617,6 +622,7 @@ export interface DesktopToolInstallation {
 export interface ToolInstallation {
   path: string;
   real_path?: string;
+  gemini_bundled?: boolean;
   version: string | null;
   runnable: boolean;
   error: string | null;
@@ -628,6 +634,8 @@ export interface ToolInstallation {
  *  不执行命令、不带 runnable / version 等探测结果。 */
 export interface ToolInstallationPath {
   path: string;
+  real_path?: string;
+  gemini_bundled?: boolean;
   source: string;
   is_path_default: boolean;
 }

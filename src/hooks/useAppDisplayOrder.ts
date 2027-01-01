@@ -227,9 +227,10 @@ function resolveAppInstalledStatus(
   const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
   if (tool === "agy") {
-    if (cliInstalled === true) return true;
-    if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.agyDesktopInstalled;
+    if (cliInstalled || ctx.agyDesktopInstalled) return true;
+    return cliInstalled === null || ctx.agyDesktopInstalled === null
+      ? null
+      : false;
   }
   if (tool === "grok") {
     if (cliInstalled === true) return true;
@@ -403,7 +404,7 @@ export function useAppDisplayOrder(
         : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
-      ? Boolean(agyDesktopStatus.installed)
+      ? Boolean(agyDesktopStatus.installed || agyDesktopStatus.geminiCli)
       : !inTauri || isAgyDesktopStatusPending
         ? null
         : false;
