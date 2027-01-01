@@ -5,7 +5,7 @@
 
 use crate::config::{atomic_write, get_app_config_dir};
 use crate::error::AppError;
-use crate::jsonc_document::parse_round_trip;
+use crate::jsonc_document::{json5_key_name, parse_round_trip};
 use crate::settings::{effective_backup_retain_count, get_override_dir};
 use chrono::Local;
 use indexmap::IndexMap;
@@ -21,8 +21,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-const OPENCLAW_DEFAULT_SOURCE: &str =
-    "{\n  models: {\n    mode: 'merge',\n    providers: {},\n  },\n}\n";
+const OPENCLAW_DEFAULT_SOURCE: &str = r#"{
+  "models": {
+    "mode": "merge",
+    "providers": {}
+  }
+}
+"#;
 const OPENCLAW_TOOLS_PROFILES: &[&str] = &["minimal", "coding", "messaging", "full"];
 
 // ============================================================================
@@ -281,11 +286,22 @@ impl OpenClawConfigDocument {
         let child_indent = extract_trailing_indent(&leading_ws);
         let new_value = value_to_rt_value(value, &child_indent)?;
 
+        // Earlier releases wrote bare root keys and a trailing comma even in .json files.
+        for pair in key_value_pairs.iter_mut() {
+            pair.key = make_json5_key(&json5_key_name(&pair.key)?);
+        }
+        let quoted_key = make_json5_key(key);
         if let Some(existing) = key_value_pairs
             .iter_mut()
-            .find(|pair| json5_key_name(&pair.key) == Some(key))
+            .find(|pair| pair.key == quoted_key)
         {
             existing.value = new_value;
+            if let Some(last) = key_value_pairs.last_mut() {
+                let ctx = ensure_kvp_context(last);
+                if let Some(ws) = ctx.wsc.3.take_if(|ws| ws.trim().is_empty()) {
+                    ctx.wsc.2.push_str(&ws);
+                }
+            }
             return Ok(());
         }
 
@@ -300,10 +316,10 @@ impl OpenClawConfigDocument {
                 closing_ws
             };
 
-            make_root_pair(key, new_value, closing_ws)
+            make_root_pair(quoted_key, new_value, closing_ws)
         } else {
             make_root_pair(
-                key,
+                quoted_key,
                 new_value,
                 derive_closing_ws_from_separator(&leading_ws),
             )
@@ -519,9 +535,9 @@ fn normalize_json_five_output(source: &str) -> String {
     source.replace("\\/", "/")
 }
 
-fn make_root_pair(key: &str, value: RtJSONValue, closing_ws: String) -> RtJSONKeyValuePair {
+fn make_root_pair(key: RtJSONValue, value: RtJSONValue, closing_ws: String) -> RtJSONKeyValuePair {
     RtJSONKeyValuePair {
-        key: make_json5_key(key),
+        key,
         value,
         context: Some(RtKeyValuePairContext {
             wsc: (String::new(), " ".to_string(), closing_ws, None),
@@ -530,30 +546,9 @@ fn make_root_pair(key: &str, value: RtJSONValue, closing_ws: String) -> RtJSONKe
 }
 
 fn make_json5_key(key: &str) -> RtJSONValue {
-    if is_identifier_key(key) {
-        RtJSONValue::Identifier(key.to_string())
-    } else {
-        RtJSONValue::DoubleQuotedString(key.to_string())
-    }
-}
-
-fn is_identifier_key(key: &str) -> bool {
-    let mut chars = key.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-
-    matches!(first, 'a'..='z' | 'A'..='Z' | '_' | '$')
-        && chars.all(|ch| matches!(ch, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '$'))
-}
-
-fn json5_key_name(key: &RtJSONValue) -> Option<&str> {
-    match key {
-        RtJSONValue::Identifier(name)
-        | RtJSONValue::DoubleQuotedString(name)
-        | RtJSONValue::SingleQuotedString(name) => Some(name),
-        _ => None,
-    }
+    // The round-trip AST stores escaped contents without the surrounding quotes.
+    let quoted = json!(key).to_string();
+    RtJSONValue::DoubleQuotedString(quoted[1..quoted.len() - 1].to_string())
 }
 
 fn warning(code: &str, message: impl Into<String>, path: Option<&str>) -> OpenClawHealthWarning {
@@ -973,8 +968,41 @@ mod tests {
 
             let written = fs::read_to_string(get_openclaw_config_path()).unwrap();
             assert!(written.contains("// top-level comment"));
-            assert!(written.contains("agents: {"));
+            assert!(written.contains("\"agents\": {"));
             assert!(written.contains("provider/model"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn new_config_and_appended_sections_are_strict_json() {
+        with_test_paths("", |path| {
+            fs::remove_file(path).unwrap();
+            write_root_section("env", &json!({"TOKEN": "value"})).unwrap();
+            let config: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(config["models"]["mode"], "merge");
+            assert_eq!(config["env"]["TOKEN"], "value");
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn provider_write_repairs_legacy_keys_and_trailing_comma() {
+        let source = r#"{
+  gateway: {},
+  'a"b': true,
+  models: { mode: 'merge', providers: {}, },
+}
+"#;
+        with_test_paths(source, |path| {
+            set_provider("demo", json!({"api": "openai-completions"})).unwrap();
+            let config: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(config["gateway"], json!({}));
+            assert_eq!(config["a\"b"], true);
+            assert_eq!(
+                config["models"]["providers"]["demo"]["api"],
+                "openai-completions"
+            );
         });
     }
 

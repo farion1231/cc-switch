@@ -193,7 +193,7 @@ pub(crate) fn parse_round_trip(source: &str) -> Result<RtJSONText, AppError> {
     })
 }
 
-fn json5_key_name(key: &RtJSONValue) -> Result<String, AppError> {
+pub(crate) fn json5_key_name(key: &RtJSONValue) -> Result<String, AppError> {
     // RT strings/identifiers contain source escapes, not decoded key names.
     // Let json5 decode all three key spellings, including Unicode escapes.
     let object: serde_json::Map<String, Value> = json5::from_str(&format!("{{{key}:null}}"))
