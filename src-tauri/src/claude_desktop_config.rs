@@ -1660,7 +1660,7 @@ fn macos_paths_from_home(home: &Path) -> ClaudeDesktopPaths {
 }
 
 /// Microsoft Store / MSIX 安装包的包目录名（`%LOCALAPPDATA%\Packages` 下）。
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WINDOWS_MSIX_PACKAGE: &str = "Claude_pzs8sxrjxfjjc";
 
 #[cfg(windows)]
@@ -1670,8 +1670,42 @@ fn windows_local_app_data_dir() -> PathBuf {
         .unwrap_or_else(|| get_home_dir().join("AppData").join("Local"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
+fn windows_msix_cache(local_app_data: &Path) -> PathBuf {
+    local_app_data
+        .join("Packages")
+        .join(WINDOWS_MSIX_PACKAGE)
+        .join("LocalCache")
+}
+
+#[cfg(any(windows, test))]
 fn windows_paths_from_local_app_data(local_app_data: &Path) -> ClaudeDesktopPaths {
+    let classic = windows_classic_paths(local_app_data);
+    let cache = windows_msix_cache(local_app_data);
+    if !cache.is_dir() {
+        return classic;
+    }
+
+    // 首次启用 3P 时可能只有 1P 配置。两个模式必须一起选，不能把 profile 写到包外。
+    let packaged = paths_from_dirs(
+        cache.join("Roaming").join("Claude"),
+        cache.join("Local").join("Claude-3p"),
+    );
+    let has_config = |paths: &ClaudeDesktopPaths| {
+        paths.normal_config_path.is_file()
+            || paths.threep_config_path.is_file()
+            || paths.meta_path.is_file()
+    };
+    // 商店版尚未生成配置时，继续使用经典版已有的配置。
+    if has_config(&classic) && !has_config(&packaged) {
+        classic
+    } else {
+        packaged
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_classic_paths(local_app_data: &Path) -> ClaudeDesktopPaths {
     let normal_dir = pick_windows_claude_dir(local_app_data, false)
         .unwrap_or_else(|| local_app_data.join("Claude"));
     let threep_dir = pick_windows_claude_dir(local_app_data, true)
@@ -1679,7 +1713,7 @@ fn windows_paths_from_local_app_data(local_app_data: &Path) -> ClaudeDesktopPath
     paths_from_dirs(normal_dir, threep_dir)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn pick_windows_claude_dir(local_app_data: &Path, threep: bool) -> Option<PathBuf> {
     let exact_name = if threep { "Claude-3p" } else { "Claude" };
     let exact = local_app_data.join(exact_name);
@@ -1714,7 +1748,7 @@ pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
     // 设置里覆盖的是配置目录，CLI 仍可能在默认位置，两处都找
     for paths in [
         current_platform_paths().ok(),
-        Some(windows_paths_from_local_app_data(&local_app_data)),
+        Some(windows_classic_paths(&local_app_data)),
     ]
     .into_iter()
     .flatten()
@@ -1727,10 +1761,7 @@ pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
     if let Some(app_data) = std::env::var_os("APPDATA") {
         data_dirs.push(PathBuf::from(app_data).join("Claude"));
     }
-    let package_cache = local_app_data
-        .join("Packages")
-        .join(WINDOWS_MSIX_PACKAGE)
-        .join("LocalCache");
+    let package_cache = windows_msix_cache(&local_app_data);
     for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
         data_dirs.push(package_cache.join(dir));
     }
@@ -2138,6 +2169,72 @@ mod tests {
 
         fs::create_dir_all(&bundles[1]).unwrap();
         assert!(detect_installed(&paths, Some(&bundles)));
+    }
+
+    #[test]
+    fn windows_msix_first_switch_writes_both_modes_inside_the_package() {
+        let temp = TempDir::new().unwrap();
+        let local = temp.path();
+        let cache = windows_msix_cache(local);
+        fs::create_dir_all(&cache).unwrap();
+        let normal = cache.join("Roaming").join("Claude").join(CONFIG_FILE);
+        let threep = cache.join("Local").join("Claude-3p");
+        assert_eq!(
+            windows_paths_from_local_app_data(local).normal_config_path,
+            normal
+        );
+
+        fs::create_dir_all(normal.parent().unwrap()).unwrap();
+        fs::write(&normal, r#"{"deploymentMode":"1p"}"#).unwrap();
+        let mut paths = windows_paths_from_local_app_data(local);
+        paths.device = DeviceStore::at(local.join(".cc-switch"));
+        apply_provider_to_paths(&test_db(), &direct_provider("relay"), &paths).unwrap();
+
+        assert_eq!(
+            read_json_file::<Value>(&normal).unwrap()["deploymentMode"],
+            "3p"
+        );
+        assert!(threep.join(CONFIG_FILE).is_file());
+        let library = threep.join(CONFIG_LIBRARY_DIR);
+        assert!(library.join("_meta.json").is_file());
+        assert!(library.join(format!("{PROFILE_ID}.json")).is_file());
+        assert!(!local.join("Claude-3p").exists());
+    }
+
+    #[test]
+    fn windows_keeps_classic_config_until_the_store_app_has_its_own() {
+        let temp = TempDir::new().unwrap();
+        let local = temp.path();
+        fs::create_dir_all(local.join("Packages/Claude_other/LocalCache")).unwrap();
+        let classic = local.join("Claude").join(CONFIG_FILE);
+        assert_eq!(
+            windows_paths_from_local_app_data(local).normal_config_path,
+            classic
+        );
+
+        fs::create_dir_all(classic.parent().unwrap()).unwrap();
+        fs::write(&classic, "{}").unwrap();
+        let cache = windows_msix_cache(local);
+        fs::create_dir_all(&cache).unwrap();
+        let paths = windows_paths_from_local_app_data(local);
+        assert_eq!(paths.normal_config_path, classic);
+        assert_eq!(
+            paths.threep_config_path,
+            local.join("Claude-3p").join(CONFIG_FILE)
+        );
+
+        let library = cache
+            .join("Local")
+            .join("Claude-3p")
+            .join(CONFIG_LIBRARY_DIR);
+        fs::create_dir_all(&library).unwrap();
+        fs::write(library.join("_meta.json"), "{}").unwrap();
+        let paths = windows_paths_from_local_app_data(local);
+        assert_eq!(paths.config_library_path, library);
+        assert_eq!(
+            paths.normal_config_path,
+            cache.join("Roaming").join("Claude").join(CONFIG_FILE)
+        );
     }
 
     #[test]
