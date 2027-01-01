@@ -1428,10 +1428,14 @@ function ProviderFormFull({
   // 结构化字段重新对齐，避免之后任一侧的保存覆盖掉另一侧的编辑。
   const settingsText = form.watch("settingsConfig");
   useEffect(() => {
-    if (appId === "zcode" && settingsText) {
+    if (appId === "openclaw") {
+      openclawForm.syncOpenclawStateFromConfig(settingsText);
+    } else if (appId === "hermes") {
+      hermesForm.syncHermesStateFromConfig(settingsText);
+    } else if (appId === "zcode" && settingsText) {
       zcodeForm.hydrateFromJson(settingsText);
     }
-  }, [appId, settingsText, zcodeForm]);
+  }, [appId, settingsText, zcodeForm, openclawForm, hermesForm]);
 
   // ZCode 的查重要同时覆盖数据库已存的 id：从 live 移除过的供应商仍留在数据库里，
   // 只查 live 会漏掉它们，新增同 id 会静默覆盖整行。
@@ -3466,12 +3470,7 @@ function ProviderFormFull({
                 <JsonEditor
                   id="settingsConfig"
                   value={form.getValues("settingsConfig")}
-                  onChange={(config) => {
-                    handleSettingsConfigChange(config);
-                    if (appId === "openclaw") {
-                      openclawForm.syncOpenclawUserAgentFromConfig(config);
-                    }
-                  }}
+                  onChange={handleSettingsConfigChange}
                   placeholder={
                     appId === "hermes"
                       ? `{

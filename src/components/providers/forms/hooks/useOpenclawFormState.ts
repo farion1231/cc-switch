@@ -1,8 +1,11 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useRef } from "react";
 import type { OpenClawModel, OpenClawProviderConfig } from "@/types";
 import type { AppId } from "@/lib/api";
 import { useProvidersQuery } from "@/lib/query/queries";
-import { OPENCLAW_DEFAULT_CONFIG } from "../helpers/opencodeFormUtils";
+import {
+  modelRowsFromJson,
+  OPENCLAW_DEFAULT_CONFIG,
+} from "../helpers/opencodeFormUtils";
 
 interface UseOpenclawFormStateParams {
   initialData?: {
@@ -31,7 +34,7 @@ export interface OpenclawFormState {
   handleOpenclawApiChange: (api: string) => void;
   handleOpenclawModelsChange: (models: OpenClawModel[]) => void;
   handleOpenclawUserAgentChange: (enabled: boolean) => void;
-  syncOpenclawUserAgentFromConfig: (config: string) => void;
+  syncOpenclawStateFromConfig: (config: string) => void;
   resetOpenclawState: (config?: OpenClawProviderConfig) => void;
 }
 
@@ -109,6 +112,10 @@ export function useOpenclawFormState({
     return hasUserAgentHeader(headers);
   });
 
+  // Last settingsConfig these fields wrote or read, so their own write is not
+  // taken for an outside change (it would undo a slash while it is typed).
+  const syncedConfigRef = useRef<string | null>(null);
+
   const updateOpenclawConfig = useCallback(
     (updater: (config: Record<string, any>) => void) => {
       try {
@@ -116,7 +123,9 @@ export function useOpenclawFormState({
           getSettingsConfig() || OPENCLAW_DEFAULT_CONFIG,
         );
         updater(config);
-        onSettingsConfigChange(JSON.stringify(config, null, 2));
+        const next = JSON.stringify(config, null, 2);
+        syncedConfigRef.current = next;
+        onSettingsConfigChange(next);
       } catch {
         // ignore
       }
@@ -185,14 +194,23 @@ export function useOpenclawFormState({
     [updateOpenclawConfig],
   );
 
-  // The JSON editor writes settingsConfig directly; keep the switch in step
-  // with header edits made there. Invalid drafts keep the last known state.
-  const syncOpenclawUserAgentFromConfig = useCallback((config: string) => {
+  // The JSON editor writes settingsConfig directly; keep the fields in step with
+  // edits made there, or the next field edit writes back what they still hold.
+  // Invalid drafts keep the last known state.
+  const syncOpenclawStateFromConfig = useCallback((config: string) => {
+    if (syncedConfigRef.current === config) return;
+    syncedConfigRef.current = config;
     try {
-      const parsed = JSON.parse(config);
+      // An emptied box starts from the defaults, as the next field edit does.
+      const parsed = JSON.parse(config || OPENCLAW_DEFAULT_CONFIG);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return;
       }
+      const text = (value: unknown) => (typeof value === "string" ? value : "");
+      setOpenclawBaseUrl(text(parsed.baseUrl));
+      setOpenclawApiKey(text(parsed.apiKey));
+      setOpenclawApi(text(parsed.api) || "openai-completions");
+      setOpenclawModels(modelRowsFromJson<OpenClawModel>(parsed.models));
       setOpenclawUserAgent(hasUserAgentHeader(parsed.headers));
     } catch {
       // ignore incomplete JSON while typing
@@ -223,7 +241,7 @@ export function useOpenclawFormState({
     handleOpenclawApiChange,
     handleOpenclawModelsChange,
     handleOpenclawUserAgentChange,
-    syncOpenclawUserAgentFromConfig,
+    syncOpenclawStateFromConfig,
     resetOpenclawState,
   };
 }

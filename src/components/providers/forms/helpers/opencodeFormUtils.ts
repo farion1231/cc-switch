@@ -464,3 +464,18 @@ export function mergeOpencodeExtraOptionRows(
     }
   }
 }
+
+/**
+ * Model rows from hand-written JSON. The rows read each entry as an object with
+ * a text ID, so anything else would crash the form while it is being typed.
+ */
+export function modelRowsFromJson<T extends { id: string }>(
+  models: unknown,
+): T[] {
+  if (!Array.isArray(models)) return [];
+  return models
+    .filter(isPlainObject)
+    .map((model) =>
+      model.id == null ? model : { ...model, id: String(model.id) },
+    ) as unknown as T[];
+}

@@ -177,7 +177,7 @@ describe("useOpenclawFormState JSON editor sync", () => {
     const test = mount(customHeaders);
     expect(test.result.current.openclawUserAgent).toBe(false);
     act(() =>
-      test.result.current.syncOpenclawUserAgentFromConfig(
+      test.result.current.syncOpenclawStateFromConfig(
         JSON.stringify({
           ...base,
           headers: { ...customHeaders, "user-agent": "edited-agent" },
@@ -191,7 +191,7 @@ describe("useOpenclawFormState JSON editor sync", () => {
     const test = mount({ ...customHeaders, "User-Agent": "fixture-agent" });
     expect(test.result.current.openclawUserAgent).toBe(true);
     act(() =>
-      test.result.current.syncOpenclawUserAgentFromConfig(
+      test.result.current.syncOpenclawStateFromConfig(
         JSON.stringify({ ...base, headers: customHeaders }),
       ),
     );
@@ -199,9 +199,7 @@ describe("useOpenclawFormState JSON editor sync", () => {
   });
   it("keeps the last state while the JSON draft is invalid", () => {
     const test = mount({ "User-Agent": "fixture-agent" });
-    act(() =>
-      test.result.current.syncOpenclawUserAgentFromConfig('{"headers": {'),
-    );
+    act(() => test.result.current.syncOpenclawStateFromConfig('{"headers": {'));
     expect(test.result.current.openclawUserAgent).toBe(true);
   });
 });
