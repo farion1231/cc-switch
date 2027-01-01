@@ -7,6 +7,7 @@ import { GrokBuildProviderForm } from "@/components/providers/forms/GrokBuildPro
 import type { ProviderMeta } from "@/types";
 import { expectSaveBlocked } from "../utils/saveBlocked";
 import { settingsApi } from "@/lib/api";
+import { toast } from "@/lib/toast";
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
@@ -184,6 +185,7 @@ context_window = 500000
   it("keeps Chat upstream when meta has no apiFormat (deeplink import)", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
+    const warn = vi.spyOn(toast, "warning");
     const configToml = `[models]
 default = "grok-4.5"
 
@@ -215,6 +217,51 @@ context_window = 500000
     const submitted = onSubmit.mock.calls[0][0];
     // config 里的 chat_completions 不能因为 meta 缺格式被静默改成 responses 上游
     expect(submitted.meta.apiFormat).toBe("openai_chat");
+    // 保存把 api_backend 改写成 responses、本地路由又没接管时，要提醒开启路由
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("本地路由")),
+    );
+    warn.mockRestore();
+  });
+
+  it("keeps the upstream format when editing unrelated config", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    // 表单保存过的 Chat 卡：api_backend 是 responses，真实格式只在 meta 里
+    const configToml = `[models]
+default = "grok-4.5"
+
+[model."grok-4.5"]
+model = "grok-4.5"
+base_url = "https://relay.example.com/v1"
+name = "Chat Relay"
+api_key = "secret-key"
+api_backend = "responses"
+context_window = 500000
+`;
+    render(
+      <GrokBuildProviderForm
+        providerId="chat-relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Chat Relay",
+          category: "custom",
+          settingsConfig: { config: configToml },
+          meta: { apiFormat: "openai_chat" },
+        }}
+      />,
+    );
+
+    // 只加一段无关的全局设置，上游格式不能被 api_backend 覆盖成 Responses
+    fireEvent.change(screen.getByLabelText("raw-config"), {
+      target: { value: `${configToml}\n[ui]\ntheme = "dark"\n` },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].meta.apiFormat).toBe("openai_chat");
   });
 
   it("locks the form and keeps the text as typed while the TOML is broken", async () => {

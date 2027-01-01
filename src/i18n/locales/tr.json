@@ -1532,6 +1532,7 @@
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. TOML'yi kopyalamak ve ihtiyacınız varsa yukarıya yapıştırmak için birine tıklayın.",
     "inactiveFieldCopied": "Kopyalandı",
     "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
+    "routingRequiredAfterSave": "Kaydedildi: Bu sağlayıcının upstream biçiminin yerel yönlendirmeyle dönüştürülmesi gerekiyor. Doğrudan modda Grok, upstream'e Responses ile istek gönderir. Kullanmadan önce yerel yönlendirmeyi etkinleştirin.",
     "desktopSync": {
       "label": "Grok Build Desktop ile eşitle",
       "description": "Bu sağlayıcıya geçtiğinizde URL ve API anahtarı masaüstü uygulamasına da yazılır; uygulama yeniden başlatılınca geçerli olur. İstekler, anahtar dahil, Grok Build sunucularından geçer ve masaüstü uygulamasında eklediğiniz anahtarlar değiştirilebilir. Plus planında kullanılamaz.",
