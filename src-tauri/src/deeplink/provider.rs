@@ -494,6 +494,11 @@ pub(crate) fn build_provider_from_request(
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
         AppType::StepCode => build_stepcode_settings(request, api_format)?,
+        AppType::CommandCode => {
+            return Err(AppError::InvalidInput(
+                "Add Command Code providers from the Command Code page".into(),
+            ))
+        }
     };
 
     // Build usage script configuration if provided

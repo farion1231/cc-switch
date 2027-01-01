@@ -272,7 +272,7 @@ const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 18] = [
+static TOOLS: [ToolSpec; 19] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -319,6 +319,7 @@ static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
     ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
+    ToolSpec::npm("commandcode", "Command Code", "command-code"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，

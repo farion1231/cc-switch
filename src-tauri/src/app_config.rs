@@ -94,7 +94,7 @@ macro_rules! app_flags {
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
                     AppType::StepCode => Some(&mut self.stepcode),
-                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::CommandCode => None,
                 }
             }
 
@@ -346,6 +346,7 @@ pub enum AppType {
     ZCode,
     Qoder,
     StepCode,
+    CommandCode,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -561,6 +562,15 @@ impl AppType {
                 desktop_app: false,
                 restart_to_apply: false,
             },
+            AppType::CommandCode => AppSpec {
+                id: "commandcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: false,
+            },
         }
     }
 
@@ -592,11 +602,12 @@ impl AppType {
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
             AppType::StepCode => "Step Code",
+            AppType::CommandCode => "Command Code",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 20] = [
+    pub const ALL: [AppType; 21] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -617,6 +628,7 @@ impl AppType {
         AppType::ZCode,
         AppType::Qoder,
         AppType::StepCode,
+        AppType::CommandCode,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
@@ -684,10 +696,11 @@ impl FromStr for AppType {
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             "stepcode" | "step-code" | "step_code" => Ok(AppType::StepCode),
+            "commandcode" | "command-code" | "command_code" => Ok(AppType::CommandCode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode, commandcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, stepcode, commandcode."),
             )),
         }
     }
@@ -1049,7 +1062,8 @@ impl MultiAppConfig {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::StepCode => return Ok(false),
+            | AppType::StepCode
+            | AppType::CommandCode => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -1104,7 +1118,8 @@ impl MultiAppConfig {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
-                | AppType::StepCode => continue, // Apps added after v3.6.x, skip
+                | AppType::StepCode
+                | AppType::CommandCode => continue, // Apps added after v3.6.x, skip
             };
 
             for (id, entry) in old_servers {

@@ -239,6 +239,7 @@ export function ProviderList({
         case "qoder":
         case "dsh":
         case "mcode":
+        case "commandcode":
         case "codebuddy":
         case "copilot":
         case "workbuddy":
@@ -632,6 +633,7 @@ export function ProviderList({
           onImport={
             appHas(appId, "piFamily") ||
             appId === "mcode" ||
+            appId === "commandcode" ||
             appId === "kimi" ||
             appId === "qoder" ||
             appId === "dsh" ||

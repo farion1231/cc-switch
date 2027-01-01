@@ -606,6 +606,8 @@ export interface Settings {
   qoderCnConfigDir?: string;
   // 覆盖 Step Code 配置根目录（可选）
   stepcodeConfigDir?: string;
+  // 覆盖 Command Code 数据目录（可选）
+  commandcodeConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）

@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "e.g., /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "e.g., /home/<your-username>/.commandcode",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "WorkBuddy edition",
     "globalEdition": "Global",
     "chinaEdition": "China"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "No providers yet",
+      "description": "Your Command Code account sign-in (auth.json) is managed by Command Code itself, so there is nothing to import. Custom providers already in providers.json appear here automatically. Use the + button in the top-right corner to add a preset or custom provider."
+    },
+    "providerKeyHint": "Unique identifier in providers.json. Use lowercase letters, numbers, hyphens, underscores, and dots; built-in ids (anthropic, codex, github-copilot) are reserved."
   },
   "pi": {
     "empty": {

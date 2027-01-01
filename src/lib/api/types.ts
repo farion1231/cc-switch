@@ -19,4 +19,5 @@ export type AppId =
   | "codebuddy"
   | "zcode"
   | "qoder"
-  | "stepcode";
+  | "stepcode"
+  | "commandcode";

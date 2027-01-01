@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "örn. /home/<kullanıcı-adınız>/.kimi-code",
     "browsePlaceholderOmp": "ör. /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "ör. /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "örn. /home/<kullanıcı-adınız>/.commandcode",
     "browsePlaceholderDsh": "örn. /home/<kullanıcı-adınız>/.dsh",
     "browsePlaceholderAgy": "örn. /home/<kullanıcı-adınız>/.gemini",
     "browsePlaceholderCopilot": "örn. /home/<kullanıcı-adınız>/.copilot",
@@ -1387,6 +1388,13 @@
       "title": "Henüz özel sağlayıcı yok",
       "description": "MiniMax hesabınızda oturum açma işleminiz MiniMax Code'nin kendisi tarafından yönetildiğinden içe aktarılacak hiçbir şey yoktur. Zaten config.yaml'de bulunan özel sağlayıcılar burada otomatik olarak görünür. Ön ayar veya özel sağlayıcı eklemek için sağ üst köşedeki + düğmesini kullanın."
     }
+  },
+  "commandcode": {
+    "empty": {
+      "title": "Henüz sağlayıcı yok",
+      "description": "Command Code hesap oturumunuz (auth.json) Command Code'un kendisi tarafından yönetildiğinden içe aktarılacak bir şey yoktur. providers.json'da zaten bulunan özel sağlayıcılar burada otomatik olarak görünür. Ön ayar veya özel sağlayıcı eklemek için sağ üst köşedeki + düğmesini kullanın."
+    },
+    "providerKeyHint": "providers.json içindeki benzersiz tanımlayıcı. Küçük harf, rakam, tire, alt çizgi ve nokta kullanın; yerleşik kimlikler (anthropic, codex, github-copilot) kullanılamaz."
   },
   "pi": {
     "empty": {

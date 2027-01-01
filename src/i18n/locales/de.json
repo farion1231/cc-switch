@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "z. B. /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "z. B. /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "z. B. /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "z. B. /home/<your-username>/.commandcode",
     "browsePlaceholderDsh": "z. B. /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "z. B. /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "z. B. /home/<your-username>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "WorkBuddy-Edition",
     "globalEdition": "International",
     "chinaEdition": "China"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "Noch keine Anbieter",
+      "description": "Die Command-Code-Kontoanmeldung (auth.json) wird von Command Code selbst verwaltet, daher gibt es nichts zu importieren. Eigene Anbieter, die bereits in providers.json stehen, erscheinen hier automatisch. Klicke oben rechts auf +, um einen Anbieter per Voreinstellung oder benutzerdefiniert hinzuzufügen."
+    },
+    "providerKeyHint": "Eindeutige Kennung in providers.json. Erlaubt sind Kleinbuchstaben, Ziffern, Bindestriche, Unterstriche und Punkte; reservierte IDs (anthropic, codex, github-copilot) sind nicht erlaubt."
   },
   "pi": {
     "empty": {

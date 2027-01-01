@@ -257,6 +257,12 @@
       "command": "irm https://filecdn.minimax.chat/public/install.ps1 | iex"
     }
   },
+  "commandcode": {
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g command-code@latest"
+    }
+  },
   "kimi": {
     "curl": {
       "platforms": ["macos", "linux"],

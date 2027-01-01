@@ -196,6 +196,9 @@ export function extractBaseUrlForUsageDetection(
     case "zcode":
       raw = settingsConfig.options?.baseURL;
       break;
+    case "commandcode":
+      raw = settingsConfig.baseURL;
+      break;
     case "pi":
     case "omp":
     case "stepcode":

@@ -359,7 +359,7 @@ impl SkillService {
     /// - Symlink: 仅使用 symlink
     /// - Copy: 仅使用文件复制
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
-        if matches!(app, AppType::ClaudeDesktop) {
+        if matches!(app, AppType::ClaudeDesktop | AppType::CommandCode) {
             return Ok(());
         }
 
@@ -551,8 +551,13 @@ impl SkillService {
         };
         Feature::Skills
             .apps()
-            // 这两个应用从不部署 Skill，目录里不会有我们的东西
-            .filter(|app| !matches!(app, AppType::ClaudeDesktop | AppType::OpenClaw))
+            // 这些应用从不部署 Skill，目录里不会有我们的东西
+            .filter(|app| {
+                !matches!(
+                    app,
+                    AppType::ClaudeDesktop | AppType::OpenClaw | AppType::CommandCode
+                )
+            })
             .filter_map(|app| Self::get_distinct_app_skills_dir(&ssot_dir, &app).ok())
             .map(|app_dir| Self::remove_orphaned_copy_staging_in(&app_dir, SystemTime::now()))
             .sum()
@@ -632,7 +637,7 @@ impl SkillService {
         app: &AppType,
         preserved_paths: &[PathBuf],
     ) -> Result<()> {
-        if matches!(app, AppType::ClaudeDesktop) {
+        if matches!(app, AppType::ClaudeDesktop | AppType::CommandCode) {
             return Ok(());
         }
 
@@ -685,19 +690,23 @@ impl SkillService {
         Self::sync_to_app_unlocked(db, app).map(|_| ())
     }
 
-    /// Skills 不由 `sync_to_app` 投影的应用：Claude Desktop、OpenClaw 不支持 Skills，
-    /// Pi 没有数据库列、按目录是否存在现算。这些应用的 skills 目录不归 CC Switch 管，
-    /// 同步时一个字节都不能碰——OpenClaw 自己的 `~/.openclaw/skills` 里和受管
-    /// Skill 同名的真实目录，否则会被当成「已关掉的投影」删掉。
+    /// Skills 不由 `sync_to_app` 投影的应用：Claude Desktop、OpenClaw、Command Code
+    /// 不支持 Skills，Pi、Omp 没有数据库列、按目录是否存在现算。这些应用的 skills 目录
+    /// 不归 CC Switch 管，同步时一个字节都不能碰——应用自己维护的、和受管 Skill
+    /// 同名的真实目录，否则会被当成「已关掉的投影」删掉。
     pub(super) fn is_sync_managed_app(app: &AppType) -> bool {
         !matches!(
             app,
-            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Pi | AppType::Omp
+            AppType::ClaudeDesktop
+                | AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::CommandCode
         )
     }
 
     /// 「立即重新同步」：按数据库里的开关和当前同步方式，把 Skill 重新投影到各应用目录，
-    /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp 不由这里同步，不在结果里）。
+    /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi、Omp、Command Code 不由这里同步，不在结果里）。
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
         let _state_guard = skill_state_read_guard();
         Feature::Skills

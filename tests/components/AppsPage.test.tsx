@@ -119,16 +119,16 @@ describe("AppsPage layout, grouping and diagnostics", () => {
           "codex",
           "qoder",
           "stepcode",
-          "claude",
+          "commandcode",
         ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
         expect(pendingIds.slice(0, 5)).toEqual([
           "qoder",
           "stepcode",
+          "commandcode",
           "claude",
           "claude-desktop",
-          "codex",
         ]);
         expect(pendingInstalledIds).toBeNull();
       }
@@ -434,6 +434,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "claude",
     "claude-desktop",
     "codex",
+    "commandcode",
     "dsh",
     "gemini",
     "copilot",
@@ -749,7 +750,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
     expect(names[codebuddy + 3]).toContain("Step Code");
-    expect(codebuddy + 3).toBe(names.length - 1);
+    expect(names[codebuddy + 4]).toContain("Command Code");
+    expect(codebuddy + 4).toBe(names.length - 1);
     expect(card("WorkBuddy Code").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("WorkBuddy Code"));

@@ -156,6 +156,7 @@ export function supportsConnectivityCheck(
 ): boolean {
   if (
     appId === "mcode" ||
+    appId === "commandcode" ||
     appId === "dsh" ||
     appId === "kimi" ||
     appId === "workbuddy" ||

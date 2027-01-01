@@ -186,6 +186,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "ZCode",
             "Qoder CLI",
             "Step Code",
+            "Command Code",
         ]
     );
     // 新应用接进来时别再漏掉托盘。
@@ -3763,6 +3764,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::ZCode,
             AppType::Qoder,
             AppType::StepCode,
+            AppType::CommandCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,

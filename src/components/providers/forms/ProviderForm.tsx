@@ -164,6 +164,7 @@ import {
   type AgyGatewayFieldsActions,
 } from "./AgyGatewayFields";
 import { McodeProviderForm } from "./McodeProviderForm";
+import { CommandCodeProviderForm } from "./CommandCodeProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
@@ -446,6 +447,9 @@ export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")
     return <McodeProviderForm {...props} />;
+  if (props.appId === "commandcode") {
+    return <CommandCodeProviderForm {...props} />;
+  }
   if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "codebuddy") return <CodebuddyProviderForm {...props} />;
   if (appHas(props.appId, "piFamily")) {

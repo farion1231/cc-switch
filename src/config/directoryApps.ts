@@ -149,6 +149,13 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderStepcode",
     syncsLive: false,
   },
+  {
+    app: "commandcode",
+    field: "commandcodeConfigDir",
+    defaultFolder: ".commandcode",
+    placeholderKey: "settings.browsePlaceholderCommandcode",
+    syncsLive: false,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

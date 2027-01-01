@@ -15,6 +15,7 @@ import type { OpenCodeProviderPreset } from "@/config/opencodeProviderPresets";
 import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
 import type { McodeProviderPreset } from "@/config/mcodeProviderPresets";
+import type { CommandCodeProviderPreset } from "@/config/commandcodeProviderPresets";
 import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
 import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
 import type { WorkBuddyProviderPreset } from "@/config/workbuddyProviderPresets";
@@ -81,7 +82,8 @@ export type AnyPreset =
   | CopilotProviderPreset
   | WorkBuddyProviderPreset
   | CodebuddyProviderPreset
-  | QoderProviderPreset;
+  | QoderProviderPreset
+  | CommandCodeProviderPreset;
 
 export type PresetEntry = {
   id: string;
