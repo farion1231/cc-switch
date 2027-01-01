@@ -18,6 +18,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["88api", "88", "aggregator", "gateway"],
     defaultColor: "currentColor",
   },
+  oaiv: {
+    name: "oaiv",
+    displayName: "OλiV",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["oaiv", "aggregator", "gateway"],
+    defaultColor: "currentColor",
+  },
   "9527code": {
     name: "9527code",
     displayName: "9527CODE",
