@@ -933,7 +933,7 @@ export const updateCodexExperimentalBearerToken = (
 };
 
 // 从任一应用的 settingsConfig 中取出请求地址：各应用存法不同（env 变量 / baseUrl /
-// base_url / options.baseURL / models[].baseUrl / Codex 风格 TOML），按已知形态依次找
+// base_url / options.baseURL / profile.baseURL / models[].baseUrl / Codex 风格 TOML），按已知形态依次找
 export const extractProviderBaseUrl = (
   settingsConfig: unknown,
 ): string | undefined => {
@@ -953,7 +953,9 @@ export const extractProviderBaseUrl = (
       : undefined) ||
     object.baseUrl ||
     object.base_url ||
-    object.options?.baseURL ||
+    (object.kind === "dsh-catalog"
+      ? object.profile?.baseURL
+      : object.options?.baseURL) ||
     // WorkBuddy models.json: full endpoint URL shared by the provider's models
     object.url ||
     (Array.isArray(object.models)
