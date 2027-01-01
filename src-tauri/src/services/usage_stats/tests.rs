@@ -4967,10 +4967,10 @@ fn test_gemini_flash_tiered_backfills_without_transcripts() -> Result<(), AppErr
                 row,
                 (
                     expected_model.into(),
+                    "1.500000".into(),
                     "0.750000".into(),
-                    "0.375000".into(),
-                    "0.075000".into(),
-                    "1.200000".into(),
+                    "0.150000".into(),
+                    "2.400000".into(),
                 )
             );
         }
@@ -5539,7 +5539,7 @@ fn test_flash_and_hydrogen_tiered_pricing_backfill_and_grouping() -> Result<(), 
     assert_eq!(flash_stats.len(), 1);
     assert_eq!(flash_stats[0].model, "gemini-3.8-flash");
     assert_eq!(flash_stats[0].request_count, 2);
-    assert_eq!(flash_stats[0].total_cost, "0.001650");
+    assert_eq!(flash_stats[0].total_cost, "0.003300");
 
     let hydrogen_stats =
         db.get_model_stats(None, None, Some("agy"), None, Some("gemini-4-hydrogen"))?;
@@ -5558,7 +5558,7 @@ fn test_flash_and_hydrogen_tiered_pricing_backfill_and_grouping() -> Result<(), 
         .get_request_detail("flash-tiered")?
         .expect("tiered request");
     assert_eq!(detail.model, "gemini-3.8-flash-tiered");
-    assert_eq!(detail.total_cost_usd, "0.000825");
+    assert_eq!(detail.total_cost_usd, "0.001650");
     Ok(())
 }
 
