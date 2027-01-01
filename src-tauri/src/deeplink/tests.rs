@@ -431,7 +431,9 @@ fn test_import_trims_spaces_around_comma_separated_endpoints() {
 
     let request = parse_deeplink_url(url).expect("spaces around commas are accepted");
     let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
-    let id = super::import_provider_from_deeplink(&state, request).expect("import provider");
+    let id = super::import_provider_from_deeplink(&state, request)
+        .expect("import provider")
+        .id;
 
     let stored = state
         .db
@@ -1312,7 +1314,9 @@ fn test_import_prompt_allows_space_in_base64_content() {
 
     let db = Arc::new(Database::memory().expect("create memory db"));
     let state = AppState::new(db);
-    let prompt_id = import_prompt_from_deeplink(&state, request.clone()).expect("import prompt");
+    let prompt_id = import_prompt_from_deeplink(&state, request.clone())
+        .expect("import prompt")
+        .id;
 
     let prompts = state.db.get_prompts(&AppType::Codex).expect("get prompts");
     let prompt = prompts.get(&prompt_id).expect("prompt saved");
@@ -1331,7 +1335,9 @@ fn pi_link_enabled_toggle_controls_models_json_write() {
             parse_deeplink_url(&provider_link("pi", Some("openai_chat"))).expect("parse link");
         request.enabled = enabled;
         let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
-        let id = super::import_provider_from_deeplink(&state, request).expect("import Pi provider");
+        let id = super::import_provider_from_deeplink(&state, request)
+            .expect("import Pi provider")
+            .id;
         (state, id)
     };
 
@@ -1361,7 +1367,9 @@ fn first_switch_mode_provider_respects_enabled_toggle() {
         let mut request = parse_deeplink_url(&provider_link("claude", None)).expect("parse link");
         request.enabled = enabled;
         let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
-        let id = super::import_provider_from_deeplink(&state, request).expect("import provider");
+        let id = super::import_provider_from_deeplink(&state, request)
+            .expect("import provider")
+            .id;
         (state, id)
     };
 
@@ -1398,6 +1406,82 @@ fn first_switch_mode_provider_respects_enabled_toggle() {
     assert!(settings.contains("https://api.example.com/v1"));
 }
 
+/// 存好之后才切换：切换失败时供应商留着、不变成当前，原因单独报（#10665）。
+#[test]
+#[serial_test::serial]
+fn failed_switch_keeps_the_imported_provider_and_reports_why() {
+    let _home = TempUserHome::new();
+    let path = crate::config::get_claude_settings_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{ not json").unwrap();
+
+    let mut request = parse_deeplink_url(&provider_link("claude", None)).unwrap();
+    request.enabled = Some(true);
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let imported = super::import_provider_from_deeplink(&state, request).unwrap();
+
+    assert!(imported.activation_error.is_some());
+    assert_eq!(
+        state.db.get_all_providers(&AppType::Claude).unwrap().len(),
+        1
+    );
+    let current = crate::mode::current::provider_for(
+        &state.db,
+        &AppType::Claude,
+        crate::mode::current::Purpose::Direct,
+    )
+    .unwrap();
+    assert_eq!(current, None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+}
+
+/// Claude Desktop 的模型映射卡只能走路由：直连模式下勾了「立即切换」也要能导进来。
+#[test]
+#[serial_test::serial]
+fn desktop_mapping_link_imports_even_though_direct_mode_cannot_switch_to_it() {
+    let _home = TempUserHome::new();
+    let link = format!(
+        "{}&apiFormat=openai_chat&model=example-model",
+        provider_link("claude-desktop", None)
+    );
+    let mut request = parse_deeplink_url(&link).unwrap();
+    request.enabled = Some(true);
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let imported = super::import_provider_from_deeplink(&state, request).unwrap();
+
+    assert!(imported.activation_error.is_some());
+    assert!(state
+        .db
+        .get_provider_by_id(&imported.id, &AppType::ClaudeDesktop)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+#[serial_test::serial]
+fn failed_enable_keeps_the_imported_prompt_and_reports_why() {
+    let _home = TempUserHome::new();
+    // 提示词文件的位置被目录占着，写不进去
+    let path = crate::prompt_files::prompt_file_path(&AppType::Claude).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let request = DeepLinkImportRequest {
+        version: "v1".into(),
+        resource: "prompt".into(),
+        app: Some("claude".into()),
+        name: Some("Rules".into()),
+        content: Some("UnVsZXM=".into()),
+        enabled: Some(true),
+        ..Default::default()
+    };
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let imported = import_prompt_from_deeplink(&state, request).unwrap();
+
+    assert!(imported.activation_error.is_some());
+    let prompts = state.db.get_prompts(&AppType::Claude).unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(!prompts[&imported.id].enabled);
+}
+
 #[test]
 #[serial_test::serial]
 fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
@@ -1425,7 +1509,9 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
     let mut request = parse_deeplink_url(&link).expect("parse link");
     request.icon = Some(icon.clone());
     let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
-    let id = super::import_provider_from_deeplink(&state, request).expect("import provider");
+    let id = super::import_provider_from_deeplink(&state, request)
+        .expect("import provider")
+        .id;
     let stored = state
         .db
         .get_provider_by_id(&id, &AppType::Claude)
@@ -1678,7 +1764,7 @@ fn agy_deeplink_prompt_import_respects_activation() {
             "ccswitch://v1/import?resource=prompt&app=agy&name=Test-{enabled}&content={content}&enabled={enabled}"
         ))
         .unwrap();
-        let id = import_prompt_from_deeplink(&state, request).unwrap();
+        let id = import_prompt_from_deeplink(&state, request).unwrap().id;
         assert_eq!(
             state.db.get_prompts(&AppType::Agy).unwrap()[&id].content,
             "Agy instructions"
@@ -1698,7 +1784,9 @@ fn agy_deeplink_enabled_key_provider_becomes_the_gateway() {
     let _home = TempUserHome::new();
     let state = AppState::new(Arc::new(Database::memory().unwrap()));
     let request = parse_deeplink_url("ccswitch://v1/import?resource=provider&app=agy&name=Agy&endpoint=https://relay.example&apiKey=fixture&model=link-model&enabled=true").unwrap();
-    let id = super::provider::import_provider_from_deeplink(&state, request).unwrap();
+    let id = super::provider::import_provider_from_deeplink(&state, request)
+        .unwrap()
+        .id;
     let current = crate::mode::current::provider_for(
         &state.db,
         &AppType::Agy,
@@ -1945,7 +2033,8 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
         let request = parse_deeplink_url(&url).expect("parse link");
         let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
         let id = super::import_provider_from_deeplink(&state, request)
-            .unwrap_or_else(|err| panic!("import {app} provider: {err}"));
+            .unwrap_or_else(|err| panic!("import {app} provider: {err}"))
+            .id;
         assert!(id.starts_with("relay-"), "{app}: {id}");
         assert!(
             id.chars()
@@ -2046,7 +2135,8 @@ fn stepcode_provider_deeplink_allows_step_display_name_with_slug_uuid_id() {
             .unwrap_or_else(|err| panic!("display name '{display_name}' should parse: {err}"));
         let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
         let id = super::import_provider_from_deeplink(&state, request)
-            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"));
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"))
+            .id;
         assert!(id.starts_with("step-"), "{display_name}: {id}");
         assert_ne!(id, "step", "{display_name}: {id}");
         assert!(crate::stepcode_config::get_providers()
@@ -2099,7 +2189,9 @@ fn workbuddy_link_import_toggle_and_model_ownership() {
     let off_state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
     let mut off_req = parse_deeplink_url(&provider_link("workbuddy", None)).unwrap();
     off_req.enabled = Some(false);
-    let off_id = super::import_provider_from_deeplink(&off_state, off_req).unwrap();
+    let off_id = super::import_provider_from_deeplink(&off_state, off_req)
+        .unwrap()
+        .id;
     assert!(off_state
         .db
         .get_provider_by_id(&off_id, &AppType::WorkBuddy)
@@ -2110,7 +2202,9 @@ fn workbuddy_link_import_toggle_and_model_ownership() {
     // 默认开启：写入 models.json 并带上 ccSwitchProviderId
     let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
     let req = parse_deeplink_url(&provider_link("workbuddy", None)).unwrap();
-    let id = super::import_provider_from_deeplink(&state, req).unwrap();
+    let id = super::import_provider_from_deeplink(&state, req)
+        .unwrap()
+        .id;
     assert!(state
         .db
         .get_provider_by_id(&id, &AppType::WorkBuddy)
@@ -2175,8 +2269,12 @@ fn test_copilot_link_writes_a_readable_card_into_providers_json() {
     // 卡片 id 是 `/model` 里看得见的前缀：用名字的 slug，撞了加后缀；累加式默认直接写进文件。
     let request = parse_deeplink_url(&provider_link("copilot", None)).expect("parse link");
     let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
-    let first = super::import_provider_from_deeplink(&state, request.clone()).unwrap();
-    let second = super::import_provider_from_deeplink(&state, request).unwrap();
+    let first = super::import_provider_from_deeplink(&state, request.clone())
+        .unwrap()
+        .id;
+    let second = super::import_provider_from_deeplink(&state, request)
+        .unwrap()
+        .id;
     assert_eq!((first.as_str(), second.as_str()), ("example", "example-2"));
     let native = crate::copilot_config::get_providers().unwrap();
     assert_eq!(native.keys().collect::<Vec<_>>(), ["example", "example-2"]);
@@ -2216,7 +2314,9 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
             "ccswitch://v1/import?resource=provider&app=copilot&name=Multi&config={config}{suffix}"
         );
         let preview = parse_and_merge_config(&parse_deeplink_url(&url).unwrap()).unwrap();
-        let id = super::import_provider_from_deeplink(&state, preview).unwrap();
+        let id = super::import_provider_from_deeplink(&state, preview)
+            .unwrap()
+            .id;
         let card = &crate::copilot_config::get_providers().unwrap()[&id];
         assert_eq!(card["models"], models);
         assert_eq!(

@@ -326,10 +326,8 @@ pub(super) struct SecretDetector {
     gate: KeywordGate,
     context_secret: HeuristicRuleConfig,
     high_entropy: HeuristicRuleConfig,
-    /// 所有启用的自定义占位符（含自定义规则和内置规则覆写），防止第二遍被上下文/高熵规则二次覆写
+    /// 所有启用的带括号自定义占位符（由 `Filter::from_config` 统一收集），防止第二遍被上下文/高熵规则二次覆写
     exempt_placeholders: Vec<String>,
-    /// 供上下文/高熵规则快速判断是否含自定义占位符
-    custom_replacements: Vec<String>,
 }
 
 /// 关键词预筛，语义与「`text.to_lowercase()` 后逐条 `contains(keyword)`」完全一致。
@@ -548,7 +546,7 @@ impl SecretDetector {
         catalog: &[CompiledGitleaksRule],
         skipped: usize,
         overrides: &BTreeMap<String, PrivacyBuiltinOverride>,
-        extra_exempt_placeholders: &[String],
+        exempt_placeholders: &[String],
     ) -> Self {
         let context_secret = HeuristicRuleConfig::from_override(overrides.get(ID_CONTEXT_SECRET));
         let high_entropy = HeuristicRuleConfig::from_override(overrides.get(ID_HIGH_ENTROPY));
@@ -559,8 +557,7 @@ impl SecretDetector {
             gate: KeywordGate::build(&[]),
             context_secret,
             high_entropy,
-            exempt_placeholders: extra_exempt_placeholders.to_vec(),
-            custom_replacements: Vec::new(),
+            exempt_placeholders: exempt_placeholders.to_vec(),
         };
 
         if catalog.is_empty() {
@@ -574,9 +571,6 @@ impl SecretDetector {
                 let replacement = ov
                     .and_then(|o| o.replacement.as_deref())
                     .and_then(non_empty_replacement);
-                if let Some(ref rep) = replacement {
-                    sd.push_custom_replacement(rep);
-                }
 
                 sd.rules.push(SecretRule {
                     re: entry.re.clone(),
@@ -591,34 +585,8 @@ impl SecretDetector {
             }
         }
 
-        if sd.context_secret.enabled {
-            if let Some(rep) = sd.context_secret.replacement.clone() {
-                sd.push_custom_replacement(&rep);
-            }
-        }
-        if sd.high_entropy.enabled {
-            if let Some(rep) = sd.high_entropy.replacement.clone() {
-                sd.push_custom_replacement(&rep);
-            }
-        }
-        for rep in &sd.custom_replacements {
-            if !sd.exempt_placeholders.contains(rep) {
-                sd.exempt_placeholders.push(rep.clone());
-            }
-        }
-
         sd.gate = KeywordGate::build(&sd.rules);
         sd
-    }
-
-    fn push_custom_replacement(&mut self, rep: &str) {
-        if !self
-            .custom_replacements
-            .iter()
-            .any(|existing| existing == rep)
-        {
-            self.custom_replacements.push(rep.to_string());
-        }
     }
 
     pub(super) fn stats(&self) -> (usize, usize) {

@@ -1,3 +1,4 @@
+pub mod agent_activity;
 pub mod agy_account;
 pub mod auto_sync;
 pub mod backup_storage;
@@ -7,6 +8,7 @@ pub(crate) mod code_assist_plan;
 pub mod codebuddy_account;
 pub mod codex_oauth_models;
 pub mod codex_session_compression;
+pub(crate) mod codex_workspaces;
 pub mod coding_plan;
 pub mod desktop_app;
 pub mod dsh_account;

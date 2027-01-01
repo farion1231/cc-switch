@@ -132,7 +132,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   omp: "omp",
   copilot: "Copilot",
   workbuddy: "WorkBuddy",
-  codebuddy: "CodeBuddy",
+  codebuddy: "WorkBuddy Code",
   zcode: "ZCode",
   stepcode: "Step Code",
 };

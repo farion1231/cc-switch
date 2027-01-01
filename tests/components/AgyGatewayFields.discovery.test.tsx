@@ -27,11 +27,13 @@ function Gateway({
   baseUrl = "https://relay.example",
   wireProtocol = "genai",
   customHeaders = draft.headers,
+  proxyUrl = "",
 }: {
   apiKey?: string;
   baseUrl?: string;
   wireProtocol?: AgyWireProtocol;
   customHeaders?: Record<string, string>;
+  proxyUrl?: string;
 }) {
   const form = useForm();
   return (
@@ -41,6 +43,8 @@ function Gateway({
         baseUrl={baseUrl}
         upstreamStreamMode="auto"
         onUpstreamStreamModeChange={vi.fn()}
+        proxyUrl={proxyUrl}
+        onProxyUrlChange={vi.fn()}
         value={{ ...draft, wireProtocol, headers: customHeaders }}
         onChange={vi.fn()}
       />
@@ -108,5 +112,25 @@ describe("Antigravity model discovery", () => {
     expect(showFetchModelsError).not.toHaveBeenCalled();
     expect(within(dialog).getByText("current")).toBeInTheDocument();
     expect(within(dialog).queryByText("stale")).not.toBeInTheDocument();
+  });
+
+  it("passes the trimmed provider proxy URL when fetching models", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValueOnce([
+      { id: "gemini-proxied", ownedBy: null },
+    ]);
+    render(<Gateway proxyUrl=" socks5://127.0.0.1:1080 " />);
+    fireEvent.click(fetchButton());
+    await screen.findByRole("dialog");
+    expect(fetchModelsForConfig).toHaveBeenLastCalledWith(
+      "https://relay.example",
+      "fixture",
+      false,
+      undefined,
+      undefined,
+      expect.objectContaining({
+        apiFormat: "google-generative-ai",
+        proxyUrl: "socks5://127.0.0.1:1080",
+      }),
+    );
   });
 });

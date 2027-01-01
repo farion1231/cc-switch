@@ -28,6 +28,7 @@ import {
   stackSubagentSettings,
   stackSubagentValue,
 } from "./StackSubagentFields";
+import { HelpTip } from "@/components/ui/help-tip";
 import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 // Radix Select 不收空值：代表「不写覆盖、用 Codex 的默认审批模型」。
@@ -105,23 +106,25 @@ export function StackSettingsSheet({
         </SheetHeader>
         <SheetBody className="space-y-3">
           <CodexPauseOfficialLoginSection />
-          <p className="text-caption text-fg-2">
-            {t("mode.stackSettings.subagentDescription")}
-          </p>
           <StackSubagentFields
             models={models}
             value={stackSubagentValue(settings)}
             onChange={(value) => void save(stackSubagentSettings(value))}
             disabled={saving}
           />
+          <p className="text-caption text-fg-2">
+            {t("mode.stackSettings.subagentDescription")}
+          </p>
 
           <div className="space-y-1.5 border-t border-border pt-3">
-            <label className="text-caption font-semibold text-fg-2">
-              {autoReviewLabel}
-            </label>
-            <p className="text-caption text-fg-2">
-              {t("mode.stackSettings.autoReviewDescription")}
-            </p>
+            <div className="flex items-center gap-1">
+              <label className="text-caption font-semibold text-fg-2">
+                {autoReviewLabel}
+              </label>
+              <HelpTip title={autoReviewLabel}>
+                {t("mode.stackSettings.autoReviewDescription")}
+              </HelpTip>
+            </div>
             <Select
               value={autoReviewModel ?? CODEX_DEFAULT_REVIEWER}
               onValueChange={(next) =>
@@ -163,6 +166,9 @@ export function StackSettingsSheet({
                 {t("mode.stackSettings.autoReviewUnavailable")}
               </p>
             )}
+            <p className="text-caption text-fg-2">
+              {t("mode.stackSettings.autoReviewRestartNote")}
+            </p>
           </div>
         </SheetBody>
       </SheetContent>

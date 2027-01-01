@@ -134,6 +134,16 @@ export const dshOnlyPiPresets: PiProviderPreset[] = [
   },
 ];
 
+// DSH subtracts the declared output limit from the context window, keeps 65536
+// tokens of the rest free for compaction and 16% of it for recent messages, and
+// refuses to switch a session to a model where that does not fit
+// (dsh-compaction-basic 0.3.0-rc.5). With no limit declared it subtracts nothing.
+function dshOutputLimit({ contextWindow, maxTokens }: PiPresetModel) {
+  if (!contextWindow || !maxTokens) return maxTokens;
+  const messages = contextWindow - maxTokens;
+  return messages - 65_536 > messages * 0.16 ? maxTokens : undefined;
+}
+
 const dshSourcePresets = [...piProviderPresets, ...dshOnlyPiPresets];
 
 /** DSH's pi-ai adapter accepts these three wire protocols and native compatibility options. */
@@ -171,7 +181,7 @@ export const dshProviderPresets: McodeProviderPreset[] =
                 modalities: { input: model.input, output: ["text"] },
                 limit: {
                   context: model.contextWindow,
-                  output: model.maxTokens,
+                  output: dshOutputLimit(model),
                 },
                 ...dshCompat(config.api, model.compat),
                 ...(model.reasoning ? { reasoning: true } : {}),

@@ -293,8 +293,8 @@ impl ProxyResponse {
 /// 1. Primary: raw HTTP/1.1 write via TLS stream with exact original header casing
 ///    (from `OriginalHeaderCases` captured by peek in server.rs), then hand off to
 ///    hyper for response parsing.
-/// 2. Fallback: hyper-util Client with `title_case_headers(true)` when raw write
-///    isn't feasible (e.g., missing original cases).
+/// 2. Direct requests only: fall back to hyper-util with `title_case_headers(true)`
+///    when raw write isn't feasible (e.g., missing original cases).
 ///
 /// The caller is expected to include `Host` in the supplied `headers` at the
 /// correct position.
@@ -317,11 +317,11 @@ pub async fn send_request(
     proxy_url: Option<&str>,
 ) -> Result<ProxyResponse, ProxyError> {
     // Extract our own OriginalHeaderCases if available
-    let original_cases = original_extensions.get::<OriginalHeaderCases>().cloned();
-    let has_cases = original_cases
-        .as_ref()
-        .map(|c| !c.cases.is_empty())
-        .unwrap_or(false);
+    let original_cases = original_extensions
+        .get::<OriginalHeaderCases>()
+        .cloned()
+        .unwrap_or_default();
+    let has_cases = !original_cases.cases.is_empty();
     log::debug!(
         "[HyperClient] Sending request: target={}, header_count={}, \
          has_host={}, has_original_cases={has_cases}, proxy={:?}",
@@ -331,25 +331,22 @@ pub async fn send_request(
         proxy_url.map(super::http_client::mask_url),
     );
 
-    if let Some(original_cases) = original_cases
-        .as_ref()
-        .filter(|cases| !cases.cases.is_empty())
-    {
-        // Primary path: use raw write + hyper handshake for exact header casing
+    // An incomplete TCP peek can leave the case map empty. The raw writer still
+    // emits all headers in that case and is the only path that honors CONNECT.
+    if has_cases || proxy_url.is_some() {
         let result = tokio::time::timeout(
             timeout,
-            send_raw_request(&uri, &method, &headers, original_cases, &body, proxy_url),
+            send_raw_request(&uri, &method, &headers, &original_cases, &body, proxy_url),
         )
         .await
         .map_err(|_| ProxyError::Timeout(format!("请求超时: {}s", timeout.as_secs())))?;
 
         match result {
             Ok(resp) => return Ok(resp),
-            Err(RawExchangeError::Final(e)) => return Err(e),
-            Err(RawExchangeError::DirectFallback(e)) => {
+            Err(RawExchangeError::DirectFallback(e)) if proxy_url.is_none() => {
                 log::warn!("[HyperClient] Raw write failed, falling back to hyper-util: {e}");
-                // Fall through to hyper-util Client
             }
+            Err(RawExchangeError::Final(e) | RawExchangeError::DirectFallback(e)) => return Err(e),
         }
     }
 
@@ -1944,6 +1941,42 @@ mod tests {
         .await;
         assert_eq!(a.accepted(), 1, "target a must see exactly one connection");
         assert_eq!(b.accepted(), 1, "target b must see exactly one connection");
+    }
+
+    #[tokio::test]
+    async fn explicit_proxy_uses_connect_even_without_original_header_cases() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let upstream = TestServer::start(|request| Reply::fixed(request.bytes.clone())).await;
+        for with_empty_map in [true, false] {
+            let (port, accepted) = spawn_connect_proxy().await;
+            let proxy = format!("http://127.0.0.1:{port}");
+            let (method, headers, _, body) = pool_test_request();
+            let mut extensions = http::Extensions::new();
+            if with_empty_map {
+                extensions.insert(OriginalHeaderCases::default());
+            }
+            let expected = build_raw_request(
+                &method,
+                "/v1/messages",
+                &headers,
+                &OriginalHeaderCases::default(),
+                &body,
+            );
+            let response = send_request(
+                upstream.url().parse().unwrap(),
+                "pool-test",
+                method,
+                headers,
+                extensions,
+                body,
+                Duration::from_secs(5),
+                Some(&proxy),
+            )
+            .await
+            .unwrap();
+            assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            assert_eq!(response.bytes_with_limit(1 << 20).await.unwrap(), expected);
+        }
     }
 
     /// R5: the CONNECT tunnel path still works and is pooled per proxy URL — two

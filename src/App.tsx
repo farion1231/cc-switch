@@ -32,10 +32,12 @@ import {
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
+import { managedAuthStatusQueryKey } from "@/lib/query/managedAuth";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
+import type { ManagedAuthProvider } from "@/lib/api/auth";
 import {
   ENV_CHECK_APPS,
   checkAllEnvConflicts,
@@ -751,6 +753,13 @@ function App() {
     },
   );
 
+  // 后台查到了 ChatGPT workspace 名称，账号的显示名变了
+  useTauriEvent<ManagedAuthProvider>("managed-auth-updated", (provider) => {
+    void queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey(provider),
+    });
+  });
+
   // 主界面和托盘切换、新增、保存 Grok Build 卡片都走这一个事件
   useTauriEvent<GrokDesktopSyncNotice>("grokbuild-desktop-sync", (notice) => {
     showGrokDesktopSyncNotice(notice, t);
@@ -1044,12 +1053,15 @@ function App() {
   // ─── 导航 ───────────────────────────────────────────────────────────────
   // MCP / Skills / 提示词在进行中的操作会锁住导航（卸载面板会丢掉进行中的状态）
 
-  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点。离开当前页就把它们关掉：
-  // 面板的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商保存进 B 应用
+  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点；弹窗挡得住侧栏，挡不住托盘导航。
+  // 离开当前页就把它们关掉：它们的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商
+  // 保存进 B 应用，或者删掉 B 应用里同 ID 的那张卡
   const closeProviderPanels = () => {
     setIsAddOpen(false);
     editProviderStore.close();
     setUsageProvider(null);
+    setConfirmAction(null);
+    setTerminalProvider(null);
   };
 
   // 整页编辑器里有未保存的修改：先确认，确认放弃后再执行这次导航
@@ -1979,10 +1991,7 @@ function App() {
               className="min-h-0 flex-1 overflow-y-auto scroll-stable"
             >
               <div className="px-6 pb-10 pt-4">
-                <AuthCenterPanel
-                  authScrollTarget={authScrollTarget}
-                  showIntro={false}
-                />
+                <AuthCenterPanel authScrollTarget={authScrollTarget} />
               </div>
             </div>
           </>

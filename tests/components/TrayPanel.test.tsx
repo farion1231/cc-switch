@@ -241,6 +241,81 @@ describe("TrayPanel window layout", () => {
     expect(container.querySelector("[data-app-row] .rounded-full")).toBeNull();
   });
 
+  it("keeps the workspace name out of the truncated part when accounts share an email", async () => {
+    const provider = (workspace: string | null, hint: string) => ({
+      name: "OpenAI Official (me@example.com)",
+      hint,
+      workspace,
+      icon: null,
+      iconColor: null,
+      quota: null,
+    });
+    const name = "OpenAI Official (me@example.com)";
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          name: "Codex",
+          current: name,
+          currentWorkspace: "Acme",
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:codex:acme",
+              text: `${name} · Acme (routing only)`,
+              enabled: true,
+              checked: true,
+              provider: provider("Acme", "Acme"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:renamed",
+              text: "Work",
+              enabled: true,
+              checked: false,
+              provider: provider("Beta", "me@example.com · Beta"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:domain",
+              text: name,
+              enabled: true,
+              checked: false,
+              provider: provider("example", "example"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:personal",
+              text: `${name} · me@example.com`,
+              enabled: true,
+              checked: false,
+              provider: provider(null, "me@example.com"),
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+
+    const app = await screen.findByRole("button", {
+      name: `Codex ${name} · Acme · Direct`,
+    });
+    // 名称单独一段、不参与收缩，前面的卡片名先省略
+    expect(screen.getByText("· Acme")).toHaveClass("shrink-0");
+    fireEvent.click(app);
+    expect(await screen.findByText("· Acme (routing only)")).toHaveClass(
+      "shrink-0",
+    );
+    expect(screen.getByText("· Beta")).toHaveClass("shrink-0");
+    // 名称正好是邮箱的一段时，副标题照样显示
+    expect(screen.getByText("example")).toBeVisible();
+    expect(screen.getByText(`${name} · me@example.com`)).toHaveClass(
+      "truncate",
+    );
+  });
+
   it("shows the frame with Open main window and Quit before the panel data arrives", async () => {
     let resolveState: (value: TrayPanelState) => void = () => {};
     vi.mocked(trayPanelApi.state).mockReturnValue(

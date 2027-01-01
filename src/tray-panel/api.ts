@@ -67,6 +67,8 @@ export interface PanelQuota {
 export interface PanelProvider {
   name: string;
   hint: string | null;
+  /** `hint` 里的 ChatGPT workspace 名称；只有同一邮箱登录了多个 workspace 时才有 */
+  workspace?: string | null;
   icon: string | null;
   iconColor: string | null;
   quota: PanelQuota | null;
@@ -85,6 +87,8 @@ export interface PanelApp {
   app: AppId;
   name: string;
   current: string | null;
+  /** 有同名的卡时，在用的是哪个 ChatGPT workspace */
+  currentWorkspace?: string | null;
   mode: string;
   modeKind: AppMode;
   header: string | null;

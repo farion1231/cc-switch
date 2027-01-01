@@ -75,7 +75,7 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
   },
   {
     target: "codebuddy_oauth",
-    name: "CodeBuddy",
+    name: "WorkBuddy Code",
     iconName: "codebuddy",
     apps: ["codebuddy"],
   },

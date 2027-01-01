@@ -17,7 +17,7 @@ import SubscriptionQuotaFooter, {
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { subscriptionKeys } from "@/lib/query/subscription";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import {
   GEMINI_CLI_DISCONTINUED,
@@ -292,7 +292,7 @@ describe("Kimi monthly quota", () => {
   it("also collapses monthly pools on the API-key provider card", () => {
     const providerId = "kimi-monthly-test";
     const queryClient = createTestQueryClient();
-    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
+    queryClient.setQueryData(providerUsageKeys.script(providerId, "claude"), {
       success: true,
       data: tiers.map((tier) => ({
         planName: tier.name,
@@ -432,7 +432,7 @@ describe("Kimi monthly quota", () => {
     const d2h08 = new Date(now + (2 * 24 + 8) * 3600_000).toISOString();
     const d5h08 = new Date(now + (5 * 24 + 8) * 3600_000).toISOString();
     queryClient.setQueryData(["settings"], { quotaDisplay: "used" });
-    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
+    queryClient.setQueryData(providerUsageKeys.script(providerId, "claude"), {
       success: true,
       data: [
         { planName: "five_hour", used: 0, unit: "%", extra: h4m36 },
@@ -481,7 +481,7 @@ describe("Kimi monthly quota", () => {
 
     const customId = "custom-token-plan-3-tiers";
     const customClient = createTestQueryClient();
-    customClient.setQueryData(usageKeys.script(customId, "claude"), {
+    customClient.setQueryData(providerUsageKeys.script(customId, "claude"), {
       success: true,
       data: [
         { planName: "custom_fast", used: 10, unit: "%", extra: h4m36 },

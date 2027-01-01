@@ -122,14 +122,6 @@ function parseLocalDayStart(value: string | null | undefined): number | null {
   );
 }
 
-/** 今天最后一分钟：结束时间不能选到未来的日子 */
-function endOfTodayTs(): number {
-  const now = new Date();
-  return toTs(
-    new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59),
-  );
-}
-
 function getCalendarDays(month: Date): Date[] {
   const first = new Date(month.getFullYear(), month.getMonth(), 1);
   const gridStart = new Date(first);
@@ -198,7 +190,8 @@ export function UsageDateRangePicker({
   const boundsReady =
     firstUsageDateQuery.isSuccess || firstUsageDateQuery.isError;
   const minTs = parseLocalDayStart(firstUsageDateQuery.data);
-  const maxTs = endOfTodayTs();
+  const today = new Date();
+  const maxTs = getDayBoundaryTs(today, "end");
   const clampTs = (ts: number) =>
     Math.min(Math.max(ts, minTs ?? Number.NEGATIVE_INFINITY), maxTs);
 
@@ -253,7 +246,6 @@ export function UsageDateRangePicker({
 
   const startDay = fromTs(draftStart);
   const endDay = fromTs(draftEnd);
-  const today = new Date();
 
   /* Pick a date from the calendar */
   const handleDatePick = (day: Date) => {

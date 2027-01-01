@@ -17,7 +17,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -287,6 +287,9 @@ struct CodexAccountData {
     /// 账号邮箱（如果可获取）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// 上游 workspace（组织）名称，只在同一邮箱登录了多个 workspace 时查询；个人空间没有名称
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
     /// Refresh Token（持久化）
     pub refresh_token: String,
     /// 认证时间戳（秒）
@@ -335,8 +338,35 @@ impl From<&CodexAccountData> for GitHubAccount {
                 .and_then(crate::codex_config::extract_codex_id_token_user_identity)
                 .is_none()
                 || data.chatgpt_account_id.is_none(),
+            // 要对照其他账号才知道该不该显示，由 `sorted_accounts` 填
+            workspace_name: None,
         }
     }
+}
+
+/// 有别的账号用同一个邮箱：只看邮箱分不清是哪个 workspace。
+fn shares_email(accounts: &HashMap<String, CodexAccountData>, account_id: &str) -> bool {
+    let email = |data: &CodexAccountData| {
+        data.email
+            .as_deref()
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty())
+    };
+    let Some(own) = accounts.get(account_id).and_then(email) else {
+        return false;
+    };
+    accounts
+        .iter()
+        .any(|(id, data)| id != account_id && email(data).as_deref() == Some(own.as_str()))
+}
+
+/// 要跟在邮箱后面显示的 workspace 名称；邮箱没重复时不显示。
+fn shown_workspace_name(
+    accounts: &HashMap<String, CodexAccountData>,
+    account_id: &str,
+) -> Option<String> {
+    let name = accounts.get(account_id)?.workspace_name.clone()?;
+    shares_email(accounts, account_id).then_some(name)
 }
 
 impl CodexAccountData {
@@ -456,6 +486,9 @@ pub struct CodexOAuthManager {
     oauth_token_url: String,
     /// 跨账号串行化刷新请求：同一时刻只有一个账号在请求 OAuth token 端点
     refresh_network_lock: Arc<Mutex<()>>,
+    /// 这次运行里已经查过 workspace 名称的账号。查询期间一直持锁：一次响应会带回同一用户的
+    /// 全部 workspace，后到的账号等它写完就不用再查。
+    workspace_names_checked: Mutex<HashSet<String>>,
 }
 
 impl CodexOAuthManager {
@@ -478,6 +511,7 @@ impl CodexOAuthManager {
             storage_lock: Arc::new(Mutex::new(())),
             oauth_token_url: OAUTH_TOKEN_URL.to_string(),
             refresh_network_lock: Arc::new(Mutex::new(())),
+            workspace_names_checked: Mutex::new(HashSet::new()),
         };
 
         if let Err(e) = manager.load_from_disk_sync() {
@@ -1643,6 +1677,58 @@ impl CodexOAuthManager {
         })
     }
 
+    /// 同一邮箱登录了多个 workspace 时查一次名称，返回名称是否有变化。
+    /// 每个账号每次运行只查成功一次；邮箱没重复的账号不发请求。
+    pub(crate) async fn refresh_workspace_names<F, Fut>(
+        &self,
+        account_id: &str,
+        fetch: F,
+    ) -> Result<bool, String>
+    where
+        F: FnOnce(String, String) -> Fut,
+        Fut: std::future::Future<Output = Result<HashMap<String, Option<String>>, String>>,
+    {
+        let mut checked = self.workspace_names_checked.lock().await;
+        if checked.contains(account_id) || !shares_email(&*self.accounts.read().await, account_id) {
+            return Ok(false);
+        }
+        let token = self
+            .get_valid_token_for_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let workspace = self
+            .chatgpt_account_id_for_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let names = fetch(token, workspace).await?;
+
+        let _lifecycle = self.lifecycle_lock.read().await;
+        let mut changed = false;
+        {
+            let mut accounts = self.accounts.write().await;
+            for (id, data) in accounts.iter_mut() {
+                let Some(name) = data
+                    .chatgpt_account_id
+                    .as_ref()
+                    .and_then(|workspace| names.get(workspace))
+                else {
+                    continue;
+                };
+                checked.insert(id.clone());
+                if data.workspace_name != *name {
+                    data.workspace_name = name.clone();
+                    changed = true;
+                }
+            }
+        }
+        // 响应里没有这个 workspace 时也算查过，别每次刷新额度都再查一遍
+        checked.insert(account_id.to_string());
+        if changed {
+            self.save_to_disk().await.map_err(|e| e.to_string())?;
+        }
+        Ok(changed)
+    }
+
     // ==================== 多账号管理 ====================
 
     pub async fn list_accounts(&self) -> Vec<GitHubAccount> {
@@ -1863,6 +1949,7 @@ impl CodexOAuthManager {
             account_id: account_id.to_string(),
             chatgpt_account_id: Some(chatgpt_account_id.to_string()),
             email: Some(format!("{account_id}@example.test")),
+            workspace_name: None,
             refresh_token: "test-refresh-token".to_string(),
             authenticated_at: chrono::Utc::now().timestamp(),
             id_token: id_token.map(|token| token.to_string()),
@@ -2030,6 +2117,7 @@ impl CodexOAuthManager {
             account_id: account_id.clone(),
             chatgpt_account_id: Some(chatgpt_account_id),
             email,
+            workspace_name: None,
             refresh_token,
             authenticated_at: now,
             id_token,
@@ -2113,6 +2201,10 @@ impl CodexOAuthManager {
         if duplicate_exists {
             return Err(CodexOAuthError::DuplicateAccount);
         }
+        // 重新登录只能回到原来的 workspace，名称照旧
+        data.workspace_name = persisted_accounts
+            .get(&account_id)
+            .and_then(|existing| existing.workspace_name.clone());
         persisted_accounts.insert(account_id.clone(), data.clone());
         let persisted_default = self
             .resolve_default_account_id()
@@ -2159,7 +2251,13 @@ impl CodexOAuthManager {
         accounts: &HashMap<String, CodexAccountData>,
         default_account_id: Option<&str>,
     ) -> Vec<GitHubAccount> {
-        let mut list: Vec<GitHubAccount> = accounts.values().map(GitHubAccount::from).collect();
+        let mut list: Vec<GitHubAccount> = accounts
+            .iter()
+            .map(|(id, data)| GitHubAccount {
+                workspace_name: shown_workspace_name(accounts, id),
+                ..GitHubAccount::from(data)
+            })
+            .collect();
         list.sort_by(|a, b| {
             let a_default = default_account_id == Some(a.id.as_str());
             let b_default = default_account_id == Some(b.id.as_str());
@@ -2384,7 +2482,8 @@ impl CodexOAuthManager {
     }
 }
 
-/// 按磁盘上的账号表给出 `(account_id -> 显示名, 默认账号 id)`（同 [`GitHubAccount::from`]）：托盘同步读状态用。
+/// 按磁盘上的账号表给出 `(account_id -> 显示名, 默认账号 id)`：托盘同步读状态用。显示名同
+/// 主界面（`managedAccountName`）：邮箱重复时后面跟 workspace 名称。
 pub fn labels_on_disk(data_dir: &std::path::Path) -> (HashMap<String, String>, Option<String>) {
     let Ok(content) = fs::read_to_string(data_dir.join("codex_oauth_auth.json")) else {
         return (HashMap::new(), None);
@@ -2399,7 +2498,14 @@ pub fn labels_on_disk(data_dir: &std::path::Path) -> (HashMap<String, String>, O
     let labels = store
         .accounts
         .iter()
-        .map(|(id, data)| (id.clone(), GitHubAccount::from(data).login))
+        .map(|(id, data)| {
+            let login = GitHubAccount::from(data).login;
+            let label = match shown_workspace_name(&store.accounts, id) {
+                Some(name) => format!("{login} · {name}"),
+                None => login,
+            };
+            (id.clone(), label)
+        })
         .collect();
     (labels, default_id)
 }
@@ -2591,6 +2697,8 @@ fn extract_account_metadata_from_tokens(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::test_support::TestHome;
+    use serial_test::serial;
 
     #[tokio::test]
     async fn missing_account_recovery_requires_valid_persisted_state() {
@@ -4144,6 +4252,159 @@ pub(crate) mod tests {
         let mut manager = CodexOAuthManager::new(path);
         manager.set_oauth_token_url_for_test(url);
         manager
+    }
+
+    async fn seed_workspace_account(
+        manager: &CodexOAuthManager,
+        workspace: &str,
+        email: &str,
+    ) -> String {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        manager
+            .add_account_internal(
+                workspace.to_string(),
+                format!("rt-{workspace}"),
+                Some(email.to_string()),
+                Some(crate::codex_config::test_codex_id_token("user-shared")),
+                Some(cached_token(
+                    &format!("at-{workspace}"),
+                    now_ms + 5 * 24 * 3_600_000,
+                    now_ms,
+                )),
+                AccountLoginContext::default(),
+            )
+            .await
+            .unwrap()
+            .id
+    }
+
+    fn workspace_names(pairs: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
+        pairs
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.map(str::to_string)))
+            .collect()
+    }
+
+    /// #11023：同一邮箱的两个 workspace 靠名称区分，一次响应填好全部账号，之后不再查；
+    /// 托盘读盘得到同样的名称。
+    #[tokio::test]
+    #[serial]
+    async fn workspace_names_tell_same_email_accounts_apart() {
+        let _home = TestHome::new();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        let team = seed_workspace_account(&manager, "ws-team", "Me@example.com").await;
+        let personal = seed_workspace_account(&manager, "ws-personal", "me@example.com").await;
+
+        let changed = manager
+            .refresh_workspace_names(&team, |token, workspace| async move {
+                assert_eq!(
+                    (token.as_str(), workspace.as_str()),
+                    ("at-ws-team", "ws-team")
+                );
+                Ok(workspace_names(&[
+                    ("ws-team", Some("Acme")),
+                    ("ws-personal", None),
+                    ("ws-not-signed-in", Some("Other")),
+                ]))
+            })
+            .await
+            .unwrap();
+        assert!(changed);
+
+        for id in [&team, &personal] {
+            let changed = manager
+                .refresh_workspace_names(id, |_, _| async { panic!("already checked") })
+                .await
+                .unwrap();
+            assert!(!changed);
+        }
+
+        let reloaded = CodexOAuthManager::new(temp.path().to_path_buf());
+        let shown: HashMap<_, _> = reloaded
+            .list_accounts()
+            .await
+            .into_iter()
+            .map(|account| (account.id, (account.login, account.workspace_name)))
+            .collect();
+        // login 不变：供应商卡片拿它和卡片名比对
+        assert_eq!(
+            shown[&team],
+            ("Me@example.com".to_string(), Some("Acme".to_string()))
+        );
+        assert_eq!(shown[&personal], ("me@example.com".to_string(), None));
+
+        let (labels, _) = labels_on_disk(temp.path());
+        assert_eq!(labels[&team], "Me@example.com · Acme");
+        assert_eq!(labels[&personal], "me@example.com");
+
+        // 只剩一个账号时不用再区分
+        reloaded.remove_account(&personal).await.unwrap();
+        assert_eq!(reloaded.list_accounts().await[0].workspace_name, None);
+        assert_eq!(labels_on_disk(temp.path()).0[&team], "Me@example.com");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn workspace_names_are_not_fetched_for_distinct_emails_and_retry_after_failure() {
+        let _home = TestHome::new();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        let first = seed_workspace_account(&manager, "ws-a", "a@example.com").await;
+        seed_workspace_account(&manager, "ws-b", "b@example.com").await;
+        assert!(!manager
+            .refresh_workspace_names(&first, |_, _| async { panic!("email is unique") })
+            .await
+            .unwrap());
+
+        // 之后又登录了同一邮箱的另一个 workspace：前面那次不能算查过
+        seed_workspace_account(&manager, "ws-c", "a@example.com").await;
+        assert!(manager
+            .refresh_workspace_names(&first, |_, _| async { Err("offline".to_string()) })
+            .await
+            .is_err());
+        assert!(manager
+            .refresh_workspace_names(&first, |_, _| async {
+                Ok(workspace_names(&[("ws-a", Some("Acme"))]))
+            })
+            .await
+            .unwrap());
+    }
+
+    /// 重新登录会重建账号记录，名称要留着。
+    #[tokio::test]
+    #[serial]
+    async fn reauth_keeps_the_workspace_name() {
+        let _home = TestHome::new();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        let team = seed_workspace_account(&manager, "ws-team", "me@example.com").await;
+        seed_workspace_account(&manager, "ws-personal", "me@example.com").await;
+        manager
+            .refresh_workspace_names(&team, |_, _| async {
+                Ok(workspace_names(&[("ws-team", Some("Acme"))]))
+            })
+            .await
+            .unwrap();
+
+        manager
+            .add_account_internal(
+                "ws-team".to_string(),
+                "rt-new".to_string(),
+                Some("me@example.com".to_string()),
+                Some(crate::codex_config::test_codex_id_token("user-shared")),
+                None,
+                AccountLoginContext {
+                    target_account_id: Some(&team),
+                    ..AccountLoginContext::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let accounts = manager.list_accounts().await;
+        let account = accounts.iter().find(|account| account.id == team).unwrap();
+        assert_eq!(account.workspace_name.as_deref(), Some("Acme"));
     }
 
     pub(crate) async fn seed_mock_account_with_persisted_token(

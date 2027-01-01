@@ -104,7 +104,9 @@ export function UsageExportDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{t("usage.export.title")}</DialogTitle>
-          <DialogDescription>{t("usage.export.description")}</DialogDescription>
+          <DialogDescription className="sr-only">
+            {t("usage.export.description")}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pb-1">
@@ -189,13 +191,8 @@ export function UsageExportDialog({
                 onChange={() => setScope("all")}
                 className="mt-0.5"
               />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-body font-medium text-fg-1">
-                  {t("usage.export.scopeAll")}
-                </span>
-                <span className="text-caption text-fg-3">
-                  {t("usage.export.scopeAllHint")}
-                </span>
+              <span className="min-w-0 text-body font-medium text-fg-1">
+                {t("usage.export.scopeAll")}
               </span>
             </label>
           </fieldset>

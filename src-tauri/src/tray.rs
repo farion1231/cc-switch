@@ -69,7 +69,7 @@ static TRAY_SECTION_SUBMENUS: LazyLock<Mutex<HashMap<AppType, Submenu<tauri::Wry
 
 // ─── 文案 ────────────────────────────────────────────────────────────────────
 
-/// 托盘菜单文本（八语：zh/zh-TW/en/de/ja/ko/ru/tr）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
+/// 托盘菜单文本（九语：zh/zh-TW/en/de/ja/ko/ru/tr/pt-BR）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
 ///
 /// 模板占位：`{app}` `{name}` `{port}` `{mode}` `{reason}` `{count}` `{value}` `{when}`；
 /// 档名用 `{label}`，中文模板用 `{labelSp}`（档名以字母数字结尾时自动补一个空格）。
@@ -172,7 +172,7 @@ pub struct TrayTexts {
 /// 镜像前端 `i18n/getInitialLanguage` 的判定顺序，确保首次安装
 /// （`settings.language` 尚未写入）时托盘语言与界面语言一致：
 /// 繁中系统（zh-TW/HK/MO/Hant）→ `zh-TW`，其余 zh → `zh`，
-/// 日文 → `ja`，韩文 → `ko`，土耳其文 → `tr`，俄文 → `ru`，德文 → `de`，英文 → `en`，其他语言回退到 `en`，
+/// 日文 → `ja`，韩文 → `ko`，土耳其文 → `tr`，俄文 → `ru`，德文 → `de`，葡萄牙文 → `pt-BR`，英文 → `en`，其他语言回退到 `en`，
 /// 区域为空时回退到 `zh`（与前端默认一致）。
 fn map_locale_to_tray_language(locale: &str) -> &'static str {
     let locale = locale.to_lowercase();
@@ -200,6 +200,8 @@ fn map_locale_to_tray_language(locale: &str) -> &'static str {
         "ru"
     } else if locale == "de" || locale.starts_with("de-") {
         "de"
+    } else if locale == "pt" || locale.starts_with("pt-") {
+        "pt-BR"
     } else if locale.is_empty() {
         "zh"
     } else {
@@ -732,6 +734,82 @@ impl TrayTexts {
                 reset_on_date: "{labelSp}額度 {when}重置",
                 reset_at_time: "{labelSp}額度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
+                quota_used: false,
+                show_quota_pace: true,
+            },
+            "pt-BR" => Self {
+                show_main: "Abrir CC Switch",
+                open_website: "Abrir site oficial",
+                lightweight_mode: "Modo leve",
+                quit: "Sair do CC Switch",
+                quit_stops_routing: "Sair do CC Switch (interrompe o serviço de roteamento)",
+                install_update: "Reiniciar para atualizar para v{version}",
+                projects_label: "Projetos",
+                no_project_label: "Nenhum projeto",
+                header_direct: "Direto",
+                header_route: "Roteamento",
+                header_failover: "Roteamento · Failover ativado",
+                header_stack: "Agregação · Provedor padrão",
+                header_stack_default: "Agregação · Padrão: {name}",
+                failover_note: "Escolhido automaticamente na fila; altere na página do aplicativo",
+                mode_route: "Roteamento",
+                mode_stack: "Agregação",
+                needs_routing_suffix: " (requer roteamento)…",
+                official_blocked_suffix: " (planos oficiais não passam pelo roteamento)",
+                direct_only_suffix: " (somente conexão direta)",
+                open_app_page: "Abrir página do {app}",
+                add_provider: "Adicionar provedor…",
+                almost_out: "quase esgotado",
+                needs_attention: "requer atenção",
+                problem_service_down: "O serviço de roteamento não está em execução (porta {port})",
+                problem_attach_failed:
+                    "{app}: não foi possível reconectar {mode} na inicialização; voltou para direto",
+                problem_switch_failed: "{app} não alternou: {reason}",
+                problem_desktop_not_synced:
+                    "{app} alternou, mas o aplicativo desktop não: {reason}",
+                problem_more: "Mais {count} problemas — abra o CC Switch para vê-los",
+                tooltip_problem: "CC Switch · Requer atenção: {problem}",
+                feedback_switched: "{app} alternou para {name}. Reinicie {app} para aplicar",
+                feedback_stack_default:
+                    "O provedor padrão de {app} agora é {name}. Reinicie {app} para aplicar",
+                feedback_profile: "Projeto \u{201c}{name}\u{201d} aplicado em {app}",
+                feedback_added: "{name} adicionado em {app}",
+                header_additive: "Clique em um para adicioná-lo à configuração",
+                additive_unavailable: "Não foi possível ler o arquivo de configuração",
+                added_count: "{count} adicionado(s)",
+                added_label: "Adicionados",
+                tier_five_hour: "5 horas",
+                tier_weekly: "Semanal",
+                tier_fable: "Fable",
+                tier_monthly: "Mensal",
+                tier_kimi_monthly_total: "Total mensal",
+                tier_kimi_monthly_code: "Programação mensal",
+                tier_thirty_day: "30 dias",
+                tier_credits: "Créditos",
+                tier_gemini_pro: "Pro",
+                tier_gemini_flash: "Flash",
+                tier_gemini_flash_lite: "Flash Lite",
+                tier_premium: "Créditos",
+                tier_agy_gemini_five_hour: "Gemini 5 horas",
+                tier_agy_gemini_weekly: "Gemini semanal",
+                tier_agy_third_party_five_hour: "Claude 5 horas",
+                tier_agy_third_party_weekly: "Claude semanal",
+                tier_agy_argon_weekly: "Argon semanal",
+                tier_left: "{label} {value}% restante",
+                tier_used: "{label} {value}% usado",
+                tier_used_up: "{label} esgotado",
+                balance: "Saldo {value}",
+                remaining_limit: "Restante da chave {value}",
+                key_used: "Usado {value}",
+                plan_expired: "Plano expirado",
+                used_amount: "Usado {value}",
+                quota_failed: "Cota indisponível",
+                quota_failed_login_expired: "Cota indisponível: login expirado",
+                quota_failed_token_refresh_pending: "Cota indisponível: atualização do token pendente",
+                quota_failed_gemini_cli_discontinued: "Cota indisponível: o Gemini CLI não atende mais contas pessoais",
+                reset_on_date: "Cota de {label} reinicia em {when}",
+                reset_at_time: "Cota de {label} reinicia às {when}",
+                date_format: "%d/%m",
                 quota_used: false,
                 show_quota_pace: true,
             },
@@ -1762,6 +1840,9 @@ struct ProviderEntry {
     name: String,
     /// 同名时补在名字后面的区分词（备注或网址）。
     hint: Option<String>,
+    /// `hint` 里的 ChatGPT workspace 名称，只有同一邮箱登录了多个 workspace 时才有：
+    /// 面板宽度不够时优先留它。
+    workspace: Option<String>,
     needs_routing: bool,
     official: bool,
     blocked_from_routing: bool,
@@ -1802,6 +1883,16 @@ impl AppSnapshot {
     fn current(&self) -> Option<&ProviderEntry> {
         let id = self.current_id.as_deref()?;
         self.providers.iter().find(|p| p.id == id)
+    }
+
+    /// 在用那家要补在名字后面的 workspace 名称；没有同名的卡时名字已经分得清，不补。
+    fn current_workspace(&self) -> Option<&str> {
+        let current = self.current()?;
+        let workspace = current.workspace.as_deref()?;
+        self.providers
+            .iter()
+            .any(|p| p.id != current.id && p.name.trim() == current.name.trim())
+            .then_some(workspace)
     }
 
     /// 这个应用现在靠路由服务：路由 / 聚合中。
@@ -2046,15 +2137,40 @@ fn provider_hint(
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// 把「邮箱 · workspace 名称」形式的提示（`codex_oauth_auth::labels_on_disk`）拆开；
+/// 其他提示（备注、网址、只有邮箱的账号）返回 `None`。
+fn split_workspace<'a>(hint: &'a str, accounts: &TrayAccountLabels) -> Option<(&'a str, &'a str)> {
+    let parts = hint.split_once(" · ")?;
+    accounts
+        .codex
+        .labels
+        .values()
+        .any(|label| label.trim() == hint)
+        .then_some(parts)
+}
+
 fn provider_entry(
     app: &AppType,
     provider: &Provider,
     accounts: &TrayAccountLabels,
 ) -> ProviderEntry {
+    let mut hint = provider_hint(app, provider, accounts);
+    let mut workspace = None;
+    if let Some((email, name)) = hint
+        .as_deref()
+        .and_then(|hint| split_workspace(hint, accounts))
+    {
+        workspace = Some(name.to_string());
+        // 卡片名里已经有邮箱时只补 workspace 名称（同主界面卡片副标题）
+        if provider.name.contains(email) {
+            hint = workspace.clone();
+        }
+    }
     ProviderEntry {
         id: provider.id.clone(),
         name: provider.name.clone(),
-        hint: provider_hint(app, provider, accounts),
+        hint,
+        workspace,
         needs_routing: provider_needs_routing(app, provider),
         official: is_official_account(app, provider),
         blocked_from_routing: blocked_from_routing(app, provider),
@@ -2689,6 +2805,9 @@ fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
     if let Some(provider) = current {
         parts.push(truncate_chars(&provider.name, MAX_NAME_CHARS));
     }
+    if let Some(workspace) = snapshot.current_workspace() {
+        parts.push(truncate_chars(workspace, MAX_NAME_CHARS));
+    }
     if snapshot.needs_attention {
         parts.push(texts.needs_attention.to_string());
     } else if let Some((quota, almost_out)) = snapshot.quota.as_ref().and_then(quota_title) {
@@ -3142,6 +3261,8 @@ pub struct PanelApp {
     pub name: &'static str,
     /// 在用那家的名字。
     pub current: Option<String>,
+    /// 同名的卡里在用的是哪个 ChatGPT workspace。
+    pub current_workspace: Option<String>,
     /// 直连 / 路由 / 聚合；累加式应用写已添加几家，没有路由模式的应用为空串。
     pub mode: String,
     /// 同一模式的机器可读值（`direct` / `route` / `stack`），面板按它给模式名上主题色。
@@ -3214,6 +3335,7 @@ pub struct PanelRow {
 pub struct PanelProvider {
     pub name: String,
     pub hint: Option<String>,
+    pub workspace: Option<String>,
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub quota: Option<PanelQuota>,
@@ -3310,13 +3432,14 @@ fn panel_rows(
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
                 let provider = rows.get(provider_id)?;
                 let source = tray_usage_source(&snapshot.app, provider);
+                let entry = snapshot
+                    .providers
+                    .iter()
+                    .find(|entry| entry.id == provider_id);
                 Some(PanelProvider {
                     name: provider.name.clone(),
-                    hint: snapshot
-                        .providers
-                        .iter()
-                        .find(|entry| entry.id == provider_id)
-                        .and_then(|entry| entry.hint.clone()),
+                    hint: entry.and_then(|entry| entry.hint.clone()),
+                    workspace: entry.and_then(|entry| entry.workspace.clone()),
                     icon: provider.icon.clone(),
                     icon_color: provider.icon_color.clone(),
                     quota: cached_usage_view(
@@ -3369,6 +3492,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             app: app.to_string(),
             name: snapshot.app.display_name(),
             current: snapshot.current().map(|p| p.name.clone()),
+            current_workspace: snapshot.current_workspace().map(str::to_string),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
                     TrayMode::Direct if !has_modes(&snapshot.app) => "",

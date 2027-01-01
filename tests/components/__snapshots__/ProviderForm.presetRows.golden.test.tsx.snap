@@ -69,7 +69,7 @@ exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
   ],
   "row": {
     "icon": "kimi",
-    "iconColor": "#6366F1",
+    "iconColor": "",
     "meta": {
       "apiFormat": "anthropic",
       "endpointAutoSelect": true,
@@ -82,10 +82,10 @@ exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
       "env": {
         "ANTHROPIC_AUTH_TOKEN": "sk-golden-test",
         "ANTHROPIC_BASE_URL": "https://api.kimi.com/coding/",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "kimi-for-coding[1m]",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "kimi-for-coding[1m]",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "kimi-for-coding[1m]",
-        "ANTHROPIC_MODEL": "kimi-for-coding[1m]",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "k3.2-flash[1m]",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "k3.2-flash[1m]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "k3.2-flash[1m]",
+        "ANTHROPIC_MODEL": "k3.2-flash[1m]",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1048576",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1048576",
