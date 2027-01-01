@@ -1524,6 +1524,24 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_models_leave_with_the_card_but_global_ones_stay() {
+        let prev = ClaudeProjection::of(&json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge"
+        }}));
+        let next = ClaudeProjection::of(&json!({ "env": {} }));
+        // 网页搜索模型不是上一张卡带来的，是用户自己设的全局值
+        let live = json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge",
+            "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model"
+        }});
+        let doc = project_onto(Path::new("settings.json"), &live, Some(&prev), &next).unwrap();
+        assert_eq!(
+            doc["env"],
+            json!({ "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model" })
+        );
+    }
+
+    #[test]
     fn exclusive_tombstone_keys_are_exclusive_keys() {
         for key in CLAUDE_HOT_UNSET_EXCLUSIVE_ENV {
             assert!(floor::claude_exclusive_env(key), "{key}");

@@ -105,6 +105,10 @@ pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
     // 调整子代理模型的选取顺序。
     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+    // 自动模式审批、网页搜索各自指定的模型，是供应商自己的模型名。用户也可能设成全局，
+    // 所以不列为关键字段，只跟着写了它的卡走。
+    "CLAUDE_CODE_AUTO_MODE_MODEL",
+    "CLAUDE_CODE_WEB_SEARCH_MODEL",
     // auto mode 的服务端分类器只有官方端点支持；网关场景要设 0，否则会话被
     // 阻断式提示卡住（官方文档给代理、网关的兼容选项）。
     "CLAUDE_CODE_AUTO_MODE_SERVER",
