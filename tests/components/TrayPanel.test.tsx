@@ -178,6 +178,66 @@ describe("TrayPanel window layout", () => {
     delete document.documentElement.dataset.layout;
   });
 
+  const linux = { ...windows, platform: "linux" };
+  const claude = state.apps[0];
+  const codex = { ...claude, app: "codex" as const, name: "Codex" };
+  const empty = {
+    ...claude,
+    app: "gemini" as const,
+    name: "Gemini",
+    addId: "nav:add:gemini",
+  };
+  const mixed = { ...state, apps: [claude, empty, codex] };
+  const more = { ...linux, target: { moreApps: 1 } };
+  const reopen = (placement: PanelPlacement) =>
+    act(async () => emitTauriEvent(SHOW_EVENT, { ...placement, seq: 2 }));
+
+  it("only offers empty apps for adding and restores the normal panel", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue(mixed);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue({
+      ...linux,
+      target: "addProvider",
+    });
+    renderPanel();
+    const row = await screen.findByRole("button", { name: /Gemini/ });
+    expect(screen.queryByText("Claude Code")).toBeNull();
+    fireEvent.click(row);
+    expect(trayPanelApi.action).toHaveBeenCalledWith(empty.addId);
+    await reopen(linux);
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+  });
+
+  it("focuses the first overflow app once and preserves the saved tab", async () => {
+    window.localStorage.setItem("cc-switch-tray-tab", "usage");
+    vi.mocked(trayPanelApi.state).mockResolvedValue(mixed);
+    await openPanel(more);
+    expect(screen.getByRole("button", { name: /Codex/ })).toHaveFocus();
+    const first = screen.getByRole("button", { name: /Claude Code/ });
+    first.focus();
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...mixed,
+      lightweight: true,
+    });
+    await act(async () => emitTauriEvent(CHANGED_EVENT, {}));
+    expect(first).toHaveFocus();
+    await reopen(linux);
+    expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("waits for the new app order before focusing overflow on a warm open", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue(mixed);
+    await openPanel(linux);
+    let resolve!: (next: TrayPanelState) => void;
+    const pending = new Promise<TrayPanelState>((done) => (resolve = done));
+    vi.mocked(trayPanelApi.state).mockReturnValueOnce(pending);
+    await reopen(more);
+    await act(async () => resolve({ ...state, apps: [codex, claude] }));
+    expect(screen.getByRole("button", { name: /Claude Code/ })).toHaveFocus();
+  });
+
   it("updates Wayland glass in place when compositor blur is withdrawn and restored", async () => {
     const linux: PanelPlacement = { ...windows, platform: "linux" };
     await openPanel(linux);

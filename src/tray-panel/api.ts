@@ -117,6 +117,8 @@ export interface TrayPanelState {
 /** 这次弹出的方位和文案（后端 `tray_panel::PanelPlacement`），坐标为逻辑像素。 */
 export interface PanelPlacement {
   seq: number;
+  /** Linux 原生菜单的临时入口。moreApps 为一级菜单已列出的应用数。 */
+  target?: "addProvider" | { moreApps: number };
   platform: string;
   /** 图标所在显示器的 DPI 缩放；可能与 WebView 的 devicePixelRatio 不同。 */
   scaleFactor: number;

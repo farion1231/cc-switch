@@ -331,12 +331,23 @@ impl PanelTexts {
 
 // ─── 方位 ────────────────────────────────────────────────────────────────────
 
+/// 随本次弹出传递，窗口冷启动补取方位时也能定位到同一入口。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelTarget {
+    /// 跳过原生菜单中已有直达入口的已配置应用。
+    MoreApps(usize),
+    AddProvider,
+}
+
 /// 这次弹出的方位和文案，发给前端排版。坐标都是逻辑像素。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelPlacement {
     /// 每次弹出加一；前端回报尺寸时带回来，过期的回报不用。
     pub seq: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<PanelTarget>,
     /// 窗口平台；Windows 使用固定画布配合原生窗口区域，避免展开子面板时调整 WebView 大小。
     pub platform: &'static str,
     /// 图标所在显示器的 DPI 缩放；前端据此区分屏幕逻辑像素和 WebView CSS 像素。
@@ -431,6 +442,7 @@ fn place(
 
     let placement = PanelPlacement {
         seq,
+        target: None,
         platform: std::env::consts::OS,
         scale_factor,
         side,
@@ -635,20 +647,26 @@ fn reveal(window: &WebviewWindow) {
 }
 
 /// 在 `icon`（物理像素的图标矩形）旁弹出面板。
-fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) {
+fn show_at(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    icon: (f64, f64, f64, f64),
+    target: Option<PanelTarget>,
+) {
     let (px, py, pw, ph) = icon;
     let Some((work, scale)) = monitor_at(app, window, px + pw / 2.0, py + ph / 2.0) else {
         log::warn!("[TrayPanel] 找不到图标所在的显示器");
         return;
     };
     let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
-    let (x, y, placement) = place(
+    let (x, y, mut placement) = place(
         (px / scale, py / scale, pw / scale, ph / scale),
         work,
         seq,
         scale,
         PanelTexts::current(),
     );
+    placement.target = target;
     *ANCHOR.lock_recover() = Some(Anchor {
         x,
         y,
@@ -734,12 +752,12 @@ pub fn toggle(app: &AppHandle, rect: &tauri::Rect) {
     // 托盘矩形本来就是物理像素；万一是逻辑的，按 1 倍算也只是位置略偏。
     let pos = rect.position.to_physical::<f64>(1.0);
     let size = rect.size.to_physical::<f64>(1.0);
-    show_at(app, &window, (pos.x, pos.y, size.width, size.height));
+    show_at(app, &window, (pos.x, pos.y, size.width, size.height), None);
 }
 
 /// Linux 原生菜单里的「打开快捷面板」：没有图标位置，弹在鼠标旁边
 /// （Wayland 下窗口位置由合成器决定）。
-pub fn show_at_cursor(app: &AppHandle) {
+pub fn show_at_cursor(app: &AppHandle, target: Option<PanelTarget>) {
     let Some(window) = ensure_window(app) else {
         return;
     };
@@ -747,7 +765,7 @@ pub fn show_at_cursor(app: &AppHandle) {
         .cursor_position()
         .map(|p| (p.x, p.y))
         .unwrap_or((0.0, 0.0));
-    show_at(app, &window, (x, y, 1.0, 1.0));
+    show_at(app, &window, (x, y, 1.0, 1.0), target);
 }
 
 /// 两次「状态变了」通知之间至少隔这么久：弹出时各家额度陆续查完，每家都会通知一次。

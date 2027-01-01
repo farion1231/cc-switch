@@ -2229,7 +2229,12 @@ fn top_level_order_is_open_apps_lightweight_website_quit() {
             "打开 CC Switch",
             "---",
             "Claude Code · Kimi For Coding",
+            #[cfg(not(target_os = "linux"))]
             "Grok Build · 添加供应商…",
+            #[cfg(target_os = "linux")]
+            "---",
+            #[cfg(target_os = "linux")]
+            "添加供应商…",
             "---",
             "轻量模式",
             "---",
@@ -2237,8 +2242,43 @@ fn top_level_order_is_open_apps_lightweight_website_quit() {
             "退出 CC Switch",
         ]
     );
+    #[cfg(not(target_os = "linux"))]
     assert!(matches!(&menu[3], TrayEntry::Item { id, .. } if id == "nav:add:grokbuild"));
-    assert!(matches!(&menu[8], TrayEntry::Item { id, .. } if id == "quit"));
+    assert!(matches!(menu.last(), Some(TrayEntry::Item { id, .. }) if id == "quit"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_tray_only_lists_configured_apps_and_bounds_the_menu() {
+    let mut apps: Vec<_> = AppType::all()
+        .map(|app| snapshot(app, TrayMode::Direct, vec![entry("default", "Default")]))
+        .collect();
+    // 从前往后逐个清空，验证空应用不占直达名额，直到全部为空。
+    for start in 0..=apps.len() {
+        let menu = model(&[], &apps);
+        let configured = &apps[start..];
+        let mut rows: Vec<_> = configured
+            .iter()
+            .take(8)
+            .map(|app| app_entry(&zh(), app, now()))
+            .collect();
+        if configured.len() > 8 {
+            rows.push(TrayEntry::item("panel:more", "更多应用…"));
+        }
+        if start > 0 {
+            if !rows.is_empty() {
+                rows.push(TrayEntry::Separator);
+            }
+            rows.push(TrayEntry::item("panel:add", "添加供应商…"));
+        }
+        rows.push(TrayEntry::Separator);
+        let mut expected = model(&[], &[]);
+        expected.splice(2..2, rows);
+        assert_eq!(menu, expected, "empty apps: {start}");
+        if let Some(app) = apps.get_mut(start) {
+            app.providers.clear();
+        }
+    }
 }
 
 #[test]
