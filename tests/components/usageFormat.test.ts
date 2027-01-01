@@ -323,6 +323,15 @@ describe("usage format helpers", () => {
     expect(formatTokensCompact(123_456_789, "zh-TW")).toBe("1.23億");
   });
 
+  it("formats compact Japanese and Korean token counts by ten thousands", () => {
+    expect(formatTokensCompact(9_999, "ja-JP")).toBe("9,999");
+    expect(formatTokensCompact(18_200_000, "ja-JP")).toBe("1820万");
+    expect(formatTokensCompact(123_456_789, "ja-JP")).toBe("1.23億");
+    expect(formatTokensShort(123_456_789, "ja")).toBe("1.23 億");
+    expect(formatTokensCompact(48_210, "ko-KR")).toBe("4.82만");
+    expect(formatTokensCompact(99_995_000, "ko-KR")).toBe("1억");
+  });
+
   it("formats compact token counts with K/M/B and three significant digits", () => {
     expect(formatTokensCompact(9_999, "en-US")).toBe("9,999");
     expect(formatTokensCompact(48_210, "en-US")).toBe("48.2K");
