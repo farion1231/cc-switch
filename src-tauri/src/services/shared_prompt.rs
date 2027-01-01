@@ -1459,7 +1459,7 @@ mod tests {
         let state = create_state();
         let claude = AppType::Claude;
         save_own(&state, &claude, "own", "mine", true);
-        let shared = create_shared("base", "rules", &[claude.clone()]);
+        let shared = create_shared("base", "rules", std::slice::from_ref(&claude));
         {
             let _off = crate::scope::disable_features_for_test(&[Feature::Prompts]);
             assert!(SharedPromptService::upsert(&state, shared).is_err());
