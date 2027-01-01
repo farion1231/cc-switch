@@ -24,6 +24,7 @@ import { useSettingsQuery } from "@/lib/query";
 import { copilotQuotaQueryKey, toCopilotQuota } from "@/lib/query/copilot";
 import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { getMcodeApiKey } from "@/utils/mcodeApiKeys";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useDarkMode } from "@/hooks/useDarkMode";
@@ -395,7 +396,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
-            apiKey: options.apiKey,
+            apiKey:
+              appId === "mcode" ? getMcodeApiKey(options) : options.apiKey,
             baseUrl: options.baseURL,
           };
         }

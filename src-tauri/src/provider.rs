@@ -352,7 +352,13 @@ impl Provider {
                 (base_url, pick("apiKey"))
             }
             // OpenCode (OMO) nests credentials under `options` (the SDK options object).
-            AppType::OpenCode | AppType::Mcode => {
+            AppType::Mcode => (
+                str_at(settings.pointer("/options/baseURL")),
+                crate::mcode_config::effective_api_key(settings)
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            AppType::OpenCode => {
                 let options = settings.get("options");
                 (
                     str_at(options.and_then(|o| o.get("baseURL"))),

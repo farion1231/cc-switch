@@ -31,6 +31,7 @@ import {
 import { normalizeProviderKey } from "./helpers/providerKey";
 import { ProviderProxyField } from "./ProviderProxyField";
 import { withProviderProxy } from "@/lib/proxyUrl";
+import { getMcodeApiKey, setMcodeApiKey } from "@/utils/mcodeApiKeys";
 import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
@@ -150,8 +151,14 @@ export function McodeProviderForm({
       ? undefined
       : presets[Number(presetId)];
   const category = initialData?.category ?? preset?.category ?? "custom";
-  const [extraOptions, setExtraOptions] = useState(
-    toOpencodeExtraOptions(config.options ?? {}),
+  // MiniMax Code 的多 Key 列表归 Key 输入框管，不当作额外选项显示和改写。
+  const extraOptionsOf = (options: OpenCodeProviderOptions = {}) => {
+    if (!isNative) return toOpencodeExtraOptions(options);
+    const { apiKeys: _apiKeys, ...rest } = options;
+    return toOpencodeExtraOptions(rest);
+  };
+  const [extraOptions, setExtraOptions] = useState(() =>
+    extraOptionsOf(config.options),
   );
   const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
@@ -178,6 +185,9 @@ export function McodeProviderForm({
     },
   });
   const name = form.watch("name");
+  const apiKey = isNative
+    ? getMcodeApiKey(config.options)
+    : (config.options?.apiKey ?? "");
   const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
   const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = !jsonValid
@@ -200,7 +210,7 @@ export function McodeProviderForm({
         ...apiKeyIssues(
           t,
           OPENCODE_FIELD_IDS.apiKey,
-          !apiKeyRequired || Boolean(config.options?.apiKey?.trim()),
+          !apiKeyRequired || Boolean(apiKey.trim()),
         ),
         ...urlIssues(
           t,
@@ -234,7 +244,7 @@ export function McodeProviderForm({
       models: {},
     };
     update(next, selected?.providerKey ?? "");
-    setExtraOptions(toOpencodeExtraOptions(next.options));
+    setExtraOptions(extraOptionsOf(next.options));
     setProviderKey(selected?.providerKey ?? "");
     form.reset({
       name: selected?.name ?? "",
@@ -343,8 +353,14 @@ export function McodeProviderForm({
             presetModelSources={mcodePresetModelSources}
             npm={config.api ?? "anthropic-messages"}
             onNpmChange={(api) => update({ ...config, api })}
-            apiKey={config.options?.apiKey ?? ""}
-            onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
+            apiKey={apiKey}
+            onApiKeyChange={(next) =>
+              updateOptions(
+                isNative
+                  ? setMcodeApiKey(config.options ?? {}, next)
+                  : { apiKey: next },
+              )
+            }
             category={category}
             shouldShowApiKeyLink={Boolean(preset?.apiKeyUrl)}
             websiteUrl={preset?.apiKeyUrl ?? ""}
@@ -362,7 +378,10 @@ export function McodeProviderForm({
               const options: OpenCodeProviderOptions = {
                 ...(config.options ?? {}),
               };
+              const { apiKeys } = options;
+              if (isNative) delete options.apiKeys;
               mergeOpencodeExtraOptionRows(options, draft);
+              if (isNative && apiKeys !== undefined) options.apiKeys = apiKeys;
               update({ ...config, options });
             }}
             required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
@@ -402,9 +421,7 @@ export function McodeProviderForm({
                 return;
               }
               setConfig(result.data);
-              setExtraOptions(
-                toOpencodeExtraOptions(result.data.options ?? {}),
-              );
+              setExtraOptions(extraOptionsOf(result.data.options));
               setJsonValid(true);
               setNativeError(null);
             }}
@@ -441,7 +458,7 @@ export function McodeProviderForm({
                 try {
                   const next = configSchema.parse(JSON.parse(text));
                   setConfig(next);
-                  setExtraOptions(toOpencodeExtraOptions(next.options ?? {}));
+                  setExtraOptions(extraOptionsOf(next.options));
                   setJsonValid(true);
                 } catch {
                   setJsonValid(false);
