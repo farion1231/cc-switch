@@ -34,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatBytes } from "./BackupStorageSection";
 import { settingsApi } from "@/lib/api";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { SettingsFormState } from "@/hooks/useSettings";
@@ -44,6 +45,15 @@ import type {
 } from "@/types";
 
 // ─── WebDAV service presets ─────────────────────────────────
+
+function describeArtifacts(info: RemoteSnapshotInfo): string {
+  return info.artifacts
+    .map((name) => {
+      const size = info.artifactSizes?.[name];
+      return typeof size === "number" ? `${name} (${formatBytes(size)})` : name;
+    })
+    .join(", ");
+}
 
 interface WebDavPreset {
   id: string;
@@ -2025,7 +2035,7 @@ export function WebdavSyncSection({
                     <dt className="font-medium text-fg-1">
                       {t("settings.webdavSync.confirmDownload.artifacts")}
                     </dt>
-                    <dd>{remoteInfo.artifacts.join(",")}</dd>
+                    <dd>{describeArtifacts(remoteInfo)}</dd>
                   </dl>
                 )}
                 {remoteInfo?.layout === "legacy" && (
@@ -2179,7 +2189,7 @@ export function WebdavSyncSection({
                     <dt className="font-medium text-fg-1">
                       {t("settings.s3Sync.confirmDownload.artifacts")}
                     </dt>
-                    <dd>{s3RemoteInfo.artifacts.join(",")}</dd>
+                    <dd>{describeArtifacts(s3RemoteInfo)}</dd>
                   </dl>
                 )}
                 <p className="text-destructive font-medium">

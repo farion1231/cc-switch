@@ -174,6 +174,7 @@ describe("WebdavSyncSection", () => {
       version: 2,
       compatible: true,
       artifacts: ["db.sql", "skills.zip"],
+      artifactSizes: { "db.sql": 2048, "skills.zip": 0 },
     });
     settingsApiMock.webdavSyncUpload.mockResolvedValue({ status: "uploaded" });
     settingsApiMock.webdavSyncDownload.mockResolvedValue({
@@ -659,6 +660,9 @@ describe("WebdavSyncSection", () => {
       );
     });
 
+    expect(
+      await screen.findByText("db.sql (2.0 KB), skills.zip (0 B)"),
+    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", {
         name: "settings.webdavSync.confirmDownload.confirm",

@@ -177,6 +177,7 @@ pub async fn fetch_remote_info(settings: &S3SyncSettings) -> Result<Option<Value
         "dbCompatVersion": manifest.db_compat_version,
         "compatible": compatible,
         "artifacts": manifest.artifacts.keys().collect::<Vec<_>>(),
+        "artifactSizes": manifest.artifacts.iter().map(|(name, meta)| (name, meta.size)).collect::<BTreeMap<_, _>>(),
         "layout": RemoteLayout::Current.as_str(),
         "remotePath": s3_dir_display(settings),
         "encrypted": manifest.encryption.is_some(),

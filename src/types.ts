@@ -409,6 +409,7 @@ export interface RemoteSnapshotInfo {
   dbCompatVersion?: number | null;
   compatible: boolean;
   artifacts: string[];
+  artifactSizes?: Record<string, number>;
   layout: RemoteSnapshotLayout;
   remotePath: string;
   encrypted?: boolean;
