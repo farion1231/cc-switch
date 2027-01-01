@@ -3933,3 +3933,95 @@ fn windows_forwarder_counts_as_the_install_it_runs() {
     std::fs::write(&extensionless, format!("{quoted} %*")).expect("plain file");
     assert_eq!(windows_forwarder_command(&extensionless), None);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gemini_helper_alias_is_desktop_managed_only_for_agy() {
+    let alias = Path::new("/usr/local/bin/agy");
+    let tmp = tempfile::tempdir().unwrap();
+    let helper = &crate::agy_config::fake_gemini_helper(tmp.path());
+    assert_eq!(
+        infer_install_source_for_install("agy", alias, helper),
+        "desktop"
+    );
+    let copy = LocatedInstall {
+        path: alias.into(),
+        real: helper.to_owned(),
+        source: "desktop",
+        is_path_default: true,
+    };
+    let (overview, _) = tool_install_locations("agy", vec![copy], None, None);
+    let location = serde_json::to_value(&overview[0]).unwrap();
+    assert_eq!(location["real_path"], helper.to_str().unwrap());
+    assert_eq!(location["gemini_bundled"], true);
+    assert!(!desktop_managed_agy_cli("gemini", alias, helper));
+    assert!(!desktop_managed_agy_cli("agy", alias, alias));
+    std::fs::remove_file(helper.ancestors().nth(2).unwrap().join("Info.plist")).unwrap();
+    assert!(!desktop_managed_agy_cli("agy", alias, helper));
+    assert!(!installation_path(helper).gemini_bundled);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn agy_runtime_skips_gemini_even_as_path_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let helper = crate::agy_config::fake_gemini_helper(tmp.path());
+    let launcher = tmp.path().join("agy");
+    std::os::unix::fs::symlink(&helper, &launcher).unwrap();
+    let dirs = [tmp.path().to_owned(), tmp.path().join("bin")];
+    let locate = || {
+        locate_enabled_tool_in(
+            "agy",
+            None,
+            &[],
+            Some(ResolvedPathDefault {
+                launcher: launcher.clone(),
+                real: helper.canonicalize().unwrap(),
+            }),
+            &dirs,
+            |path| {
+                assert_ne!(path, launcher);
+                true
+            },
+        )
+    };
+    assert!(matches!(locate(), Err(CliLookupError::Missing)));
+    std::fs::create_dir(&dirs[1]).unwrap();
+    let standalone = dirs[1].join("agy");
+    std::fs::write(&standalone, "").unwrap();
+    assert_eq!(locate().unwrap(), standalone);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[serial_test::serial]
+fn agy_fallback_and_saved_launcher_skip_gemini_mise_shim() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let home = crate::test_support::TestHome::new();
+    let helper = crate::agy_config::fake_gemini_helper(home.path());
+    let mise = home.path().join("mise");
+    let neutral = crate::agy_config::neutral_current_dir().unwrap();
+    std::fs::write(
+        &mise,
+        format!(
+            "#!/bin/sh\nif [ . -ef '{}' ]; then echo '{}'; else echo /usr/bin/true; fi\n",
+            neutral.display(),
+            helper.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shim = home.path().join(".local/share/mise/shims/agy");
+    std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    symlink(mise, &shim).unwrap();
+    assert!(!agy_installation_is_runnable(&shim, None));
+    assert!(!is_discovered_tool_launcher("agy", &shim));
+    let default = ResolvedPathDefault {
+        real: shim.canonicalize().unwrap(),
+        launcher: shim,
+    };
+    assert!(matches!(
+        locate_enabled_tool_in("agy", None, &[], Some(default), &[], |_| true),
+        Err(CliLookupError::Missing)
+    ));
+}
