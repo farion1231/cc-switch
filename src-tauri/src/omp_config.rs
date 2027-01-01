@@ -298,7 +298,8 @@ pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
     providers(&parse(&read_text(&get_omp_models_path()?)?.1)?)
 }
 
-/// `api` on a provider node, as omp v18.12's models.yml schema enumerates it.
+/// `api` on a provider node, as omp v18.12's models.yml schema enumerates it, minus
+/// `google-gemini-cli`, which omp 19.3 removed.
 /// omp rejects the whole file — every custom provider — when one node is invalid,
 /// so an unknown value is refused here rather than written.
 const APIS: &[&str] = &[
@@ -309,7 +310,6 @@ const APIS: &[&str] = &[
     "anthropic-messages",
     "bedrock-converse-stream",
     "google-generative-ai",
-    "google-gemini-cli",
     "google-vertex",
     "openrouter-decisions",
     "openai-decisions",
@@ -1378,6 +1378,7 @@ mod tests {
         }
         for (key, value) in [
             ("auth", json!("bearer")),
+            ("api", json!("google-gemini-cli")),
             ("authHeader", json!("yes")),
             ("discovery", json!({"type": "ollama", "injectV1": false})),
             (
