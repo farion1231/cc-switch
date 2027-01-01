@@ -86,7 +86,7 @@
 | [4.1-service.md](./4-proxy/4.1-service.md) | 启动本地路由、配置项、接口格式转换 |
 | [4.2-routing.md](./4-proxy/4.2-routing.md) | 应用路由、配置修改、状态指示 |
 | [4.3-failover.md](./4-proxy/4.3-failover.md) | 故障转移队列、熔断器、健康状态 |
-| [4.4-usage.md](./4-proxy/4.4-usage.md) | 用量统计、趋势图表、定价配置 |
+| [4.4-usage.md](./4-proxy/4.4-usage.md) | 用量统计、趋势图表、年度报告、定价配置 |
 | [4.5-model-test.md](./4-proxy/4.5-model-test.md) | 连通检测、检测参数 |
 | [4.6-aggregation.md](./4-proxy/4.6-aggregation.md) | 聚合模式、默认供应商、ccs- 前缀、Codex 重启 |
 

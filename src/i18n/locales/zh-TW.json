@@ -1681,6 +1681,7 @@
     "codebuddyDeleteHint": "請在 WorkBuddy Code 中管理此會話：背景任務、團隊成員和檔案歷史都引用它的記錄",
     "zcodeDeleteHint": "請在 ZCode 中刪除此會話，以保持會話歷史和用量記錄一致",
     "openclawDeleteHint": "請在 OpenClaw 中刪除此會話，以保持它的資料庫和封存一致",
+    "grokBuildHostDeleteHint": "請在 Grok Build 中刪除此會話，以保持它的資料庫和子代理記錄一致",
     "agyDeleteHint": "請在 Antigravity 中刪除工作階段，以同步清理執行狀態",
     "groupMeta": "{{count}} 個工作階段 · {{time}}",
     "bucketToday": "今天",
@@ -2910,6 +2911,401 @@
       "pricingSummary": "依模型設定單價，可自動同步",
       "exportSummary": "存成 Excel 或 CSV 檔案",
       "managePricing": "管理定價…"
+    },
+    "annualReport": {
+      "entryButton": "年度報告",
+      "entryTip": "開啟你的年度程式設計報告",
+      "cover": {
+        "title": "{{year}} AI 編碼年度總結",
+        "source": "資料只來自本機，不上傳",
+        "moreTools": "{{names}} 等 {{count}} 個工具"
+      },
+      "persona": {
+        "advice": {
+          "minimalTestCommand": "把能跑通的最小測試命令寫進 AGENTS.md",
+          "lightModelForSmallTasks": "一句話的問題交給輕量模型",
+          "nightIdeasToTodo": "深夜的想法先記進 todo，白天再派活",
+          "reuseSession": "同一件事留在同一個會話裡做完",
+          "commitSmallSteps": "每做完一小步就提交一次",
+          "splitToSubagents": "互不相干的活拆給子代理並行做",
+          "retryWithoutReading": "沒看報錯就重跑同一條命令",
+          "hoardSkills": "裝一堆只用一兩回的 Skill",
+          "keepFlakyMcp": "留著總出錯的 MCP 服務不修",
+          "cramIntoOneDay": "把一週的活擠在一天",
+          "fillWeekends": "把週末排滿",
+          "oneModelForAll": "大小活都交給同一個模型"
+        },
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "快取命中高",
+              "detail": "{{value}} 的輸入來自快取，重複的上下文省下不少。"
+            },
+            "roast": {
+              "headline": "快取命中 {{value}}",
+              "detail": "同一段上下文來回讀，快取都快背下來了。"
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "連著 {{value}}沒停",
+              "detail": "最長一段連著用了 {{value}}，幾乎成了日常。"
+            },
+            "roast": {
+              "headline": "{{value}}，日曆沒留空格",
+              "detail": "連著 {{value}}開工，勞基法管不到 Agent，好像也沒管到你。"
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "命令跑得穩",
+              "detail": "AI 跑的終端機命令裡 {{value}} 成功，很少卡在報錯上。"
+            },
+            "roast": {
+              "headline": "命令成功率 {{value}}",
+              "detail": "剩下那點失敗，大概是留給報錯訊息刷存在感的。"
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "模型挑著用",
+              "detail": "用量超過 1000 萬 Token 的模型有 {{value}}，不同的工作交給不同的模型。"
+            },
+            "roast": {
+              "headline": "{{value}}模型輪著上",
+              "detail": "每個都用到千萬 Token 以上，選擇困難也算一種工作方式。"
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "工具換著用",
+              "detail": "請求不少於 20 次的開發工具有 {{value}}，哪個順手用哪個。"
+            },
+            "roast": {
+              "headline": "{{value}}工具輪流上崗",
+              "detail": "光記住哪個視窗在跑什麼，就夠忙一陣了。"
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "夜裡開工多",
+              "detail": "{{value}} 的 Token 花在 0–5 點，夜深人靜正好專心。"
+            },
+            "roast": {
+              "headline": "夜班占了 {{value}}",
+              "detail": "凌晨 0–5 點燒掉 {{value}} 的 Token，頭髮和 Token 是一起掉的吧？"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "清早就開工",
+              "detail": "{{value}} 的 Token 花在 5–9 點，別人還沒上線，你已經做完一輪。"
+            },
+            "roast": {
+              "headline": "早班占了 {{value}}",
+              "detail": "5–9 點就用掉 {{value}} 的 Token，是起得早，還是根本沒睡？"
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "週末也常開工",
+              "detail": "{{value}} 的 Token 花在週六、週日，週末也沒閒著。"
+            },
+            "roast": {
+              "headline": "週末占了 {{value}}",
+              "detail": "週六、週日用掉 {{value}} 的 Token，週休二日是什麼，能跑測試嗎？"
+            }
+          },
+          "tokenScale": {
+            "neutral": {
+              "headline": "一年用掉 {{value}}",
+              "detail": "全年一共用了 {{value}}，是個重度使用者。"
+            },
+            "roast": {
+              "headline": "{{value}}，說燒就燒",
+              "detail": "全年燒掉 {{value}}，模型廠商的尾牙，有你一份功勞。"
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}}都在用",
+              "detail": "一年裡有 {{value}}在用，早就是日常工具。"
+            },
+            "roast": {
+              "headline": "打卡 {{value}}",
+              "detail": "一年打卡 {{value}}，比健身房去得勤多了。"
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "終端機交給 AI",
+              "detail": "AI 替你跑了 {{value}}終端機命令，打命令的事基本交出去了吧？"
+            },
+            "roast": {
+              "headline": "{{value}}命令沒親手打",
+              "detail": "AI 跑了 {{value}}終端機命令，你的 Enter 鍵快失業了吧？"
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "提交很勤",
+              "detail": "Git 提交了 {{value}}，每一步都留了記錄吧？"
+            },
+            "roast": {
+              "headline": "提交了 {{value}}",
+              "detail": "Git 提交 {{value}}，其中有多少條寫的是 fix？"
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "會派工",
+              "detail": "派出子 Agent {{value}}，能平行的工作都分出去了吧？"
+            },
+            "roast": {
+              "headline": "子 Agent 出動 {{value}}",
+              "detail": "子 Agent 出動 {{value}}，你已經當上不寫程式的主管了吧？"
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "這一年用了 {{value}}",
+              "detail": "有用量記錄的日子一共 {{value}}，每一天都算數。"
+            },
+            "roast": {
+              "headline": "一年露面 {{value}}",
+              "detail": "習慣還沒成形，想吐槽都找不到把柄。"
+            }
+          }
+        }
+      },
+      "poster": {
+        "title": "{{year}} 年分享海報",
+        "themeLabel": "海報配色",
+        "saveButton": "儲存 PNG",
+        "copyButton": "複製圖片",
+        "saveSuccess": "海報已儲存至 {{path}}",
+        "saveFailed": "儲存海報失敗：{{error}}",
+        "copySuccess": "海報圖片已複製到剪貼簿",
+        "copyFailed": "複製海報失敗：{{error}}",
+        "copyUnsupported": "目前環境不支援複製圖片到剪貼簿",
+        "themeLight": "淺色",
+        "themeDark": "深色",
+        "back": "返回報告",
+        "previewAlt": "{{year}} 年分享海報：{{tokens}} Token，活躍 {{days}}，快取命中 {{hitRate}}，Lv.{{level}} {{levelTitle}}。",
+        "previewBadges": "徽章：{{badges}}。",
+        "previewFailed": "海報無法產生：{{error}}",
+        "posterTitle": "AI 編碼年度總結",
+        "tokens": "Token",
+        "activeDays": "活躍",
+        "cacheHit": "快取命中",
+        "footerSource": "由 CC Switch 產生"
+      },
+      "shell": {
+        "title": "{{year}} 年度總結",
+        "chapters": "章節",
+        "close": "關閉年度報告",
+        "pickYear": "選擇年份，目前 {{year}}",
+        "start": "開始回顧",
+        "next": "下一屏：{{name}}",
+        "previous": "上一屏：{{name}}",
+        "makePoster": "生成海報",
+        "poster": "海報",
+        "loading": "正在統計這一年的用量…",
+        "emptyTitle": "{{year}} 年沒有用量紀錄",
+        "emptyDescription": "用 CC Switch 記錄到會話或路由請求後，這裡會產生年度總結。",
+        "errorTitle": "年度報告載入失敗",
+        "errorUnknown": "沒有傳回具體原因",
+        "retry": "重試",
+        "screens": {
+          "cover": "封面",
+          "volume": "總量",
+          "calendar": "年曆",
+          "clock": "作息",
+          "lineup": "陣容",
+          "craft": "手藝",
+          "seals": "徽章",
+          "portrait": "畫像"
+        }
+      },
+      "volume": {
+        "title": "這一年流過的 Token",
+        "headline": "每 100 個 Token 裡，{{cached}} 個是快取重讀，新寫出來的有 {{output}} 個。",
+        "headlineUnderOne": "每 100 個 Token 裡，{{cached}} 個是快取重讀，新寫出來的不到 1 個。",
+        "requests": "請求",
+        "requestsValue": "{{value}} 次",
+        "output": "輸出",
+        "outputValue": "{{value}}，平均每天 {{perDay}}",
+        "cost": "估算花費",
+        "compositionLabel": "Token 構成：{{parts}}",
+        "parts": {
+          "cacheRead": "快取讀",
+          "cacheWrite": "快取寫",
+          "input": "輸入",
+          "output": "輸出"
+        },
+        "note": "總 Token 含快取讀寫。花費按模型單價估算，不是帳單。"
+      },
+      "calendar": {
+        "title": "{{elapsed}} 天裡，活躍 {{active}} 天",
+        "daysUnit": "天",
+        "longestStreak": "最長連續",
+        "streakRange": "{{start}} – {{end}}",
+        "peakLabel": "巔峰一天（圈出的那格）",
+        "spent": "花了 {{tokens}} Token",
+        "busiestMonth": "最忙的月份",
+        "yearLabel": "{{year}} 年每天的用量：一列一個月，一格一天，點越大用量越多；活躍 {{count}} 天。",
+        "dayTokens": "{{date}} · {{tokens}} Token",
+        "dayNight": "其中深夜 0–5 點 {{tokens}}",
+        "dayEmpty": "{{date}} · 沒有紀錄",
+        "daytime": "白天",
+        "wholeDay": "當天用量",
+        "night": "其中深夜 0–5 點的部分",
+        "noRecord": "沒有紀錄",
+        "sizeHint": "點越大，當天用量越多",
+        "note": "按本機時區統計。",
+        "noteNight": "按本機時區統計。深夜用量從 {{date}}起累計，更早的日子只有全天總量。"
+      },
+      "lineup": {
+        "title": "主力是 {{tool}}，最常用 {{model}}",
+        "titleToolOnly": "主力是 {{tool}}",
+        "titleGeneric": "用過的工具和模型",
+        "tools": "工具",
+        "models": "模型",
+        "otherTools": "其他 {{count}} 個",
+        "lightNone": "沒用過輕量模型，一句話的問題也由大模型回答。",
+        "lightLow": "輕量模型只佔 {{share}}，一句話的問題也常由大模型回答。",
+        "lightHigh": "輕量模型佔 {{share}}，小問題沒有都交給大模型。",
+        "note": "佔比按總 Token 算，含快取讀寫。",
+        "toolsLabel": "工具佔比：{{parts}}"
+      },
+      "clock": {
+        "title": "最忙的是{{time}} 點，佔全天 {{share}}",
+        "chartLabel": "一天 24 小時的 Token 分布，{{hour}} 點最高，0 到 5 點占 {{share}}",
+        "night": "深夜 0–5 點",
+        "nightHint": "的 Token 在這五個小時裡花掉",
+        "weekend": "週末 · 全年",
+        "weekendHint": "的 Token 花在週六、週日",
+        "weekday": "最忙的星期幾 · 全年",
+        "weekdayHint": "占全年 Token 的 {{share}}",
+        "note": "小時分布從 {{date}}起累計，按本機時區；週末和星期幾按全年算。柱高是該小時占全天 Token 的比例。",
+        "rest": "其餘時段"
+      },
+      "craft": {
+        "title": "Agent 替你敲了 {{commands}} 條命令",
+        "matrixLabel": "每 100 條已知結果的命令裡，約 {{succeeded}} 條成功，{{failed}} 條失敗",
+        "succeeded": "每 100 條有結果的命令裡 {{succeeded}} 條成功",
+        "failed": "{{failed}} 條失敗",
+        "commits": "git 提交",
+        "commitsHint": "只算成功的 git commit",
+        "buildTests": "建置與測試",
+        "buildTestsHint": "通過率 {{rate}}，先寫測試時的紅燈也算在裡面",
+        "mcp": "MCP 呼叫",
+        "mcpHint": "{{servers}} 個服務，已知結果裡 {{rate}} 成功",
+        "mcpHintUnknown": "{{servers}} 個服務，結果都未知",
+        "skills": "Skill 呼叫",
+        "skillsHint": "用過 {{skills}} 種，其中 {{rare}} 種只用過一兩回",
+        "subagents": "子代理",
+        "subagentsHint": "派出去幹活的次數",
+        "resultUnknown": "沒有已知結果",
+        "note": "從 {{date}}起累計，只含 Claude Code 與 Codex。一條命令裡串了幾步時，成敗按整條算；結果未知的不算成功。"
+      },
+      "seals": {
+        "title": "點亮 {{lit}} 枚，Lv.{{level}} {{title}}",
+        "note": "{{xp}} XP 來自徽章：每枚銅 10、銀 25、金 50、炫彩 100。檔位是趣味門檻，不代表排名或能力。",
+        "bar": "門檻：{{targets}}",
+        "yours": "你：{{values}}"
+      },
+      "portrait": {
+        "tone": "語氣",
+        "neutral": "中性",
+        "roast": "銳評",
+        "headlineJoin": "{{first}}，{{second}}",
+        "detailJoin": "{{first}}{{second}}",
+        "levelHint": "只看使用習慣，不評能力，不做排名。",
+        "do": "宜",
+        "dont": "忌"
+      },
+      "tiers": {
+        "locked": "待點亮",
+        "bronze": "銅",
+        "silver": "銀",
+        "gold": "金",
+        "prismatic": "炫彩"
+      },
+      "titles": {
+        "trainee": "新手上路",
+        "apprentice": "初露鋒芒",
+        "artisan": "工匠",
+        "expert": "專家",
+        "master": "大師",
+        "grandmaster": "宗師",
+        "legend": "傳奇"
+      },
+      "badges": {
+        "token_whale": "Token 巨鯨",
+        "active_days": "全勤打卡",
+        "daily_streak": "連日不斷",
+        "week_regular": "每週常客",
+        "output_master": "輸出大戶",
+        "cache_master": "快取煉金",
+        "peak_day": "火力全開",
+        "model_sommelier": "模型品鑑師",
+        "model_taster": "模型嘗鮮",
+        "tool_hopper": "工具旅人",
+        "multi_tool_day": "三刀流",
+        "frugal_mix": "精算小錢包",
+        "weekend_warrior": "週末戰士",
+        "night_owl": "夜貓子",
+        "early_bird": "早起的鳥",
+        "terminal_ninja": "終端忍者",
+        "commit_crafter": "提交狂魔",
+        "test_runner": "測試跑者",
+        "steady_hand": "穩如老手",
+        "green_build": "一路綠燈",
+        "hive_mind": "影分身術",
+        "skill_collector": "技能圖鑑",
+        "mcp_conductor": "插頭指揮家"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} Token",
+          "commands": "{{value}} 條",
+          "calls": "{{value}} 次",
+          "kinds": "{{value}} 種",
+          "items": "{{value}} 個",
+          "times": "{{value}} 倍"
+        },
+        "totalTokens": "共 {{value}}",
+        "outputTokens": "模型輸出 {{value}}",
+        "peakDayTokens": "最多一天 {{value}}",
+        "activeDays": "活躍 {{value}}",
+        "longestStreak": "連續 {{value}}",
+        "activeWeeks": "有 {{value}}用過",
+        "cacheHitRate": "快取命中 {{value}}",
+        "regularModels": "常用 {{value}}模型",
+        "usedModels": "用過 {{value}}模型",
+        "regularTools": "常用 {{value}}開發工具",
+        "multiToolDays": "{{value}}同時用 3 個以上開發工具",
+        "lightModelShare": "輕量模型占 {{value}}",
+        "topModelShare": "最常用的模型占 {{value}}",
+        "weekendShare": "週末用量占 {{value}}",
+        "nightShare": "凌晨 0–5 點占 {{value}}",
+        "morningShare": "早上 5–9 點占 {{value}}",
+        "commands": "AI 跑了 {{value}}終端機命令",
+        "commandFailures": "失敗 {{value}}命令",
+        "commandSuccessRate": "終端機命令成功率 {{value}}",
+        "commits": "Git 提交 {{value}}",
+        "buildTests": "跑了 {{value}}建置與測試",
+        "buildTestPassRate": "建置與測試通過率 {{value}}",
+        "subagents": "派出子 Agent {{value}}",
+        "skills": "用過 {{value}} Skill",
+        "skillCalls": "呼叫 Skill {{value}}",
+        "rarelyUsedSkills": "{{value}}只用過一兩回",
+        "mcpServers": "用過 {{value}} MCP 服務",
+        "mcpCalls": "呼叫 MCP {{value}}",
+        "mcpSuccessRate": "MCP 成功率 {{value}}",
+        "peakToAverage": "巔峰日是日均的 {{value}}"
+      }
     }
   },
   "usageScript": {

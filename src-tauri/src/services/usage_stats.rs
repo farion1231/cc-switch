@@ -14,7 +14,7 @@ use chrono::{Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -113,6 +113,38 @@ pub struct DailyStats {
     pub total_output_tokens: u64,
     pub total_cache_creation_tokens: u64,
     pub total_cache_read_tokens: u64,
+}
+
+/// 某个小时（本机时区 0–23）的用量
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourUsage {
+    pub hour: u32,
+    /// 四项 Token 之和，与指标卡同口径
+    pub tokens: u64,
+    pub requests: u64,
+}
+
+/// 用量按一天中的小时分布
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageHourDistribution {
+    /// 查询范围内最早有小时数据的本地日期 `YYYY-MM-DD`；没有时为 `None`
+    pub from: Option<String>,
+    /// 固定 24 项，按小时升序
+    pub hours: Vec<HourUsage>,
+    /// 每天 0–5 点（不含 5 点）的用量，只列大于 0 的日子，按日期升序
+    pub nights: Vec<NightUsage>,
+}
+
+/// 某天深夜的用量
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NightUsage {
+    /// 本地日期 `YYYY-MM-DD`
+    pub date: String,
+    /// 四项 Token 之和
+    pub tokens: u64,
 }
 
 /// Provider 统计
@@ -2058,6 +2090,98 @@ impl Database {
             (a, b) => a.or(b),
         };
         Ok(first.map(|day| day.format("%Y-%m-%d").to_string()))
+    }
+
+    /// 用量按小时的分布：近期看明细，明细清理后看小时聚合，边界日规则同日聚合。
+    ///
+    /// 小时聚合从有这张表起才累计，更早的日聚合没有小时信息，所以总量可能少于
+    /// 同范围的汇总，`from` 说明实际从哪天开始。
+    pub fn get_usage_hour_distribution(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+    ) -> Result<UsageHourDistribution, AppError> {
+        let conn = lock_conn!(self.conn);
+
+        let mut detail = SqlWhere::default();
+        if let Some(start) = start_date {
+            detail.push("l.created_at >= ?", start);
+        }
+        if let Some(end) = end_date {
+            detail.push("l.created_at <= ?", end);
+        }
+        detail.push_condition(effective_usage_log_filter_for_range(
+            &conn, "l", start_date, end_date,
+        )?);
+        let (detail_where, mut query_params) = detail.into_where();
+
+        let bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let mut rollup = SqlWhere::default();
+        push_rollup_date_filters(&mut rollup, "h.date", &bounds);
+        let (rollup_where, rollup_params) = rollup.into_where();
+        query_params.extend(rollup_params);
+
+        let total_tokens = real_total_tokens_sql("l");
+        let sql = format!(
+            "SELECT
+                CAST(strftime('%H', l.created_at, 'unixepoch', 'localtime') AS INTEGER) as hour,
+                date(l.created_at, 'unixepoch', 'localtime') as date,
+                SUM({total_tokens}) as tokens,
+                COUNT(*) as requests
+             FROM proxy_request_logs l {detail_where}
+             GROUP BY 1, 2
+             UNION ALL
+             SELECT h.hour, h.date, SUM(h.total_tokens), SUM(h.request_count)
+             FROM usage_hourly_rollups h {rollup_where}
+             GROUP BY h.hour, h.date"
+        );
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            query_params.iter().map(|p| p.as_ref()).collect();
+
+        let mut hours: Vec<HourUsage> = (0..24)
+            .map(|hour| HourUsage {
+                hour,
+                tokens: 0,
+                requests: 0,
+            })
+            .collect();
+        let mut from: Option<String> = None;
+        // 同一天同一小时可能明细和聚合各有一行，这里累加
+        let mut nights: BTreeMap<String, u64> = BTreeMap::new();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(param_refs.as_slice(), |row| {
+            Ok((
+                row.get::<_, usize>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (hour, date, tokens, requests) = row?;
+            if let Some(slot) = hours.get_mut(hour) {
+                slot.tokens += tokens as u64;
+                slot.requests += requests as u64;
+            }
+            if hour < 5 && tokens > 0 {
+                *nights.entry(date.clone()).or_default() += tokens as u64;
+            }
+            from = Some(match from {
+                Some(current) => current.min(date),
+                None => date,
+            });
+        }
+
+        let nights = nights
+            .into_iter()
+            .map(|(date, tokens)| NightUsage { date, tokens })
+            .collect();
+
+        Ok(UsageHourDistribution {
+            from,
+            hours,
+            nights,
+        })
     }
 
     /// 获取 Provider 统计

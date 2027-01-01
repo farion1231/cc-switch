@@ -522,6 +522,62 @@ describe("App integration with MSW", () => {
     });
   });
 
+  it.each(["delete", "remove"])(
+    "cancels %s after tray navigation to the same ID in a different app",
+    async (action) => {
+      localStorage.setItem("cc-switch-last-app", "opencode");
+      for (const app of ["opencode", "openclaw"] as const) {
+        setProviders(app, {
+          shared: {
+            id: "shared",
+            name: "Provider-" + app,
+            settingsConfig: {},
+            category: "custom",
+            sortIndex: 0,
+            createdAt: 1,
+          },
+        });
+        setCurrentProviderId(app, "");
+      }
+
+      let next: { app: string } | null = null;
+      server.use(
+        http.post("http://tauri.local/take_tray_navigation", () =>
+          HttpResponse.json(next),
+        ),
+      );
+      const { default: App } = await import("@/App");
+      renderApp(App);
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "Provider-opencode",
+        ),
+      );
+      fireEvent.click(screen.getByText(action));
+      expect(await screen.findByText("confirm-delete")).toBeInTheDocument();
+      next = { app: "openclaw" };
+      act(() => emitTauriEvent("tray-navigate", {}));
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "Provider-openclaw",
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
+      next = { app: "opencode" };
+      act(() => emitTauriEvent("tray-navigate", {}));
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list")).toHaveTextContent(
+          "Provider-opencode",
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
+    },
+  );
+
   it("resets provider view scroll when switching apps", async () => {
     const { default: App } = await import("@/App");
     const { container } = renderApp(App);

@@ -6,6 +6,7 @@ mod codex_items;
 pub mod copilot;
 pub mod gemini;
 pub mod grokbuild;
+pub mod grokbuild_host;
 pub mod hermes;
 pub mod omp;
 pub mod openclaw;

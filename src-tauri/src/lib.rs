@@ -1352,6 +1352,8 @@ pub fn run() {
                             Ok(_) => {}
                             Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
+                        // 上次复制 Skill 时中途退出留下的暂存目录
+                        crate::services::SkillService::remove_orphaned_copy_staging();
                     });
                 }
                 // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
@@ -1785,11 +1787,13 @@ pub fn run() {
             commands::get_usage_summary_by_app,
             commands::get_usage_trends,
             commands::get_usage_first_date,
+            commands::get_usage_hour_distribution,
             commands::get_provider_stats,
             commands::get_model_stats,
             commands::get_request_logs,
             commands::get_request_detail,
             commands::export_usage_data,
+            commands::save_usage_poster,
             commands::get_model_pricing,
             commands::update_model_pricing,
             commands::delete_model_pricing,
@@ -1804,6 +1808,7 @@ pub fn run() {
             commands::set_grok_desktop_usage_enabled,
             commands::rebuild_codex_usage,
             commands::get_session_usage_last_sync,
+            commands::get_agent_activity_summary,
             commands::fetch_exchange_rates,
             // Stream health check
             commands::stream_check_provider,

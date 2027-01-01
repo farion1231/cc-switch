@@ -5,6 +5,40 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.67] - 2026-12-31
+
+An annual report looks back on a year of coding with AI and can be saved as a poster. Third-party providers can have their own proxy. Qoder cache tokens are no longer counted twice, Codex requests are priced as the model that ran them, and failed Skill imports and backups no longer lose or leave behind files.
+
+**Stats**: 25 commits | 169 files changed | +19239 insertions | -660 deletions
+
+### Added
+
+- **Annual Report** (#11190, fixes #10676, reported by @Philoovoo, with an earlier implementation by @syxscott in #10997; 1982a0cac, 240836fff to 77a1ac8f0): Opened from the About page ("Wrapped") and the update summary. Shows totals, a calendar, hours, tools and models, agent activity, badges and a portrait in a neutral or roast tone, plus a poster in light and dark. Hourly usage and counts of commands, commits, builds and tests, MCP calls, Skills and subagents are kept in four new tables that stay on the device; only categories and counts are stored. Agent activity covers Claude Code and Codex, from the session logs still on disk.
+- **Proxy per Provider** (#9348, #11197, refs #9673, reported by @xiuluoshendaren; ccd2bb8d6, dacb5fe46): Third-party providers have a "Proxy URL" (http, https, socks5, socks5h) with optional credentials and a test button. It applies to requests sent by CC Switch: forwarding in routing and aggregation, speed tests, model fetching, and usage and balance queries. In direct mode the client connects on its own and does not use it. The global outbound proxy takes precedence, and the system proxy is the fallback. Official cards ignore the field.
+- **MCP Servers From a Pasted URL** (refs #11207, reported by @viorelbrisc; a269bb59f): Pasting or dropping a single http(s) address into "Paste a config" fills in an HTTP server draft with an empty name. Nothing is contacted or saved until the server is added. Not tested by hand in the packaged app.
+
+### Changed
+
+- **Tools Installed With mise** (refs #11194, reported by @maoxiao0314; 0368d77ac): Everything under `mise/installs` except Node's own directory belongs to mise: no in-app update, and uninstall points to mise. Packages installed with the npm of a Node that mise manages still update in place. Not tested against a real mise installation.
+
+### Fixed
+
+- **Qoder Cache Tokens Counted Twice** (refs #11187, reported by @lianzhichao; 5b3063403): Qoder includes cache reads and writes in `input_tokens` for every protocol, so they are now subtracted for Anthropic-protocol providers too. Transcripts are scanned once more after the update. Daily totals whose details were pruned, and records whose transcripts are gone, stay as they are.
+- **Codex Usage Under the Wrong Model** (refs #11188, reported by @aff1cdsd1124; bd0150877): The model in each `token_usage_record` is used instead of the current thread model, which had already changed when the model was switched during a running request such as `/compact`. Imported rows are not rewritten.
+- **Prices With More Than Four Decimals** (#11182, fixes #11181, reported by @qiushi-dev; f90fbe5b3): Prices imported from models.dev and similar sources can be edited and saved. OpenClaw model prices had the same limit at three decimals.
+- **Blank Models in Claude Code Usage** (refs #7160, reported by @Jack11111eee; b58297ca5): An empty model in a session log is stored as `unknown`, which also lets the request be matched with its routing record. Rows already imported are not changed.
+- **Failed Skill Imports and Backups** (ad3b6b565): Imports are copied to a staging directory first. A Skill that fails leaves nothing behind, the rest of the batch is imported, and the error names the Skill and the file. An update stops when its backup fails instead of replacing the directory.
+- **Leftovers of Interrupted Skill Copies** (refs #11202, reported by @yhpop; 915453ce3): Staging directories older than 24 hours are removed from the Skills directories of enabled apps at startup. Not tested by hand on Windows.
+- **Claude Code Auto Mode With OpenCode Go** (#11196, fixes #11193, reported by @SinCircle; 22cb10b7f): Thinking is turned off for the first-stage safety check, which has a small output budget, when the request sets no thinking option. Other requests are unchanged. Not tested in a long real session.
+- **ChatGPT Workspace Names in the Tray** (refs #11023, reported by @yaoyinbear; 091659c89): The card name and email are shortened before the workspace name, which is also added to the app row and the native menu title when another card has the same name.
+- **Pi Prompt Templates With Block Scalars** (#11204; e2354e05e): Descriptions using `|-`, `>-` and similar modifiers are read correctly and survive an edit.
+
+### Upgrade Notes
+
+- The first count of agent activity reads all Claude Code and Codex session logs on the device and can take a while. The report's "Craft" screen appears once it is done.
+- A global outbound proxy overrides the proxies of individual providers. Clear it to use different proxies per provider.
+- The database schema version is unchanged. Four tables are added for the annual report and are not included in cloud sync.
+
 ## [4.0.66] - 2026-12-30
 
 Sessions can be resumed in a terminal on Windows, and the privacy filter accepts custom keyword and regex rules. Prices can be added directly from an unpriced request, and the interface is available in Brazilian Portuguese. Routing reports upstream errors sent in the middle of a stream to Claude Code, a damaged database can be restored from a backup at startup, and pruned OpenCode usage is no longer counted again.

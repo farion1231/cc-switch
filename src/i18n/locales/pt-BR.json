@@ -1682,6 +1682,7 @@
     "codebuddyDeleteHint": "Gerencie esta sessão no WorkBuddy Code: trabalhos em segundo plano, colegas e histórico de arquivos se referem à transcrição dela",
     "zcodeDeleteHint": "Exclua esta sessão no ZCode para que seus registros de histórico e uso permaneçam consistentes",
     "openclawDeleteHint": "Exclua esta sessão no OpenClaw para que seu banco de dados e arquivos permaneçam consistentes",
+    "grokBuildHostDeleteHint": "Exclua esta sessão no Grok Build para que seu banco de dados e registros de subagentes permaneçam consistentes",
     "groupMeta": "{{count}} sessões · {{time}}",
     "bucketToday": "Hoje",
     "bucketYesterday": "Ontem",
@@ -2910,6 +2911,401 @@
       "exporting": "Exportando…",
       "success": "{{count}} registros de solicitações exportados para {{path}}",
       "failed": "Falha na exportação: {{error}}"
+    },
+    "annualReport": {
+      "entryButton": "Retrospectiva",
+      "entryTip": "Abrir sua retrospectiva anual",
+      "cover": {
+        "title": "{{year}}: seu ano programando com IA",
+        "source": "Só dados locais, nada é enviado",
+        "moreTools": "{{names}} e mais ({{count}} ferramentas)"
+      },
+      "persona": {
+        "advice": {
+          "minimalTestCommand": "Anotar no AGENTS.md o menor comando de teste que funciona",
+          "lightModelForSmallTasks": "Mandar perguntas de uma linha a um modelo leve",
+          "nightIdeasToTodo": "Anotar as ideias da madrugada e delegar de dia",
+          "reuseSession": "Terminar cada tarefa na mesma sessão",
+          "commitSmallSteps": "Fazer commit a cada pequeno passo",
+          "splitToSubagents": "Dividir trabalho independente entre subagentes",
+          "retryWithoutReading": "Repetir o comando sem ler o erro",
+          "hoardSkills": "Acumular Skills usadas uma ou duas vezes",
+          "keepFlakyMcp": "Deixar um servidor MCP instável sem conserto",
+          "cramIntoOneDay": "Espremer uma semana de trabalho num dia",
+          "fillWeekends": "Lotar os fins de semana",
+          "oneModelForAll": "Usar o mesmo modelo para tudo"
+        },
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "O cache faz o trabalho pesado",
+              "detail": "{{value}} da entrada veio do cache; o contexto repetido custou bem menos."
+            },
+            "roast": {
+              "headline": "{{value}} direto do cache",
+              "detail": "O mesmo contexto foi lido tantas vezes que o cache já sabe de cor."
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}} sem parar",
+              "detail": "A maior sequência foi de {{value}}. Já virou parte do dia."
+            },
+            "roast": {
+              "headline": "{{value}} sem quadrado vazio",
+              "detail": "Uma sequência de {{value}}. A CLT não cobre os agentes e, pelo visto, nem você."
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "Comandos bem estáveis",
+              "detail": "{{value}} dos comandos de terminal rodados pela IA deram certo. Ela raramente trava em erros."
+            },
+            "roast": {
+              "headline": "{{value}} de êxito nos comandos",
+              "detail": "As poucas falhas existem para as mensagens de erro não se sentirem sozinhas."
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "Um modelo para cada tarefa",
+              "detail": "Modelos com mais de 10 milhões de tokens: {{value}}. Cada tarefa vai para o modelo certo."
+            },
+            "roast": {
+              "headline": "{{value}} modelos em rodízio",
+              "detail": "Cada um passou de 10 milhões de tokens. Indecisão também é um jeito de trabalhar."
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "À vontade em várias ferramentas",
+              "detail": "Ferramentas de código com pelo menos 20 requisições: {{value}}. Vale a que encaixa melhor."
+            },
+            "roast": {
+              "headline": "{{value}} ferramentas em turnos",
+              "detail": "Lembrar o que roda em cada janela já é um trabalho à parte."
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "As madrugadas rendem",
+              "detail": "{{value}} dos tokens foram usados entre 0h e 5h, quando o silêncio ajuda a focar."
+            },
+            "roast": {
+              "headline": "Turno da noite: {{value}}",
+              "detail": "{{value}} dos tokens queimados entre 0h e 5h. Dormir é para quem não tem prazo, né?"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "O dia começa cedo",
+              "detail": "{{value}} dos tokens foram usados entre 5h e 9h. Uma rodada fica pronta antes de os outros entrarem."
+            },
+            "roast": {
+              "headline": "Turno da manhã: {{value}}",
+              "detail": "{{value}} dos tokens entre 5h e 9h. Acordou cedo ou nem chegou a dormir?"
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "Fins de semana também contam",
+              "detail": "{{value}} dos tokens foram usados aos sábados e domingos. Os fins de semana também foram cheios."
+            },
+            "roast": {
+              "headline": "Plantão de fim de semana: {{value}}",
+              "detail": "{{value}} dos tokens aos sábados e domingos. O que é fim de semana, e ele roda testes?"
+            }
+          },
+          "tokenScale": {
+            "neutral": {
+              "headline": "{{value}} em um ano",
+              "detail": "Foram {{value}} no ano. É uso intenso."
+            },
+            "roast": {
+              "headline": "{{value}}, tudo queimado",
+              "detail": "{{value}} queimados em um ano. A festa de fim de ano de algum fornecedor de modelos saiu do seu bolso."
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "{{value}} em uso",
+              "detail": "Foram {{value}} de uso no ano. Já é ferramenta de todo dia."
+            },
+            "roast": {
+              "headline": "{{value}} batendo ponto",
+              "detail": "{{value}} de presença. Nenhuma matrícula de academia rende tanto."
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "O terminal fica com a IA",
+              "detail": "A IA rodou {{value}} comandos de terminal para você. Digitar ficou quase todo com ela, não é?"
+            },
+            "roast": {
+              "headline": "{{value}} comandos, nenhum digitado",
+              "detail": "A IA rodou {{value}} comandos de terminal. Sua tecla Enter já está quase desempregada, não é?"
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "Commits frequentes",
+              "detail": "{{value}} commits no Git. Cada passo ficou registrado, não é?"
+            },
+            "roast": {
+              "headline": "{{value}} commits",
+              "detail": "{{value}} commits no Git. Quantos dizem só \"fix\"?"
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "Sabe delegar",
+              "detail": "Subagentes foram acionados {{value}} vezes. O que podia rodar em paralelo rodou, não é?"
+            },
+            "roast": {
+              "headline": "{{value}} acionamentos de subagentes",
+              "detail": "{{value}} acionamentos de subagentes. Então você virou o gestor que não programa mais?"
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "{{value}} de uso no ano",
+              "detail": "Total com uso registrado: {{value}}. Cada dia conta."
+            },
+            "roast": {
+              "headline": "{{value}} de presença no ano",
+              "detail": "Ainda sem hábitos formados, não há do que zombar."
+            }
+          }
+        }
+      },
+      "poster": {
+        "title": "Pôster de {{year}} para compartilhar",
+        "themeLabel": "Cores do pôster",
+        "saveButton": "Salvar PNG",
+        "copyButton": "Copiar imagem",
+        "saveSuccess": "Pôster salvo em {{path}}",
+        "saveFailed": "Falha ao salvar pôster: {{error}}",
+        "copySuccess": "Imagem do pôster copiada",
+        "copyFailed": "Falha ao copiar pôster: {{error}}",
+        "copyUnsupported": "Cópia de imagem não suportada neste ambiente",
+        "themeLight": "Claro",
+        "themeDark": "Escuro",
+        "back": "Voltar ao relatório",
+        "previewAlt": "Pôster de {{year}}: {{tokens}} tokens, {{days}} de atividade, {{hitRate}} de acertos de cache, Lv.{{level}} {{levelTitle}}.",
+        "previewBadges": "Emblemas: {{badges}}.",
+        "previewFailed": "Não foi possível criar o pôster: {{error}}",
+        "posterTitle": "Meu ano programando com IA",
+        "tokens": "Tokens",
+        "activeDays": "De atividade",
+        "cacheHit": "Acertos de cache",
+        "footerSource": "Feito com o CC Switch"
+      },
+      "shell": {
+        "title": "Retrospectiva {{year}}",
+        "chapters": "Capítulos",
+        "close": "Fechar retrospectiva",
+        "pickYear": "Escolher ano, atual {{year}}",
+        "start": "Começar",
+        "next": "Próximo: {{name}}",
+        "previous": "Anterior: {{name}}",
+        "makePoster": "Criar pôster",
+        "poster": "Pôster",
+        "loading": "Somando o uso do ano…",
+        "emptyTitle": "Nenhum uso registrado em {{year}}",
+        "emptyDescription": "Quando o CC Switch registrar sessões ou requisições roteadas, sua retrospectiva aparecerá aqui.",
+        "errorTitle": "Não foi possível carregar a retrospectiva",
+        "errorUnknown": "Nenhum motivo foi informado",
+        "retry": "Tentar novamente",
+        "screens": {
+          "cover": "Capa",
+          "volume": "Total",
+          "calendar": "Calendário",
+          "clock": "Horários",
+          "lineup": "Elenco",
+          "craft": "Ofício",
+          "seals": "Medalhas",
+          "portrait": "Retrato"
+        }
+      },
+      "volume": {
+        "title": "Tokens que passaram neste ano",
+        "headline": "De cada 100 tokens, {{cached}} foram relidos do cache e {{output}} foram escritos do zero.",
+        "headlineUnderOne": "De cada 100 tokens, {{cached}} foram relidos do cache e menos de 1 foi escrito do zero.",
+        "requests": "Requisições",
+        "requestsValue": "{{value}}",
+        "output": "Saída",
+        "outputValue": "{{value}}, {{perDay}} por dia",
+        "cost": "Custo estimado",
+        "compositionLabel": "Composição dos tokens: {{parts}}",
+        "parts": {
+          "cacheRead": "Cache lido",
+          "cacheWrite": "Cache gravado",
+          "input": "Entrada",
+          "output": "Saída"
+        },
+        "note": "O total inclui leitura e gravação de cache. O custo é estimado pelos preços dos modelos, não é uma fatura."
+      },
+      "calendar": {
+        "title": "Dias ativos: {{active}} de {{elapsed}}",
+        "daysUnit": "dias",
+        "longestStreak": "Maior sequência",
+        "streakRange": "{{start}} – {{end}}",
+        "peakLabel": "Dia de pico (contornado)",
+        "spent": "{{tokens}} tokens usados",
+        "busiestMonth": "Mês mais intenso",
+        "yearLabel": "Uso diário em {{year}}: uma linha por mês, um ponto por dia, pontos maiores são mais uso. Dias ativos: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} tokens",
+        "dayNight": "Na madrugada, 0h–5h: {{tokens}}",
+        "dayEmpty": "{{date}} · sem registro",
+        "daytime": "Durante o dia",
+        "wholeDay": "Uso do dia",
+        "night": "Parte da madrugada, 0h–5h",
+        "noRecord": "Sem registro",
+        "sizeHint": "Ponto maior, mais uso",
+        "note": "Contado no fuso local.",
+        "noteNight": "Contado no fuso local. A madrugada conta desde {{date}}; antes disso, só há o total do dia."
+      },
+      "lineup": {
+        "title": "Principal: {{tool}}; modelo mais usado: {{model}}",
+        "titleToolOnly": "Principal: {{tool}}",
+        "titleGeneric": "Ferramentas e modelos usados",
+        "tools": "Ferramentas",
+        "models": "Modelos",
+        "otherTools": "Outras ({{count}})",
+        "lightNone": "Nenhum modelo leve: até perguntas de uma linha foram para um maior.",
+        "lightLow": "Modelos leves: só {{share}}. Até perguntas de uma linha iam para um maior.",
+        "lightHigh": "Modelos leves: {{share}}. Nem toda pergunta pequena foi para um maior.",
+        "note": "Parcelas do total de tokens, incluindo cache.",
+        "toolsLabel": "Participação por ferramenta: {{parts}}"
+      },
+      "clock": {
+        "title": "Horário mais intenso: {{time}}, {{share}} do dia",
+        "chartLabel": "Tokens por hora do dia. O pico é às {{hour}}h, e das 0h às 5h ficam {{share}}",
+        "night": "Madrugada, 0h–5h",
+        "nightHint": "dos tokens foram usados nessas cinco horas",
+        "weekend": "Fins de semana, ano todo",
+        "weekendHint": "dos tokens foram usados aos sábados e domingos",
+        "weekday": "Dia mais intenso, ano todo",
+        "weekdayHint": "{{share}} dos tokens do ano",
+        "note": "Dados por hora desde {{date}}, no fuso local; fim de semana e dia da semana cobrem o ano todo. Altura da barra: parcela de tokens da hora.",
+        "rest": "Demais horas"
+      },
+      "craft": {
+        "title": "Seus agentes executaram {{commands}} comandos",
+        "matrixLabel": "De cada 100 comandos com resultado conhecido, cerca de {{succeeded}} deram certo e {{failed}} falharam",
+        "succeeded": "De 100 com resultado: {{succeeded}} com êxito",
+        "failed": "{{failed}} falhas",
+        "commits": "Commits git",
+        "commitsHint": "Só os git commit com êxito",
+        "buildTests": "Builds e testes",
+        "buildTestsHint": "{{rate}} passaram, incluindo falhas de testes escritos antes",
+        "mcp": "Chamadas MCP",
+        "mcpHint": "Servidores: {{servers}}. {{rate}} dos resultados conhecidos com êxito",
+        "mcpHintUnknown": "Servidores: {{servers}}. Resultados desconhecidos",
+        "skills": "Chamadas de Skill",
+        "skillsHint": "Usadas: {{skills}}. Só uma ou duas vezes: {{rare}}",
+        "subagents": "Subagentes",
+        "subagentsHint": "Vezes em que receberam trabalho",
+        "resultUnknown": "Sem resultados conhecidos",
+        "note": "Desde {{date}}, só Claude Code e Codex. Comandos encadeados contam como êxito ou falha no conjunto; resultado desconhecido não conta como êxito."
+      },
+      "seals": {
+        "title": "{{lit}} emblemas, Lv.{{level}} {{title}}",
+        "note": "{{xp}} XP dos emblemas: bronze 10, prata 25, ouro 50, prisma 100. Os níveis são só diversão, não medem posição nem habilidade.",
+        "bar": "Meta: {{targets}}",
+        "yours": "Você: {{values}}"
+      },
+      "portrait": {
+        "tone": "Tom",
+        "neutral": "Neutro",
+        "roast": "Ácido",
+        "headlineJoin": "{{first}}. {{second}}.",
+        "detailJoin": "{{first}} {{second}}",
+        "levelHint": "Considera hábitos, não habilidade.",
+        "do": "Sim",
+        "dont": "Não"
+      },
+      "tiers": {
+        "locked": "A obter",
+        "bronze": "Bronze",
+        "silver": "Prata",
+        "gold": "Ouro",
+        "prismatic": "Prisma"
+      },
+      "titles": {
+        "trainee": "Iniciante",
+        "apprentice": "Em ascensão",
+        "artisan": "Artesão",
+        "expert": "Especialista",
+        "master": "Mestre",
+        "grandmaster": "Grão-mestre",
+        "legend": "Lenda"
+      },
+      "badges": {
+        "token_whale": "Baleia de Tokens",
+        "active_days": "Presença",
+        "daily_streak": "Sem Pausa",
+        "week_regular": "Toda Semana",
+        "output_master": "Bom de Texto",
+        "cache_master": "Alquimia de Cache",
+        "peak_day": "A Todo Vapor",
+        "model_sommelier": "Sommelier",
+        "model_taster": "Degustador",
+        "tool_hopper": "Troca-troca",
+        "multi_tool_day": "Três Frentes",
+        "frugal_mix": "Econômico",
+        "weekend_warrior": "Fim de Semana",
+        "night_owl": "Coruja",
+        "early_bird": "Madrugador",
+        "terminal_ninja": "Ninja do Terminal",
+        "commit_crafter": "Rei do Commit",
+        "test_runner": "Corre-testes",
+        "steady_hand": "Mão Firme",
+        "green_build": "Sinal Verde",
+        "hive_mind": "Clones",
+        "skill_collector": "Coleção Skill",
+        "mcp_conductor": "Maestro MCP"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} tokens",
+          "commands": "{{value}}",
+          "calls": "{{value}}",
+          "kinds": "{{value}}",
+          "items": "{{value}}",
+          "times": "{{value}}×"
+        },
+        "totalTokens": "{{value}}",
+        "outputTokens": "Saída do modelo: {{value}}",
+        "peakDayTokens": "{{value}} no dia mais intenso",
+        "activeDays": "Ativo: {{value}}",
+        "longestStreak": "Sequência: {{value}}",
+        "activeWeeks": "Usado em {{value}}",
+        "cacheHitRate": "Acertos de cache {{value}}",
+        "regularModels": "Modelos frequentes: {{value}}",
+        "usedModels": "Modelos: {{value}}",
+        "regularTools": "Ferramentas de código frequentes: {{value}}",
+        "multiToolDays": "{{value}} com 3+ ferramentas de código",
+        "lightModelShare": "Modelos leves {{value}}",
+        "topModelShare": "Modelo principal {{value}}",
+        "weekendShare": "Fins de semana: {{value}} do uso",
+        "nightShare": "Madrugada, 0h–5h: {{value}}",
+        "morningShare": "Manhã cedo, 5h–9h: {{value}}",
+        "commands": "Comandos de terminal pela IA: {{value}}",
+        "commandFailures": "Comandos com falha: {{value}}",
+        "commandSuccessRate": "Êxito dos comandos de terminal {{value}}",
+        "commits": "Commits no Git: {{value}}",
+        "buildTests": "Execuções de build e teste: {{value}}",
+        "buildTestPassRate": "Builds e testes aprovados {{value}}",
+        "subagents": "Subagentes acionados: {{value}}",
+        "skills": "Skills: {{value}}",
+        "skillCalls": "Chamadas de Skill: {{value}}",
+        "rarelyUsedSkills": "Usadas uma ou duas vezes: {{value}}",
+        "mcpServers": "Servidores MCP usados: {{value}}",
+        "mcpCalls": "Chamadas MCP: {{value}}",
+        "mcpSuccessRate": "Êxito do MCP {{value}}",
+        "peakToAverage": "Dia de pico vs. média: {{value}}"
+      }
     }
   },
   "usageScript": {

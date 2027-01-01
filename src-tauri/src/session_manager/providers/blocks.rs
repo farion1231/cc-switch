@@ -33,6 +33,8 @@ pub enum ToolSource {
     OpenCode,
     /// Pi 与 OpenClaw（同构）
     Pi,
+    /// Grok Build 2.x（agent-host）的固定工具表
+    GrokHost,
     /// Hermes / Grok Build 等：按名称关键字推断
     Generic,
 }
@@ -144,6 +146,19 @@ pub fn normalize_tool(
             "edit" => Edit,
             "write" => Write,
             "fetch" => Web,
+            _ => Other,
+        },
+        ToolSource::GrokHost => match raw_name {
+            "Shell" | "Bash" => Shell,
+            "Read" => Read,
+            "Grep" | "Glob" | "SemanticSearch" | "LS" => Search,
+            "StrReplace" | "ApplyPatch" | "MultiStrReplace" | "EditNotebook" | "Delete" => Edit,
+            "Write" => Write,
+            "WebSearch" | "WebFetch" | "XSearch" => Web,
+            "AskQuestion" | "AskUserQuestion" => Ask,
+            "TodoWrite" => Todo,
+            "Task" => Agent,
+            // Execute / CreatePlan / SwitchMode / Await 等：保持原名 + 参数预览
             _ => Other,
         },
         ToolSource::Generic => generic_kind(raw_name),
@@ -888,6 +903,44 @@ mod tests {
         assert_eq!(kind(ToolSource::Generic, "patch"), Edit);
         assert_eq!(kind(ToolSource::Generic, "write_file"), Write);
         assert_eq!(kind(ToolSource::Generic, "vision_analyze"), Other);
+    }
+
+    #[test]
+    fn normalize_tool_grok_host() {
+        use ToolKind::*;
+        for (name, expected) in [
+            ("Shell", Shell),
+            ("Bash", Shell),
+            ("Read", Read),
+            ("Grep", Search),
+            ("Glob", Search),
+            ("SemanticSearch", Search),
+            ("LS", Search),
+            ("StrReplace", Edit),
+            ("ApplyPatch", Edit),
+            ("MultiStrReplace", Edit),
+            ("EditNotebook", Edit),
+            ("Delete", Edit),
+            ("Write", Write),
+            ("WebSearch", Web),
+            ("WebFetch", Web),
+            ("XSearch", Web),
+            ("AskQuestion", Ask),
+            ("AskUserQuestion", Ask),
+            ("TodoWrite", Todo),
+            ("Task", Agent),
+            ("Execute", Other),
+            ("CreatePlan", Other),
+            ("SwitchMode", Other),
+            ("Await", Other),
+            ("mcp__github__search_issues", Mcp),
+        ] {
+            assert_eq!(kind(ToolSource::GrokHost, name), expected, "{name}");
+        }
+        assert_eq!(
+            normalize_tool(ToolSource::GrokHost, "mcp__ctx__lookup", None),
+            NormalizedTool::mcp("ctx")
+        );
     }
 
     #[test]

@@ -51,10 +51,13 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
     for root in session_roots() {
         collect_summary_files_with_status(&root, &mut summaries, status);
     }
-    summaries
+    let mut sessions: Vec<SessionMeta> = summaries
         .into_iter()
         .filter_map(|path| parse_summary_with_status(&path, status))
-        .collect()
+        .collect();
+    // Grok Build 2.x（agent-host SQLite）与 1.x 目录并存，合并到同一个 grokbuild 来源
+    sessions.extend(super::grokbuild_host::scan_sessions_with_status(status));
+    sessions
 }
 
 /// `chat_history.jsonl`：`type ∈ {system, user, assistant, tool}`。
@@ -341,6 +344,58 @@ mod tests {
 
         assert!(error.contains("outside the session root"));
         assert!(outside_dir.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn scan_merges_legacy_and_host_sessions() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _home = crate::test_support::TestHome::new();
+        let config = crate::grok_config::get_grok_config_dir();
+        // 1.x：sessions/<enc-cwd>/<id>/{summary.json, chat_history.jsonl}
+        let legacy_id = "019f6af2-18b0-7673-958e-d25be650e172";
+        let legacy_dir = config.join("sessions").join("encoded-cwd").join(legacy_id);
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        std::fs::write(
+            legacy_dir.join("summary.json"),
+            format!(
+                r#"{{"info":{{"id":"{legacy_id}","cwd":"/work"}},"generated_title":"Legacy"}}"#
+            ),
+        )
+        .unwrap();
+        // 2.x：agent-host/sessions/<id>/
+        let host_db = super::super::grokbuild_host::test_support::write_host_session(
+            &config.join("agent-host"),
+            "host-1",
+            &super::super::grokbuild_host::test_support::meta(
+                "host-1",
+                Some("Host"),
+                "/work",
+                1_790_000_000_000,
+                None,
+                false,
+            ),
+            &[serde_json::json!({ "role": "user", "content": "<user_query>hi</user_query>" })],
+        );
+
+        let mut status = ScanStatus::default();
+        let sessions = scan_sessions_with_status(&mut status);
+        let find = |id: &str| sessions.iter().find(|session| session.session_id == id);
+        let legacy = find(legacy_id).expect("legacy session");
+        assert_eq!(legacy.title.as_deref(), Some("Legacy"));
+        assert!(!legacy
+            .source_path
+            .as_deref()
+            .unwrap()
+            .starts_with("grokbuild-sqlite:"));
+        let host = find("host-1").expect("host session");
+        assert_eq!(host.title.as_deref(), Some("Host"));
+        assert_eq!(
+            host.source_path.as_deref(),
+            Some(super::super::grokbuild_host::host_source(&host_db, "host-1").as_str())
+        );
     }
 
     #[test]

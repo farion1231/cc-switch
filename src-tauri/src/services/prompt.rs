@@ -100,32 +100,7 @@ impl PromptService {
             return upsert_pi_prompt(state, id, prompt);
         }
 
-        if matches!(app, AppType::Mcode | AppType::StepCode) {
-            return upsert_atomic_prompt(state, &app, id, prompt, &prompt_file_path(&app)?);
-        }
-
-        validate_prompt_content(&app, &prompt.content)?;
-        let prompts = state.db.get_prompts(&app)?;
-        // 只有停用最后一条启用中的提示词时才清空文件；新建、导入或重存
-        // 停用条目时，文件可能是用户自己写的，必须原样保留
-        let clear_live = !prompt.enabled
-            && prompts.get(id).is_some_and(|previous| previous.enabled)
-            && !prompts
-                .iter()
-                .any(|(key, prompt)| key != id && prompt.enabled);
-        state.db.save_prompt(&app, &prompt)?;
-
-        if prompt.enabled {
-            let target_path = prompt_file_path(&app)?;
-            write_text_file(&target_path, &prompt.content)?;
-        } else if clear_live {
-            let target_path = prompt_file_path(&app)?;
-            if target_path.exists() {
-                write_text_file(&target_path, "")?;
-            }
-        }
-
-        Ok(())
+        upsert_atomic_prompt(state, &app, id, prompt, &prompt_file_path(&app)?)
     }
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
@@ -151,81 +126,7 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return enable_pi_prompt(state, id);
         }
-        if matches!(app, AppType::Mcode | AppType::StepCode) {
-            return enable_atomic_prompt(state, &app, id, &prompt_file_path(&app)?);
-        }
-
-        // 回填当前 live 文件内容到已启用的提示词，或创建备份
-        let target_path = prompt_file_path(&app)?;
-        if target_path.exists() {
-            if let Ok(live_content) = std::fs::read_to_string(&target_path) {
-                if !live_content.trim().is_empty() {
-                    let mut prompts = state.db.get_prompts(&app)?;
-
-                    // 尝试回填到当前已启用的提示词
-                    if let Some((enabled_id, enabled_prompt)) = prompts
-                        .iter_mut()
-                        .find(|(_, p)| p.enabled)
-                        .map(|(id, p)| (id.clone(), p))
-                    {
-                        let timestamp = get_unix_timestamp()?;
-                        enabled_prompt.content = live_content.clone();
-                        enabled_prompt.updated_at = Some(timestamp);
-                        log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
-                        state.db.save_prompt(&app, enabled_prompt)?;
-                    } else {
-                        // 没有已启用的提示词，则创建一次备份（避免重复备份）
-                        let content_exists = prompts
-                            .values()
-                            .any(|p| p.content.trim() == live_content.trim());
-                        if !content_exists {
-                            let timestamp = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs() as i64;
-                            let backup_id = format!("backup-{timestamp}");
-                            let backup_prompt = Prompt {
-                                id: backup_id.clone(),
-                                name: format!(
-                                    "原始提示词 {}",
-                                    chrono::Local::now().format("%Y-%m-%d %H:%M")
-                                ),
-                                content: live_content,
-                                description: Some("自动备份的原始提示词".to_string()),
-                                enabled: false,
-                                created_at: Some(timestamp),
-                                updated_at: Some(timestamp),
-                            };
-                            log::info!("回填 live 提示词内容，创建备份: {backup_id}");
-                            state.db.save_prompt(&app, &backup_prompt)?;
-                        }
-                    }
-                }
-            }
-        }
-
-        // 启用目标提示词并写入文件
-        let mut prompts = state.db.get_prompts(&app)?;
-
-        for prompt in prompts.values_mut() {
-            prompt.enabled = false;
-        }
-
-        if let Some(prompt) = prompts.get_mut(id) {
-            validate_prompt_content(&app, &prompt.content)?;
-            prompt.enabled = true;
-            write_text_file(&target_path, &prompt.content)?; // 原子写入
-            state.db.save_prompt(&app, prompt)?;
-        } else {
-            return Err(AppError::InvalidInput(format!("提示词 {id} 不存在")));
-        }
-
-        // Save all prompts to disable others
-        for (_, prompt) in prompts.iter() {
-            state.db.save_prompt(&app, prompt)?;
-        }
-
-        Ok(())
+        enable_atomic_prompt(state, &app, id, &prompt_file_path(&app)?)
     }
 
     pub fn import_from_file(state: &AppState, app: AppType) -> Result<String, AppError> {
@@ -494,6 +395,7 @@ impl PromptService {
     }
 }
 
+static PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static STEPCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -501,7 +403,8 @@ fn prompt_write_lock(app: &AppType) -> Option<&'static std::sync::Mutex<()>> {
     match app {
         AppType::Mcode => Some(&MCODE_PROMPT_LOCK),
         AppType::StepCode => Some(&STEPCODE_PROMPT_LOCK),
-        _ => None,
+        AppType::Pi => None,
+        _ => Some(&PROMPT_LOCK),
     }
 }
 
@@ -1409,4 +1312,35 @@ mod pi_prompt_tests {
 
         crate::settings::update_settings(prev).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+#[serial_test::serial]
+fn codex_activation_preserves_unreadable_live_prompt() {
+    let home = crate::test_support::TestHome::new();
+    let state = crate::AppState::new(std::sync::Arc::new(crate::Database::memory().unwrap()));
+    let path = home.path().join(".codex/AGENTS.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = [0xff, 0xfe, b'H', 0, b'i', 0];
+    std::fs::write(&path, original).unwrap();
+    state
+        .db
+        .save_prompt(
+            &AppType::Codex,
+            &Prompt {
+                id: "p".into(),
+                name: "Template".into(),
+                content: "new".into(),
+                description: None,
+                enabled: false,
+                created_at: None,
+                updated_at: None,
+            },
+        )
+        .unwrap();
+    let result = PromptService::enable_prompt(&state, AppType::Codex, "p");
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert!(!state.db.get_prompts(&AppType::Codex).unwrap()["p"].enabled);
 }

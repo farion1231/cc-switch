@@ -17,7 +17,11 @@ import {
   useScanProxies,
   type DetectedProxy,
 } from "@/hooks/useGlobalProxy";
-import { extractProxyAuth, mergeProxyAuth } from "@/lib/proxyUrl";
+import {
+  extractProxyAuth,
+  hasProxyCredentialsAndHost,
+  mergeProxyAuth,
+} from "@/lib/proxyUrl";
 
 export function GlobalProxySettings() {
   const { t } = useTranslation();
@@ -55,7 +59,13 @@ export function GlobalProxySettings() {
   }, [savedUrl]);
 
   const handleSave = async () => {
-    await setMutation.mutateAsync(fullUrl);
+    // 回车保存不会先触发失焦，同一次事件内要使用刚拆出的凭据。
+    const typed = splitAddressCredentials(url);
+    await setMutation.mutateAsync(
+      typed
+        ? mergeProxyAuth(typed.baseUrl, typed.username, typed.password)
+        : fullUrl,
+    );
     setDirty(false);
   };
 
@@ -71,12 +81,19 @@ export function GlobalProxySettings() {
   };
 
   const handleSelect = (proxyUrl: string) => {
-    const { baseUrl, username: u, password: p } = extractProxyAuth(proxyUrl);
-    setUrl(baseUrl);
-    setUsername(u);
-    setPassword(p);
+    const parts = extractProxyAuth(proxyUrl);
+    setUrl(parts.baseUrl);
+    setUsername(parts.username);
+    setPassword(parts.password);
     setDirty(true);
     setDetected([]);
+    return parts;
+  };
+
+  const splitAddressCredentials = (next: string) => {
+    if (!hasProxyCredentialsAndHost(next)) return;
+    setShowPassword(false);
+    return handleSelect(next);
   };
 
   const handleClear = () => {
@@ -114,6 +131,25 @@ export function GlobalProxySettings() {
           onChange={(e) => {
             setUrl(e.target.value);
             setDirty(true);
+          }}
+          onPaste={(e) => {
+            const pasted = e.clipboardData
+              .getData("text")
+              .replace(/[\r\n]+/g, "");
+            const start =
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+            const end =
+              e.currentTarget.selectionEnd ?? e.currentTarget.value.length;
+            const next =
+              e.currentTarget.value.slice(0, start) +
+              pasted +
+              e.currentTarget.value.slice(end);
+            if (splitAddressCredentials(next)) {
+              e.preventDefault();
+            }
+          }}
+          onBlur={(e) => {
+            splitAddressCredentials(e.target.value);
           }}
           onKeyDown={handleKeyDown}
           className="font-mono text-sm flex-1"

@@ -199,8 +199,8 @@ describe("ClaudeFormFields", () => {
     expect(screen.queryByRole("combobox", { name: "思考档位" })).toBeNull();
   });
 
-  it("点击获取模型列表后才请求当前 Copilot 账号的模型", async () => {
-    renderCopilotForm();
+  it("点击获取模型列表后才通过供应商代理请求当前 Copilot 账号的模型", async () => {
+    renderCopilotForm({ proxyUrl: " http://localhost:7890 " });
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -211,6 +211,7 @@ describe("ClaudeFormFields", () => {
     await waitFor(() => {
       expect(copilotApiMock.copilotGetModelsForAccount).toHaveBeenCalledWith(
         "gh-1",
+        "http://localhost:7890",
       );
     });
     expect(copilotApiMock.copilotGetModels).not.toHaveBeenCalled();

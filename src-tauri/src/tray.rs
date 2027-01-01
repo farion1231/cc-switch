@@ -1840,6 +1840,9 @@ struct ProviderEntry {
     name: String,
     /// 同名时补在名字后面的区分词（备注或网址）。
     hint: Option<String>,
+    /// `hint` 里的 ChatGPT workspace 名称，只有同一邮箱登录了多个 workspace 时才有：
+    /// 面板宽度不够时优先留它。
+    workspace: Option<String>,
     needs_routing: bool,
     official: bool,
     blocked_from_routing: bool,
@@ -1880,6 +1883,16 @@ impl AppSnapshot {
     fn current(&self) -> Option<&ProviderEntry> {
         let id = self.current_id.as_deref()?;
         self.providers.iter().find(|p| p.id == id)
+    }
+
+    /// 在用那家要补在名字后面的 workspace 名称；没有同名的卡时名字已经分得清，不补。
+    fn current_workspace(&self) -> Option<&str> {
+        let current = self.current()?;
+        let workspace = current.workspace.as_deref()?;
+        self.providers
+            .iter()
+            .any(|p| p.id != current.id && p.name.trim() == current.name.trim())
+            .then_some(workspace)
     }
 
     /// 这个应用现在靠路由服务：路由 / 聚合中。
@@ -2124,15 +2137,40 @@ fn provider_hint(
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// 把「邮箱 · workspace 名称」形式的提示（`codex_oauth_auth::labels_on_disk`）拆开；
+/// 其他提示（备注、网址、只有邮箱的账号）返回 `None`。
+fn split_workspace<'a>(hint: &'a str, accounts: &TrayAccountLabels) -> Option<(&'a str, &'a str)> {
+    let parts = hint.split_once(" · ")?;
+    accounts
+        .codex
+        .labels
+        .values()
+        .any(|label| label.trim() == hint)
+        .then_some(parts)
+}
+
 fn provider_entry(
     app: &AppType,
     provider: &Provider,
     accounts: &TrayAccountLabels,
 ) -> ProviderEntry {
+    let mut hint = provider_hint(app, provider, accounts);
+    let mut workspace = None;
+    if let Some((email, name)) = hint
+        .as_deref()
+        .and_then(|hint| split_workspace(hint, accounts))
+    {
+        workspace = Some(name.to_string());
+        // 卡片名里已经有邮箱时只补 workspace 名称（同主界面卡片副标题）
+        if provider.name.contains(email) {
+            hint = workspace.clone();
+        }
+    }
     ProviderEntry {
         id: provider.id.clone(),
         name: provider.name.clone(),
-        hint: provider_hint(app, provider, accounts),
+        hint,
+        workspace,
         needs_routing: provider_needs_routing(app, provider),
         official: is_official_account(app, provider),
         blocked_from_routing: blocked_from_routing(app, provider),
@@ -2767,6 +2805,9 @@ fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
     if let Some(provider) = current {
         parts.push(truncate_chars(&provider.name, MAX_NAME_CHARS));
     }
+    if let Some(workspace) = snapshot.current_workspace() {
+        parts.push(truncate_chars(workspace, MAX_NAME_CHARS));
+    }
     if snapshot.needs_attention {
         parts.push(texts.needs_attention.to_string());
     } else if let Some((quota, almost_out)) = snapshot.quota.as_ref().and_then(quota_title) {
@@ -3220,6 +3261,8 @@ pub struct PanelApp {
     pub name: &'static str,
     /// 在用那家的名字。
     pub current: Option<String>,
+    /// 同名的卡里在用的是哪个 ChatGPT workspace。
+    pub current_workspace: Option<String>,
     /// 直连 / 路由 / 聚合；累加式应用写已添加几家，没有路由模式的应用为空串。
     pub mode: String,
     /// 同一模式的机器可读值（`direct` / `route` / `stack`），面板按它给模式名上主题色。
@@ -3292,6 +3335,7 @@ pub struct PanelRow {
 pub struct PanelProvider {
     pub name: String,
     pub hint: Option<String>,
+    pub workspace: Option<String>,
     pub icon: Option<String>,
     pub icon_color: Option<String>,
     pub quota: Option<PanelQuota>,
@@ -3388,13 +3432,14 @@ fn panel_rows(
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
                 let provider = rows.get(provider_id)?;
                 let source = tray_usage_source(&snapshot.app, provider);
+                let entry = snapshot
+                    .providers
+                    .iter()
+                    .find(|entry| entry.id == provider_id);
                 Some(PanelProvider {
                     name: provider.name.clone(),
-                    hint: snapshot
-                        .providers
-                        .iter()
-                        .find(|entry| entry.id == provider_id)
-                        .and_then(|entry| entry.hint.clone()),
+                    hint: entry.and_then(|entry| entry.hint.clone()),
+                    workspace: entry.and_then(|entry| entry.workspace.clone()),
                     icon: provider.icon.clone(),
                     icon_color: provider.icon_color.clone(),
                     quota: cached_usage_view(
@@ -3447,6 +3492,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             app: app.to_string(),
             name: snapshot.app.display_name(),
             current: snapshot.current().map(|p| p.name.clone()),
+            current_workspace: snapshot.current_workspace().map(str::to_string),
             mode: membership_summary(&texts, snapshot).unwrap_or_else(|| {
                 match snapshot.mode {
                     TrayMode::Direct if !has_modes(&snapshot.app) => "",

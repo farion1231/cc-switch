@@ -557,6 +557,75 @@ fn usage_record_covered_by_token_count_is_not_imported_twice() -> Result<(), App
 }
 
 #[test]
+fn usage_record_model_wins_over_a_switch_made_before_the_request_finished() -> Result<(), AppError>
+{
+    // Same order as a /compact started on Luna while the picker goes back to
+    // Astra before the response completes.
+    let import = |record_model: serde_json::Value| -> Result<Vec<(String, String, i64)>, AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().unwrap();
+        let path = rollout_path(temp.path(), PARENT_ID);
+        let mut compact =
+            token_usage_record_at("resp_compact", 300_000, 0, 1_000, "2026-07-10T03:00:04Z");
+        compact["payload"]["model"] = record_model.clone();
+        let mut covered = token_usage_record_at("resp_turn", 500, 0, 50, "2026-07-10T03:00:07Z");
+        covered["payload"]["model"] = record_model;
+        write_jsonl(
+            &path,
+            &[
+                session_meta(PARENT_ID),
+                thread_settings_at(serde_json::json!("gpt-6-luna"), "2026-07-10T03:00:02Z"),
+                thread_settings_at(serde_json::json!("gpt-6.3-astra"), "2026-07-10T03:00:03Z"),
+                compact,
+                turn_context_for_model_at("gpt-6-luna", "2026-07-10T03:00:05Z"),
+                thread_settings_at(serde_json::json!("gpt-6.3-astra"), "2026-07-10T03:00:05Z"),
+                token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:06Z"),
+                covered,
+                token_count_with_last_at(500, 0, 50, 500, 0, 50, "default", "2026-07-10T03:00:08Z"),
+                // The record must not change the model of later requests.
+                token_count_with_last_at(700, 0, 70, 200, 0, 20, "default", "2026-07-10T03:00:09Z"),
+            ],
+        );
+        assert_eq!(sync_test_file(&db, &path, &[&path])?.imported, 3);
+        // Rescanning the whole file must not bill anything twice.
+        lock_conn!(db.conn).execute("DELETE FROM session_log_sync", [])?;
+        assert_eq!(sync_test_file(&db, &path, &[&path])?.imported, 0);
+
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT model, request_model, input_tokens
+             FROM proxy_request_logs ORDER BY created_at",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    let row = |model: &str, input| (model.to_string(), model.to_string(), input);
+
+    assert_eq!(
+        import(serde_json::json!("OpenAI/GPT-6-Luna"))?,
+        [
+            row("gpt-6-luna", 300_000),
+            row("gpt-6-luna", 500),
+            row("gpt-6.3-astra", 200),
+        ]
+    );
+    // Older Codex versions do not write the model.
+    for missing in [serde_json::Value::Null, serde_json::json!("  ")] {
+        assert_eq!(
+            import(missing)?,
+            [
+                row("gpt-6.3-astra", 300_000),
+                row("gpt-6.3-astra", 500),
+                row("gpt-6.3-astra", 200),
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn already_scanned_compaction_stays_behind_the_cursor() -> Result<(), AppError> {
     let db = Database::memory()?;
     let temp = tempdir().unwrap();
@@ -5054,6 +5123,70 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
         assert_eq!((codex_rows, gemini_rows, codex_rollups), (0, 1, 0));
         assert_eq!(remaining_cursors, 2);
     }
+    Ok(())
+}
+
+/// 重建只清会话来源的小时数据：代理行保留，重读会话后总量不翻倍。
+#[test]
+#[serial_test::serial]
+fn rebuilding_codex_usage_keeps_hourly_rollups_consistent() -> Result<(), AppError> {
+    fn hourly_rows(db: &Database) -> Result<Vec<(String, i64, i64)>, AppError> {
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT provider_id, SUM(request_count), SUM(total_tokens)
+             FROM usage_hourly_rollups GROUP BY provider_id ORDER BY provider_id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let sessions = temp.path().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let rollout = rollout_path(&sessions, CHILD_A_ID);
+    write_jsonl(
+        &rollout,
+        &[
+            session_meta_at(CHILD_A_ID, None, None, "2025-07-10T03:00:00Z"),
+            turn_context_at("2025-07-10T03:00:01Z"),
+            token_count_at(100, 40, 10, "2025-07-10T03:00:02Z"),
+        ],
+    );
+    let proxy_ts = chrono::DateTime::parse_from_rfc3339("2025-07-10T03:00:30Z")
+        .unwrap()
+        .timestamp();
+    lock_conn!(db.conn).execute(
+        "INSERT INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, input_tokens, output_tokens,
+            cache_read_tokens, latency_ms, status_code, created_at, data_source
+         ) VALUES ('proxy-row', 'openai', 'codex', 'gpt-5.6-sol', 700, 70, 0, 0, 200, ?1, 'proxy')",
+        [proxy_ts],
+    )?;
+
+    assert_eq!(sync_test_file(&db, &rollout, &[&rollout])?.imported, 1);
+    assert_eq!(db.rollup_and_prune(30)?, 2);
+    let expected = vec![
+        ("_codex_session".to_string(), 1, 110),
+        ("openai".to_string(), 1, 770),
+    ];
+    assert_eq!(hourly_rows(&db)?, expected);
+    let before = db.get_usage_hour_distribution(None, None)?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        reset_codex_usage_on_conn(&conn, temp.path())?;
+    }
+    assert_eq!(hourly_rows(&db)?, vec![expected[1].clone()]);
+
+    assert_eq!(sync_test_file(&db, &rollout, &[&rollout])?.imported, 1);
+    assert_eq!(db.rollup_and_prune(30)?, 1);
+    assert_eq!(hourly_rows(&db)?, expected);
+    let after = db.get_usage_hour_distribution(None, None)?;
+    assert_eq!(after.hours, before.hours);
+    assert_eq!(after.from, before.from);
     Ok(())
 }
 

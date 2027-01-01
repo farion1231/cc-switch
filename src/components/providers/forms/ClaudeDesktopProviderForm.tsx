@@ -796,8 +796,11 @@ export function ClaudeDesktopProviderForm({
       }
       request = (
         selectedGitHubAccountId
-          ? copilotGetModelsForAccount(selectedGitHubAccountId)
-          : copilotGetModels()
+          ? copilotGetModelsForAccount(
+              selectedGitHubAccountId,
+              proxyUrl.trim() || undefined,
+            )
+          : copilotGetModels(proxyUrl.trim() || undefined)
       ).then((options) =>
         copilotFetchedModels(
           options,

@@ -1683,6 +1683,7 @@
     "codebuddyDeleteHint": "Управляйте этим сессией в WorkBuddy Code: фоновые задачи, участники команды и история файлов ссылаются на его журнал",
     "zcodeDeleteHint": "Удалите эту сессию в ZCode, чтобы история и записи об использовании оставались согласованными",
     "openclawDeleteHint": "Удалите эту сессию в OpenClaw, чтобы база данных и архивы оставались согласованными",
+    "grokBuildHostDeleteHint": "Удалите эту сессию в Grok Build, чтобы база данных и записи суб-агентов оставались согласованными",
     "groupMeta": "Сессий: {{count}} · {{time}}",
     "bucketToday": "Сегодня",
     "bucketYesterday": "Вчера",
@@ -2910,6 +2911,401 @@
       "pricingSummary": "Цены по моделям, с возможностью автосинхронизации",
       "exportSummary": "Сохранить в файл Excel или CSV",
       "managePricing": "Управлять ценами…"
+    },
+    "annualReport": {
+      "entryButton": "Итоги года",
+      "entryTip": "Открыть годовой отчёт",
+      "cover": {
+        "title": "{{year}}: ваш год кода с ИИ",
+        "source": "Только локальные данные, без выгрузки",
+        "moreTools": "{{names}} и др. (инструментов: {{count}})"
+      },
+      "persona": {
+        "advice": {
+          "minimalTestCommand": "Записать в AGENTS.md минимальную рабочую команду тестов",
+          "lightModelForSmallTasks": "Короткие вопросы отдавать лёгкой модели",
+          "nightIdeasToTodo": "Ночные идеи — в todo, а поручать днём",
+          "reuseSession": "Доводить одну задачу в одной сессии",
+          "commitSmallSteps": "Делать коммит после каждого шага",
+          "splitToSubagents": "Делить независимую работу между субагентами",
+          "retryWithoutReading": "Перезапускать команду, не прочитав ошибку",
+          "hoardSkills": "Копить Skill, нужные раз или два",
+          "keepFlakyMcp": "Оставлять сбоящий сервер MCP без починки",
+          "cramIntoOneDay": "Втискивать неделю работы в один день",
+          "fillWeekends": "Забивать выходные работой",
+          "oneModelForAll": "Поручать всё одной и той же модели"
+        },
+        "clauses": {
+          "cacheSaver": {
+            "neutral": {
+              "headline": "Кэш берёт основное на себя",
+              "detail": "{{value}} входных данных пришло из кэша: повторный контекст обошёлся намного дешевле."
+            },
+            "roast": {
+              "headline": "{{value}} прямо из кэша",
+              "detail": "Один и тот же контекст читали так часто, что кэш выучил его наизусть."
+            }
+          },
+          "longStreak": {
+            "neutral": {
+              "headline": "{{value}} без перерыва",
+              "detail": "Самая длинная серия: {{value}}. Это уже часть дня."
+            },
+            "roast": {
+              "headline": "{{value}} без пустых клеток",
+              "detail": "Серия: {{value}}. Трудовой кодекс не защищает агентов и, похоже, вас тоже."
+            }
+          },
+          "steadyCommands": {
+            "neutral": {
+              "headline": "Команды работают стабильно",
+              "detail": "Успешны {{value}} команд, выполненных ИИ в терминале. На ошибках он застревает редко."
+            },
+            "roast": {
+              "headline": "Успех команд {{value}}",
+              "detail": "Редкие ошибки — чтобы сообщения о них не скучали."
+            }
+          },
+          "manyModels": {
+            "neutral": {
+              "headline": "Под каждую задачу — своя модель",
+              "detail": "Моделей с объёмом более 10 млн токенов: {{value}}. Под разные задачи — разные модели."
+            },
+            "roast": {
+              "headline": "Моделей в ротации: {{value}}",
+              "detail": "У каждой более 10 млн токенов. Нерешительность — тоже рабочий процесс."
+            }
+          },
+          "manyTools": {
+            "neutral": {
+              "headline": "Много рабочих инструментов",
+              "detail": "Инструментов для кода с 20 и более запросами: {{value}}. В ход идёт тот, что удобнее."
+            },
+            "roast": {
+              "headline": "Инструментов на смене: {{value}}",
+              "detail": "Помнить, что в каком окне запущено, — уже отдельная работа."
+            }
+          },
+          "nightShift": {
+            "neutral": {
+              "headline": "Ночь — рабочее время",
+              "detail": "{{value}} токенов ушло с 0 до 5 часов, когда тихо и легко сосредоточиться."
+            },
+            "roast": {
+              "headline": "Ночная смена: {{value}}",
+              "detail": "{{value}} токенов сгорело с 0 до 5 часов. Сон — это для тех, у кого нет дедлайнов?"
+            }
+          },
+          "earlyBird": {
+            "neutral": {
+              "headline": "Работа с раннего утра",
+              "detail": "{{value}} токенов ушло с 5 до 9 часов. Первый заход готов, пока остальные ещё не в сети."
+            },
+            "roast": {
+              "headline": "Утренняя смена: {{value}}",
+              "detail": "{{value}} токенов с 5 до 9 часов. Рано встали или вообще не ложились?"
+            }
+          },
+          "weekendWorker": {
+            "neutral": {
+              "headline": "Выходные тоже в деле",
+              "detail": "{{value}} токенов ушло в субботу и воскресенье. Выходные тоже были насыщенными."
+            },
+            "roast": {
+              "headline": "Смена в выходные: {{value}}",
+              "detail": "{{value}} токенов в субботу и воскресенье. Что такое выходные и умеют ли они запускать тесты?"
+            }
+          },
+          "tokenScale": {
+            "neutral": {
+              "headline": "{{value}} за год",
+              "detail": "За год использовано {{value}}. Это плотная работа."
+            },
+            "roast": {
+              "headline": "{{value}} — и как не бывало",
+              "detail": "За год сгорело {{value}}. Чей-то новогодний корпоратив у разработчиков моделей — за ваш счёт."
+            }
+          },
+          "manyDays": {
+            "neutral": {
+              "headline": "В работе: {{value}}",
+              "detail": "Использование за год: {{value}}. Это уже инструмент на каждый день."
+            },
+            "roast": {
+              "headline": "Явка: {{value}}",
+              "detail": "Явка за год: {{value}}. В спортзал так часто не ходят."
+            }
+          },
+          "manyCommands": {
+            "neutral": {
+              "headline": "Терминал доверен ИИ",
+              "detail": "Команд в терминале, выполненных ИИ: {{value}}. Набирать их почти не приходится, правда?"
+            },
+            "roast": {
+              "headline": "Команд не своими руками: {{value}}",
+              "detail": "ИИ выполнил команд в терминале: {{value}}. Клавиша Enter скоро останется без работы?"
+            }
+          },
+          "manyCommits": {
+            "neutral": {
+              "headline": "Частые коммиты",
+              "detail": "Коммитов в Git: {{value}}. Каждый шаг записан, правда?"
+            },
+            "roast": {
+              "headline": "Коммитов: {{value}}",
+              "detail": "Коммитов в Git: {{value}}. В скольких написано просто «fix»?"
+            }
+          },
+          "manySubagents": {
+            "neutral": {
+              "headline": "Умение делегировать",
+              "detail": "Запусков субагентов: {{value}}. Всё, что могло идти параллельно, шло параллельно, правда?"
+            },
+            "roast": {
+              "headline": "Субагентов в деле: {{value}}",
+              "detail": "Запусков субагентов: {{value}}. Вы уже руководитель, который сам код не пишет?"
+            }
+          },
+          "daysLogged": {
+            "neutral": {
+              "headline": "За год: {{value}}",
+              "detail": "Всего с записями об использовании: {{value}}. Каждый день идёт в счёт."
+            },
+            "roast": {
+              "headline": "Явка за год: {{value}}",
+              "detail": "Привычек пока нет, подшучивать не над чем."
+            }
+          }
+        }
+      },
+      "poster": {
+        "title": "Постер за {{year}} год",
+        "themeLabel": "Цвета постера",
+        "saveButton": "Сохранить PNG",
+        "copyButton": "Копировать изображение",
+        "saveSuccess": "Постер сохранён: {{path}}",
+        "saveFailed": "Не удалось сохранить постер: {{error}}",
+        "copySuccess": "Постер скопирован в буфер обмена",
+        "copyFailed": "Не удалось скопировать постер: {{error}}",
+        "copyUnsupported": "Копирование изображений не поддерживается в этой среде",
+        "themeLight": "Светлый",
+        "themeDark": "Тёмный",
+        "back": "Назад к отчёту",
+        "previewAlt": "Постер за {{year}} год: {{tokens}} токенов, активность {{days}}, попадания в кэш {{hitRate}}, Lv.{{level}} {{levelTitle}}.",
+        "previewBadges": "Значки: {{badges}}.",
+        "previewFailed": "Не удалось создать постер: {{error}}",
+        "posterTitle": "Мой год с ИИ-кодингом",
+        "tokens": "Токены",
+        "activeDays": "С активностью",
+        "cacheHit": "Попадания в кэш",
+        "footerSource": "Создано в CC Switch"
+      },
+      "shell": {
+        "title": "Итоги {{year}} года",
+        "chapters": "Разделы",
+        "close": "Закрыть итоги года",
+        "pickYear": "Выбрать год, сейчас {{year}}",
+        "start": "Начать",
+        "next": "Далее: {{name}}",
+        "previous": "Назад: {{name}}",
+        "makePoster": "Создать постер",
+        "poster": "Постер",
+        "loading": "Подсчитываем использование за год…",
+        "emptyTitle": "За {{year}} год нет данных",
+        "emptyDescription": "Когда CC Switch запишет сессии или маршрутизированные запросы, здесь появятся итоги года.",
+        "errorTitle": "Не удалось загрузить итоги года",
+        "errorUnknown": "Причина не указана",
+        "retry": "Повторить",
+        "screens": {
+          "cover": "Обложка",
+          "volume": "Всего",
+          "calendar": "Календарь",
+          "clock": "Часы",
+          "lineup": "Состав",
+          "craft": "Ремесло",
+          "seals": "Значки",
+          "portrait": "Портрет"
+        }
+      },
+      "volume": {
+        "title": "Токены за этот год",
+        "headline": "Из каждых 100 токенов {{cached}} прочитаны из кэша, {{output}} написаны заново.",
+        "headlineUnderOne": "Из каждых 100 токенов {{cached}} прочитаны из кэша, заново написано меньше 1.",
+        "requests": "Запросы",
+        "requestsValue": "{{value}}",
+        "output": "Вывод",
+        "outputValue": "{{value}}, {{perDay}} в день",
+        "cost": "Оценка затрат",
+        "compositionLabel": "Состав токенов: {{parts}}",
+        "parts": {
+          "cacheRead": "Чтение кэша",
+          "cacheWrite": "Запись кэша",
+          "input": "Ввод",
+          "output": "Вывод"
+        },
+        "note": "Всего токенов — с учётом кэша. Затраты оценены по ценам моделей, это не счёт."
+      },
+      "calendar": {
+        "title": "Активных дней: {{active}} из {{elapsed}}",
+        "daysUnit": "дн.",
+        "longestStreak": "Самая длинная серия",
+        "streakRange": "{{start}} – {{end}}",
+        "peakLabel": "Пиковый день (обведён)",
+        "spent": "Потрачено {{tokens}} токенов",
+        "busiestMonth": "Самый загруженный месяц",
+        "yearLabel": "Использование по дням за {{year}} год: строка — месяц, клетка — день, чем крупнее точка, тем больше. Активных дней: {{count}}.",
+        "dayTokens": "{{date}} · {{tokens}} токенов",
+        "dayNight": "Из них ночью, 0–5 ч: {{tokens}}",
+        "dayEmpty": "{{date}} · нет записей",
+        "daytime": "Днём",
+        "wholeDay": "За день",
+        "night": "Из них ночью, 0–5 ч",
+        "noRecord": "Нет записей",
+        "sizeHint": "Крупнее точка — больше токенов",
+        "note": "По местному времени.",
+        "noteNight": "По местному времени. Ночь считается с {{date}}; за более ранние дни есть только итог за сутки."
+      },
+      "lineup": {
+        "title": "Чаще всего {{tool}}; топ-модель {{model}}",
+        "titleToolOnly": "Чаще всего {{tool}}",
+        "titleGeneric": "Инструменты и модели",
+        "tools": "Инструменты",
+        "models": "Модели",
+        "otherTools": "Другие ({{count}})",
+        "lightNone": "Лёгких моделей не было: даже короткие вопросы шли к большим.",
+        "lightLow": "Лёгкие модели — лишь {{share}}. Даже короткие вопросы часто шли к большим.",
+        "lightHigh": "Лёгкие модели — {{share}}. Не каждый мелкий вопрос шёл к большим.",
+        "note": "Доли от всех токенов, включая кэш.",
+        "toolsLabel": "Доли инструментов: {{parts}}"
+      },
+      "clock": {
+        "title": "Самый загруженный час — {{time}}: {{share}} за сутки",
+        "chartLabel": "Токены по часам суток. Пик в {{hour}}:00, на 0–5 ч приходится {{share}}",
+        "night": "Ночь, 0–5 ч",
+        "nightHint": "токенов ушло за эти пять часов",
+        "weekend": "Выходные, за год",
+        "weekendHint": "токенов ушло в субботу и воскресенье",
+        "weekday": "Самый загруженный день, за год",
+        "weekdayHint": "{{share}} токенов за год",
+        "note": "Данные по часам — с {{date}}, местное время; выходные и день недели — за весь год. Высота столбца: доля токенов за час.",
+        "rest": "Остальные часы"
+      },
+      "craft": {
+        "title": "Агенты выполнили команд: {{commands}}",
+        "matrixLabel": "Из 100 команд с известным результатом успешны около {{succeeded}}, с ошибкой — {{failed}}",
+        "succeeded": "Из 100 с известным итогом: {{succeeded}} успешны",
+        "failed": "ошибок: {{failed}}",
+        "commits": "Коммиты git",
+        "commitsHint": "Только успешные git commit",
+        "buildTests": "Сборки и тесты",
+        "buildTestsHint": "Пройдено {{rate}}, с учётом красных прогонов до кода",
+        "mcp": "Вызовы MCP",
+        "mcpHint": "Серверов: {{servers}}. Успешны {{rate}} известных результатов",
+        "mcpHintUnknown": "Серверов: {{servers}}. Результаты неизвестны",
+        "skills": "Вызовы Skill",
+        "skillsHint": "Использовано: {{skills}}. Лишь раз или два: {{rare}}",
+        "subagents": "Субагенты",
+        "subagentsHint": "Сколько раз им передали работу",
+        "resultUnknown": "Результаты неизвестны",
+        "note": "С {{date}}, только Claude Code и Codex. Цепочка команд считается успешной или неудачной целиком; неизвестный результат не считается успехом."
+      },
+      "seals": {
+        "title": "Значков: {{lit}}, Lv.{{level}} {{title}}",
+        "note": "{{xp}} XP за значки: бронза 10, серебро 25, золото 50, призма 100. Уровни — для развлечения, это не рейтинг и не оценка навыков.",
+        "bar": "Порог: {{targets}}",
+        "yours": "У вас: {{values}}"
+      },
+      "portrait": {
+        "tone": "Тон",
+        "neutral": "Нейтрально",
+        "roast": "Колко",
+        "headlineJoin": "{{first}}. {{second}}.",
+        "detailJoin": "{{first}} {{second}}",
+        "levelHint": "Учитываются привычки, а не навыки.",
+        "do": "Да",
+        "dont": "Нет"
+      },
+      "tiers": {
+        "locked": "Не взято",
+        "bronze": "Бронза",
+        "silver": "Серебро",
+        "gold": "Золото",
+        "prismatic": "Призма"
+      },
+      "titles": {
+        "trainee": "Новичок",
+        "apprentice": "Восходящая звезда",
+        "artisan": "Ремесленник",
+        "expert": "Эксперт",
+        "master": "Мастер",
+        "grandmaster": "Гроссмейстер",
+        "legend": "Легенда"
+      },
+      "badges": {
+        "token_whale": "Токен-кит",
+        "active_days": "Завсегдатай",
+        "daily_streak": "Без пауз",
+        "week_regular": "Каждую неделю",
+        "output_master": "Многословный",
+        "cache_master": "Алхимик кэша",
+        "peak_day": "Полный газ",
+        "model_sommelier": "Сомелье",
+        "model_taster": "Дегустатор",
+        "tool_hopper": "Странник",
+        "multi_tool_day": "Трёхрукий",
+        "frugal_mix": "Бережливый",
+        "weekend_warrior": "Воин выходных",
+        "night_owl": "Сова",
+        "early_bird": "Жаворонок",
+        "terminal_ninja": "Ниндзя",
+        "commit_crafter": "Коммитер",
+        "test_runner": "Испытатель",
+        "steady_hand": "Твёрдая рука",
+        "green_build": "Всё зелёное",
+        "hive_mind": "Теневые клоны",
+        "skill_collector": "Коллекционер",
+        "mcp_conductor": "Дирижёр MCP"
+      },
+      "metrics": {
+        "units": {
+          "tokens": "{{value}} токенов",
+          "commands": "{{value}}",
+          "calls": "{{value}}",
+          "kinds": "{{value}}",
+          "items": "{{value}}",
+          "times": "{{value}}×"
+        },
+        "totalTokens": "{{value}}",
+        "outputTokens": "Вывод модели: {{value}}",
+        "peakDayTokens": "{{value}} за самый активный день",
+        "activeDays": "Активность: {{value}}",
+        "longestStreak": "Серия: {{value}}",
+        "activeWeeks": "Активность: {{value}}",
+        "cacheHitRate": "Попадания в кэш {{value}}",
+        "regularModels": "Частых моделей: {{value}}",
+        "usedModels": "Моделей: {{value}}",
+        "regularTools": "Частых инструментов для кода: {{value}}",
+        "multiToolDays": "3+ инструмента для кода: {{value}}",
+        "lightModelShare": "Лёгкие модели {{value}}",
+        "topModelShare": "Главная модель {{value}}",
+        "weekendShare": "Доля выходных {{value}}",
+        "nightShare": "Ночь, 0–5 ч: {{value}}",
+        "morningShare": "Утро, 5–9 ч: {{value}}",
+        "commands": "Команд в терминале от ИИ: {{value}}",
+        "commandFailures": "Ошибок команд: {{value}}",
+        "commandSuccessRate": "Успех команд в терминале {{value}}",
+        "commits": "Коммитов в Git: {{value}}",
+        "buildTests": "Запусков сборок и тестов: {{value}}",
+        "buildTestPassRate": "Сборки и тесты пройдены {{value}}",
+        "subagents": "Запусков субагентов: {{value}}",
+        "skills": "Skill: {{value}}",
+        "skillCalls": "Вызовов Skill: {{value}}",
+        "rarelyUsedSkills": "Раз или два: {{value}}",
+        "mcpServers": "Использовано серверов MCP: {{value}}",
+        "mcpCalls": "Вызовов MCP: {{value}}",
+        "mcpSuccessRate": "Успех MCP {{value}}",
+        "peakToAverage": "Пик к среднему дню: {{value}}"
+      }
     }
   },
   "usageScript": {

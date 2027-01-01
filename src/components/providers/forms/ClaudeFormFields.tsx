@@ -469,8 +469,11 @@ export function ClaudeFormFields({
     copilotModelsRequestRef.current = requestId;
     setModelsLoading(true);
     const fetchModels = selectedGitHubAccountId
-      ? copilotGetModelsForAccount(selectedGitHubAccountId)
-      : copilotGetModels();
+      ? copilotGetModelsForAccount(
+          selectedGitHubAccountId,
+          proxyUrl.trim() || undefined,
+        )
+      : copilotGetModels(proxyUrl.trim() || undefined);
 
     fetchModels
       .then((options) => {
@@ -504,6 +507,7 @@ export function ClaudeFormFields({
   }, [
     isCopilotAuthenticated,
     selectedGitHubAccountId,
+    proxyUrl,
     showModelFetchResult,
     t,
   ]);

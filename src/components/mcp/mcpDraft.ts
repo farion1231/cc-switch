@@ -347,6 +347,25 @@ export function recognizePaste(text: string): PasteResult | null {
   return recognizeObject(parsed);
 }
 
+/**
+ * 只有一个 http(s) 地址（托管 MCP 的说明里常常只给这个）：当成没有名称的 HTTP 服务器，
+ * 不是单个地址返回 null。半截地址也合法，所以只能用在整段粘贴上，逐字输入时别调。
+ */
+export function recognizeEndpoint(text: string): PasteResult | null {
+  const url = text.trim();
+  if (!/^https?:\/\/[^\s"<>`\\]+$/i.test(url)) return null;
+  try {
+    new URL(url);
+  } catch {
+    return null;
+  }
+  return {
+    ok: true,
+    format: "single",
+    items: [{ name: "", spec: { type: "http", url } }],
+  };
+}
+
 // ─── JSON 页签的文字 → spec ─────────────────────────────────────────────
 export type JsonParseError =
   | { kind: "syntax"; line: number | null }

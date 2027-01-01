@@ -308,6 +308,7 @@ export function McodeProviderForm({
     setPresetId(id);
     setError("");
     setEditedModels(undefined);
+    setProxyUrl("");
     if (id === DSH_ACCOUNT_PRESET_ID) return;
     const selected = id === "custom" ? undefined : presets[Number(id)];
     const next = selected?.settingsConfig ?? {
@@ -496,6 +497,7 @@ export function McodeProviderForm({
           )}
           {category !== "official" && (
             <ProviderProxyField
+              key={presetId}
               id="mcode-provider-proxy-url"
               value={proxyUrl}
               onChange={setProxyUrl}

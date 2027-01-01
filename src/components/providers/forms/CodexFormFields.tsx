@@ -770,8 +770,11 @@ export function CodexFormFields({
       runModelFetch(
         () =>
           selectedGitHubAccountId
-            ? copilotGetModelsForAccount(selectedGitHubAccountId)
-            : copilotGetModels(),
+            ? copilotGetModelsForAccount(
+                selectedGitHubAccountId,
+                proxyUrl.trim() || undefined,
+              )
+            : copilotGetModels(proxyUrl.trim() || undefined),
         (options) => {
           const usableModels = options.models.filter((model) =>
             isCopilotModelSupportedByCodex(model, copilotApiFormat),

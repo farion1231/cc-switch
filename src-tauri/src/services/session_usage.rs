@@ -243,6 +243,7 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
     let result = run_sync_steps(db, &steps);
     notify_sync_result(&result);
     record_sync_completed(chrono::Utc::now().timestamp_millis());
+    crate::services::agent_activity::sync(db);
     result
 }
 
@@ -1039,9 +1040,12 @@ fn sync_single_file(
         let mut parsed = ParsedAssistantUsage {
             message_id: msg_id.clone(),
             reasoning_effort: claude_reasoning_effort(&value),
+            // 有的网关流式响应回显 `"model": ""`，Claude Code 原样写进日志，按缺失处理
             model: message
                 .get("model")
                 .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
                 .unwrap_or("unknown")
                 .to_string(),
             input_tokens: usage
@@ -2250,6 +2254,71 @@ mod tests {
         let file = fs::OpenOptions::new().append(true).open(path).unwrap();
         file.set_times(fs::FileTimes::new().set_modified(later))
             .unwrap();
+    }
+
+    #[test]
+    fn test_sync_treats_blank_model_as_unknown() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let line = |msg_id: &str, output_tokens: u32, model: &str| {
+            assistant_line(msg_id, output_tokens).replace("claude-opus-4-8", model)
+        };
+        // 路由服务已经记过 "routed" 这次请求，空模型名的会话行不能再记一遍
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES ('proxy-id', 'p1', 'claude', 'glm-5.3', 'claude-sonnet-5',
+                    10, 40, 100, 50, '0.10', 100, 200, ?1, 'proxy')",
+                [parse_timestamp_millis("2026-06-07T13:01:23Z").unwrap() / 1000],
+            )?;
+        }
+        fs::write(
+            &file,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                line("empty", 10, ""),
+                line("blank", 20, "  "),
+                line("named", 30, "glm-5.3"),
+                line("routed", 40, "")
+            ),
+        )
+        .unwrap();
+        let first = sync_with_cursor(&db, &file)?;
+        assert_eq!((first.imported, first.skipped), (3, 1));
+        for (id, model) in [
+            ("session:empty", "unknown"),
+            ("session:blank", "unknown"),
+            ("session:named", "glm-5.3"),
+        ] {
+            let row = db.get_request_detail(id)?.unwrap();
+            assert_eq!(row.model, model, "{id}");
+            assert_eq!(row.request_model.as_deref(), Some(model), "{id}");
+        }
+        assert!(db.get_request_detail("session:routed")?.is_none());
+
+        // 升级前按空串入库的行：同一条回复再次出现时仍按 request_id 认出，不会再记一行
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "UPDATE proxy_request_logs SET model = '', request_model = ''
+                 WHERE request_id = 'session:empty'",
+                [],
+            )?;
+        }
+        append_lines(&file, &[line("empty", 10, "")]);
+        let second = sync_with_cursor(&db, &file)?;
+        assert_eq!((second.imported, second.skipped), (0, 1));
+        let conn = lock_conn!(db.conn);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(count, 4);
+        Ok(())
     }
 
     #[test]

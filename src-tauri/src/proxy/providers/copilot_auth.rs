@@ -1263,7 +1263,10 @@ impl CopilotAuthManager {
 
         log::info!("[CopilotAuth] 获取账号 {account_id} 的 Copilot 可用模型");
 
-        let response = crate::proxy::http_client::get()
+        // Only the model catalogue belongs to the provider. Account authentication
+        // and subscription requests continue to use the global client.
+        let response = crate::proxy::http_client::provider_scoped_for_url(&models_url)
+            .map_err(CopilotAuthError::NetworkError)?
             .get(&models_url)
             .header("Authorization", format!("Bearer {copilot_token}"))
             .header("Content-Type", "application/json")

@@ -1,10 +1,12 @@
 //! Usage rollup DAO
 //!
-//! Aggregates proxy_request_logs into daily rollups and prunes old detail rows.
+//! Aggregates proxy_request_logs into daily and hourly rollups and prunes old detail rows.
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
-use crate::services::sql_helpers::{fresh_input_sql, INPUT_TOKEN_SEMANTICS_FRESH};
+use crate::services::sql_helpers::{
+    fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
+};
 use crate::services::usage_stats::effective_usage_log_filter;
 use chrono::{Duration, Local, TimeZone};
 
@@ -56,8 +58,8 @@ fn compute_local_midnight_cutoff(
 }
 
 impl Database {
-    /// Aggregate proxy_request_logs older than `retain_days` into usage_daily_rollups,
-    /// then delete the aggregated detail rows.
+    /// Aggregate proxy_request_logs older than `retain_days` into usage_daily_rollups
+    /// and usage_hourly_rollups, then delete the aggregated detail rows.
     /// Returns the number of deleted detail rows.
     pub fn rollup_and_prune(&self, retain_days: i64) -> Result<u64, AppError> {
         let cutoff = compute_local_midnight_cutoff(Local::now(), retain_days)?;
@@ -169,6 +171,30 @@ impl Database {
 
         conn.execute(&aggregation_sql, [cutoff])
             .map_err(|e| AppError::Database(format!("Rollup aggregation failed: {e}")))?;
+
+        // 小时聚合与日聚合同一事务、同一去重条件：明细删掉后两张表的总量才对得上。
+        let total_tokens = real_total_tokens_sql("l");
+        conn.execute(
+            &format!(
+                "INSERT INTO usage_hourly_rollups
+                    (date, hour, app_type, provider_id, request_count, total_tokens)
+                SELECT
+                    date(l.created_at, 'unixepoch', 'localtime') as d,
+                    CAST(strftime('%H', l.created_at, 'unixepoch', 'localtime') AS INTEGER) as h,
+                    l.app_type,
+                    l.provider_id,
+                    COUNT(*),
+                    COALESCE(SUM({total_tokens}), 0)
+                FROM proxy_request_logs l
+                WHERE l.created_at < ?1 AND {effective_filter}
+                GROUP BY d, h, l.app_type, l.provider_id
+                ON CONFLICT (date, hour, app_type, provider_id) DO UPDATE SET
+                    request_count = request_count + excluded.request_count,
+                    total_tokens = total_tokens + excluded.total_tokens"
+            ),
+            [cutoff],
+        )
+        .map_err(|e| AppError::Database(format!("Hourly rollup aggregation failed: {e}")))?;
 
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.

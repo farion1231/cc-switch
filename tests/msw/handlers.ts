@@ -89,6 +89,35 @@ export const handlers = [
       recordCount: 0,
     });
   }),
+  http.post(`${TAURI_ENDPOINT}/save_usage_poster`, () =>
+    success("/tmp/cc-switch-wrapped.png"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_first_date`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_usage_hour_distribution`, () =>
+    success({
+      from: null,
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        tokens: 0,
+        requests: 0,
+      })),
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agent_activity_summary`, () =>
+    success({
+      from: null,
+      totals: [],
+      mcpServers: 0,
+      mcpTotal: 0,
+      skills: 0,
+      skillsUsedOnceOrTwice: 0,
+      scanning: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_summary_by_app`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_usage_trends`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_model_stats`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_provider_stats`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),

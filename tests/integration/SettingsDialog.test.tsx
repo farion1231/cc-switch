@@ -10,6 +10,7 @@ import {
   getSettings,
   setSettings,
   getAppConfigDirOverride,
+  setAppConfigDirOverrideState,
 } from "../msw/state";
 import { server } from "../msw/server";
 
@@ -470,3 +471,27 @@ describe("SettingsPage integration", () => {
     expect(toastSuccessMock).not.toHaveBeenCalled();
   });
 });
+
+it("protects custom root on unrelated app path save if one lookup rejects", async () => {
+  setAppConfigDirOverrideState("/custom/data");
+  const rejected = vi.fn();
+  server.use(
+    http.post("http://tauri.local/get_config_dir", async ({ request }) => {
+      const { app } = (await request.json()) as { app: string };
+      if (app === "omp") {
+        rejected();
+        return HttpResponse.text("Invalid Oh My Pi profile", { status: 400 });
+      }
+      return HttpResponse.json("/default/" + app);
+    }),
+  );
+  renderDialog({ section: "appConfig" });
+  const input = await screen.findByPlaceholderText(
+    "settings.browsePlaceholderClaude",
+  );
+  await waitFor(() => expect(rejected).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: "/custom/claude" } });
+  fireEvent.click(screen.getByText("common.save"));
+  await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+  expect(getAppConfigDirOverride()).toEqual("/custom/data");
+}, 20000);

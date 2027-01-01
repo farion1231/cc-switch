@@ -553,10 +553,10 @@ impl SkillService {
             }
         }
 
-        // 备份旧文件
-        if let Err(e) = Self::create_uninstall_backup(&skill) {
-            log::warn!("更新前备份 Skill {} 失败: {e}", skill.directory);
-        }
+        // 备份旧文件。下面会整目录替换，用户自己加的文件只留在这份备份里，备份不成就不更新
+        Self::create_uninstall_backup(&skill).map_err(|error| {
+            anyhow!("Skill not updated because backing up the current copy failed: {error:#}")
+        })?;
 
         if !(skill.apps.mcode
             || skill.apps.agy

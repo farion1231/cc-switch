@@ -82,6 +82,7 @@ fn opencode_classifier_disables_thinking_and_allows_rectifier_replay() {
         app_type: &AppType::Claude,
         method: &http::Method::POST,
         provider: &provider,
+        provider_proxy: None,
         endpoint: "/v1/messages?beta=true",
         headers: &HeaderMap::new(),
         extensions: &Extensions::new(),
@@ -123,6 +124,7 @@ fn opencode_classifier_respects_request_shape_and_upstream_model() {
         app_type: &AppType::Claude,
         method: &http::Method::POST,
         provider: &provider,
+        provider_proxy: None,
         endpoint: "/v1/messages",
         headers: &HeaderMap::new(),
         extensions: &Extensions::new(),
@@ -394,6 +396,88 @@ fn test_forwarder(
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
         ),
+    }
+}
+
+// Like system_proxy_quit below, use 0.0.0.0 to exercise remote routing with a local server.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::serial]
+async fn copilot_catalog_uses_provider_proxy_for_fixed_and_auto_models() {
+    use crate::proxy::http_client::{self, test_support::SystemProxyEnv};
+    use axum::{extract::Request, Json};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _env = SystemProxyEnv::enter();
+    http_client::apply_proxy(None).unwrap();
+
+    for model in ["gpt-example", "copilot-fusion-auto"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let origin = proxy.replacen("127.0.0.1", "0.0.0.0", 1);
+        let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let app = axum::Router::new().fallback(move |request: Request| {
+            let seen = seen.clone();
+            async move {
+                let path = request.uri().path();
+                // HTTP proxies receive an absolute URI, direct requests just the path.
+                seen.lock().await.push((path.to_owned(), request.uri().authority().is_some()));
+                let expires_at = chrono::Utc::now().timestamp() + 3600;
+                Json(match path {
+                    "/copilot_internal/v2/token" => json!({"token":"test-token","expires_at":expires_at}),
+                    "/models" => json!({"data":[{
+                        "id":"gpt-example","name":"Example","vendor":"OpenAI",
+                        "supported_endpoints":["/responses"], "model_picker_enabled":true,
+                        "billing":{"auto_discount":0}
+                    }]}),
+                    "/auto" => json!({"selected_model":"gpt-example","session_token":"test-session","expires_at":expires_at}),
+                    _ => json!({"status":"completed","output":[]}),
+                })
+            }
+        });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tmp = tempfile::tempdir().unwrap();
+        let auth = CopilotAuthManager::with_mock_server(tmp.path().to_path_buf(), &origin).await;
+        let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+        forwarder.test_copilot_auth = Some(Arc::new(RwLock::new(auth)));
+        let mut provider = test_provider_with_type(Some("github_copilot"));
+        provider.meta.as_mut().unwrap().proxy_url = Some(proxy);
+        forwarder
+            .current_provider_id_at_start
+            .clone_from(&provider.id);
+        let body = wire_body(json!({"model":model, "input":"Hello", "stream":false}));
+        forwarder
+            .forward_with_retry(
+                &AppType::Codex,
+                http::Method::POST,
+                "/v1/responses",
+                body,
+                HeaderMap::new(),
+                Extensions::new(),
+                &[provider],
+            )
+            .await
+            .unwrap_or_else(|failure| panic!("{model}: {}", failure.error));
+        let seen = requests.lock().await;
+        assert!(seen.contains(&("/copilot_internal/v2/token".into(), false)));
+        assert!(
+            seen.contains(&("/models".into(), true)),
+            "{model}: {seen:?}"
+        );
+        assert!(
+            seen.contains(&("/responses".into(), true)),
+            "{model}: {seen:?}"
+        );
+        if model == "copilot-fusion-auto" {
+            assert!(seen.contains(&("/auto".into(), true)), "{seen:?}");
+        }
+        assert!(
+            seen.iter()
+                .all(|(path, via_proxy)| *via_proxy == (path != "/copilot_internal/v2/token")),
+            "{seen:?}"
+        );
+        server.abort();
     }
 }
 
@@ -2550,6 +2634,7 @@ async fn codex_copilot_validates_client_model_before_runtime_lookup() {
                     app_type: &AppType::Codex,
                     method: &http::Method::POST,
                     provider: &copilot,
+                    provider_proxy: None,
                     endpoint: "/v1/responses",
                     headers: &HeaderMap::new(),
                     extensions: &Extensions::new(),
@@ -6631,6 +6716,7 @@ mod bookkeeping {
             app_type: &AppType::Claude,
             method: &http::Method::POST,
             provider: &card,
+            provider_proxy: None,
             endpoint: "/v1/messages",
             headers: &HeaderMap::new(),
             extensions: &Extensions::new(),
@@ -7121,26 +7207,34 @@ mod system_proxy_quit {
         let generation = http_client::generation();
         let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
 
-        let error = forwarder
-            .send_upstream(
-                &url,
-                "upstream",
-                &http::Method::POST,
-                http::HeaderMap::new(),
-                &http::Extensions::new(),
-                b"{}".to_vec(),
-                false,
-                false, // preserve_exact_header_case → pooled reqwest path
-                None,
-                Some("socks5://127.0.0.1:1"),
-            )
-            .await
-            .err()
-            .expect("provider proxy is unreachable");
-        assert!(
-            matches!(&error, ProxyError::ForwardFailed(_)),
-            "request must not bypass the provider proxy: {error:?}"
-        );
+        // HTTP with an empty header map used to fall through to the direct
+        // hyper-util client. Both transports must surface an unreachable proxy.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        for (proxy, preserve_case) in [
+            ("socks5://127.0.0.1:1", false),
+            ("http://127.0.0.1:1", true),
+        ] {
+            let error = forwarder
+                .send_upstream(
+                    &url,
+                    "upstream",
+                    &http::Method::POST,
+                    http::HeaderMap::new(),
+                    &http::Extensions::new(),
+                    b"{}".to_vec(),
+                    false,
+                    preserve_case,
+                    None,
+                    Some(proxy),
+                )
+                .await
+                .err()
+                .expect("provider proxy is unreachable");
+            assert!(
+                matches!(&error, ProxyError::ForwardFailed(_)),
+                "request must not bypass the provider proxy {proxy}: {error:?}"
+            );
+        }
         assert_eq!(http_client::generation(), generation);
     }
 }

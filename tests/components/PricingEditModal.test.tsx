@@ -1,7 +1,8 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PricingEditModal } from "@/components/usage/PricingEditModal";
+import { formatPrice } from "@/lib/modelsDevPricing";
 import type { ModelPricing } from "@/types/usage";
 
 vi.mock("react-i18next", () => ({
@@ -18,9 +19,10 @@ vi.mock("sonner", () => ({
   },
 }));
 
+const updatePricing = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/query/usage", () => ({
   useUpdateModelPricing: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: updatePricing,
     isPending: false,
   }),
 }));
@@ -49,13 +51,6 @@ const model: ModelPricing = {
   cacheCreationCostPerMillion: "0",
 };
 
-const PRICE_FIELDS = [
-  { id: "inputCost", label: "输入成本" },
-  { id: "outputCost", label: "输出成本" },
-  { id: "cacheReadCost", label: "缓存读取成本" },
-  { id: "cacheCreationCost", label: "缓存写入成本" },
-] as const;
-
 describe("PricingEditModal", () => {
   it("keeps manual editing available and waits for a catalog before showing import", () => {
     const { rerender } = render(
@@ -79,18 +74,36 @@ describe("PricingEditModal", () => {
     ).toBeEnabled();
   });
 
-  it("all price inputs have step=0.0001", () => {
-    render(<PricingEditModal open model={model} onClose={() => {}} />);
+  it("saves a model whose imported prices have six decimals", async () => {
+    const prices = {
+      inputCostPerMillion: formatPrice(0.449149),
+      outputCostPerMillion: formatPrice(1.347447),
+      cacheReadCostPerMillion: formatPrice(0.044915),
+      cacheCreationCostPerMillion: formatPrice(0.185547),
+    };
+    render(
+      <PricingEditModal
+        open
+        model={{ ...model, ...prices }}
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("显示名称"), {
+      target: { value: "Renamed" },
+    });
+    // 点按钮才会走浏览器自己的表单校验，直接触发 submit 事件测不出来
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    for (const { id } of PRICE_FIELDS) {
-      const input = screen.getByLabelText(
-        /每百万 tokens/ as unknown as string,
-        {
-          selector: `#${id}`,
-        },
-      ) as HTMLInputElement;
-      expect(input).toHaveAttribute("step", "0.0001");
-    }
+    await waitFor(() =>
+      expect(updatePricing).toHaveBeenCalledWith({
+        modelId: "deepseek-v4",
+        displayName: "Renamed",
+        inputCost: "0.449149",
+        outputCost: "1.347447",
+        cacheReadCost: "0.044915",
+        cacheCreationCost: "0.185547",
+      }),
+    );
   });
 
   it("accepts precise cache read cost like 0.0028", () => {
