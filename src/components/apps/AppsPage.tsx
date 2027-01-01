@@ -380,13 +380,6 @@ export function AppsPage() {
     staleTime: 30_000,
   });
   const {
-    data: agyDesktopStatus,
-    isPending: isAgyDesktopStatusPending,
-    isFetching: checkingAgyDesktop,
-    isError: agyDesktopFailed,
-    refetch: refetchAgyDesktopStatus,
-  } = agyDesktop;
-  const {
     data: grokBuildDesktopStatus,
     isPending: isGrokBuildDesktopStatusPending,
     refetch: refetchGrokBuildDesktopStatus,
@@ -674,9 +667,9 @@ export function AppsPage() {
   // 和 CLI 共用配置的三个桌面版说的是同一件事，共用一段说明
   const companions: Partial<Record<ToolName, CompanionDesktop>> = {
     agy: {
-      status: agyDesktopStatus,
-      geminiCli: agyDesktopStatus?.geminiCli,
-      pending: isAgyDesktopStatusPending,
+      status: agyDesktop.data,
+      geminiCli: agyDesktop.data?.geminiCli,
+      pending: agyDesktop.isPending,
       help: "appsPage.companionDesktopHelp",
     },
     grok: {
@@ -876,7 +869,7 @@ export function AppsPage() {
                   refreshClaudeDesktop(),
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
-                  refetchAgyDesktopStatus(),
+                  agyDesktop.refetch(),
                   refetchDshDesktopStatus(),
                   refetchOpencodeDesktopStatus(),
                   refetchGrokBuildDesktopStatus(),
@@ -1054,12 +1047,12 @@ export function AppsPage() {
           toolVersionByName={tools.toolVersionByName}
           installationReports={tools.installReports}
           lastCheckedAt={tools.lastCheckedAt}
-          geminiCli={agyDesktopStatus?.geminiCli}
+          hasGeminiCli={Boolean(agyDesktop.data?.geminiCli)}
           agyCurlBlocked={
-            checkingAgyDesktop ||
-            agyDesktopFailed ||
-            !agyDesktopStatus ||
-            agyDesktopStatus.geminiAtCurlTarget
+            agyDesktop.isFetching ||
+            agyDesktop.isError ||
+            !agyDesktop.data ||
+            agyDesktop.data.geminiAtCurlTarget
           }
           hasDesktop={(app) =>
             app === "claude-desktop"
@@ -1612,14 +1605,13 @@ function ToolRow({
         : channels.length === 1
           ? channels[0]
           : sourceLabel;
-  let selectionMessage: string | null = null;
-  if (
+  const showCliSelection =
     policy?.supported &&
-    !explicitSelection &&
     ((!desktop && (!gemini || policy.path)) ||
       cliCopies.length > 0 ||
-      policy.selected_path)
-  ) {
+      policy.selected_path);
+  let selectionMessage: string | null = null;
+  if (showCliSelection && !explicitSelection) {
     if (automaticSelection) {
       if ((channels.length > 1 || policy.path) && selectedChannel) {
         selectionMessage = t("appsPage.cliUsingAutomatic", {
@@ -1903,23 +1895,12 @@ function ToolRow({
       ).length
     : 0;
   const selectionIssue =
-    policy?.supported &&
-    ((!desktop && (!gemini || policy.path)) ||
-      cliCopies.length > 0 ||
-      policy.selected_path) &&
+    showCliSelection &&
     (policy.selection === "disabled" ||
       policy.selection === "ambiguous" ||
       (policy.selection === "unavailable" &&
         (cliCopies.length > 0 || Boolean(policy.path))))
-      ? t(
-          policy.selection === "disabled"
-            ? cliCopies.length > 1
-              ? "appsPage.cliAllDisabled"
-              : "appsPage.cliInstallationDisabled"
-            : policy.selection === "ambiguous"
-              ? "appsPage.cliSelectionAmbiguous"
-              : "appsPage.cliSelectionUnavailable",
-        )
+      ? selectionMessage
       : null;
   const selectionStatus = selectionIssue ? (
     <span
@@ -1980,7 +1961,9 @@ function ToolRow({
     bundled?.version ??
     (bundled && detailsByPath.get(bundled.path)?.package_version) ??
     (bundled?.runnable && rows.length === 1 ? displayVersion : undefined);
-  const visibleRows = displayRows.filter((copy) => copy !== bundled);
+  const visibleRows = bundled
+    ? displayRows.filter((copy) => copy !== bundled)
+    : displayRows;
   const installationGroups = [
     {
       owner: tool,

@@ -19,11 +19,7 @@ import {
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
 import { isToolPresent, useWorkbuddyStatus } from "@/hooks/useAppDisplayOrder";
-import type {
-  InstallMethod,
-  ToolInstallation,
-  ToolInstallationReport,
-} from "@/lib/api/settings";
+import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { copyText } from "@/lib/clipboard";
 import { isLinux, isWindows } from "@/lib/platform";
@@ -85,7 +81,7 @@ export function InstallCommandsDialog({
   toolVersionByName,
   installationReports,
   lastCheckedAt = null,
-  geminiCli,
+  hasGeminiCli = false,
   agyCurlBlocked,
   hasDesktop,
   isAppInstalled,
@@ -105,7 +101,7 @@ export function InstallCommandsDialog({
     Record<ToolName, ToolInstallationReport>
   > | null;
   lastCheckedAt?: number | null;
-  geminiCli?: ToolInstallation | null;
+  hasGeminiCli?: boolean;
   agyCurlBlocked?: boolean;
   hasDesktop?: (app: InstallApp) => boolean;
   isAppInstalled?: (app: Exclude<InstallApp, "workbuddy">) => boolean;
@@ -253,9 +249,7 @@ export function InstallCommandsDialog({
     ? (report?.installs ?? desktopCliInstalls ?? [])
     : [];
   const hasGemini =
-    tool === "agy" &&
-    !isWsl &&
-    (Boolean(geminiCli) || copies.some(isGeminiAgyCopy));
+    tool === "agy" && !isWsl && (hasGeminiCli || copies.some(isGeminiAgyCopy));
   const installed =
     desktopInstalled ||
     hasGemini ||

@@ -1437,6 +1437,13 @@ describe("AppsPage visibility column", () => {
       source: "desktop",
       is_path_default: false,
     });
+    const geminiAlias = {
+      ...geminiCli,
+      path: "/usr/local/bin/agy",
+      real_path: "/Volumes/Test/Gemini 2.app/Contents/Helpers/agy",
+      is_path_default: true,
+    };
+    const failedAlias = { ...geminiAlias, version: null, runnable: false };
     beforeEach(() => {
       mocks.getAgyDesktopStatus.mockImplementation(async () => ({
         ...mocks.agyDesktopStatus,
@@ -1455,11 +1462,9 @@ describe("AppsPage visibility column", () => {
           });
           mockToolInstallations("agy", [
             {
-              ...geminiCli,
-              path: "/usr/local/bin/agy",
+              ...failedAlias,
               real_path: geminiCli.path,
-              version: null,
-              runnable: false,
+              is_path_default: false,
             },
           ]);
         }
@@ -1514,11 +1519,8 @@ describe("AppsPage visibility column", () => {
       ]);
       mockToolInstallations("agy", [
         {
-          ...geminiCli,
-          path: "/usr/local/bin/agy",
-          real_path: "/Users/test" + geminiCli.path,
+          ...geminiAlias,
           version: "1.5.32",
-          is_path_default: true,
         },
       ]);
       await renderApps();
@@ -1529,7 +1531,7 @@ describe("AppsPage visibility column", () => {
         geminiCli.path,
       );
       expect(row.getByText("1.5.32").closest("li")).toHaveTextContent(
-        "/Users/test" + geminiCli.path,
+        geminiAlias.real_path,
       );
     });
 
@@ -1552,21 +1554,15 @@ describe("AppsPage visibility column", () => {
             ...mocks.agyDesktopStatus,
             geminiAtCurlTarget: occupied,
           });
-        const real_path = "/Volumes/Test/Gemini 2.app/Contents/Helpers/agy";
-        const alias = {
-          ...geminiCli,
-          path: occupied ? "/Users/test/.local/bin/agy" : "/usr/local/bin/agy",
-          real_path,
-          version: null,
-          runnable: false,
-          is_path_default: true,
-        };
+        const alias = occupied
+          ? { ...failedAlias, path: "/Users/test/.local/bin/agy" }
+          : failedAlias;
         mocks.getToolInstallationReports.mockResolvedValue([
           report("agy", { installs: [alias], unmanaged: true }),
         ]);
         await renderApps();
         const row = card("Antigravity");
-        expect(row.getByTitle(real_path)).toBeVisible();
+        expect(row.getByTitle(alias.real_path)).toBeVisible();
         expect(row.getByText("common.unknown")).toBeVisible();
         const user = userEvent.setup();
         await user.click(row.getByRole("button", { name: "Antigravity" }));
@@ -1655,19 +1651,11 @@ describe("AppsPage visibility column", () => {
     );
 
     it("does not borrow a standalone version for an ambiguous Gemini alias", async () => {
-      const path = "/usr/local/bin/agy";
       mocks.getToolVersions.mockResolvedValue([
         { name: "agy", version: "1.6.7", env_type: "macos" },
       ]);
       const installs = [
-        {
-          ...geminiCli,
-          path,
-          real_path: "/Volumes/Test" + geminiCli.path,
-          version: null,
-          runnable: false,
-          is_path_default: true,
-        },
+        failedAlias,
         candidate(null, {
           path: "/opt/homebrew/bin/agy",
           version: "1.6.7",
@@ -1684,7 +1672,7 @@ describe("AppsPage visibility column", () => {
         await probe.promise;
         return installs.map((copy) => ({
           installation:
-            copy.path === path
+            copy.path === failedAlias.path
               ? { ...copy, runnable: true, version: "1.5.32" }
               : copy,
         }));
@@ -1696,7 +1684,7 @@ describe("AppsPage visibility column", () => {
       });
       await renderApps();
       const row = card("Antigravity");
-      expect(await row.findByTitle(path)).toBeVisible();
+      expect(await row.findByTitle(failedAlias.path)).toBeVisible();
       expect(row.queryByText("1.6.7")).toBeNull();
       expect(row.getByText("common.unknown")).toBeVisible();
       probe.resolve();
@@ -1751,14 +1739,9 @@ describe("AppsPage visibility column", () => {
         const tools = await import("@/components/apps/useToolManagement");
         if (!known)
           mocks.getAgyDesktopStatus.mockResolvedValue(mocks.agyDesktopStatus);
-        const alias = {
-          ...geminiCli,
-          path: "/usr/local/bin/agy",
-          real_path: known
-            ? geminiCli.path
-            : "/Volumes/Test/Gemini 2.app/Contents/Helpers/agy",
-          is_path_default: true,
-        };
+        const alias = known
+          ? { ...geminiAlias, real_path: geminiCli.path }
+          : geminiAlias;
         mocks.listToolInstallations.mockResolvedValue([
           { tool: "agy", installs: [alias] },
         ]);

@@ -1819,26 +1819,20 @@ use crate::agy_config::is_gemini_agy;
 
 #[cfg(target_os = "macos")]
 fn gemini_agy_installation() -> Option<ToolInstallation> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let dirs = [
+    let real = [
         PathBuf::from("/Applications"),
         crate::config::get_home_dir().join("Applications"),
-    ];
-    let real = dirs.iter().find_map(|dir| {
-        let real = dir
-            .join("Gemini.app/Contents/Helpers/agy")
+    ]
+    .iter()
+    .filter_map(|dir| {
+        dir.join("Gemini.app/Contents/Helpers/agy")
             .canonicalize()
-            .ok()?;
-        let metadata = real.metadata().ok()?;
-        if !metadata.is_file()
-            || metadata.permissions().mode() & 0o111 == 0
-            || !is_gemini_agy(&real)
-            || !crate::config::macos_has_developer_signature(&real, "agy", "EQHXZ8M8AV")
-        {
-            return None;
-        }
-        Some(real)
+            .ok()
+    })
+    .find(|path| {
+        is_launchable_file(path)
+            && is_gemini_agy(path)
+            && crate::config::macos_has_developer_signature(path, "agy", "EQHXZ8M8AV")
     })?;
     let result = probe_agy_version(&real, CommandDeadline::for_install_probe(None)?);
     let output = result.as_ref().ok().filter(|out| out.status.success());
@@ -4147,8 +4141,7 @@ fn mise_shim_target(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
-    // mise chooses by working directory. Match the agy probe and account commands.
+    // macOS 上 agy 与后台探测和登录使用同一目录，其他工具按终端的 home 解析。
     if cfg!(target_os = "macos") && tool == "agy" {
         if let Some(dir) = crate::agy_config::neutral_current_dir() {
             cmd.current_dir(dir);
