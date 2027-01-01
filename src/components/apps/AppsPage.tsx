@@ -117,6 +117,7 @@ import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
   ENV_BADGE_CONFIG,
   isGeminiAgyCopy,
+  geminiVersion,
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
@@ -231,7 +232,12 @@ export function AppsPage() {
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
   const otherQoderTool = qoderTool === "qoder" ? "qodercn" : "qoder";
-  const tools = useToolManagement(expanded, qoderTool);
+  const agyDesktop = useQuery({
+    queryKey: ["agy-desktop-status"],
+    queryFn: () => settingsApi.getAgyDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const tools = useToolManagement(expanded, qoderTool, agyDesktop);
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -379,11 +385,7 @@ export function AppsPage() {
     isFetching: checkingAgyDesktop,
     isError: agyDesktopFailed,
     refetch: refetchAgyDesktopStatus,
-  } = useQuery({
-    queryKey: ["agy-desktop-status"],
-    queryFn: () => settingsApi.getAgyDesktopStatus(),
-    staleTime: 30_000,
-  });
+  } = agyDesktop;
   const {
     data: grokBuildDesktopStatus,
     isPending: isGrokBuildDesktopStatusPending,
@@ -1381,12 +1383,6 @@ function ToolRow({
         )
       : undefined;
   const gemini = geminiCopy ?? helper;
-  // The tool-wide probe can fall back to another agy after a PATH failure.
-  const geminiVersion = (copy: ToolInstallation) =>
-    copy.version ??
-    ((copy.real_path ?? copy.path) === helper?.path
-      ? helper?.version
-      : undefined);
   const cliCopies = rows.filter((install) => !isDesktopCopy(install));
   const isCliDisabled = (install: ToolInstallation) =>
     Boolean(
@@ -1757,7 +1753,8 @@ function ToolRow({
   ) : primaryGemini || (desktopManaged && !selectedCopy && !broken) ? (
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
       {primaryGemini
-        ? (geminiVersion(primaryInstall) ?? t("common.unknown"))
+        ? (geminiVersion(primaryInstall, helper, primaryDetail?.installation) ??
+          t("common.unknown"))
         : (desktop?.version ??
           info?.version ??
           t("appsPage.detectedInstalled"))}
@@ -2081,8 +2078,9 @@ function ToolRow({
                     : undefined;
                   const isGemini = tool === "agy" && isGeminiAgyCopy(install);
                   const copyVersion =
-                    (isGemini ? geminiVersion(install) : install.version) ??
-                    detail?.package_version;
+                    (isGemini
+                      ? geminiVersion(install, helper)
+                      : install.version) ?? detail?.package_version;
                   const copyHasUpdate = Boolean(
                     independent &&
                       detail?.latest_version &&
@@ -2288,7 +2286,7 @@ function ToolRow({
         !broken
       ? {
           installPath: gemini.real_path ?? gemini.path,
-          version: geminiVersion(gemini) ?? t("common.unknown"),
+          version: geminiVersion(gemini, helper) ?? t("common.unknown"),
         }
       : undefined;
   const details =

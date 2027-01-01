@@ -7,13 +7,18 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import {
+  useQueries,
+  useQuery,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import type { ToolUpgradePreview } from "@/components/settings/ToolUpgradeConfirmDialog";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "@/lib/toast";
 import { settingsApi } from "@/lib/api";
 import type {
+  AgyDesktopStatus,
   DesktopToolInstallation,
   InstallMethod,
   NodeRequirementGap,
@@ -73,6 +78,24 @@ export interface ToolVersion {
 // A PATH alias can point to a different Gemini bundle than the one found in Applications.
 export function isGeminiAgyCopy(copy: ToolInstallation) {
   return copy.source === "desktop" && copy.gemini_bundled === true;
+}
+
+// A tool-wide version can belong to a different agy installation.
+export function geminiVersion(
+  copy: ToolInstallation,
+  helper?: ToolInstallation | null,
+  inspected?: ToolInstallation,
+) {
+  const path = copy.real_path ?? copy.path;
+  if (
+    inspected &&
+    isGeminiAgyCopy(inspected) &&
+    (inspected.real_path ?? inspected.path) === path &&
+    inspected.version
+  ) {
+    return inspected.version;
+  }
+  return copy.version ?? (path === helper?.path ? helper.version : undefined);
 }
 
 /** A cached version can outlive the last accessible native installation.
@@ -771,6 +794,7 @@ export function useToolUpdatesAvailable(
 export function useToolManagement(
   expanded: Partial<Record<ToolName, boolean>> = {},
   qoderTool: QoderTool = "qoder",
+  agyDesktop?: UseQueryResult<AgyDesktopStatus>,
 ) {
   const { t } = useTranslation();
   const {
@@ -866,6 +890,16 @@ export function useToolManagement(
       isPrereleaseVersion(info?.latest_version) &&
       isUpdateAvailable(info?.version, info?.latest_version);
     const checkLatest = checkIndependentUpdates || pinPrerelease;
+    // Let startup probes settle before filling a missing sidebar version.
+    const probeGemini =
+      tool === "agy" &&
+      !isLoadingTools &&
+      !installationReportsPending &&
+      !agyDesktop?.isPending &&
+      detectedInstalls?.length === 1 &&
+      primary?.runnable &&
+      isGeminiAgyCopy(primary) &&
+      !geminiVersion(primary, agyDesktop?.data?.geminiCli);
     return {
       tool,
       report,
@@ -874,11 +908,16 @@ export function useToolManagement(
       detectionError: toolDetectionError(info, overviews?.[tool], report),
       checkIndependentUpdates,
       checkLatest,
+      enabled:
+        !usesWsl &&
+        (Boolean(expanded[tool]) ||
+          probeGemini ||
+          (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
     };
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, detectedInstalls, usesWsl, checkLatest }) => ({
+      ({ tool, detectedInstalls, checkLatest, enabled }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
@@ -892,10 +931,7 @@ export function useToolManagement(
         ],
         queryFn: () =>
           settingsApi.getToolInstallationUpdates(tool, undefined, checkLatest),
-        enabled:
-          !usesWsl &&
-          (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
+        enabled,
         staleTime: 30_000,
         retry: false,
       }),
