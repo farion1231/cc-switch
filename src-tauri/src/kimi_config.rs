@@ -155,10 +155,15 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
         ));
     }
     let provider = &config["provider"];
-    if !matches!(
-        provider.get("type").and_then(Value::as_str),
-        Some("kimi" | "openai" | "openai_responses" | "anthropic" | "google-genai" | "vertexai")
-    ) {
+    let kind = provider.get("type").and_then(Value::as_str);
+    // These two can sign in with the machine's own cloud credentials instead of a key.
+    let is_cloud = matches!(kind, Some("bedrock" | "vertexai"));
+    if !is_cloud
+        && !matches!(
+            kind,
+            Some("kimi" | "openai" | "openai_responses" | "anthropic" | "google-genai")
+        )
+    {
         return Err(AppError::InvalidInput(
             "Select a supported Kimi Code provider type".into(),
         ));
@@ -175,10 +180,11 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
         ));
     }
     // Kimi refreshes native OAuth credentials; references must survive provider edits.
-    if provider
-        .get("api_key")
-        .and_then(Value::as_str)
-        .is_none_or(|key| key.trim().is_empty())
+    if !is_cloud
+        && provider
+            .get("api_key")
+            .and_then(Value::as_str)
+            .is_none_or(|key| key.trim().is_empty())
         && provider
             .pointer("/oauth/key")
             .and_then(Value::as_str)
@@ -1087,6 +1093,24 @@ mod tests {
         let mut invalid = node();
         invalid["models"]["test/model.v1"]["max_context_size"] = json!(0);
         assert!(validate_provider("test", &invalid).is_err());
+    }
+
+    /// Bedrock 走 AWS 凭据链、Vertex 走 ADC，都没有 Key；别的协议仍然必须有。
+    #[test]
+    fn cloud_providers_need_no_api_key() {
+        for (kind, env) in [
+            ("bedrock", json!({ "AWS_REGION": "us-east-1" })),
+            (
+                "vertexai",
+                json!({ "GOOGLE_CLOUD_PROJECT": "p", "GOOGLE_CLOUD_LOCATION": "global" }),
+            ),
+        ] {
+            let mut config = node();
+            config["provider"] = json!({ "type": kind, "env": env });
+            validate_provider("test", &config).unwrap();
+            config["provider"]["type"] = json!("anthropic");
+            assert!(validate_provider("test", &config).is_err());
+        }
     }
 
     #[test]

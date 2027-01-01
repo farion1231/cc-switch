@@ -28,6 +28,21 @@ export function kimiConfigToToml(
   return `${stringifyToml({ providers: { [key]: config.provider }, models }).trim()}\n`;
 }
 
+/** 表单读不懂的配置照原样显示，让用户能在编辑框里看到并改好。 */
+export function rawKimiConfigToToml(raw: unknown, key: string): string {
+  const config = isTable(raw) ? raw : {};
+  const models = isTable(config.models) ? config.models : {};
+  return kimiConfigToToml(
+    {
+      provider: isTable(config.provider) ? config.provider : {},
+      models: Object.fromEntries(
+        Object.entries(models).filter(([, model]) => isTable(model)),
+      ),
+    } as KimiProviderConfig,
+    key,
+  );
+}
+
 export type KimiTomlError =
   | { kind: "syntax"; detail: string }
   | { kind: "scope" }

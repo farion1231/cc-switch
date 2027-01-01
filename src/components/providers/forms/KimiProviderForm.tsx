@@ -32,6 +32,7 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import {
   emptyKimiConfig,
+  isKimiCloudType,
   kimiConfigSchema,
   kimiProviderPresets,
   kimiAccountPreset,
@@ -48,6 +49,7 @@ import {
 import {
   kimiConfigFromToml,
   kimiConfigToToml,
+  rawKimiConfigToToml,
   type KimiTomlError,
 } from "./helpers/kimiToml";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
@@ -115,6 +117,7 @@ const PROVIDER_TYPE_LABELS: Record<
   anthropic: "Anthropic Messages",
   "google-genai": "Google Generative AI",
   vertexai: "Google Vertex AI",
+  bedrock: "Amazon Bedrock",
 };
 
 const PRESETS = [
@@ -137,16 +140,29 @@ export function KimiProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
-  const [config, setConfig] = useState<KimiProviderConfig>(() =>
-    kimiConfigSchema.parse(initialData?.settingsConfig ?? emptyKimiConfig()),
+  // 手写的配置可能是表单读不懂的：把原文放进编辑框、标出错误，不能让整个窗口崩掉。
+  const [initial] = useState(() =>
+    kimiConfigSchema.safeParse(
+      initialData?.settingsConfig ?? emptyKimiConfig(),
+    ),
+  );
+  const [config, setConfig] = useState<KimiProviderConfig>(
+    () => initial.data ?? emptyKimiConfig(),
   );
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   // 编辑器里显示的是这一家在 config.toml 里的表；键还没填时先用 custom 占位。
   const textKey = providerKey || "custom";
   const [text, setText] = useState(() =>
-    kimiConfigToToml(config, providerId || "custom"),
+    initial.success
+      ? kimiConfigToToml(config, providerId || "custom")
+      : rawKimiConfigToToml(
+          initialData?.settingsConfig,
+          providerId || "custom",
+        ),
   );
-  const [textError, setTextError] = useState<KimiTomlError | null>(null);
+  const [textError, setTextError] = useState<KimiTomlError | null>(
+    initial.success ? null : { kind: "schema" },
+  );
   const [presetId, setPresetId] = useState("custom");
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
@@ -178,8 +194,10 @@ export function KimiProviderForm({
     },
   });
   const name = form.watch("name");
+  const isCloud = isKimiCloudType(config.provider.type);
   const hasApiKey = Boolean(
-    config.provider.api_key?.trim() ||
+    isCloud ||
+      config.provider.api_key?.trim() ||
       config.provider.oauth?.key ||
       config.provider.api_key_env ||
       Object.entries(config.provider.env ?? {}).some(
@@ -231,7 +249,7 @@ export function KimiProviderForm({
             })),
         ...nameIssues(t, name),
         ...apiKeyIssues(t, "kimi-api-key", hasApiKey),
-        ...(isEdit && config.provider.base_url === undefined
+        ...((isEdit || isCloud) && config.provider.base_url === undefined
           ? []
           : urlIssues(t, "kimi-base-url", config.provider.base_url ?? "")),
         ...modelIssues(
@@ -244,7 +262,7 @@ export function KimiProviderForm({
           { allowDuplicates: true },
         ),
         ...Object.entries(config.models)
-          .filter(([, model]) => !(model.max_context_size > 0))
+          .filter(([, model]) => !model.max_context_size)
           .map(([key]) => ({
             field: `kimi-context-${key}`,
             message: t("providerForm.validation.contextWindowRequired"),
@@ -426,8 +444,15 @@ export function KimiProviderForm({
     // 弹窗里已经显示过这些参数，补完不再提示。
     for (const [key, id] of added) fillModelMetadataFor(key, id, true);
   };
-  const updateProvider = (patch: Partial<KimiProviderConfig["provider"]>) =>
-    update({ ...config, provider: { ...config.provider, ...patch } });
+  const updateProvider = (patch: Partial<KimiProviderConfig["provider"]>) => {
+    const provider = { ...config.provider, ...patch };
+    if (isKimiCloudType(provider.type)) {
+      // 留空就是不写：空字符串会被当成填了一个无效的地址或 Key。
+      if (!provider.base_url?.trim()) delete provider.base_url;
+      if (!provider.api_key?.trim()) delete provider.api_key;
+    }
+    update({ ...config, provider });
+  };
   const updateModel = (
     key: string,
     patch: Partial<KimiProviderConfig["models"][string]>,
@@ -617,7 +642,7 @@ export function KimiProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                required={!config.provider.oauth}
+                required={!config.provider.oauth && !isCloud}
                 error={errorFor("kimi-api-key")}
               />
               <EndpointField
@@ -858,7 +883,7 @@ export function KimiProviderForm({
                               });
                             }}
                             error={
-                              model.max_context_size > 0
+                              model.max_context_size
                                 ? undefined
                                 : t(
                                     "providerForm.validation.contextWindowRequired",
