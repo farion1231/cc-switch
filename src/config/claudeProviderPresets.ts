@@ -3531,6 +3531,24 @@ export const providerPresets: ProviderPreset[] = [
     apiFormat: "openai_chat",
   },
   {
+    name: "OλiV",
+    websiteUrl: "https://oaiv.top",
+    apiKeyUrl: "https://oaiv.top/register",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.oaiv.top",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-sonnet-5-5",
+      },
+    },
+    endpointCandidates: ["https://api.oaiv.top"],
+    category: "aggregator",
+    icon: "oaiv",
+  },
+  {
     // Anthropic 官方平台 API Key 直连（按量计费，发 x-api-key，与上方 Claude Official 订阅登录独立）。
     name: "Anthropic API",
     websiteUrl: "https://platform.claude.com",
