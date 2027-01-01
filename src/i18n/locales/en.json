@@ -4171,7 +4171,6 @@
     "desktopInstallation": "Desktop app",
     "detectedInstalled": "Installed",
     "geminiDesktopHint": "Gemini Desktop installs and updates its own copy of the Antigravity CLI. Install the Antigravity CLI separately to use standalone CLI features in CC Switch.",
-    "standaloneCli": "Standalone CLI",
     "bundledCli": "Bundled CLI",
     "bundledCliVersion": "Bundled CLI {{version}}",
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",

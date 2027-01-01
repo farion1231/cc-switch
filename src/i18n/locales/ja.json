@@ -4171,7 +4171,6 @@
     "desktopInstallation": "デスクトップアプリ",
     "detectedInstalled": "インストール済み",
     "geminiDesktopHint": "内蔵の Antigravity CLI は Gemini Desktop と一緒にインストール、更新されます。CC Switch で単体の CLI 機能を使うには、Antigravity CLI を別途インストールしてください。",
-    "standaloneCli": "スタンドアロン CLI",
     "bundledCli": "同梱 CLI",
     "bundledCliVersion": "同梱 CLI {{version}}",
     "updateNeedsNode": "{{version}} には Node {{required}} が必要ですが、このインストールは Node {{current}} で動いています。先に Node を更新してください。",

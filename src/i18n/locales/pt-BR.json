@@ -4179,7 +4179,6 @@
     "grokBuildDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui; o menu Estado na linha do Grok Build acima controla se a entrada dele aparece na barra lateral. Altere a conta dele na Central de Contas, ou ative a sincronização em um provedor para gravar a URL e a chave de API. \"Não detectado\" não afeta a configuração.",
     "companionDesktopHelp": "O aplicativo desktop se atualiza sozinho e não pode ser instalado nem desinstalado aqui. Ele compartilha a configuração e a entrada na barra lateral com a CLI, e o menu Estado na linha acima controla se ele aparece. \"Não detectado\" não afeta a configuração.",
     "geminiDesktopHint": "O Gemini Desktop instala e atualiza sua própria cópia da CLI do Antigravity. Para usar os recursos da CLI independente no CC Switch, instale a CLI do Antigravity separadamente.",
-    "standaloneCli": "CLI independente",
     "bundledCli": "CLI incluída"
   },
   "appPage": {

@@ -2333,6 +2333,7 @@ function ToolRow({
         )}
         {installationList && <div>{installationList}</div>}
         {((companion && !installationList && !bundled) ||
+          (gemini && !hasCli && isVersionLoading && !usesWsl && !isBusy) ||
           fallbackUninstall) && (
           <div className="flex items-center gap-2 py-2 text-caption">
             <span>CLI</span>
@@ -2359,7 +2360,7 @@ function ToolRow({
           !isBusy &&
           (gemini || (!detectionError && reportedInstalls)) && (
             <div className="flex items-center gap-2 py-2 text-caption">
-              <span>{gemini ? t("appsPage.standaloneCli") : "CLI"}</span>
+              <span>CLI</span>
               <span className="ms-auto text-fg-2">
                 {t(
                   cliScanFailed

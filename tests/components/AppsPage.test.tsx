@@ -1451,6 +1451,28 @@ describe("AppsPage visibility column", () => {
       }));
     });
 
+    it("keeps the CLI row while checking for a standalone agy", async () => {
+      missing.add("agy");
+      const gate = deferred<void>();
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        if (tools.includes("agy")) await gate.promise;
+        return getVersions(tools);
+      });
+      const { AppsPage } = await import("@/components/apps/AppsPage");
+      mountApps(AppsPage);
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionInstalled")).toContain("agy"),
+      );
+      const row = card("Antigravity");
+      fireEvent.click(row.getByRole("button", { name: "Antigravity" }));
+      const loading = row.getByRole("status", { name: "common.loading" });
+      expect(loading.parentElement?.parentElement).toHaveTextContent("CLI");
+      expect(row.queryByText("settings.toolInstall")).toBeNull();
+      await act(async () => gate.resolve());
+      expect(await row.findByText("settings.toolInstall")).toBeVisible();
+    });
+
     it.each([false, true])(
       "keeps the helper separate from Desktop (installed: %s)",
       async (desktop) => {
@@ -1497,7 +1519,9 @@ describe("AppsPage visibility column", () => {
         await user.keyboard("{Escape}");
         expect(row.queryByText("appsPage.bundledCliVersion")).toBeNull();
         expect(row.queryByText("/usr/local/bin/agy")).toBeNull();
-        expect(row.getByText("appsPage.standaloneCli")).toBeVisible();
+        expect(
+          row.getByText("common.notInstalled").parentElement,
+        ).toHaveTextContent("CLI");
         expect(row.getByText("settings.toolInstall")).toBeVisible();
         expect(row.queryByText("settings.toolUninstall")).toBeNull();
         const dialog = await openInstallCommands(user);
@@ -1802,7 +1826,7 @@ describe("AppsPage visibility column", () => {
       expect(
         row.getByText("settings.toolUninstall").closest("li"),
       ).toHaveTextContent(path);
-      expect(row.queryByText("appsPage.standaloneCli")).toBeNull();
+      expect(row.queryByText("settings.toolInstall")).toBeNull();
     });
   });
 
