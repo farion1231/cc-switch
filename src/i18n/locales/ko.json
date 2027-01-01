@@ -2176,6 +2176,8 @@
     "terminalNeedsAdd": "터미널에서 모델을 선택할 수 있도록 먼저 이 공급자를 Copilot에 추가하세요."
   },
   "codexOauth": {
+    "retiredModels": "ChatGPT 계정으로는 더 이상 {{models}}을(를) 쓸 수 없습니다",
+    "replaceRetiredModels": "새 모델로 변경",
     "loginRequired": "먼저 ChatGPT에 로그인하세요.",
     "statusLoading": "계정 상태 로드 중...",
     "statusLoadFailed": "ChatGPT 계정 상태를 로드하지 못했습니다. 다시 시도해 주세요.",

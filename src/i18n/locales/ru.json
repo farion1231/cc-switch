@@ -2176,6 +2176,8 @@
     "terminalNeedsAdd": "Сначала добавьте этого провайдера в Copilot, чтобы терминал мог выбрать его модель."
   },
   "codexOauth": {
+    "retiredModels": "{{models}} больше не работает с аккаунтами ChatGPT",
+    "replaceRetiredModels": "Перейти на новую модель",
     "loginRequired": "Сначала войдите в ChatGPT",
     "statusLoading": "Загрузка статуса аккаунта...",
     "statusLoadFailed": "Не удалось загрузить статус аккаунта ChatGPT. Повторите попытку.",

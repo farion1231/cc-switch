@@ -2176,6 +2176,8 @@
     "terminalNeedsAdd": "Adicione este provedor ao Copilot primeiro para que o terminal possa selecionar o modelo dele."
   },
   "codexOauth": {
+    "retiredModels": "Contas do ChatGPT não podem mais usar {{models}}",
+    "replaceRetiredModels": "Usar o novo modelo",
     "loginRequired": "Por favor, entre no ChatGPT primeiro",
     "statusLoading": "Carregando status da conta...",
     "statusLoadFailed": "Falha ao carregar o status da conta do ChatGPT. Tente novamente.",

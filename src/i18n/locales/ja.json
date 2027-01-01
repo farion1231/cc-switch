@@ -2176,6 +2176,8 @@
     "terminalNeedsAdd": "ターミナルでモデルを選べるよう、先にこのプロバイダーを Copilot に追加してください。"
   },
   "codexOauth": {
+    "retiredModels": "ChatGPT アカウントでは {{models}} を使えなくなりました",
+    "replaceRetiredModels": "新しいモデルに変更",
     "loginRequired": "先に ChatGPT にログインしてください",
     "statusLoading": "アカウント状態を読み込み中...",
     "statusLoadFailed": "ChatGPT のアカウント状態を読み込めませんでした。再試行してください。",

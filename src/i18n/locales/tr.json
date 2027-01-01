@@ -2109,6 +2109,8 @@
     "terminalNeedsAdd": "Terminalin modelini seçebilmesi için önce bu sağlayıcıyı Copilot'a ekleyin."
   },
   "codexOauth": {
+    "retiredModels": "ChatGPT hesapları artık {{models}} kullanamıyor",
+    "replaceRetiredModels": "Yeni modele geç",
     "loginRequired": "Lütfen önce ChatGPT'de oturum açın",
     "statusLoading": "Hesap durumu yükleniyor...",
     "statusLoadFailed": "ChatGPT hesap durumu yüklenemedi. Lütfen tekrar deneyin.",

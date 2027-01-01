@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,9 @@ import StepcodeAccountQuotaFooter from "@/components/StepcodeAccountQuotaFooter"
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
 import { useStepcodeRegionLabel } from "@/lib/query/stepcode";
 import { managedAccountName } from "@/lib/managedAccountName";
+import { replaceRetiredChatGptModels } from "@/lib/retiredChatGptModels";
+import { useUpdateProviderMutation } from "@/lib/query/mutations";
+import type { AppId } from "@/lib/api";
 
 function useResolvedAgyAccount(boundAccountId: string | null) {
   const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
@@ -233,6 +236,43 @@ export function StepcodeOfficialQuota({
       inline={true}
       isCurrent={isCurrent}
     />
+  );
+}
+
+/** ChatGPT 登录卡还在用官方已下线的型号：说明原因，并能直接换成新型号。 */
+export function RetiredChatGptModelsLine({
+  provider,
+  appId,
+}: {
+  provider: Provider;
+  appId: AppId;
+}) {
+  const { t } = useTranslation();
+  const update = useUpdateProviderMutation(appId);
+  const upgrade = useMemo(
+    () => replaceRetiredChatGptModels(provider),
+    [provider],
+  );
+  if (!upgrade) return null;
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption">
+      <span className="inline-flex min-w-0 items-center gap-1 text-warning-text">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">
+          {t("codexOauth.retiredModels", {
+            models: upgrade.retired.join(" / "),
+          })}
+        </span>
+      </span>
+      <button
+        type="button"
+        className="shrink-0 font-medium text-action-text hover:underline disabled:opacity-50"
+        disabled={update.isPending}
+        onClick={() => update.mutate({ provider: upgrade.provider })}
+      >
+        {t("codexOauth.replaceRetiredModels")}
+      </button>
+    </div>
   );
 }
 

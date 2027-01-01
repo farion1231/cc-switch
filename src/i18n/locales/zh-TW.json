@@ -2176,6 +2176,8 @@
     "terminalNeedsAdd": "請先把這一家新增到 Copilot，終端機才能選到它的模型。"
   },
   "codexOauth": {
+    "retiredModels": "ChatGPT 帳號已無法使用 {{models}}",
+    "replaceRetiredModels": "換成新型號",
     "loginRequired": "請先登入 ChatGPT 帳號",
     "statusLoading": "正在載入帳號狀態...",
     "statusLoadFailed": "無法載入 ChatGPT 帳號狀態，請重試。",
