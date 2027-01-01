@@ -201,8 +201,6 @@ const pickInterval = async (
   user: ReturnType<typeof userEvent.setup>,
   label: string,
 ) => {
-  // jsdom 没有 scrollIntoView，下拉打开时会调
-  Element.prototype.scrollIntoView = vi.fn();
   await user.click(
     await screen.findByRole("combobox", { name: "usage.refreshInterval" }),
   );

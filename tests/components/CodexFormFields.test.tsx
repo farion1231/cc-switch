@@ -244,8 +244,6 @@ describe("CodexFormFields reasoning effort", () => {
   });
 
   it("lets the thinking field be turned off for reasoning_effort-only upstreams (#8970)", async () => {
-    // jsdom 没有 scrollIntoView，下拉打开时会调
-    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     renderReasoningForm();
 

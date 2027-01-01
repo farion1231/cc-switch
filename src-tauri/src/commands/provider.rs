@@ -767,8 +767,7 @@ pub async fn queryProviderUsage(
     let app_type = AppType::from_str(&app)?;
     // inner 可能以两种形式失败：
     //   1) 返回 Ok(UsageResult { success: false, .. }) —— 确定性失败（401、脚本
-    //      报错、未知供应商等）。写进 UsageCache 并刷新托盘，让
-    //      format_script_summary 的 success 守卫生效、suffix 自然消失。
+    //      报错、未知供应商等）。写进 UsageCache 并刷新托盘，托盘显示失败原因。
     //   2) 返回 Err(String) —— 瞬时传输失败（网络/超时）及 DB/Copilot fetch 等。
     //      不写失败快照、不 emit：保留上一份托盘快照，与前端 react-query reject
     //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写

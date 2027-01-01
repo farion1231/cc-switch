@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CodebuddyProviderForm,
   codebuddyModelsBase,
@@ -55,10 +55,6 @@ const render = (ui: ReactElement) =>
       {ui}
     </QueryClientProvider>,
   );
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
-});
 
 describe("CodebuddyProviderForm", () => {
   it("edits native fields while preserving unknown model settings", async () => {

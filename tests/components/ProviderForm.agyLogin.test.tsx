@@ -72,7 +72,6 @@ function renderLogin(
 
 describe("Antigravity login and API authentication", () => {
   it("saves upstream streaming on the provider, keeping the gateway configuration untouched", async () => {
-    Element.prototype.scrollIntoView ??= vi.fn();
     const onSubmit = renderLogin({ GEMINI_API_KEY: "fixture-key" });
     fireEvent.click(
       screen.getByRole("button", { name: /advancedOptionsToggle/ }),
@@ -90,7 +89,6 @@ describe("Antigravity login and API authentication", () => {
   });
 
   it("shows an existing upstream override and clears it when reset to auto", async () => {
-    Element.prototype.scrollIntoView ??= vi.fn();
     const onSubmit = renderLogin(
       { GEMINI_API_KEY: "fixture-key" },
       "agy",

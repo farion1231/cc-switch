@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { QoderProviderForm } from "@/components/providers/forms/QoderProviderForm";
 import type { ProviderFormProps } from "@/components/providers/forms/ProviderForm";
 import { qoderProviderPresets } from "@/config/qoderProviderPresets";
@@ -11,10 +11,6 @@ import { getSettings } from "../msw/state";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { expectSaveBlocked } from "../utils/saveBlocked";
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
-});
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({

@@ -38,7 +38,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
   window.matchMedia ??= vi.fn().mockReturnValue({
     matches: false,
     addEventListener: vi.fn(),

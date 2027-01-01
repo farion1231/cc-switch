@@ -1,35 +1,8 @@
-import type { ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import CodexConfigEditor from "@/components/providers/forms/CodexConfigEditor";
 import GeminiConfigEditor from "@/components/providers/forms/GeminiConfigEditor";
 import { AgyConfigEditor } from "@/components/providers/forms/AgyConfigEditor";
-
-vi.mock("@/components/common/FullScreenPanel", () => ({
-  FullScreenPanel: ({
-    isOpen,
-    title,
-    onClose,
-    children,
-    footer,
-  }: {
-    isOpen: boolean;
-    title: string;
-    onClose: () => void;
-    children: ReactNode;
-    footer?: ReactNode;
-  }) =>
-    isOpen ? (
-      <div data-testid="common-config-panel">
-        <button type="button" onClick={onClose}>
-          panel-close
-        </button>
-        <h2>{title}</h2>
-        <div>{children}</div>
-        <div>{footer}</div>
-      </div>
-    ) : null,
-}));
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({

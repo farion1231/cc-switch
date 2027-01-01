@@ -10,14 +10,14 @@
 //! | CX | 红线 | 锁在哪 |
 //! |---|---|---|
 //! | 01 | 第三方 Key 只落在活跃路由表里：不进 auth.json，不在顶层 | 本文件 |
-//! | 02 | 清除登录一律删 auth.json，永不写 `{}`（Codex 把 `{}` 当无 token 的 ChatGPT 模式，启动即报错） | 本文件；已有 `..._default_removes_auth_json_when_preservation_off` |
+//! | 02 | 清除登录一律删 auth.json，永不写 `{}`（Codex 把 `{}` 当无 token 的 ChatGPT 模式，启动即报错） | 本文件 |
 //! | 03 | 保留登录开关打开时，第三方切换不动 auth.json 的字节 | 本文件 |
 //! | 04 | 路由表已声明自己的鉴权（env_key / auth / Authorization 头）时不注入 Key | 本文件 |
 //! | 05 | `requires_openai_auth = true` 不妨碍注入 Key（否则 Codex 回退读官方 OAuth 发给第三方） | 本文件 |
-//! | 06 | 带 Key 但没有落点、或无 Key 却会回退官方登录的配置，拒绝切换 | 本文件；已有 `..._rejects_keyless_official_auth_fallback`、`..._rejects_empty_third_party_config` |
+//! | 06 | 带 Key 但没有落点、或无 Key 却会回退官方登录的配置，拒绝切换 | 本文件 |
 //! | 07 | 被拒的切换没有副作用：live 字节与 mtime、当前供应商、被拒卡的行都不变 | 本文件 |
 //! | 08 | 只有 model / MCP、没有路由的卡在保留开关打开时放行（有意保留的边界） | 已有 `provider_service_switch_codex_updates_live_and_config` |
-//! | 09 | 旧形态 `openai_base_url` 改道不进 live：Key 进非保留的路由表，顶层不留 `openai_base_url` | 本文件；已有三条 `..._normalizes_legacy_reroute_config` |
+//! | 09 | 旧形态 `openai_base_url` 改道不进 live：Key 进非保留的路由表，顶层不留 `openai_base_url` | 本文件；Key 写在 config 文本里的形态另有 `..._normalizes_config_carried_token` |
 //! | 10 | 归一化不覆盖用户自己的同名表 | 本文件 |
 //! | 11 | inline 写法的 `model_providers = { … }`：Key 落进 inline 表 | 本文件 |
 //! | 12 | 保留 id 大小写精确：`OpenAI`、`oss` 是合法自定义 id；不产出 `[model_providers.openai]` 这类保留表 | 本文件 |
@@ -226,7 +226,7 @@ fn snapshot(state: &AppState, target: &str) -> LiveSnapshot {
 #[test]
 fn third_party_key_lands_in_the_active_route_table() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
-    for preserve in [false, true] {
+    for (preserve, logged_in) in [(false, true), (true, true), (false, false), (true, false)] {
         reset_test_fs();
         set_login_preservation(preserve);
         let state = setup(
@@ -235,7 +235,7 @@ fn third_party_key_lands_in_the_active_route_table() {
                 Some("sk-relay"),
                 &relay_config("relay", "https://relay.example/v1"),
             )],
-            true,
+            logged_in,
         );
 
         switch(&state, "relay").expect("switch to relay");
@@ -243,13 +243,17 @@ fn third_party_key_lands_in_the_active_route_table() {
         assert_key_in_route(&live_config(), "https://relay.example/v1", "sk-relay");
         match live_auth() {
             Some(auth) => {
+                assert!(
+                    logged_in,
+                    "a third-party switch must not create auth.json: {auth}"
+                );
                 assert!(preserve, "auth.json must be deleted, not rewritten: {auth}");
                 assert_eq!(
                     auth, OAUTH_LOGIN,
                     "the preserved login must stay byte-identical"
                 );
             }
-            None => assert!(!preserve, "the preserved login was deleted"),
+            None => assert!(!(preserve && logged_in), "the preserved login was deleted"),
         }
     }
 }
@@ -379,10 +383,15 @@ fn refused_switches_have_no_side_effects() {
 
         let result = switch(&state, id);
 
-        assert!(
-            result.is_err(),
-            "{id} (preserve={preserve}) must be refused"
-        );
+        let Err(error) = result else {
+            panic!("{id} (preserve={preserve}) must be refused");
+        };
+        if config.is_empty() {
+            assert!(
+                error.to_string().contains("config.toml"),
+                "{id} (preserve={preserve}): the error must name the missing config.toml, got: {error}"
+            );
+        }
         assert_eq!(
             before,
             snapshot(&state, id),
@@ -395,17 +404,18 @@ fn refused_switches_have_no_side_effects() {
 #[test]
 fn legacy_openai_base_url_reroute_never_reaches_live() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
-    for preserve in [false, true] {
+    // 存量的卡有两种写法：只有顶层改道，或同时显式写了内置的 openai。
+    let configs = [
+        "model = \"gpt-5\"\nopenai_base_url = \"https://relay.example/v1\"\n",
+        "model_provider = \"openai\"\nmodel = \"gpt-5\"\nopenai_base_url = \"https://relay.example/v1\"\n",
+    ];
+    for (preserve, config) in [false, true]
+        .into_iter()
+        .flat_map(|preserve| configs.map(|config| (preserve, config)))
+    {
         reset_test_fs();
         set_login_preservation(preserve);
-        let state = setup(
-            vec![codex(
-                "legacy",
-                Some("sk-legacy"),
-                "model = \"gpt-5\"\nopenai_base_url = \"https://relay.example/v1\"\n",
-            )],
-            true,
-        );
+        let state = setup(vec![codex("legacy", Some("sk-legacy"), config)], true);
 
         switch(&state, "legacy").expect("switch to legacy reroute card");
 

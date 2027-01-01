@@ -112,7 +112,6 @@ async function pick(
 }
 
 beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
   window.matchMedia ??= vi.fn().mockReturnValue({
     matches: false,
     addListener: vi.fn(),

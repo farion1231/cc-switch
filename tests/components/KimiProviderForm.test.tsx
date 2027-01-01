@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { KimiProviderForm } from "@/components/providers/forms/KimiProviderForm";
@@ -14,10 +14,6 @@ import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
 import { expectSaveBlocked } from "../utils/saveBlocked";
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
-});
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({

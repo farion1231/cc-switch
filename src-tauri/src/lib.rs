@@ -1770,7 +1770,6 @@ pub fn run() {
             tray_panel::tray_panel_hide,
             tray_panel::tray_panel_action,
             tray::tray_app_page_seen,
-            commands::exit_proxy_apps_in_mode,
             commands::get_proxy_status,
             // Global & Per-App Config
             commands::get_global_proxy_config,

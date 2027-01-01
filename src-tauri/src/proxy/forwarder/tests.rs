@@ -3184,23 +3184,6 @@ fn copilot_request_detection_ignores_legacy_env_url() {
     }
 }
 
-/// 验证动态 endpoint 替换条件
-#[test]
-fn dynamic_endpoint_replacement_conditions() {
-    // 条件：is_copilot && !is_full_url
-    let test_cases = [
-        (true, false, true, "Copilot + 非 full_url 应该替换"),
-        (true, true, false, "Copilot + full_url 不应替换"),
-        (false, false, false, "非 Copilot 不应替换"),
-        (false, true, false, "非 Copilot + full_url 不应替换"),
-    ];
-
-    for (is_copilot, is_full_url, should_replace, desc) in test_cases {
-        let will_replace = is_copilot && !is_full_url;
-        assert_eq!(will_replace, should_replace, "{desc}");
-    }
-}
-
 // ===== P3: forwarder 层 media 开关回归测试 =====
 // 验证 gate 在 forwarder 这一层的"接线"，而非 media_sanitizer 纯函数本身。
 

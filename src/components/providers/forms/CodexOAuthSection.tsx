@@ -20,7 +20,6 @@ import {
 } from "./ManagedAccountRemoveDialog";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import CodexOauthAccountQuota from "@/components/CodexOauthAccountQuota";
-import { cn } from "@/lib/utils";
 import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import { managedAccountName } from "@/lib/managedAccountName";
 import {
@@ -33,7 +32,6 @@ import {
 } from "@/components/settings/auth/accountDetails";
 
 interface CodexOAuthSectionProps {
-  className?: string;
   /** select 模式只展示账号选择和管理入口；manage 模式展示完整账号管理 */
   mode?: "manage" | "select";
   /** 是否展示每个账号的订阅额度 */
@@ -42,26 +40,8 @@ interface CodexOAuthSectionProps {
   selectedAccountId?: string | null;
   /** 账号选择回调 */
   onAccountSelect?: (accountId: string | null) => void;
-  /** 用户主动选择了登录方式；自动失效清理不会触发 */
-  onSelectionConfirmed?: () => void;
-  /** 已选账号自动失效；由父级清除与该选择关联的确认状态 */
-  onSelectionInvalidated?: () => void;
   /** 打开账号管理入口 */
   onManageAccounts?: () => void;
-  /** 账号选择字段标题；官方供应商可使用“登录方式” */
-  selectionLabel?: string;
-  /** 空选择项文案；默认表示使用托管认证的默认账号 */
-  noneOptionLabel?: string;
-  /** 空选择项的补充说明；仅由明确知道其含义的调用方提供 */
-  noneOptionDescription?: string;
-  /** 是否允许不绑定托管账号 */
-  allowUnboundSelection?: boolean;
-  /** 不绑定选项不依赖托管账号状态，可在状态加载失败时继续选择 */
-  allowUnboundSelectionWithoutStatus?: boolean;
-  /** 固定展示原生 Codex 当前登录，不允许改绑 */
-  nativeLoginOnly?: boolean;
-  /** 新建官方卡时不预选登录方式，要求用户明确选择 */
-  requireExplicitSelection?: boolean;
   /** 是否开启 Codex FAST mode */
   fastModeEnabled?: boolean;
   /** FAST mode 切换回调 */
@@ -77,21 +57,11 @@ interface CodexOAuthSectionProps {
  * 用于将 Claude Code 请求反代到 Codex 后端 API。
  */
 export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
-  className,
   mode = "manage",
   showAccountQuota = false,
   selectedAccountId,
   onAccountSelect,
-  onSelectionConfirmed,
-  onSelectionInvalidated,
   onManageAccounts,
-  selectionLabel,
-  noneOptionLabel,
-  noneOptionDescription,
-  allowUnboundSelection = true,
-  allowUnboundSelectionWithoutStatus = false,
-  nativeLoginOnly = false,
-  requireExplicitSelection = false,
   fastModeEnabled = false,
   onFastModeChange,
   helpSide,
@@ -130,7 +100,6 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       onManageAccounts?.();
       return;
     }
-    onSelectionConfirmed?.();
     onAccountSelect?.(value === "none" ? null : value);
   };
 
@@ -149,17 +118,9 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     }
 
     if (!accounts.some((account) => account.id === selectedAccountId)) {
-      onSelectionInvalidated?.();
       onAccountSelect(null);
     }
-  }, [
-    accounts,
-    isStatusSuccess,
-    mode,
-    onAccountSelect,
-    onSelectionInvalidated,
-    selectedAccountId,
-  ]);
+  }, [accounts, isStatusSuccess, mode, onAccountSelect, selectedAccountId]);
 
   const confirmRemove = () => {
     const target = removeTarget;
@@ -168,7 +129,6 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     if (target?.kind !== "one") return;
     removeAccount(target.accountId);
     if (selectedAccountId === target.accountId) {
-      onSelectionInvalidated?.();
       onAccountSelect?.(null);
     }
   };
@@ -182,107 +142,69 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const selectedAccount = accounts.find(
     (account) => account.id === selectedAccountId,
   );
-  const accountChoicePlaceholder = t(
-    "codexOauth.officialAccountPlaceholder",
-    "请选择登录方式",
-  );
-  const accountSelectValue =
-    requireExplicitSelection && !selectedAccountId
-      ? "__official_account_required__"
-      : (selectedAccountId ??
-        (allowUnboundSelection ? "none" : "__managed_account_required__"));
-  const isAccountSelectionPlaceholder =
-    !selectedAccountId && (requireExplicitSelection || !allowUnboundSelection);
-  const accountSelectLabel = isAccountSelectionPlaceholder
-    ? accountChoicePlaceholder
-    : (selectedAccount && managedAccountName(selectedAccount)) ||
-      (selectedAccountId
-        ? isStatusError
-          ? t("codex.accountStatusUnavailable", "无法读取账号信息")
-          : isStatusSuccess
-            ? t("codex.boundAccountUnavailable", "绑定的账号不可用")
-            : t("codex.accountLoading", "正在加载账号…")
-        : undefined) ||
-      (allowUnboundSelection
-        ? (noneOptionLabel ?? t("codexOauth.useDefaultAccount", "使用默认账号"))
-        : t("codexOauth.selectAccountPlaceholder", "选择一个 ChatGPT 账号"));
+  // 下拉只在账号状态读到之后才显示，所以选中的账号不在列表里就是不可用
+  const accountSelectLabel =
+    (selectedAccount && managedAccountName(selectedAccount)) ||
+    (selectedAccountId
+      ? t("codex.boundAccountUnavailable", "绑定的账号不可用")
+      : t("codexOauth.useDefaultAccount", "使用默认账号"));
 
-  const accountSelect = (isStatusSuccess ||
-    (allowUnboundSelection && allowUnboundSelectionWithoutStatus)) &&
+  const accountSelect = isStatusSuccess &&
     onAccountSelect &&
-    (mode === "select" || hasAnyAccount || noneOptionLabel) && (
+    (mode === "select" || hasAnyAccount) && (
       <div className="space-y-2.5">
         <Label className="text-sm font-medium text-fg-1">
-          {selectionLabel ??
-            (mode === "select"
-              ? t("codexOauth.accountToUse", "使用的账号")
-              : t("codexOauth.selectAccount", "选择账号"))}
+          {mode === "select"
+            ? t("codexOauth.accountToUse", "使用的账号")
+            : t("codexOauth.selectAccount", "选择账号")}
         </Label>
         <Select
-          value={accountSelectValue}
+          value={selectedAccountId ?? "none"}
           onValueChange={handleAccountSelect}
-          disabled={nativeLoginOnly}
         >
           <SelectTrigger
             className="h-10 min-w-0 rounded-lg bg-surface px-3 shadow-sm"
-            aria-label={
-              selectionLabel ?? t("codexOauth.accountToUse", "使用的账号")
-            }
+            aria-label={t("codexOauth.accountToUse", "使用的账号")}
           >
             <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-left text-sm font-medium tracking-tight",
-                isAccountSelectionPlaceholder &&
-                  "font-normal tracking-normal text-fg-2",
-              )}
+              className="min-w-0 flex-1 truncate text-left text-sm font-medium tracking-tight"
               title={selectedAccount && managedAccountName(selectedAccount)}
             >
               <SelectValue>{accountSelectLabel}</SelectValue>
             </span>
           </SelectTrigger>
           <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-content-available-width)]">
-            {requireExplicitSelection && !selectedAccountId && (
-              <SelectItem value="__official_account_required__" disabled>
-                <span className="text-fg-2">{accountChoicePlaceholder}</span>
-              </SelectItem>
-            )}
-            {!allowUnboundSelection && !selectedAccountId && (
-              <SelectItem value="__managed_account_required__" disabled>
-                <span className="text-fg-2">{accountChoicePlaceholder}</span>
-              </SelectItem>
-            )}
-            {!nativeLoginOnly &&
-              accounts.map((account, index) => (
-                <React.Fragment key={account.id}>
-                  <SelectItem
-                    value={account.id}
-                    className="min-w-0 overflow-hidden py-2 pl-6 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span aria-hidden className="h-4 w-4 shrink-0" />
-                      <span
-                        className="min-w-0 truncate text-sm font-medium leading-5"
-                        title={managedAccountName(account)}
-                      >
-                        {managedAccountName(account)}
+            {accounts.map((account, index) => (
+              <React.Fragment key={account.id}>
+                <SelectItem
+                  value={account.id}
+                  className="min-w-0 overflow-hidden py-2 pl-6 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span aria-hidden className="h-4 w-4 shrink-0" />
+                    <span
+                      className="min-w-0 truncate text-sm font-medium leading-5"
+                      title={managedAccountName(account)}
+                    >
+                      {managedAccountName(account)}
+                    </span>
+                    {account.reauth_required && (
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
+                        <AlertTriangle className="h-3 w-3" />
+                        {t("codexOauth.reauthBadge", "需要重新登录")}
                       </span>
-                      {account.reauth_required && (
-                        <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
-                          <AlertTriangle className="h-3 w-3" />
-                          {t("codexOauth.reauthBadge", "需要重新登录")}
-                        </span>
-                      )}
-                    </div>
-                  </SelectItem>
-                  {(index < accounts.length - 1 || onManageAccounts) && (
-                    <SelectSeparator
-                      data-account-divider="true"
-                      className="mx-2 my-0 bg-border/60"
-                    />
-                  )}
-                </React.Fragment>
-              ))}
-            {!nativeLoginOnly && onManageAccounts && (
+                    )}
+                  </div>
+                </SelectItem>
+                {(index < accounts.length - 1 || onManageAccounts) && (
+                  <SelectSeparator
+                    data-account-divider="true"
+                    className="mx-2 my-0 bg-border/60"
+                  />
+                )}
+              </React.Fragment>
+            ))}
+            {onManageAccounts && (
               <SelectItem value="__manage_accounts__" className="py-2 pl-6">
                 <div className="flex items-center gap-2">
                   <Plus className="h-4 w-4 shrink-0 text-fg-2" />
@@ -295,30 +217,20 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
                 </div>
               </SelectItem>
             )}
-            {allowUnboundSelection &&
-              !nativeLoginOnly &&
-              (accounts.length > 0 || onManageAccounts) && (
-                <SelectSeparator className="my-1.5 bg-border" />
-              )}
-            {allowUnboundSelection && (
-              <SelectItem
-                value="none"
-                className="min-w-0 overflow-hidden py-2 pl-6 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span aria-hidden className="h-4 w-4 shrink-0" />
-                  <span className="shrink-0 text-sm font-medium leading-5">
-                    {noneOptionLabel ??
-                      t("codexOauth.useDefaultAccount", "使用默认账号")}
-                  </span>
-                  {noneOptionDescription && (
-                    <span className="min-w-0 truncate text-sm leading-5 text-fg-2">
-                      {noneOptionDescription}
-                    </span>
-                  )}
-                </div>
-              </SelectItem>
+            {(accounts.length > 0 || onManageAccounts) && (
+              <SelectSeparator className="my-1.5 bg-border" />
             )}
+            <SelectItem
+              value="none"
+              className="min-w-0 overflow-hidden py-2 pl-6 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span aria-hidden className="h-4 w-4 shrink-0" />
+                <span className="shrink-0 text-sm font-medium leading-5">
+                  {t("codexOauth.useDefaultAccount", "使用默认账号")}
+                </span>
+              </div>
+            </SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -357,7 +269,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
 
   if (mode === "select") {
     return (
-      <div className={`space-y-4 ${className || ""}`}>
+      <div className="space-y-4">
         {statusErrorBanner}
 
         {!isStatusSuccess && !isStatusError && (

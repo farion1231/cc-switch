@@ -43,8 +43,6 @@ function Harness(props: Partial<ComponentProps<typeof GeminiFormFields>>) {
 
 describe("Antigravity model discovery", () => {
   beforeEach(() => {
-    // cmdk scrolls its selected option; jsdom does not implement this browser API.
-    Element.prototype.scrollIntoView ??= vi.fn();
     vi.clearAllMocks();
     api.fetchModelsForConfig.mockResolvedValue([{ id: "gemini-3.8-flash" }]);
     api.getAgyModels.mockResolvedValue([{ id: "Gemini 3.8 Flash (Low)" }]);

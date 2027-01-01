@@ -216,7 +216,6 @@ describe("WorkBuddyProviderForm", () => {
   });
 
   it("binds an official card left unbound from before the upgrade once", async () => {
-    Element.prototype.scrollIntoView ??= vi.fn();
     const user = userEvent.setup();
     const submit = vi.fn();
     const unbound = { ...officialCard("u-1"), meta: {} };

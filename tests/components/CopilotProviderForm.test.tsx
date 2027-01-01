@@ -1,16 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CopilotProviderForm } from "@/components/providers/forms/CopilotProviderForm";
 import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { expectSaveBlocked } from "../utils/saveBlocked";
 
 const fetchModels = vi.hoisted(() => vi.fn());
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
-});
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),

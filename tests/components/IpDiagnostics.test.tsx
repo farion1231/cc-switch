@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import type { IpReport } from "@/lib/api/globalProxy";
 
@@ -51,11 +51,6 @@ const chooseCustomRoute = async () => {
 };
 
 describe("IP diagnostics", () => {
-  beforeAll(() => {
-    // jsdom has no scrollIntoView, which the open Radix Select calls.
-    Element.prototype.scrollIntoView = vi.fn();
-  });
-
   beforeEach(() => {
     mocks.invoke.mockReset().mockResolvedValue(report());
     mocks.proxy.data = "http://user:secret@proxy.example:8080";

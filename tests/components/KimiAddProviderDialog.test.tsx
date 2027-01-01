@@ -53,7 +53,6 @@ vi.mock("@/components/JsonEditor", () => ({
 }));
 
 beforeAll(() => {
-  Element.prototype.scrollIntoView ??= vi.fn();
   window.matchMedia ??= vi.fn().mockReturnValue({
     matches: false,
     addEventListener: vi.fn(),

@@ -63,7 +63,6 @@ export function PromptCopyDialog({
       ),
     );
     // sameName 依赖 lists，只在第一次读完时定默认勾选
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, picks, targets]);
 
   const picked = targets.filter((app) => picks?.[app]);

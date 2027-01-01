@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
@@ -38,10 +38,6 @@ vi.mock("@/components/ProviderIconBox", () => ({
 }));
 
 describe("PiProviderForm thinking maps and model capabilities", () => {
-  beforeEach(() => {
-    Element.prototype.scrollIntoView = vi.fn();
-  });
-
   it("uses structured Pi-native capabilities and limits in collapsed model details", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue(undefined);

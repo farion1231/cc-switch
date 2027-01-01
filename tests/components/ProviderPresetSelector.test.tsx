@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
@@ -471,11 +471,6 @@ function TwoSteps({
 }
 
 describe("ProviderPresetSelector", () => {
-  beforeAll(() => {
-    // Radix Select 打开时会滚动到选中项，jsdom 没有 scrollIntoView
-    Element.prototype.scrollIntoView ??= vi.fn();
-  });
-
   it("picks a preset in step 1, then shows a preset bar that goes back", async () => {
     const user = userEvent.setup();
     const onPresetChange = vi.fn();

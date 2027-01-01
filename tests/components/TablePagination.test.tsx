@@ -84,7 +84,6 @@ describe("useClientPagination + TablePagination", () => {
   });
 
   it("offers rows per page, even on a single page, once there are more rows than the smallest size", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     const onPageSizeChange = vi.fn();
     const props = {

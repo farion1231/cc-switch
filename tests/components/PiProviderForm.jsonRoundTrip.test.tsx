@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
@@ -41,10 +41,6 @@ vi.mock("@/components/ProviderIconBox", () => ({
 }));
 
 describe("PiProviderForm JSON sync and native round-trip", () => {
-  beforeEach(() => {
-    Element.prototype.scrollIntoView = vi.fn();
-  });
-
   it("keeps config JSON synchronized with structured fields", async () => {
     const user = userEvent.setup();
     render(

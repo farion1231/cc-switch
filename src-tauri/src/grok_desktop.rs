@@ -60,11 +60,6 @@ pub fn cursor_plugins_dir() -> PathBuf {
     cursor_dot_dir().join("plugins")
 }
 
-/// Returns true when local Grok Build Desktop data directory (`~/.grok/build-desktop`) exists.
-pub fn has_desktop_data_dir() -> bool {
-    grok_build_desktop_dir().is_dir()
-}
-
 /// Grok Build Desktop（Cursor 内核）的用户数据根目录：
 /// - Windows: `%APPDATA%\Cursor`
 /// - macOS: `~/Library/Application Support/Cursor`

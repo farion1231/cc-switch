@@ -26,7 +26,6 @@
     "view": "View",
     "back": "Back",
     "refresh": "Refresh",
-    "all": "All",
     "bulkToggleFailed": "Failed to update {{count}} item(s)",
     "reset": "Reset",
     "actions": "Actions",
@@ -171,7 +170,6 @@
     "importFromClaude": "Import existing providers from Claude Code",
     "importCurrentDescription": "Import current live config as default provider",
     "directProviderHint": "Leaving routing mode switches back to this provider",
-    "stackBadge": "Aggregation",
     "stackBadgeNoModels": "This provider has no models configured, so nothing shows up in the model picker",
     "stackSaved": "Saved. Restart {{client}} to apply",
     "stackSavedLive": "Saved. Takes effect in {{client}} right away",
@@ -299,12 +297,6 @@
         "reauthBadge": "Re-login required"
       },
       "claudeAccount": {
-        "default": "Follow Claude Code login",
-        "defaultDescription": "The account changes with the current Claude Code login",
-        "manage": "Add or manage Claude accounts",
-        "helpTerminal": "The Claude config folder is overridden in Settings, so switching to this card doesn't change Claude Code's sign-in. Use Open Terminal on the card to use the selected account.",
-        "helpWsl": "The Claude config folder is in WSL, where Claude accounts aren't supported yet. Switching to this card doesn't change Claude Code's sign-in.",
-        "help": "Switching to this card changes Claude Code's sign-in to the selected account right away, including sessions already running. To use several accounts at once, use Open Terminal on the card.",
         "claudeAccount": "Claude account",
         "terminalHint": "Use via Open Terminal",
         "wslHint": "Not supported in WSL",
@@ -1916,7 +1908,6 @@
       "scope": "Only the {{section}} node belongs here. Change the Provider Key in the field above.",
       "schema": "Some fields have the wrong type. Check them against the form above."
     },
-    "websiteUrl": "Website URL",
     "websiteUrlPlaceholder": "https://example.com (optional)",
     "apiEndpoint": "API Endpoint",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "Failed to load ChatGPT account status. Please retry.",
     "selectAccount": "Select account",
     "accountToUse": "Account to use",
-    "selectAccountPlaceholder": "Choose a ChatGPT account",
-    "officialAccountPlaceholder": "Choose a sign-in method",
     "addOrManageAccounts": "Add or manage ChatGPT accounts",
     "useDefaultAccount": "Use default account",
     "reauthBadge": "Re-login required",
@@ -2623,8 +2612,6 @@
     "endTime": "End Time",
     "liveEndTime": "End time follows current time",
     "liveEndTimeNow": "Now",
-    "input": "Input",
-    "output": "Output",
     "cacheWrite": "Creation",
     "cacheWriteNotReported": "Gemini and Grok Build don't report cache creation; only cache hits are reported",
     "cacheWritePartial": "Some protocols (e.g. Gemini) don't report cache creation; the value may be incomplete",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "Reads the local CLI OAuth credentials and calls the official API to query subscription quota.",
     "officialSubscriptionHintAgy": "Runs agy's built-in /usage command to check the signed-in account's quota. Sign-in credentials are not read; each check takes about 10 seconds.",
     "resetDate": "Reset date",
-    "premiumRequests": "Credits",
     "credentialsConfig": "Credentials",
     "credentialsHint": "Leave empty to use provider config",
     "optional": "optional",
@@ -3421,16 +3407,13 @@
     "quit": "Quit"
   },
   "errors": {
-    "usage_query_failed": "Usage query failed",
     "configLoadFailedTitle": "Configuration Load Failed",
     "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check the file and permissions, or restore from a backup in the backups folder in the same directory.\n\nThe app will exit so you can fix this.",
     "frontendCrashTitle": "Something went wrong in the interface",
     "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
     "reloadInterface": "Reload interface"
   },
-  "presetSelector": {
-    "custom": "Custom"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "Search managed MCP servers"
@@ -4187,14 +4170,7 @@
       "invalidPort": "Invalid port, please enter a number between 1024-65535",
       "invalidAddress": "Invalid address. Enter an IPv4 (e.g. 127.0.0.1), IPv6 (e.g. ::1), or localhost"
     },
-    "takeover": {
-      "enabled": "{{app}} routing enabled",
-      "disabled": "{{app}} routing disabled",
-      "failed": "Failed to toggle routing: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} is now in Aggregation mode",
-      "exitedToDirect": "{{apps}} switched back to direct",
       "codexStale": {
         "authTitle": "Codex may still cache the previous account; restart its background server to load the new login",
         "title": "Codex is still using an old model list, so the current models won't show",
@@ -4333,8 +4309,6 @@
     "categories": "Categories",
     "customAgents": "Custom Agents",
     "otherFields": "Other Config",
-    "globalConfigSaved": "Global config saved",
-    "advanced": "Advanced Settings",
     "invalidJson": "Other Fields contains invalid JSON",
     "disabled": "OMO disabled",
     "disableFailed": "Failed to disable OMO: {{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
     "notDetected": "Not detected",
-    "manageInstallations": "Manage",
     "cliVersionChoice": "CLI version",
     "cliChoiceTerminalNote": "Applies to CC Switch calls only; does not affect Open Terminal",
     "cliUsingAutomatic": "Auto uses {{channel}}",

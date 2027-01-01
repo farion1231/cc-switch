@@ -126,8 +126,6 @@ beforeEach(() => {
   resetDismissedCodexStaleRevision();
   vi.mocked(toast.info).mockClear();
   vi.mocked(toast.success).mockClear();
-  // jsdom 没有 scrollIntoView，确认框里的下拉打开时会调
-  Element.prototype.scrollIntoView = vi.fn();
 });
 
 describe("SwitchModePanel — Stack mode", () => {

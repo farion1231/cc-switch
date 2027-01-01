@@ -561,8 +561,7 @@ pub struct AppSettings {
     /// 是否在主页面启用本地代理功能（默认关闭）
     #[serde(default)]
     pub enable_local_proxy: bool,
-    /// 是否在主页面显示 Stack 模式开关（默认关闭）。和 `enable_local_proxy` 二选一，只影响
-    /// 有聚合模式的应用（能力表 `stack`）：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
+    /// 旧版字段，新版不读，只为保留旧设置。
     #[serde(default)]
     pub enable_stack_mode: bool,
     /// User has confirmed the local proxy first-run notice

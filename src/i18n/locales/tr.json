@@ -26,7 +26,6 @@
     "view": "Görüntüle",
     "back": "Geri",
     "refresh": "Yenile",
-    "all": "Tümü",
     "bulkToggleFailed": "{{count}} öğeleri güncellenemedi",
     "reset": "Sıfırla",
     "actions": "Eylemler",
@@ -171,7 +170,6 @@
     "importFromClaude": "Mevcut sağlayıcıları Claude Code'den içe aktarın",
     "importCurrentDescription": "Geçerli canlı yapılandırmayı varsayılan sağlayıcı olarak içe aktar",
     "directProviderHint": "Yönlendirme modundan çıkıldığında bu sağlayıcıya geri dönülür",
-    "stackBadge": "Birleştirme",
     "stackBadgeNoModels": "Bu sağlayıcının yapılandırılmış modeli yok, dolayısıyla model seçicide hiçbir şey görünmüyor",
     "stackSaved": "Kaydedildi. Uygulamak için {{client}}'yi yeniden başlatın",
     "stackSavedLive": "Kaydedildi. {{client}}'de hemen yürürlüğe girer",
@@ -299,12 +297,6 @@
         "reauthBadge": "Yeniden oturum açılması gerekiyor"
       },
       "claudeAccount": {
-        "default": "Claude Code oturumunu izle",
-        "defaultDescription": "Hesap, geçerli Claude Code oturumuyla birlikte değişir",
-        "manage": "Claude hesabı ekle veya yönet",
-        "helpTerminal": "Claude yapılandırma klasörü Ayarlar'da geçersiz kılınmış, bu yüzden bu karta geçmek Claude Code'un oturumunu değiştirmez. Seçili hesabı kullanmak için karttaki Terminal aç seçeneğini kullanın.",
-        "helpWsl": "Claude yapılandırma klasörü WSL'de ve Claude hesapları burada henüz desteklenmiyor. Bu karta geçmek Claude Code'un oturumunu değiştirmez.",
-        "help": "Bu karta geçmek, Claude Code'un oturumunu çalışan oturumlar dahil hemen seçili hesaba değiştirir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın.",
         "claudeAccount": "Claude hesabı",
         "terminalHint": "Terminal aç ile kullanın",
         "wslHint": "WSL'de desteklenmiyor",
@@ -1849,7 +1841,6 @@
       "scope": "Buraya yalnızca {{section}} düğümü yazılabilir. Sağlayıcı Anahtarı'nı yukarıdaki alandan değiştirin.",
       "schema": "Bazı alanların türü yanlış. Yukarıdaki formla karşılaştırarak kontrol edin."
     },
-    "websiteUrl": "Web sitesi URL'si",
     "websiteUrlPlaceholder": "https://example.com (isteğe bağlı)",
     "apiEndpoint": "API Uç Nokta",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2119,8 +2110,6 @@
     "statusLoadFailed": "ChatGPT hesap durumu yüklenemedi. Lütfen tekrar deneyin.",
     "selectAccount": "Hesap seçin",
     "accountToUse": "Kullanılacak hesap",
-    "selectAccountPlaceholder": "Bir ChatGPT hesabı seçin",
-    "officialAccountPlaceholder": "Bir oturum açma yöntemi seçin",
     "addOrManageAccounts": "ChatGPT hesaplarını ekleyin veya yönetin",
     "useDefaultAccount": "Varsayılan hesabı kullan",
     "reauthBadge": "Yeniden giriş yapılması gerekiyor",
@@ -2556,8 +2545,6 @@
     "endTime": "Bitiş Zamanı",
     "liveEndTime": "Bitiş zamanı şimdiki zamanı takip eder",
     "liveEndTimeNow": "Şimdi",
-    "input": "Girdi",
-    "output": "Çıktı",
     "cacheWrite": "Yaratılış",
     "cacheWriteNotReported": "Gemini ve Grok Build önbellek oluşturmayı raporlamaz; yalnızca önbellek isabetleri raporlanır",
     "cacheWritePartial": "Bazı protokoller (örneğin Gemini) önbellek oluşturulmasını bildirmez; değer eksik olabilir",
@@ -3276,7 +3263,6 @@
     "officialSubscriptionHint": "Yerel CLI OAuth kimlik bilgilerini okur ve abonelik kotasını sorgulamak için resmi API'yi çağırır.",
     "officialSubscriptionHintAgy": "agy'nin yerleşik /usage komutu, oturumu açık hesabın kotasını kontrol eder. Oturum açma bilgileri okunmaz; her kontrol yaklaşık 10 saniye sürer.",
     "resetDate": "Tarihi sıfırla",
-    "premiumRequests": "Credits",
     "credentialsConfig": "Kimlik bilgileri",
     "credentialsHint": "Sağlayıcı yapılandırmasını kullanmak için boş bırakın",
     "optional": "isteğe bağlı",
@@ -3354,16 +3340,13 @@
     "quit": "Çık"
   },
   "errors": {
-    "usage_query_failed": "Kullanım sorgusu başarısız oldu",
     "configLoadFailedTitle": "Yapılandırma Yükleme Başarısız Oldu",
     "configLoadFailedMessage": "Yapılandırma dosyası okunamıyor:\n{{path}}\n\nHata ayrıntıları:\n{{detail}}\n\nLütfen dosyayı ve izinleri kontrol edin veya aynı dizindeki backups klasöründeki bir yedekten geri yükleyin.\n\nBu sorunu düzeltebilmeniz için uygulamadan çıkılacaktır.",
     "frontendCrashTitle": "Arayüzde bir şeyler ters gitti",
     "frontendCrashMessage": "Hatayı uygulama tanılama günlüğüne yazma girişiminde bulunuldu. Arayüzü yeniden yükleyin ve sorun devam ederse sorunu açarken günlüğü ekleyin.",
     "reloadInterface": "Arayüzü yeniden yükle"
   },
-  "presetSelector": {
-    "custom": "Özel"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "Yönetilen MCP sunucularını arayın"
@@ -4120,14 +4103,7 @@
       "invalidPort": "Geçersiz bağlantı noktası, lütfen 1024-65535 arasında bir sayı girin",
       "invalidAddress": "Geçersiz adres. Bir IPv4 (ör. 127.0.0.1), IPv6 (ör. ::1) veya localhost girin"
     },
-    "takeover": {
-      "enabled": "{{app}} yönlendirme etkin",
-      "disabled": "{{app}} yönlendirme devre dışı",
-      "failed": "Yönlendirme değiştirilemedi: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} artık Birleştirme modunda",
-      "exitedToDirect": "{{apps}} direkt moda geri döndü",
       "codexStale": {
         "authTitle": "Codex önceki hesabı hâlâ önbelleğe alabilir; yeni oturum açma bilgilerini yüklemek için arka plan sunucusunu yeniden başlatın",
         "title": "Codex hala eski bir model listesi kullanıyor, dolayısıyla mevcut modeller gösterilmiyor",
@@ -4266,8 +4242,6 @@
     "categories": "Kategoriler",
     "customAgents": "Özel Ajanler",
     "otherFields": "Diğer Yapılandırma",
-    "globalConfigSaved": "Genel yapılandırma kaydedildi",
-    "advanced": "Gelişmiş Ayarlar",
     "invalidJson": "Diğer Alanlar geçersiz JSON içeriyor",
     "disabled": "OMO devre dışı",
     "disableFailed": "OMO devre dışı bırakılamadı: {{error}}",
@@ -4513,7 +4487,6 @@
     "desktopNotConnected": "Bağlı değil",
     "newVersion": "{{version}} mevcut",
     "notDetected": "Algılanamadı",
-    "manageInstallations": "Yönet",
     "cliVersionChoice": "CLI sürümü",
     "cliChoiceTerminalNote": "Yalnızca CC Switch içi çağrılar için geçerlidir; \"Terminali Aç\" işlemini etkilemez",
     "cliUsingAutomatic": "Otomatik: {{channel}}",

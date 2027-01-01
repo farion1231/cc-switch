@@ -240,7 +240,6 @@ describe("ClaudeFormFields", () => {
   });
 
   it("Genesis 使用当前 Key 拉取可用对话模型", async () => {
-    Element.prototype.scrollIntoView ??= vi.fn();
     const onModelChange = vi.fn();
     modelFetchApiMock.fetchModelsForConfig.mockResolvedValueOnce([
       { id: "chat-model-a" },

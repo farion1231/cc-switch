@@ -303,8 +303,6 @@ impl From<&AccountData> for WorkBuddyAccount {
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkBuddyAccountStatus {
     pub accounts: Vec<WorkBuddyAccount>,
-    /// 兼容字段：当前选中版本正在登录的已收录账号 id 列表
-    pub current_account_ids: Vec<String>,
     /// 当前选中版本正在登录的已收录账号 id
     pub current_account_id: Option<String>,
 }
@@ -556,10 +554,8 @@ impl WorkBuddyAccountManager {
         if dirty {
             self.persist(&store)?;
         }
-        let current_account_ids = current_account_id.iter().cloned().collect();
         Ok(WorkBuddyAccountStatus {
             accounts: sorted_accounts(&store, edition),
-            current_account_ids,
             current_account_id,
         })
     }

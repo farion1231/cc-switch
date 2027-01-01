@@ -26,7 +26,6 @@
     "view": "Ansehen",
     "back": "Zurück",
     "refresh": "Aktualisieren",
-    "all": "Alle",
     "bulkToggleFailed": "{{count}} Element(e) konnten nicht aktualisiert werden",
     "reset": "Zurücksetzen",
     "actions": "Aktionen",
@@ -171,7 +170,6 @@
     "importFromClaude": "Vorhandene Anbieter aus Claude Code importieren",
     "importCurrentDescription": "Aktuelle Live-Konfiguration als Standardanbieter importieren",
     "directProviderHint": "Beim Verlassen des Routing-Modus wird wieder zu diesem Anbieter gewechselt",
-    "stackBadge": "Aggregation",
     "stackBadgeNoModels": "Für diesen Anbieter sind keine Modelle konfiguriert, daher erscheint nichts im Modellwähler",
     "stackSaved": "Gespeichert. Starten Sie {{client}} neu, um die Änderung zu übernehmen",
     "stackSavedLive": "Gespeichert. Gilt in {{client}} sofort",
@@ -299,12 +297,6 @@
         "reauthBadge": "Erneute Anmeldung erforderlich"
       },
       "claudeAccount": {
-        "default": "Claude-Code-Anmeldung folgen",
-        "defaultDescription": "Das Konto ändert sich mit der aktuellen Claude-Code-Anmeldung",
-        "manage": "Claude-Konten hinzufügen oder verwalten",
-        "helpTerminal": "Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Wechsel zu dieser Karte die Anmeldung von Claude Code nicht. Verwenden Sie „Terminal öffnen“ auf der Karte, um das ausgewählte Konto zu nutzen.",
-        "helpWsl": "Der Claude-Konfigurationsordner liegt in WSL, wo Claude-Konten noch nicht unterstützt werden. Der Wechsel zu dieser Karte ändert die Anmeldung von Claude Code nicht.",
-        "help": "Der Wechsel zu dieser Karte ändert die Anmeldung von Claude Code sofort auf das ausgewählte Konto, auch für bereits laufende Sitzungen. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte.",
         "claudeAccount": "Claude-Konto",
         "terminalHint": "Über „Terminal öffnen“ nutzen",
         "wslHint": "In WSL nicht unterstützt",
@@ -1916,7 +1908,6 @@
       "scope": "Hier gehört nur der Knoten {{section}} hin. Ändern Sie den Anbieter-Schlüssel im Feld oben.",
       "schema": "Bei einigen Feldern stimmt der Typ nicht. Vergleichen Sie sie mit dem Formular oben."
     },
-    "websiteUrl": "Website-URL",
     "websiteUrlPlaceholder": "https://example.com (optional)",
     "apiEndpoint": "API-Endpunkt",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "Der Status des ChatGPT-Kontos konnte nicht geladen werden. Bitte erneut versuchen.",
     "selectAccount": "Konto auswählen",
     "accountToUse": "Zu verwendendes Konto",
-    "selectAccountPlaceholder": "ChatGPT-Konto auswählen",
-    "officialAccountPlaceholder": "Anmeldemethode auswählen",
     "addOrManageAccounts": "ChatGPT-Konten hinzufügen oder verwalten",
     "useDefaultAccount": "Standardkonto verwenden",
     "reauthBadge": "Erneute Anmeldung erforderlich",
@@ -2623,8 +2612,6 @@
     "endTime": "Endzeit",
     "liveEndTime": "Endzeit folgt der aktuellen Zeit",
     "liveEndTimeNow": "Jetzt",
-    "input": "Eingabe",
-    "output": "Ausgabe",
     "cacheWrite": "Erstellung",
     "cacheWriteNotReported": "Gemini und Grok Build melden die Cache-Erstellung nicht; nur Cache-Treffer werden gemeldet",
     "cacheWritePartial": "Einige Protokolle (z. B. Gemini) melden die Cache-Erstellung nicht; der Wert kann unvollständig sein",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "Liest die lokalen OAuth-Zugangsdaten der CLI und ruft die offizielle API auf, um das Abo-Kontingent abzufragen.",
     "officialSubscriptionHintAgy": "Führt den integrierten Befehl /usage von agy aus, um das Kontingent des angemeldeten Kontos abzufragen. Anmeldedaten werden nicht gelesen; jede Abfrage dauert etwa 10 Sekunden.",
     "resetDate": "Zurücksetzungsdatum",
-    "premiumRequests": "Credits",
     "credentialsConfig": "Zugangsdaten",
     "credentialsHint": "Leer lassen, um die Konfiguration des Anbieters zu verwenden",
     "optional": "optional",
@@ -3421,16 +3407,13 @@
     "quit": "Beenden"
   },
   "errors": {
-    "usage_query_failed": "Nutzungsabfrage fehlgeschlagen",
     "configLoadFailedTitle": "Konfiguration konnte nicht geladen werden",
     "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie die Datei und die Berechtigungen oder stellen Sie eine Sicherung aus dem Ordner „backups“ im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
     "frontendCrashTitle": "In der Oberfläche ist etwas schiefgelaufen",
     "frontendCrashMessage": "Es wurde versucht, den Fehler in das Diagnoseprotokoll der Anwendung zu schreiben. Laden Sie die Oberfläche neu und hängen Sie das Protokoll an, wenn Sie ein Issue eröffnen und das Problem weiterbesteht.",
     "reloadInterface": "Oberfläche neu laden"
   },
-  "presetSelector": {
-    "custom": "Benutzerdefiniert"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "Verwaltete MCP-Server durchsuchen"
@@ -4187,14 +4170,7 @@
       "invalidPort": "Ungültiger Port, bitte geben Sie eine Zahl zwischen 1024 und 65535 ein",
       "invalidAddress": "Ungültige Adresse. Geben Sie eine IPv4- (z. B. 127.0.0.1), eine IPv6-Adresse (z. B. ::1) oder localhost ein"
     },
-    "takeover": {
-      "enabled": "Routing für {{app}} aktiviert",
-      "disabled": "Routing für {{app}} deaktiviert",
-      "failed": "Routing konnte nicht umgeschaltet werden: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} befindet sich jetzt im Aggregationsmodus",
-      "exitedToDirect": "{{apps}} wieder auf Direkt umgestellt",
       "codexStale": {
         "authTitle": "Codex hat möglicherweise noch das vorherige Konto im Cache; starten Sie dessen Hintergrundserver neu, um die neue Anmeldung zu laden",
         "title": "Codex verwendet noch eine alte Modellliste, daher werden die aktuellen Modelle nicht angezeigt",
@@ -4333,8 +4309,6 @@
     "categories": "Kategorien",
     "customAgents": "Benutzerdefinierte Agenten",
     "otherFields": "Weitere Konfiguration",
-    "globalConfigSaved": "Globale Konfiguration gespeichert",
-    "advanced": "Erweiterte Einstellungen",
     "invalidJson": "„Weitere Felder“ enthält ungültiges JSON",
     "disabled": "OMO deaktiviert",
     "disableFailed": "OMO konnte nicht deaktiviert werden: {{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "Nicht verbunden",
     "newVersion": "{{version}} verfügbar",
     "notDetected": "Nicht erkannt",
-    "manageInstallations": "Verwalten",
     "cliVersionChoice": "CLI-Version",
     "cliChoiceTerminalNote": "Gilt nur für interne Aufrufe von CC Switch; beeinflusst „Terminal öffnen“ nicht",
     "cliUsingAutomatic": "Automatisch: {{channel}}",

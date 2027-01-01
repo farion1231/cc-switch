@@ -784,7 +784,6 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_codex_sessions_disk_usage`, () =>
     success(0),
   ),
-  http.post(`${TAURI_ENDPOINT}/get_global_proxy_url`, () => success(null)),
   http.post(
     `${TAURI_ENDPOINT}/get_proxy_config_for_app`,
     async ({ request }) => {

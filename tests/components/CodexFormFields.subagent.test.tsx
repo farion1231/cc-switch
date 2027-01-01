@@ -255,7 +255,6 @@ const autoReviewSelect = () =>
 
 describe("CodexFormFields Auto Review model", () => {
   it("offers the card's own models and writes the pick through the handler", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     const onAutoReviewModelChange = vi.fn();
     renderCodexForm({

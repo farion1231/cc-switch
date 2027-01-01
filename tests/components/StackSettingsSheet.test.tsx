@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import type { Settings } from "@/types";
 import type { ProxyStackSubagentModel } from "@/types/proxy";
@@ -77,11 +77,6 @@ function renderSheet(
     </QueryClientProvider>,
   );
 }
-
-beforeEach(() => {
-  // Radix Select 打开时会滚动到选中项，jsdom 没有实现
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 describe("StackSettingsSheet", () => {
   it("saves an official sub-agent and effort without adding it to reviewers", async () => {

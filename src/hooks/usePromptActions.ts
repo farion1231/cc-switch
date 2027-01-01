@@ -163,32 +163,6 @@ export function usePromptActions(
     [appId, notify, reload, t, updatePromptsForApp],
   );
 
-  const enablePrompt = useCallback(
-    async (id: string) => {
-      try {
-        await promptsApi.enablePrompt(appId, id);
-        updatePromptsForApp(appId, (current) =>
-          Object.fromEntries(
-            Object.entries(current).map(([key, prompt]) => [
-              key,
-              { ...prompt, enabled: key === id },
-            ]),
-          ),
-        );
-        const refreshed =
-          currentAppIdRef.current === appId ? await reload() : false;
-        if (notify) {
-          toast.success(t("prompts.enableSuccess"), { closeButton: true });
-        }
-        return refreshed;
-      } catch (error) {
-        toast.error(t("prompts.enableFailed"));
-        throw error;
-      }
-    },
-    [appId, notify, reload, t, updatePromptsForApp],
-  );
-
   const toggleEnabled = useCallback(
     async (id: string, enabled: boolean) => {
       if (appId === "pi") {
@@ -323,7 +297,6 @@ export function usePromptActions(
     reload,
     savePrompt,
     deletePrompt,
-    enablePrompt,
     toggleEnabled,
     importFromFile,
     getLatestPrompts,

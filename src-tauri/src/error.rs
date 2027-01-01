@@ -47,8 +47,6 @@ pub enum AppError {
     McpValidation(String),
     #[error("{0}")]
     Message(String),
-    #[error("HTTP {status}: {body}")]
-    HttpStatus { status: u16, body: String },
     #[error("{zh} ({en})")]
     Localized {
         key: &'static str,
@@ -177,10 +175,6 @@ mod tests {
             AppError::Lock("l".into()),
             AppError::McpValidation("m".into()),
             AppError::Message("{\"code\":\"SKILL_NOT_FOUND\"}".into()),
-            AppError::HttpStatus {
-                status: 502,
-                body: "bad".into(),
-            },
             AppError::localized("k", "中文", "english"),
             AppError::Database("d".into()),
             AppError::OmoConfigNotFound,

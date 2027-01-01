@@ -183,7 +183,6 @@ function EnterBody({
     setPick(initialPick);
     setSubagent(stackSubagent?.value);
     // 每次打开按传进来的预选重置
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
   // Antigravity 只发布和默认那家同协议的成员（同后端 `stack::agy_unpublished_reason`）

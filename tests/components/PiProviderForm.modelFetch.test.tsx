@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { http, HttpResponse } from "msw";
@@ -58,10 +58,6 @@ vi.mock("@/components/ProviderIconBox", () => ({
 }));
 
 describe("PiProviderForm model fetching", () => {
-  beforeEach(() => {
-    Element.prototype.scrollIntoView = vi.fn();
-  });
-
   it("reuses the shared model fetch command and lets the user select a real result", async () => {
     const user = userEvent.setup();
     let requestBody: Record<string, unknown> | undefined;

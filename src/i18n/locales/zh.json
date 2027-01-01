@@ -26,7 +26,6 @@
     "view": "查看",
     "back": "返回",
     "refresh": "刷新",
-    "all": "全部",
     "bulkToggleFailed": "有 {{count}} 项更新失败",
     "reset": "重置",
     "actions": "操作",
@@ -171,7 +170,6 @@
     "importFromClaude": "将 Claude Code 中已有的供应商导入",
     "importCurrentDescription": "将当前正在使用的配置导入为默认供应商",
     "directProviderHint": "退出路由后恢复为这个供应商",
-    "stackBadge": "聚合",
     "stackBadgeNoModels": "这家没有配置模型，不会出现在模型选择器里",
     "stackSaved": "已保存，重启 {{client}} 后生效",
     "stackSavedLive": "已保存，{{client}} 里立即生效",
@@ -299,12 +297,6 @@
         "reauthBadge": "需要重新登录"
       },
       "claudeAccount": {
-        "default": "跟随 Claude Code 登录",
-        "defaultDescription": "账号会随 Claude Code 当前登录变化",
-        "manage": "添加或管理 Claude 账号",
-        "helpTerminal": "设置里覆盖了 Claude 配置目录，切到这张卡不会切换 Claude Code 的登录，请从卡片「打开终端」使用选中的账号。",
-        "helpWsl": "Claude 配置目录在 WSL 里，暂不支持 Claude 账号，切到这张卡不会切换 Claude Code 的登录。",
-        "help": "切到这张卡后，Claude Code 的登录会实时换成选中的账号，正在运行的会话也一样。想同时用几个号，从卡片「打开终端」。",
         "claudeAccount": "Claude 账号",
         "terminalHint": "从卡片打开终端使用",
         "wslHint": "WSL 暂不支持",
@@ -1916,7 +1908,6 @@
       "scope": "这里只能写 {{section}} 这一个节点；供应商标识请在上方修改。",
       "schema": "有字段的类型不对，请对照上方表单检查。"
     },
-    "websiteUrl": "官网地址",
     "websiteUrlPlaceholder": "https://example.com（可选）",
     "apiEndpoint": "请求地址",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "无法加载 ChatGPT 账号状态，请重试。",
     "selectAccount": "选择账号",
     "accountToUse": "使用的账号",
-    "selectAccountPlaceholder": "选择一个 ChatGPT 账号",
-    "officialAccountPlaceholder": "请选择登录方式",
     "addOrManageAccounts": "添加或管理 ChatGPT 账号",
     "useDefaultAccount": "使用默认账号",
     "reauthBadge": "需要重新登录",
@@ -2623,8 +2612,6 @@
     "endTime": "结束时间",
     "liveEndTime": "结束时间跟随当前时刻",
     "liveEndTimeNow": "现在",
-    "input": "Input",
-    "output": "Output",
     "cacheWrite": "创建",
     "cacheWriteNotReported": "Gemini 和 Grok Build 不上报缓存写入，仅上报缓存命中",
     "cacheWritePartial": "部分协议（如 Gemini）不上报缓存写入，数值可能偏低",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "读取本机 CLI 的 OAuth 凭据，并调用官方接口查询订阅额度。",
     "officialSubscriptionHintAgy": "运行 agy 自带的 /usage 命令查询登录账号的额度，不读取登录凭据，每次查询约需 10 秒。",
     "resetDate": "重置日期",
-    "premiumRequests": "Credits",
     "credentialsConfig": "凭证配置",
     "credentialsHint": "留空则自动使用供应商配置",
     "optional": "可选",
@@ -3421,16 +3407,13 @@
     "quit": "退出"
   },
   "errors": {
-    "usage_query_failed": "用量查询失败",
     "configLoadFailedTitle": "配置加载失败",
     "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请检查文件或权限，或从同目录的 backups 备份文件夹中恢复。\n\n应用将退出以便您进行修复。",
     "frontendCrashTitle": "界面遇到了问题",
     "frontendCrashMessage": "已尝试将错误信息写入应用诊断日志。请重新加载界面；如果问题持续，请在提交 Issue 时附上日志。",
     "reloadInterface": "重新加载界面"
   },
-  "presetSelector": {
-    "custom": "自定义"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "搜索已管理的 MCP 服务器"
@@ -4187,14 +4170,7 @@
       "invalidPort": "端口无效，请输入 1024-65535 之间的数字",
       "invalidAddress": "地址无效，请输入 IPv4（如 127.0.0.1）、IPv6（如 ::1）或 localhost"
     },
-    "takeover": {
-      "enabled": "{{app}} 路由已启用",
-      "disabled": "{{app}} 路由已关闭",
-      "failed": "切换路由状态失败: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} 已进入聚合模式",
-      "exitedToDirect": "{{apps}} 已退回直连",
       "codexStale": {
         "authTitle": "Codex 可能仍缓存着切换前的账号；重启后台服务才能载入新登录",
         "title": "Codex 还在用旧的模型列表，切换后的模型不会出现",
@@ -4333,8 +4309,6 @@
     "categories": "分类",
     "customAgents": "自定义 Agent",
     "otherFields": "其他配置",
-    "globalConfigSaved": "全局配置已保存",
-    "advanced": "高级设置",
     "invalidJson": "其他字段包含无效 JSON",
     "disabled": "OMO 已停用",
     "disableFailed": "停用 OMO 失败: {{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
     "notDetected": "未检测到",
-    "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
     "cliChoiceTerminalNote": "仅影响 CC Switch 内部调用，不影响“打开终端”",
     "cliUsingAutomatic": "自动使用 {{channel}}",

@@ -5,7 +5,6 @@ import { ModelDropdown } from "@/components/providers/forms/shared/ModelDropdown
 describe("ModelDropdown", () => {
   it("exposes a labelled search input and filters by vendor", async () => {
     const onSelect = vi.fn();
-    Element.prototype.scrollIntoView = vi.fn();
 
     render(
       <ModelDropdown

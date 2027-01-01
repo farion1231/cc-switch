@@ -9,7 +9,7 @@ import {
 import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { parse as parseYaml } from "yaml";
@@ -85,10 +85,6 @@ vi.mock("@/components/ProviderIconBox", () => ({
 }));
 
 describe("PiProviderForm", () => {
-  beforeEach(() => {
-    Element.prototype.scrollIntoView = vi.fn();
-  });
-
   it("shows a preset's provider key and blocks saving when it is already taken", async () => {
     const user = userEvent.setup();
     const preset = piProviderPresets.find((entry) => entry.name === "Kimi")!;

@@ -464,203 +464,6 @@ describe("CodexOAuthSection", () => {
     );
   });
 
-  it("locks the native card to the current Codex login", async () => {
-    const user = userEvent.setup();
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId={null}
-        onAccountSelect={vi.fn()}
-        noneOptionLabel="Use Codex current login"
-        nativeLoginOnly
-      />,
-    );
-
-    const selector = screen.getByRole("combobox");
-    expect(selector).toBeDisabled();
-    expect(selector).toHaveTextContent("Use Codex current login");
-    await user.click(selector);
-    expect(
-      screen.queryByRole("option", { name: /user@example\.com/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("requires a managed account on managed Official cards", async () => {
-    const user = userEvent.setup();
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId="account-1"
-        onAccountSelect={vi.fn()}
-        noneOptionLabel="Use Codex current login"
-        allowUnboundSelection={false}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(
-      screen.queryByRole("option", { name: "Use Codex current login" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: /second@example\.com/ }),
-    ).toBeInTheDocument();
-  });
-
-  it("shows a disabled account prompt before a managed account is selected", () => {
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId={null}
-        onAccountSelect={vi.fn()}
-        allowUnboundSelection={false}
-      />,
-    );
-
-    const accountPlaceholder = screen.getByText("请选择登录方式");
-    expect(accountPlaceholder.parentElement).toHaveClass(
-      "text-sm",
-      "font-normal",
-      "text-fg-2",
-    );
-  });
-
-  it("does not default a new Official card to the current Codex login", async () => {
-    const user = userEvent.setup();
-    const onAccountSelect = vi.fn();
-    const onSelectionConfirmed = vi.fn();
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId={null}
-        onAccountSelect={onAccountSelect}
-        onSelectionConfirmed={onSelectionConfirmed}
-        noneOptionLabel="Follow Codex login"
-        noneOptionDescription="The account changes with the current Codex CLI login"
-        allowUnboundSelection
-        requireExplicitSelection
-        onManageAccounts={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("combobox")).toHaveTextContent("请选择登录方式");
-
-    await user.click(screen.getByRole("combobox"));
-    const optionLabels = (await screen.findAllByRole("option")).map(
-      (option) => option.textContent,
-    );
-    const manageOptionIndex = optionLabels.findIndex((label) =>
-      label?.includes("添加或管理 ChatGPT 账号"),
-    );
-    const nativeOptionIndex = optionLabels.findIndex((label) =>
-      label?.includes("Follow Codex login"),
-    );
-
-    expect(optionLabels.indexOf("user@example.com")).toBeLessThan(
-      manageOptionIndex,
-    );
-    expect(manageOptionIndex).toBeLessThan(nativeOptionIndex);
-    expect(nativeOptionIndex).toBe(optionLabels.length - 1);
-    expect(
-      document.querySelectorAll('[data-account-divider="true"]'),
-    ).toHaveLength(2);
-
-    await user.click(
-      await screen.findByRole("option", { name: /Follow Codex login/ }),
-    );
-
-    expect(onSelectionConfirmed).toHaveBeenCalledTimes(1);
-    expect(onAccountSelect).toHaveBeenCalledWith(null);
-  });
-
-  it("keeps an offline unbound choice available when account status fails", async () => {
-    const user = userEvent.setup();
-    const authResult = mocks.useCodexOauth();
-    mocks.useCodexOauth.mockReturnValue({
-      ...authResult,
-      accounts: [],
-      isStatusSuccess: false,
-      isStatusError: true,
-      hasAnyAccount: false,
-    });
-    const onAccountSelect = vi.fn();
-    const onSelectionConfirmed = vi.fn();
-
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId={null}
-        onAccountSelect={onAccountSelect}
-        onSelectionConfirmed={onSelectionConfirmed}
-        noneOptionLabel="Follow Codex login"
-        allowUnboundSelection
-        allowUnboundSelectionWithoutStatus
-        requireExplicitSelection
-      />,
-    );
-
-    expect(screen.getByRole("alert")).toBeInTheDocument();
-    await user.click(screen.getByRole("combobox"));
-    await user.click(
-      await screen.findByRole("option", { name: "Follow Codex login" }),
-    );
-    expect(onAccountSelect).toHaveBeenCalledWith(null);
-    expect(onSelectionConfirmed).toHaveBeenCalledOnce();
-  });
-
-  it("does not label a retained managed binding as native login when status fails", () => {
-    const authResult = mocks.useCodexOauth();
-    mocks.useCodexOauth.mockReturnValue({
-      ...authResult,
-      accounts: [],
-      isStatusSuccess: false,
-      isStatusError: true,
-      hasAnyAccount: false,
-    });
-
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId="account-1"
-        onAccountSelect={vi.fn()}
-        noneOptionLabel="Follow Codex login"
-        allowUnboundSelection
-        allowUnboundSelectionWithoutStatus
-      />,
-    );
-
-    expect(screen.getByRole("combobox")).toHaveTextContent("无法读取账号信息");
-    expect(screen.getByRole("combobox")).not.toHaveTextContent(
-      "Follow Codex login",
-    );
-  });
-
-  it("keeps a retained managed binding in loading state while status is pending", () => {
-    const authResult = mocks.useCodexOauth();
-    mocks.useCodexOauth.mockReturnValue({
-      ...authResult,
-      accounts: [],
-      isStatusSuccess: false,
-      isStatusError: false,
-      hasAnyAccount: false,
-    });
-
-    render(
-      <CodexOAuthSection
-        mode="select"
-        selectedAccountId="account-1"
-        onAccountSelect={vi.fn()}
-        noneOptionLabel="Follow Codex login"
-        allowUnboundSelection
-        allowUnboundSelectionWithoutStatus
-      />,
-    );
-
-    expect(screen.getByRole("combobox")).toHaveTextContent("正在加载账号…");
-    expect(screen.getByRole("combobox")).not.toHaveTextContent(
-      "Follow Codex login",
-    );
-  });
-
   it("labels a missing managed binding as unavailable after status loads", () => {
     const authResult = mocks.useCodexOauth();
     mocks.useCodexOauth.mockReturnValue({
@@ -676,15 +479,11 @@ describe("CodexOAuthSection", () => {
         mode="select"
         selectedAccountId="account-1"
         onAccountSelect={vi.fn()}
-        noneOptionLabel="Follow Codex login"
-        allowUnboundSelection
       />,
     );
 
     expect(screen.getByRole("combobox")).toHaveTextContent("绑定的账号不可用");
-    expect(screen.getByRole("combobox")).not.toHaveTextContent(
-      "Follow Codex login",
-    );
+    expect(screen.getByRole("combobox")).not.toHaveTextContent("使用默认账号");
   });
 
   it("truncates a long account login while preserving its full text", async () => {
@@ -743,18 +542,14 @@ describe("CodexOAuthSection", () => {
     expect(option).not.toHaveTextContent("Codex CLI");
   });
 
-  it("reports automatic invalidation separately from a user choice", async () => {
+  it("clears the selection when the bound account disappears", async () => {
     const user = userEvent.setup();
     const authResult = mocks.useCodexOauth();
     const onAccountSelect = vi.fn();
-    const onSelectionConfirmed = vi.fn();
-    const onSelectionInvalidated = vi.fn();
     const props = {
       mode: "select" as const,
       selectedAccountId: "account-1",
       onAccountSelect,
-      onSelectionConfirmed,
-      onSelectionInvalidated,
     };
     const { rerender } = render(<CodexOAuthSection {...props} />);
 
@@ -766,9 +561,7 @@ describe("CodexOAuthSection", () => {
     });
     rerender(<CodexOAuthSection {...props} />);
 
-    await waitFor(() => expect(onSelectionInvalidated).toHaveBeenCalledOnce());
-    expect(onAccountSelect).toHaveBeenCalledWith(null);
-    expect(onSelectionConfirmed).not.toHaveBeenCalled();
+    await waitFor(() => expect(onAccountSelect).toHaveBeenCalledWith(null));
 
     rerender(<CodexOAuthSection {...props} selectedAccountId={null} />);
     await user.click(screen.getByRole("combobox"));
@@ -776,6 +569,5 @@ describe("CodexOAuthSection", () => {
       await screen.findByRole("option", { name: "second@example.com" }),
     );
     expect(onAccountSelect).toHaveBeenLastCalledWith("account-2");
-    expect(onSelectionConfirmed).toHaveBeenCalledOnce();
   });
 });

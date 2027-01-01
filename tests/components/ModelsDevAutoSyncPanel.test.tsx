@@ -96,8 +96,6 @@ function renderPanel() {
 describe("ModelsDevAutoSyncPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // jsdom has no scrollIntoView, which the open Radix Select calls.
-    Element.prototype.scrollIntoView = vi.fn();
     getModelsDevSyncConfig.mockResolvedValue(state);
     saveModelsDevSyncConfig.mockResolvedValue(undefined);
     getModelPricing.mockResolvedValue([]);

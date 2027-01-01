@@ -26,7 +26,6 @@
     "view": "보기",
     "back": "뒤로",
     "refresh": "새로 고침",
-    "all": "모두",
     "bulkToggleFailed": "항목 {{count}}개를 업데이트하지 못했습니다",
     "reset": "초기화",
     "actions": "작업",
@@ -171,7 +170,6 @@
     "importFromClaude": "Claude Code에서 기존 공급자 가져오기",
     "importCurrentDescription": "현재 적용 중인 설정을 기본 공급자로 가져왔습니다",
     "directProviderHint": "라우팅 모드를 종료하면 이 공급자로 다시 전환됩니다.",
-    "stackBadge": "통합",
     "stackBadgeNoModels": "이 공급자에는 설정된 모델이 없어 모델 선택 메뉴에 표시되지 않습니다.",
     "stackSaved": "저장되었습니다. {{client}}을(를) 다시 시작하면 적용됩니다.",
     "stackSavedLive": "저장되었습니다. {{client}}에서 즉시 적용됩니다.",
@@ -297,12 +295,6 @@
         "reauthBadge": "다시 로그인 필요"
       },
       "claudeAccount": {
-        "default": "Claude Code에 로그인된 계정 사용",
-        "defaultDescription": "Claude Code에 로그인된 계정이 바뀌면 사용하는 계정도 함께 바뀝니다",
-        "manage": "Claude 계정 추가 또는 관리",
-        "helpTerminal": "설정에서 Claude 설정 디렉터리를 별도로 지정했으므로 이 카드로 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. 선택한 계정을 사용하려면 카드의 ‘터미널 열기’를 이용하세요.",
-        "helpWsl": "Claude 설정 디렉터리가 WSL에 있으면 아직 Claude 계정 기능을 사용할 수 없습니다. 이 카드로 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다.",
-        "help": "이 카드로 전환하면 Claude Code의 로그인 계정이 즉시 선택한 계정으로 바뀝니다. 실행 중인 세션에도 적용됩니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요.",
         "claudeAccount": "Claude 계정",
         "terminalHint": "카드의 ‘터미널 열기’로 사용",
         "wslHint": "WSL에서는 아직 지원되지 않음",
@@ -1916,7 +1908,6 @@
       "scope": "여기에는 {{section}} 노드만 포함할 수 있습니다. 공급자 키는 위의 입력란에서 변경하세요.",
       "schema": "일부 필드의 자료형이 올바르지 않습니다. 위의 입력 양식과 비교하여 확인하세요."
     },
-    "websiteUrl": "웹사이트 URL",
     "websiteUrlPlaceholder": "https://example.com(선택 사항)",
     "apiEndpoint": "API 엔드포인트",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "ChatGPT 계정 상태를 로드하지 못했습니다. 다시 시도해 주세요.",
     "selectAccount": "계정 선택",
     "accountToUse": "사용할 계정",
-    "selectAccountPlaceholder": "ChatGPT 계정 선택",
-    "officialAccountPlaceholder": "로그인 방법을 선택하세요",
     "addOrManageAccounts": "ChatGPT 계정 추가 또는 관리",
     "useDefaultAccount": "기본 계정 사용",
     "reauthBadge": "다시 로그인 필요",
@@ -2618,8 +2607,6 @@
     "endTime": "종료 시간",
     "liveEndTime": "종료 시간은 현재 시간을 따릅니다.",
     "liveEndTimeNow": "지금",
-    "input": "입력",
-    "output": "출력",
     "cacheWrite": "생성",
     "cacheWriteNotReported": "Gemini와 Grok Build는 캐시 생성을 보고하지 않습니다. 캐시 적중만 보고됩니다.",
     "cacheWritePartial": "일부 프로토콜(예: Gemini)은 캐시 생성을 보고하지 않아 값이 실제보다 낮을 수 있습니다.",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "로컬 CLI OAuth 자격 증명을 읽고 공식 API를 호출하여 구독 할당량을 조회합니다.",
     "officialSubscriptionHintAgy": "agy의 기본 제공 /usage 명령을 실행하여 로그인된 계정의 할당량을 확인합니다. 로그인 자격 증명은 읽지 않으며, 한 번 확인하는 데 약 10초가 걸립니다.",
     "resetDate": "초기화 날짜",
-    "premiumRequests": "크레딧",
     "credentialsConfig": "자격 증명",
     "credentialsHint": "공급자 설정을 사용하려면 비워 두세요.",
     "optional": "선택 사항",
@@ -3421,16 +3407,13 @@
     "quit": "종료"
   },
   "errors": {
-    "usage_query_failed": "사용량 조회 실패",
     "configLoadFailedTitle": "설정 로드 실패",
     "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\n파일이나 권한을 확인하거나 같은 디렉터리의 backups 폴더에 있는 백업에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
     "frontendCrashTitle": "인터페이스에 문제가 발생했습니다.",
     "frontendCrashMessage": "오류를 앱 진단 로그에 기록하려고 시도했습니다. 인터페이스를 다시 불러오세요. 문제가 계속되면 Issue를 제출할 때 로그를 첨부하세요.",
     "reloadInterface": "인터페이스 새로 고침"
   },
-  "presetSelector": {
-    "custom": "사용자 지정"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "관리형 MCP 서버 검색"
@@ -4187,14 +4170,7 @@
       "invalidPort": "포트가 잘못되었습니다. 1024~65535 사이의 숫자를 입력하세요.",
       "invalidAddress": "주소가 잘못되었습니다. IPv4(예: 127.0.0.1), IPv6(예: ::1) 또는 localhost를 입력하세요."
     },
-    "takeover": {
-      "enabled": "{{app}} 라우팅 활성화됨",
-      "disabled": "{{app}} 라우팅이 비활성화되었습니다.",
-      "failed": "라우팅 전환 실패: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}}이(가) 통합 모드로 전환되었습니다",
-      "exitedToDirect": "{{apps}}을(를) 직접 연결로 되돌렸습니다",
       "codexStale": {
         "authTitle": "Codex는 여전히 이전 계정을 캐시할 수 있습니다. 새 로그인을 로드하려면 백그라운드 서버를 다시 시작하세요.",
         "title": "Codex가 이전 모델 목록을 사용하고 있어 전환 후의 모델이 표시되지 않습니다.",
@@ -4333,8 +4309,6 @@
     "categories": "카테고리",
     "customAgents": "사용자 지정 에이전트",
     "otherFields": "기타 설정",
-    "globalConfigSaved": "전역 설정이 저장되었습니다.",
-    "advanced": "고급 설정",
     "invalidJson": "기타 필드에 잘못된 JSON이 포함되어 있습니다.",
     "disabled": "OMO 비활성화됨",
     "disableFailed": "OMO 비활성화 실패: {{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "연결되지 않음",
     "newVersion": "새 버전 {{version}} 사용 가능",
     "notDetected": "감지되지 않음",
-    "manageInstallations": "관리",
     "cliVersionChoice": "사용할 버전",
     "cliChoiceTerminalNote": "CC Switch 내부 호출에만 적용되며 '터미널 열기'에는 영향을 주지 않습니다",
     "cliUsingAutomatic": "{{channel}} 자동 사용",

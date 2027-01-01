@@ -6398,7 +6398,8 @@ impl ProviderService {
     /// 优先从本地 settings 读取，验证后 fallback 到数据库的 is_current 字段。
     /// 这确保了云同步场景下多设备可以独立选择供应商，且返回的 ID 一定有效。
     ///
-    /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
+    /// 累加式应用没有"当前供应商"，返回空字符串；Qoder / Kimi / Copilot 例外，
+    /// 现读客户端里的默认。应用停用时直接返回空，不读客户端文件。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
         // 累加式应用的「当前」要现读客户端文件，停用时不读。
         if app_type.spec().additive && !crate::scope::app_enabled(&app_type) {
@@ -6419,7 +6420,6 @@ impl ProviderService {
                 }),
             );
         }
-        // Additive mode apps have no "current" provider concept
         if app_type.spec().additive {
             return Ok(String::new());
         }

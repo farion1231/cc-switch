@@ -419,7 +419,6 @@ export const useSessionImage = (
       if (acquired) releaseImage(key);
     };
     // image 内容已体现在 key 里
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, key]);
 
   return enabled ? state : { url: null, isLoading: false, error: null };

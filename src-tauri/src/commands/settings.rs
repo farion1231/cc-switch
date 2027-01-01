@@ -737,10 +737,9 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
     // 在后台延迟重启，让函数有时间返回响应
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        // 本命令用于 app_config_dir 变更后的重启：新实例会切到新数据库，拿不到
-        // 旧库里的 Live 备份，无法恢复被接管的 Live 配置。因此必须趁旧实例的
-        // 事件循环仍存活，在这里同步完成恢复（保留代理状态，新实例启动时自动
-        // 重新接管）。
+        // 本命令用于 app_config_dir 变更后的重启：新实例会切到新数据库，新库里
+        // 可能没有旧库的供应商。因此必须趁旧实例的事件循环仍存活，在这里同步
+        // 把客户端指回直连（保留代理状态，新实例启动时自动重新接上）。
         crate::cleanup_before_exit(&app).await;
         // 与自更新共用 restart_process，而不是 app.restart()：macOS 上经
         // LaunchServices 启动，新窗口才能回到前台。

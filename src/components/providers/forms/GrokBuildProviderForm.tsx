@@ -194,7 +194,6 @@ export function GrokBuildProviderForm({
   useEffect(() => {
     if (!initialData) projectGrokDraft(rawConfig);
     // 只在打开时投影一次：之后的投影跟着预设切换走。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [apiFormat, setApiFormat] = useState<CodexApiFormat>(
     (initialData?.meta?.apiFormat as CodexApiFormat | undefined) ??

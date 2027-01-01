@@ -26,7 +26,6 @@
     "view": "檢視",
     "back": "返回",
     "refresh": "重新整理",
-    "all": "全部",
     "bulkToggleFailed": "有 {{count}} 個項目更新失敗",
     "reset": "重設",
     "actions": "操作",
@@ -171,7 +170,6 @@
     "importFromClaude": "將 Claude Code 中已有的供應商匯入",
     "importCurrentDescription": "將目前正在使用的設定匯入為預設供應商",
     "directProviderHint": "退出路由後恢復為這個供應商",
-    "stackBadge": "聚合",
     "stackBadgeNoModels": "這家沒有設定模型，不會出現在模型選擇器裡",
     "stackSaved": "已儲存，重新啟動 {{client}} 後生效",
     "stackSavedLive": "已儲存，{{client}} 裡立即生效",
@@ -299,12 +297,6 @@
         "reauthBadge": "需要重新登入"
       },
       "claudeAccount": {
-        "default": "跟隨 Claude Code 登入",
-        "defaultDescription": "帳號會隨 Claude Code 目前登入而變更",
-        "manage": "新增或管理 Claude 帳號",
-        "helpTerminal": "設定裡覆寫了 Claude 設定目錄，切到這張卡不會切換 Claude Code 的登入，請從卡片「開啟終端機」使用選取的帳號。",
-        "helpWsl": "Claude 設定目錄在 WSL 裡，暫不支援 Claude 帳號，切到這張卡不會切換 Claude Code 的登入。",
-        "help": "切到這張卡後，Claude Code 的登入會即時換成選取的帳號，正在執行的工作階段也一樣。想同時用幾個帳號，從卡片「開啟終端機」。",
         "claudeAccount": "Claude 帳號",
         "terminalHint": "從卡片開啟終端機使用",
         "wslHint": "WSL 暫不支援",
@@ -1916,7 +1908,6 @@
       "scope": "這裡只能寫 {{section}} 這一個節點；供應商標識請在上方修改。",
       "schema": "有欄位的類型不對，請對照上方表單檢查。"
     },
-    "websiteUrl": "官網位址",
     "websiteUrlPlaceholder": "https://example.com（選填）",
     "apiEndpoint": "請求位址",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "無法載入 ChatGPT 帳號狀態，請重試。",
     "selectAccount": "選擇帳號",
     "accountToUse": "使用的帳號",
-    "selectAccountPlaceholder": "選擇一個 ChatGPT 帳號",
-    "officialAccountPlaceholder": "請選擇登入方式",
     "addOrManageAccounts": "新增或管理 ChatGPT 帳號",
     "useDefaultAccount": "使用預設帳號",
     "reauthBadge": "需要重新登入",
@@ -2623,8 +2612,6 @@
     "endTime": "結束時間",
     "liveEndTime": "結束時間跟隨當前時刻",
     "liveEndTimeNow": "現在",
-    "input": "Input",
-    "output": "Output",
     "cacheWrite": "建立",
     "cacheWriteNotReported": "Gemini 和 Grok Build 不上報快取建立，僅上報快取命中",
     "cacheWritePartial": "部分協定（如 Gemini）不上報快取建立，數值可能偏低",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "讀取本機 CLI 的 OAuth 憑證，並呼叫官方介面查詢訂閱額度。",
     "officialSubscriptionHintAgy": "執行 agy 內建的 /usage 指令查詢登入帳號的額度，不讀取登入憑證，每次查詢約需 10 秒。",
     "resetDate": "重設日期",
-    "premiumRequests": "Credits",
     "credentialsConfig": "憑證設定",
     "credentialsHint": "留空則自動使用供應商設定",
     "optional": "選填",
@@ -3421,16 +3407,13 @@
     "quit": "結束"
   },
   "errors": {
-    "usage_query_failed": "用量查詢失敗",
     "configLoadFailedTitle": "設定載入失敗",
     "configLoadFailedMessage": "無法讀取設定檔：\n{{path}}\n\n錯誤詳情：\n{{detail}}\n\n請檢查檔案或權限，或從同目錄的 backups 備份資料夾中還原。\n\n應用程式將退出以便您進行修復。",
     "frontendCrashTitle": "介面遇到了問題",
     "frontendCrashMessage": "已嘗試將錯誤資訊寫入應用程式診斷日誌。請重新載入介面；如果問題持續，請在提交 Issue 時附上日誌。",
     "reloadInterface": "重新載入介面"
   },
-  "presetSelector": {
-    "custom": "自訂"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "搜尋已管理的 MCP 伺服器"
@@ -4187,14 +4170,7 @@
       "invalidPort": "連接埠無效，請輸入 1024-65535 之間的數字",
       "invalidAddress": "位址無效，請輸入 IPv4（如 127.0.0.1）、IPv6（如 ::1）或 localhost"
     },
-    "takeover": {
-      "enabled": "{{app}} 路由已啟用",
-      "disabled": "{{app}} 路由已關閉",
-      "failed": "切換路由狀態失敗：{{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} 已進入聚合模式",
-      "exitedToDirect": "{{apps}} 已退回直連",
       "codexStale": {
         "authTitle": "Codex 可能仍快取著切換前的帳號；重新啟動背景服務才能載入新登入",
         "title": "Codex 還在用舊的模型清單，切換後的模型不會出現",
@@ -4333,8 +4309,6 @@
     "categories": "分類",
     "customAgents": "自訂 Agent",
     "otherFields": "其他設定",
-    "globalConfigSaved": "全域設定已儲存",
-    "advanced": "進階設定",
     "invalidJson": "其他欄位包含無效 JSON",
     "disabled": "OMO 已停用",
     "disableFailed": "停用 OMO 失敗：{{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
     "notDetected": "未偵測到",
-    "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
     "cliChoiceTerminalNote": "僅影響 CC Switch 內部呼叫，不影響「開啟終端機」",
     "cliUsingAutomatic": "自動使用 {{channel}}",

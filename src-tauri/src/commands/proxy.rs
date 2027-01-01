@@ -140,16 +140,6 @@ pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAtt
     crate::mode::controller::take_startup_attach_failures()
 }
 
-/// 设置里在路由和 Stack 之间换的时候：处于另一种模式（`stack` 为真是 Stack 模式）的
-/// Stack 支持应用（`Claude`、`Codex`、`Agy`、`ClaudeDesktop`）先退回直连。返回退回直连的应用。
-#[tauri::command]
-pub async fn exit_proxy_apps_in_mode(
-    state: tauri::State<'_, AppState>,
-    stack: bool,
-) -> Result<Vec<String>, String> {
-    crate::mode::controller::exit_apps_in_mode(state.inner(), stack).await
-}
-
 /// Stack 模型：名单里的每一家和它发布的模型 id，以及还在用旧模型列表的 Codex 客户端
 #[tauri::command]
 pub async fn get_proxy_stack(

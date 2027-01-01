@@ -26,7 +26,6 @@
     "view": "Visualizar",
     "back": "Voltar",
     "refresh": "Atualizar",
-    "all": "Todos",
     "bulkToggleFailed": "Falha ao atualizar {{count}} item(ns)",
     "reset": "Redefinir",
     "actions": "Ações",
@@ -171,7 +170,6 @@
     "importFromClaude": "Importar provedores existentes do Claude Code",
     "importCurrentDescription": "Importar a configuração atual em uso como provedor padrão",
     "directProviderHint": "Sair do modo de roteamento volta para este provedor",
-    "stackBadge": "Agregação",
     "stackBadgeNoModels": "Este provedor não tem modelos configurados, então nada aparece no seletor de modelos",
     "stackSaved": "Salvo. Reinicie {{client}} para aplicar",
     "stackSavedLive": "Salvo. Tem efeito imediato no {{client}}",
@@ -299,12 +297,6 @@
         "reauthBadge": "Re-login necessário"
       },
       "claudeAccount": {
-        "default": "Acompanhar login do Claude Code",
-        "defaultDescription": "A conta muda conforme o login atual do Claude Code",
-        "manage": "Adicionar ou gerenciar contas Claude",
-        "helpTerminal": "A pasta de configuração do Claude foi substituída em Configurações, então alternar para este cartão não altera o login do Claude Code. Use Abrir terminal no cartão para usar a conta selecionada.",
-        "helpWsl": "A pasta de configuração do Claude está no WSL, onde contas Claude ainda não são suportadas. Alternar para este cartão não altera o login do Claude Code.",
-        "help": "Alternar para este cartão muda o login do Claude Code para a conta selecionada imediatamente, incluindo sessões já em execução. Para usar várias contas ao mesmo tempo, use Abrir terminal no cartão.",
         "claudeAccount": "Conta Claude",
         "terminalHint": "Use via Abrir terminal",
         "wslHint": "Não suportado no WSL",
@@ -1916,7 +1908,6 @@
       "scope": "Somente o nó {{section}} pertence a este lugar. Altere a Chave do provedor no campo acima.",
       "schema": "Alguns campos têm o tipo errado. Verifique-os em relação ao formulário acima."
     },
-    "websiteUrl": "URL do site",
     "websiteUrlPlaceholder": "https://exemplo.com (opcional)",
     "apiEndpoint": "Endpoint da API",
     "apiEndpointPlaceholder": "https://seu-endpoint-api.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "Falha ao carregar o status da conta do ChatGPT. Tente novamente.",
     "selectAccount": "Selecionar conta",
     "accountToUse": "Conta a ser usada",
-    "selectAccountPlaceholder": "Escolha uma conta do ChatGPT",
-    "officialAccountPlaceholder": "Escolha um método de login",
     "addOrManageAccounts": "Adicionar ou gerenciar contas ChatGPT",
     "useDefaultAccount": "Usar conta padrão",
     "reauthBadge": "Re-login necessário",
@@ -2604,8 +2593,6 @@
     "endTime": "Hora de Término",
     "liveEndTime": "A hora de término segue a hora atual",
     "liveEndTimeNow": "Agora",
-    "input": "Entrada",
-    "output": "Saída",
     "cacheWrite": "Criação",
     "cacheWriteNotReported": "Gemini e Grok Build não informam a criação de cache; apenas os acertos de cache são informados",
     "cacheWritePartial": "Alguns protocolos (ex.: Gemini) não informam a criação de cache; o valor pode estar incompleto",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "Lê as credenciais OAuth locais da CLI e chama a API oficial para consultar a cota da assinatura.",
     "officialSubscriptionHintAgy": "Executa o comando /usage integrado do agy para verificar a cota da conta conectada. As credenciais de login não são lidas; cada verificação leva cerca de 10 segundos.",
     "resetDate": "Data de redefinição",
-    "premiumRequests": "Créditos",
     "credentialsConfig": "Credenciais",
     "credentialsHint": "Deixe em branco para usar a configuração do provedor",
     "optional": "opcional",
@@ -3421,16 +3407,13 @@
     "quit": "Sair"
   },
   "errors": {
-    "usage_query_failed": "Falha na consulta de uso",
     "configLoadFailedTitle": "Falha ao Carregar a Configuração",
     "configLoadFailedMessage": "Não foi possível ler o arquivo de configuração:\n{{path}}\n\nDetalhes do erro:\n{{detail}}\n\nVerifique o arquivo e as permissões, ou restaure a partir de um backup na pasta de backups no mesmo diretório.\n\nO aplicativo será encerrado para que você possa corrigir isso.",
     "frontendCrashTitle": "Algo deu errado na interface",
     "frontendCrashMessage": "Foi feita uma tentativa de gravar o erro no log de diagnóstico do aplicativo. Recarregue a interface e anexe o log ao abrir um problema se o problema persistir.",
     "reloadInterface": "Recarregar interface"
   },
-  "presetSelector": {
-    "custom": "Personalizado"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "Pesquisar servidores MCP gerenciados"
@@ -4187,14 +4170,7 @@
       "invalidPort": "Porta inválida, insira um número entre 1024 e 65535",
       "invalidAddress": "Endereço inválido. Insira um IPv4 (ex: 127.0.0.1), IPv6 (ex: ::1) ou localhost"
     },
-    "takeover": {
-      "enabled": "Roteamento do {{app}} ativado",
-      "disabled": "Roteamento do {{app}} desativado",
-      "failed": "Falha ao alternar roteamento: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} agora está no modo Agregação",
-      "exitedToDirect": "{{apps}} alternado(s) de volta para o modo direto",
       "codexStale": {
         "authTitle": "O Codex pode ainda ter em cache a conta anterior; reinicie seu servidor em segundo plano para carregar o novo login",
         "title": "O Codex ainda está usando uma lista de modelos antiga, então os modelos atuais não aparecerão",
@@ -4333,8 +4309,6 @@
     "categories": "Categorias",
     "customAgents": "Agentes Personalizados",
     "otherFields": "Outras Configurações",
-    "globalConfigSaved": "Configuração global salva",
-    "advanced": "Configurações Avançadas",
     "invalidJson": "Outros Campos contém JSON inválido",
     "disabled": "OMO desativado",
     "disableFailed": "Falha ao desativar OMO: {{error}}",
@@ -4582,7 +4556,6 @@
     "desktopNotConnected": "Não conectado",
     "newVersion": "{{version}} disponível",
     "notDetected": "Não detectado",
-    "manageInstallations": "Gerenciar",
     "cliVersionChoice": "Versão da CLI",
     "cliChoiceTerminalNote": "Aplica-se apenas a chamadas do CC Switch; não afeta Abrir Terminal",
     "cliUsingAutomatic": "Automático usa {{channel}}",

@@ -1074,7 +1074,7 @@ pub(crate) fn initialize_dsh_profiles(state: &AppState) -> Result<(), AppError> 
 /// 优先从本地 settings 读取，验证后 fallback 到数据库的 is_current 字段。
 /// 这确保了配置导入后无效 ID 会自动 fallback 到数据库。
 ///
-/// For additive mode apps (OpenCode), all providers are synced instead of just the current one.
+/// 累加式应用同步全部供应商，下面跳过的几个自己管写入的除外。
 pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
     let mut failures = Vec::new();
     if let Err(error) = initialize_dsh_profiles(state) {
@@ -1101,9 +1101,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
             // Additive mode: sync ALL providers
             sync_all_providers_to_live(state, &app_type)
         } else {
-            // Switch mode: sync only current provider. During proxy takeover,
-            // update the restore backup instead of rewriting the taken-over
-            // live file.
+            // Switch mode: sync only current provider
             sync_current_provider_for_app_respecting_mode(state, &app_type).map(|_| ())
         };
 

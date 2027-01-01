@@ -51,7 +51,6 @@ const renderHermesForm = (overrides: Partial<HermesFormFieldsProps> = {}) => {
 
 describe("HermesFormFields", () => {
   it("fills the context length of a model picked from the fetched list", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     server.use(
       http.post("http://tauri.local/fetch_models_for_config", () =>
@@ -89,7 +88,6 @@ describe("HermesFormFields", () => {
   });
 
   it("fills the picked row even after rows above it were removed", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     let releaseModelsDev!: () => void;
     const modelsDevReady = new Promise<void>((resolve) => {

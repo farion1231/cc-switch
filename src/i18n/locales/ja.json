@@ -26,7 +26,6 @@
     "view": "表示",
     "back": "戻る",
     "refresh": "更新",
-    "all": "すべて",
     "bulkToggleFailed": "{{count}} 件の更新に失敗しました",
     "reset": "リセット",
     "actions": "操作",
@@ -171,7 +170,6 @@
     "importFromClaude": "Claude Code の既存プロバイダーをインポート",
     "importCurrentDescription": "現在使用中の設定をデフォルトプロバイダーとしてインポート",
     "directProviderHint": "ルーティングを終了するとこのプロバイダに戻ります",
-    "stackBadge": "集約",
     "stackBadgeNoModels": "モデルが設定されていないため、モデル選択には表示されません",
     "stackSaved": "保存しました。{{client}} を再起動すると反映されます",
     "stackSavedLive": "保存しました。{{client}} にすぐ反映されます",
@@ -299,12 +297,6 @@
         "reauthBadge": "再ログインが必要"
       },
       "claudeAccount": {
-        "default": "Claude Code のログインに追従",
-        "defaultDescription": "Claude Code で現在ログイン中のアカウントに追従します",
-        "manage": "Claude アカウントを追加または管理",
-        "helpTerminal": "設定で Claude の設定フォルダーが上書きされているため、このカードに切り替えても Claude Code のログインは変わりません。選んだアカウントはカードの「ターミナルを開く」から使ってください。",
-        "helpWsl": "Claude の設定フォルダーが WSL にあるため、Claude アカウントにはまだ対応していません。このカードに切り替えても Claude Code のログインは変わりません。",
-        "help": "このカードに切り替えると、実行中のセッションも含めて Claude Code のログインがすぐに選んだアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。",
         "claudeAccount": "Claude アカウント",
         "terminalHint": "ターミナルを開いて使用",
         "wslHint": "WSL は未対応",
@@ -1916,7 +1908,6 @@
       "scope": "ここには {{section}} ノードだけを書けます。プロバイダーキーは上の欄で変更してください。",
       "schema": "型が正しくない項目があります。上のフォームと照らし合わせて確認してください。"
     },
-    "websiteUrl": "Web サイト URL",
     "websiteUrlPlaceholder": "https://example.com（任意）",
     "apiEndpoint": "API エンドポイント",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2186,8 +2177,6 @@
     "statusLoadFailed": "ChatGPT のアカウント状態を読み込めませんでした。再試行してください。",
     "selectAccount": "アカウントを選択",
     "accountToUse": "使用するアカウント",
-    "selectAccountPlaceholder": "ChatGPT アカウントを選択",
-    "officialAccountPlaceholder": "ログイン方法を選択",
     "addOrManageAccounts": "ChatGPT アカウントを追加または管理",
     "useDefaultAccount": "デフォルトアカウントを使用",
     "reauthBadge": "再ログインが必要",
@@ -2623,8 +2612,6 @@
     "endTime": "終了時刻",
     "liveEndTime": "終了時刻を現在時刻に追従",
     "liveEndTimeNow": "現在",
-    "input": "Input",
-    "output": "Output",
     "cacheWrite": "作成",
     "cacheWriteNotReported": "Gemini と Grok Build はキャッシュ作成を報告せず、キャッシュヒットのみ報告します",
     "cacheWritePartial": "一部のプロトコル（Geminiなど）はキャッシュ作成を報告しないため、値は不完全な可能性があります",
@@ -3343,7 +3330,6 @@
     "officialSubscriptionHint": "ローカル CLI の OAuth 認証情報を読み取り、公式 API でサブスクリプション枠を照会します。",
     "officialSubscriptionHintAgy": "agy 組み込みの /usage コマンドを実行して、ログイン中のアカウントの枠を照会します。ログイン認証情報は読み取りません。1 回の照会に約 10 秒かかります。",
     "resetDate": "リセット日",
-    "premiumRequests": "Credits",
     "credentialsConfig": "認証情報",
     "credentialsHint": "空欄の場合はプロバイダー設定を使用",
     "optional": "オプション",
@@ -3421,16 +3407,13 @@
     "quit": "終了"
   },
   "errors": {
-    "usage_query_failed": "利用状況の取得に失敗しました",
     "configLoadFailedTitle": "設定の読み込みに失敗しました",
     "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nファイルや権限を確認するか、同じディレクトリの backups フォルダ内のバックアップから復元してください。\n\nアプリを終了して修正してください。",
     "frontendCrashTitle": "画面で問題が発生しました",
     "frontendCrashMessage": "エラー情報をアプリ診断ログに保存しようとしました。画面を再読み込みし、問題が続く場合は Issue にログを添付してください。",
     "reloadInterface": "画面を再読み込み"
   },
-  "presetSelector": {
-    "custom": "カスタム"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "管理中の MCP サーバーを検索"
@@ -4187,14 +4170,7 @@
       "invalidPort": "無効なポートです。1024〜65535 の数値を入力してください",
       "invalidAddress": "無効なアドレスです。IPv4（例: 127.0.0.1）、IPv6（例: ::1）、または localhost を入力してください"
     },
-    "takeover": {
-      "enabled": "{{app}} ルーティング有効",
-      "disabled": "{{app}} ルーティング無効",
-      "failed": "ルーティングの切り替えに失敗しました: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} を集約モードにしました",
-      "exitedToDirect": "{{apps}} を直接接続に戻しました",
       "codexStale": {
         "authTitle": "Codex が以前のアカウントをキャッシュしている可能性があります。新しいログインを読み込むにはバックグラウンドサーバーを再起動してください",
         "title": "Codex が古いモデル一覧を使っているため、切り替え後のモデルが表示されません",
@@ -4333,8 +4309,6 @@
     "categories": "カテゴリ",
     "customAgents": "カスタムエージェント",
     "otherFields": "その他の設定",
-    "globalConfigSaved": "グローバル設定を保存しました",
-    "advanced": "詳細設定",
     "invalidJson": "その他のフィールドに無効なJSONが含まれています",
     "disabled": "OMO を無効化しました",
     "disableFailed": "OMO の無効化に失敗しました: {{error}}",
@@ -4584,7 +4558,6 @@
     "desktopNotConnected": "未接続",
     "newVersion": "新しいバージョン {{version}}",
     "notDetected": "検出されませんでした",
-    "manageInstallations": "管理",
     "cliVersionChoice": "使用するバージョン",
     "cliChoiceTerminalNote": "CC Switch 内部からの呼び出しのみに適用され、「ターミナルを開く」には影響しません",
     "cliUsingAutomatic": "{{channel}} を自動使用",
