@@ -3642,7 +3642,6 @@
       "runtimeSection": "Çalışma Zamanı Parametreleri",
       "workspace": "Çalışma Alanı Yolu",
       "timeout": "Zaman aşımı (saniye)",
-      "contextTokens": "Bağlam Belirteçleri",
       "maxConcurrent": "Maksimum Eşzamanlı",
       "legacyTimeoutTitle": "Eski zaman aşımı algılandı",
       "legacyTimeoutDescription": "Bu yapılandırma hala Agent.defaults.timeout'u kullanıyor. Buraya kaydetmek onu timeoutSeconds'a taşıyacaktır.",
@@ -3653,6 +3652,7 @@
       "title": "OpenClaw yapılandırma uyarıları algılandı",
       "invalidToolsProfile": "Tools.profile desteklenmeyen bir değer içeriyor. OpenClaw şu anda minimum düzeyde, kodlama, mesajlaşma veya tam sürüm beklemektedir.",
       "legacyTimeout": "Agents.defaults.timeout kullanımdan kaldırıldı. Aracılar panelini timeoutSeconds'a taşımak için kaydedin.",
+      "legacyContextTokens": "OpenClaw artık agents.defaults.contextTokens alanını kabul etmiyor ve bu alan durduğu sürece yapılandırma değişikliklerini yok sayıyor. Kaldırmak için Aracılar panelini kaydedin.",
       "stringifiedEnvVars": "env.vars bir nesne olmalıdır, ancak geçerli değer dizelenmiş veya hatalı biçimlendirilmiş görünüyor.",
       "stringifiedShellEnv": "env.shellEnv bir nesne olmalıdır, ancak geçerli değer dizelenmiş veya hatalı biçimlendirilmiş görünüyor.",
       "parseFailed": "openclaw.json geçerli JSON5 olarak ayrıştırılamadı. Burada düzenlemeden önce dosyayı düzeltin."

@@ -3709,7 +3709,6 @@
       "runtimeSection": "Laufzeitparameter",
       "workspace": "Workspace-Pfad",
       "timeout": "Timeout (Sekunden)",
-      "contextTokens": "Kontext-Token",
       "maxConcurrent": "Max. Parallelität",
       "legacyTimeoutTitle": "Veralteter Timeout erkannt",
       "legacyTimeoutDescription": "Diese Konfiguration verwendet noch agents.defaults.timeout. Beim Speichern hier wird sie zu timeoutSeconds migriert.",
@@ -3720,6 +3719,7 @@
       "title": "Warnungen in der OpenClaw-Konfiguration erkannt",
       "invalidToolsProfile": "tools.profile enthält einen nicht unterstützten Wert. OpenClaw erwartet derzeit minimal, coding, messaging oder full.",
       "legacyTimeout": "agents.defaults.timeout ist veraltet. Speichern Sie das Agents-Panel, um es zu timeoutSeconds zu migrieren.",
+      "legacyContextTokens": "OpenClaw akzeptiert agents.defaults.contextTokens nicht mehr und ignoriert Konfigurationsänderungen, solange der Eintrag vorhanden ist. Speichern Sie das Agents-Panel, um ihn zu entfernen.",
       "stringifiedEnvVars": "env.vars sollte ein Objekt sein, der aktuelle Wert sieht aber wie ein String aus oder ist fehlerhaft.",
       "stringifiedShellEnv": "env.shellEnv sollte ein Objekt sein, der aktuelle Wert sieht aber wie ein String aus oder ist fehlerhaft.",
       "parseFailed": "openclaw.json konnte nicht als gültiges JSON5 geparst werden. Beheben Sie die Datei, bevor Sie sie hier bearbeiten."

@@ -3709,7 +3709,6 @@
       "runtimeSection": "运行参数",
       "workspace": "工作区路径",
       "timeout": "超时时间（秒）",
-      "contextTokens": "上下文 Token 数",
       "maxConcurrent": "最大并发数",
       "legacyTimeoutTitle": "检测到旧版超时字段",
       "legacyTimeoutDescription": "当前配置仍在使用 agents.defaults.timeout。保存本页面时会迁移为 timeoutSeconds。",
@@ -3720,6 +3719,7 @@
       "title": "检测到 OpenClaw 配置警告",
       "invalidToolsProfile": "tools.profile 使用了不受支持的值。OpenClaw 当前只支持 minimal、coding、messaging、full。",
       "legacyTimeout": "agents.defaults.timeout 已废弃。打开并保存 Agents 面板即可迁移到 timeoutSeconds。",
+      "legacyContextTokens": "OpenClaw 已不支持 agents.defaults.contextTokens，留着它，之后的配置修改都不会生效。打开并保存 Agents 面板即可删除。",
       "stringifiedEnvVars": "env.vars 应为对象，但当前值看起来像被字符串化或已损坏。",
       "stringifiedShellEnv": "env.shellEnv 应为对象，但当前值看起来像被字符串化或已损坏。",
       "parseFailed": "openclaw.json 不是合法 JSON5。请先修复文件，再通过这里编辑。"

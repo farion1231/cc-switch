@@ -3709,7 +3709,6 @@
       "runtimeSection": "ランタイムパラメータ",
       "workspace": "ワークスペースパス",
       "timeout": "タイムアウト（秒）",
-      "contextTokens": "コンテキストトークン数",
       "maxConcurrent": "最大同時実行数",
       "legacyTimeoutTitle": "旧タイムアウト設定を検出しました",
       "legacyTimeoutDescription": "この設定ではまだ agents.defaults.timeout を使用しています。ここで保存すると timeoutSeconds に移行されます。",
@@ -3720,6 +3719,7 @@
       "title": "OpenClaw 設定の警告を検出しました",
       "invalidToolsProfile": "tools.profile に未対応の値が設定されています。OpenClaw が現在サポートしているのは minimal、coding、messaging、full です。",
       "legacyTimeout": "agents.defaults.timeout は非推奨です。Agents パネルを保存すると timeoutSeconds に移行されます。",
+      "legacyContextTokens": "OpenClaw は agents.defaults.contextTokens に対応しなくなりました。残っている間は設定の変更が反映されません。Agents パネルを保存すると削除されます。",
       "stringifiedEnvVars": "env.vars はオブジェクトである必要がありますが、現在の値は文字列化または破損しているようです。",
       "stringifiedShellEnv": "env.shellEnv はオブジェクトである必要がありますが、現在の値は文字列化または破損しているようです。",
       "parseFailed": "openclaw.json を有効な JSON5 として解析できませんでした。ここで編集する前にファイルを修正してください。"

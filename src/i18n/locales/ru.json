@@ -3709,7 +3709,6 @@
       "runtimeSection": "Параметры выполнения",
       "workspace": "Путь к рабочей области",
       "timeout": "Тайм-аут (секунды)",
-      "contextTokens": "Токены контекста",
       "maxConcurrent": "Максимум параллельных",
       "legacyTimeoutTitle": "Обнаружен устаревший тайм-аут",
       "legacyTimeoutDescription": "Эта конфигурация всё ещё использует agents.defaults.timeout. При сохранении здесь значение будет перенесено в timeoutSeconds.",
@@ -3720,6 +3719,7 @@
       "title": "Обнаружены предупреждения конфигурации OpenClaw",
       "invalidToolsProfile": "tools.profile содержит неподдерживаемое значение. Сейчас OpenClaw ожидает minimal, coding, messaging или full.",
       "legacyTimeout": "agents.defaults.timeout устарел. Сохраните панель Agents, чтобы перенести его в timeoutSeconds.",
+      "legacyContextTokens": "OpenClaw больше не поддерживает agents.defaults.contextTokens и игнорирует изменения конфигурации, пока это поле присутствует. Сохраните панель Agents, чтобы удалить его.",
       "stringifiedEnvVars": "env.vars должен быть объектом, но текущее значение выглядит как строка или повреждено.",
       "stringifiedShellEnv": "env.shellEnv должен быть объектом, но текущее значение выглядит как строка или повреждено.",
       "parseFailed": "Не удалось разобрать openclaw.json как корректный JSON5. Исправьте файл перед редактированием здесь."

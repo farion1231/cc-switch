@@ -594,6 +594,14 @@ fn scan_openclaw_health_from_value(config: &Value) -> Vec<OpenClawHealthWarning>
         ));
     }
 
+    if config.pointer("/agents/defaults/contextTokens").is_some() {
+        warnings.push(warning(
+            "legacy_agents_context_tokens",
+            "agents.defaults.contextTokens is no longer accepted by OpenClaw.",
+            Some("agents.defaults.contextTokens"),
+        ));
+    }
+
     if let Some(value) = config.get("env").and_then(|env| env.get("vars")) {
         if !value.is_object() {
             warnings.push(warning(
@@ -617,9 +625,12 @@ fn scan_openclaw_health_from_value(config: &Value) -> Vec<OpenClawHealthWarning>
     warnings
 }
 
-fn remove_legacy_timeout(defaults_value: &mut Value) {
+/// `agents.defaults` 是严格校验的：多一个不认识的键，运行中的网关就跳过之后的每次修改，
+/// `openclaw` 命令行也直接报错。`contextTokens` 是旧版 Agents 面板写进去的。
+fn remove_legacy_agents_defaults(defaults_value: &mut Value) {
     if let Some(defaults_obj) = defaults_value.as_object_mut() {
         defaults_obj.remove("timeout");
+        defaults_obj.remove("contextTokens");
     }
 }
 
@@ -842,7 +853,7 @@ pub fn set_agents_defaults(
 
     let mut defaults_value =
         serde_json::to_value(defaults).map_err(|e| AppError::JsonSerialize { source: e })?;
-    remove_legacy_timeout(&mut defaults_value);
+    remove_legacy_agents_defaults(&mut defaults_value);
     ensure_object(agents).insert("defaults".to_string(), defaults_value);
 
     let agents_value = root
@@ -934,7 +945,7 @@ mod tests {
     fn scan_health_detects_known_openclaw_issues() {
         let config = json!({
             "tools": { "profile": "default" },
-            "agents": { "defaults": { "timeout": 30 } },
+            "agents": { "defaults": { "timeout": 30, "contextTokens": 200000 } },
             "env": { "vars": "[object Object]", "shellEnv": "oops" }
         });
 
@@ -945,8 +956,30 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(codes.contains(&"invalid_tools_profile".to_string()));
         assert!(codes.contains(&"legacy_agents_timeout".to_string()));
+        assert!(codes.contains(&"legacy_agents_context_tokens".to_string()));
         assert!(codes.contains(&"stringified_env_vars".to_string()));
         assert!(codes.contains(&"stringified_env_shell_env".to_string()));
+    }
+
+    #[test]
+    #[serial]
+    fn saving_agents_defaults_drops_keys_openclaw_rejects() {
+        let source = r#"{
+  agents: {
+    defaults: { timeout: 30, contextTokens: 200000, workspace: '~/work' },
+  },
+}
+"#;
+        with_test_paths(source, |_| {
+            let defaults = get_agents_defaults().unwrap().unwrap();
+            let outcome = set_agents_defaults(&defaults).unwrap();
+            assert!(outcome.warnings.is_empty());
+            let config = read_openclaw_config().unwrap();
+            assert_eq!(
+                config.pointer("/agents/defaults"),
+                Some(&json!({ "workspace": "~/work" }))
+            );
+        });
     }
 
     #[test]

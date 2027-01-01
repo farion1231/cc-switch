@@ -39,7 +39,6 @@ const AgentsDefaultsPanel: React.FC = () => {
   // Extra known fields from agents.defaults
   const [workspace, setWorkspace] = useState("");
   const [timeout, setTimeout_] = useState("");
-  const [contextTokens, setContextTokens] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
 
   useEffect(() => {
@@ -54,14 +53,12 @@ const AgentsDefaultsPanel: React.FC = () => {
       // Extract known extra fields
       setWorkspace(String(agentsData.workspace ?? ""));
       setTimeout_(getOpenClawTimeoutInputValue(agentsData));
-      setContextTokens(String(agentsData.contextTokens ?? ""));
       setMaxConcurrent(String(agentsData.maxConcurrent ?? ""));
     } else {
       setPrimaryModel("");
       setFallbacks([]);
       setWorkspace("");
       setTimeout_("");
-      setContextTokens("");
       setMaxConcurrent("");
     }
   }, [agentsData]);
@@ -159,10 +156,6 @@ const AgentsDefaultsPanel: React.FC = () => {
       if (timeoutNum !== undefined) updated.timeoutSeconds = timeoutNum;
       else delete updated.timeoutSeconds;
       delete updated.timeout;
-
-      const ctxNum = contextTokens.trim() ? parseNum(contextTokens) : undefined;
-      if (ctxNum !== undefined) updated.contextTokens = ctxNum;
-      else delete updated.contextTokens;
 
       const concNum = maxConcurrent.trim()
         ? parseNum(maxConcurrent)
@@ -364,19 +357,6 @@ const AgentsDefaultsPanel: React.FC = () => {
               value={timeout}
               onChange={(e) => setTimeout_(e.target.value)}
               placeholder="300"
-              className="font-mono text-xs"
-            />
-          </div>
-
-          <div>
-            <Label className="mb-1.5 block">
-              {t("openclaw.agents.contextTokens")}
-            </Label>
-            <Input
-              type="number"
-              value={contextTokens}
-              onChange={(e) => setContextTokens(e.target.value)}
-              placeholder="200000"
               className="font-mono text-xs"
             />
           </div>
