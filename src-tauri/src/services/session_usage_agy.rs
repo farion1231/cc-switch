@@ -154,8 +154,13 @@ fn sync_agy_usage_from_files_with_cursors(
     Ok(result)
 }
 
+/// Steps that are model requests of their own: replies, and the context compactions between them.
 fn is_response(row: &Value) -> bool {
-    row["type"] == "PLANNER_RESPONSE" && row["status"] == "DONE"
+    (row["type"] == "PLANNER_RESPONSE" || is_checkpoint(row)) && row["status"] == "DONE"
+}
+
+fn is_checkpoint(row: &Value) -> bool {
+    row["type"] == "CHECKPOINT"
 }
 
 /// Input, output, cache-read and cache-write counts of a transcript row; absent ones are 0.
@@ -288,6 +293,7 @@ fn import_records_with_cursor(
     let mut ordered: Vec<&Value> = rows.iter().collect();
     ordered.sort_by_key(|row| row["step_index"].as_u64().unwrap_or(u64::MAX));
     let mut current_model: Option<String> = None;
+    let mut last_reply_model: Option<String> = None;
     let mut model_by_step = std::collections::HashMap::<u64, String>::new();
     for row in &ordered {
         let Some(step) = row["step_index"].as_u64() else {
@@ -299,6 +305,14 @@ fn import_records_with_cursor(
             }
         } else if row["type"] == "PLANNER_RESPONSE" {
             if let Some(model) = &current_model {
+                model_by_step.entry(step).or_insert_with(|| model.clone());
+            }
+            last_reply_model = known_model(row)
+                .map(str::to_string)
+                .or_else(|| current_model.clone());
+        } else if is_checkpoint(row) {
+            // agy compacts with the model of the last reply and exports no model for it.
+            if let Some(model) = last_reply_model.as_ref().or(current_model.as_ref()) {
                 model_by_step.entry(step).or_insert_with(|| model.clone());
             }
         }
@@ -327,7 +341,7 @@ fn import_records_with_cursor(
         let (settled, pruned) = steps_with_timing(db, session, &ordered)?;
         let wanted: Vec<u64> = ordered
             .iter()
-            .filter(|row| row["type"] == "PLANNER_RESPONSE" && row["status"] == "DONE")
+            .filter(|row| is_response(row))
             .filter_map(|row| {
                 let step = row["step_index"].as_u64()?;
                 if foreign_steps.contains(&step) {
@@ -339,7 +353,9 @@ fn import_records_with_cursor(
                 let needs_model = selected
                     .is_none_or(|m| is_orchestrator(m) || is_orchestrator_worker(m))
                     && !pruned.contains(&step);
-                (needs_model || !settled.contains(&step)).then_some(step)
+                // Compactions have no timing to wait for.
+                let needs_timing = !is_checkpoint(row) && !settled.contains(&step);
+                (needs_model || needs_timing).then_some(step)
             })
             .collect();
         if !wanted.is_empty() {
@@ -405,6 +421,21 @@ fn import_records_with_cursor(
             )
         });
 
+    // Older builds left compactions out, so one from an archived day has no tombstone even when
+    // routing already counted it. Details are kept for 30 days; leave a day for the cutoff.
+    let archived_before = chrono::Utc::now().timestamp() - 29 * 86_400;
+    let checkpoints: HashSet<u64> = rows
+        .iter()
+        .filter(|row| is_checkpoint(row))
+        .filter_map(|row| row["step_index"].as_u64())
+        .chain(
+            recovered
+                .iter()
+                .filter(|step| step.is_checkpoint)
+                .map(|step| step.index),
+        )
+        .collect();
+
     // 聚合模式的 key 登记簿：key 永不改指向，按它认出 `ccs-<key>--<模型>` 是哪家的。
     let stack_keys = crate::mode::state::stack(&DeviceStore::for_device(), AppType::Agy.as_str())
         .map(|stack| stack.keys)
@@ -442,6 +473,14 @@ fn import_records_with_cursor(
             .execute([&id])?;
         if fresh == 0 && recovered_only {
             // An exported record or an archived request may already own this ID.
+            skipped += 1;
+            continue;
+        }
+        if fresh > 0
+            && created_at > 0
+            && created_at < archived_before
+            && checkpoints.contains(&step)
+        {
             skipped += 1;
             continue;
         }
@@ -617,7 +656,7 @@ fn steps_with_timing(
     let (mut settled, mut pruned) = (HashSet::new(), HashSet::new());
     for step in rows
         .iter()
-        .filter(|row| row["type"] == "PLANNER_RESPONSE" && row["status"] == "DONE")
+        .filter(|row| is_response(row))
         .filter_map(|row| row["step_index"].as_u64())
     {
         let (imported, detail, untimed) =
@@ -1245,6 +1284,123 @@ mod tests {
             (1, 1)
         );
         assert_eq!(timing(&db.conn.lock().unwrap(), 1), (5655, Some(5220)));
+    }
+
+    /// Shapes taken from agy 1.6.4: a compaction is its own request, exported without a model,
+    /// and its generation reference is the one of the reply that follows.
+    #[test]
+    fn context_compactions_are_counted_with_the_model_of_the_last_reply() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let conversations = dir.path().join("conversations");
+        std::fs::create_dir(&conversations).unwrap();
+        let source = dir
+            .path()
+            .join("brain/compacted/.system_generated/logs/transcript_full.jsonl");
+        let rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-argon-high","input_tokens":1001,"output_tokens":11}),
+            json!({"step_index":4,"type":"CHECKPOINT","status":"DONE","input_tokens":1002,"output_tokens":12,"cache_read_tokens":30}),
+            json!({"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","input_tokens":1003,"output_tokens":13}),
+        ];
+        let native = native_models::write_test_database(
+            &conversations.join("compacted.db"),
+            &[(1, 0, "gemini-4-argon"), (5, 1, "gemini-4-neon")],
+        );
+        native
+            .execute(
+                "INSERT INTO steps (idx, step_type, metadata)
+                 SELECT 4, step_type, metadata FROM steps WHERE idx=5",
+                [],
+            )
+            .unwrap();
+        native_models::set_test_checkpoint(&native, 4);
+        native_models::set_test_generation(
+            &native,
+            1,
+            "gemini-4-neon",
+            &native_models::test_timing(3100, 41_500),
+        );
+
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            import_records(&db, "compacted", &rows, Some(&source)).unwrap(),
+            (3, 0)
+        );
+        // The second pass has nothing left to fill in, timing included.
+        assert_eq!(
+            import_records(&db, "compacted", &rows, Some(&source)).unwrap(),
+            (0, 3)
+        );
+        let row = |db: &Database, id: &str| -> (String, i64, i64, i64, i64, Option<i64>) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model,input_tokens,output_tokens,cache_read_tokens,latency_ms,first_token_ms
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [id],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            row(&db, "agy:compacted:4"),
+            ("gemini-4-argon-high".into(), 1002, 12, 30, 0, None)
+        );
+        assert_eq!(row(&db, "agy:compacted:5").4, 44_600);
+
+        // Without a transcript the native database alone carries the compaction.
+        native_models::set_test_step_usage(&native, 4, 1, 3, "");
+        drop(native);
+        let path = conversations.join("compacted.db");
+        let recovered =
+            native_models::missing_usage(&path, "compacted", &HashSet::from([1, 5])).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(
+            (recovered[0].index, recovered[0].tokens),
+            (4, [60, 7, 20, 8])
+        );
+        assert_eq!(
+            recovered[0].generation.model.as_deref(),
+            Some("gemini-4-argon")
+        );
+        assert!(recovered[0].generation.timing.is_none());
+
+        // A compaction from an archived day may have been counted by routing already.
+        let days_ago = |days: i64| {
+            let time = chrono::Utc::now() - chrono::Duration::days(days);
+            time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        };
+        let mut dated = rows;
+        for (row, days) in dated.iter_mut().zip([40, 40, 2]) {
+            row["created_at"] = json!(days_ago(days));
+        }
+        dated.push(json!({"step_index":8,"type":"CHECKPOINT","status":"DONE","input_tokens":1004,"output_tokens":14,"created_at":days_ago(1)}));
+        let db = Database::memory().unwrap();
+        import_records(&db, "compacted", &dated, None).unwrap();
+        let conn = db.conn.lock().unwrap();
+        let ids: Vec<String> = conn
+            .prepare("SELECT request_id FROM proxy_request_logs ORDER BY request_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            ids,
+            ["agy:compacted:1", "agy:compacted:5", "agy:compacted:8"]
+        );
     }
 
     #[test]

@@ -93,6 +93,9 @@ pub(super) struct Timing {
     pub first_token_ms: i64,
 }
 
+/// Step type of a context compaction; replies are 15.
+const CHECKPOINT_STEP: i64 = 23;
+
 #[derive(Default)]
 pub(super) struct Generation {
     pub model: Option<String>,
@@ -196,7 +199,7 @@ fn read_foreign_steps(path: &Path, session: &str, steps: &[u64]) -> rusqlite::Re
     conn.busy_timeout(Duration::ZERO)?;
     let tx = conn.transaction()?;
     let mut step_query =
-        match tx.prepare("SELECT metadata FROM steps WHERE idx=?1 AND step_type=15") {
+        match tx.prepare("SELECT metadata FROM steps WHERE idx=?1 AND step_type IN (15,23)") {
             Err(error) if is_schema_gap(&error) => return Ok(HashSet::new()),
             query => query?,
         };
@@ -239,17 +242,33 @@ fn read_generations(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64,
     // include the WAL; immutable mode would miss live generations.
     conn.busy_timeout(Duration::ZERO)?;
     let tx = conn.transaction()?;
-    let mut step_query = tx.prepare("SELECT metadata FROM steps WHERE idx=?1 AND step_type=15")?;
-    let mut generation_query = tx.prepare("SELECT data FROM gen_metadata WHERE idx=?1")?;
+    generations_of(&tx, steps)
+}
+
+/// A compaction is a request of its own, made with the model of the reply before it, but its
+/// generation reference points at the reply after it. So look up the earlier reply, for the model
+/// only: neither reply's timing belongs to the compaction.
+fn generations_of(conn: &Connection, steps: &[u64]) -> rusqlite::Result<HashMap<u64, Generation>> {
+    let mut step_query = conn.prepare(
+        "SELECT metadata, idx FROM steps WHERE step_type=15 AND idx=(
+             SELECT CASE step_type WHEN 15 THEN idx
+                    ELSE (SELECT MAX(idx) FROM steps WHERE step_type=15 AND idx<?1) END
+             FROM steps WHERE idx=?1 AND step_type IN (15,23))",
+    )?;
+    let mut generation_query = conn.prepare("SELECT data FROM gen_metadata WHERE idx=?1")?;
     let mut generations = HashMap::new();
     for &step in steps {
         let Ok(index) = i64::try_from(step) else {
             continue;
         };
-        let metadata: Option<Vec<u8>> = step_query
-            .query_row([index], |row| row.get(0))
+        let Some((metadata, reply)) = step_query
+            .query_row([index], |row| {
+                Ok((row.get::<_, Option<Vec<u8>>>(0)?, row.get::<_, i64>(1)?))
+            })
             .optional()?
-            .flatten();
+        else {
+            continue;
+        };
         let Some(reference) = metadata
             .and_then(|bytes| StepMetadata::decode(bytes.as_slice()).ok())
             .and_then(|metadata| metadata.generation)
@@ -266,6 +285,7 @@ fn read_generations(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64,
             continue;
         };
         let Generation { model, timing } = generation_of(&bytes);
+        let timing = timing.filter(|_| reply == index);
         if model.is_some() || timing.is_some() {
             generations.insert(step, Generation { model, timing });
         }
@@ -339,6 +359,7 @@ struct StepUsage {
 
 pub(super) struct RecoveredStep {
     pub index: u64,
+    pub is_checkpoint: bool,
     pub timestamp_ms: i64,
     pub tokens: [u64; 4],
     pub generation: Generation,
@@ -365,11 +386,13 @@ fn read_missing_usage(
     let tx = conn.transaction()?;
     // A build without these tables/columns has nothing to recover; deferring would
     // re-read the whole transcript on every sync.
-    let mut query =
-        match tx.prepare("SELECT idx, metadata FROM steps WHERE step_type=15 AND status=3") {
-            Err(error) if is_schema_gap(&error) => return Ok(Vec::new()),
-            query => query?,
-        };
+    let mut query = match tx.prepare(
+        "SELECT idx, metadata, step_type FROM steps
+             WHERE step_type IN (15,23) AND status=3",
+    ) {
+        Err(error) if is_schema_gap(&error) => return Ok(Vec::new()),
+        query => query?,
+    };
     let mut rows = query.query([])?;
     let mut recovered = Vec::new();
     while let Some(row) = rows.next()? {
@@ -409,12 +432,16 @@ fn read_missing_usage(
             continue;
         }
         // A fork can replay a step whose usage belongs to the original session.
+        let is_checkpoint = row.get::<_, i64>(2)? == CHECKPOINT_STEP;
         let generation = if let Some(reference) = metadata.generation {
             if is_foreign_step(session, &reference.source_session) {
                 continue;
             }
             match tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1") {
                 Err(error) if is_schema_gap(&error) => Generation::default(),
+                Ok(_) if is_checkpoint => generations_of(&tx, &[index])?
+                    .remove(&index)
+                    .unwrap_or_default(),
                 statement => statement?
                     .query_row([reference.index], |row| {
                         let data: Vec<u8> = row.get(0)?;
@@ -428,6 +455,7 @@ fn read_missing_usage(
         };
         recovered.push(RecoveredStep {
             index,
+            is_checkpoint,
             timestamp_ms,
             tokens,
             generation,
@@ -481,6 +509,13 @@ pub(super) fn set_test_step_usage(
         rusqlite::params![metadata.encode_to_vec(), status, index],
     )
     .unwrap();
+}
+
+/// Turns a step into a context compaction.
+#[cfg(test)]
+pub(super) fn set_test_checkpoint(conn: &Connection, index: i64) {
+    conn.execute("UPDATE steps SET step_type=23 WHERE idx=?1", [index])
+        .unwrap();
 }
 
 #[cfg(test)]
