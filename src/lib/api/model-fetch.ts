@@ -207,6 +207,11 @@ export function showFetchModelsError(
 
   // 解析后端错误字符串
   const msg = err instanceof Error ? err.message : String(err);
+  const providerErrorPrefix = "Model fetch failed: ";
+  if (msg.startsWith(providerErrorPrefix)) {
+    toast.error(msg.slice(providerErrorPrefix.length));
+    return;
+  }
 
   // 网关拦截页也会返回 401/403，仅按状态码会误报密钥错误（#10494）。
   const deniedPage = msg.match(

@@ -19,6 +19,11 @@ describe("showFetchModelsError", () => {
     await i18n.init({ lng: "zh", resources: { zh: { translation: zh } } });
   });
 
+  it("shows the provider reason before applying HTTP error heuristics", () => {
+    showFetchModelsError("Model fetch failed: HTTP 403 租户权限不足", i18n.t);
+    expect(toast.error).toHaveBeenLastCalledWith("HTTP 403 租户权限不足");
+  });
+
   it.each([
     ["403", 'HTTP 403 Forbidden: <html lang="zh"><title>访问已被拦截</title>'],
     ["401", "HTTP 401 Unauthorized: \n<!DOCTYPE html><html>Login required"],

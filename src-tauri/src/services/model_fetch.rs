@@ -31,6 +31,8 @@ pub struct FetchedModel {
 struct ModelsResponse {
     data: Option<Vec<ModelEntry>>,
     models: Option<serde_json::Value>,
+    msg: Option<serde_json::Value>,
+    error: Option<serde_json::Value>,
     /// Anthropic 式分页：`has_more` 为 true 时用 `last_id` 取下一页。同样收成
     /// `Value`，形状不对只当没有下一页。
     has_more: Option<serde_json::Value>,
@@ -38,6 +40,31 @@ struct ModelsResponse {
 }
 
 impl ModelsResponse {
+    fn parse(body: &str, known_secrets: &[String]) -> Result<Self, String> {
+        let resp: Self =
+            serde_json::from_str(body).map_err(|e| format!("Failed to parse response: {e}"))?;
+        // 有的供应商鉴权失败仍回 HTTP 200。显式空列表和附带提示的列表仍然有效。
+        if resp.data.is_some() || resp.models.is_some() {
+            return Ok(resp);
+        }
+
+        let reason = [
+            resp.msg.as_ref(),
+            resp.error.as_ref().and_then(|e| e.get("message")),
+            resp.error.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(body);
+        Err(format!(
+            "Model fetch failed: {}",
+            redact_model_fetch_error_body(reason, known_secrets)
+        ))
+    }
+
     /// 还有下一页时返回它的游标。
     fn next_cursor(&self) -> Option<String> {
         if self.has_more.as_ref()?.as_bool() != Some(true) {
@@ -148,7 +175,7 @@ const MAX_REQUEST_HEADERS: usize = 64;
 const MAX_HEADER_NAME_BYTES: usize = 256;
 const MAX_HEADER_VALUE_BYTES: usize = 16 * 1024;
 
-/// 404/405 响应体截断长度：避免把几十 KB HTML 404 页整页保留到错误串里。
+/// 限制错误详情长度，避免整页 HTML 或过长的上游消息进入提示。
 const ERROR_BODY_MAX_CHARS: usize = 512;
 
 /// 已知的「Anthropic 协议兼容子路径」后缀；按长度降序，最长前缀优先匹配。
@@ -228,12 +255,12 @@ pub async fn fetch_models(
         };
 
         let status = response.status();
-
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("Failed to read response: {}", e.without_url()));
         if status.is_success() {
-            let mut resp: ModelsResponse = response
-                .json()
-                .await
-                .map_err(|e| format!("Failed to parse response: {e}"))?;
+            let mut resp = ModelsResponse::parse(&body?, &known_secrets)?;
 
             if let Some(cursor) = resp.next_cursor() {
                 if let Some(data) = resp.data.as_mut() {
@@ -249,20 +276,17 @@ pub async fn fetch_models(
             ));
         }
 
+        let reason = match body {
+            Ok(body) => redact_model_fetch_error_body(&body, &known_secrets),
+            Err(error) => error,
+        };
+        let error = format!("HTTP {status}: {reason}");
         if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED {
-            let body = redact_model_fetch_error_body(
-                response.text().await.unwrap_or_default(),
-                &known_secrets,
-            );
-            last_err = Some(format!("HTTP {status}: {body}"));
+            last_err = Some(error);
             continue;
         }
 
-        let body = redact_model_fetch_error_body(
-            response.text().await.unwrap_or_default(),
-            &known_secrets,
-        );
-        return Err(format!("HTTP {status}: {body}"));
+        return Err(error);
     }
 
     Err(format!(
@@ -290,7 +314,17 @@ async fn append_remaining_pages(
 
     for _ in 0..MAX_EXTRA_PAGES {
         let page = loop {
-            match fetch_page(client, url, headers, &cursor, limit, deadline).await {
+            match fetch_page(
+                client,
+                url,
+                headers,
+                &cursor,
+                limit,
+                deadline,
+                known_secrets,
+            )
+            .await
+            {
                 Ok(page) => break page,
                 Err(PageError::Rejected(status)) => {
                     if let Some(smaller) = limits.next() {
@@ -346,6 +380,7 @@ async fn fetch_page(
     after_id: &str,
     limit: Option<u32>,
     deadline: Instant,
+    known_secrets: &[String],
 ) -> Result<ModelsResponse, PageError> {
     let page_url =
         build_page_url(url, after_id, limit).map_err(|e| PageError::Failed(e.to_string()))?;
@@ -357,10 +392,13 @@ async fn fetch_page(
         .await
         .map_err(|e| PageError::Failed(e.without_url().to_string()))?;
     match response.status() {
-        status if status.is_success() => response
-            .json()
-            .await
-            .map_err(|e| PageError::Failed(e.without_url().to_string())),
+        status if status.is_success() => {
+            let body = response
+                .text()
+                .await
+                .map_err(|e| PageError::Failed(e.without_url().to_string()))?;
+            ModelsResponse::parse(&body, known_secrets).map_err(PageError::Failed)
+        }
         status @ (StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) => {
             Err(PageError::Rejected(status))
         }
@@ -391,8 +429,8 @@ fn build_page_url(
     Ok(page_url)
 }
 
-fn redact_model_fetch_error_body(body: String, known_secrets: &[String]) -> String {
-    truncate_body(crate::redact_known_secrets_strict(&body, known_secrets))
+fn redact_model_fetch_error_body(body: &str, known_secrets: &[String]) -> String {
+    truncate_body(crate::redact_known_secrets_strict(body, known_secrets))
 }
 
 fn build_model_fetch_headers(
@@ -751,11 +789,51 @@ mod tests {
             "short".to_string(),
             "Bearer literal-header-secret".to_string(),
         ];
-        let body = redact_model_fetch_error_body(
-            "invalid short / Bearer literal-header-secret".to_string(),
-            &secrets,
-        );
+        let body =
+            redact_model_fetch_error_body("invalid short / Bearer literal-header-secret", &secrets);
         assert_eq!(body, "invalid [REDACTED] / [REDACTED]");
+    }
+
+    #[test]
+    fn model_fetch_surfaces_provider_errors_without_leaking_credentials() {
+        let secrets = vec!["key1".to_string(), "tenant-secret".to_string()];
+        for (body, reason) in [
+            (
+                r#"{"code":1001,"success":false,"msg":"无效密钥 key1"}"#,
+                "无效密钥 [REDACTED]",
+            ),
+            (
+                r#"{"msg":" ","error":{"message":"invalid tenant-secret"}}"#,
+                "invalid [REDACTED]",
+            ),
+            (r#"{"error":"permission denied"}"#, "permission denied"),
+            (
+                r#"{"code":1001,"detail":"key1"}"#,
+                r#"{"code":1001,"detail":"[REDACTED]"}"#,
+            ),
+        ] {
+            assert_eq!(
+                ModelsResponse::parse(body, &secrets).unwrap_err(),
+                format!("Model fetch failed: {reason}")
+            );
+        }
+        let long = "错".repeat(ERROR_BODY_MAX_CHARS);
+        let body = serde_json::json!({"msg": format!("{long}尾")}).to_string();
+        assert_eq!(
+            ModelsResponse::parse(&body, &[]).unwrap_err(),
+            format!("Model fetch failed: {long}…")
+        );
+    }
+
+    #[test]
+    fn model_fetch_accepts_lists_with_unrelated_error_fields() {
+        for body in [
+            r#"{"data":[],"msg":"ok","error":false}"#,
+            r#"{"models":[],"msg":{"count":0}}"#,
+            r#"{"data":[{"id":"chat"}],"error":[1,2]}"#,
+        ] {
+            ModelsResponse::parse(body, &[]).unwrap();
+        }
     }
 
     #[test]
