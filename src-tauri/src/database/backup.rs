@@ -644,12 +644,11 @@ impl Database {
     {
         // A pending directory preference must never redirect or skip this backup.
         // Only in-memory or temporary databases have an empty main filename.
+        // Use the PRAGMA statement form: `SELECT ... FROM pragma_database_list`
+        // resolves to a same-named user table in `main` when one exists, so SQL
+        // replayed from an import or sync could redirect the backup target.
         let filename: String = source_conn
-            .query_row(
-                "SELECT file FROM pragma_database_list WHERE name = 'main'",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("PRAGMA main.database_list", [], |row| row.get(2))
             .map_err(|e| AppError::Database(e.to_string()))?;
         let db_path = if filename.is_empty() {
             // In-memory exports can still be saved alongside a live database.
@@ -659,7 +658,14 @@ impl Database {
             }
             path
         } else {
-            PathBuf::from(filename)
+            let open_path = PathBuf::from(filename);
+            // SQLite reports the symlink target when only cc-switch.db is linked
+            // elsewhere. Keep backups where list_backups() looks for them.
+            let config_path = get_app_config_dir().join("cc-switch.db");
+            match (fs::canonicalize(&config_path), fs::canonicalize(&open_path)) {
+                (Ok(config), Ok(open)) if config == open => config_path,
+                _ => open_path,
+            }
         };
 
         let backup_dir = db_path

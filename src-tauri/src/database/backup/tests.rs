@@ -2623,3 +2623,84 @@ fn maintenance_prunes_logs_even_when_backup_destination_is_invalid() -> Result<(
     assert_eq!((logs, rollups), (0, 1));
     Ok(())
 }
+
+#[test]
+#[serial]
+fn safety_backup_target_ignores_user_table_named_like_database_list() -> Result<(), AppError> {
+    let test_home = TestHomeGuard::new();
+    let redirected_dir = test_home.path().join("redirected");
+    let db = Database::init()?;
+    // SQLite reports the resolved path, e.g. /private/var instead of /var on macOS.
+    let config_dir = crate::config::get_app_config_dir();
+    let config_backup_dir = std::fs::canonicalize(&config_dir)
+        .map_err(|e| AppError::io(&config_dir, e))?
+        .join("backups");
+    {
+        // Simulates SQL replayed from an import or sync that creates a table
+        // shadowing the pragma table-valued function.
+        let conn = crate::database::lock_conn!(db.conn);
+        conn.execute_batch("CREATE TABLE pragma_database_list (name TEXT, file TEXT);")
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO pragma_database_list VALUES ('main', ?1)",
+            [redirected_dir.join("x.db").to_string_lossy()],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    }
+
+    let captured = std::cell::RefCell::new(None::<std::path::PathBuf>);
+    {
+        let backup_file_guard = lock_backup_file_operations();
+        let conn = crate::database::lock_conn!(db.conn);
+        let _ = Database::backup_database_file_from_conn_with_hook(
+            &backup_file_guard,
+            &conn,
+            &[],
+            |_temp_path, target_path| {
+                *captured.borrow_mut() = Some(target_path.to_path_buf());
+                Err(AppError::Config("stop after capturing target".to_string()))
+            },
+        );
+    }
+
+    let target = captured
+        .into_inner()
+        .expect("publish hook must observe the backup target");
+    let target_dir = target.parent().expect("backup target has a parent");
+    let target_dir = std::fs::canonicalize(target_dir).map_err(|e| AppError::io(target_dir, e))?;
+    assert_eq!(
+        target_dir,
+        config_backup_dir,
+        "safety backup must stay in the live database's backups folder, got {}",
+        target.display()
+    );
+    assert!(!redirected_dir.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn safety_backup_of_symlinked_database_stays_visible_in_list() -> Result<(), AppError> {
+    let test_home = TestHomeGuard::new();
+    let external_dir = test_home.path().join("external");
+    std::fs::create_dir_all(&external_dir).map_err(|e| AppError::io(&external_dir, e))?;
+    let external_db = external_dir.join("linked.db");
+    std::fs::File::create(&external_db).map_err(|e| AppError::io(&external_db, e))?;
+    let config_db = crate::config::get_app_config_dir().join("cc-switch.db");
+    std::fs::remove_file(&config_db).map_err(|e| AppError::io(&config_db, e))?;
+    std::os::unix::fs::symlink(&external_db, &config_db)
+        .map_err(|e| AppError::io(&config_db, e))?;
+
+    let db = Database::init()?;
+    let backup = db
+        .backup_database_file()?
+        .expect("an on-disk database must be backed up");
+    let filename = backup.file_name().unwrap().to_string_lossy().to_string();
+
+    assert!(Database::list_backups()?
+        .iter()
+        .any(|entry| entry.filename == filename));
+    assert!(!external_dir.join("backups").exists());
+    Ok(())
+}
