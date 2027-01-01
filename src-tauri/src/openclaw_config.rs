@@ -278,7 +278,7 @@ impl OpenClawConfigDocument {
             .map(|ctx| ctx.wsc.0.clone())
             .unwrap_or_default();
         let entry_separator_ws = derive_entry_separator(&leading_ws);
-        let child_indent = extract_trailing_indent(&leading_ws);
+        let child_indent = crate::jsonc_document::extract_trailing_indent(&leading_ws);
         let new_value = value_to_rt_value(value, &child_indent)?;
 
         if let Some(existing) = key_value_pairs
@@ -329,15 +329,13 @@ impl OpenClawConfigDocument {
         }
 
         let next_source = self.text.to_string();
-        if current_source.as_deref() == Some(next_source.as_str()) {
-            let warnings = scan_openclaw_health_from_value(
-                &json5::from_str::<Value>(&next_source).map_err(|e| {
-                    AppError::Config(format!(
-                        "Failed to parse unchanged OpenClaw config as JSON5: {e}"
-                    ))
-                })?,
-            );
+        // Validate before the backup and the write, so a bad result never reaches disk.
+        let next_value: Value = json5::from_str(&next_source).map_err(|e| {
+            AppError::Config(format!("Refusing to write invalid OpenClaw config: {e}"))
+        })?;
+        let warnings = scan_openclaw_health_from_value(&next_value);
 
+        if current_source.as_deref() == Some(next_source.as_str()) {
             return Ok(OpenClawWriteOutcome {
                 backup_path: None,
                 warnings,
@@ -351,14 +349,6 @@ impl OpenClawConfigDocument {
             .map(|path| path.display().to_string());
 
         atomic_write(&self.path, next_source.as_bytes())?;
-
-        let warnings = scan_openclaw_health_from_value(
-            &json5::from_str::<Value>(&next_source).map_err(|e| {
-                AppError::Config(format!(
-                    "Failed to parse newly written OpenClaw config as JSON5: {e}"
-                ))
-            })?,
-        );
 
         log::debug!("OpenClaw config written to {:?}", self.path);
         Ok(OpenClawWriteOutcome {
@@ -441,17 +431,14 @@ fn ensure_kvp_context(pair: &mut RtJSONKeyValuePair) -> &mut RtKeyValuePairConte
     })
 }
 
-fn extract_trailing_indent(separator_ws: &str) -> String {
-    separator_ws
-        .rsplit_once('\n')
-        .map(|(_, tail)| tail.to_string())
-        .unwrap_or_default()
-}
-
 fn derive_closing_ws_from_separator(separator_ws: &str) -> String {
-    let Some((prefix, indent)) = separator_ws.rsplit_once('\n') else {
+    let Some((prefix, _)) = separator_ws.rsplit_once('\n') else {
         return String::new();
     };
+    // `separator_ws` may hold comments; they stay where they are, so only the
+    // line ending and the indent are reused here.
+    let line_ending = if prefix.ends_with('\r') { "\r\n" } else { "\n" };
+    let indent = crate::jsonc_document::extract_trailing_indent(separator_ws);
 
     let reduced_indent = if indent.ends_with('\t') {
         &indent[..indent.len().saturating_sub(1)]
@@ -460,10 +447,10 @@ fn derive_closing_ws_from_separator(separator_ws: &str) -> String {
     } else if indent.ends_with(' ') {
         &indent[..indent.len().saturating_sub(1)]
     } else {
-        indent
+        &indent
     };
 
-    format!("{prefix}\n{reduced_indent}")
+    format!("{line_ending}{reduced_indent}")
 }
 
 fn derive_entry_separator(leading_ws: &str) -> String {
@@ -472,7 +459,10 @@ fn derive_entry_separator(leading_ws: &str) -> String {
     }
 
     if leading_ws.contains('\n') {
-        return format!("\n{}", extract_trailing_indent(leading_ws));
+        return format!(
+            "\n{}",
+            crate::jsonc_document::extract_trailing_indent(leading_ws)
+        );
     }
 
     String::new()
@@ -496,27 +486,7 @@ fn value_to_rt_value(value: &Value, parent_indent: &str) -> Result<RtJSONValue, 
 }
 
 fn reindent_json5_block(source: &str, parent_indent: &str) -> String {
-    let normalized = normalize_json_five_output(source);
-    if parent_indent.is_empty() || !normalized.contains('\n') {
-        return normalized;
-    }
-
-    let mut lines = normalized.lines();
-    let Some(first_line) = lines.next() else {
-        return String::new();
-    };
-
-    let mut result = String::from(first_line);
-    for line in lines {
-        result.push('\n');
-        result.push_str(parent_indent);
-        result.push_str(line);
-    }
-    result
-}
-
-fn normalize_json_five_output(source: &str) -> String {
-    source.replace("\\/", "/")
+    source.replace('\n', &format!("\n{parent_indent}"))
 }
 
 fn make_root_pair(key: &str, value: RtJSONValue, closing_ws: String) -> RtJSONKeyValuePair {
@@ -1242,6 +1212,61 @@ mod tests {
                 config["models"]["providers"]["demo"]["api"],
                 json!("openai-completions")
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn root_write_keeps_comment_on_first_key_line_out_of_indent() {
+        for source in [
+            // 替换已有的键
+            "{\n  /* x */ models: {}\n}\n",
+            // 追加新键
+            "{\n  /* x */ gateway: {}\n}\n",
+            "{\n  /* x */ gateway: {},\n}\n",
+            // 空对象里加第一个键
+            "{\n  /* x */ }\n",
+            "{\n  /* x */\n}\n",
+            "{\n  // /* x */\n}\n",
+            "{\r\n  /* x */ }\r\n",
+        ] {
+            with_test_paths(source, |path| {
+                let result = set_provider("demo", json!({ "api": "openai-completions" }));
+
+                let written = fs::read_to_string(path).unwrap();
+                let config: Value = json5::from_str(&written)
+                    .unwrap_or_else(|e| panic!("{source:?} became invalid: {e}\n{written}"));
+                assert!(result.is_ok(), "{source:?}: {result:?}");
+                assert_eq!(
+                    config["models"]["providers"]["demo"]["api"],
+                    json!("openai-completions")
+                );
+                assert_eq!(written.matches("/* x */").count(), 1, "{written}");
+            });
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn save_refuses_invalid_output_before_touching_disk() {
+        let source = "{\n  models: {},\n}\n";
+        with_test_paths(source, |path| {
+            let mut document = OpenClawConfigDocument::load().unwrap();
+            document.text.value = RtJSONValue::Identifier("{".to_string());
+
+            assert!(document.save().is_err());
+            assert_eq!(fs::read_to_string(path).unwrap(), source);
+            assert!(!get_app_config_dir().join("backups/openclaw").exists());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn root_write_keeps_backslash_before_slash() {
+        with_test_paths("{}\n", |_| {
+            let value = json!({ "PATTERN": r"^https?:\/\/", "URL": "https://example.com" });
+            write_root_section("env", &value).unwrap();
+            assert_eq!(read_openclaw_config().unwrap()["env"], value);
         });
     }
 
