@@ -110,13 +110,13 @@ export function useProviderActions(
       );
       await addProviderMutation.mutateAsync(enhanced);
 
-      // OpenClaw: register models to allowlist after adding provider
+      // OpenClaw: register models in the /model catalog after adding provider
       if (activeApp === "openclaw" && provider.suggestedDefaults) {
         const { model, modelCatalog } = provider.suggestedDefaults;
         let modelsRegistered = false;
 
         try {
-          // 1. Merge model catalog (allowlist)
+          // 1. Merge model catalog
           if (modelCatalog && Object.keys(modelCatalog).length > 0) {
             const existingCatalog = (await openclawApi.getModelCatalog()) || {};
             // 新补的空条目不覆盖已有条目（别名、手加的字段）；预设条目照旧覆盖
@@ -155,10 +155,7 @@ export function useProviderActions(
           }
         } catch (error) {
           // Log warning but don't block main flow - provider config is already saved
-          console.warn(
-            "[OpenClaw] Failed to register models to allowlist:",
-            error,
-          );
+          console.warn("[OpenClaw] Failed to register models:", error);
         }
       }
     },
@@ -197,10 +194,7 @@ export function useProviderActions(
             await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
           }
         } catch (error) {
-          console.warn(
-            "[OpenClaw] Failed to register edited models to allowlist:",
-            error,
-          );
+          console.warn("[OpenClaw] Failed to register edited models:", error);
         }
       }
 

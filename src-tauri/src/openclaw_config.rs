@@ -656,11 +656,70 @@ pub fn get_provider(id: &str) -> Result<Option<Value>, AppError> {
     Ok(get_providers()?.get(id).cloned())
 }
 
+/// 供应商条目里的模型引用（`<供应商>/<模型>`）。
+fn model_refs(id: &str, provider_config: &Value) -> Vec<String> {
+    provider_config
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model.get("id").and_then(Value::as_str))
+        .map(|model| format!("{id}/{model}"))
+        .collect()
+}
+
+/// 把这次新写进配置的模型补进 `agents.defaults.modelPolicy.allow`，返回要写回的 `agents`；
+/// 不用改时是 `None`。
+///
+/// OpenClaw 第一次写配置时，会把当时 `agents.defaults.models` 里的模型抄成这份白名单
+/// （2026.12.16 实测），之后新加的模型就选不了。名单没写或为空表示不限制，不能替用户建；
+/// 供应商里原来就有、却不在名单上的模型，可能是用户自己去掉的，也不补。
+fn agents_allowing_new_models(
+    full_config: &Value,
+    id: &str,
+    provider_config: &Value,
+) -> Option<Value> {
+    const ALLOW: &str = "/agents/defaults/modelPolicy/allow";
+    let allow = full_config
+        .pointer(ALLOW)?
+        .as_array()
+        .filter(|allow| !allow.is_empty())?;
+    let allowed = |model: &str| {
+        allow.iter().filter_map(Value::as_str).any(|entry| {
+            entry == model
+                || entry
+                    .strip_suffix('*')
+                    .is_some_and(|prefix| model.starts_with(prefix))
+        })
+    };
+    let before = full_config
+        .get("models")
+        .and_then(|models| models.get("providers"))
+        .and_then(|providers| providers.get(id))
+        .map(|existing| model_refs(id, existing))
+        .unwrap_or_default();
+    let added: Vec<Value> = model_refs(id, provider_config)
+        .into_iter()
+        .filter(|model| !before.contains(model) && !allowed(model))
+        .map(Value::String)
+        .collect();
+    if added.is_empty() {
+        return None;
+    }
+    let mut agents = full_config.get("agents")?.clone();
+    agents
+        .pointer_mut(ALLOW.strip_prefix("/agents")?)?
+        .as_array_mut()?
+        .extend(added);
+    Some(agents)
+}
+
 /// 设置供应商配置（原始 JSON）
 ///
-/// 写入到 `models.providers`
+/// 写入到 `models.providers`；配置里有模型白名单时，新模型一并加进去。
 pub fn set_provider(id: &str, provider_config: Value) -> Result<OpenClawWriteOutcome, AppError> {
     let mut full_config = read_openclaw_config()?;
+    let agents = agents_allowing_new_models(&full_config, id, &provider_config);
     let root = ensure_object(&mut full_config);
     let models = root.entry("models".to_string()).or_insert_with(|| {
         json!({
@@ -679,7 +738,12 @@ pub fn set_provider(id: &str, provider_config: Value) -> Result<OpenClawWriteOut
             "providers": {}
         })
     });
-    write_root_section("models", &models_value)
+    let mut document = OpenClawConfigDocument::load()?;
+    document.set_root_section("models", &models_value)?;
+    if let Some(agents) = agents {
+        document.set_root_section("agents", &agents)?;
+    }
+    document.save()
 }
 
 /// 删除供应商配置
@@ -783,7 +847,7 @@ pub fn set_default_model(model: &OpenClawDefaultModel) -> Result<OpenClawWriteOu
     write_root_section("agents", &agents_value)
 }
 
-/// 读取模型目录/允许列表（agents.defaults.models）
+/// 读取模型目录（agents.defaults.models）：别名和每模型设置，不限制能选哪些模型
 pub fn get_model_catalog() -> Result<Option<HashMap<String, OpenClawModelCatalogEntry>>, AppError> {
     let config = read_openclaw_config()?;
 
@@ -800,7 +864,7 @@ pub fn get_model_catalog() -> Result<Option<HashMap<String, OpenClawModelCatalog
     Ok(Some(catalog))
 }
 
-/// 设置模型目录/允许列表（agents.defaults.models）
+/// 设置模型目录（agents.defaults.models）
 pub fn set_model_catalog(
     catalog: &HashMap<String, OpenClawModelCatalogEntry>,
 ) -> Result<OpenClawWriteOutcome, AppError> {
@@ -980,6 +1044,51 @@ mod tests {
                 Some(&json!({ "workspace": "~/work" }))
             );
         });
+    }
+
+    #[test]
+    #[serial]
+    fn new_models_join_an_existing_allowlist_only() {
+        fn allow() -> Option<Value> {
+            read_openclaw_config()
+                .unwrap()
+                .pointer("/agents/defaults/modelPolicy/allow")
+                .cloned()
+        }
+        let card = |models: &[&str]| {
+            let models: Vec<Value> = models.iter().map(|id| json!({ "id": id })).collect();
+            json!({ "baseUrl": "https://example.com/v1", "models": models })
+        };
+
+        let source = r#"{
+  // keep me
+  models: { mode: 'merge', providers: { old: { models: [{ id: 'on' }, { id: 'off' }] } } },
+  agents: { defaults: { modelPolicy: { allow: ['old/on', 'wild/*'] }, workspace: '~/w' } },
+}
+"#;
+        with_test_paths(source, |path| {
+            set_provider("new", card(&["a", "b"])).unwrap();
+            assert_eq!(allow(), Some(json!(["old/on", "wild/*", "new/a", "new/b"])));
+            // 通配符已经放行的不重复加；用户自己从名单里去掉的 old/off 不加回来
+            set_provider("wild", card(&["x"])).unwrap();
+            set_provider("old", card(&["on", "off", "added"])).unwrap();
+            let expected = json!(["old/on", "wild/*", "new/a", "new/b", "old/added"]);
+            assert_eq!(allow(), Some(expected));
+            assert!(fs::read_to_string(path).unwrap().contains("// keep me"));
+        });
+
+        // 没有名单、名单为空都表示不限制：不能变成只许新模型
+        with_test_paths("{ agents: { defaults: {} } }", |_| {
+            set_provider("new", card(&["a"])).unwrap();
+            assert_eq!(allow(), None);
+        });
+        with_test_paths(
+            "{ agents: { defaults: { modelPolicy: { allow: [] } } } }",
+            |_| {
+                set_provider("new", card(&["a"])).unwrap();
+                assert_eq!(allow(), Some(json!([])));
+            },
+        );
     }
 
     #[test]
