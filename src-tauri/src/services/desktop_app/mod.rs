@@ -21,6 +21,20 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
+/// 多个版本都有本地配置时，让写入目标与「重启 Claude Desktop」一致。
+#[cfg(windows)]
+pub(crate) fn claude_launch_data_root(local: &std::path::Path) -> Option<std::path::PathBuf> {
+    let target = platform::find_target(
+        &AppType::ClaudeDesktop,
+        &crate::config::get_home_dir(),
+        &platform::Discovery::default(),
+    )?;
+    match target.app_id {
+        Some(id) => Some(local.join("Packages").join(id.split_once('!')?.0)),
+        None => Some(local.to_path_buf()),
+    }
+}
+
 #[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAppStatus {

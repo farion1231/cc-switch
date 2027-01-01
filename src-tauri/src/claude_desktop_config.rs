@@ -1599,6 +1599,7 @@ fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
         return Ok(windows_paths_from_local_app_data(
             &local_app_data,
             windows_build_number(),
+            || crate::services::desktop_app::claude_launch_data_root(&local_app_data),
         ));
     }
 
@@ -1693,8 +1694,10 @@ fn windows_local_app_data_dir() -> PathBuf {
 fn windows_paths_from_local_app_data(
     local_app_data: &Path,
     build: Option<u32>,
+    launch_root: impl FnOnce() -> Option<PathBuf>,
 ) -> ClaudeDesktopPaths {
     let mut fresh_normal = None;
+    let mut candidates = Vec::new();
     for package in windows_package_dirs(local_app_data) {
         let cache = package.join("LocalCache");
         if !cache.is_dir() {
@@ -1704,17 +1707,37 @@ fn windows_paths_from_local_app_data(
         let threep = cache.join("Local").join("Claude-3p");
         // Windows 11 起 Claude-3p 排除在 MSIX 重定向之外。升级后包里的旧目录仍可能存在。
         // https://claude.com/docs/third-party/claude-desktop/data-storage#other-data-locations-on-windows
-        if build.is_some_and(|n| n < 22_000) && threep.is_dir() {
-            return paths_from_dirs(normal, threep);
+        let virtualized = build.is_some_and(|n| n < 22_000) && threep.is_dir();
+        if virtualized || normal.join(CONFIG_FILE).is_file() {
+            let threep = if virtualized {
+                threep
+            } else {
+                local_app_data.join("Claude-3p")
+            };
+            candidates.push((package, normal, threep));
+        } else {
+            fresh_normal.get_or_insert(normal);
         }
-        if normal.join(CONFIG_FILE).is_file() {
-            return paths_from_dirs(normal, local_app_data.join("Claude-3p"));
-        }
-        fresh_normal.get_or_insert(normal);
     }
 
-    // 首次启动前，空的包目录不能抢走经典版正在使用的普通配置。
     let classic = windows_classic_paths(local_app_data);
+    // 只在多处都有配置时查询已安装的应用。查不到启动目标则沿用目录探测顺序。
+    if candidates.len() > 1 || (!candidates.is_empty() && classic.normal_config_path.is_file()) {
+        if let Some(root) = launch_root() {
+            if root == local_app_data {
+                return classic;
+            }
+            if let Some(index) = candidates.iter().position(|(package, _, _)| {
+                package.as_os_str().eq_ignore_ascii_case(root.as_os_str())
+            }) {
+                candidates.swap(0, index);
+            }
+        }
+    }
+    if let Some((_, normal, threep)) = candidates.into_iter().next() {
+        return paths_from_dirs(normal, threep);
+    }
+    // 首次启动前，空的包目录不能抢走经典版正在使用的普通配置。
     if let Some(normal) = fresh_normal.filter(|_| !classic.normal_config_path.is_file()) {
         return paths_from_dirs(normal, local_app_data.join("Claude-3p"));
     }
@@ -2202,7 +2225,8 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("_meta.json"), "old").unwrap();
 
-        let mut paths = windows_paths_from_local_app_data(local, Some(22_000));
+        let mut paths =
+            windows_paths_from_local_app_data(local, Some(22_000), || panic!("no conflict"));
         paths.device = DeviceStore::at(local.join(".cc-switch"));
         apply_provider_to_paths(&test_db(), &direct_provider("relay"), &paths).unwrap();
         let threep = local.join("Claude-3p");
@@ -2242,7 +2266,7 @@ mod tests {
         fs::create_dir_all(&cache).unwrap();
         let normal = cache.join("Roaming/Claude").join(CONFIG_FILE);
         let classic_threep = local.join("Claude-3p").join(CONFIG_FILE);
-        let paths = windows_paths_from_local_app_data(local, Some(19_045));
+        let paths = windows_paths_from_local_app_data(local, Some(19_045), || None);
         let markers: Vec<_> = windows_package_dirs(local).collect();
         assert!(detect_installed(&paths, Some(&markers)));
         assert_eq!(paths.normal_config_path, normal);
@@ -2250,11 +2274,11 @@ mod tests {
 
         let threep = cache.join("Local/Claude-3p");
         fs::create_dir_all(&threep).unwrap();
-        let paths = windows_paths_from_local_app_data(local, Some(19_045));
+        let paths = windows_paths_from_local_app_data(local, Some(19_045), || None);
         assert_eq!(paths.config_library_path, threep.join(CONFIG_LIBRARY_DIR));
         assert_eq!(paths.threep_config_path, threep.join(CONFIG_FILE));
         for build in [Some(26_100), None] {
-            let paths = windows_paths_from_local_app_data(local, build);
+            let paths = windows_paths_from_local_app_data(local, build, || None);
             assert_eq!(paths.threep_config_path, classic_threep);
         }
     }
@@ -2265,7 +2289,7 @@ mod tests {
         let local = temp.path();
         fs::create_dir_all(local.join("Packages/Claude_other/LocalCache")).unwrap();
         let classic = local.join("Claude").join(CONFIG_FILE);
-        let resolve = || windows_paths_from_local_app_data(local, Some(26_100));
+        let resolve = || windows_paths_from_local_app_data(local, Some(26_100), || None);
         assert_eq!(resolve().normal_config_path, classic);
 
         fs::create_dir_all(classic.parent().unwrap()).unwrap();
@@ -2281,6 +2305,39 @@ mod tests {
         fs::write(store.join(CONFIG_FILE), "{}").unwrap();
         let paths = resolve();
         assert_eq!(paths.normal_config_path, store.join(CONFIG_FILE));
+        assert_eq!(
+            paths.threep_config_path,
+            local.join("Claude-3p").join(CONFIG_FILE)
+        );
+    }
+
+    #[test]
+    fn windows_prefers_the_launch_target_when_multiple_installs_have_config() {
+        let temp = TempDir::new().unwrap();
+        let local = temp.path();
+        let store = local
+            .join("Packages")
+            .join("AnthropicPBC.Claude_fnn82j28hfe8t");
+        for package in windows_package_dirs(local) {
+            let normal = package.join("LocalCache/Roaming/Claude");
+            fs::create_dir_all(&normal).unwrap();
+            fs::write(normal.join(CONFIG_FILE), "{}").unwrap();
+        }
+        let store_threep = store.join("LocalCache/Local/Claude-3p");
+        fs::create_dir_all(&store_threep).unwrap();
+        let paths = windows_paths_from_local_app_data(local, Some(19_045), || Some(store.clone()));
+        assert_eq!(
+            paths.normal_config_path,
+            store.join("LocalCache/Roaming/Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(paths.threep_config_path, store_threep.join(CONFIG_FILE));
+
+        let classic = local.join("Claude");
+        fs::create_dir_all(&classic).unwrap();
+        fs::write(classic.join(CONFIG_FILE), "{}").unwrap();
+        let paths =
+            windows_paths_from_local_app_data(local, Some(26_100), || Some(local.to_owned()));
+        assert_eq!(paths.normal_config_path, classic.join(CONFIG_FILE));
         assert_eq!(
             paths.threep_config_path,
             local.join("Claude-3p").join(CONFIG_FILE)
