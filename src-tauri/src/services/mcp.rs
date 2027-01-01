@@ -160,7 +160,9 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
             AppType::StepCode => return mcp::stepcode::discover_ids(),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::MimoDesktop => {
+                return Ok(Vec::new())
+            }
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
         let mut config = MultiAppConfig::default();
@@ -609,6 +611,9 @@ impl McpService {
             AppType::ClaudeDesktop => {
                 log::debug!("Claude Desktop 3P profiles do not use CC Switch MCP sync, skipping");
             }
+            AppType::MimoDesktop => {
+                log::debug!("MiMo Desktop MCP sync is deferred to a follow-up PR, skipping");
+            }
             AppType::Codex => {
                 // Codex uses TOML format, must use the correct function
                 mcp::sync_single_server_to_codex(&server.id, &server.server)?;
@@ -683,6 +688,9 @@ impl McpService {
             AppType::OpenClaw => {
                 // OpenClaw MCP support is still in development
                 log::debug!("OpenClaw MCP support is still in development, skipping remove");
+            }
+            AppType::MimoDesktop => {
+                log::debug!("MiMo Desktop MCP sync is deferred to a follow-up PR, skipping remove");
             }
             AppType::Hermes => {
                 mcp::remove_server_from_hermes(id)?;
@@ -759,11 +767,16 @@ impl McpService {
         Self::sync_enabled_for_app(state, app)
     }
 
-    /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持；停用的应用不在内）
+    /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw、MiMo Desktop 暂不支持；停用的应用不在内）
     pub fn live_sync_apps() -> Vec<AppType> {
         Feature::Mcp
             .apps()
-            .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
+            .filter(|app| {
+                !matches!(
+                    app,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::MimoDesktop
+                )
+            })
             .collect()
     }
 
@@ -814,8 +827,10 @@ impl McpService {
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop)
-            || !Feature::Mcp.enabled_for(app)
+        if matches!(
+            app,
+            AppType::OpenClaw | AppType::ClaudeDesktop | AppType::MimoDesktop
+        ) || !Feature::Mcp.enabled_for(app)
         {
             return Ok(());
         }
@@ -922,7 +937,7 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
             AppType::StepCode => return mcp::stepcode::import(state, selection),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::MimoDesktop => return Ok(0),
         };
 
         let mut temp_config = MultiAppConfig::default();

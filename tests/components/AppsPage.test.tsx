@@ -440,6 +440,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "grokbuild",
     "hermes",
     "kimi",
+    "mimo-desktop",
     "mcode",
     "omp",
     "openclaw",

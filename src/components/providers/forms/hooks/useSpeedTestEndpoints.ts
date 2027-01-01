@@ -157,7 +157,7 @@ export function useSpeedTestEndpoints({
   }, [appId, codexBaseUrl, initialData, selectedPresetId, presetEntries]);
 
   const zcodeEndpoints = useMemo<EndpointCandidate[]>(() => {
-    if (appId !== "zcode") return [];
+    if (appId !== "zcode" && appId !== "mimo-desktop") return [];
 
     const map = new Map<string, EndpointCandidate>();
     const add = (url?: string, isCustom = false) => {
@@ -196,6 +196,6 @@ export function useSpeedTestEndpoints({
   }, [appId, baseUrl, initialData, selectedPresetId, presetEntries]);
 
   if (appId === "codex") return codexEndpoints;
-  if (appId === "zcode") return zcodeEndpoints;
+  if (appId === "zcode" || appId === "mimo-desktop") return zcodeEndpoints;
   return claudeEndpoints;
 }

@@ -13,6 +13,7 @@ export type AppType =
   | "hermes"
   | "pi"
   | "mcode"
+  | "mimo-desktop"
   | "kimi"
   | "dsh"
   | "qoder"
@@ -34,6 +35,7 @@ export interface SkillApps {
   hermes: boolean;
   pi: boolean;
   mcode?: boolean;
+  "mimo-desktop"?: boolean;
   kimi?: boolean;
   dsh?: boolean;
   qoder?: boolean;

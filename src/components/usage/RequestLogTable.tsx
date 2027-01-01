@@ -129,6 +129,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   dsh: "DSH",
   qoder: "Qoder CLI",
   agy: "Antigravity",
+  "mimo-desktop": "MiMo",
   omp: "omp",
   copilot: "Copilot",
   workbuddy: "WorkBuddy",

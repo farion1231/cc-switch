@@ -101,6 +101,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   kimi: "https://www.kimi.com/products/download",
   dsh: "https://www.deepseek.com/en/harness/",
   agy: "https://antigravity.google/download#antigravity-cli",
+  mimocode: "https://platform.xiaomimimo.com",
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
   codebuddy: {
     china: "https://www.codebuddy.cn/",
@@ -403,6 +404,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
         "winget install --id GitHub.Copilot.Prerelease --exact",
       ),
     ],
+  },
+  mimocode: {
+    all: [packageChannel("mimocode", "npm", "npm")],
   },
 };
 

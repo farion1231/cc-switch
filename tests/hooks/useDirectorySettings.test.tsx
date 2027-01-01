@@ -75,6 +75,7 @@ describe("useDirectorySettings", () => {
       if (app === "openclaw") return "/remote/openclaw";
       if (app === "pi") return "/remote/pi";
       if (app === "mcode") return "/remote/mcode";
+      if (app === "mimo-desktop") return "/remote/mimo-desktop";
       if (app === "kimi") return "/remote/kimi";
       if (app === "omp") return "/remote/omp";
       if (app === "dsh") return "/remote/dsh";
@@ -112,6 +113,7 @@ describe("useDirectorySettings", () => {
       hermes: "/remote/hermes",
       pi: "/remote/pi",
       mcode: "/remote/mcode",
+      "mimo-desktop": "/remote/mimo-desktop",
       kimi: "/remote/kimi",
       omp: "/remote/omp",
       dsh: "/remote/dsh",

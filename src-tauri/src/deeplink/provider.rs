@@ -491,6 +491,11 @@ pub(crate) fn build_provider_from_request(
                 "Add WorkBuddy Code models from the WorkBuddy Code page".into(),
             ))
         }
+        AppType::MimoDesktop => {
+            return Err(AppError::InvalidInput(
+                "Add MiMo Desktop providers from the MiMo Desktop page".into(),
+            ))
+        }
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
         AppType::StepCode => build_stepcode_settings(request, api_format)?,

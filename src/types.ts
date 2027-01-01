@@ -582,6 +582,8 @@ export interface Settings {
   piConfigDir?: string;
   // 覆盖 MiniMax Code 数据目录（可选）
   mcodeConfigDir?: string;
+  // 覆盖 MiMo Desktop 配置目录（可选）
+  mimoDesktopConfigDir?: string;
   // 覆盖 Kimi Code 主目录（可选）
   kimiConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
@@ -932,6 +934,7 @@ export interface McpServerSpec {
 // v3.7.0: MCP 服务器应用启用状态
 export interface McpApps {
   mcode?: boolean;
+  "mimo-desktop"?: boolean;
   kimi?: boolean;
   codebuddy?: boolean;
   dsh?: boolean;

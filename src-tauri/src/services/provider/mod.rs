@@ -6253,11 +6253,16 @@ impl ProviderService {
         }
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+            AppType::Mcode
+                | AppType::MimoDesktop
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
         ) {
             let native = match app_type {
                 AppType::Dsh => crate::dsh_config::get_providers()?,
                 AppType::Kimi => crate::kimi_config::get_providers()?,
+                AppType::MimoDesktop => crate::mimo_config::get_providers()?,
                 AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
                 _ => crate::mcode_config::get_providers()?,
             };
@@ -6500,6 +6505,12 @@ impl ProviderService {
                 (AppType::Codebuddy, false) => {
                     crate::codebuddy_config::set_provider(&provider.id, config)
                 }
+                (AppType::MimoDesktop, true) => {
+                    crate::mimo_config::add_provider(&provider.id, config)
+                }
+                (AppType::MimoDesktop, false) => {
+                    crate::mimo_config::set_provider(&provider.id, config)
+                }
                 (_, true) => crate::mcode_config::add_provider(&provider.id, config),
                 (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
@@ -6617,7 +6628,12 @@ impl ProviderService {
 
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Copilot
+            AppType::Mcode
+                | AppType::MimoDesktop
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
+                | AppType::Copilot
         ) {
             // The key is user-chosen, and saving would overwrite an existing row or live node.
             // The per-app lock also serializes native list refreshes and other mutations;
@@ -6629,6 +6645,7 @@ impl ProviderService {
                 || match app_type {
                     AppType::Dsh => crate::dsh_config::provider_key_exists(&provider.id)?,
                     AppType::Kimi => crate::kimi_config::provider_key_exists(&provider.id)?,
+                    AppType::MimoDesktop => crate::mimo_config::provider_key_exists(&provider.id)?,
                     AppType::Codebuddy => {
                         crate::codebuddy_config::provider_key_exists(&provider.id)?
                     }
@@ -7504,6 +7521,7 @@ impl ProviderService {
             if matches!(
                 app_type,
                 AppType::Mcode
+                    | AppType::MimoDesktop
                     | AppType::Kimi
                     | AppType::Dsh
                     | AppType::Codebuddy
@@ -8758,6 +8776,7 @@ impl ProviderService {
             AppType::Hermes => Ok(String::new()), // Hermes doesn't use common config snippets
             AppType::Pi
             | AppType::Mcode
+            | AppType::MimoDesktop
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Agy
@@ -8785,6 +8804,7 @@ impl ProviderService {
             AppType::Hermes => Ok(String::new()), // Hermes doesn't use common config snippets
             AppType::Pi
             | AppType::Mcode
+            | AppType::MimoDesktop
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Agy
@@ -9582,6 +9602,9 @@ impl ProviderService {
             }
             AppType::Mcode => {
                 crate::mcode_config::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            AppType::MimoDesktop => {
+                crate::mimo_config::validate_provider(&provider.id, &provider.settings_config)?
             }
             // 官方登录卡只存账号绑定，没有模型配置
             AppType::WorkBuddy if crate::workbuddy_config::is_official_provider(provider) => {

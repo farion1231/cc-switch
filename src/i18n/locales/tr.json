@@ -5939,5 +5939,9 @@
       "removeHint": "Step Code aynı anda yalnızca bir aktif Step Plan hesabı kullanır. Değiştirmek için başka bir karta geçin.",
       "noSubscription": "Kullanılabilir Step Plan kotası yok"
     }
+  },
+  "preset": {
+    "miMo": "Xiaomi MiMo",
+    "miMoTokenPlan": "Xiaomi MiMo Token Plan (Çin)"
   }
 }

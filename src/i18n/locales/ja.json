@@ -5939,5 +5939,9 @@
       "removeHint": "Step Code で同時に有効にできる Step Plan アカウントは 1 つだけです。別のカードに切り替えて変更してください。",
       "noSubscription": "利用可能な Step Plan クォータがありません"
     }
+  },
+  "preset": {
+    "miMo": "小米 MiMo",
+    "miMoTokenPlan": "小米 MiMo トークンプラン（中国）"
   }
 }

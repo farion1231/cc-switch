@@ -81,6 +81,12 @@ pub struct VisibleApps {
     pub omp: bool,
     #[serde(default = "default_true")]
     pub mcode: bool,
+    #[serde(
+        rename = "mimo-desktop",
+        alias = "mimoDesktop",
+        default = "default_true"
+    )]
+    pub mimo_desktop: bool,
     #[serde(default = "default_true")]
     pub kimi: bool,
     #[serde(default = "default_true")]
@@ -114,6 +120,7 @@ impl Default for VisibleApps {
             hermes: true,
             pi: true,
             mcode: true,
+            mimo_desktop: true,
             kimi: true,
             dsh: true,
             agy: true,
@@ -142,6 +149,7 @@ impl VisibleApps {
             AppType::Hermes => self.hermes,
             AppType::Pi => self.pi,
             AppType::Mcode => self.mcode,
+            AppType::MimoDesktop => self.mimo_desktop,
             AppType::Kimi => self.kimi,
             AppType::Dsh => self.dsh,
             AppType::Agy => self.agy,
@@ -754,6 +762,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcode_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mimo_desktop_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kimi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
@@ -956,6 +966,7 @@ impl Default for AppSettings {
             hermes_config_dir: None,
             pi_config_dir: None,
             mcode_config_dir: None,
+            mimo_desktop_config_dir: None,
             kimi_config_dir: None,
             omp_config_dir: None,
             stepcode_config_dir: None,
@@ -1148,6 +1159,7 @@ impl AppSettings {
             &mut self.hermes_config_dir,
             &mut self.pi_config_dir,
             &mut self.mcode_config_dir,
+            &mut self.mimo_desktop_config_dir,
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
             &mut self.stepcode_config_dir,
@@ -1821,6 +1833,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Hermes => &settings.hermes_config_dir,
         AppType::Pi => &settings.pi_config_dir,
         AppType::Mcode => &settings.mcode_config_dir,
+        AppType::MimoDesktop => &settings.mimo_desktop_config_dir,
         AppType::Kimi => &settings.kimi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
@@ -1933,6 +1946,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::ZCode => settings.current_provider_zcode.clone(),
         AppType::Pi
         | AppType::Mcode
+        | AppType::MimoDesktop
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
@@ -1963,6 +1977,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::ZCode => settings.current_provider_zcode = id_owned.clone(),
         AppType::Pi
         | AppType::Mcode
+        | AppType::MimoDesktop
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
