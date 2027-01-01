@@ -247,13 +247,33 @@ fn explicit_codex_official_cards_use_chatgpt_backend() {
     managed_with_null_config.settings_config["config"] = JsonValue::Null;
     assert!(is_codex_official_provider(&managed_with_null_config));
 
-    let mut unified_session = create_provider(json!({
-        "auth": {},
-        // 旧版「统一会话历史」注入进 live、又被回填进行里的形态。
-        "config": "model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nsupports_websockets = true\nwire_api = \"responses\"\n"
-    }));
-    unified_session.category = Some("official".to_string());
-    assert!(is_codex_official_provider(&unified_session));
+    let mirror = r#"model_provider = "custom"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+wire_api = "responses"
+"#;
+    for (fields, expected) in [
+        ("supports_websockets = true", true),
+        ("supports_websockets = false", true),
+        ("supports_websockets = \"false\"", false),
+        ("", false),
+        (
+            "supports_websockets = false\nbase_url = \"https://relay.example/v1\"",
+            false,
+        ),
+    ] {
+        let mut unified_session = create_provider(json!({
+            "auth": {},
+            "config": format!("{mirror}{fields}\n"),
+        }));
+        unified_session.category = Some("official".to_string());
+        assert_eq!(
+            is_codex_official_provider(&unified_session),
+            expected,
+            "{fields}"
+        );
+    }
 
     let mut implicit_custom = create_provider(json!({
         "auth": {},

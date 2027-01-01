@@ -258,12 +258,53 @@ static BUILTIN_CATALOG: LazyLock<BuiltinCatalog> = LazyLock::new(|| {
     }
 });
 
+/// 仅对带括号包裹的自定义占位符（如 `[NAME]`、`【姓名】`、`<NAME>`、`{NAME}`）启用跨规则多遍豁免，
+/// 避免把普通词（如 `admin`）设成占位符后，原文里的 `password: admin` 也被当成已脱敏原样发出。
+fn is_bracketed_placeholder(rep: &str) -> bool {
+    let mut chars = rep.chars();
+    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
+        return false;
+    };
+    if !matches!(
+        (first, last),
+        ('[', ']') | ('【', '】') | ('<', '>') | ('{', '}')
+    ) {
+        return false;
+    }
+    let inner = &rep[first.len_utf8()..rep.len() - last.len_utf8()];
+    !inner.trim().is_empty()
+}
+
+fn collect_protected_placeholders(config: &PrivacyFilterConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |raw: &str| {
+        if let Some(rep) = custom::non_empty_replacement(raw) {
+            if is_bracketed_placeholder(&rep) && !out.contains(&rep) {
+                out.push(rep);
+            }
+        }
+    };
+    for rule in &config.custom_rules {
+        if rule.enabled && !rule.pattern.trim().is_empty() {
+            push(&rule.replacement);
+        }
+    }
+    for (id, ov) in &config.builtin_overrides {
+        if ov.enabled != Some(false) && BUILTIN_METADATA.ids.contains(id) {
+            if let Some(ref rep) = ov.replacement {
+                push(rep);
+            }
+        }
+    }
+    out
+}
+
 /// 编译好的过滤器。创建后只读，可并发安全地复用。
 pub struct Filter {
     custom: CustomDetector,
     pii: PiiDetector,
     secrets: SecretDetector,
-    /// 当前启用规则用到的自定义占位符，避免多遍过滤时被另一条规则再次命中内部文本
+    /// 当前启用规则用到的带括号自定义占位符，避免多遍过滤时被另一条规则再次命中内部文本
     protected_custom_placeholders: Vec<String>,
 }
 
@@ -284,26 +325,7 @@ impl Filter {
         let catalog = &*BUILTIN_CATALOG;
         let custom = CustomDetector::from_rules(&config.custom_rules);
         let pii = PiiDetector::from_overrides(&config.builtin_overrides);
-        let mut protected_custom_placeholders = custom.custom_replacements().to_vec();
-        for rep in pii.custom_replacements() {
-            if !protected_custom_placeholders.contains(rep) {
-                protected_custom_placeholders.push(rep.clone());
-            }
-        }
-        for ov in config.builtin_overrides.values() {
-            if ov.enabled == Some(false) {
-                continue;
-            }
-            if let Some(rep) = ov
-                .replacement
-                .as_deref()
-                .and_then(custom::non_empty_replacement)
-            {
-                if !protected_custom_placeholders.contains(&rep) {
-                    protected_custom_placeholders.push(rep);
-                }
-            }
-        }
+        let protected_custom_placeholders = collect_protected_placeholders(config);
         let secrets = SecretDetector::from_catalog_and_overrides(
             &catalog.gitleaks,
             catalog.gitleaks_skipped,

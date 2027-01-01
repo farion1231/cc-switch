@@ -4,6 +4,7 @@
 //! SSE events for Claude-compatible clients.
 
 use super::gemini_shadow::{GeminiShadowStore, GeminiToolCallMeta};
+use super::streaming::{named_error_event, upstream_error_event};
 use super::transform_gemini::{
     build_anthropic_usage, is_synthesized_tool_call_id, rectify_tool_call_parts,
     synthesize_tool_call_id, AnthropicToolSchemaHints,
@@ -303,10 +304,27 @@ fn convert_gemini_stream<E: std::error::Error + Send + 'static>(
                             break;
                         }
 
+                        // 上游中途报错：以 error 收尾，半截回答也不进 shadow store（#10666）。
+                        // 已经有 finishReason 时回答是完整的，之后的报错不算。
+                        let answer_open = latest_finish_reason.is_none();
+                        if answer_open {
+                            if let Some(event) = named_error_event(block, &data) {
+                                yield Ok(event);
+                                return;
+                            }
+                        }
+
                         let chunk_json: Value = match serde_json::from_str(&data) {
                             Ok(value) => value,
                             Err(_) => continue,
                         };
+
+                        if answer_open {
+                            if let Some(event) = upstream_error_event(chunk_json.get("error")) {
+                                yield Ok(event);
+                                return;
+                            }
+                        }
 
                         if message_id.is_none() {
                             message_id = chunk_json
@@ -357,7 +375,11 @@ fn convert_gemini_stream<E: std::error::Error + Send + 'static>(
                             .and_then(|value| value.as_array())
                             .and_then(|value| value.first())
                         {
-                            if let Some(reason) = candidate.get("finishReason").and_then(|value| value.as_str()) {
+                            if let Some(reason) = candidate
+                                .get("finishReason")
+                                .and_then(|value| value.as_str())
+                                .filter(|reason| !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED")
+                            {
                                 latest_finish_reason = Some(reason.to_string());
                             }
                             if let Some(parts) = candidate
@@ -773,6 +795,44 @@ mod tests {
 
         assert!(output.contains("你好，Gemini"));
         assert!(!output.contains('\u{fffd}'));
+    }
+
+    /// 上游在 200 的流里报错时以 error 收尾，半截回答也不留给下一轮回放（#10666）。
+    #[test]
+    fn upstream_error_ends_with_error_event_and_skips_shadow() {
+        for error in [
+            "data: {\"error\":{\"code\":503,\"message\":\"The model is overloaded\",\"status\":\"UNAVAILABLE\"}}\n\n",
+            "event: error\ndata: {\"code\":503,\"message\":\"The model is overloaded\"}\n\n",
+        ] {
+            let store = Arc::new(GeminiShadowStore::with_limits(8, 4));
+            let output = collect_stream_output_with_shadow(
+                vec![
+                    "data: {\"responseId\":\"r\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\",\"content\":{\"parts\":[{\"text\":\"half\"}]}}]}\n\n",
+                    error,
+                ],
+                store.clone(),
+                "provider-a",
+                "session-1",
+            );
+            assert!(output.contains("half"));
+            assert!(output.contains("event: error"));
+            assert!(output.contains("The model is overloaded"));
+            assert!(!output.contains("message_delta"));
+            assert!(!output.contains("message_stop"));
+            assert!(store
+                .latest_assistant_content("provider-a", "session-1")
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn error_after_finish_reason_keeps_the_normal_ending() {
+        let output = collect_stream_output(vec![
+            "data: {\"responseId\":\"r\",\"error\":null,\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"done\"}]}}]}\n\n",
+            "data: {\"error\":{\"message\":\"late\"}}\n\n",
+        ]);
+        assert!(output.contains("event: message_stop"));
+        assert!(!output.contains("event: error"));
     }
 
     #[test]

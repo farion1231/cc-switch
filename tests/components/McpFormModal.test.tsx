@@ -156,6 +156,36 @@ describe("McpFormModal (drawer)", () => {
     );
   });
 
+  it("fills an HTTP draft from a single pasted address without saving", async () => {
+    renderForm();
+    const paste = screen.getByLabelText("mcpPage.drawer.paste");
+    await userEvent.click(paste);
+    await userEvent.paste("https://mcp.example.com/mcp");
+    expect(paste).toHaveValue("");
+    expect(el("mcp-url")).toHaveValue("https://mcp.example.com/mcp");
+    expect(el("mcp-name")).toHaveValue("");
+    expect(
+      screen.getByText("mcpPage.drawer.pasteOneNoName"),
+    ).toBeInTheDocument();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+
+    await userEvent.type(el("mcp-name"), "example");
+    await userEvent.click(addButton());
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0]).toMatchObject({
+      id: "example",
+      server: { type: "http", url: "https://mcp.example.com/mcp" },
+    });
+  });
+
+  it("does not take over an address that is still being typed", async () => {
+    renderForm();
+    const paste = screen.getByLabelText("mcpPage.drawer.paste");
+    await userEvent.type(paste, "https://mcp.example.com/mcp");
+    expect(paste).toHaveValue("https://mcp.example.com/mcp");
+    expect(el("mcp-url")).toBeNull();
+  });
+
   it("adds only new servers from a batch paste and skips existing names", async () => {
     renderForm({
       existingServers: {

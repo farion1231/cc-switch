@@ -57,7 +57,7 @@ export const CODEBUDDY_OFFICIAL_ID_PREFIX = "codebuddy-official-";
 // Chat Completions don't need an entry here, see `chatSponsorPresets`.
 const handWrittenPresets: CodebuddyProviderPreset[] = [
   {
-    name: "CodeBuddy Official",
+    name: "WorkBuddy Code Official",
     nameKey: "codebuddy.official.presetName",
     providerKey: "",
     websiteUrl: "https://www.codebuddy.ai",

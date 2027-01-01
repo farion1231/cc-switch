@@ -231,7 +231,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
   {
@@ -256,7 +255,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "Kimi For Coding",
@@ -269,9 +267,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.com/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    // 不直通 claude-* ID：官方文档写明 2026-12-31 起不认识的模型 ID 不再兜底到
+    // K2.8 Preview，可能报错。k3.2-flash 可用的会员档位都是 1M
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
   {
@@ -284,9 +283,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.kimi.ai/coding/",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: passthroughRoutes(),
+    modelRoutes: brandedRoutes("k3.2-flash", "k3.2-flash", "k3.2-flash", true),
     icon: "kimi",
-    iconColor: "#6366F1",
   },
   {
     name: "PackyCode",
@@ -482,7 +480,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "WahoAI",
     websiteUrl: "https://www.wahoai.com",
-    apiKeyUrl: "https://www.wahoai.com/s/2",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
     category: "aggregator",
     baseUrl: "https://www.wahoai.com",
     mode: "direct",

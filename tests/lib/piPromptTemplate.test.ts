@@ -34,4 +34,16 @@ describe("Pi prompt template metadata", () => {
       '---\ndescription: "Updated note"\nargument-hint: "<target>"\ncustom: keep\n---\nReview $1',
     );
   });
+
+  it("handles block scalars with chomping modifiers", () => {
+    const document =
+      '---\ndescription: |-\n  Review changes\n  carefully\nargument-hint: "<x>"\n---\nBody';
+
+    expect(getPiPromptTemplateDescription(document)).toBe(
+      "Review changes\ncarefully",
+    );
+    expect(stripPiPromptTemplateDescription(document)).toBe(
+      '---\nargument-hint: "<x>"\n---\nBody',
+    );
+  });
 });

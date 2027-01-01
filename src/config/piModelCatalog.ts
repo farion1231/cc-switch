@@ -383,6 +383,17 @@ export const piModelCatalog = {
       maxTokens: 131_072,
     },
   },
+  // 官方文档（2026-12-29）：1M 上下文，输出默认 131072、上限 1048576；也收视频，
+  // Pi 的 input 只有 text / image
+  "moonshotai/kimi-k3.2-flash": {
+    capabilities: {
+      name: "Kimi K3.2 Flash",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_048_576,
+      maxTokens: 131_072,
+    },
+  },
   "openai/gpt-5": {
     capabilities: {
       name: "GPT-5",

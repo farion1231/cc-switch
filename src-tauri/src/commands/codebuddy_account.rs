@@ -23,7 +23,7 @@ fn login_command() -> String {
 
 /// 终端里也没有 `codebuddy`（常见于只装了 CodeBuddy IDE）时显示的提示。批处理文件不带编码
 /// 声明，中文会乱码，所以和脚本里其他提示一样用英文；括号会打断批处理的 `if (...)`，别加。
-const CLI_MISSING_HINT: &str = "[cc-switch] CodeBuddy CLI is not installed. CodeBuddy IDE alone is not enough to sign in here. Install CodeBuddy CLI from the Apps page in CC Switch, then add the account again.";
+const CLI_MISSING_HINT: &str = "[cc-switch] WorkBuddy Code CLI is not installed. WorkBuddy Code IDE alone is not enough to sign in here. Install WorkBuddy Code from the Apps page in CC Switch, then add the account again.";
 
 /// `None` 只说明 CC Switch 没找到，不等于没装：终端的 PATH 可能比 GUI 进程的多。所以照常开终端，
 /// 由终端判断，确实没有才显示提示。`where.exe` 没找到时返回 1，其他值是它自己没跑成，照常运行。
@@ -176,15 +176,15 @@ fn official_card_account_id(provider: &crate::provider::Provider) -> Result<Stri
     if !crate::codebuddy_config::is_official_provider(provider) {
         return Err(AppError::localized(
             "codebuddy.official.not_official",
-            "这张卡不是 CodeBuddy 官方登录卡",
-            "This card is not a CodeBuddy official sign-in card",
+            "这张卡不是 WorkBuddy Code 官方登录卡",
+            "This card is not a WorkBuddy Code official sign-in card",
         ));
     }
     crate::codebuddy_config::official_account_id(provider).ok_or_else(|| {
         AppError::localized(
             "codebuddy.official.unbound",
-            "这张卡还没有选择 CodeBuddy 账号，请编辑卡片选择一个",
-            "This card has no CodeBuddy account yet; edit it and choose one",
+            "这张卡还没有选择 WorkBuddy Code 账号，请编辑卡片选择一个",
+            "This card has no WorkBuddy Code account yet; edit it and choose one",
         )
     })
 }

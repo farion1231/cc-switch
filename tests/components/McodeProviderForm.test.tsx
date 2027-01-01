@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { McodeProviderForm } from "@/components/providers/forms/McodeProviderForm";
 import { mcodeProviderPresets } from "@/config/mcodeProviderPresets";
@@ -90,6 +91,41 @@ describe("McodeProviderForm", () => {
       );
     },
   );
+
+  it("saves the provider proxy into meta without touching settings", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        providerId="existing"
+        initialData={{
+          name: "Existing",
+          settingsConfig: original,
+          meta: { isPartner: true },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const proxyInput = await screen.findByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await waitFor(() => expect(proxyInput).toBeEnabled());
+    fireEvent.change(proxyInput, {
+      target: { value: "socks5://127.0.0.1:1080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].meta).toEqual({
+      isPartner: true,
+      proxyUrl: "socks5://127.0.0.1:1080",
+    });
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      ...original,
+      name: "Existing",
+    });
+  });
 
   it("keeps untouched extra option values verbatim when another option is edited", async () => {
     const submit = vi.fn();
@@ -181,6 +217,40 @@ describe("McodeProviderForm", () => {
       "configuration busy",
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("clears the previous proxy when switching to the MiniMax preset", async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const address = () =>
+      screen.getByPlaceholderText(
+        "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      );
+    await waitFor(() => expect(address()).toBeEnabled());
+    await user.click(address());
+    await user.paste("http://demo:example@127.0.0.1:7891");
+    expect(screen.getByDisplayValue("example")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "MiniMax" }));
+    expect(address()).toHaveValue("");
+    expect(screen.queryByDisplayValue("example")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "test-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
+    expect(submit.mock.calls[0][0].meta?.proxyUrl).toBeUndefined();
   });
 
   it("uses the shared preset and model editors and saves native API fields", async () => {

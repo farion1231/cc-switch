@@ -269,20 +269,22 @@ impl RequestForwarder {
                 .map_err(|err| {
                     ProxyError::AuthError(format!("GitHub Copilot authentication failed: {err}"))
                 })?;
-            let catalogue = auth
-                .fetch_catalog_for_account(&account_id)
-                .await
-                .map_err(|err| {
-                    if matches!(err, CopilotAuthError::ModelsUnauthorized) {
-                        *retry_auto = true;
-                        ProxyError::UpstreamError {
-                            status: 401,
-                            body: Some(err.to_string()),
-                        }
-                    } else {
-                        ProxyError::ForwardFailed(format!("Copilot catalogue lookup failed: {err}"))
+            let catalogue = scope_provider_proxy(
+                attempt.provider_proxy,
+                auth.fetch_catalog_for_account(&account_id),
+            )
+            .await
+            .map_err(|err| {
+                if matches!(err, CopilotAuthError::ModelsUnauthorized) {
+                    *retry_auto = true;
+                    ProxyError::UpstreamError {
+                        status: 401,
+                        body: Some(err.to_string()),
                     }
-                })?;
+                } else {
+                    ProxyError::ForwardFailed(format!("Copilot catalogue lookup failed: {err}"))
+                }
+            })?;
             Ok::<_, ProxyError>((token, catalogue, auth.get_api_endpoint(&account_id).await))
         })
         .await
@@ -316,11 +318,25 @@ impl RequestForwarder {
             .min(std::time::Duration::from_secs(15));
         let snapshot = if self.session_client_provided {
             self.copilot_auto_sessions
-                .get_or_resolve(&key, &access_token, &prompt, has_image, timeout)
+                .get_or_resolve(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    attempt.provider_proxy,
+                )
                 .await
         } else {
             self.copilot_auto_sessions
-                .resolve_uncached(&key, &access_token, &prompt, has_image, timeout)
+                .resolve_uncached(
+                    &key,
+                    &access_token,
+                    &prompt,
+                    has_image,
+                    timeout,
+                    attempt.provider_proxy,
+                )
                 .await
         };
         if matches!(snapshot, Err(ProxyError::UpstreamError { status: 401, .. })) {
@@ -389,17 +405,21 @@ impl RequestForwarder {
 
     pub(super) async fn resolve_claude_api_format(
         &self,
-        provider: &Provider,
+        attempt: &Attempt<'_>,
         body: &Value,
         is_copilot: bool,
     ) -> String {
+        let provider = attempt.provider;
         if !is_copilot {
             return crate::proxy::providers::get_claude_api_format(provider).to_string();
         }
 
-        self.resolve_copilot_api_format(provider, body)
-            .await
-            .to_string()
+        scope_provider_proxy(
+            attempt.provider_proxy,
+            self.resolve_copilot_api_format(provider, body),
+        )
+        .await
+        .to_string()
     }
 
     pub(super) async fn resolve_copilot_api_format(

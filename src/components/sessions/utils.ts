@@ -39,7 +39,12 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
   gemini: ["~/.gemini/tmp/<project>/chats"],
-  grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
+  grokbuild: [
+    "~/.grok/sessions",
+    "~/.grok/archived_sessions",
+    "~/.grok/agent-host/sessions",
+    "~/.grok/agent-host-daemon/sessions",
+  ],
   opencode: ["~/.local/share/opencode"],
   openclaw: [
     "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
@@ -101,6 +106,18 @@ export const nativeDeleteHintKey = (
     return session.sourcePath?.startsWith("openclaw-sqlite:")
       ? "sessionManager.openclawDeleteHint"
       : undefined;
+  }
+  // Grok Build 2.x：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
+  // 桌面版（agent-host-daemon）的 SQLite 会话由桌面应用维护，只能在 Grok Build 里删。
+  if (session.providerId === "grokbuild") {
+    const sourcePath = session.sourcePath;
+    if (!sourcePath?.startsWith("grokbuild-sqlite:")) {
+      return undefined;
+    }
+    const isCliHost =
+      /[\\/]agent-host[\\/]sessions[\\/]/.test(sourcePath) &&
+      !/[\\/]agent-host-daemon[\\/]sessions[\\/]/.test(sourcePath);
+    return isCliHost ? undefined : "sessionManager.grokBuildHostDeleteHint";
   }
   return NATIVE_DELETE_HINT_KEYS[session.providerId];
 };

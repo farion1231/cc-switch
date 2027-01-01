@@ -182,7 +182,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "Oh My Pi",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             "ZCode",
             "Qoder CLI",
             "Step Code",
@@ -2133,6 +2133,7 @@ fn entry(id: &str, name: &str) -> ProviderEntry {
         id: id.to_string(),
         name: name.to_string(),
         hint: None,
+        workspace: None,
         needs_routing: false,
         official: false,
         blocked_from_routing: false,
@@ -2607,6 +2608,68 @@ fn long_and_duplicate_names_stay_readable() {
     assert!(names[2].ends_with('…'));
 }
 
+/// #11023：同一邮箱的两个 workspace 靠名称区分，卡片名里带着邮箱时也要看得到。
+#[test]
+fn same_email_workspaces_are_told_apart() {
+    let accounts = TrayAccountLabels {
+        codex: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("acme".to_string(), "me@example.com · Acme".to_string()),
+                ("beta".to_string(), "me@example.com · Beta".to_string()),
+                ("solo".to_string(), "solo@example.com".to_string()),
+            ]),
+            None,
+        )),
+        ..Default::default()
+    };
+    let card = |account: &str, name: &str, notes: Option<&str>| {
+        let mut provider = codex_provider(Some(account), None);
+        provider.id = account.to_string();
+        provider.name = name.to_string();
+        provider.notes = notes.map(str::to_string);
+        provider_entry(&AppType::Codex, &provider, &accounts)
+    };
+
+    let with_email = "OpenAI Official (me@example.com)";
+    let mut app = snapshot(
+        AppType::Codex,
+        TrayMode::Direct,
+        vec![
+            card("acme", with_email, None),
+            card("beta", with_email, None),
+        ],
+    );
+    assert_eq!(
+        display_names(&app.providers.iter().collect::<Vec<_>>()),
+        [
+            "OpenAI Official (me@example.com) · Acme",
+            "OpenAI Official (me@example.com) · Beta",
+        ]
+    );
+    assert_eq!(app.current_workspace(), Some("Acme"));
+    assert_eq!(
+        app_row_title(&en(), &app),
+        "Codex · OpenAI Official (me@example.com) · Acme"
+    );
+
+    // 名字里没有邮箱：提示保留邮箱
+    let plain = card("acme", "OpenAI Official", None);
+    assert_eq!(plain.hint.as_deref(), Some("me@example.com · Acme"));
+    assert_eq!(plain.workspace.as_deref(), Some("Acme"));
+
+    // 名字已经分得清时，在用那家不补名称
+    app.providers[1].name = "Beta team".to_string();
+    assert_eq!(app.current_workspace(), None);
+
+    // 邮箱没重复的账号、用户自己写的备注照旧
+    let solo = card("solo", "OpenAI Official (solo@example.com)", None);
+    assert_eq!(solo.hint.as_deref(), Some("solo@example.com"));
+    assert_eq!(solo.workspace, None);
+    let noted = card("acme", with_email, Some("me@example.com · mine"));
+    assert_eq!(noted.hint.as_deref(), Some("me@example.com · mine"));
+    assert_eq!(noted.workspace, None);
+}
+
 #[test]
 fn lightweight_mode_is_a_check_item() {
     let menu = build_menu_model(&en(), &MenuStatus::default(), &[], true, now());
@@ -2934,7 +2997,7 @@ fn a_desktop_that_did_not_follow_the_switch_gets_its_own_row() {
         app: AppType::GrokBuild,
         reason: "own keys".to_string(),
     };
-    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru"] {
+    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru", "pt-BR"] {
         let text = problem_text(&TrayTexts::from_language(lang), &problem);
         assert!(
             text.contains("Grok Build") && text.contains("own keys"),

@@ -1,6 +1,6 @@
 # CC Switch ユーザーマニュアル
 
-> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes Agent / Pi / MiniMax Code / Kimi Code / DeepSeek Harness / Antigravity / Oh My Pi / GitHub Copilot CLI / WorkBuddy / CodeBuddy CLI / ZCode / Qoder CLI / Step Code オールインワンアシスタント
+> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes Agent / Pi / MiniMax Code / Kimi Code / DeepSeek Harness / Antigravity / Oh My Pi / GitHub Copilot CLI / WorkBuddy / WorkBuddy Code / ZCode / Qoder CLI / Step Code オールインワンアシスタント
 
 ## 目次構成
 
@@ -86,7 +86,7 @@
 | [4.1-service.md](./4-proxy/4.1-service.md) | ローカルルーティングの起動、設定項目、API フォーマット変換 |
 | [4.2-routing.md](./4-proxy/4.2-routing.md) | アプリケーションルーティング、設定変更、ステータス表示 |
 | [4.3-failover.md](./4-proxy/4.3-failover.md) | フェイルオーバーキュー、サーキットブレーカー、ヘルスステータス |
-| [4.4-usage.md](./4-proxy/4.4-usage.md) | 使用量統計、トレンドグラフ、料金設定 |
+| [4.4-usage.md](./4-proxy/4.4-usage.md) | 使用量統計、トレンドグラフ、年間レポート、料金設定 |
 | [4.5-model-test.md](./4-proxy/4.5-model-test.md) | 接続チェック、チェックパラメータ |
 | [4.6-aggregation.md](./4-proxy/4.6-aggregation.md) | 集約モード、デフォルトプロバイダー、ccs- プレフィックス、Codex の再起動 |
 

@@ -29,7 +29,7 @@ import {
   subscriptionQuotaState,
 } from "@/components/settings/auth/AccountQuota";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const START_MS = Date.parse("2026-09-09T12:00:00Z");
@@ -492,7 +492,7 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
   it("updates UsageFooter Token Plan tierBreakdown countdowns live and clears past resets without queriedAt", () => {
     const providerId = "kimi-live-dropdown";
     const queryClient = createTestQueryClient();
-    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
+    queryClient.setQueryData(providerUsageKeys.script(providerId, "claude"), {
       success: true,
       data: [
         { planName: "five_hour", used: 20, unit: "%" },

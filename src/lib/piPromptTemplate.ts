@@ -61,8 +61,10 @@ const findFrontmatterField = (
     if (!match || match[1] !== fieldName) continue;
 
     const inlineValue = match[2].trim();
+    // YAML block scalars may carry chomping/indent modifiers: |-, >+, |2…
+    const blockScalar = /^([|>])(?:[+-]?\d*|\d*[+-]?)$/.exec(inlineValue);
     let end = index + 1;
-    if (inlineValue === "|" || inlineValue === ">" || !inlineValue) {
+    if (blockScalar || !inlineValue) {
       while (
         end < document.closingIndex &&
         (document.lines[end].trim() === "" || /^\s/.test(document.lines[end]))
@@ -72,12 +74,12 @@ const findFrontmatterField = (
     }
 
     const value =
-      inlineValue === "|" || inlineValue === ">" || !inlineValue
+      blockScalar || !inlineValue
         ? document.lines
             .slice(index + 1, end)
             .map((line) => line.trim())
             .filter(Boolean)
-            .join(inlineValue === "|" ? "\n" : " ")
+            .join(blockScalar?.[1] === "|" ? "\n" : " ")
             .trim()
         : cleanFrontmatterValue(inlineValue);
 

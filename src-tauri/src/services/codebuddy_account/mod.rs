@@ -524,8 +524,8 @@ impl CodebuddyAccountManager {
         if is_expired(target.refresh_expires_at, now_ms()) {
             return Err(AppError::localized(
                 "codebuddy.account.expired",
-                "这个账号的登录已过期，请在 CodeBuddy 里重新登录后再收录",
-                "This account's sign-in has expired. Sign in again in CodeBuddy and add it again.",
+                "这个账号的登录已过期，请在 WorkBuddy Code 里重新登录后再收录",
+                "This account's sign-in has expired. Sign in again in WorkBuddy Code and add it again.",
             ));
         }
 
@@ -564,8 +564,8 @@ impl CodebuddyAccountManager {
         if written.as_deref() != Some(raw.as_str()) || marker.exists() {
             return Err(AppError::localized(
                 "codebuddy.account.write_verify_failed",
-                "写入后核对不一致，CodeBuddy 的登录可能没有切换成功",
-                "The written sign-in did not verify; CodeBuddy may not have switched accounts.",
+                "写入后核对不一致，WorkBuddy Code 的登录可能没有切换成功",
+                "The written sign-in did not verify; WorkBuddy Code may not have switched accounts.",
             ));
         }
 
@@ -634,9 +634,9 @@ impl CodebuddyAccountManager {
             Some(status) => {
                 let message = match status {
                     crate::services::subscription::CredentialStatus::Expired => {
-                        "CodeBuddy 登录已过期"
+                        "WorkBuddy Code 登录已过期"
                     }
-                    _ => "令牌待 CodeBuddy 续期",
+                    _ => "令牌待 WorkBuddy Code 续期",
                 };
                 CodebuddyQuota::failed(status, message)
             }
@@ -1005,10 +1005,10 @@ fn clear_stale_site_caches(config_dir: &Path) -> Result<(), AppError> {
         Err(AppError::localized(
             "codebuddy.account.cache_cleanup_failed",
             format!(
-                "账号已切换，但没能清理 CodeBuddy 的站点缓存（{detail}）。请退出所有 CodeBuddy，切到另一个账号再切回来。"
+                "账号已切换，但没能清理 WorkBuddy Code 的站点缓存（{detail}）。请退出所有 WorkBuddy Code，切到另一个账号再切回来。"
             ),
             format!(
-                "The account was switched, but CodeBuddy's site caches could not be cleared ({detail}). Quit all running CodeBuddy instances, switch to another account, then switch back."
+                "The account was switched, but WorkBuddy Code's site caches could not be cleared ({detail}). Quit all running WorkBuddy Code instances, switch to another account, then switch back."
             ),
         ))
     }
@@ -1105,22 +1105,22 @@ fn now_ms() -> i64 {
 }
 
 fn account_not_found(account_id: &str) -> AppError {
-    AppError::Message(format!("找不到这个 CodeBuddy 账号: {account_id}"))
+    AppError::Message(format!("找不到这个 WorkBuddy Code 账号: {account_id}"))
 }
 
 fn not_logged_in() -> AppError {
     AppError::localized(
         "codebuddy.account.not_logged_in",
-        "CodeBuddy 当前没有登录",
-        "CodeBuddy is not signed in.",
+        "WorkBuddy Code 当前没有登录",
+        "WorkBuddy Code is not signed in.",
     )
 }
 
 fn unrecognized_format() -> AppError {
     AppError::localized(
         "codebuddy.account.unrecognized",
-        "CodeBuddy 的登录文件格式认不出（可能由 WorkBuddy 加密托管），已原样暂存，没有改动它",
-        "CodeBuddy's sign-in file is in a format CC Switch does not recognize (it may be encrypted by WorkBuddy). It was backed up as-is and left untouched.",
+        "WorkBuddy Code 的登录文件格式认不出（可能由 WorkBuddy 加密托管），已原样暂存，没有改动它",
+        "WorkBuddy Code's sign-in file is in a format CC Switch does not recognize (it may be encrypted by WorkBuddy). It was backed up as-is and left untouched.",
     )
 }
 
@@ -1147,8 +1147,8 @@ impl DirLock {
                     if Instant::now() >= deadline {
                         return Err(AppError::localized(
                             "codebuddy.account.locked",
-                            "CodeBuddy 正在写登录文件，请稍后再试",
-                            "CodeBuddy is writing its sign-in file. Try again shortly.",
+                            "WorkBuddy Code 正在写登录文件，请稍后再试",
+                            "WorkBuddy Code is writing its sign-in file. Try again shortly.",
                         ));
                     }
                     tokio::time::sleep(LOCK_RETRY).await;

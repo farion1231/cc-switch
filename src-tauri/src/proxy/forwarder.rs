@@ -19,6 +19,7 @@ use super::{
     content_encoding::{decompress_body_with_limit, get_content_encoding},
     error::*,
     failover_switch::FailoverSwitchManager,
+    http_client::scope_provider_proxy,
     json_canonical::{canonicalize_value, short_value_hash},
     log_codes::fwd as log_fwd,
     opaque_state_rectifier::{
@@ -163,6 +164,7 @@ struct Attempt<'a> {
     app_type: &'a AppType,
     method: &'a http::Method,
     provider: &'a Provider,
+    provider_proxy: Option<&'a str>,
     endpoint: &'a str,
     headers: &'a axum::http::HeaderMap,
     extensions: &'a Extensions,
@@ -417,14 +419,19 @@ impl RequestForwarder {
         self
     }
 
-    fn prepare_provider_body(&self, body: &mut Value, provider: &Provider) {
-        if self.optimizer_config.enabled && is_bedrock_provider(provider) {
+    fn prepare_provider_body(&self, body: &mut Value, attempt: &Attempt<'_>) {
+        if self.optimizer_config.enabled && is_bedrock_provider(attempt.provider) {
             if self.optimizer_config.thinking_optimizer {
                 super::thinking_optimizer::optimize(body, &self.optimizer_config);
             }
             if self.optimizer_config.cache_injection {
                 super::cache_injector::inject(body, &self.optimizer_config);
             }
+        }
+        // Prepare this on replay too, so the disabled-thinking rectifier can remove it once.
+        if opencode::should_disable_classifier_thinking(attempt, body, self.keeps_resolved_model())
+        {
+            body["thinking"] = serde_json::json!({"type": "disabled"});
         }
     }
 
@@ -907,7 +914,6 @@ impl RequestForwarder {
                 provider: Some(provider.clone()),
                 outbound_model: None,
             })?;
-            self.prepare_provider_body(&mut provider_body, provider);
 
             attempted_providers += 1;
 
@@ -921,11 +927,13 @@ impl RequestForwarder {
                 app_type,
                 method: &method,
                 provider,
+                provider_proxy: provider.proxy_url(app_type),
                 endpoint,
                 headers: &headers,
                 extensions: &extensions,
                 adapter: adapter.as_ref(),
             };
+            self.prepare_provider_body(&mut provider_body, &attempt);
 
             // 转发请求（每个 Provider 只尝试一次，重试由客户端控制）
             let mut attempted_codex_upstream_format = None;
@@ -952,7 +960,7 @@ impl RequestForwarder {
                 Err(mut e) => {
                     // Reconstruct at most once, and only after an error-only rectifier
                     // check matches. Ordinary failures replay on the next provider only.
-                    let mut provider_body = RetryBody::new(self, &body, provider);
+                    let mut provider_body = RetryBody::new(self, &body, &attempt);
                     let replay_error = |error| ForwardError {
                         error,
                         provider: Some(provider.clone()),
@@ -1067,9 +1075,18 @@ impl RequestForwarder {
                             "[{app_type_str}] [RECT-030] provider={} 拒绝了压缩请求，去掉 tool_choice 后重试一次",
                             provider.id
                         );
+                        // 后续密文整流要沿用这次的摘要请求。若从原始 compaction_trigger
+                        // 重新改写，转发时会再次补上已被拒绝的 tool_choice: "none"。
+                        let replay = provider_body.get().map_err(replay_error)?;
+                        *replay = retry_body;
                         let mut retry_codex_upstream_format = None;
                         match self
-                            .forward(&attempt, retry_body, None, &mut retry_codex_upstream_format)
+                            .forward(
+                                &attempt,
+                                replay.clone(),
+                                None,
+                                &mut retry_codex_upstream_format,
+                            )
                             .await
                         {
                             Ok(forwarded) => {
@@ -1492,7 +1509,7 @@ impl RequestForwarder {
         if retry_auto {
             let body = if let Some(original) = original_body {
                 let mut replay = original.replay()?;
-                self.prepare_provider_body(&mut replay, attempt.provider);
+                self.prepare_provider_body(&mut replay, attempt);
                 replay
             } else {
                 rectified_replay.ok_or_else(|| {
@@ -1525,6 +1542,7 @@ impl RequestForwarder {
             app_type,
             method,
             provider,
+            provider_proxy,
             endpoint,
             headers,
             extensions,
@@ -1763,8 +1781,11 @@ impl RequestForwarder {
                     super::providers::copilot_model_map::apply_copilot_model_normalization(
                         mapped_body,
                     );
-                self.apply_copilot_live_model_resolution(provider, &mut mapped_body)
-                    .await;
+                scope_provider_proxy(
+                    provider_proxy,
+                    self.apply_copilot_live_model_resolution(provider, &mut mapped_body),
+                )
+                .await;
             }
             // Keep the local [1M] marker until the Codex transport resolves the model.
             if is_copilot_claude_body
@@ -1871,9 +1892,11 @@ impl RequestForwarder {
             let transport = if let Some(route) = &auto_route {
                 route.transport.clone()
             } else {
-                let resolved = self
-                    .resolve_codex_copilot_model(provider, &mapped_body, api_format)
-                    .await?;
+                let resolved = scope_provider_proxy(
+                    provider_proxy,
+                    self.resolve_codex_copilot_model(provider, &mapped_body, api_format),
+                )
+                .await?;
                 apply_codex_copilot_model(&mut mapped_body, resolved, api_format)?
             };
             copilot_endpoint_override = Some(transport.endpoint);
@@ -1940,7 +1963,7 @@ impl RequestForwarder {
             )
         } else {
             Some(
-                self.resolve_claude_api_format(provider, &mapped_body, is_copilot)
+                self.resolve_claude_api_format(attempt, &mapped_body, is_copilot)
                     .await,
             )
         };
@@ -2798,6 +2821,7 @@ impl RequestForwarder {
                 request_is_streaming,
                 preserve_exact_header_case,
                 auto_deadline,
+                provider_proxy,
             )
             .await?;
 
@@ -2845,6 +2869,7 @@ impl RequestForwarder {
                             request_is_streaming,
                             preserve_exact_header_case,
                             auto_deadline,
+                            provider_proxy,
                         )
                         .await?;
                 }
@@ -2900,6 +2925,7 @@ impl RequestForwarder {
                         request_is_streaming,
                         preserve_exact_header_case,
                         auto_deadline,
+                        provider_proxy,
                     )
                     .await?;
             }

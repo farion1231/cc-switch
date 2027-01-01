@@ -104,6 +104,20 @@ function normalizeDraftOverrides(
   return normalized;
 }
 
+function cloneCustomRules(rules?: PrivacyCustomRule[]): PrivacyCustomRule[] {
+  return (rules ?? []).map((rule) => ({ ...rule }));
+}
+
+function cloneBuiltinOverrides(
+  overrides?: Record<string, PrivacyBuiltinOverride>,
+): Record<string, PrivacyBuiltinOverride> {
+  const next: Record<string, PrivacyBuiltinOverride> = {};
+  for (const [id, ov] of Object.entries(overrides ?? {})) {
+    next[id] = { ...ov };
+  }
+  return next;
+}
+
 function serializeRulesState(
   customRules: PrivacyCustomRule[],
   builtinOverrides: Record<string, PrivacyBuiltinOverride>,
@@ -140,12 +154,17 @@ export function PrivacyFilterRulesModal({
   const [loadingBuiltins, setLoadingBuiltins] = useState(false);
 
   const [draftCustomRules, setDraftCustomRules] = useState<PrivacyCustomRule[]>(
-    [],
+    () => cloneCustomRules(config.customRules),
   );
   const [draftOverrides, setDraftOverrides] = useState<
     Record<string, PrivacyBuiltinOverride>
-  >({});
-  const [initialSnapshot, setInitialSnapshot] = useState("");
+  >(() => cloneBuiltinOverrides(config.builtinOverrides));
+  const [initialSnapshot, setInitialSnapshot] = useState(() =>
+    serializeRulesState(
+      cloneCustomRules(config.customRules),
+      normalizeDraftOverrides(cloneBuiltinOverrides(config.builtinOverrides)),
+    ),
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] =
@@ -165,7 +184,7 @@ export function PrivacyFilterRulesModal({
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
-  const wasOpenRef = useRef(false);
+  const prevIsOpenRef = useRef(isOpen);
   const previewSeqRef = useRef(0);
 
   const normalizedOverrides = useMemo(
@@ -174,28 +193,27 @@ export function PrivacyFilterRulesModal({
   );
 
   useEffect(() => {
-    if (!isOpen) {
-      wasOpenRef.current = false;
-      return;
-    }
-    if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
+    const justOpened = isOpen && !prevIsOpenRef.current;
+    prevIsOpenRef.current = isOpen;
+    if (!justOpened) return;
 
-    const nextCustom = (config.customRules ?? []).map((rule) => ({ ...rule }));
-    const nextOverrides: Record<string, PrivacyBuiltinOverride> = {};
-    for (const [id, ov] of Object.entries(config.builtinOverrides ?? {})) {
-      nextOverrides[id] = { ...ov };
-    }
+    const nextCustom = cloneCustomRules(config.customRules);
+    const nextOverrides = cloneBuiltinOverrides(config.builtinOverrides);
     setDraftCustomRules(nextCustom);
     setDraftOverrides(nextOverrides);
-    setInitialSnapshot(serializeRulesState(nextCustom, nextOverrides));
+    setInitialSnapshot(
+      serializeRulesState(nextCustom, normalizeDraftOverrides(nextOverrides)),
+    );
     setAttemptedSave(false);
     setShowDiscardConfirm(false);
     setExpandedRuleId(null);
     setSearchQuery("");
     setCategoryFilter("all");
     setStatusFilter("all");
+  }, [isOpen, config.customRules, config.builtinOverrides]);
 
+  useEffect(() => {
+    if (!isOpen) return;
     let cancelled = false;
     setLoadingBuiltins(true);
     settingsApi
@@ -220,7 +238,7 @@ export function PrivacyFilterRulesModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, config.customRules, config.builtinOverrides]);
+  }, [isOpen]);
 
   const currentSnapshot = useMemo(
     () => serializeRulesState(draftCustomRules, normalizedOverrides),

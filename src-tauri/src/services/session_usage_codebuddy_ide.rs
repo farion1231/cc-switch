@@ -124,7 +124,7 @@ fn sync_root_with_cursors(
             match sync_conversation(db, &conversation, workspace_index, &key, modified, size) {
                 Ok(part) => result.merge(part),
                 Err(error) => result.errors.push(format!(
-                    "CodeBuddy IDE conversation {}: {error}",
+                    "WorkBuddy Code IDE conversation {}: {error}",
                     path.display()
                 )),
             }

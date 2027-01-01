@@ -4347,7 +4347,7 @@ fn table_matches_codex_unified_official_provider(table: &toml_edit::Table) -> bo
         && table
             .get("supports_websockets")
             .and_then(|item| item.as_bool())
-            == Some(true)
+            .is_some()
         && table.get("wire_api").and_then(|item| item.as_str()) == Some("responses")
 }
 
@@ -4379,6 +4379,14 @@ pub fn strip_codex_unified_session_bucket(config_text: &str) -> Result<String, A
     }
 
     doc.as_table_mut().remove("model_provider");
+    // false 是明确选择，去掉生成的路由时照编辑器的存储格式留下这个偏好。
+    if crate::live::project::codex::official_websocket_preference(&doc) == Some(false) {
+        let mut preference = toml_edit::Table::new();
+        preference.insert("supports_websockets", toml_edit::value(false));
+        doc["model_providers"][CC_SWITCH_CODEX_MODEL_PROVIDER_ID] =
+            toml_edit::Item::Table(preference);
+        return Ok(doc.to_string());
+    }
     let providers_empty = doc["model_providers"]
         .as_table_mut()
         .map(|providers| {

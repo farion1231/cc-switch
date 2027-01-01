@@ -19,6 +19,9 @@ use tauri::{AppHandle, Emitter};
 /// 前端监听的事件名
 pub const EVENT_USAGE_LOG_RECORDED: &str = "usage-log-recorded";
 
+/// 一轮会话活动扫描（命令、提交等次数）结束
+pub const EVENT_AGENT_ACTIVITY_SCANNED: &str = "agent-activity-scanned";
+
 /// 防抖窗口：合并 200ms 内的多次通知。
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(200);
 
@@ -68,6 +71,16 @@ pub fn notify_log_recorded() {
             log::warn!("emit {EVENT_USAGE_LOG_RECORDED} 失败: {e}");
         }
     });
+}
+
+/// 通知前端一轮活动扫描结束。不防抖：每轮会话同步最多一次。
+pub fn notify_agent_activity_scanned() {
+    let Some(handle) = APP_HANDLE.get() else {
+        return;
+    };
+    if let Err(e) = handle.emit(EVENT_AGENT_ACTIVITY_SCANNED, ()) {
+        log::warn!("emit {EVENT_AGENT_ACTIVITY_SCANNED} 失败: {e}");
+    }
 }
 
 #[cfg(test)]

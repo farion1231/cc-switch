@@ -139,3 +139,44 @@ async fn skills_of_one_repo_update_from_the_archive_the_check_downloaded() {
     assert_eq!(updated_ids(&report), Vec::<String>::new());
     assert_eq!(report.failures, Vec::new());
 }
+
+#[tokio::test]
+#[cfg(unix)]
+#[serial_test::serial]
+async fn update_stops_when_the_current_copy_cannot_be_backed_up() {
+    let home = tempdir().expect("home");
+    let _home = TestHomeGuard::set(home.path());
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let alpha = install_repo_skill(&db, "owner", "alpha");
+    let local = SkillService::get_ssot_dir().unwrap().join("alpha");
+    fs::write(local.join("mine.md"), "user notes").unwrap();
+    let broken = local.join("missing.md");
+    std::os::unix::fs::symlink(home.path().join("nowhere"), &broken).unwrap();
+    let remote = tempdir().expect("remote repo");
+    write_skill(&remote.path().join("alpha"), "alpha v2");
+    let service = service_at(remote.path(), &"a".repeat(40));
+
+    let error = service
+        .update_skill(&db, &alpha.id)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(&broken.display().to_string()), "{error}");
+    assert_eq!(
+        fs::read_to_string(local.join("mine.md")).unwrap(),
+        "user notes"
+    );
+    let stored = db.get_installed_skill(&alpha.id).unwrap().unwrap();
+    assert_eq!(stored.content_hash, alpha.content_hash);
+
+    // 去掉坏链接后照常更新，用户的文件留在备份里
+    fs::remove_file(&broken).unwrap();
+    let updated = service.update_skill(&db, &alpha.id).await.unwrap();
+    assert_eq!(updated.name, "alpha v2");
+    let backups = SkillService::list_backups().unwrap();
+    assert_eq!(backups.len(), 1);
+    assert!(Path::new(&backups[0].backup_path)
+        .join("skill/mine.md")
+        .is_file());
+}

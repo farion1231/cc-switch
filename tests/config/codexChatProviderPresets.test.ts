@@ -365,6 +365,7 @@ describe("Codex Chat provider presets", () => {
           contextWindows: {
             "kimi-k3.1-pro": 1048576,
             "kimi-k3.1-pro-highspeed": 1048576,
+            "kimi-k3.2-flash": 1048576,
             "kimi-k3": 1048576,
           },
         },
@@ -378,6 +379,7 @@ describe("Codex Chat provider presets", () => {
             "kimi-for-coding-highspeed": 262144,
             "k3.1-pro": 1048576,
             "k3.1-pro-highspeed": 1048576,
+            "k3.2-flash": 1048576,
           },
         },
       ],

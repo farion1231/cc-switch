@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { skillErrorReason } from "@/lib/errors/skillErrorParser";
 import { cn } from "@/lib/utils";
@@ -77,18 +78,18 @@ export function RepoTokenSection({
       aria-labelledby="sk-repo-token-title"
       className="flex flex-col gap-3"
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1">
         <h3
           id="sk-repo-token-title"
           className="m-0 text-body font-semibold text-fg-1"
         >
           {t("skills.repo.token.title")}
         </h3>
-        <p className="m-0 text-caption text-fg-2">
+        <HelpTip title={t("skills.repo.token.title")}>
           {secureStorage
             ? t("skills.repo.token.description")
             : t("skills.repo.token.descriptionFile")}
-        </p>
+        </HelpTip>
       </div>
 
       {hosts.length === 0 ? (

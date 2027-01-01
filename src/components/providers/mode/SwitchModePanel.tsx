@@ -600,7 +600,6 @@ export function SwitchModePanel({
         key="activate"
         tone="neutral"
         title={t("mode.activate.viewing", {
-          view: t(`mode.names.${view}`),
           app: appName,
           active: t(`mode.names.${active}`),
         })}

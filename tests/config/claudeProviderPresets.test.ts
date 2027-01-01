@@ -15,14 +15,14 @@ describe.each(["Kimi For Coding", "Kimi For Coding Global"])(
     });
 
     // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
-    // preset must route the endpoint's own alias for the context envs to bite
-    it("should route kimi-for-coding with the 1M marker on every tier", () => {
+    // preset must route the endpoint's own model id for the context envs to bite
+    it("should route k3.2-flash with the 1M marker on every tier", () => {
       const env = (kimiForCoding!.settingsConfig as any).env;
       expect(env).toMatchObject({
-        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.2-flash[1m]",
       });
     });
 
