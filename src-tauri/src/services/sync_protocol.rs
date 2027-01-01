@@ -19,9 +19,7 @@ use crate::services::skill::{skill_state_read_guard, skill_state_write_guard};
 use crate::services::sync_crypto;
 
 // Re-export archive functions for use by transport layers.
-pub(crate) use super::webdav_sync::archive::{
-    backup_current_skills, restore_skills_zip, zip_skills_ssot,
-};
+pub(crate) use super::webdav_sync::archive::{restore_skills_zip, zip_skills_ssot};
 
 // ─── Protocol constants ──────────────────────────────────────
 
@@ -620,14 +618,12 @@ pub(crate) fn apply_snapshot(
     // Exclude installs, uninstalls, updates, and local projection while Skills
     // are backed up/replaced and the corresponding database snapshot is applied.
     let _skill_state_guard = skill_state_write_guard();
-    let skills_backup = backup_current_skills()?;
-
-    // Replace skills first, then import database; roll back skills on DB failure.
-    restore_skills_zip(skills_zip)?;
+    let skills_backup = restore_skills_zip(skills_zip)?;
 
     if let Err(db_err) = db.import_sql_string_for_sync(sql_str) {
         return Err(skills_backup.rollback_after_import_error(db_err));
     }
+    skills_backup.commit();
 
     Ok(())
 }
