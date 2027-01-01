@@ -343,6 +343,14 @@ pub(crate) fn codex_managed_oauth_live_auth_marker_exists() -> bool {
     get_codex_managed_oauth_live_auth_marker_path().exists()
 }
 
+/// `auth.json` 顶层里 ChatGPT 登录和 `OPENAI_API_KEY` 之外的登录凭据。
+const CODEX_OTHER_LOGIN_KEYS: [&str; 4] = [
+    "personal_access_token",
+    "agent_identity",
+    "bedrock_api_key",
+    "bedrock_access_keys",
+];
+
 /// 从 live/备份的 Codex `auth` 中提取上游 ChatGPT workspace ID。
 ///
 /// 仅接受 ChatGPT 登录形状（`auth_mode == "chatgpt"`、`OPENAI_API_KEY` 可清空）。
@@ -350,14 +358,12 @@ pub(crate) fn codex_managed_oauth_live_auth_marker_exists() -> bool {
 /// 这里一并容忍；`tokens` 下其余由 Codex CLI 写入的键也不影响判定。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
 /// 作为稳定的所有权谓词；cc-switch 的本地账号 ID 单独记录在 marker 中。
 fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
-    let auth_obj = auth.as_object()?;
-
-    if auth_obj.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "auth_mode" | "OPENAI_API_KEY" | "tokens" | "last_refresh"
-        )
-    }) {
+    // 顶层只排除别种登录的凭据，其余多出的键不作数：Codex 0.178 起可以在这里存第二个
+    // ChatGPT 登录（`session`、`other_sessions`），当前登录仍是 `tokens` 里的那个。
+    if CODEX_OTHER_LOGIN_KEYS
+        .iter()
+        .any(|key| auth.get(key).is_some_and(|value| !value.is_null()))
+    {
         return None;
     }
 
@@ -897,9 +903,16 @@ pub fn sync_codex_managed_oauth_live_auth_after_refresh(
     let was_recorded_managed = marker_path.exists()
         && codex_auth_matches_recorded_managed_oauth(&current_auth, account_id)?;
 
-    write_json_file_private(&auth_path, refreshed_auth)?;
+    // 刷新只换当前登录；Codex 存在旁边的字段（如第二个登录 `other_sessions`）原样留着。
+    let mut next = refreshed_auth.clone();
+    if let (Some(next), Some(current)) = (next.as_object_mut(), current_auth.as_object()) {
+        for (key, value) in current {
+            next.entry(key.as_str()).or_insert_with(|| value.clone());
+        }
+    }
+    write_json_file_private(&auth_path, &next)?;
     if was_recorded_managed {
-        record_codex_managed_oauth_live_auth(refreshed_auth, account_id)?;
+        record_codex_managed_oauth_live_auth(&next, account_id)?;
     }
     Ok(true)
 }
