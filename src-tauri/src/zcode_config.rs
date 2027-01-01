@@ -550,22 +550,33 @@ const ZCODE_TEMPLATES: &[ZCodeTemplate] = &[
     },
 ];
 
+/// CC Switch 不认识的 api 类型存进 `kind` 时加的前缀，写回时去掉，原样还给 ZCode。
+/// 没有前缀的未知 `kind` 不能直接写：ZCode 遇到不认识的类型会丢掉整层配置。
+const RAW_API_TYPE_PREFIX: &str = "api:";
+
 /// cc-switch 的 provider kind → ZCode 内置目录的 api 类型
-fn api_type_for_kind(kind: &str) -> &'static str {
+fn api_type_for_kind(kind: &str) -> &str {
+    if let Some(api_type) = kind.strip_prefix(RAW_API_TYPE_PREFIX) {
+        return api_type;
+    }
     match kind {
         "openai-compatible" => "openai-chat-completions",
         "openai" => "openai-responses",
+        // ZCode 4.2 起支持
+        "google-generative-ai" | "google-interactions" => kind,
         // anthropic 是 ZCode 预设的默认 kind；未知值也按 anthropic 处理
         _ => "anthropic-messages",
     }
 }
 
 /// ZCode api 类型 → cc-switch 的 provider kind
-fn kind_for_api_type(api_type: &str) -> &'static str {
+fn kind_for_api_type(api_type: &str) -> String {
     match api_type {
-        "openai-chat-completions" => "openai-compatible",
-        "openai-responses" => "openai",
-        _ => "anthropic",
+        "anthropic-messages" => "anthropic".into(),
+        "openai-chat-completions" => "openai-compatible".into(),
+        "openai-responses" => "openai".into(),
+        "google-generative-ai" | "google-interactions" => api_type.into(),
+        _ => format!("{RAW_API_TYPE_PREFIX}{api_type}"),
     }
 }
 
@@ -1133,9 +1144,7 @@ fn provider_rule_to_config(
                 .map(str::to_string),
             kind: api_type
                 .as_deref()
-                .map(kind_for_api_type)
-                .unwrap_or("anthropic")
-                .to_string(),
+                .map_or_else(|| "anthropic".into(), kind_for_api_type),
             options: ZCodeProviderOptions {
                 base_url,
                 api_key,
@@ -1626,6 +1635,32 @@ mod tests {
             Some("https://api.example.com/v1")
         );
         assert_eq!(restored.options.api_key.as_deref(), Some("sk-x"));
+    }
+
+    #[test]
+    fn api_types_from_zcode_survive_a_round_trip() {
+        for api_type in [
+            "anthropic-messages",
+            "openai-chat-completions",
+            "openai-responses",
+            "google-generative-ai",
+            "google-interactions",
+            "some-future-protocol",
+        ] {
+            let rule = json!({
+                "providerId": "relay",
+                "config": {
+                    "access": {"type": "api-key", "apiKey": "k"},
+                    "api": {"type": api_type, "baseUrl": "https://relay.example.com/v1"},
+                    "modelOrder": ["m"]
+                }
+            });
+            let (id, config) = provider_rule_to_config(&rule, None).unwrap();
+            let written = provider_config_to_rule(&id, &config);
+            assert_eq!(written["config"]["api"]["type"], api_type);
+        }
+        // 卡片里来历不明的 kind 仍按 Anthropic 写，不能当成 api 类型交给 ZCode
+        assert_eq!(api_type_for_kind("custom"), "anthropic-messages");
     }
 
     #[test]

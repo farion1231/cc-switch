@@ -146,7 +146,7 @@ function dshOutputLimit({ contextWindow, maxTokens }: PiPresetModel) {
 
 const dshSourcePresets = [...piProviderPresets, ...dshOnlyPiPresets];
 
-/** DSH's pi-ai adapter accepts these three wire protocols and native compatibility options. */
+/** Presets cover these three wire protocols; DSH also takes `google-generative-ai`, untested with a real key. */
 export const dshProviderPresets: McodeProviderPreset[] =
   dshSourcePresets.flatMap((preset) => {
     const config = preset.settingsConfig;

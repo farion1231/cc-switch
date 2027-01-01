@@ -80,14 +80,24 @@ const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: "OpenAI Chat Completions",
   "openai-responses": "OpenAI Responses",
   anthropic: "Anthropic Messages",
+  gemini: "Google Gemini",
 };
 const AUTH_TYPE_LABELS: Record<AuthType, string> = {
   bearer: "Bearer Token",
   "api-key": "API Key (x-api-key)",
+  "google-api-key": "API Key (x-goog-api-key)",
 };
-// 拉模型列表时按协议选认证头：Anthropic 用 x-api-key。
+// 换协议时带上它惯用的认证头，用户还能再改。
+const DEFAULT_AUTH_TYPES: Record<Protocol, AuthType> = {
+  openai: "bearer",
+  "openai-responses": "bearer",
+  anthropic: "api-key",
+  gemini: "google-api-key",
+};
+// 拉模型列表时按协议选认证头：Anthropic 用 x-api-key，Gemini 用 x-goog-api-key。
 const MODEL_FETCH_API_FORMATS: Partial<Record<Protocol, string>> = {
   anthropic: "anthropic-messages",
+  gemini: "google-generative-ai",
 };
 // 供应商 ID 是 settings.json 里 providers 的键：Qoder 认字母、数字、点、下划线和连字符；
 // 官方账号卡的 ID 前缀留给 CC Switch 用
@@ -294,6 +304,12 @@ export function QoderProviderForm({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const modelFetchGeneration = useRef(0);
   const protocol = config.protocol ?? "openai";
+  // 旧版 Qoder 不认 Gemini，只给已经在用它的供应商列出来。
+  const usesGemini =
+    protocol === "gemini" || initialData?.settingsConfig?.protocol === "gemini";
+  const protocols = (Object.keys(PROTOCOL_LABELS) as Protocol[]).filter(
+    (value) => value !== "gemini" || usesGemini,
+  );
   const { baseUrl, apiKey } = config;
   useEffect(() => {
     setFetchedModels((prev) => (prev.length === 0 ? prev : []));
@@ -526,7 +542,7 @@ export function QoderProviderForm({
                     onValueChange={(value) =>
                       updateProvider({
                         protocol: value as Protocol,
-                        authType: value === "anthropic" ? "api-key" : "bearer",
+                        authType: DEFAULT_AUTH_TYPES[value as Protocol],
                       })
                     }
                   >
@@ -534,13 +550,11 @@ export function QoderProviderForm({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(Object.keys(PROTOCOL_LABELS) as Protocol[]).map(
-                        (value) => (
-                          <SelectItem key={value} value={value}>
-                            {PROTOCOL_LABELS[value]}
-                          </SelectItem>
-                        ),
-                      )}
+                      {protocols.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {PROTOCOL_LABELS[value]}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>

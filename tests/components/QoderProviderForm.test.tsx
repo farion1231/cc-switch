@@ -512,4 +512,26 @@ describe("QoderProviderForm", () => {
       });
     },
   );
+
+  it("edits a Gemini provider but does not offer the protocol elsewhere", async () => {
+    const user = userEvent.setup();
+    const gemini: QoderProvider = {
+      ...nativeProvider,
+      protocol: "gemini",
+      authType: "google-api-key",
+    };
+    const { onSubmit } = setup({
+      providerId: "native",
+      initialData: { name: "Native", settingsConfig: gemini },
+    });
+    expect(document.getElementById("qoder-protocol")).toHaveTextContent(
+      "Google Gemini",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toMatchObject({
+      protocol: "gemini",
+      authType: "google-api-key",
+    });
+  });
 });

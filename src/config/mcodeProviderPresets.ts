@@ -7,7 +7,9 @@ import {
 import { piModel } from "./piModelCatalog";
 import type { PiThinkingLevel } from "./piThinkingProfiles";
 
-export const MCODE_API_FORMATS = [
+// The protocols presets are generated for. MCode also takes `google-generative-ai`,
+// which the form offers, but no Google preset has been tested against a real key.
+const MCODE_API_FORMATS = [
   "anthropic-messages",
   "openai-completions",
   "openai-responses",

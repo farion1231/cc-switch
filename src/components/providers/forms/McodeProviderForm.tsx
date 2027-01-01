@@ -57,6 +57,7 @@ const API_FORMATS = [
   { value: "anthropic-messages", label: "Anthropic Messages" },
   { value: "openai-completions", label: "OpenAI Chat Completions" },
   { value: "openai-responses", label: "OpenAI Responses" },
+  { value: "google-generative-ai", label: "Google Generative AI" },
 ];
 const configSchema = z
   .object({

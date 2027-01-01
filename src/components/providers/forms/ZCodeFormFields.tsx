@@ -36,7 +36,7 @@ import {
   TokenLimitInput,
 } from "./shared";
 import EndpointSpeedTest from "./EndpointSpeedTest";
-import { zcodeProviderKinds } from "@/config/zcodeProviderPresets";
+import { zcodeKindOptions } from "@/config/zcodeProviderPresets";
 import { cn } from "@/lib/utils";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { fillZCodeModel, metadataFilledAnything } from "./modelMetadataFill";
@@ -115,6 +115,7 @@ export function ZCodeFormFields({
   proxyUrl,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
+  const [initialKind] = useState(kind);
 
   // Track which models have expanded details panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -147,9 +148,14 @@ export function ZCodeFormFields({
     const generation = ++modelFetchGeneration.current;
     setFetchedModels([]);
     setIsFetchingModels(true);
-    // Anthropic 协议的模型列表要用 x-api-key 认证，其余按默认的 Bearer
+    // Anthropic 和 Google 协议的模型列表各用自己的认证头，其余按默认的 Bearer
     fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
-      apiFormat: kind === "anthropic" ? "anthropic-messages" : undefined,
+      apiFormat:
+        kind === "anthropic"
+          ? "anthropic-messages"
+          : kind.startsWith("google-")
+            ? "google-generative-ai"
+            : undefined,
       proxyUrl: proxyUrl?.trim() || undefined,
     })
       .then((result) => {
@@ -327,7 +333,7 @@ export function ZCodeFormFields({
             />
           </SelectTrigger>
           <SelectContent>
-            {zcodeProviderKinds.map((k) => (
+            {zcodeKindOptions(initialKind, kind).map((k) => (
               <SelectItem key={k.value} value={k.value}>
                 {k.label}
               </SelectItem>

@@ -192,7 +192,12 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
         config
             .get("api")
             .map_or(Some("anthropic-messages"), Value::as_str),
-        Some("anthropic-messages" | "openai-completions" | "openai-responses")
+        Some(
+            "anthropic-messages"
+                | "openai-completions"
+                | "openai-responses"
+                | "google-generative-ai"
+        )
     ) {
         return Err(AppError::InvalidInput(
             "Select a supported MCode API format".into(),
