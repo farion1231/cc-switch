@@ -121,6 +121,7 @@ exports[`ProviderForm 预设新增行金标 > claude > Nvidia 1`] = `
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "moonshotai/kimi-k2.6",
         "ANTHROPIC_MODEL": "moonshotai/kimi-k2.6",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
       },
     },
     "websiteUrl": "https://build.nvidia.com",

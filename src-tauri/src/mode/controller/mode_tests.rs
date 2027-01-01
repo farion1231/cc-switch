@@ -3723,7 +3723,7 @@ async fn stack_role_bindings_follow_selected_members_and_fall_back_safely() {
         .await
         .expect("save role bindings");
     let env = settings()["env"].clone();
-    // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+    // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按非 1M 模型的窗口算。
     assert_eq!(
         env["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
         "ccs-claude-zhipu--glm-5.2[1m]"
@@ -4084,7 +4084,8 @@ async fn stack_models_join_the_claude_contract_and_leave_with_it() {
         ])
     );
     let env = settings()["env"].clone();
-    assert!(env.get(CLAUDE_MAX_CONTEXT_ENV).is_none(), "{env}");
+    // 剩下的非 1M 模型没写窗口：按 200K 写出来，不留给 Claude Code 默认。
+    assert_eq!(env[CLAUDE_MAX_CONTEXT_ENV], "200000");
 
     // 只剩默认那家：客户端文件和契约回到刚进入时的样子，登记簿保留。
     set_member(&state, "zhipu", false).await;
@@ -4408,8 +4409,16 @@ async fn the_default_cannot_be_removed_and_a_new_default_joins_the_list() {
         picker(),
         Some(vec!["ccs-claude-zhipu--glm-5.2[1m]".to_string()])
     );
-    let env = settings()["env"].clone();
-    assert_eq!(env, with_a["env"], "a is not the default any more");
+    // a 是名单里唯一的非 1M 模型：移走后窗口也不用写了，其余不变。
+    let mut expected = with_a["env"].clone();
+    assert_eq!(
+        expected
+            .as_object_mut()
+            .unwrap()
+            .shift_remove(CLAUDE_MAX_CONTEXT_ENV),
+        Some(json!("200000"))
+    );
+    assert_eq!(settings()["env"], expected, "a is not the default any more");
 }
 
 #[tokio::test]
@@ -5194,7 +5203,7 @@ async fn editing_or_deleting_an_stacked_provider_rewrites_the_contract() {
         Some(vec!["ccs-claude-a--claude-sonnet-4-6".to_string()]),
         "a still publishes"
     );
-    assert!(env.get(CLAUDE_MAX_CONTEXT_ENV).is_none(), "{env}");
+    assert_eq!(env[CLAUDE_MAX_CONTEXT_ENV], "200000");
     assert!(state
         .db
         .get_provider_by_id("kimi", &AppType::Claude)

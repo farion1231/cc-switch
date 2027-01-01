@@ -679,7 +679,7 @@ pub(crate) fn client_model_for_subagent(upstream: &str) -> String {
 }
 
 /// Stack 模式按档写 Stack id。包括 Haiku 在内的 1M 模型都带 `[1m]`：Stack id 不是 `claude-`
-/// 开头，不带标记 Claude Code 会按 200K 算。子代理跟随主模型，不写单独的模型。
+/// 开头，不带标记会受 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 限制。子代理跟随主模型，不写单独的模型。
 fn stack_model_fields(
     route_env: &Map<String, Value>,
     route_name: &str,
@@ -1046,7 +1046,7 @@ mod tests {
             Some(&roles),
         );
         let env = |key: &str| stacked.env.get(key).and_then(Value::as_str);
-        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按非 1M 模型的窗口算。
         for role in ["HAIKU", "SONNET", "OPUS", "FABLE"] {
             assert_eq!(
                 env(&format!("ANTHROPIC_DEFAULT_{role}_MODEL")),

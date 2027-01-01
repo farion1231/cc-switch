@@ -127,9 +127,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
         // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，thinking 强制开启）
-        // [1m] 标记必带：Claude Code 对非 claude- 前缀 id 默认按 200K 窗口
-        // 自动压缩，只有 id 带 [1m]（或钉 CLAUDE_CODE_MAX_CONTEXT_TOKENS）
-        // 才按 1M 处理，见上游 31038e68
+        // [1m] 标记必带：旧版 Claude Code 对不认识的 id 默认按 200K 算（新版
+        // 按 1M，2.1.353 实测），只有带 [1m]（或钉
+        // CLAUDE_CODE_MAX_CONTEXT_TOKENS）才在各版本都是 1M，见上游 31038e68
         ANTHROPIC_MODEL: "kimi-k3.1-pro[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro[1m]",
@@ -154,9 +154,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
         // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，thinking 强制开启）
-        // [1m] 标记必带：Claude Code 对非 claude- 前缀 id 默认按 200K 窗口
-        // 自动压缩，只有 id 带 [1m]（或钉 CLAUDE_CODE_MAX_CONTEXT_TOKENS）
-        // 才按 1M 处理，见上游 31038e68
+        // [1m] 标记必带：旧版 Claude Code 对不认识的 id 默认按 200K 算（新版
+        // 按 1M，2.1.353 实测），只有带 [1m]（或钉
+        // CLAUDE_CODE_MAX_CONTEXT_TOKENS）才在各版本都是 1M，见上游 31038e68
         ANTHROPIC_MODEL: "kimi-k3.1-pro[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro[1m]",
@@ -839,6 +839,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "ark-code-latest",
+        // ark-code-latest 是别名，后端由用户在控制台选，窗口 128K～256K 不等，
+        // 取 200K（2026-12 之前 Claude Code 对它的默认值）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
     },
     category: "cn_official",
@@ -863,6 +866,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "ark-code-latest",
+        // ark-code-latest 是别名，后端由用户在控制台选，窗口 128K～256K 不等，
+        // 取 200K（2026-12 之前 Claude Code 对它的默认值）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
     },
     category: "cn_official",
@@ -886,6 +892,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "ark-code-latest",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "ark-code-latest",
+        // ark-code-latest 是别名，后端由用户在控制台选，窗口 128K～256K 不等，
+        // 取 200K（2026-12 之前 Claude Code 对它的默认值）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
     },
     category: "cn_official",
@@ -1458,6 +1467,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "tc-code-latest",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "tc-code-latest",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "tc-code-latest",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1491,6 +1501,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "auto",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "auto",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "auto",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1518,6 +1529,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "auto",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "auto",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "auto",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1550,6 +1562,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "auto",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "auto",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "auto",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1579,6 +1592,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "auto",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "auto",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "auto",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1610,6 +1624,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "auto",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "auto",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "auto",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "196608",
       },
     },
     category: "cn_official",
@@ -1682,6 +1697,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qianfan-code-latest",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qianfan-code-latest",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qianfan-code-latest",
+        // 官方 OpenClaw 接入页给 qianfan-code-latest 写的 contextWindow
+        // （cloud.baidu.com/doc/qianfan/s/Rmn2ms2nm，2026-12-31 核对）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "98304",
       },
     },
     category: "cn_official",
@@ -1724,8 +1742,7 @@ export const providerPresets: ProviderPreset[] = [
     // 文档示例用 x-api-key，网关同样认 Bearer（假 Key 实测两种头都报 apikey
     // not found，不带 Key 才报 Unauthorized）。各档只用 spark-x2.6：用户实测
     // 过的就是它，spark-x2.6-4b 的工具调用没验证过。Anthropic 接口输入加输出
-    // 上限 256K（模型表写的 1M 不适用），非 claude-* id 的默认 200K 窗口在
-    // 上限内，不带 [1m] 也不钉窗口
+    // 上限 256K（模型表写的 1M 不适用），窗口钉成 200K 给输出留余量
     name: "Astron MaaS",
     family: "astron",
     planKey: "payg",
@@ -1738,6 +1755,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "spark-x2.6",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "spark-x2.6",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "spark-x2.6",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
       },
     },
     category: "cn_official",
@@ -1748,7 +1766,7 @@ export const providerPresets: ProviderPreset[] = [
     // 讯飞官方 Claude Code 配置：www.xfyun.cn/doc/spark/CodingPlan.html。
     // 请求一律用别名 astron-code-latest，底层模型（Spark X2 等）在控制台套餐
     // 页切换；/anthropic 之外的 /v1、/v2 是 Responses / Chat，不能混用。
-    // 非 claude-* 模型 id 按 200K 默认窗口处理，钉成与 Codex 预设相同的官方
+    // 不写窗口会按 1M 算，钉成与 Codex 预设相同的官方
     // 保守值 92160（官方建议 <96k）
     name: "Astron Coding Plan",
     family: "astron",
@@ -1788,8 +1806,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus[1m]",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max[1m]",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理：各档带
-        // [1m]（表单预勾，优先于下面的值）；这里保留官方钉的值兜底取消
+        // 各档带 [1m]（表单预勾，优先于下面的值）；这里保留官方钉的值兜底取消
         // 勾选或换成未勾模型的档位：qwen3.8 系 context_window = 983616
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
@@ -2002,6 +2019,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "kat-coder-pro-v2.5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "kat-coder-pro-v2.5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "kat-coder-pro-v2.5",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "256000",
       },
     },
     category: "cn_official",
@@ -2022,6 +2040,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "kat-coder-pro-v2.5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "kat-coder-pro-v2.5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "kat-coder-pro-v2.5",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "256000",
       },
     },
     category: "cn_official",
@@ -2188,6 +2207,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "Ling-2.6-1T",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "Ling-2.6-1T",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "Ling-2.6-1T",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
       },
     },
     category: "cn_official",
@@ -2378,7 +2398,8 @@ export const providerPresets: ProviderPreset[] = [
     // 换成自己已下载的模型，或用「获取模型」从 /v1/models 拉取（id 带 :latest
     // 等 tag）。实际窗口受服务端限制：显存低于 24 GiB 时默认只有 4k，官方要求
     // 编程工具至少 64k（OLLAMA_CONTEXT_LENGTH=64000 ollama serve，
-    // docs.ollama.com/context-length）。兼容层不支持 cache_control、
+    // docs.ollama.com/context-length）；这里钉的是 qwen3.5 的原生值 262144，服务端
+    // 设得更小时把 CLAUDE_CODE_MAX_CONTEXT_TOKENS 一起调小。兼容层不支持 cache_control、
     // count_tokens 与 tool_choice（docs.ollama.com/api/anthropic-compatibility）
     settingsConfig: {
       env: {
@@ -2389,6 +2410,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.5",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
       },
     },
     category: "local",
@@ -2417,7 +2439,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "openai/gpt-oss-20b",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "openai/gpt-oss-20b",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "openai/gpt-oss-20b",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理，钉住
+        // 不写窗口 Claude Code 会按 1M 算，钉住
         // gpt-oss-20b 的原生值 131072。实际窗口受 LM Studio 加载模型时的
         // context length 限制（UI 设置或 lms load --context-length），官方要求
         // 至少约 25K；加载窗口更小时此值要一起调小
@@ -2443,10 +2465,10 @@ export const providerPresets: ProviderPreset[] = [
     // 模型由用户自己下载：默认取 ggml-org 官方 GGUF 的 Qwen3-Coder 30B A3B
     //（llama-server -hf 拉取后 /v1/models 的 id 即此值），换成自己已下载的模型，
     // 或用「获取模型」从 /v1/models 拉取；单模型启动时 model 字段被忽略，
-    // router 模式（启动不带 -m / -hf）须与 /v1/models 的 id 一致。模型 id 非
-    // claude-* 时 Claude Code 按 200K 默认窗口处理，而本地实际窗口受 -c / --fit /
-    // -np 限制（以 /v1/models 的 meta.n_ctx 为准），更小时自行加
-    // CLAUDE_CODE_MAX_CONTEXT_TOKENS 钉成实际值
+    // router 模式（启动不带 -m / -hf）须与 /v1/models 的 id 一致。窗口钉的是
+    // 该模型的原生值 262144，而本地实际窗口受 -c / --fit / -np 限制（以
+    // /v1/models 的 meta.n_ctx 为准），更小时把 CLAUDE_CODE_MAX_CONTEXT_TOKENS
+    // 一起调小
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "http://127.0.0.1:9931",
@@ -2458,6 +2480,7 @@ export const providerPresets: ProviderPreset[] = [
           "ggml-org/Qwen3-Coder-30B-A3B-Instruct-Q8_0-GGUF",
         ANTHROPIC_DEFAULT_OPUS_MODEL:
           "ggml-org/Qwen3-Coder-30B-A3B-Instruct-Q8_0-GGUF",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
       },
     },
     category: "local",
@@ -2482,9 +2505,9 @@ export const providerPresets: ProviderPreset[] = [
     // PDF document 块，cache_control 被忽略。模型由用户自己下载：默认取 vLLM
     // Codex 接入页的示例 Qwen/Qwen3.6-27B，模型 ID 须与 /v1/models 返回的一致
     //（没传 --served-model-name 时就是 HF 仓库名），换成自己的模型，或用
-    // 「获取模型」从 /v1/models 拉取。模型 id 非 claude-* 时 Claude Code 按 200K
-    // 默认窗口处理，而本地实际窗口受 --max-model-len 限制，更小时自行加
-    // CLAUDE_CODE_MAX_CONTEXT_TOKENS 钉成实际值
+    // 「获取模型」从 /v1/models 拉取。窗口钉的是该模型的原生值
+    // 262144，而本地实际窗口受 --max-model-len 限制，更小时把
+    // CLAUDE_CODE_MAX_CONTEXT_TOKENS 一起调小
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "http://localhost:8000",
@@ -2493,6 +2516,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "Qwen/Qwen3.6-27B",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "Qwen/Qwen3.6-27B",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "Qwen/Qwen3.6-27B",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
       },
     },
     category: "local",
@@ -2523,8 +2547,7 @@ export const providerPresets: ProviderPreset[] = [
         // 官方文档要求打开 MCP 工具搜索：Claude Code 2.1.304 起已默认开启，
         // 更早的版本在非第一方 host 下默认关闭
         ENABLE_TOOL_SEARCH: "true",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理：两款模型
-        // 窗口均为 1048576（dev.meta.ai/docs/models.md），各档带 [1m]（表单
+        // 两款模型窗口均为 1048576（dev.meta.ai/docs/models.md），各档带 [1m]（表单
         // 预勾）；这里兜底未勾 1M 的档位
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
       },
@@ -2555,6 +2578,8 @@ export const providerPresets: ProviderPreset[] = [
           "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
         ANTHROPIC_DEFAULT_OPUS_MODEL:
           "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
+        // 只管没带 [1m] 的 Ling-3.0-flash（128K）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "128000",
       },
     },
     category: "aggregator",
@@ -2695,8 +2720,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "openai/gpt-oss-20b",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "openai/gpt-oss-120b",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "openai/gpt-oss-120b",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理，必须显式
-        // 钉住官方值：gpt-oss 两款 context window = 131072
+        // 不写窗口 Claude Code 会按 1M 算，必须显式钉住
+        // 官方值：gpt-oss 两款 context window = 131072
         //（console.groq.com/docs/model/openai/gpt-oss-120b）
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "131072",
       },
@@ -2780,7 +2805,7 @@ export const providerPresets: ProviderPreset[] = [
     // :baseten：文档说写明上游即确定路由，不写按吞吐挑选并自动切换，上游一变
     // prompt cache 前缀就丢；代价是没有故障转移，Baseten 挂了请求直接失败。
     // Baseten 同时提供这几款且窗口均为 1048576（公开 /v1/models 同日快照）。
-    // 非 claude- 前缀 ID 默认按 200K 算：各档带 [1m]（表单预勾），另照官方
+    // 各档带 [1m]（表单预勾），另照官方
     // hf-claude 启动器写 CLAUDE_CODE_MAX_CONTEXT_TOKENS 兜底未勾 1M 的档位。/v1/models 公开可读（返回的 ID 不带上游
     // 后缀），默认探测即可，不写 modelsUrl
     settingsConfig: {
@@ -2891,8 +2916,8 @@ export const providerPresets: ProviderPreset[] = [
     // /v1/chat/completions（同 Nebius）。模型取官方模型表（docs.mistral.ai/
     // models.md，2026-11-06 核对）：Medium 3.5 已于 10-31 弃用（2027-04-30
     // 下线，官方替代 Large 4），主力改 Mistral Large 4（GA，窗口 1M，标
-    // [1m]）；haiku 档仍是 Mistral Small 4（GA，256k，不标 1M，按 Claude Code
-    // 默认窗口算）。Codestral 定位补全 / FIM，不做 Agent 主力。
+    // [1m]）；haiku 档仍是 Mistral Small 4（GA，不标 1M，窗口
+    // 钉成 256k）。Codestral 定位补全 / FIM，不做 Agent 主力。
     // ChatCompletionRequest 不收额外字段且没有 stream_options，转换层给流式请求
     // 加的 stream_options.include_usage 会不会被 422 拒，未经真 Key 实测。
     // Large 4 不收 reasoning_effort=none（最低 low），不发档位时是否仍推理官方
@@ -2907,6 +2932,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "mistral-small-2603",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "mistral-large-4[1m]",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "mistral-large-4[1m]",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "256000",
       },
     },
     category: "cn_official",
@@ -3083,6 +3109,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "moonshotai/kimi-k2.6",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "moonshotai/kimi-k2.6",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "moonshotai/kimi-k2.6",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
       },
     },
     category: "aggregator",
