@@ -6362,6 +6362,32 @@ mod bookkeeping {
     }
 
     #[tokio::test]
+    async fn signature_rectifier_retry_uses_normal_failover_policy() {
+        for (status, should_retry) in [(429, true), (502, true), (400, false)] {
+            let up1 = upstream(vec![
+                error(400, SIGNATURE_ERROR),
+                error(status, "retry failed"),
+            ])
+            .await;
+            let up2 = upstream(vec![ok()]).await;
+            let fwd = forwarder(2, "p1");
+            let result = send(
+                &fwd,
+                vec![provider("p1", &up1), provider("p2", &up2)],
+                body_with_thinking_signature(),
+            )
+            .await;
+            assert_eq!(up1.requests.lock().await.len(), 2);
+            assert_eq!(
+                up2.requests.lock().await.len(),
+                usize::from(should_retry),
+                "{status}"
+            );
+            assert_eq!(result.is_ok(), should_retry, "{status}");
+        }
+    }
+
+    #[tokio::test]
     async fn signature_rectifier_retry_success() {
         let up = upstream(vec![error(400, SIGNATURE_ERROR), ok()]).await;
         let fwd = forwarder(1, "p1");

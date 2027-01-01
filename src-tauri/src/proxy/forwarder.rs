@@ -609,13 +609,10 @@ impl RequestForwarder {
     ) -> Option<ForwardError> {
         // Provider 错误：本家上游/网络确实出问题，下一家 provider 可能可用 → 继续故障转移。
         // 客户端错误：整流后请求仍违法，下一家也修不好 → 直接返回。
-        let is_provider_error = match &retry_err {
-            ProxyError::Timeout(_) | ProxyError::ForwardFailed(_) => true,
-            ProxyError::UpstreamError { status, .. } => *status >= 500,
-            _ => false,
-        };
-
-        if is_provider_error {
+        if matches!(
+            self.categorize_proxy_error(&retry_err, provider),
+            ErrorCategory::Retryable
+        ) {
             self.record_provider_failure(
                 provider,
                 app_type,
