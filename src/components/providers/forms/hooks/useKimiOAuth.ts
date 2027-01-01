@@ -7,7 +7,10 @@ import {
   type KimiRegion,
 } from "@/lib/api/kimiOAuth";
 import { deliverLoginLink } from "@/lib/authLoginLink";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateKimiProviderMutationError,
+} from "@/utils/errorUtils";
 import { toast } from "@/lib/toast";
 import { useQuotaPolicy } from "@/lib/query/quotaPolicy";
 
@@ -208,7 +211,10 @@ export function useKimiOAuth() {
       await invalidate();
     },
     // 登录流程的错误才进 error（授权中心按「登录没有完成」显示），账号操作的失败弹 toast
-    onError: (e) => toast.error(extractErrorMessage(e)),
+    onError: (e) => {
+      const detail = extractErrorMessage(e);
+      toast.error(translateKimiProviderMutationError(detail, t) || detail);
+    },
   });
 
   const useAccount = useMutation({

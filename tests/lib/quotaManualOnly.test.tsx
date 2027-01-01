@@ -120,6 +120,7 @@ describe("manual-only official quota (#8990)", () => {
     mocks.kimiStatus.mockReset().mockResolvedValue({
       accounts: [],
       currentAccountId: null,
+      currentRemovable: false,
       primaryHidden: false,
     });
     mocks.kimiQuota.mockReset().mockResolvedValue(quota);

@@ -52,11 +52,13 @@ const account = {
 const signedOut: KimiOAuthStatus = {
   accounts: [],
   currentAccountId: null,
+  currentRemovable: false,
   primaryHidden: false,
 };
 const signedIn: KimiOAuthStatus = {
   accounts: [account],
   currentAccountId: account.id,
+  currentRemovable: false,
   primaryHidden: false,
 };
 const device = {
@@ -131,6 +133,7 @@ describe("Kimi official account login", () => {
     await setup({
       accounts: [account, second],
       currentAccountId: account.id,
+      currentRemovable: false,
       primaryHidden: false,
     });
     expect(screen.getByText("Kimi 在用")).toBeInTheDocument();
@@ -314,6 +317,7 @@ describe("Kimi official account login", () => {
     await setup({
       accounts: [account, second],
       currentAccountId: account.id,
+      currentRemovable: false,
       primaryHidden: false,
     });
     await openMenu(account.name);
@@ -348,6 +352,22 @@ describe("Kimi official account login", () => {
     expect(kimiOAuthApi.remove).toHaveBeenCalledWith(second.id);
   });
 
+  it("deletes the account in use when Kimi has nothing else to switch to", async () => {
+    await setup({ ...signedIn, currentRemovable: true });
+    await openMenu(account.name);
+    expect(
+      screen.queryByText("kimi.oauth.removeCurrentHint"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(menuItem("kimi.oauth.removeAccount"));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "kimi.oauth.removeAccount",
+      }),
+    );
+    await flush();
+    expect(kimiOAuthApi.remove).toHaveBeenCalledWith(account.id);
+  });
+
   it("only hides Kimi's own login from the list, even while it is in use", async () => {
     const primary = {
       ...account,
@@ -359,6 +379,7 @@ describe("Kimi official account login", () => {
     await setup({
       accounts: [primary],
       currentAccountId: primary.id,
+      currentRemovable: false,
       primaryHidden: false,
     });
     // 行名用昵称，第二行注明这是 Kimi Code 自己的登录
@@ -381,7 +402,12 @@ describe("Kimi official account login", () => {
   });
 
   it("says Kimi's own login was only hidden when the list is empty", async () => {
-    await setup({ accounts: [], currentAccountId: null, primaryHidden: true });
+    await setup({
+      accounts: [],
+      currentAccountId: null,
+      currentRemovable: false,
+      primaryHidden: true,
+    });
     expect(screen.getByText("kimi.oauth.primaryHidden")).toBeInTheDocument();
     expect(screen.queryByText("kimi.oauth.empty")).not.toBeInTheDocument();
   });
@@ -396,6 +422,7 @@ describe("Kimi official account login", () => {
     await setup({
       accounts: [account, second],
       currentAccountId: account.id,
+      currentRemovable: false,
       primaryHidden: false,
     });
     expect(screen.getByText("需要重新登录")).toBeInTheDocument();

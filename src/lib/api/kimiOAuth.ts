@@ -20,6 +20,8 @@ export interface KimiOAuthAccount {
 export interface KimiOAuthStatus {
   accounts: KimiOAuthAccount[];
   currentAccountId: string | null;
+  /** Kimi 里没有别的账号或供应商可切换，正在用的号可以直接删除 */
+  currentRemovable: boolean;
   /** Kimi 自己的登录还在，只是被移出了列表 */
   primaryHidden: boolean;
 }

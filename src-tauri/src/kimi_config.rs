@@ -311,6 +311,7 @@ fn write(path: &Path, before: &Value, after: &Value) -> Result<(), AppError> {
         let mut document = original
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| AppError::Config("Invalid Kimi Code TOML configuration".into()))?;
+        let mut comments = None;
         let serialized = toml::to_string(after).map_err(|e| AppError::Config(e.to_string()))?;
         let next = serialized
             .parse::<toml_edit::DocumentMut>()
@@ -339,9 +340,21 @@ fn write(path: &Path, before: &Value, after: &Value) -> Result<(), AppError> {
             }
         }
         if before.get("default_model") != after.get("default_model") {
-            document["default_model"] = next["default_model"].clone();
+            match next.get("default_model") {
+                Some(selected) => document["default_model"] = selected.clone(),
+                None => {
+                    // Comments above the key hang on it; the file's header may
+                    // be one of them, so they move to the top instead.
+                    comments = document
+                        .key("default_model")
+                        .and_then(|key| key.leaf_decor().prefix()?.as_str())
+                        .filter(|prefix| prefix.contains('#'))
+                        .map(str::to_owned);
+                    document.remove("default_model");
+                }
+            }
         }
-        document.to_string()
+        comments.unwrap_or_default() + &document.to_string()
     };
     atomic_write_private(path, text.as_bytes())
 }
@@ -716,25 +729,34 @@ pub(crate) fn use_oauth_account(home: &Path, id: &str) -> Result<(), AppError> {
 }
 
 /// Delete an official account's provider node and model aliases. The current
-/// account cannot be removed. `commit` runs after the config is written (it
+/// account cannot be removed while `can_switch_away` (given the configuration)
+/// finds something else to use; with nothing left, `default_model` is cleared,
+/// as Kimi does when it logs out. `commit` runs after the config is written (it
 /// deletes the credential and the saved profile); on failure the config is
 /// restored byte for byte.
 pub(crate) fn remove_oauth_account<T>(
     home: &Path,
     id: &str,
+    can_switch_away: impl FnOnce(&Value) -> bool,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = home.join("config.toml");
     let before = read(&path)?;
+    let mut remaining = before.clone();
     if current_provider_in(&before) == Some(id) {
-        return Err(AppError::localized(
-            "kimi.account.remove_current",
-            "这个账号正在使用，请先切换到其他账号再删除",
-            "This account is in use; switch to another account before removing it",
-        ));
+        if can_switch_away(&before) {
+            return Err(AppError::localized(
+                "kimi.account.remove_current",
+                "这个账号正在使用，请先切换到其他账号或供应商再删除",
+                "This account is in use; switch to another account or provider before removing it",
+            ));
+        }
+        if let Some(document) = remaining.as_object_mut() {
+            document.remove("default_model");
+        }
     }
-    let mut after = apply_provider_unchecked(&before, id, None, false)?;
+    let mut after = apply_provider_unchecked(&remaining, id, None, false)?;
     repoint_services(&before, &mut after, id);
     crate::mcode_config::write_and_commit(&path, || write(&path, &before, &after), commit)
 }

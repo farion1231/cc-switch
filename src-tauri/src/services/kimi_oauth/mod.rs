@@ -77,6 +77,9 @@ impl Endpoints {
 pub struct KimiOAuthStatus {
     pub accounts: Vec<KimiOAuthAccount>,
     pub current_account_id: Option<String>,
+    /// Nothing else in Kimi can be switched to, so the account in use may be
+    /// removed directly.
+    pub current_removable: bool,
     /// Kimi's own login is still there but was removed from the list, so an
     /// empty list does not mean Kimi is signed out.
     pub primary_hidden: bool,
@@ -249,12 +252,15 @@ fn new_account(
     let native_oauth = endpoints.oauth_ref();
     let existing_oauth = provider.get("oauth").unwrap_or(&native_oauth);
     // Kimi's native tools resolve their own default credential slot. Keep the
-    // first login compatible without replacing an existing default account.
+    // first login compatible without replacing an existing default account. A
+    // login the server revoked leaves an empty credential behind: nobody is
+    // signed in there, so the new login takes the slot and signs Kimi in again.
     let occupied = !provider.is_null()
         && (existing_oauth["storage"].as_str() == Some("keyring")
-            || credential_path(home, existing_oauth)?
-                .try_exists()
-                .map_err(|e| format!("Cannot check Kimi Code credentials: {e}"))?);
+            || !matches!(
+                account::read_credential(&credential_path(home, existing_oauth)?),
+                Ok(account::Credential::Missing | account::Credential::Revoked)
+            ));
     if occupied {
         let slot = format!("kimi-code-ccs-{suffix}");
         let oauth = json!({"storage": "file", "key": format!("oauth/{slot}"), "oauth_host": endpoints.oauth_host});
@@ -404,6 +410,32 @@ fn network_error(context: &str, endpoint: &str, error: reqwest::Error) -> String
     )
 }
 
+/// Whether Kimi has another provider with models that CC Switch could make the
+/// default instead of `id`. Official accounts count only while signed in here.
+fn can_switch_away(home: &Path, config: &Value, id: &str) -> bool {
+    config["providers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(other, provider)| {
+            other != id
+                && config["models"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .any(|(_, model)| model["provider"].as_str() == Some(other))
+                && (!kimi_config::is_official_provider(&json!({"provider": provider}))
+                    || account_status(
+                        home,
+                        other,
+                        account_region(provider),
+                        &provider["oauth"],
+                        None,
+                    )
+                    .is_ok_and(|account| account.authenticated))
+        })
+}
+
 fn accounts_status(home: &Path, store: &Path) -> Result<KimiOAuthStatus, String> {
     let config = read_config(home)?;
     let store = account::Store::load(store);
@@ -445,6 +477,9 @@ fn accounts_status(home: &Path, store: &Path) -> Result<KimiOAuthStatus, String>
         .and_then(|key| config["models"][key]["provider"].as_str())
         .filter(|id| accounts.iter().any(|account| account.id == *id))
         .map(str::to_owned);
+    let current_removable = current_account_id
+        .as_deref()
+        .is_some_and(|id| !can_switch_away(home, &config, id));
     let primary_hidden = store.is_dismissed(PROVIDER_ID)
         && config["providers"]
             .get(PROVIDER_ID)
@@ -454,6 +489,7 @@ fn accounts_status(home: &Path, store: &Path) -> Result<KimiOAuthStatus, String>
     Ok(KimiOAuthStatus {
         accounts,
         current_account_id,
+        current_removable,
         primary_hidden,
     })
 }
@@ -1042,17 +1078,22 @@ async fn remove_at(
     } else {
         None
     };
-    kimi_config::remove_oauth_account(home, account_id, || {
-        delete_profile()?;
-        if owned {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(crate::error::AppError::io(&path, e)),
+    kimi_config::remove_oauth_account(
+        home,
+        account_id,
+        |config| can_switch_away(home, config, account_id),
+        || {
+            delete_profile()?;
+            if owned {
+                match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(crate::error::AppError::io(&path, e)),
+                }
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
     .map_err(|e| e.to_string())?;
     account::update_store(store, |store| {
         store.accounts.remove(account_id);
@@ -1393,6 +1434,18 @@ mod tests {
             "kimi-code-ccs-global"
         );
 
+        // Kimi empties the credential when the server revokes the login: nobody
+        // is signed in there, so a new login takes the slot back.
+        fs::write(
+            &path,
+            r#"{"access_token":"","refresh_token":"","expires_at":0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            new_account(dir.path(), &endpoints, "revoked", None).unwrap(),
+            (PROVIDER_ID.into(), native_oauth.clone())
+        );
+
         fs::remove_file(&path).unwrap();
         assert_eq!(
             new_account(dir.path(), &endpoints, "missing-token", None).unwrap(),
@@ -1620,6 +1673,81 @@ mod tests {
         assert!(remove_at(dir.path(), &store, "missing", || Ok(()))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn the_account_in_use_can_be_removed_once_nothing_else_is_usable() {
+        let server = server(0).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("accounts.json");
+        let manager = KimiOAuthManager::with_store(store.clone());
+        login_as(&manager, &server, dir.path(), 1).await;
+        login_as(&manager, &server, dir.path(), 2).await;
+        let second = format!("{} Nick2", subscription_label());
+        kimi_config::use_oauth_account(dir.path(), &second).unwrap();
+        let config_path = dir.path().join("config.toml");
+        let text = format!(
+            "# keep me\n{}",
+            fs::read_to_string(&config_path).unwrap().trim_start()
+        );
+        fs::write(&config_path, &text).unwrap();
+        let removable = || {
+            accounts_status(dir.path(), &store)
+                .unwrap()
+                .current_removable
+        };
+        assert!(!removable());
+
+        // Kimi's own login was revoked, so it cannot be switched to...
+        let config = read_config(dir.path()).unwrap();
+        let native =
+            credential_path(dir.path(), &config["providers"][PROVIDER_ID]["oauth"]).unwrap();
+        fs::write(
+            &native,
+            r#"{"access_token":"","refresh_token":"","expires_at":0}"#,
+        )
+        .unwrap();
+        assert!(removable());
+        // ...but a third-party provider still can.
+        fs::write(
+            &config_path,
+            format!(
+                "{text}\n[providers.relay]\ntype = \"kimi\"\nbase_url = \"https://relay.test/v1\"\napi_key = \"k\"\n\n[models.\"relay/m\"]\nprovider = \"relay\"\nmodel = \"m\"\nmax_context_size = 1000\n"
+            ),
+        )
+        .unwrap();
+        assert!(!removable());
+        assert!(
+            remove_at(dir.path(), &store, &second, || panic!("profile must stay"))
+                .await
+                .is_err()
+        );
+
+        // A failed cleanup puts the configuration back byte for byte.
+        fs::write(&config_path, &text).unwrap();
+        let failed = remove_at(dir.path(), &store, &second, || {
+            Err(crate::error::AppError::Message("database".into()))
+        })
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), text);
+
+        remove_at(dir.path(), &store, &second, || Ok(()))
+            .await
+            .unwrap();
+        let after = read_config(dir.path()).unwrap();
+        assert!(after.get("default_model").is_none());
+        assert!(after["providers"].get(&second).is_none());
+        assert!(after["providers"].get(PROVIDER_ID).is_some());
+        assert!(fs::read_to_string(&config_path)
+            .unwrap()
+            .contains("# keep me"));
+        assert!(native.exists());
+        assert!(
+            !accounts_status(dir.path(), &store)
+                .unwrap()
+                .current_removable
+        );
     }
 
     #[tokio::test]

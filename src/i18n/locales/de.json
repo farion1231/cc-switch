@@ -5694,7 +5694,7 @@
       "removeConfirm": "{{name}} entfernen? Der zugehörige Anbieter und die Modelle werden aus Kimi Code entfernt, ebenso die lokalen Zugangsdaten und die Karte. Andere Konten sind nicht betroffen.",
       "dismissConfirm": "{{name}} aus der Liste ausblenden? Dies ist die eigene Anmeldung von Kimi Code; CC Switch meldet sie nicht ab und behält Zugangsdaten und Modelle. Zum Abmelden führen Sie /logout in Kimi Code aus. Bei erneuter Anmeldung erscheint sie wieder in der Liste.",
       "primaryHidden": "Die eigene Anmeldung von Kimi Code wurde aus der Liste entfernt; melden Sie sich beim selben Konto an, um sie zurückzuholen",
-      "removeCurrentHint": "Dieses Konto ist in Verwendung. Wechseln Sie zu einem anderen Konto, bevor Sie es entfernen.",
+      "removeCurrentHint": "Dieses Konto ist in Verwendung. Wechseln Sie zu einem anderen Konto oder Anbieter, bevor Sie es entfernen.",
       "managedHint": "Entfernen Sie zuerst dieses offizielle Konto oder löschen Sie es (samt Anmeldung) in der Kontoverwaltung.",
       "connectionManaged": "Das Konto wird in der Kontoverwaltung verwaltet; bearbeiten Sie hier nur die Modelle.",
       "primaryShort": "Eigene Anmeldung von Kimi Code",

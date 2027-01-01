@@ -36,6 +36,7 @@ export function KimiAccountLogin({ helpSide }: KimiAccountLoginProps) {
   );
   const accounts = auth.status.data?.accounts ?? [];
   const currentId = auth.status.data?.currentAccountId ?? null;
+  const currentRemovable = auth.status.data?.currentRemovable ?? false;
 
   useEffect(() => {
     if (auth.remove.isSuccess) setConfirmRemove(null);
@@ -74,9 +75,10 @@ export function KimiAccountLogin({ helpSide }: KimiAccountLoginProps) {
       removeLabel: account.primary
         ? t("kimi.oauth.dismissAccount")
         : t("kimi.oauth.removeAccount"),
-      // 正在用的分开账号要先切走才能删（后端也会拒）；Kimi 自己的登录随时可移出列表
+      // 正在用的分开账号要先切走才能删（后端也会拒），没有别的可切换时可以直接删；
+      // Kimi 自己的登录随时可移出列表
       removeDisabledReason:
-        current && !account.primary
+        current && !account.primary && !currentRemovable
           ? t("kimi.oauth.removeCurrentHint")
           : undefined,
     };

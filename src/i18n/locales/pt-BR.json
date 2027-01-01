@@ -5694,7 +5694,7 @@
       "removeConfirm": "Remover {{name}}? Seu provedor e modelos são removidos do Kimi Code, junto com suas credenciais locais e cartão. Outras contas não são afetadas.",
       "dismissConfirm": "Ocultar {{name}} da lista? Este é o login próprio do Kimi Code; o CC Switch não fará logout e manterá suas credenciais e modelos. Para sair, execute /logout no Kimi Code. Fazer login novamente o traz de volta à lista.",
       "primaryHidden": "O login próprio do Kimi Code foi removido da lista; faça login na mesma conta para trazê-lo de volta",
-      "removeCurrentHint": "Esta conta está em uso. Alterne para outra conta antes de removê-la.",
+      "removeCurrentHint": "Esta conta está em uso. Alterne para outra conta ou provedor antes de removê-la.",
       "managedHint": "Remova esta conta oficial primeiro, ou exclua-a (com seu login) na Central de Contas.",
       "connectionManaged": "A conta é gerenciada na Central de Contas; edite apenas os modelos aqui.",
       "primaryShort": "Login próprio do Kimi Code",

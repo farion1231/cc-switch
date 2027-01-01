@@ -5694,7 +5694,7 @@
       "removeConfirm": "删除 {{name}}？会从 Kimi Code 里删掉这个账号的供应商和模型，并删除它的本机登录凭据和卡片。其他账号不受影响。",
       "dismissConfirm": "把 {{name}} 移出列表？这是 Kimi Code 自己的登录，CC Switch 不会替它退出登录，凭据和模型都会保留；如需退出，请在 Kimi Code 里运行 /logout。之后重新登录会让它回到列表。",
       "primaryHidden": "Kimi Code 自己的登录已移出列表，重新登录同一账号即可找回",
-      "removeCurrentHint": "这个账号正在使用，请先切换到其他账号再删除",
+      "removeCurrentHint": "这个账号正在使用，请先切换到其他账号或供应商再删除",
       "managedHint": "先移除这个官方账号，或到授权中心删除它（连登录一起删）。",
       "connectionManaged": "账号在授权中心管理，这里只编辑模型。",
       "primaryShort": "Kimi Code 自己的登录",

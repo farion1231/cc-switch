@@ -5694,7 +5694,7 @@
       "removeConfirm": "{{name}}을(를) 제거하시겠습니까? Kimi Code의 해당 공급자와 모델, 로컬 자격 증명 및 카드가 제거됩니다. 다른 계정에는 영향을 주지 않습니다.",
       "dismissConfirm": "{{name}}을(를) 목록에서 제거하시겠습니까? Kimi Code 자체 로그인 계정이므로 CC Switch에서 대신 로그아웃하지 않으며 자격 증명과 모델도 유지됩니다. 로그아웃하려면 Kimi Code에서 /logout을 실행하세요. 이후 다시 로그인하면 목록에 다시 표시됩니다.",
       "primaryHidden": "Kimi Code 자체 로그인 계정을 목록에서 제거했습니다. 같은 계정으로 다시 로그인하면 되찾을 수 있습니다.",
-      "removeCurrentHint": "사용 중인 계정입니다. 제거하기 전에 다른 계정으로 전환하세요.",
+      "removeCurrentHint": "사용 중인 계정입니다. 제거하기 전에 다른 계정이나 공급자로 전환하세요.",
       "managedHint": "먼저 이 공식 계정을 제거하거나, 인증 센터에서 로그인 정보와 함께 삭제하세요.",
       "connectionManaged": "계정은 인증 센터에서 관리하며, 여기서는 모델만 편집합니다.",
       "primaryShort": "Kimi Code 자체 로그인",

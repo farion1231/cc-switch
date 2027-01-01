@@ -63,6 +63,7 @@ beforeAll(() => {
 const status: KimiOAuthStatus = {
   accounts: [],
   currentAccountId: null,
+  currentRemovable: false,
   primaryHidden: false,
 };
 const device = {
@@ -158,6 +159,7 @@ describe("Kimi account entry in the add-provider dialog", () => {
     vi.mocked(kimiOAuthApi.status).mockResolvedValue({
       accounts: [account],
       currentAccountId: null,
+      currentRemovable: false,
       primaryHidden: false,
     });
     const { onSubmit, onOpenChange } = setup();

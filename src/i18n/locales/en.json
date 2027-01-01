@@ -5694,7 +5694,7 @@
       "removeConfirm": "Remove {{name}}? Its provider and models are removed from Kimi Code, along with its local credentials and card. Other accounts are not affected.",
       "dismissConfirm": "Hide {{name}} from the list? This is Kimi Code's own login; CC Switch will not sign it out and keeps its credentials and models. To sign out, run /logout in Kimi Code. Signing in again brings it back to the list.",
       "primaryHidden": "Kimi Code's own login was removed from the list; sign in to the same account to bring it back",
-      "removeCurrentHint": "This account is in use. Switch to another account before removing it.",
+      "removeCurrentHint": "This account is in use. Switch to another account or provider before removing it.",
       "managedHint": "Remove this official account first, or delete it (with its login) in the Authorization Center.",
       "connectionManaged": "The account is managed in the Authorization Center; edit only the models here.",
       "primaryShort": "Kimi Code's own login",

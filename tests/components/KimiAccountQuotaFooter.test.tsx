@@ -51,6 +51,7 @@ describe("KimiAccountQuotaFooter", () => {
     vi.mocked(kimiOAuthApi.status).mockResolvedValue({
       accounts: [account],
       currentAccountId: null,
+      currentRemovable: false,
       primaryHidden: false,
     });
   });
