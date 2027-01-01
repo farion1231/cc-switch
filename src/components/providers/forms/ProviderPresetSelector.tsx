@@ -86,6 +86,7 @@ export type AnyPreset =
 export type PresetEntry = {
   id: string;
   preset: AnyPreset;
+  detail?: string;
 };
 
 /** 第 1 步的一行和搜索命中的版本下标（空 = 整家命中） */
@@ -279,7 +280,7 @@ function PresetBar({
       ? familyDisplayName(family, t)
       : presetDisplayName(entry.preset, t)
     : "";
-  const domain = entry ? presetDomain(entry.preset) : "";
+  const domain = entry ? (entry.detail ?? presetDomain(entry.preset)) : "";
   return (
     <div
       data-preset-selector=""
@@ -830,7 +831,7 @@ function presetRowDetail(
       n: row.versions.length,
     });
   }
-  return presetDomain(first.preset);
+  return first.detail ?? presetDomain(first.preset);
 }
 
 function CategoryButton({

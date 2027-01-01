@@ -32,6 +32,14 @@ describe("extractProviderBaseUrl", () => {
       "https://opencode.example.com/v1",
     ],
     [
+      "DSH catalog with inherited models",
+      {
+        kind: "dsh-catalog",
+        profile: { baseURL: "https://gateway.example/v1" },
+      },
+      "https://gateway.example/v1",
+    ],
+    [
       "openclaw / pi",
       { baseUrl: "https://openclaw.example.com/v1" },
       "https://openclaw.example.com/v1",

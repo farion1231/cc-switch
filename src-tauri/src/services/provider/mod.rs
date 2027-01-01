@@ -6153,6 +6153,10 @@ impl ProviderService {
     }
 
     fn normalize_usage_script_credential_overrides(app_type: &AppType, provider: &mut Provider) {
+        // Catalog keys belong to DSH. Never resolve them while saving explicit overrides.
+        if matches!(app_type, AppType::Dsh) && provider.settings_config["kind"] == "dsh-catalog" {
+            return;
+        }
         let current_credentials = provider.resolve_usage_credentials(app_type);
 
         let Some(usage_script) = provider
@@ -6232,11 +6236,12 @@ impl ProviderService {
             return qoder::list(state);
         }
         let _native_guard = lock_native_provider_operations(state, &app_type);
+        let mut persist = true;
         if app_type == AppType::Dsh {
-            // A profile can appear while CC Switch is running. Keep the provider list usable
-            // when a native lock or an invalid profile prevents the initial sync; retry later.
+            // Show readable native rows, but don't seed other profiles from them on retry.
             if let Err(error) = initialize_dsh_profiles(state) {
                 log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
+                persist = false;
             }
         }
         if app_type == AppType::Pi {
@@ -6297,7 +6302,9 @@ impl ProviderService {
                         nicknames.get(id).map(String::as_str),
                     );
                 }
-                state.db.save_provider(&app_type, provider)?;
+                if persist {
+                    state.db.save_provider(&app_type, provider)?;
+                }
             }
             return Ok(saved);
         }
@@ -8288,12 +8295,19 @@ impl ProviderService {
         }
 
         if app_type == AppType::Dsh {
+            // A native client may have re-added the route since our last refresh.
+            let restoring = _provider.settings_config["kind"] == "dsh-catalog"
+                && _provider
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.live_config_managed)
+                    == Some(false);
             let mut provider = _provider.clone();
             Self::set_provider_live_config_managed(&mut provider, true);
             crate::dsh_config::save_and_commit(
                 id,
                 Some(provider.settings_config.clone()),
-                false,
+                restoring,
                 || state.db.save_provider(&app_type, &provider),
             )?;
             return Ok(SwitchResult::default());

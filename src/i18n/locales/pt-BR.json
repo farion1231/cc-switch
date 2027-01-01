@@ -2425,6 +2425,7 @@
     "group": {
       "all": "Todos",
       "login": "Login de conta",
+      "dshCatalog": "Predefinição integrada",
       "vendor": "Fornecedores de modelos",
       "thirdparty": "Plataformas de terceiros",
       "cloud": "Provedores de nuvem",
@@ -2434,6 +2435,7 @@
     },
     "crossApp": "Entre aplicativos",
     "groupHint": {
+      "dshCatalog": "Use os endpoints e modelos integrados do DeepSeek Harness.",
       "login": "Sem chave de API: faça login com uma conta existente. Tudo, exceto Claude, passa pelo roteamento.",
       "vendor": "As APIs e os planos de codificação dos próprios fornecedores. O site chinês, o site global e os planos de um fornecedor compartilham uma linha; escolha a versão na próxima etapa.",
       "thirdparty": "Plataformas que agregam muitos modelos ou retransmissores que revendem modelos oficiais.",
@@ -5782,6 +5784,27 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "hint": "O DSH define este ID. Verifique se a versão instalada é compatível com este provedor.",
+      "auth": "Faça login pelo DeepSeek Harness. Adicionar um provedor não inicia a sessão.",
+      "key": "Deixe em branco para manter as credenciais do DSH. Para usar outra chave, insira-a aqui.",
+      "models": "IDs dos modelos",
+      "urlPlaceholder": "Usar a URL padrão do DSH",
+      "urlHint": "Use uma URL confiável. O DSH envia solicitações e credenciais para ela. Se usar uma URL personalizada, escolha modelos do catálogo integrado ou adicione-os manualmente.",
+      "directory": "Catálogo integrado",
+      "api": "API do provedor",
+      "selectMatches": "Selecionar resultados",
+      "clearMatches": "Desmarcar resultados",
+      "defaultHint": "Deixe a lista vazia para usar os modelos integrados do DeepSeek Harness.",
+      "emptyModels": "Usando os modelos integrados do DeepSeek Harness. Clique em “Selecionar modelos” para personalizar a lista.",
+      "more": "Carregar mais modelos",
+      "filterConfigured": "Filtrar modelos configurados…",
+      "searchAvailable": "Pesquisar modelos disponíveis…",
+      "matches": "Resultados: {{total}}",
+      "modelHint": "Escolha os modelos que deseja ativar. O acesso depende das permissões da sua conta.",
+      "duplicate": "Cada modelo deve ter um ID exclusivo.",
+      "overrides": "As configurações personalizadas dos modelos foram preservadas. Edite os modelos no DSH."
+    },
     "empty": {
       "title": "Adicionar um provedor DeepSeek Harness",
       "description": "Configure um endpoint, uma chave de API e modelos. Provedores personalizados existentes aparecem aqui automaticamente."

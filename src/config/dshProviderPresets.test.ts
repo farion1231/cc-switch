@@ -1,10 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { dshOnlyPiPresets, dshProviderPresets } from "./dshProviderPresets";
+import {
+  dshCatalogDefaults,
+  dshCatalogPresets,
+  dshOnlyPiPresets,
+  dshProviderPresets,
+} from "./dshProviderPresets";
 import { piProviderPresets } from "./piProviderPresets";
 
 const sourcePresets = [...piProviderPresets, ...dshOnlyPiPresets];
 
 describe("DeepSeek Harness presets", () => {
+  it("keeps built-in routes separate from API presets without suffixing names", () => {
+    const ids = new Set(dshProviderPresets.map((p) => p.providerKey));
+    for (const preset of dshCatalogPresets) {
+      expect(ids.has(preset.providerKey)).toBe(false);
+      ids.add(preset.providerKey);
+      expect(preset.name).toBe(preset.settingsConfig.name);
+      expect(new URL(preset.websiteUrl!).protocol).toBe("https:");
+      const models = dshCatalogDefaults(preset.providerKey)!.models.map(
+        ([id]) => id,
+      );
+      expect(models.every((id) => id.length > 0 && id.trim() === id)).toBe(
+        true,
+      );
+      expect(new Set(models).size).toBe(models.length);
+    }
+    expect(dshCatalogPresets).toContainEqual(
+      expect.objectContaining({
+        providerKey: "opencode-go",
+        name: "OpenCode Go",
+        icon: "opencode",
+      }),
+    );
+  });
+
   it("preserves provider metadata, model capacities, input types and compatibility", () => {
     expect(dshProviderPresets.length).toBeGreaterThan(0);
     for (const preset of dshProviderPresets) {

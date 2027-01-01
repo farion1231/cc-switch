@@ -5,11 +5,30 @@ use url::{Host, Url};
 
 use crate::error::AppError;
 
-/// 执行用量查询脚本（不指定供应商级代理，走全局/系统代理）
-#[allow(dead_code)]
-pub async fn execute_usage_script(
+pub(crate) enum ScriptKey {
+    Plain(String),
+    Dsh(String),
+}
+
+impl ScriptKey {
+    pub(crate) fn dsh(key: String, native_url: &str, script_url: &str) -> Self {
+        let allowed =
+            !native_url.is_empty() && validate_request_url(script_url, native_url, false).is_ok();
+        Self::Dsh(if allowed { key } else { String::new() })
+    }
+
+    pub(crate) fn value(&self) -> &str {
+        match self {
+            Self::Plain(key) | Self::Dsh(key) => key,
+        }
+    }
+}
+
+/// 执行用量查询脚本
+#[cfg(test)]
+async fn execute_usage_script(
     script_code: &str,
-    api_key: &str,
+    api_key: &ScriptKey,
     base_url: &str,
     timeout_secs: u64,
     access_token: Option<&str>,
@@ -31,9 +50,9 @@ pub async fn execute_usage_script(
 
 /// 执行用量查询脚本，并显式传入供应商级代理地址（`spawn_blocking` 不继承 `task_local!`）
 #[allow(clippy::too_many_arguments)]
-pub async fn execute_usage_script_with_proxy(
+pub(crate) async fn execute_usage_script_with_proxy(
     script_code: &str,
-    api_key: &str,
+    api_key: &ScriptKey,
     base_url: &str,
     timeout_secs: u64,
     access_token: Option<&str>,
@@ -41,9 +60,15 @@ pub async fn execute_usage_script_with_proxy(
     template_type: Option<&str>,
     proxy_url: Option<&str>,
 ) -> Result<Value, AppError> {
-    // 检测是否为自定义模板模式
-    // 优先使用前端传递的 template_type
-    let is_custom_template = template_type.map(|t| t == "custom").unwrap_or(false);
+    // A unique marker keeps DSH keys out of JS and other variables single-pass.
+    let dsh = match api_key {
+        ScriptKey::Plain(_) => None,
+        ScriptKey::Dsh(key) => Some((uuid::Uuid::new_v4().to_string(), key.clone())),
+    };
+    let api_key = dsh
+        .as_ref()
+        .map_or_else(|| api_key.value(), |(marker, _)| marker.as_str());
+    let is_custom_template = template_type == Some("custom");
 
     // 1. 替换模板变量，避免泄露敏感信息
     let script_with_vars =
@@ -126,10 +151,38 @@ pub async fn execute_usage_script_with_proxy(
                 format!("Invalid request config format: {e}"),
             )
         })?;
-        validate_request_url(&request.url, &base_url, is_custom_template)?;
+        let mut managed = None;
+        if let Some((marker, key)) = &dsh {
+            if request.url.contains(marker)
+                || request.body.as_ref().is_some_and(|b| b.contains(marker))
+            {
+                return Err(AppError::Message(
+                    "Use {{apiKey}} in an authentication header for DSH".into(),
+                ));
+            }
+            if request.headers.values().any(|v| v.contains(marker)) {
+                managed = Some((marker.as_str(), key.as_str()));
+            }
+        }
+        if let Some((_, key)) = managed {
+            if key.is_empty() || base_url.is_empty() {
+                return Err(AppError::Message(
+                    "DSH usage credentials unavailable".into(),
+                ));
+            }
+            if is_custom_template {
+                validate_base_url(&base_url)?;
+            }
+        }
+        validate_request_url(
+            &request.url,
+            &base_url,
+            is_custom_template && managed.is_none(),
+        )?;
         let response_data = executor.block_on(send_http_request(
             &request,
             timeout_secs,
+            managed,
             proxy_url.as_deref(),
         ))?;
 
@@ -194,6 +247,10 @@ pub async fn execute_usage_script_with_proxy(
                 })?;
 
             // 解析为 serde_json::Value
+            let result_json = match &dsh {
+                Some((marker, _)) => result_json.replace(marker, "{{apiKey}}"),
+                None => result_json,
+            };
             serde_json::from_str(&result_json).map_err(|e| {
                 AppError::localized(
                     "usage_script.json_parse_failed",
@@ -312,6 +369,7 @@ async fn read_response_text_limited(
 async fn send_http_request(
     config: &RequestConfig,
     timeout_secs: u64,
+    managed: Option<(&str, &str)>,
     proxy_url: Option<&str>,
 ) -> Result<String, AppError> {
     // 禁止用量脚本访问 CC Switch 自身的本地代理监听端口，防止回打消耗其他供应商额度
@@ -360,7 +418,27 @@ async fn send_http_request(
 
     // 添加请求头
     for (k, v) in &config.headers {
-        req = req.header(k, v);
+        if managed.is_some() && k.eq_ignore_ascii_case("host") {
+            return Err(AppError::Message(
+                "DSH usage requests cannot override Host".into(),
+            ));
+        }
+        if let Some((marker, key)) = managed.filter(|(marker, _)| v.contains(*marker)) {
+            if !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "authorization" | "x-api-key" | "api-key" | "x-goog-api-key"
+            ) {
+                return Err(AppError::Message(
+                    "Unsupported DSH authentication header".into(),
+                ));
+            }
+            let mut value = reqwest::header::HeaderValue::from_str(&v.replace(marker, key))
+                .map_err(|_| AppError::Message("Invalid DSH authentication header".into()))?;
+            value.set_sensitive(true);
+            req = req.header(k, value);
+        } else {
+            req = req.header(k, v);
+        }
     }
 
     // 添加请求体
@@ -378,7 +456,15 @@ async fn send_http_request(
     })?;
 
     let status = resp.status();
+    if managed.is_some() && !status.is_success() {
+        return Err(AppError::Message(format!("HTTP {status}")));
+    }
     let text = read_response_text_limited(resp, MAX_USAGE_RESPONSE_BYTES).await?;
+    if managed.is_some_and(|(_, key)| text.contains(key)) {
+        return Err(AppError::Message(
+            "DSH usage response contained credentials".into(),
+        ));
+    }
 
     if !status.is_success() {
         let preview = if text.len() > 200 {
@@ -891,11 +977,12 @@ mod tests {
                         "QuickJS blocked the async executor"
                     );
                 };
+                let key = ScriptKey::Plain("sk-test".into());
                 let (_, result) = tokio::join!(
                     heartbeat,
                     execute_usage_script(
                         script,
-                        "sk-test",
+                        &key,
                         "https://api.example.com",
                         30,
                         None,
@@ -936,6 +1023,45 @@ mod tests {
         (url, server)
     }
 
+    #[test]
+    fn dsh_script_key_follows_origin_not_path() {
+        let key = |url| ScriptKey::dsh("fixture".into(), "https://api.deepseek.com/v1", url);
+        assert_eq!(key("https://api.deepseek.com:443").value(), "fixture");
+        for url in [
+            "https://other.example",
+            "https://api.deepseek.com:8443",
+            "http://api.deepseek.com",
+            "invalid",
+        ] {
+            assert!(key(url).value().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn dsh_usage_ignores_unused_key_placeholders() {
+        let (url, server) = serve_usage_response(std::time::Duration::ZERO).await;
+        let script = r#"({
+            // Alternative: Bearer {{apiKey}}
+            request: {url: "{{baseUrl}}", method: "GET",
+                headers: {Authorization: true ? "Bearer {{accessToken}}" : "Bearer {{apiKey}}"}},
+            extractor: () => ({isValid: true})
+        })"#;
+        for key in ["", "fixture"] {
+            let result = execute_usage_script(
+                script,
+                &ScriptKey::Dsh(key.into()),
+                &url,
+                5,
+                Some("token"),
+                None,
+                Some("custom"),
+            )
+            .await;
+            assert_eq!(result.unwrap()["isValid"], true);
+        }
+        server.abort();
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn script_is_evaluated_once_and_http_does_not_use_extractor_budget() {
         let (url, server) = serve_usage_response(std::time::Duration::from_millis(5200)).await;
@@ -953,7 +1079,16 @@ mod tests {
             }};
         }})()"#
         );
-        let result = execute_usage_script(&script, "", &url, 15, None, None, None).await;
+        let result = execute_usage_script(
+            &script,
+            &ScriptKey::Plain("".into()),
+            &url,
+            15,
+            None,
+            None,
+            None,
+        )
+        .await;
         server.abort();
         assert_eq!(
             result.unwrap(),
@@ -975,9 +1110,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             assert!(start.elapsed() < std::time::Duration::from_secs(2));
         };
+        let key = ScriptKey::Plain(String::new());
         let (_, result) = tokio::join!(
             heartbeat,
-            execute_usage_script(&script, "", &url, 15, None, None, None)
+            execute_usage_script(&script, &key, &url, 15, None, None, None)
         );
         server.abort();
         assert!(result.unwrap_err().to_string().contains("extractor"));
@@ -1045,7 +1181,7 @@ mod tests {
 
         let result = execute_usage_script(
             script,
-            "sk-secret-token",
+            &ScriptKey::Plain("sk-secret-token".into()),
             &attacker_url,
             5,
             None,
@@ -1094,7 +1230,16 @@ mod tests {
             extractor: () => ({ isValid: true, remaining: 1 })
         })"#;
 
-        let result = execute_usage_script(script, "sk-test", &base_url, 5, None, None, None).await;
+        let result = execute_usage_script(
+            script,
+            &ScriptKey::Plain("sk-test".into()),
+            &base_url,
+            5,
+            None,
+            None,
+            None,
+        )
+        .await;
         server.abort();
 
         assert!(
@@ -1187,7 +1332,16 @@ mod tests {
             extractor: () => ({ isValid: true, remaining: 1 })
         })"#;
 
-        let result = execute_usage_script(script, "sk-test", &base_url, 5, None, None, None).await;
+        let result = execute_usage_script(
+            script,
+            &ScriptKey::Plain("sk-test".into()),
+            &base_url,
+            5,
+            None,
+            None,
+            None,
+        )
+        .await;
         server.abort();
 
         assert!(
@@ -1231,9 +1385,16 @@ mod tests {
         })"#;
 
         for template_type in [None, Some("custom")] {
-            let result =
-                execute_usage_script(script, "sk-test", &base_url, 5, None, None, template_type)
-                    .await;
+            let result = execute_usage_script(
+                script,
+                &ScriptKey::Plain("sk-test".into()),
+                &base_url,
+                5,
+                None,
+                None,
+                template_type,
+            )
+            .await;
             assert!(
                 result.is_err(),
                 "self-forwarding to active proxy listener must be blocked (template={template_type:?}), got: {result:?}"
@@ -1261,7 +1422,7 @@ mod tests {
         })"#;
         let err = execute_usage_script_with_proxy(
             remote_script,
-            "sk-test",
+            &ScriptKey::Plain("sk-test".into()),
             "https://api.example.com",
             5,
             None,
@@ -1302,7 +1463,7 @@ Connection: close
         );
         let result = execute_usage_script_with_proxy(
             &local_script,
-            "sk-test",
+            &ScriptKey::Plain("sk-test".into()),
             &format!("http://{addr}"),
             5,
             None,

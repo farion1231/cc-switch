@@ -5,7 +5,11 @@
  */
 import { createUsageScript } from "@/types";
 import { TEMPLATE_TYPES } from "@/config/constants";
-import { extractBaseUrlForUsageDetection } from "@/config/codingPlanProviders";
+import {
+  canEnableUsageQuery,
+  extractBaseUrlForUsageDetection,
+  type UsageProvider,
+} from "@/config/codingPlanProviders";
 import { urlHostPattern } from "@/utils/urlHostPattern";
 
 export interface BalanceProviderEntry {
@@ -86,12 +90,10 @@ export function detectBalanceProvider(
  * - 仅在 `meta.usage_script` 完全缺失时注入，不覆盖用户或深链接已带的配置
  * - code 置空：Rust 端走 `balance::get_balance`，不执行 JS 脚本
  */
-export function injectBalanceUsageScript<
-  T extends {
-    settingsConfig?: Record<string, any>;
-    meta?: Record<string, any>;
-  },
->(appId: string, provider: T): T {
+export function injectBalanceUsageScript<T extends UsageProvider>(
+  appId: string,
+  provider: T,
+): T {
   if (provider.meta?.usage_script) return provider;
 
   const baseUrl = extractBaseUrlForUsageDetection(
@@ -105,7 +107,7 @@ export function injectBalanceUsageScript<
     meta: {
       ...(provider.meta ?? {}),
       usage_script: createUsageScript({
-        enabled: true,
+        enabled: canEnableUsageQuery(appId, provider),
         templateType: TEMPLATE_TYPES.BALANCE,
       }),
     },

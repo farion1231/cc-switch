@@ -2049,6 +2049,7 @@ async fn query_zhipu_team_at(
 ///
 /// `coding_plan_provider` 显式标识用于无法靠 base_url 区分的供应商（当前为智谱团队版
 /// `zhipu_team`——其 base_url 与个人版智谱相同）；其余情况走 `detect_provider`。
+#[cfg(test)]
 pub async fn get_coding_plan_quota(
     base_url: &str,
     api_key: &str,
@@ -2071,7 +2072,7 @@ pub async fn get_coding_plan_quota(
     .map(CodingPlanOutcome::into_quota)
 }
 
-/// 同 [`get_coding_plan_quota`]，但把「没有套餐的智谱账户」和「MiniMax 按量 Key」单独返回，
+/// 同 `get_coding_plan_quota`，但把「没有套餐的智谱账户」和「MiniMax 按量 Key」单独返回，
 /// 供用量查询入口改查余额。
 pub(crate) async fn query_coding_plan(
     base_url: &str,

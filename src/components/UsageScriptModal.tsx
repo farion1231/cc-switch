@@ -270,6 +270,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   // 生成带国际化的预设模板
   const PRESET_TEMPLATES = generatePresetTemplates(t);
 
+  const dshProfile =
+    appId === "dsh" && provider.settingsConfig?.kind === "dsh-catalog"
+      ? (provider.settingsConfig.profile as
+          | { baseURL?: string; apiKeyEnv?: string }
+          | undefined)
+      : undefined;
   // 供应商级代理：官方供应商只走全局代理（与后端 `Provider::proxy_url` 一致）
   const providerProxyUrl =
     provider.category === "official" ? undefined : provider.meta?.proxyUrl;
@@ -289,6 +295,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         const config = provider.settingsConfig;
         if (!config) return { apiKey: undefined, baseUrl: undefined };
 
+        if (dshProfile)
+          return {
+            apiKey: undefined,
+            baseUrl:
+              typeof dshProfile.baseURL === "string"
+                ? dshProfile.baseURL
+                : undefined,
+          };
         // 处理不同应用的配置格式
         if (appId === "claude" || appId === "claude-desktop") {
           // Claude / Claude Desktop: { env: { ANTHROPIC_AUTH_TOKEN | ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL } }
@@ -633,15 +647,16 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ? 0
       : 5;
 
-  // MiniMax 按量付费：查的是余额，要另填 Admin Key（存 accessToken）。套餐模板下只有
-  // 按量 Key 走这条，与后端 query_coding_plan 的分流一致。
   const isMinimax = balanceProvider?.id === "minimax";
-  const usesMinimaxAdminKey =
+  const minimaxPlan =
     isMinimax &&
-    (selectedTemplate === TEMPLATE_TYPES.BALANCE ||
-      (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
-        script.codingPlanProvider === "minimax" &&
-        isMinimaxPaygKey(providerCredentials.apiKey)));
+    selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
+    script.codingPlanProvider === "minimax";
+  // DSH keeps the inference key private. Offer the optional Admin Key without inspecting it.
+  const catalogMinimaxPlan = minimaxPlan && !!dshProfile;
+  const usesMinimaxAdminKey =
+    (isMinimax && selectedTemplate === TEMPLATE_TYPES.BALANCE) ||
+    (minimaxPlan && isMinimaxPaygKey(providerCredentials.apiKey));
   const minimaxAdminKeyUrl = /minimax\.io/i.test(
     providerCredentials.baseUrl ?? "",
   )
@@ -763,12 +778,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       const scriptKey = providerUsageKeys.script(provider.id, appId);
 
       // 官方余额查询模板使用专用 API
-      if (selectedTemplate === TEMPLATE_TYPES.BALANCE || usesMinimaxAdminKey) {
+      const testBalance = async (admin: boolean) => {
         const baseUrl = providerCredentials.baseUrl ?? "";
-        const apiKey = usesMinimaxAdminKey
+        const apiKey = admin
           ? (script.accessToken?.trim() ?? "")
           : (providerCredentials.apiKey ?? "");
-        if (usesMinimaxAdminKey && !apiKey) {
+        if (admin && !apiKey) {
           toast.error(t("usageScript.minimaxAdminKeyHint"), { duration: 5000 });
           return;
         }
@@ -777,6 +792,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           baseUrl,
           apiKey,
           providerProxyUrl,
+          ...(dshProfile && !admin ? [provider.id] : []),
         );
         if (result.success && result.data && result.data.length > 0) {
           const summary = result.data
@@ -799,7 +815,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             { duration: 5000 },
           );
         }
-        return;
+      };
+      if (selectedTemplate === TEMPLATE_TYPES.BALANCE || usesMinimaxAdminKey) {
+        return await testBalance(usesMinimaxAdminKey);
       }
 
       // Coding Plan 模板使用专用 API
@@ -821,11 +839,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey,
           isVolcengine ? script.accessKeyId : undefined,
           isVolcengine ? script.secretAccessKey : undefined,
-          isZhipuTeam ? script.codingPlanProvider : undefined,
+          isZhipuTeam || (dshProfile && isZenMux)
+            ? script.codingPlanProvider
+            : undefined,
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
           providerProxyUrl,
+          ...(dshProfile && !isVolcengine ? [provider.id] : []),
         );
+        if (quota === null) return await testBalance(true);
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -1024,7 +1046,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey: isZenMux ? script.apiKey : undefined,
           baseUrl: isZenMux ? script.baseUrl : undefined,
           // 在套餐 / 余额两个模板之间来回切，不丢已填的 MiniMax Admin Key
-          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
+          accessToken:
+            usesMinimaxAdminKey || catalogMinimaxPlan
+              ? script.accessToken
+              : undefined,
           userId: undefined,
           accessKeyId: isVolcengine ? script.accessKeyId : undefined,
           secretAccessKey: isVolcengine ? script.secretAccessKey : undefined,
@@ -1041,7 +1066,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           code: "",
           apiKey: undefined,
           baseUrl: undefined,
-          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
+          accessToken:
+            usesMinimaxAdminKey || catalogMinimaxPlan
+              ? script.accessToken
+              : undefined,
           userId: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
@@ -1232,6 +1260,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                           )}
                         </button>
                       </>
+                    ) : typeof dshProfile?.apiKeyEnv === "string" &&
+                      dshProfile.apiKeyEnv &&
+                      providerCredentials.baseUrl &&
+                      effectiveScriptCredentials.baseUrl ===
+                        providerCredentials.baseUrl &&
+                      provider.id !== "openai-codex" ? (
+                      <code className="text-fg-2 break-all font-mono">
+                        DSH · {dshProfile.apiKeyEnv}
+                      </code>
                     ) : (
                       <span className="text-fg-3 italic">
                         {t("common.notSet") || "未设置"}
@@ -1639,7 +1676,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               )}
 
             {/* MiniMax 按量付费：余额接口只认 Admin Key */}
-            {usesMinimaxAdminKey && (
+            {(usesMinimaxAdminKey || catalogMinimaxPlan) && (
               <div className="space-y-4">
                 <div>
                   <h4 className="text-sm font-medium text-fg-1">

@@ -789,6 +789,9 @@ describe("UsageScriptModal Copilot quota", () => {
  * provider key and base URL must reach the balance API like they do for Pi.
  */
 describe("UsageScriptModal Oh My Pi credentials", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/api/subscription");
+  });
   it("passes the omp provider's key, base URL and proxy to the balance test", async () => {
     const balance = { success: true, data: [{ remaining: 12, unit: "USD" }] };
     const getBalance = vi.fn().mockResolvedValue(balance);
@@ -950,12 +953,12 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
     },
   };
 
-  function renderDshModal() {
+  function renderDshModal(provider = dshProvider) {
     const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
-          provider={dshProvider}
+          provider={provider}
           appId="dsh"
           isOpen
           onClose={() => {}}
@@ -964,6 +967,161 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       </QueryClientProvider>,
     );
   }
+
+  const catalog = {
+    ...dshProvider,
+    id: "deepseek",
+    settingsConfig: {
+      kind: "dsh-catalog",
+      profile: {
+        baseURL: "https://api.deepseek.com/v1/",
+        apiKeyEnv: "DSH_FIXTURE",
+      },
+    },
+  };
+
+  it("tests catalog balance by ID and displays only the DSH reference", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const balance = vi
+      .spyOn(subscriptionApi, "getBalance")
+      .mockResolvedValue({ success: true, data: [] });
+    try {
+      renderDshModal({
+        ...catalog,
+        meta: { ...catalog.meta, proxyUrl: "http://127.0.0.1:8899" },
+      });
+      expect(screen.getByText("usageScript.balanceHint")).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(balance).toHaveBeenCalledWith(
+        "https://api.deepseek.com/v1",
+        "",
+        "http://127.0.0.1:8899",
+        "deepseek",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.templateCustom" }),
+      );
+      expect(screen.getByText("DSH · DSH_FIXTURE")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "apiKeyInput.show" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      balance.mockRestore();
+    }
+  });
+
+  it.each(["balance", "token_plan"] as const)(
+    "uses MiniMax Admin Key for DSH %s",
+    async (templateType) => {
+      const { subscriptionApi } = await import("@/lib/api/subscription");
+      const balance = vi
+        .spyOn(subscriptionApi, "getBalance")
+        .mockResolvedValue({ success: true, data: [] });
+      const plan = vi
+        .spyOn(subscriptionApi, "getCodingPlanQuota")
+        .mockResolvedValue(null);
+      try {
+        const baseURL = "https://api.minimax.io/anthropic";
+        renderDshModal({
+          ...catalog,
+          id: "minimax",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile: { baseURL, apiKeyEnv: "DSH_FIXTURE" },
+          },
+          meta: {
+            usage_script: {
+              ...catalog.meta!.usage_script!,
+              templateType,
+              codingPlanProvider: "minimax",
+            },
+          },
+        });
+        await userEvent.type(screen.getByLabelText(/^Admin Key/), "admin-test");
+        await userEvent.click(
+          screen.getByRole("button", { name: "usageScript.testScript" }),
+        );
+        expect(balance).toHaveBeenCalledWith(baseURL, "admin-test", undefined);
+        expect(plan).toHaveBeenCalledTimes(templateType === "balance" ? 0 : 1);
+        if (templateType === "token_plan") {
+          plan.mockResolvedValueOnce({
+            tool: "minimax",
+            credentialStatus: "valid",
+            credentialMessage: null,
+            success: true,
+            tiers: [],
+            extraUsage: null,
+            error: null,
+            queriedAt: null,
+          });
+          await userEvent.click(
+            screen.getByRole("button", { name: "usageScript.testScript" }),
+          );
+          expect(plan).toHaveBeenCalledTimes(2);
+          expect(balance).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        plan.mockRestore();
+        balance.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ["kimi", "https://api.kimi.com/coding", undefined],
+    ["zenmux", "", "zenmux"],
+  ] as const)("tests the %s plan by DSH provider ID", async (id, url, plan) => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const quota = vi
+      .spyOn(subscriptionApi, "getCodingPlanQuota")
+      .mockResolvedValue({
+        tool: id,
+        credentialStatus: "valid",
+        credentialMessage: null,
+        success: true,
+        tiers: [],
+        extraUsage: null,
+        error: null,
+        queriedAt: null,
+      });
+    try {
+      renderDshModal({
+        ...catalog,
+        settingsConfig: {
+          kind: "dsh-catalog",
+          profile: {
+            baseURL: url || "https://zenmux.ai/api/v1",
+            apiKeyEnv: "DSH_FIXTURE",
+          },
+        },
+        meta: {
+          usage_script: {
+            ...catalog.meta!.usage_script!,
+            templateType: "token_plan",
+            codingPlanProvider: id,
+          },
+        },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(quota).toHaveBeenCalledWith(
+        url,
+        "",
+        undefined,
+        undefined,
+        plan,
+        undefined,
+        undefined,
+        undefined,
+        catalog.id,
+      );
+    } finally {
+      quota.mockRestore();
+    }
+  });
 
   it("detects the official balance template from the DSH provider endpoint", () => {
     renderDshModal();
